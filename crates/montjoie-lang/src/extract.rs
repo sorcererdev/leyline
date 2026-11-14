@@ -7,6 +7,7 @@ use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator, Tree};
 
 use crate::config::LanguageConfig;
 use crate::hash::Hash;
+use crate::normalize;
 use crate::registry::Language;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -40,7 +41,16 @@ pub struct FileDefs {
 /// The definitions of `source`.
 pub fn analyze(lang: &Language, source: &[u8]) -> FileDefs {
     let tree = parse(lang, source);
-    extract(lang, source, &tree).defs
+    let extraction = extract(lang, source, &tree);
+    let hashes: Vec<(Hash, Hash)> = (0..extraction.defs.defs.len())
+        .map(|i| normalize::hashes(lang, source, &extraction, i))
+        .collect();
+    let mut defs = extraction.defs;
+    for (def, (shape, skeleton)) in defs.defs.iter_mut().zip(hashes) {
+        def.shape = shape;
+        def.skeleton = skeleton;
+    }
+    defs
 }
 
 /// The tree-sitter nodes behind one [`Definition`].
@@ -56,7 +66,6 @@ pub(crate) struct DefNodes<'t> {
 /// [`FileDefs`] with the nodes of each definition, index for index.
 pub(crate) struct Extraction<'t> {
     pub defs: FileDefs,
-    #[expect(dead_code, reason = "read by the hashing in a later task")]
     pub nodes: Vec<DefNodes<'t>>,
 }
 

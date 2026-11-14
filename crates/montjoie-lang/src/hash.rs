@@ -32,3 +32,31 @@ impl Hash {
 fn hex_digit(c: u8) -> Option<u8> {
     (c as char).to_digit(16).map(|d| d as u8)
 }
+
+impl From<blake3::Hash> for Hash {
+    fn from(h: blake3::Hash) -> Hash {
+        Hash(*h.as_bytes())
+    }
+}
+
+/// Which of a definition's two syntactic hashes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Flavor {
+    Shape,
+    Skeleton,
+}
+
+/// A hasher already fed the hash input's header: `montjoie`, the language name, the
+/// normalisation version in decimal and the flavor, each followed by a zero byte.
+pub(crate) fn hasher(language: &str, norm_version: u32, flavor: Flavor) -> blake3::Hasher {
+    let flavor = match flavor {
+        Flavor::Shape => "shape",
+        Flavor::Skeleton => "skeleton",
+    };
+    let mut h = blake3::Hasher::new();
+    for part in ["montjoie", language, &norm_version.to_string(), flavor] {
+        h.update(part.as_bytes());
+        h.update(&[0]);
+    }
+    h
+}
