@@ -91,6 +91,13 @@ These would make the milestone a failure even if the commands run:
   not, without marking the link as a guess. An honest "created here" is better.
 - **A change reported as "same content".** Normalisation must never make two definitions
   that could behave differently hash the same. When in doubt a rule keeps the difference.
+  This is judged for code the language accepts. The engine does not check that code
+  compiles, and its parsers are more permissive than the compilers, so a definition the
+  language rejects may hash the same as a valid neighbour (in Python, `raise a, b` and
+  `raise (a, b)`). Such cases are fixed when a narrow rule does it and otherwise listed
+  in the language's `SOURCES` file. (Ruling made during the build of part 1, when the
+  review showed the stricter reading has no end: every construct a permissive grammar
+  accepts and the compiler rejects would need its own rule.)
 - **Output that depends on the run.** Thread scheduling, map iteration order, wall-clock
   time and locale must not reach the output.
 - **Anything leaving the machine.** No network access. The engine never installs a tool.
