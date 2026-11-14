@@ -380,10 +380,10 @@ The algorithm, which the signature does not determine:
 
 1. Parse. Run the tags query over the root. Each match with a `definition.*` capture and a `name` capture is a candidate: its node, its name node or nodes, and its kind. An optional `unit.name` capture is appended to the name after a space, with runs of whitespace collapsed.
 2. Widen each candidate's node to its parent while the parent's kind is in `widen_to`.
-3. A candidate is **addressable** when every ancestor of its widened node, up to the root, is either of a kind in `transparent`, or is the widened node of an addressable candidate whose kind is in `containers`. Drop the rest; they stay part of whatever encloses them.
+3. A candidate is **addressable** when every ancestor of its widened node, up to the root, is either of a kind in `transparent`, or is the widened node or the originally captured node of an addressable candidate whose kind is in `containers`. (Both, because a decorated class is widened to its decorator, and its members sit under the class node inside it.) Drop the rest; they stay part of whatever encloses them.
 4. Under one parent, consecutive addressable candidates with the same name and a kind in `merge_adjacent` become one definition spanning all of them. Comment nodes between them do not break the run.
 5. The module is definition 0, spanning the whole file. The others follow in order of start byte.
-6. A candidate's name has the characters of `name_trim` removed from both ends. Names are the parent's name, a `.`, and the candidate's name. Among siblings with the same name, the second and later get `#2`, `#3`.
+6. The `name` capture's text has the characters of `name_trim` removed from both ends; a `unit.name` suffix is appended after that, untrimmed. Names are the parent's name, a `.`, and the candidate's name. Among siblings with the same name, the second and later get `#2`, `#3`.
 7. `partial` is true when any of the definition's nodes `has_error()`; for the module, when the root does.
 
 Keep the per-definition node lists available to Task 4 inside the crate (a private struct returned alongside); the public `Definition` carries no tree-sitter types.
