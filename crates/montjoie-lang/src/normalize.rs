@@ -520,6 +520,11 @@ impl<'a, 't> Walker<'a, 't> {
             }
             Step::Identifier => {
                 sink.put(space);
+                // An identifier-kind node with children (the grammar of one registered
+                // language gives its `*` operator an anonymous child) opens a form here
+                // that is never closed and whose children are not written. Writing it as
+                // an ordinary node would change the hashes of real code, so it waits for
+                // a normalisation version bump.
                 self.write_node(node, node.kind(), sink);
             }
             Step::Node(kind) => {

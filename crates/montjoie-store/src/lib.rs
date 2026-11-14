@@ -21,8 +21,10 @@ pub trait Store {
 pub enum StoreError {
     #[error("store I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// The database engine's own error, as text, so that its types stay inside the one
+    /// module that uses it.
     #[error("store database error: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(String),
     #[error("{0} is a database but not a Montjoie store; refusing to touch it")]
     Foreign(String),
     #[error("stored data is invalid: {0}")]

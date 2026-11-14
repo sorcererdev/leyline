@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
 use crate::config::LanguageConfig;
-use crate::rules::check_rules;
+use crate::rules::check_config;
 
 pub struct Language {
     pub name: &'static str,
@@ -17,12 +17,12 @@ pub struct Language {
 
 impl Language {
     /// The tree-sitter grammar.
-    pub fn grammar(&self) -> &tree_sitter::Language {
+    pub(crate) fn grammar(&self) -> &tree_sitter::Language {
         &self.grammar
     }
 
     /// The compiled tags query.
-    pub fn tags(&self) -> &tree_sitter::Query {
+    pub(crate) fn tags(&self) -> &tree_sitter::Query {
         &self.tags
     }
 }
@@ -64,9 +64,9 @@ fn build(
         config.name, name,
         "languages/{name}/language.toml: name does not match its registry entry"
     );
-    check_rules(name, &grammar, &config.rules);
     let tags = tree_sitter::Query::new(&grammar, tags_scm)
         .unwrap_or_else(|e| panic!("languages/{name}/tags.scm: {e}"));
+    check_config(name, &grammar, &tags, &config);
     let mut files = GlobSetBuilder::new();
     for pattern in &config.files {
         let glob = Glob::new(pattern)

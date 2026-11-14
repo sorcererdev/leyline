@@ -258,17 +258,59 @@ fn has_named_child(node: Node, kind: &str) -> bool {
     node.named_children(&mut cursor).any(|c| c.kind() == kind)
 }
 
-/// Panics if a rule names a node kind the grammar does not have, so that a rule left
-/// behind by a grammar's renaming fails loudly instead of silently matching nothing.
-pub(crate) fn check_rules(name: &str, grammar: &tree_sitter::Language, rules: &[Rule]) {
-    let check = |kind: &str| {
-        let known =
-            grammar.id_for_node_kind(kind, true) != 0 || grammar.id_for_node_kind(kind, false) != 0;
-        assert!(
-            known,
-            "languages/{name}/language.toml: rules: the grammar has no node kind {kind:?}"
-        );
-    };
+/// Panics if a field of the config names a node kind the grammar does not have, or a
+/// definition kind the tags query does not capture, so that a typo or a name left behind
+/// by a grammar's renaming fails loudly at start-up instead of silently matching nothing.
+pub(crate) fn check_config(
+    name: &str,
+    grammar: &tree_sitter::Language,
+    tags: &tree_sitter::Query,
+    config: &LanguageConfig,
+) {
+    for (field, kinds) in [
+        ("identifiers", &config.identifiers),
+        ("comments", &config.comments),
+        ("transparent", &config.transparent),
+        ("widen_to", &config.widen_to),
+        ("verbatim", &config.verbatim),
+    ] {
+        for kind in kinds {
+            check_node_kind(name, field, grammar, kind);
+        }
+    }
+    let captured: Vec<&str> = tags
+        .capture_names()
+        .iter()
+        .filter_map(|c| c.strip_prefix("definition."))
+        .collect();
+    for (field, kinds) in [
+        ("containers", &config.containers),
+        ("merge_adjacent", &config.merge_adjacent),
+        ("keep_name", &config.keep_name),
+    ] {
+        for kind in kinds {
+            assert!(
+                captured.contains(&kind.as_str()),
+                "languages/{name}/language.toml: {field}: tags.scm captures no definition.{kind}"
+            );
+        }
+    }
+    check_rules(name, grammar, &config.rules);
+}
+
+/// Panics unless the grammar has a node kind, named or anonymous, of this name.
+fn check_node_kind(name: &str, field: &str, grammar: &tree_sitter::Language, kind: &str) {
+    let known =
+        grammar.id_for_node_kind(kind, true) != 0 || grammar.id_for_node_kind(kind, false) != 0;
+    assert!(
+        known,
+        "languages/{name}/language.toml: {field}: the grammar has no node kind {kind:?}"
+    );
+}
+
+/// Panics if a rule names a node kind the grammar does not have.
+fn check_rules(name: &str, grammar: &tree_sitter::Language, rules: &[Rule]) {
+    let check = |kind: &str| check_node_kind(name, "rules", grammar, kind);
     for rule in rules {
         match rule {
             Rule::DropToken { tokens, parents } => {

@@ -42,6 +42,12 @@ CREATE INDEX defs_by_shape ON defs (shape);
 CREATE INDEX defs_by_skeleton ON defs (skeleton);
 ";
 
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> StoreError {
+        StoreError::Sqlite(e.to_string())
+    }
+}
+
 pub struct SqliteStore {
     conn: Connection,
 }

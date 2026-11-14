@@ -39,7 +39,8 @@ pub enum Rule {
         parent: Option<String>,
     },
     /// Write the node's sole named child in its place, when it has exactly one and
-    /// every condition given holds.
+    /// every condition given holds. The node's anonymous tokens (the parentheses of
+    /// `(a)`, say), its comments and any of its text no child covers are dropped with it.
     Unwrap {
         node: String,
         /// The child is of none of these kinds.
@@ -124,4 +125,90 @@ pub struct LanguageConfig {
     pub name_trim: String,
     #[serde(default)]
     pub rules: Vec<Rule>,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::registry::{Language, TEST_GRAMMAR, for_test};
+
+    const TAGS: &str = r#"
+(class_definition name: (identifier) @name) @definition.class
+(function_definition name: (identifier) @name) @definition.function
+"#;
+
+    /// A language on the test grammar with one field of the config replaced.
+    fn with(field: &str, value: &str) -> Language {
+        let mut fields = vec![
+            ("identifiers", r#"["identifier"]"#),
+            ("comments", r#"["comment"]"#),
+            ("containers", r#"["class"]"#),
+            ("transparent", r#"["module", "block"]"#),
+            ("widen_to", r#"["decorated_definition"]"#),
+            ("merge_adjacent", r#"["function"]"#),
+            ("keep_name", "[]"),
+            ("verbatim", r#"["string_content"]"#),
+        ];
+        let slot = fields.iter_mut().find(|(f, _)| *f == field).unwrap();
+        slot.1 = value;
+        let mut config = String::from(
+            "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n",
+        );
+        for (f, v) in fields {
+            config.push_str(&format!("{f} = {v}\n"));
+        }
+        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+    }
+
+    #[test]
+    fn a_valid_config_builds() {
+        with("keep_name", r#"["function"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "identifiers: the grammar has no node kind \"identifer\"")]
+    fn identifiers_are_checked() {
+        with("identifiers", r#"["identifer"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "comments: the grammar has no node kind \"coment\"")]
+    fn comments_are_checked() {
+        with("comments", r#"["coment"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "transparent: the grammar has no node kind \"blok\"")]
+    fn transparent_is_checked() {
+        with("transparent", r#"["module", "blok"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "widen_to: the grammar has no node kind \"decorated\"")]
+    fn widen_to_is_checked() {
+        with("widen_to", r#"["decorated"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "verbatim: the grammar has no node kind \"string_contents\"")]
+    fn verbatim_is_checked() {
+        with("verbatim", r#"["string_contents"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "containers: tags.scm captures no definition.klass")]
+    fn containers_are_checked_against_the_tags_query() {
+        with("containers", r#"["klass"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "merge_adjacent: tags.scm captures no definition.method")]
+    fn merge_adjacent_is_checked_against_the_tags_query() {
+        with("merge_adjacent", r#"["method"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "keep_name: tags.scm captures no definition.instance")]
+    fn keep_name_is_checked_against_the_tags_query() {
+        with("keep_name", r#"["instance"]"#);
+    }
 }
