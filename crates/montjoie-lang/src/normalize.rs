@@ -17,9 +17,11 @@
 //! - Nodes whose kind is in `comments` are skipped.
 //! - The language's [`Rule`](crate::Rule)s then apply: a node may be skipped, written
 //!   as its child, written under another kind, or written as `(` kind ` ~` and its
-//!   exact source text as a JSON string `)`; a token may be skipped; a leaf's text may
-//!   be transformed (an empty result is written `(` kind `)`). Rules match the kind the
-//!   grammar gives a node.
+//!   exact source text as a JSON string `)`; some of its children may be written in
+//!   the order of their own `shape` text; a token may be skipped; a leaf's text may be
+//!   transformed (an empty result is written `(` kind `)`). Rules match the kind the
+//!   grammar gives a node. Uncovered text is written in its place in source order,
+//!   whichever child is written beside it.
 //! - Leaf and source text has `\r\n` and a lone `\r` turned into `\n`. Bytes that are
 //!   not UTF-8 are written as U+FFFD in the text, but the hasher gets the raw bytes.
 //! - A definition of several sibling nodes is their texts joined by a space.
@@ -37,9 +39,10 @@
 //! placeholder = "$self" | "$hole" | "$missing" | "$" digits
 //! ```
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use tree_sitter::{Node, TreeCursor};
+use tree_sitter::Node;
 
 use crate::extract::{DefNodes, Extraction, extract, parse};
 use crate::hash::{Flavor, Hash, hasher};
@@ -145,16 +148,26 @@ enum Step<'r> {
     Node(&'r str),
 }
 
+/// How many sort keys may be computed one inside another. A node that `SortChildren`
+/// matches, met while this many keys are being computed around it, keeps its children
+/// in source order, so that nesting costs no unbounded stack; that can only make two
+/// texts differ, never make them equal.
+const MAX_SORT_NESTING: usize = 32;
+
 /// A node the walk has opened: its children are being written.
 struct Frame<'t> {
     node: Node<'t>,
+    /// Its children, in source order.
+    children: Vec<Node<'t>>,
+    /// Indices into `children`: `children[order[i]]` is written in the place of
+    /// `children[i]`. Source order unless `SortChildren` reorders some.
+    order: Vec<usize>,
+    /// How many children have been written.
+    next: usize,
     /// How far its children cover it.
     from: usize,
     /// Whether its kind is in `verbatim`.
     verbatim: bool,
-    /// How many levels the cursor went down to reach its first child: one, plus one
-    /// for each node unwrapped on the way to it.
-    levels: usize,
     /// Ids of its children that `KeepLoneTrailing` keeps.
     keep: Vec<usize>,
 }
@@ -169,6 +182,8 @@ struct Walker<'a, 't> {
     own_names: BTreeSet<usize>,
     /// Node ids of the nested definitions to the index of their definition.
     holes: BTreeMap<usize, u32>,
+    /// Node ids to their sort keys, each computed once.
+    keys: RefCell<BTreeMap<usize, String>>,
 }
 
 impl<'a, 't> Walker<'a, 't> {
@@ -202,21 +217,21 @@ impl<'a, 't> Walker<'a, 't> {
             def,
             own_names,
             holes,
+            keys: RefCell::new(BTreeMap::new()),
         })
     }
 
     /// The decision for one node. Every per-node rule belongs here. Returns the node
-    /// to write, which `Unwrap` rules may have replaced by a descendant, how many
-    /// nodes were unwrapped to reach it, and what to do with it. `parent` is the
+    /// to write, which `Unwrap` rules may have replaced by a descendant, its parent
+    /// (the last node unwrapped, if any), and what to do with it. `parent` is the
     /// node's parent when known; `keep` the ids of tokens that `DropToken` spares.
     fn step(
         &self,
         mut node: Node<'t>,
         mut parent: Option<Node<'t>>,
         keep: &[usize],
-    ) -> (Node<'t>, usize, Step<'a>) {
+    ) -> (Node<'t>, Option<Node<'t>>, Step<'a>) {
         let config = &self.lang.config;
-        let mut unwrapped = 0;
         let step = loop {
             if let Some(&h) = self.holes.get(&node.id()) {
                 break Step::Hole(h);
@@ -233,14 +248,13 @@ impl<'a, 't> Walker<'a, 't> {
                 Decision::Unwrap(child) => {
                     parent = Some(node);
                     node = child;
-                    unwrapped += 1;
                 }
                 Decision::Keep(alias) => {
                     if config.identifiers.iter().any(|k| k == node.kind()) {
                         break Step::Identifier;
                     } else if !node.is_named()
                         && node.child_count() == 0
-                        && self.rules.drops_token(node.kind())
+                        && self.rules.drops_token(node, parent)
                         && !keep.contains(&node.id())
                     {
                         break Step::Skip;
@@ -249,70 +263,141 @@ impl<'a, 't> Walker<'a, 't> {
                 }
             }
         };
-        (node, unwrapped, step)
+        (node, parent, step)
     }
 
     fn is_verbatim(&self, node: Node) -> bool {
         self.lang.config.verbatim.iter().any(|k| k == node.kind())
     }
 
-    /// Writes the normalised form to `sink`, iteratively so that depth costs no stack.
+    /// Writes the normalised form to `sink`.
     fn walk(&self, idents: Idents, sink: &mut impl Sink) {
+        self.walk_nodes(&self.def.nodes, None, &[], idents, 0, sink);
+    }
+
+    /// Writes `tops` joined by spaces, iteratively so that depth costs no stack.
+    /// `parent` and `keep` are those of the node the tops are children of, if any;
+    /// `nesting` is how many sort keys are being computed around this walk.
+    fn walk_nodes(
+        &self,
+        tops: &[Node<'t>],
+        parent: Option<Node<'t>>,
+        keep: &[usize],
+        idents: Idents,
+        nesting: usize,
+        sink: &mut impl Sink,
+    ) {
         let mut state = State {
             idents,
             holes_written: BTreeSet::new(),
             identifiers: BTreeMap::new(),
         };
-        for (i, &top) in self.def.nodes.iter().enumerate() {
+        for (i, &top) in tops.iter().enumerate() {
             if i > 0 {
                 sink.put(" ");
             }
-            let mut cursor = top.walk();
             // The open nodes, from the outermost.
             let mut frames: Vec<Frame> = Vec::new();
-            let mut descend = self.visit(&mut cursor, None, &[], false, &mut state, sink);
+            let mut open = self.visit(top, parent, keep, false, &mut state, sink);
             loop {
-                if let Some((node, unwrapped)) = descend {
-                    // `visit` has moved the cursor down to `node`.
-                    frames.push(Frame {
-                        node,
-                        from: node.start_byte(),
-                        verbatim: self.is_verbatim(node),
-                        levels: unwrapped + 1,
-                        keep: self.rules.kept_tokens(node),
-                    });
-                    // `visit` descends only into a node with children.
-                    cursor.goto_first_child();
-                } else {
-                    while !frames.is_empty() {
-                        if cursor.goto_next_sibling() {
-                            break;
-                        }
-                        let Some(frame) = frames.pop() else { break };
-                        cursor.goto_parent();
-                        self.write_gap(frame.from, frame.node.end_byte(), frame.verbatim, sink);
-                        sink.put(")");
-                        for _ in 1..frame.levels {
-                            cursor.goto_parent();
-                        }
-                    }
+                if let Some((node, parent)) = open.take() {
+                    frames.push(self.open(node, parent, nesting));
                 }
                 let Some(frame) = frames.last_mut() else {
                     break;
                 };
-                let node = cursor.node();
-                self.write_gap(frame.from, node.start_byte(), frame.verbatim, sink);
-                frame.from = node.end_byte().max(frame.from);
-                descend = self.visit(
-                    &mut cursor,
-                    Some(frame.node),
-                    &frame.keep,
-                    true,
-                    &mut state,
-                    sink,
-                );
+                let Some(&slot) = frame.children.get(frame.next) else {
+                    self.write_gap(frame.from, frame.node.end_byte(), frame.verbatim, sink);
+                    sink.put(")");
+                    frames.pop();
+                    continue;
+                };
+                let child = frame.children[frame.order[frame.next]];
+                frame.next += 1;
+                self.write_gap(frame.from, slot.start_byte(), frame.verbatim, sink);
+                frame.from = slot.end_byte().max(frame.from);
+                open = self.visit(child, Some(frame.node), &frame.keep, true, &mut state, sink);
             }
         }
+    }
+
+    /// The frame of a node whose children are to be written; `parent` is its parent.
+    fn open(&self, node: Node<'t>, parent: Option<Node<'t>>, nesting: usize) -> Frame<'t> {
+        let mut cursor = node.walk();
+        let children: Vec<Node<'t>> = node.children(&mut cursor).collect();
+        let keep = self.rules.kept_tokens(node);
+        let order = self.order(node, parent, &children, &keep, nesting);
+        Frame {
+            node,
+            children,
+            order,
+            next: 0,
+            from: node.start_byte(),
+            verbatim: self.is_verbatim(node),
+            keep,
+        }
+    }
+
+    /// The order `node`'s children are written in: source order, except where a
+    /// `SortChildren` rule matches. Then each run of children of the rule's kinds,
+    /// broken only by a named child of another kind that is not a comment, is ordered
+    /// by the children's `shape` text; every other child stays in its place.
+    fn order(
+        &self,
+        node: Node<'t>,
+        parent: Option<Node<'t>>,
+        children: &[Node<'t>],
+        keep: &[usize],
+        nesting: usize,
+    ) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..children.len()).collect();
+        let Some(kinds) = self.rules.sorted_kinds(node, parent) else {
+            return order;
+        };
+        if nesting >= MAX_SORT_NESTING {
+            return order;
+        }
+        let mut run: Vec<usize> = Vec::new();
+        for i in 0..=children.len() {
+            match children.get(i) {
+                Some(c) if kinds.iter().any(|k| k == c.kind()) => {
+                    run.push(i);
+                    continue;
+                }
+                Some(c) if !c.is_named() || self.rules.is_comment(*c) => continue,
+                _ => {}
+            }
+            if run.len() > 1 {
+                let mut keyed: Vec<(String, usize)> = run
+                    .iter()
+                    .map(|&j| (self.key(children[j], node, keep, nesting), j))
+                    .collect();
+                keyed.sort();
+                for (&slot, (_, j)) in run.iter().zip(keyed) {
+                    order[slot] = j;
+                }
+            }
+            run.clear();
+        }
+        order
+    }
+
+    /// The sort key of `node`, a child of `parent`: its `shape` text.
+    fn key(&self, node: Node<'t>, parent: Node<'t>, keep: &[usize], nesting: usize) -> String {
+        if let Some(key) = self.keys.borrow().get(&node.id()) {
+            return key.clone();
+        }
+        let mut key = String::new();
+        self.walk_nodes(
+            &[node],
+            Some(parent),
+            keep,
+            Idents::Keep,
+            nesting + 1,
+            &mut key,
+        );
+        self.keys.borrow_mut().insert(node.id(), key.clone());
+        key
     }
 
     /// Writes the source between `from` and `to` that no child node covers, as a
@@ -331,21 +416,20 @@ impl<'a, 't> Walker<'a, 't> {
         sink.put("\"");
     }
 
-    /// Writes the cursor's node, preceded by a space if `spaced` and anything is
-    /// written. When the walk should descend, returns the node whose children it has
-    /// opened, with the cursor moved down to it, and how many nodes were unwrapped to
-    /// reach it.
+    /// Writes `node`, preceded by a space if `spaced` and anything is written. When
+    /// the walk should descend, returns the node whose children it has opened, which
+    /// `Unwrap` rules may have made a descendant of `node`, and that node's parent.
     fn visit(
         &self,
-        cursor: &mut TreeCursor<'t>,
+        node: Node<'t>,
         parent: Option<Node<'t>>,
         keep: &[usize],
         spaced: bool,
         state: &mut State<'a>,
         sink: &mut impl Sink,
-    ) -> Option<(Node<'t>, usize)> {
+    ) -> Option<(Node<'t>, Option<Node<'t>>)> {
         let space = if spaced { " " } else { "" };
-        let (node, unwrapped, step) = self.step(cursor.node(), parent, keep);
+        let (node, parent, step) = self.step(node, parent, keep);
         match step {
             Step::Skip => {}
             Step::Hole(h) => {
@@ -385,57 +469,12 @@ impl<'a, 't> Walker<'a, 't> {
             }
             Step::Node(kind) => {
                 sink.put(space);
-                if node.child_count() > 0
-                    && unwrapped > 0
-                    && !self.descend_unwrapped(cursor, node, unwrapped)
-                {
-                    // Cannot happen while `Unwrap` picks the one named child that is
-                    // not a comment; if it did, the node is written as it is.
-                    let node = cursor.node();
-                    return self
-                        .write_node(node, node.kind(), sink)
-                        .then_some((node, 0));
-                }
                 if self.write_node(node, kind, sink) {
-                    return Some((node, unwrapped));
+                    return Some((node, parent));
                 }
             }
         }
         None
-    }
-
-    /// Moves `cursor` down `levels` unwrapped nodes, at each level to the one named
-    /// child that is not a comment, and returns whether it reached `target`. If not,
-    /// the cursor is left where it started.
-    fn descend_unwrapped(
-        &self,
-        cursor: &mut TreeCursor<'t>,
-        target: Node<'t>,
-        levels: usize,
-    ) -> bool {
-        let start = cursor.node().id();
-        let mut down = 0;
-        let reached = 'walk: {
-            for _ in 0..levels {
-                if !cursor.goto_first_child() {
-                    break 'walk false;
-                }
-                down += 1;
-                while !cursor.node().is_named() || self.rules.is_comment(cursor.node()) {
-                    if !cursor.goto_next_sibling() {
-                        break 'walk false;
-                    }
-                }
-            }
-            cursor.node().id() == target.id()
-        };
-        if !reached {
-            for _ in 0..down {
-                cursor.goto_parent();
-            }
-            debug_assert_eq!(cursor.node().id(), start);
-        }
-        reached
     }
 
     /// Writes a node under `kind` by the plain rules and `LeafText`; returns whether
@@ -523,14 +562,14 @@ fn escape_into(out: &mut String, s: &str) {
 mod tests {
     use super::{Idents, normalized_text};
     use crate::extract::analyze;
-    use crate::registry::{Language, by_name, for_test};
+    use crate::registry::{Language, TEST_GRAMMAR, by_name, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class
 (function_definition name: (identifier) @name) @definition.function
 "#;
 
-    /// A language on the Python grammar with the given `keep_name` and `merge_adjacent`.
+    /// A language on the test grammar with the given `keep_name` and `merge_adjacent`.
     fn lang(keep_name: &str, merge_adjacent: &str) -> Language {
         let config = format!(
             r#"name = "synthetic"
@@ -546,10 +585,10 @@ merge_adjacent = {merge_adjacent}
 keep_name = {keep_name}
 "#
         );
-        for_test("synthetic", "python", &config, TAGS)
+        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
     }
 
-    /// A language on the Python grammar with no rules but these.
+    /// A language on the test grammar with no rules but these.
     fn with_rules(rules: &str) -> Language {
         let config = format!(
             r#"name = "synthetic"
@@ -565,7 +604,7 @@ merge_adjacent = []
 keep_name = []
 {rules}"#
         );
-        for_test("synthetic", "python", &config, TAGS)
+        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
     }
 
     /// The module's text under `rules`.
@@ -617,7 +656,7 @@ keep_name = []
     }
 
     fn py() -> &'static Language {
-        by_name("python").unwrap()
+        by_name(TEST_GRAMMAR).unwrap()
     }
 
     fn shape(src: &str) -> crate::hash::Hash {
@@ -659,7 +698,7 @@ keep_name = []
         let l = lang("[]", "[]");
         let t = text(&l, "X = ' \\n'\n", 0, Idents::Keep);
         assert!(t.contains("(string_content (escape_sequence"), "{t}");
-        // Python lists `string_content`: the same text is kept exactly.
+        // The test grammar's language lists `string_content`: the same text is kept exactly.
         let t = text(py(), "X = ' \\n'\n", 1, Idents::Keep);
         assert!(t.contains("(string_content ~\" \" (escape_sequence"), "{t}");
     }
@@ -909,23 +948,110 @@ with_child = "named_expression"
     }
 
     #[test]
-    fn a_failed_unwrap_descent_stops_and_leaves_the_cursor() {
-        use crate::extract::{extract, parse};
-        let l = with_rules(UNWRAP);
-        let src = b"((a))\n";
-        let tree = parse(&l, src);
-        let extraction = extract(&l, src, &tree);
-        let walker = super::Walker::new(&l, src, &extraction, 0).unwrap();
-        let outer = tree.root_node().child(0).unwrap().child(0).unwrap();
-        assert_eq!(outer.kind(), "parenthesized_expression");
-        let a = outer.named_child(0).unwrap().named_child(0).unwrap();
-        let mut cursor = outer.walk();
-        // Too few levels, too many, and a target that is not on the way: all refused.
-        assert!(!walker.descend_unwrapped(&mut cursor, a, 1));
-        assert!(!walker.descend_unwrapped(&mut cursor, a, 3));
-        assert!(!walker.descend_unwrapped(&mut cursor, outer, 2));
-        assert_eq!(cursor.node().id(), outer.id());
-        assert!(walker.descend_unwrapped(&mut cursor, a, 2));
-        assert_eq!(cursor.node().id(), a.id());
+    fn drop_token_parents_limit_where_a_token_is_dropped() {
+        let rules = r#"
+[[rules]]
+kind = "drop_token"
+tokens = [","]
+parents = ["argument_list"]
+"#;
+        assert_eq!(module(rules, "f(a, b,)\n"), module(rules, "f(a, b)\n"));
+        assert!(!module(rules, "f(a, b)\n").contains(r#"",""#));
+        assert_ne!(
+            module(rules, "x = [a, b,]\n"),
+            module(rules, "x = [a, b]\n")
+        );
+        assert!(module(rules, "x = [a, b]\n").contains(r#"",""#));
+        // Without parents, everywhere.
+        assert_eq!(
+            module(DROP_COMMA, "x = [a, b,]\n"),
+            module(DROP_COMMA, "x = [a, b]\n")
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the grammar has no node kind \"nope\"")]
+    fn drop_token_parents_are_checked() {
+        with_rules("[[rules]]\nkind = \"drop_token\"\ntokens = [\",\"]\nparents = [\"nope\"]\n");
+    }
+
+    const SORT_LIST: &str = r#"
+[[rules]]
+kind = "sort_children"
+node = "list"
+children = ["identifier", "list"]
+"#;
+
+    #[test]
+    fn sort_children_orders_runs_and_leaves_the_rest_in_place() {
+        let m = |src: &str| module(SORT_LIST, src);
+        // Tokens stay in their places; the identifiers are written in order.
+        assert_eq!(
+            m("[b, a]\n"),
+            r#"(module (expression_statement (list "[" (identifier ="a") "," (identifier ="b") "]")))"#
+        );
+        // Another named child ends a run: each side is sorted on its own.
+        assert_eq!(m("[b, a, 1, d, c]\n"), m("[a, b, 1, c, d]\n"));
+        assert_ne!(m("[b, 1, a]\n"), m("[a, 1, b]\n"));
+        assert_ne!(m("[a, 1, b]\n"), m("[1, a, b]\n"));
+        // A comment does not end a run.
+        assert_eq!(m("[b, # x\n a]\n"), m("[a, b]\n"));
+        // Nested sorted nodes are sorted by their own sorted text.
+        assert_eq!(m("[[d, c], [b, a]]\n"), m("[[a, b], [c, d]]\n"));
+        // Without the rule, order is kept.
+        assert_ne!(module("", "[b, a]\n"), module("", "[a, b]\n"));
+        // Only the kinds named are sorted.
+        assert_ne!(m("[b(), a()]\n"), m("[a(), b()]\n"));
+    }
+
+    #[test]
+    fn sort_children_numbers_identifiers_in_the_sorted_order() {
+        let l = with_rules(SORT_LIST);
+        let skeleton = |src: &str| text(&l, src, 0, Idents::Indexed);
+        assert_eq!(skeleton("[b, a]\n"), skeleton("[a, b]\n"));
+        assert_eq!(
+            skeleton("[b, a]\n"),
+            r#"(module (expression_statement (list "[" $1 "," $2 "]")))"#
+        );
+        // The hashes agree with the texts.
+        let shape = |src: &str| analyze(&l, src.as_bytes()).defs[0].shape;
+        assert_eq!(shape("[b, a]\n"), shape("[a, b]\n"));
+        assert_ne!(shape("[b, a]\n"), shape("[a, c]\n"));
+    }
+
+    #[test]
+    fn sort_children_parent_is_a_condition() {
+        let rules = r#"
+[[rules]]
+kind = "sort_children"
+node = "list"
+children = ["identifier"]
+parent = "argument_list"
+"#;
+        assert_eq!(module(rules, "f([b, a])\n"), module(rules, "f([a, b])\n"));
+        assert_ne!(module(rules, "x = [b, a]\n"), module(rules, "x = [a, b]\n"));
+    }
+
+    #[test]
+    fn deeply_nested_sorted_nodes_do_not_overflow() {
+        let deep = |a: &str, b: &str| {
+            let n = 2000;
+            format!("{}[{a}, {b}]{}\n", "[".repeat(n), "]".repeat(n))
+        };
+        let t = module(SORT_LIST, &deep("b", "a"));
+        assert!(t.contains(r#"(identifier ="a") "," (identifier ="b")"#));
+        assert_eq!(t, module(SORT_LIST, &deep("b", "a")));
+    }
+
+    #[test]
+    #[should_panic(expected = "the grammar has no node kind \"nope\"")]
+    fn sort_children_kinds_are_checked() {
+        with_rules("[[rules]]\nkind = \"sort_children\"\nnode = \"list\"\nchildren = [\"nope\"]\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "needs children")]
+    fn sort_children_needs_children() {
+        with_rules("[[rules]]\nkind = \"sort_children\"\nnode = \"list\"\nchildren = []\n");
     }
 }

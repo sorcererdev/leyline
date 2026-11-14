@@ -5,19 +5,25 @@ use serde::Deserialize;
 /// For each node the walker applies, in this order: skip it if a comment; `Source`;
 /// `DropNode`; `Unwrap` (then treats the child as the node, repeating); `Alias`; and
 /// for its tokens and leaves, `DropToken` (except where `KeepLoneTrailing` keeps the
-/// token) and `LeafText`. Counting "named children" ignores comments.
+/// token) and `LeafText`. When it writes a node's children, `SortChildren` may
+/// reorder them. Counting "named children" ignores comments.
 ///
 /// A rule must never make two definitions that could behave differently hash the same.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Rule {
-    /// Skip anonymous tokens with these texts.
-    DropToken { tokens: Vec<String> },
+    /// Skip anonymous tokens with these texts; when `parents` is given, only among
+    /// the children of nodes of those kinds.
+    DropToken {
+        tokens: Vec<String>,
+        #[serde(default)]
+        parents: Vec<String>,
+    },
     /// Keep a `token` that `DropToken` would skip when it is the only one of its text
     /// among the children of a node of one of the `parents` kinds and it ends a list
     /// there: what follows it, comments aside, is nothing, an anonymous token, or a
-    /// node in a different field from the node before it. In Python `x[a,]` indexes
-    /// with a one-item tuple and `x[a]` does not.
+    /// node in a different field from the node before it. For example, where `x[a,]`
+    /// indexes with a one-item tuple and `x[a]` does not.
     KeepLoneTrailing { token: String, parents: Vec<String> },
     /// Skip a node of this kind when every condition given holds.
     DropNode {
@@ -62,6 +68,18 @@ pub enum Rule {
         /// The text becomes empty.
         #[serde(default)]
         clear: bool,
+    },
+    /// Write the children of a node of this kind that are of the `children` kinds in
+    /// order of their own normalised text (with identifiers as their text), when every
+    /// condition given holds. Each run of such children is sorted on its own: a named
+    /// child of any other kind that is not a comment ends a run. Anonymous tokens and
+    /// comments stay where they are. Only for nodes where the order of those children
+    /// cannot change what the code does.
+    SortChildren {
+        node: String,
+        children: Vec<String>,
+        /// The node's parent is of this kind.
+        parent: Option<String>,
     },
     /// Write the node as `(kind ~"its exact source text")`, without descending,
     /// when it has a direct anonymous child token with the text `with_token`, or a

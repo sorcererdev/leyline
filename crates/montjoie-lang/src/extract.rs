@@ -322,14 +322,14 @@ fn to_u32(n: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::analyze;
-    use crate::registry::{Language, for_test};
+    use crate::registry::{Language, TEST_GRAMMAR, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class
 (function_definition name: (identifier) @name) @definition.function
 "#;
 
-    /// A language on the Python grammar with the given generic fields and tags query.
+    /// A language on the test grammar with the given generic fields and tags query.
     fn lang(containers: &str, merge_adjacent: &str, name_trim: &str, tags: &str) -> Language {
         let config = format!(
             r#"name = "synthetic"
@@ -346,7 +346,7 @@ keep_name = []
 name_trim = "{name_trim}"
 "#
         );
-        for_test("synthetic", "python", &config, tags)
+        for_test("synthetic", TEST_GRAMMAR, &config, tags)
     }
 
     fn names(lang: &Language, src: &str) -> Vec<String> {

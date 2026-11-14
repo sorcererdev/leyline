@@ -109,10 +109,17 @@ impl<'r> Rules<'r> {
         Decision::Keep(alias)
     }
 
-    /// Whether `DropToken` skips an anonymous token of this kind.
-    pub(crate) fn drops_token(&self, kind: &str) -> bool {
+    /// Whether `DropToken` skips an anonymous token of this kind, a child of `parent`
+    /// when the caller knows it.
+    pub(crate) fn drops_token(&self, token: Node, parent: Option<Node>) -> bool {
         self.rules().iter().any(|rule| match rule {
-            Rule::DropToken { tokens } => tokens.iter().any(|t| t == kind),
+            Rule::DropToken { tokens, parents } => {
+                tokens.iter().any(|t| t == token.kind())
+                    && (parents.is_empty()
+                        || parent
+                            .or_else(|| token.parent())
+                            .is_some_and(|p| parents.iter().any(|k| k == p.kind())))
+            }
             _ => false,
         })
     }
@@ -158,6 +165,31 @@ impl<'r> Rules<'r> {
             }
         }
         kept
+    }
+
+    /// The child kinds of the first `SortChildren` rule that matches `node`, whose
+    /// parent is `parent` when the caller knows it.
+    pub(crate) fn sorted_kinds<'t>(
+        &self,
+        node: Node<'t>,
+        parent: Option<Node<'t>>,
+    ) -> Option<&'r [String]> {
+        self.rules().iter().find_map(|rule| match rule {
+            Rule::SortChildren {
+                node: k,
+                children,
+                parent: want,
+            } if k == node.kind()
+                && want.as_ref().is_none_or(|w| {
+                    parent
+                        .or_else(|| node.parent())
+                        .is_some_and(|p| p.kind() == w)
+                }) =>
+            {
+                Some(children.as_slice())
+            }
+            _ => None,
+        })
     }
 
     /// `text` after every `LeafText` rule for a leaf of this kind.
@@ -239,7 +271,10 @@ pub(crate) fn check_rules(name: &str, grammar: &tree_sitter::Language, rules: &[
     };
     for rule in rules {
         match rule {
-            Rule::DropToken { tokens } => tokens.iter().for_each(|t| check(t)),
+            Rule::DropToken { tokens, parents } => {
+                tokens.iter().for_each(|t| check(t));
+                parents.iter().for_each(|p| check(p));
+            }
             Rule::KeepLoneTrailing { token, parents } => {
                 check(token);
                 parents.iter().for_each(|p| check(p));
@@ -269,6 +304,19 @@ pub(crate) fn check_rules(name: &str, grammar: &tree_sitter::Language, rules: &[
                     .into_iter()
                     .flatten()
                     .for_each(|k| check(k));
+            }
+            Rule::SortChildren {
+                node,
+                children,
+                parent,
+            } => {
+                check(node);
+                assert!(
+                    !children.is_empty(),
+                    "languages/{name}/language.toml: rules: a sort_children rule for {node:?} needs children"
+                );
+                children.iter().for_each(|k| check(k));
+                parent.iter().for_each(|k| check(k));
             }
             Rule::Alias { node, .. } | Rule::LeafText { node, .. } => check(node),
             Rule::Source {

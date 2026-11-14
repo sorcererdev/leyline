@@ -75,6 +75,11 @@ fn build(
     }
 }
 
+/// The registered language whose grammar and data the unit tests of the generic
+/// machinery use.
+#[cfg(test)]
+pub(crate) const TEST_GRAMMAR: &str = "python";
+
 /// A language that is not registered, for tests of the generic machinery: the
 /// grammar of the registered language `grammar_of` with its own config and tags query.
 #[cfg(test)]
