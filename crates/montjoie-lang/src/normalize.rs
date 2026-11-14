@@ -41,6 +41,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use tree_sitter::Node;
 
@@ -97,6 +98,50 @@ trait Sink {
     /// The body of a leaf's JSON string, from its source bytes with line endings
     /// already normalised.
     fn put_leaf(&mut self, bytes: &[u8]);
+    /// Whether the sink wants no more: the walk then stops early.
+    fn is_full(&self) -> bool {
+        false
+    }
+}
+
+/// The longest sort key, in bytes. A key is the start of a child's `shape` text; two
+/// children whose texts agree this far tie and keep their source order, which can only
+/// make two texts differ, never make them equal.
+const MAX_KEY_BYTES: usize = 4096;
+
+/// A sort key: a `String` sink that fills up at [`MAX_KEY_BYTES`].
+struct Key(String);
+
+impl Key {
+    fn cut(&mut self) {
+        if self.0.len() > MAX_KEY_BYTES {
+            let mut end = MAX_KEY_BYTES;
+            while !self.0.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.0.truncate(end);
+        }
+    }
+}
+
+impl Sink for Key {
+    fn put(&mut self, s: &str) {
+        if !self.is_full() {
+            self.0.put(s);
+            self.cut();
+        }
+    }
+
+    fn put_leaf(&mut self, bytes: &[u8]) {
+        if !self.is_full() {
+            self.0.put_leaf(bytes);
+            self.cut();
+        }
+    }
+
+    fn is_full(&self) -> bool {
+        self.0.len() >= MAX_KEY_BYTES
+    }
 }
 
 impl Sink for String {
@@ -150,8 +195,10 @@ enum Step<'r> {
 
 /// How many sort keys may be computed one inside another. A node that `SortChildren`
 /// matches, met while this many keys are being computed around it, keeps its children
-/// in source order, so that nesting costs no unbounded stack; that can only make two
-/// texts differ, never make them equal.
+/// in source order, so that nesting costs no unbounded stack. Keys are memoised, so a
+/// key computed at a deeper nesting, where such a node kept source order, may be reused
+/// at a shallower one. Both are deterministic and can only make two texts differ,
+/// never make them equal. Time and memory are bounded by [`MAX_KEY_BYTES`].
 const MAX_SORT_NESTING: usize = 32;
 
 /// A node the walk has opened: its children are being written.
@@ -183,7 +230,7 @@ struct Walker<'a, 't> {
     /// Node ids of the nested definitions to the index of their definition.
     holes: BTreeMap<usize, u32>,
     /// Node ids to their sort keys, each computed once.
-    keys: RefCell<BTreeMap<usize, String>>,
+    keys: RefCell<BTreeMap<usize, Rc<str>>>,
 }
 
 impl<'a, 't> Walker<'a, 't> {
@@ -293,6 +340,9 @@ impl<'a, 't> Walker<'a, 't> {
             identifiers: BTreeMap::new(),
         };
         for (i, &top) in tops.iter().enumerate() {
+            if sink.is_full() {
+                return;
+            }
             if i > 0 {
                 sink.put(" ");
             }
@@ -300,6 +350,9 @@ impl<'a, 't> Walker<'a, 't> {
             let mut frames: Vec<Frame> = Vec::new();
             let mut open = self.visit(top, parent, keep, false, &mut state, sink);
             loop {
+                if sink.is_full() {
+                    return;
+                }
                 if let Some((node, parent)) = open.take() {
                     frames.push(self.open(node, parent, nesting));
                 }
@@ -368,7 +421,7 @@ impl<'a, 't> Walker<'a, 't> {
                 _ => {}
             }
             if run.len() > 1 {
-                let mut keyed: Vec<(String, usize)> = run
+                let mut keyed: Vec<(Rc<str>, usize)> = run
                     .iter()
                     .map(|&j| (self.key(children[j], node, keep, nesting), j))
                     .collect();
@@ -382,12 +435,13 @@ impl<'a, 't> Walker<'a, 't> {
         order
     }
 
-    /// The sort key of `node`, a child of `parent`: its `shape` text.
-    fn key(&self, node: Node<'t>, parent: Node<'t>, keep: &[usize], nesting: usize) -> String {
+    /// The sort key of `node`, a child of `parent`: its `shape` text, cut at
+    /// [`MAX_KEY_BYTES`].
+    fn key(&self, node: Node<'t>, parent: Node<'t>, keep: &[usize], nesting: usize) -> Rc<str> {
         if let Some(key) = self.keys.borrow().get(&node.id()) {
-            return key.clone();
+            return Rc::clone(key);
         }
-        let mut key = String::new();
+        let mut key = Key(String::new());
         self.walk_nodes(
             &[node],
             Some(parent),
@@ -396,7 +450,8 @@ impl<'a, 't> Walker<'a, 't> {
             nesting + 1,
             &mut key,
         );
-        self.keys.borrow_mut().insert(node.id(), key.clone());
+        let key: Rc<str> = key.0.into();
+        self.keys.borrow_mut().insert(node.id(), Rc::clone(&key));
         key
     }
 
@@ -1041,6 +1096,39 @@ parent = "argument_list"
         let t = module(SORT_LIST, &deep("b", "a"));
         assert!(t.contains(r#"(identifier ="a") "," (identifier ="b")"#));
         assert_eq!(t, module(SORT_LIST, &deep("b", "a")));
+    }
+
+    /// Runs `f` on a thread with a 512 KiB stack.
+    fn on_small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn sort_keys_are_bounded_for_a_self_nesting_sorted_kind() {
+        // Every list holds an identifier and the next list: each level sorts a run of
+        // two, whose keys would otherwise be the whole text below it.
+        let deep = |n: usize, a: &str| format!("{}{a}{}\n", "[x, ".repeat(n), "]".repeat(n));
+        let t = on_small_stack(move || module(SORT_LIST, &deep(20_000, "a")));
+        assert!(t.contains(r#"(list "[" (identifier ="a") "," (identifier ="x") "]")"#));
+        let m = |src: &str| module(SORT_LIST, src);
+        assert_eq!(m(&deep(2_000, "a")), m(&deep(2_000, "a")));
+        assert_ne!(m(&deep(2_000, "a")), m(&deep(2_000, "b")));
+    }
+
+    #[test]
+    fn sort_keys_cut_at_the_limit_tie_and_keep_source_order() {
+        // Two identifiers that agree on their first 4,096 key bytes and differ after.
+        let long = "a".repeat(5000);
+        let (b, c) = (format!("{long}b"), format!("{long}c"));
+        let m = |src: &str| module(SORT_LIST, src);
+        assert_ne!(m(&format!("[{c}, {b}]\n")), m(&format!("[{b}, {c}]\n")));
+        // Keys that differ within the limit still sort.
+        assert_eq!(m("[c, b]\n"), m("[b, c]\n"));
     }
 
     #[test]
