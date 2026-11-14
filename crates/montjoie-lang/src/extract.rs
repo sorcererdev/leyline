@@ -1,0 +1,305 @@
+//! Finding the addressable definitions of a source file.
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator, Tree};
+
+use crate::config::LanguageConfig;
+use crate::hash::Hash;
+use crate::registry::Language;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Definition {
+    /// Qualified within the file: `Shop.open`, `top#2`; empty for the module.
+    pub name: String,
+    /// `module`, or the tags capture after `definition.`.
+    pub kind: String,
+    /// Index into [`FileDefs::defs`].
+    pub parent: Option<u32>,
+    pub start_byte: u32,
+    pub end_byte: u32,
+    /// 1-based, inclusive.
+    pub start_line: u32,
+    /// 1-based, inclusive.
+    pub end_line: u32,
+    /// Some of the definition's source failed to parse.
+    pub partial: bool,
+    pub shape: Hash,
+    pub skeleton: Hash,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FileDefs {
+    pub language: String,
+    pub norm_version: u32,
+    /// `defs[0]` is the module; the rest follow in source order.
+    pub defs: Vec<Definition>,
+}
+
+/// The definitions of `source`.
+pub fn analyze(lang: &Language, source: &[u8]) -> FileDefs {
+    let tree = parse(lang, source);
+    extract(lang, source, &tree).defs
+}
+
+/// The tree-sitter nodes behind one [`Definition`].
+pub(crate) struct DefNodes<'t> {
+    /// One or more sibling nodes, in source order; the root for the module.
+    pub nodes: Vec<Node<'t>>,
+    /// The nodes of the definition's own name; empty for the module.
+    pub names: Vec<Node<'t>>,
+    /// Indices into [`FileDefs::defs`] of the definitions directly inside this one.
+    pub holes: Vec<u32>,
+}
+
+/// [`FileDefs`] with the nodes of each definition, index for index.
+pub(crate) struct Extraction<'t> {
+    pub defs: FileDefs,
+    #[expect(dead_code, reason = "read by the hashing in a later task")]
+    pub nodes: Vec<DefNodes<'t>>,
+}
+
+pub(crate) fn parse(lang: &Language, source: &[u8]) -> Tree {
+    let mut parser = Parser::new();
+    parser
+        .set_language(lang.grammar())
+        .unwrap_or_else(|e| panic!("{}: grammar does not load: {e}", lang.name));
+    parser
+        .parse(source, None)
+        .expect("parsing without a timeout or cancellation always yields a tree")
+}
+
+/// A match of a `definition.*` pattern of the tags query.
+struct Candidate<'t> {
+    /// The captured node, widened.
+    node: Node<'t>,
+    names: Vec<Node<'t>>,
+    name: String,
+    kind: String,
+}
+
+pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Extraction<'t> {
+    let config = &lang.config;
+    let root = tree.root_node();
+    let candidates = candidates(lang, source, tree);
+
+    let mut defs = vec![Definition {
+        name: String::new(),
+        kind: "module".to_string(),
+        parent: None,
+        start_byte: 0,
+        end_byte: to_u32(source.len()),
+        start_line: 1,
+        end_line: line_count(source),
+        partial: root.has_error(),
+        shape: Hash([0; 32]),
+        skeleton: Hash([0; 32]),
+    }];
+    let mut nodes = vec![DefNodes {
+        nodes: vec![root],
+        names: Vec::new(),
+        holes: Vec::new(),
+    }];
+    // Widened node id to the definition it belongs to.
+    let mut owner: BTreeMap<usize, u32> = BTreeMap::new();
+    // Parent index to its latest child and that child's own name, for merging.
+    let mut last_child: BTreeMap<u32, (u32, String)> = BTreeMap::new();
+    // (parent, own name) to how many siblings have that name so far.
+    let mut seen: BTreeMap<(u32, String), u32> = BTreeMap::new();
+
+    for c in candidates {
+        let Some(parent) = addressable_parent(config, root, c.node, &owner, &defs) else {
+            continue;
+        };
+        if let Some(&(prev, ref prev_name)) = last_child.get(&parent)
+            && *prev_name == c.name
+            && merges(config, &defs[prev as usize], &nodes[prev as usize], &c)
+        {
+            let (def, def_nodes) = (&mut defs[prev as usize], &mut nodes[prev as usize]);
+            def.end_byte = to_u32(c.node.end_byte());
+            def.end_line = end_line(c.node);
+            def.partial |= c.node.has_error();
+            def_nodes.nodes.push(c.node);
+            def_nodes.names.extend(c.names);
+            owner.insert(c.node.id(), prev);
+            continue;
+        }
+
+        let count = seen.entry((parent, c.name.clone())).or_insert(0);
+        *count += 1;
+        let parent_name = &defs[parent as usize].name;
+        let mut name = if parent_name.is_empty() {
+            c.name.clone()
+        } else {
+            format!("{parent_name}.{}", c.name)
+        };
+        if *count > 1 {
+            name = format!("{name}#{count}");
+        }
+
+        let index = to_u32(defs.len());
+        defs.push(Definition {
+            name,
+            kind: c.kind,
+            parent: Some(parent),
+            start_byte: to_u32(c.node.start_byte()),
+            end_byte: to_u32(c.node.end_byte()),
+            start_line: to_u32(c.node.start_position().row + 1),
+            end_line: end_line(c.node),
+            partial: c.node.has_error(),
+            shape: Hash([0; 32]),
+            skeleton: Hash([0; 32]),
+        });
+        nodes.push(DefNodes {
+            nodes: vec![c.node],
+            names: c.names,
+            holes: Vec::new(),
+        });
+        nodes[parent as usize].holes.push(index);
+        owner.insert(c.node.id(), index);
+        last_child.insert(parent, (index, c.name));
+    }
+
+    Extraction {
+        defs: FileDefs {
+            language: config.name.clone(),
+            norm_version: config.normalization_version,
+            defs,
+        },
+        nodes,
+    }
+}
+
+/// Every `definition.*` match with a name, widened, outermost first and in source order.
+fn candidates<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Vec<Candidate<'t>> {
+    let config = &lang.config;
+    let query = lang.tags();
+    let capture_names = query.capture_names();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(query, tree.root_node(), source);
+    let mut found = Vec::new();
+    while let Some(m) = matches.next() {
+        let mut def = None;
+        let mut names = Vec::new();
+        let mut unit = Vec::new();
+        for capture in m.captures() {
+            match capture_names[capture.index as usize] {
+                "name" => names.push(capture.node),
+                "unit.name" => unit.push(text(source, capture.node)),
+                capture_name => {
+                    if let Some(kind) = capture_name.strip_prefix("definition.") {
+                        def.get_or_insert((capture.node, kind));
+                    }
+                }
+            }
+        }
+        let (Some((mut node, kind)), Some(first_name)) = (def, names.first()) else {
+            continue;
+        };
+        let mut name = text(source, *first_name);
+        if !unit.is_empty() {
+            name.push(' ');
+            let words: Vec<&str> = unit.iter().flat_map(|u| u.split_whitespace()).collect();
+            name.push_str(&words.join(" "));
+        }
+        let name = name
+            .trim_matches(|ch| config.name_trim.contains(ch))
+            .to_string();
+        while let Some(parent) = node.parent()
+            && config.widen_to.iter().any(|k| k == parent.kind())
+        {
+            node = parent;
+        }
+        found.push(Candidate {
+            node,
+            names,
+            name,
+            kind: kind.to_string(),
+        });
+    }
+    found.sort_by_key(|c| {
+        (
+            c.node.start_byte(),
+            Reverse(c.node.end_byte()),
+            depth(c.node),
+        )
+    });
+    found.dedup_by_key(|c| c.node.id());
+    found
+}
+
+/// The definition a candidate is a member of, or `None` when the candidate is
+/// not addressable: some ancestor is neither transparent nor a container definition.
+fn addressable_parent(
+    config: &LanguageConfig,
+    root: Node,
+    node: Node,
+    owner: &BTreeMap<usize, u32>,
+    defs: &[Definition],
+) -> Option<u32> {
+    let mut parent = None;
+    let mut ancestor = node.parent();
+    while let Some(a) = ancestor
+        && a.id() != root.id()
+    {
+        if let Some(&def) = owner.get(&a.id())
+            && config.containers.contains(&defs[def as usize].kind)
+        {
+            parent.get_or_insert(def);
+        } else if !config.transparent.iter().any(|k| k == a.kind()) {
+            return None;
+        }
+        ancestor = a.parent();
+    }
+    Some(parent.unwrap_or(0))
+}
+
+/// Whether `c`, of the same name, continues the run of siblings ending at `prev`.
+fn merges(
+    config: &LanguageConfig,
+    prev: &Definition,
+    prev_nodes: &DefNodes,
+    c: &Candidate,
+) -> bool {
+    if prev.kind != c.kind || !config.merge_adjacent.contains(&c.kind) {
+        return false;
+    }
+    let mut next = prev_nodes.nodes.last().and_then(|n| n.next_named_sibling());
+    while let Some(n) = next
+        && config.comments.iter().any(|k| k == n.kind())
+    {
+        next = n.next_named_sibling();
+    }
+    next.is_some_and(|n| n.id() == c.node.id())
+}
+
+fn text(source: &[u8], node: Node) -> String {
+    String::from_utf8_lossy(&source[node.byte_range()]).into_owned()
+}
+
+fn depth(node: Node) -> usize {
+    std::iter::successors(node.parent(), |n| n.parent()).count()
+}
+
+/// The 1-based last line of `node`, not counting a line it ends at the start of.
+fn end_line(node: Node) -> u32 {
+    let end = node.end_position();
+    let start = node.start_position();
+    if end.column == 0 && end.row > start.row {
+        to_u32(end.row)
+    } else {
+        to_u32(end.row + 1)
+    }
+}
+
+/// The number of lines in `source`, at least 1.
+fn line_count(source: &[u8]) -> u32 {
+    let newlines = source.iter().filter(|&&b| b == b'\n').count();
+    let unterminated = usize::from(!source.ends_with(b"\n"));
+    to_u32((newlines + unterminated).max(1))
+}
+
+fn to_u32(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}

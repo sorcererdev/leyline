@@ -1,7 +1,14 @@
-//! Language registry: per-language data files, grammars and tag queries.
+//! Language registry: per-language data files, grammars and tag queries;
+//! and the addressable definitions of a source file.
 
+mod address;
 mod config;
+mod extract;
+mod hash;
 mod registry;
 
+pub use address::{address, parse_address};
 pub use config::{LanguageConfig, Rule};
+pub use extract::{Definition, FileDefs, analyze};
+pub use hash::Hash;
 pub use registry::{Language, all, by_name, for_path};
