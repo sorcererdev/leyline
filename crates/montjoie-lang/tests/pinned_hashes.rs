@@ -156,76 +156,76 @@ const HASKELL_PINNED: &[Pinned] = &[
     (
         "",
         "module",
-        "883bfb8d76d7609eb84c7fe5179758ff00cadb88c14c6ddda8acef56b276fbdc",
-        "4411c70f00f68c3afe5e64d2fbc07c5de74195f55982567f504a44bb039f83b2",
+        "be383f1df8f4ae08388177c9120c59267db68b4e1db24573f90c49ce20cac2b1",
+        "cc268cad2c5c4cd58176d90c29c354f52858de8354bc11d589577df72a4fa2a4",
     ),
     (
         "ring",
         "function",
-        "67048185261de27c2aab20f7af7fdf12547283f0f0696eb0209b7ed329750d7b",
-        "007fdda785cce4e4188fb1863fa4566f2061f6e27c3d95cc8e9de7b78676204a",
+        "bf2b5a826d2a51daf2fa61972f945a056926a4f34524b4608de1920963421999",
+        "4d8e5b532212a4396d3fd69e4889db48801b7b7d235739fa3ae4d06ebb8ac1e0",
     ),
     (
         "greeting",
         "function",
-        "4c7c6dff760107562d6d3704fff95c399d87eacb5b0e1f3acef0a1bbf9ab8249",
-        "5191246fea8c83eea984f41256b43c5976c9cc94d3d2cdb4a190eaf6a0918535",
+        "da182c1758d5a0de73ae87d4f2cde730319913f2cd177d28a5d79eb05720153f",
+        "f56b91ba7289e4b0e02fba9a996f5dbf8f8f82107820e5b8979ce4afdb74859d",
     ),
     (
         "Till",
         "type",
-        "c268f0a5b4618a9a8103190e7384e117a7d4df80d9e8aa60e5e31e9d07df7a9e",
-        "4e0ebfbdcf946a1c59196e5dfae59c1976290815ebdd045826cccf06da9241d6",
+        "466c70afc320994a3697331689357db6bae3acacec2266dd2119402861ceed8a",
+        "3a4c1671f9860783785ef8ad5a85a1e3a3047bc7558d9531b8198915269f3512",
     ),
     (
         "Priced",
         "class",
-        "3d7d42030f49e9ceac0dcd8cf47867beb29173effde1ed5d715fa08786734313",
-        "b69ae90497af512709396ff78a260ee04ae7872f21c576138bde61ac90e83f23",
+        "57d671557c4a1777b39e71414b54a565c84e3620a0ce94959c5248b730f41d2f",
+        "a205aa5ea2adc079719c432212fe2f5302cd19a7d16f64e23138b41fc0123085",
     ),
     (
         "Priced.price",
         "function",
-        "6afe458c7e1baf7574e8813f9781f011f43c62d5048c2521fe3ccf7edad3abd5",
-        "78fdccc49e175623ea52e4b19665ef7179458f11af1400063381a162c71a3aaa",
+        "6bfefcef6814b6b0bc9ec5c634a1b5d22881fa3b3697403588e2aa7d8cb496d4",
+        "c1a53e5e1c970a36a50937050f6cd130519e9bf687f53c0122ae15975a7ccc34",
     ),
     (
         "Priced Till",
         "instance",
-        "6ed8ee3255a5ef14e939c749cb3a672e548bef2afc8e9d1114d858a4b9930ad6",
-        "d04afa23b0af17b614489a8e045c305e2658877c464d7b376fd6f3efe7645ae9",
+        "7a1354f1bea2dc2ac69ea2d98060a856544942ea3dee3bd95e9640a42f8bd0b0",
+        "1761581c0b66dae0feb00b2e68f464e29346c761dff55d00b7bb9572d65c2a30",
     ),
     (
         "Priced Till.price",
         "function",
-        "a7a857078b63e3a166c788a8cd7735cca42d478acdc87317e926c407b6fa5032",
-        "9423eb353007533a823b8429016d574102ab5bea6062c2aae96385014d520356",
+        "bb58414f0a3c4ef411294dbcc30cacd8ae1a4569ebe82bd75b83a3d9478d79c6",
+        "9a4969daf9c6ef3bc197907f361ae8f2af04a9c92da2540fd5d2f415a340a854",
     ),
     (
         "<+>",
         "function",
-        "d93ec398cc5f2dcf1af2865ac08a008734cafdd88138278610d56e46f7f25d98",
-        "727b006131f7d243c72ccf104ab2effa85cea58726c44d41ba4436a80a716e35",
+        "45786ef04cd8cf190318038506599c58638d3e34645eddc829d57e152e665aac",
+        "9d67236807f2e054fdc02c7c0838fb85d0f01dd00596c299898790820fea9e48",
     ),
     (
         "plus",
         "function",
-        "bb8541e82de71098d43dafc911d25aa07d5a20ac6b09729a9d5839d451a337aa",
-        "4b21b68cf9bf0206ed7cb7d6e9b0818881795071585a3b78f5f9ec9f2e8c000b",
+        "d1752f06c2552eba6efddb177ee60947e4e747672040cd95446dc29679207dad",
+        "ae1b66c967aa533443279c40d208f03ab715537450f4325c2edf0ee60a68e9e4",
     ),
     (
         "classify",
         "function",
-        "39f710752d27cfe259d8afe64f213b06e4195e3a5d1124da499222ce575109a1",
-        "669b53e6bea5c06015973830e3f681a5c661518b3cc12dafeb579b1704153baa",
+        "13e3e4e0e8f951caa7f03d3f7e3bd65eaa863b837f4270dc079ffe1482e7df9e",
+        "03a67d16f43ae75a8b8d9890de31dbb2891a722cd6768f55fc95dcb7af22a3df",
     ),
 ];
 
-fn check(language: &str, source: &str, pinned: &[Pinned]) {
+fn check(language: &str, version: u32, source: &str, pinned: &[Pinned]) {
     let lang = montjoie_lang::by_name(language).unwrap();
     assert_eq!(
-        lang.config.normalization_version, 1,
-        "this list was written for normalization_version 1 of {language}"
+        lang.config.normalization_version, version,
+        "this list was written for normalization_version {version} of {language}"
     );
     let defs = analyze(lang, source.as_bytes()).defs;
     assert!(
@@ -255,10 +255,10 @@ fn check(language: &str, source: &str, pinned: &[Pinned]) {
 
 #[test]
 fn python_hashes_are_pinned() {
-    check("python", PYTHON, PYTHON_PINNED);
+    check("python", 1, PYTHON, PYTHON_PINNED);
 }
 
 #[test]
 fn haskell_hashes_are_pinned() {
-    check("haskell", HASKELL, HASKELL_PINNED);
+    check("haskell", 2, HASKELL, HASKELL_PINNED);
 }

@@ -1,7 +1,7 @@
 name = "haskell"
 files = ["**/*.hs"]
 ignore = ["dist-newstyle", ".stack-work"]
-normalization_version = 1
+normalization_version = 2
 identifiers = [
   "variable",
   "name",

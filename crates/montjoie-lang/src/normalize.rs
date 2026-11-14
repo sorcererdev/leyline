@@ -9,7 +9,8 @@
 //!   kind is in `keep_name`), `$hole` once for each nested addressable definition,
 //!   `$missing` for a node the parser invented to recover from an error, and with
 //!   [`Idents::Indexed`] `$1`, `$2`, ... for each identifier, numbered by the first
-//!   occurrence of its text.
+//!   occurrence of its text. An identifier is a leaf of a kind in `identifiers`; a node
+//!   of such a kind that has children is written like any other node.
 //! - Source inside a node with children that no child covers is written where it
 //!   occurs as a space, `~` and a JSON string: it is the text of tokens the grammar
 //!   hides, such as the literal parts of a string. Outside a node whose kind is in
@@ -185,7 +186,8 @@ enum Step<'r> {
     OwnName,
     /// A node the parser invented to recover from an error.
     Missing,
-    /// An identifier, written as `$n` under [`Idents::Indexed`].
+    /// An identifier: a leaf of an identifier kind, written as `$n` under
+    /// [`Idents::Indexed`].
     Identifier,
     /// Write the node as its kind and its exact source text.
     Source,
@@ -297,7 +299,12 @@ impl<'a, 't> Walker<'a, 't> {
                     node = child;
                 }
                 Decision::Keep(alias) => {
-                    if config.identifiers.iter().any(|k| k == node.kind()) {
+                    // An identifier kind is an identifier only as a leaf; a node of that
+                    // kind with children (the grammar may give an operator token
+                    // children) is written as any other node, children and all.
+                    if node.child_count() == 0
+                        && config.identifiers.iter().any(|k| k == node.kind())
+                    {
                         break Step::Identifier;
                     } else if !node.is_named()
                         && node.child_count() == 0
@@ -520,11 +527,6 @@ impl<'a, 't> Walker<'a, 't> {
             }
             Step::Identifier => {
                 sink.put(space);
-                // An identifier-kind node with children (the grammar of one registered
-                // language gives its `*` operator an anonymous child) opens a form here
-                // that is never closed and whose children are not written. Writing it as
-                // an ordinary node would change the hashes of real code, so it waits for
-                // a normalisation version bump.
                 self.write_node(node, node.kind(), sink);
             }
             Step::Node(kind) => {
@@ -707,6 +709,38 @@ keep_name = []
             format!("{} {}", one("a"), one("b"))
         );
         assert_eq!(text(&l, src, 0, Idents::Keep), "(module $hole)");
+    }
+
+    #[test]
+    fn an_identifier_kind_with_children_is_written_as_an_ordinary_node() {
+        // `attribute` has children in the test grammar; listing it among the
+        // identifiers must not open a form that is never closed or lose its children.
+        let config = r#"name = "synthetic"
+files = []
+ignore = []
+normalization_version = 1
+identifiers = ["identifier", "attribute"]
+comments = ["comment"]
+containers = ["class"]
+transparent = ["module", "block", "expression_statement"]
+widen_to = []
+merge_adjacent = []
+keep_name = []
+"#;
+        let l = for_test("synthetic", TEST_GRAMMAR, config, TAGS);
+        assert_eq!(
+            text(&l, "a.b + c\n", 0, Idents::Keep),
+            r#"(module (expression_statement (binary_operator (attribute (identifier ="a") "." (identifier ="b")) "+" (identifier ="c"))))"#
+        );
+        assert_eq!(
+            text(&l, "a.b + c\n", 0, Idents::Indexed),
+            r#"(module (expression_statement (binary_operator (attribute $1 "." $2) "+" $3)))"#
+        );
+        // The children count: a different attribute is a different text.
+        assert_ne!(
+            text(&l, "a.b + c\n", 0, Idents::Keep),
+            text(&l, "a.d + c\n", 0, Idents::Keep)
+        );
     }
 
     #[test]

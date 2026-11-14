@@ -139,10 +139,20 @@ const EQUAL: &[(&str, &str, &str, &str)] = &[
         "instance Show T\n",
     ),
     ("G", "data G where\n", "G", "data G\n"),
+    // Spacing around `*` is layout.
+    ("f", "f a b = a * b\n", "f", "f a b = a*b\n"),
+    ("f", "f = ( * )\n", "f", "f = (*)\n"),
 ];
 
 const DIFFERENT: &[(&str, &str, &str, &str)] = &[
     ("f", "f a b = a * b\n", "f", "f a b = a + b\n"),
+    // `*` and operators starting with `#` are operator nodes with a child token; each is
+    // written with it, so they differ from each other and from other operators.
+    ("f", "f a b = a * b\n", "f", "f a b = a ** b\n"),
+    ("f", "f a b = a * b\n", "f", "f a b = a # b\n"),
+    ("f", "f a b = a # b\n", "f", "f a b = a ## b\n"),
+    ("f", "f = (*)\n", "f", "f = (#)\n"),
+    ("f", "f a b = a * b\n", "f", "f a b = b * a\n"),
     (
         "f",
         "f x = g x\n  where\n    g y = y\n",
@@ -317,4 +327,14 @@ fn different_rows_have_different_shape() {
         "DIFFERENT rows are equal:\n{}",
         failures.join("\n")
     );
+}
+
+#[test]
+fn an_operator_with_a_child_token_is_written_whole() {
+    let (_, t) = shape("f", "f a b = a * b # c\n");
+    assert!(t.contains(r#"(operator "*")"#), "{t}");
+    assert!(t.contains(r##"(operator "#")"##), "{t}");
+    let opens = t.matches('(').count() - t.matches("\"(\"").count();
+    let closes = t.matches(')').count() - t.matches("\")\"").count();
+    assert_eq!(opens, closes, "unbalanced: {t}");
 }
