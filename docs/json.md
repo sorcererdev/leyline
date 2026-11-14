@@ -39,8 +39,9 @@ none will be removed or reordered.
   - `language`: the language's registered name.
   - `start_line`, `end_line`: 1-based, inclusive. A decorated definition starts at its decorator.
   - `start_byte`, `end_byte`: byte offsets into the file; the end is exclusive.
-  - `shape`: SHA-256 hex of the definition's normalised text with identifiers kept.
-  - `skeleton`: the same with identifiers renamed by first occurrence.
+  - `shape`: BLAKE3-256 hex (64 lowercase characters) of the definition's normalised
+    text with identifiers kept; see [Hash input](#hash-input).
+  - `skeleton`: the same with identifiers renamed `$1`, `$2`, ... by first occurrence.
   - `partial`: some of the definition's source failed to parse.
 - `skipped.large`: language files over the size limit, not indexed.
 - `skipped.non_utf8_paths`: files whose paths are not UTF-8, not indexed.
@@ -49,15 +50,40 @@ none will be removed or reordered.
 
 One object: the fields of a `defs` entry in the same order, then:
 
-- `normalized`: the definition's normalised text with identifiers kept (the text `shape`
-  hashes).
+- `normalized`: the definition's normalised text with identifiers kept: the text `shape`
+  hashes, except that bytes of the source that are not valid UTF-8 are shown as U+FFFD
+  while the hash is computed from the raw bytes (see [Hash input](#hash-input)).
 
 `TARGET` is tried as an exact address, then as a name (the full name or its last
 `.`-separated segment), then as a hex prefix of six or more characters of a `shape` or
 `skeleton`; the first tier that matches anything decides. Matching nothing or several
 definitions exits with code 2 and writes nothing to stdout.
 
+## Hash input
+
+`shape` and `skeleton` are each the BLAKE3 hash (256 bits) of these bytes, in order:
+
+1. the ASCII bytes `montjoie`, then a `0x00` byte;
+2. the language's registered name (`python`, `haskell`), then `0x00`;
+3. the language's normalisation version (`normalization_version` in
+   `languages/<name>/language.toml`) in decimal ASCII, then `0x00`;
+4. `shape` or `skeleton`, then `0x00`;
+5. the normalised text, as UTF-8.
+
+The normalised text is the `normalized` field of `show --json` (for `skeleton`, with identifiers written `$1`,
+`$2`, ... in order of first occurrence instead of as their text). Source
+text inside it (leaf text and the text between child nodes) is written as the inside of a
+JSON string: `"`, `\`, newline, carriage return and tab are escaped as `\"`, `\\`, `\n`,
+`\r`, `\t`, and other control characters and DEL as `\u00XX`. Source bytes that are not
+valid UTF-8 are fed to the hash raw and unescaped; in `normalized` they are shown as
+U+FFFD. The language's grammar, its `language.toml` and `tags.scm`, and the
+engine decide the normalised text; any change to them that changes a hash comes with a new
+`normalization_version`.
+
 ## Exit codes
 
-0 success; 1 an error (one line on stderr, prefixed `montjoie: `); 2 `show` matched
-nothing or several definitions.
+- 0: success.
+- 1: an error: one line on stderr, prefixed `montjoie: `.
+- 2: `show` matched no definition or several, or the arguments could not be parsed. The
+  messages `show` writes for exit code 2 are not prefixed and may be several lines (the
+  candidates, one per line); argument errors are clap's usual usage text.

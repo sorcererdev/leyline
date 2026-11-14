@@ -39,6 +39,10 @@ needs more than a rule:
 Known extraction limits of the copied tags.scm and the generic extractor:
 - Type synonyms, type families, pattern synonyms, foreign imports and standalone
   deriving are not captured by tags.scm: they are part of the module definition.
+- A parenthesised infix equation with extra arguments, ``(a `plus` b) c = ...`` or
+  `(a <+> b) c = ...`, gives no definition: neither tags.scm pattern for an infix
+  equation matches it, so it is part of the module definition and its operator is
+  only its signature.
 - The grammar's layout scanner gives up beyond about 125 nested layout blocks (for
   example `let` inside `let` on one line): deeper code is a parse error, and its
   definitions are partial. Analysis stays fast at any depth.

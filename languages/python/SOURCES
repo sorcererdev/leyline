@@ -12,8 +12,9 @@ would risk hashing two definitions that could behave differently the same:
 - Implicitly concatenated strings that fit on one line are joined: `"a" "b"` becomes
   `"ab"`. The two are different trees, and joining string contents in general (mixed
   prefixes, raw and f-strings) is not a rule.
-- A quote escape is removed when the quotes change: `'it\'s'` becomes `"it's"`. An
-  escape sequence and the character it stands for are different nodes.
+- A quote escape is removed or swapped when the quotes change: `'it\'s'` becomes
+  `"it's"`, and `'say "\'hi\'"'` becomes `"say \"'hi'\""`. An escape sequence and the
+  character it stands for are different nodes.
 - Hex and Unicode escapes change case: `"\xAB"` becomes `"\xab"`, `"\N{bullet}"`
   becomes `"\N{BULLET}"`. Lowercasing escape sequences would make `\N{...}` look like
   `\n{...}` and the literal `\X41` like the escape `\x41`.
