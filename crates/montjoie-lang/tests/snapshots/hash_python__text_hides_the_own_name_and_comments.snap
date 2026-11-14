@@ -2,4 +2,4 @@
 source: crates/montjoie-lang/tests/hash_python.rs
 expression: t
 ---
-(function_definition "def" $self (parameters "(" (identifier "a") "," (identifier "b") ")") ":" (block (return_statement "return" (binary_operator (identifier "a") "+" (identifier "b")))))
+(function_definition "def" $self (parameters (identifier ="a") (identifier ="b")) ":" (block (return_statement "return" (binary_operator (identifier ="a") "+" (identifier ="b")))))

@@ -7,6 +7,7 @@ mod extract;
 mod hash;
 mod normalize;
 mod registry;
+mod rules;
 
 pub use address::{address, parse_address};
 pub use config::{LanguageConfig, Rule};

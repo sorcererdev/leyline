@@ -3,10 +3,107 @@ files = ["**/*.py"]
 ignore = [".venv", "__pycache__", ".pytest_cache", "node_modules"]
 normalization_version = 1
 identifiers = ["identifier"]
-comments = ["comment"]
+comments = ["comment", "line_continuation"]
 containers = ["class"]
 transparent = ["module", "block", "decorated_definition", "expression_statement"]
 widen_to = ["decorated_definition"]
 merge_adjacent = []
 keep_name = []
 verbatim = ["string_content", "format_specifier"]
+
+# Normalisation rules. Node kinds are those of tree-sitter-python 0.25.0. A rule must
+# never make two definitions that could behave differently hash the same: each is
+# guarded by DIFFERENT rows in crates/montjoie-lang/tests/rules_python.rs.
+
+[[rules]]
+kind = "source"               # f'{x=}' prints its own source, spaces included
+node = "interpolation"
+with_token = "="
+
+[[rules]]
+kind = "drop_node"            # docstrings, and any bare string statement: it does nothing
+node = "expression_statement"
+only_child = "string"
+unless_descendant = "interpolation"
+
+[[rules]]
+kind = "drop_node"            # class C(): is class C:
+node = "argument_list"
+empty = true
+parent = "class_definition"
+
+[[rules]]
+kind = "unwrap"               # (a + b) is a + b; but x = y := 1 and f((*a)) do not compile
+node = "parenthesized_expression"
+unless_child = ["named_expression", "list_splat"]
+
+[[rules]]
+kind = "unwrap"               # if (n := f()): is if n := f():
+node = "parenthesized_expression"
+parent = "if_statement"
+
+[[rules]]
+kind = "unwrap"
+node = "parenthesized_expression"
+parent = "elif_clause"
+
+[[rules]]
+kind = "unwrap"
+node = "parenthesized_expression"
+parent = "while_statement"
+
+[[rules]]
+kind = "unwrap"               # for (a) in b: is for a in b:; but (a,) is a tuple, and
+node = "tuple_pattern"        # (a): int = 1 does not record an annotation as a: int = 1 does
+unless_token = ","
+parent = "for_statement"
+
+[[rules]]
+kind = "alias"
+node = "tuple"
+as = "expression_list"
+
+[[rules]]
+kind = "alias"
+node = "tuple_pattern"
+as = "pattern_list"
+
+[[rules]]
+kind = "drop_token"
+tokens = ["(", ")", ",", ";"]
+
+[[rules]]
+kind = "keep_lone_trailing"   # x[a,] is not x[a]; a, = b is not (a) = b; case a,: is not case a:
+token = ","
+parents = [
+  "subscript",
+  "type_parameter",
+  "tuple",
+  "expression_list",
+  "tuple_pattern",
+  "pattern_list",
+  "match_statement",
+  "case_clause",
+  "for_in_clause",            # f(x for x in y,) and [x for x in a,] do not compile
+]
+
+[[rules]]
+kind = "leaf_text"            # keep the prefix letters, drop the quotes
+node = "string_start"
+remove_chars = "'\""
+lowercase = true
+
+[[rules]]
+kind = "leaf_text"
+node = "string_end"
+clear = true
+
+[[rules]]
+kind = "leaf_text"
+node = "integer"
+lowercase = true
+
+[[rules]]
+kind = "leaf_text"
+node = "float"
+lowercase = true

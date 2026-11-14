@@ -2,21 +2,40 @@
 //!
 //! - A node with children is `(`, its kind, each kept child preceded by a space, `)`.
 //!   An anonymous node with children has its kind written as a JSON string.
-//! - A named node with no children is `(`, its kind, a space, its text as a JSON
-//!   string, `)`; when its text is empty, `(` kind `)`.
+//! - A named node with no children is `(`, its kind, a space, `=` and its text as a
+//!   JSON string, `)`; when its text is empty, `(` kind `)`.
 //! - An anonymous token is its kind as a JSON string.
 //! - Placeholders are bare: `$self` for the definition's own name nodes (unless its
-//!   kind is in `keep_name`), `$hole` once for each nested addressable definition, and
-//!   with [`Idents::Indexed`] `$1`, `$2`, ... for each identifier, numbered by the first
+//!   kind is in `keep_name`), `$hole` once for each nested addressable definition,
+//!   `$missing` for a node the parser invented to recover from an error, and with
+//!   [`Idents::Indexed`] `$1`, `$2`, ... for each identifier, numbered by the first
 //!   occurrence of its text.
 //! - Source inside a node with children that no child covers is written where it
 //!   occurs as a space, `~` and a JSON string: it is the text of tokens the grammar
 //!   hides, such as the literal parts of a string. Outside a node whose kind is in
 //!   `verbatim`, such text that is only whitespace is layout and is dropped.
 //! - Nodes whose kind is in `comments` are skipped.
-//! - Leaf text has `\r\n` and a lone `\r` turned into `\n`. Bytes that are not UTF-8
-//!   are written as U+FFFD in the text, but the hasher gets the raw bytes.
+//! - The language's [`Rule`](crate::Rule)s then apply: a node may be skipped, written
+//!   as its child, written under another kind, or written as `(` kind ` ~` and its
+//!   exact source text as a JSON string `)`; a token may be skipped; a leaf's text may
+//!   be transformed (an empty result is written `(` kind `)`). Rules match the kind the
+//!   grammar gives a node.
+//! - Leaf and source text has `\r\n` and a lone `\r` turned into `\n`. Bytes that are
+//!   not UTF-8 are written as U+FFFD in the text, but the hasher gets the raw bytes.
 //! - A definition of several sibling nodes is their texts joined by a space.
+//!
+//! As a grammar, where `json` is a JSON string and `kind` a node kind:
+//!
+//! ```text
+//! text        = item { " " item }                 one item per sibling node
+//! item        = node | leaf | token | source | placeholder
+//! node        = "(" ( kind | json ) { " " ( item | gap ) } ")"
+//! leaf        = "(" kind [ " =" json ] ")"
+//! token       = json
+//! source      = "(" ( kind | json ) " ~" json ")"
+//! gap         = "~" json
+//! placeholder = "$self" | "$hole" | "$missing" | "$" digits
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +44,7 @@ use tree_sitter::Node;
 use crate::extract::{DefNodes, Extraction, extract, parse};
 use crate::hash::{Flavor, Hash, hasher};
 use crate::registry::Language;
+use crate::rules::{Decision, Rules};
 
 /// How identifiers other than the definition's own name are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -108,22 +128,41 @@ impl Sink for blake3::Hasher {
 }
 
 /// What the walker does with one node.
-enum Step {
+enum Step<'r> {
     /// Write nothing and do not descend.
     Skip,
     /// The node belongs to the nested definition at this index.
     Hole(u32),
     /// One of the definition's own name nodes.
     OwnName,
+    /// A node the parser invented to recover from an error.
+    Missing,
     /// An identifier, written as `$n` under [`Idents::Indexed`].
     Identifier,
-    /// Write the node from its kind, children and text.
-    Node,
+    /// Write the node as its kind and its exact source text.
+    Source,
+    /// Write the node from this kind, its children and its text.
+    Node(&'r str),
+}
+
+/// A node the walk has opened: its children are being written.
+struct Frame<'t> {
+    node: Node<'t>,
+    /// How far its children cover it.
+    from: usize,
+    /// Whether its kind is in `verbatim`.
+    verbatim: bool,
+    /// How many levels the cursor went down to reach its first child: one, plus one
+    /// for each node unwrapped on the way to it.
+    levels: usize,
+    /// Ids of its children that `KeepLoneTrailing` keeps.
+    keep: Vec<usize>,
 }
 
 /// The walk over one definition's nodes.
 struct Walker<'a, 't> {
     lang: &'a Language,
+    rules: Rules<'a>,
     source: &'a [u8],
     def: &'a DefNodes<'t>,
     /// Node ids of the definition's own name, when they become `$self`.
@@ -158,6 +197,7 @@ impl<'a, 't> Walker<'a, 't> {
             .collect();
         Some(Walker {
             lang,
+            rules: Rules::new(&lang.config),
             source,
             def,
             own_names,
@@ -165,20 +205,51 @@ impl<'a, 't> Walker<'a, 't> {
         })
     }
 
-    /// The decision for one node. Every per-node rule belongs here.
-    fn step(&self, node: Node) -> Step {
+    /// The decision for one node. Every per-node rule belongs here. Returns the node
+    /// to write, which `Unwrap` rules may have replaced by a descendant, how many
+    /// nodes were unwrapped to reach it, and what to do with it. `parent` is the
+    /// node's parent when known; `keep` the ids of tokens that `DropToken` spares.
+    fn step(
+        &self,
+        mut node: Node<'t>,
+        mut parent: Option<Node<'t>>,
+        keep: &[usize],
+    ) -> (Node<'t>, usize, Step<'a>) {
         let config = &self.lang.config;
-        if let Some(&h) = self.holes.get(&node.id()) {
-            Step::Hole(h)
-        } else if self.own_names.contains(&node.id()) {
-            Step::OwnName
-        } else if config.comments.iter().any(|k| k == node.kind()) {
-            Step::Skip
-        } else if config.identifiers.iter().any(|k| k == node.kind()) {
-            Step::Identifier
-        } else {
-            Step::Node
-        }
+        let mut unwrapped = 0;
+        let step = loop {
+            if let Some(&h) = self.holes.get(&node.id()) {
+                break Step::Hole(h);
+            } else if self.own_names.contains(&node.id()) {
+                break Step::OwnName;
+            } else if node.is_missing() {
+                break Step::Missing;
+            } else if self.rules.is_comment(node) {
+                break Step::Skip;
+            }
+            match self.rules.decide(node, parent) {
+                Decision::Source => break Step::Source,
+                Decision::Drop => break Step::Skip,
+                Decision::Unwrap(child) => {
+                    parent = Some(node);
+                    node = child;
+                    unwrapped += 1;
+                }
+                Decision::Keep(alias) => {
+                    if config.identifiers.iter().any(|k| k == node.kind()) {
+                        break Step::Identifier;
+                    } else if !node.is_named()
+                        && node.child_count() == 0
+                        && self.rules.drops_token(node.kind())
+                        && !keep.contains(&node.id())
+                    {
+                        break Step::Skip;
+                    }
+                    break Step::Node(alias.unwrap_or(node.kind()));
+                }
+            }
+        };
+        (node, unwrapped, step)
     }
 
     fn is_verbatim(&self, node: Node) -> bool {
@@ -197,36 +268,50 @@ impl<'a, 't> Walker<'a, 't> {
                 sink.put(" ");
             }
             let mut cursor = top.walk();
-            // For each open node, from the outermost: how far its children cover it,
-            // and whether its kind is in `verbatim`.
-            let mut covered: Vec<(usize, bool)> = Vec::new();
-            let mut descend = self.visit(top, false, &mut state, sink);
+            // The open nodes, from the outermost.
+            let mut frames: Vec<Frame> = Vec::new();
+            let mut descend = self.visit(top, None, &[], false, &mut state, sink);
             loop {
-                if descend {
+                if let Some((node, unwrapped)) = descend {
+                    // Down the unwrapped nodes to `node`: each has one named child
+                    // that is not a comment.
+                    for _ in 0..unwrapped {
+                        cursor.goto_first_child();
+                        while !cursor.node().is_named() || self.rules.is_comment(cursor.node()) {
+                            cursor.goto_next_sibling();
+                        }
+                    }
+                    debug_assert_eq!(cursor.node().id(), node.id());
+                    frames.push(Frame {
+                        node,
+                        from: node.start_byte(),
+                        verbatim: self.is_verbatim(node),
+                        levels: unwrapped + 1,
+                        keep: self.rules.kept_tokens(node),
+                    });
                     // `visit` descends only into a node with children.
-                    let node = cursor.node();
-                    covered.push((node.start_byte(), self.is_verbatim(node)));
                     cursor.goto_first_child();
                 } else {
-                    while let Some(&(from, verbatim)) = covered.last() {
+                    while !frames.is_empty() {
                         if cursor.goto_next_sibling() {
                             break;
                         }
+                        let Some(frame) = frames.pop() else { break };
                         cursor.goto_parent();
-                        covered.pop();
-                        self.write_gap(from, cursor.node().end_byte(), verbatim, sink);
+                        self.write_gap(frame.from, frame.node.end_byte(), frame.verbatim, sink);
                         sink.put(")");
-                    }
-                    if covered.is_empty() {
-                        break;
+                        for _ in 1..frame.levels {
+                            cursor.goto_parent();
+                        }
                     }
                 }
+                let Some(frame) = frames.last_mut() else {
+                    break;
+                };
                 let node = cursor.node();
-                if let Some((from, verbatim)) = covered.last_mut() {
-                    self.write_gap(*from, node.start_byte(), *verbatim, sink);
-                    *from = node.end_byte().max(*from);
-                }
-                descend = self.visit(node, true, &mut state, sink);
+                self.write_gap(frame.from, node.start_byte(), frame.verbatim, sink);
+                frame.from = node.end_byte().max(frame.from);
+                descend = self.visit(node, Some(frame.node), &frame.keep, true, &mut state, sink);
             }
         }
     }
@@ -247,23 +332,35 @@ impl<'a, 't> Walker<'a, 't> {
         sink.put("\"");
     }
 
-    /// Writes `node`, preceded by a space if `spaced` and anything is written. Returns
-    /// whether the walk should descend into its children, which it has opened.
-    fn visit(&self, node: Node, spaced: bool, state: &mut State<'a>, sink: &mut impl Sink) -> bool {
+    /// Writes `node`, preceded by a space if `spaced` and anything is written. When
+    /// the walk should descend, returns the node whose children it has opened, and how
+    /// many nodes were unwrapped to reach it from `node`.
+    fn visit(
+        &self,
+        node: Node<'t>,
+        parent: Option<Node<'t>>,
+        keep: &[usize],
+        spaced: bool,
+        state: &mut State<'a>,
+        sink: &mut impl Sink,
+    ) -> Option<(Node<'t>, usize)> {
         let space = if spaced { " " } else { "" };
-        match self.step(node) {
-            Step::Skip => false,
+        let (node, unwrapped, step) = self.step(node, parent, keep);
+        match step {
+            Step::Skip => {}
             Step::Hole(h) => {
                 if state.holes_written.insert(h) {
                     sink.put(space);
                     sink.put("$hole");
                 }
-                false
             }
             Step::OwnName => {
                 sink.put(space);
                 sink.put("$self");
-                false
+            }
+            Step::Missing => {
+                sink.put(space);
+                sink.put("$missing");
             }
             Step::Identifier if state.idents == Idents::Indexed => {
                 let next = state.identifiers.len() + 1;
@@ -273,40 +370,61 @@ impl<'a, 't> Walker<'a, 't> {
                     .or_insert(next);
                 sink.put(space);
                 sink.put(&format!("${n}"));
-                false
             }
-            Step::Identifier | Step::Node => {
+            Step::Source => {
                 sink.put(space);
-                self.write_node(node, sink)
+                sink.put("(");
+                put_kind(node, node.kind(), sink);
+                sink.put(" ~\"");
+                sink.put_leaf(&normalize_line_endings(&self.source[node.byte_range()]));
+                sink.put("\")");
+            }
+            Step::Identifier => {
+                sink.put(space);
+                self.write_node(node, node.kind(), sink);
+            }
+            Step::Node(kind) => {
+                sink.put(space);
+                if self.write_node(node, kind, sink) {
+                    return Some((node, unwrapped));
+                }
             }
         }
+        None
     }
 
-    /// Writes a node by the plain rules; returns whether it opened a list of children.
-    fn write_node(&self, node: Node, sink: &mut impl Sink) -> bool {
+    /// Writes a node under `kind` by the plain rules and `LeafText`; returns whether
+    /// it opened a list of children.
+    fn write_node(&self, node: Node, kind: &str, sink: &mut impl Sink) -> bool {
         if node.child_count() > 0 {
             sink.put("(");
-            if node.is_named() {
-                sink.put(node.kind());
-            } else {
-                sink.put(&json_string(node.kind()));
-            }
+            put_kind(node, kind, sink);
             true
         } else if node.is_named() {
             sink.put("(");
-            sink.put(node.kind());
+            sink.put(kind);
             let text = normalize_line_endings(&self.source[node.byte_range()]);
+            let text = self.rules.leaf_text(node.kind(), text);
             if !text.is_empty() {
-                sink.put(" \"");
+                sink.put(" =\"");
                 sink.put_leaf(&text);
                 sink.put("\"");
             }
             sink.put(")");
             false
         } else {
-            sink.put(&json_string(node.kind()));
+            sink.put(&json_string(kind));
             false
         }
+    }
+}
+
+/// A named node's kind bare; an anonymous one's as a JSON string.
+fn put_kind(node: Node, kind: &str, sink: &mut impl Sink) {
+    if node.is_named() {
+        sink.put(kind);
+    } else {
+        sink.put(&json_string(kind));
     }
 }
 
@@ -386,6 +504,30 @@ keep_name = {keep_name}
         for_test("synthetic", "python", &config, TAGS)
     }
 
+    /// A language on the Python grammar with no rules but these.
+    fn with_rules(rules: &str) -> Language {
+        let config = format!(
+            r#"name = "synthetic"
+files = []
+ignore = []
+normalization_version = 1
+identifiers = ["identifier"]
+comments = ["comment"]
+containers = ["class"]
+transparent = ["module", "block", "decorated_definition", "expression_statement"]
+widen_to = ["decorated_definition"]
+merge_adjacent = []
+keep_name = []
+{rules}"#
+        );
+        for_test("synthetic", "python", &config, TAGS)
+    }
+
+    /// The module's text under `rules`.
+    fn module(rules: &str, src: &str) -> String {
+        text(&with_rules(rules), src, 0, Idents::Keep)
+    }
+
     fn text(lang: &Language, src: &str, index: usize, idents: Idents) -> String {
         normalized_text(lang, src.as_bytes(), index, idents).unwrap()
     }
@@ -396,7 +538,7 @@ keep_name = {keep_name}
         let src = "def f(a):\n    return a\n";
         let t = text(&l, src, 1, Idents::Keep);
         assert!(
-            t.contains("(identifier \"f\")") && !t.contains("$self"),
+            t.contains("(identifier =\"f\")") && !t.contains("$self"),
             "{t}"
         );
         // Under Indexed it is numbered like any identifier, first.
@@ -413,7 +555,7 @@ keep_name = {keep_name}
         assert_eq!(analyze(&l, src.as_bytes()).defs.len(), 2);
         let one = |p: &str| {
             format!(
-                "(function_definition \"def\" $self (parameters \"(\" (identifier \"{p}\") \")\") \":\" (block (pass_statement \"pass\")))"
+                "(function_definition \"def\" $self (parameters \"(\" (identifier =\"{p}\") \")\") \":\" (block (pass_statement \"pass\")))"
             )
         };
         assert_eq!(
@@ -453,7 +595,7 @@ keep_name = {keep_name}
     fn source_text_cannot_forge_structure_or_placeholders() {
         let t = text(py(), "X = '$hole \") ('\n", 1, Idents::Keep);
         assert!(
-            t.contains(r#"(string_content "$hole \") (")"#),
+            t.contains(r#"(string_content ="$hole \") (")"#),
             "quotes inside leaf text are escaped: {t}"
         );
         assert_ne!(shape("X = '$self'\n"), shape("X = X\n"));
@@ -480,5 +622,221 @@ keep_name = {keep_name}
     #[test]
     fn whitespace_in_a_format_specifier_is_kept() {
         assert_ne!(shape("X = f'{x:{w} }'\n"), shape("X = f'{x:{w}}'\n"));
+    }
+
+    #[test]
+    fn a_named_leaf_marks_its_text_and_a_token_does_not() {
+        assert_eq!(
+            module("", "pass\nx\n"),
+            r#"(module (pass_statement "pass") (expression_statement (identifier ="x")))"#
+        );
+    }
+
+    #[test]
+    fn a_missing_node_is_a_placeholder() {
+        let l = with_rules("");
+        let t = text(&l, "def f(:\n    pass\n", 1, Idents::Keep);
+        assert!(t.contains(r#"(parameters "(" $missing)"#), "{t}");
+        assert_ne!(t, text(&l, "def f():\n    pass\n", 1, Idents::Keep));
+    }
+
+    #[test]
+    fn uncovered_text_is_kept_before_between_and_after_children() {
+        let t = text(py(), "X = 'a\\\nb'\n", 1, Idents::Keep);
+        assert!(
+            t.contains(r#"(string_content ~"a" (escape_sequence ="\\\n") ~"b")"#),
+            "{t}"
+        );
+    }
+
+    const DROP_COMMA: &str = r#"
+[[rules]]
+kind = "drop_token"
+tokens = [","]
+"#;
+
+    #[test]
+    fn drop_token_skips_only_those_tokens() {
+        let t = module(DROP_COMMA, "f(a, b)\n");
+        assert!(
+            t.contains(r#"(argument_list "(" (identifier ="a") (identifier ="b") ")")"#),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn keep_lone_trailing_keeps_a_token_that_ends_a_one_item_list() {
+        let rules = format!(
+            r#"{DROP_COMMA}
+[[rules]]
+kind = "keep_lone_trailing"
+token = ","
+parents = ["subscript", "case_clause"]
+"#
+        );
+        let t = module(&rules, "x[a,]\n");
+        assert!(t.contains(r#"(identifier ="a") "," "]""#), "{t}");
+        // Not when it is one of several, or an item follows it.
+        assert!(!module(&rules, "x[a, b,]\n").contains(r#"",""#));
+        assert!(!module(&rules, "x[a, b]\n").contains(r#"",""#));
+        // Nor outside the listed parents.
+        assert!(!module(&rules, "f(a,)\n").contains(r#"",""#));
+        // A node in another field ends the list: a guard after a pattern.
+        let src = "match x:\n    case a, if b:\n        pass\n";
+        assert!(module(&rules, src).contains(r#""," (if_clause"#));
+        let src = "match x:\n    case a, b:\n        pass\n";
+        assert!(!module(&rules, src).contains(r#"",""#));
+    }
+
+    #[test]
+    fn drop_node_needs_every_condition() {
+        let only = r#"
+[[rules]]
+kind = "drop_node"
+node = "expression_statement"
+only_child = "string"
+"#;
+        assert_eq!(module(only, "'a'  # c\n"), "(module)");
+        assert_ne!(module(only, "'a' + b\n"), "(module)");
+        let unless = format!("{only}unless_descendant = \"interpolation\"\n");
+        assert_eq!(module(&unless, "'a'\n"), "(module)");
+        assert_ne!(module(&unless, "f'{a}'\n"), "(module)");
+        let empty = r#"
+[[rules]]
+kind = "drop_node"
+node = "argument_list"
+empty = true
+"#;
+        assert!(!module(empty, "f()\n").contains("argument_list"));
+        assert!(module(empty, "f(a)\n").contains("argument_list"));
+        assert!(!module(empty, "f(  # c\n)\n").contains("argument_list"));
+        let parent = format!("{empty}parent = \"class_definition\"\n");
+        assert!(module(&parent, "f()\n").contains("argument_list"));
+        let l = with_rules(&parent);
+        let t = text(&l, "class C(): pass\n", 1, Idents::Keep);
+        assert!(!t.contains("argument_list"), "{t}");
+    }
+
+    const UNWRAP: &str = r#"
+[[rules]]
+kind = "unwrap"
+node = "parenthesized_expression"
+"#;
+
+    #[test]
+    fn unwrap_writes_the_sole_child_repeatedly() {
+        assert_eq!(module(UNWRAP, "((a  # c\n))\n"), module(UNWRAP, "a\n"));
+        assert_eq!(
+            module(UNWRAP, "((a + b)).c\n"),
+            r#"(module (expression_statement (attribute (binary_operator (identifier ="a") "+" (identifier ="b")) "." (identifier ="c"))))"#
+        );
+        // The walk carries on correctly after an unwrapped node with children.
+        assert_eq!(
+            module(UNWRAP, "f(((a + b)), c)\n"),
+            module(UNWRAP, "f(a + b, c)\n")
+        );
+        // The child is still subject to every other decision.
+        let l = with_rules(UNWRAP);
+        let t = text(&l, "def f(): return ((a))\n", 1, Idents::Indexed);
+        assert!(t.contains(r#""return" $1)"#), "{t}");
+    }
+
+    #[test]
+    fn unwrap_conditions_are_honoured() {
+        let unless = format!("{UNWRAP}unless_child = [\"named_expression\"]\n");
+        assert!(module(&unless, "x = (y := 1)\n").contains("parenthesized_expression"));
+        assert!(!module(&unless, "x = (y)\n").contains("parenthesized_expression"));
+        let token = r#"
+[[rules]]
+kind = "unwrap"
+node = "tuple_pattern"
+unless_token = ","
+"#;
+        assert!(!module(token, "(a) = b\n").contains("tuple_pattern"));
+        assert!(module(token, "(a,) = b\n").contains("tuple_pattern"));
+        let parent = format!("{UNWRAP}parent = \"if_statement\"\n");
+        assert!(!module(&parent, "if (a): pass\n").contains("parenthesized_expression"));
+        assert!(module(&parent, "x = (a)\n").contains("parenthesized_expression"));
+    }
+
+    #[test]
+    fn alias_renames_the_kind() {
+        let rules = r#"
+[[rules]]
+kind = "alias"
+node = "tuple"
+as = "expression_list"
+"#;
+        assert_eq!(
+            module(rules, "(a, b)\n"),
+            r#"(module (expression_statement (expression_list "(" (identifier ="a") "," (identifier ="b") ")")))"#
+        );
+    }
+
+    #[test]
+    fn leaf_text_transforms_only_its_leaves() {
+        let rules = r#"
+[[rules]]
+kind = "leaf_text"
+node = "string_start"
+remove_chars = "'\""
+lowercase = true
+
+[[rules]]
+kind = "leaf_text"
+node = "string_end"
+clear = true
+"#;
+        assert_eq!(
+            module(rules, "RB'''A'''\n"),
+            r#"(module (expression_statement (string (string_start ="rb") (string_content ="A") (string_end))))"#
+        );
+    }
+
+    #[test]
+    fn source_writes_the_exact_text_when_the_token_is_there() {
+        let rules = r#"
+[[rules]]
+kind = "source"
+node = "interpolation"
+with_token = "="
+"#;
+        let t = module(rules, "f'{ a = }'\n");
+        assert!(t.contains(r#"(interpolation ~"{ a = }")"#), "{t}");
+        let t = module(rules, "f'{a == b}'\n");
+        assert!(
+            t.contains(r#"(interpolation "{" (comparison_operator"#),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn deep_unwrapping_does_not_overflow_the_stack() {
+        let src = format!("X = {}1{}\n", "(".repeat(20_000), ")".repeat(20_000));
+        let handle = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || text(py(), &src, 1, Idents::Keep))
+            .unwrap();
+        assert_eq!(
+            handle.join().unwrap(),
+            r#"(assignment $self "=" (integer ="1"))"#
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the grammar has no node kind \"parenthesised_expression\"")]
+    fn a_rule_naming_an_unknown_kind_is_rejected() {
+        with_rules("[[rules]]\nkind = \"unwrap\"\nnode = \"parenthesised_expression\"\n");
+    }
+
+    #[test]
+    fn unknown_rule_fields_are_rejected() {
+        let bad = "[[rules]]\nkind = \"unwrap\"\nnode = \"tuple\"\nbogus = 1\n";
+        let config = format!(
+            "name = \"x\"\nfiles = []\nignore = []\nnormalization_version = 1\nidentifiers = []\ncomments = []\ncontainers = []\ntransparent = []\nwiden_to = []\nmerge_adjacent = []\nkeep_name = []\n{bad}"
+        );
+        assert!(toml::from_str::<crate::LanguageConfig>(&config).is_err());
+        let good = config.replace("bogus = 1\n", "");
+        assert!(toml::from_str::<crate::LanguageConfig>(&good).is_ok());
     }
 }

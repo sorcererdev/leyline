@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
-use crate::config::LanguageConfig;
+use crate::config::{LanguageConfig, Rule};
 
 pub struct Language {
     pub name: &'static str,
@@ -53,6 +53,7 @@ fn build(
         config.name, name,
         "languages/{name}/language.toml: name does not match its registry entry"
     );
+    check_rules(name, &grammar, &config.rules);
     let tags = tree_sitter::Query::new(&grammar, tags_scm)
         .unwrap_or_else(|e| panic!("languages/{name}/tags.scm: {e}"));
     let mut files = GlobSetBuilder::new();
@@ -70,6 +71,59 @@ fn build(
         grammar,
         tags,
         files,
+    }
+}
+
+/// Panics if a rule names a node kind the grammar does not have, so that a rule left
+/// behind by a grammar's renaming fails loudly instead of silently matching nothing.
+fn check_rules(name: &str, grammar: &tree_sitter::Language, rules: &[Rule]) {
+    let check = |kind: &str| {
+        let known =
+            grammar.id_for_node_kind(kind, true) != 0 || grammar.id_for_node_kind(kind, false) != 0;
+        assert!(
+            known,
+            "languages/{name}/language.toml: rules: the grammar has no node kind {kind:?}"
+        );
+    };
+    for rule in rules {
+        match rule {
+            Rule::DropToken { tokens } => tokens.iter().for_each(|t| check(t)),
+            Rule::KeepLoneTrailing { token, parents } => {
+                check(token);
+                parents.iter().for_each(|p| check(p));
+            }
+            Rule::DropNode {
+                node,
+                only_child,
+                unless_descendant,
+                parent,
+                ..
+            } => {
+                check(node);
+                [only_child, unless_descendant, parent]
+                    .into_iter()
+                    .flatten()
+                    .for_each(|k| check(k));
+            }
+            Rule::Unwrap {
+                node,
+                unless_child,
+                unless_token,
+                parent,
+            } => {
+                check(node);
+                unless_child.iter().for_each(|k| check(k));
+                [unless_token, parent]
+                    .into_iter()
+                    .flatten()
+                    .for_each(|k| check(k));
+            }
+            Rule::Alias { node, .. } | Rule::LeafText { node, .. } => check(node),
+            Rule::Source { node, with_token } => {
+                check(node);
+                check(with_token);
+            }
+        }
     }
 }
 

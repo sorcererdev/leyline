@@ -1,8 +1,72 @@
 use serde::Deserialize;
 
-/// A normalization rule. Defined in a later task; empty until then.
+/// A normalisation rule. Every rule matches nodes by the kind the grammar gives them.
+///
+/// For each node the walker applies, in this order: skip it if a comment; `Source`;
+/// `DropNode`; `Unwrap` (then treats the child as the node, repeating); `Alias`; and
+/// for its tokens and leaves, `DropToken` (except where `KeepLoneTrailing` keeps the
+/// token) and `LeafText`. Counting "named children" ignores comments.
+///
+/// A rule must never make two definitions that could behave differently hash the same.
 #[derive(Debug, Clone, Deserialize)]
-pub enum Rule {}
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Rule {
+    /// Skip anonymous tokens with these texts.
+    DropToken { tokens: Vec<String> },
+    /// Keep a `token` that `DropToken` would skip when it is the only one of its text
+    /// among the children of a node of one of the `parents` kinds and it ends a list
+    /// there: what follows it, comments aside, is nothing, an anonymous token, or a
+    /// node in a different field from the node before it. In Python `x[a,]` indexes
+    /// with a one-item tuple and `x[a]` does not.
+    KeepLoneTrailing { token: String, parents: Vec<String> },
+    /// Skip a node of this kind when every condition given holds.
+    DropNode {
+        node: String,
+        /// It has exactly one named child, of this kind.
+        only_child: Option<String>,
+        /// And no descendant of this kind.
+        unless_descendant: Option<String>,
+        /// It has no named children.
+        #[serde(default)]
+        empty: bool,
+        /// Its parent is of this kind.
+        parent: Option<String>,
+    },
+    /// Write the node's sole named child in its place, when it has exactly one and
+    /// every condition given holds.
+    Unwrap {
+        node: String,
+        /// The child is of none of these kinds.
+        #[serde(default)]
+        unless_child: Vec<String>,
+        /// The node has no direct anonymous child token with this text.
+        unless_token: Option<String>,
+        /// The node's parent is of this kind.
+        parent: Option<String>,
+    },
+    /// Write the node under another kind.
+    Alias {
+        node: String,
+        #[serde(rename = "as")]
+        as_kind: String,
+    },
+    /// Transform a leaf's text.
+    LeafText {
+        node: String,
+        /// Characters removed wherever they occur.
+        #[serde(default)]
+        remove_chars: String,
+        /// ASCII letters become lowercase.
+        #[serde(default)]
+        lowercase: bool,
+        /// The text becomes empty.
+        #[serde(default)]
+        clear: bool,
+    },
+    /// Write the node as `(kind ~"its exact source text")`, without descending,
+    /// when it has a direct anonymous child token with this text.
+    Source { node: String, with_token: String },
+}
 
 /// Per-language data, parsed from `languages/<name>/language.toml`.
 #[derive(Debug, Clone, Deserialize)]

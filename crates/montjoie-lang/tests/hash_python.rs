@@ -39,7 +39,7 @@ const ADD: &str = "def add(a, b):\n    return a + b  # sum\n";
 fn text_hides_the_own_name_and_comments() {
     let t = text(ADD, "add", Idents::Keep);
     assert!(t.contains("$self") && !t.contains("\"add\"") && !t.contains("sum"));
-    assert!(t.contains("(identifier \"a\")") && t.contains("\"+\""));
+    assert!(t.contains("(identifier =\"a\")") && t.contains("\"+\""));
     insta::assert_snapshot!(t);
 }
 
