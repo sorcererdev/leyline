@@ -1,0 +1,39 @@
+# Known formatter differences at the pinned corpus commit, formatted with ormolu 0.9.0.0.
+# One line per definition whose (name, kind, shape, skeleton) changes: path:name  <variant>.
+# An empty name is the module definition. Each entry is a difference listed under
+# "known formatter differences" in languages/haskell/SOURCES; none is accepted unexplained.
+# Regenerate (after reading and attributing every changed line) with:
+#   MONTJOIE_BLESS=1 cargo test --release -p montjoie-cli --test corpus -- --ignored olifant_is_formatter_invariant
+# It must be regenerated when the ormolu version changes.
+src/Olifant/Cli.hs:  ormolu
+src/Olifant/CliSpec.hs:  ormolu
+src/Olifant/DecideSpec.hs:  ormolu
+src/Olifant/EvidenceSpec.hs:  ormolu
+src/Olifant/GeneratorSpec.hs:  ormolu
+src/Olifant/GeneratorTestingSpec.hs:  ormolu
+src/Olifant/Language/Check.hs:  ormolu
+src/Olifant/Language/TestUnitsSpec.hs:  ormolu
+src/Olifant/Language/TreeSitterSpec.hs:  ormolu
+src/Olifant/LanguageInitSpec.hs:  ormolu
+src/Olifant/LanguageSpec.hs:  ormolu
+src/Olifant/Lsp.hs:  ormolu
+src/Olifant/LspSpec.hs:  ormolu
+src/Olifant/MutateSpec.hs:  ormolu
+src/Olifant/Plans.hs:  ormolu
+src/Olifant/Plans/Sentences.hs:  ormolu
+src/Olifant/Plans/SentencesSpec.hs:  ormolu
+src/Olifant/PlansSpec.hs:  ormolu
+src/Olifant/Recognize/Shape.hs:  ormolu
+src/Olifant/RecognizeSpec.hs:  ormolu
+src/Olifant/Server/Actions.hs:  ormolu
+src/Olifant/Server/Errand.hs:  ormolu
+src/Olifant/Server/Fixes.hs:  ormolu
+src/Olifant/Server/Loop.hs:  ormolu
+src/Olifant/Server/LoopSpec.hs:  ormolu
+src/Olifant/Server/Plans.hs:  ormolu
+src/Olifant/Server/Preview.hs:  ormolu
+src/Olifant/Server/ReviewSpec.hs:  ormolu
+src/Olifant/Server/Triage.hs:  ormolu
+src/Olifant/Server/TriageSpec.hs:  ormolu
+src/Olifant/Server/UnitSpec.hs:  ormolu
+src/Olifant/ServerSpec.hs:  ormolu

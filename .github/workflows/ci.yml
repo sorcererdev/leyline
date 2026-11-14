@@ -26,3 +26,28 @@ jobs:
       - run: cargo test
         env:
           MONTJOIE_REQUIRE_TOOLS: "1"
+  corpus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - run: pipx install ruff==0.15.4
+      - name: Install ormolu 0.9.0.0
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ormolu.zip" \
+            https://github.com/tweag/ormolu/releases/download/0.9.0.0/ormolu-x86_64-linux.zip
+          unzip -o "$RUNNER_TEMP/ormolu.zip" -d "$RUNNER_TEMP/ormolu"
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "$(find "$RUNNER_TEMP/ormolu" -type f -name ormolu | head -n 1)" \
+            "$HOME/.local/bin/ormolu"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/ormolu" --version
+      - uses: actions/cache@v4
+        with:
+          path: target/corpora
+          key: corpora-ea15e113f825e8219918bd155ea30e1372ee0e2f-26d48e0634e6ee9cdc0533996db289ce4b430177
+      - run: scripts/fetch-corpora.sh
+      - run: cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture
+        env:
+          MONTJOIE_REQUIRE_TOOLS: "1"

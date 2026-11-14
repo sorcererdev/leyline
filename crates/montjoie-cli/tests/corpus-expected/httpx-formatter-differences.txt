@@ -1,0 +1,36 @@
+# Known formatter differences at the pinned corpus commit, formatted with ruff 0.15.4.
+# One line per definition whose (name, kind, shape, skeleton) changes: path:name  <variant>.
+# An empty name is the module definition. Each entry is a difference listed under
+# "known formatter differences" in languages/python/SOURCES; none is accepted unexplained.
+# Regenerate (after reading and attributing every changed line) with:
+#   MONTJOIE_BLESS=1 cargo test --release -p montjoie-cli --test corpus -- --ignored httpx_is_formatter_invariant
+# It must be regenerated when the ruff version changes.
+httpx/__init__.py:  ruff-line-length-200
+httpx/_client.py:AsyncClient.__init__  ruff-line-length-200
+httpx/_client.py:AsyncClient.request  ruff-line-length-200
+httpx/_client.py:Client.__init__  ruff-line-length-200
+httpx/_client.py:Client.request  ruff-line-length-200
+httpx/_config.py:Limits.__repr__  ruff-line-length-200
+httpx/_config.py:Timeout.__init__  ruff-line-length-200
+httpx/_config.py:Timeout.__repr__  ruff-line-length-200
+httpx/_config.py:create_ssl_context  ruff-line-length-200
+httpx/_decoders.py:BrotliDecoder.__init__  ruff-line-length-200
+httpx/_decoders.py:ZStandardDecoder.__init__  ruff-line-length-200
+httpx/_exceptions.py:RequestNotRead.__init__  ruff-line-length-200
+httpx/_exceptions.py:ResponseNotRead.__init__  ruff-line-length-200
+httpx/_exceptions.py:StreamClosed.__init__  ruff-default
+httpx/_exceptions.py:StreamClosed.__init__  ruff-line-length-200
+httpx/_exceptions.py:StreamClosed.__init__  ruff-single-quote-skip-magic-comma
+httpx/_main.py:main  ruff-line-length-200
+httpx/_main.py:print_help  ruff-line-length-200
+httpx/_models.py:Response.elapsed  ruff-line-length-200
+httpx/_models.py:Response.raise_for_status  ruff-line-length-200
+httpx/_models.py:_parse_header_links  ruff-single-quote-skip-magic-comma
+httpx/_multipart.py:DataField.__init__  ruff-line-length-200
+httpx/_transports/default.py:AsyncHTTPTransport.__init__  ruff-line-length-200
+httpx/_transports/default.py:HTTPTransport.__init__  ruff-line-length-200
+httpx/_urlparse.py:urlparse  ruff-line-length-200
+httpx/_urls.py:QueryParams.__setitem__  ruff-line-length-200
+httpx/_urls.py:QueryParams.update  ruff-line-length-200
+httpx/_urls.py:URL.__init__  ruff-line-length-200
+httpx/_utils.py:URLPattern.__init__  ruff-line-length-200

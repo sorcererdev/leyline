@@ -479,6 +479,13 @@ The corpora:
 3. Olifant's full history indexes syntactically in under two minutes on a laptop
    (ESTIMATE), an index with nothing new takes under a second, and `lineage` answers in
    under 200 ms once indexed.
+
+   MEASURED for one tree, not full history (release build, Apple silicon laptop, M1 Max,
+   8 threads; `defs --json` end to end including process start; cold is an empty store,
+   warm a second run on the same store; Task 10, `report_timings`): httpx at tag 0.28.1,
+   1,304 definitions, cold 0.30 s, warm 0.045 s; Olifant at the pinned commit, 4,092
+   definitions (2,995 Haskell, 1 partial), cold 0.4 to 0.5 s, warm 0.07 s. The full-history
+   figures above stay ESTIMATE until Part 2.
 4. `montjoie diff` between two httpx releases shows "changed through a dependency"
    grouped by cause, with the dependency half run on bare checkouts.
 5. Haskell support landed with no test of the language's name in the core, and with
