@@ -12,7 +12,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub trait Store {
     /// The cached definitions of a blob under a language, if present.
     fn blob_defs(&self, blob: &[u8], language: &str) -> Result<Option<FileDefs>, StoreError>;
-    /// Insert many in one transaction. Re-inserting an existing (blob, language) is a no-op.
+    /// Insert many in one transaction. Re-inserting an existing (blob, language) is a no-op:
+    /// the first entry is kept even if a later one's content differs.
     fn put_blob_defs(&mut self, entries: &[(Vec<u8>, FileDefs)]) -> Result<(), StoreError>;
 }
 

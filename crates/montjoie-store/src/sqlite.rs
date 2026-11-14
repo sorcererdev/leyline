@@ -1,9 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use montjoie_lang::{Definition, FileDefs, Hash};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::{SCHEMA_VERSION, Store, StoreError};
+
+/// Stamped into every store (`PRAGMA application_id`, "MJOY") so an old store is
+/// recognised whatever its tables or schema version.
+const APPLICATION_ID: u32 = 0x4D4A_4F59;
+
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 const SCHEMA: &str = "
 CREATE TABLE languages (
@@ -46,21 +52,46 @@ impl SqliteStore {
     /// If the file's schema version differs, or a language's recorded version differs
     /// from the one given, the file is deleted and recreated. A language with no
     /// recorded version is recorded. A database that is not recognisably a Montjoie
-    /// store is never deleted: it is an error.
+    /// store (by `application_id`) is never deleted: it is an error.
+    ///
+    /// A rebuild deletes the file while another process may still hold it open; this is
+    /// a cache, so that process's writes are lost and redone.
     pub fn open(path: &Path, languages: &[(&str, u32)]) -> Result<SqliteStore, StoreError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let mut conn = Connection::open(path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         if !is_current(&conn, path, languages)? {
             drop(conn);
             remove_store_files(path)?;
             conn = Connection::open(path)?;
+            conn.busy_timeout(BUSY_TIMEOUT)?;
         }
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        enable_wal(&conn)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         init(&mut conn, languages)?;
         Ok(SqliteStore { conn })
+    }
+}
+
+/// Switching a fresh file to WAL needs an exclusive lock, and SQLite may report busy
+/// at once instead of waiting when another connection is doing the same, so retry.
+fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
+    let deadline = std::time::Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Ok(()) => return Ok(()),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if matches!(
+                    e.code,
+                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                ) && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
 }
 
@@ -72,18 +103,14 @@ fn is_current(
     languages: &[(&str, u32)],
 ) -> Result<bool, StoreError> {
     let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
-    if tables == 0 {
-        return Ok(true); // brand new or empty; `init` creates the schema
-    }
-    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let ours: i64 = conn.query_row(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('languages', 'blobs', 'defs')",
-        [],
-        |r| r.get(0),
-    )?;
-    if ours != 3 {
+    let app_id: u32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    if app_id != APPLICATION_ID {
+        if tables == 0 && app_id == 0 {
+            return Ok(true); // brand new or empty; `init` creates the schema
+        }
         return Err(StoreError::Foreign(path.display().to_string()));
     }
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version != SCHEMA_VERSION {
         return Ok(false);
     }
@@ -111,17 +138,27 @@ fn remove_store_files(path: &Path) -> Result<(), StoreError> {
 }
 
 fn init(conn: &mut Connection, languages: &[(&str, u32)]) -> Result<(), StoreError> {
-    let tx = conn.transaction()?;
+    // Immediate: take the write lock up front so a concurrent open cannot invalidate
+    // our read snapshot (which SQLite reports as an unretryable busy error).
+    let tx = Transaction::new(conn, TransactionBehavior::Immediate)?;
     let tables: i64 = tx.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
     if tables == 0 {
         tx.execute_batch(SCHEMA)?;
+        tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     for (name, norm) in languages {
-        tx.execute(
-            "INSERT OR IGNORE INTO languages (name, norm_version) VALUES (?1, ?2)",
-            params![name, norm],
+        let known: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM languages WHERE name = ?1)",
+            [name],
+            |r| r.get(0),
         )?;
+        if !known {
+            tx.execute(
+                "INSERT INTO languages (name, norm_version) VALUES (?1, ?2)",
+                params![name, norm],
+            )?;
+        }
     }
     tx.commit()?;
     Ok(())
@@ -177,7 +214,7 @@ impl Store for SqliteStore {
     }
 
     fn put_blob_defs(&mut self, entries: &[(Vec<u8>, FileDefs)]) -> Result<(), StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
         {
             let mut blob_stmt = tx.prepare(
                 "INSERT OR IGNORE INTO blobs (blob, language, norm_version) VALUES (?1, ?2, ?3)",

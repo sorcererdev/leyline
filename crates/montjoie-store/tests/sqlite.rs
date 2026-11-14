@@ -165,3 +165,108 @@ fn a_foreign_file_is_an_error_and_is_left_alone() {
         .unwrap();
     assert_eq!(n, 1);
 }
+
+const APPLICATION_ID: i64 = 0x4D4A_4F59;
+
+#[test]
+fn concurrent_first_opens_both_succeed() {
+    for round in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.db");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let (path, barrier) = (path.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    SqliteStore::open(&path, PY)
+                })
+            })
+            .collect();
+        let mut stores: Vec<SqliteStore> = handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap()
+                    .unwrap_or_else(|e| panic!("round {round}: {e}"))
+            })
+            .collect();
+        let fd = file_defs("python");
+        stores[0]
+            .put_blob_defs(&[(b"b".to_vec(), fd.clone())])
+            .unwrap();
+        assert_eq!(stores[1].blob_defs(b"b", "python").unwrap(), Some(fd));
+    }
+}
+
+#[test]
+fn an_old_store_with_other_tables_is_rebuilt_not_foreign() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    conn.pragma_update(None, "user_version", 999).unwrap();
+    conn.execute_batch("CREATE TABLE renamed_in_some_future_schema (x);")
+        .unwrap();
+    drop(conn);
+    let mut store = SqliteStore::open(&path, PY).unwrap();
+    store
+        .put_blob_defs(&[(b"b".to_vec(), file_defs("python"))])
+        .unwrap();
+}
+
+#[test]
+fn an_old_store_with_no_tables_is_rebuilt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    conn.pragma_update(None, "user_version", 999).unwrap();
+    drop(conn);
+    let mut store = SqliteStore::open(&path, PY).unwrap();
+    let fd = file_defs("python");
+    store.put_blob_defs(&[(b"b".to_vec(), fd.clone())]).unwrap();
+    assert_eq!(store.blob_defs(b"b", "python").unwrap(), Some(fd));
+}
+
+#[test]
+fn a_store_is_usable_after_a_rebuild_and_old_wal_files_are_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let mut store = SqliteStore::open(&path, &[("python", 1)]).unwrap();
+    store
+        .put_blob_defs(&[(b"old".to_vec(), file_defs("python"))])
+        .unwrap();
+    drop(store);
+    // Leave stale side files as a crashed process would.
+    let wal = dir.path().join("s.db-wal");
+    let shm = dir.path().join("s.db-shm");
+    std::fs::write(&wal, b"stale").unwrap();
+    std::fs::write(&shm, b"stale").unwrap();
+    let mut store = SqliteStore::open(&path, &[("python", 2)]).unwrap();
+    assert_eq!(store.blob_defs(b"old", "python").unwrap(), None);
+    let mut fd = file_defs("python");
+    fd.norm_version = 2;
+    store
+        .put_blob_defs(&[(b"new".to_vec(), fd.clone())])
+        .unwrap();
+    assert_eq!(store.blob_defs(b"new", "python").unwrap(), Some(fd));
+    drop(store);
+    assert!(!wal.exists() || std::fs::read(&wal).unwrap() != b"stale");
+    assert!(!shm.exists() || std::fs::read(&shm).unwrap() != b"stale");
+}
+
+#[test]
+fn extreme_offsets_and_norm_versions_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteStore::open(&dir.path().join("s.db"), &[("python", 7)]).unwrap();
+    let mut fd = file_defs("python");
+    fd.norm_version = 7;
+    fd.defs[1].start_byte = u32::MAX;
+    fd.defs[1].end_byte = u32::MAX;
+    fd.defs[2].start_line = u32::MAX;
+    store.put_blob_defs(&[(b"b".to_vec(), fd.clone())]).unwrap();
+    assert_eq!(store.blob_defs(b"b", "python").unwrap(), Some(fd));
+}
