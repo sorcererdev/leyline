@@ -137,6 +137,13 @@ From the final review, so the next plan can design for them:
 - Widen the `Store` trait on purpose: which of these blobs are missing; lookups by
   `shape` and `skeleton`; processed commits. Settle one representation for commit and
   blob ids first.
+- A container's own hash says little. On a 582-file Django project (7,974 definitions,
+  none partial, 0.7 s cold), the most-shared hashes were test classes: 57 classes that
+  subclass `SimpleTestCase` and hold one method share one `shape`, 49 on `TestCase`
+  another, because a class's hash covers its shell and counts its members without naming
+  them (design 5.2). Matching a class across a rename or move must lean on its members,
+  as module matching already does, and the minimum-size rule must treat a shell with few
+  statements of its own as tiny.
 - Smaller: two languages claiming one path; SQLite hardening for a copied `.git`
   directory; an unreadable `.git` is still reported as "not a git repository".
 - For part 3: `source` nodes hide references from `meaning` substitution; a
