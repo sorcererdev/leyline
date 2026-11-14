@@ -1,0 +1,8 @@
+[package]
+name = "hs-partial"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+tree-sitter = "=0.27.2"
+tree-sitter-haskell = "0.24.1"

@@ -328,10 +328,15 @@ a reference that calls a class also depends on its `__init__` and `__new__`. A r
 the indexer resolves to a specific method depends on that method.
 
 **Unresolved references** to names the repository's own imports should explain stay as
-text in the `meaning` input, and the definition is flagged `partial`. ASSUMPTION:
-`scip-python` resolves references between a repository's own files when the project's
-third-party dependencies are not installed, and reports the unresolved imports without
-failing.
+text in the `meaning` input, and the definition is flagged `partial`. MEASURED
+(`docs/spikes/2026-11-14-engine-m1.md`): `scip-python` 0.6.8 resolves references between
+a repository's own files when the third-party dependencies are not installed. On httpx
+0.23.0, 0.25.0 and 0.28.1, run in an empty venv with `--environment` pointing at a file
+containing `[]`, it found every in-repository reference the run with dependencies found
+(recall 1.0000 on all three; 10267, 10905 and 10961 references), took 5 to 7 seconds,
+and two runs from the same path were byte-identical. Standard-library symbols carry the
+version string `3.11` whatever the host Python. The index records its `project_root`, so
+the indexer must run at a stable path.
 
 **The indexer is an outside tool.** `scip-python` (MIT, an npm package) must already be
 on the PATH or named in configuration. The engine does not install it and does not call
@@ -476,8 +481,8 @@ The corpora:
 
 | Risk | What happens if it bites | Answer |
 |---|---|---|
-| `scip-python` needs installed dependencies or a matching Python to resolve in-repository references (the ASSUMPTION in section 8) | The isolated dependency half misses edges | Spike first: on three httpx commits a year apart, run it isolated on a bare export and again with the project's dependencies installed. It passes if the isolated run finds at least 95 percent of the definition-to-definition edges the installed run finds. If it fails, `--env` becomes the required way to run the dependency half, criterion 4 is met with a prepared environment, and its output is marked environment-dependent. If that fails too, stop and bring it to the owner |
-| `tree-sitter-haskell` struggles with CPP, Template Haskell or layout | Many `partial` definitions in Olifant | Measure the `partial` rate on Olifant in the spike; above 5 percent, raise it before going on |
+| `scip-python` needs installed dependencies or a matching Python to resolve in-repository references (the ASSUMPTION in section 8) | The isolated dependency half misses edges | Spike first: on three httpx commits a year apart, run it isolated on a bare export and again with the project's dependencies installed. It passes if the isolated run finds at least 95 percent of the definition-to-definition edges the installed run finds. If it fails, `--env` becomes the required way to run the dependency half, criterion 4 is met with a prepared environment, and its output is marked environment-dependent. If that fails too, stop and bring it to the owner. **Spike result (2026-11-14): passed, recall 1.0000 on all three tags; the isolated answer applies and `--env` stays optional** |
+| `tree-sitter-haskell` struggles with CPP, Template Haskell or layout | Many `partial` definitions in Olifant | Measure the `partial` rate on Olifant in the spike; above 5 percent, raise it before going on. **Spike result (2026-11-14): passed, 0 of 6951 declarations had a parse error (0.00%); `tree-sitter-haskell` 0.24.1 loads under `tree-sitter` 0.27** |
 | Trivial definitions collide on `shape` | Wrong rename links | The minimum-size rule, and labelled facts that include tiny definitions |
 | Merge-heavy history | Slow walk, or events attributed to merges | Scripted merge histories; the Olifant corpus |
 | Normalisation rule merges two different behaviours | The anti-goal in section 4 | Mutation-sensitivity property test; every rule has a test for what it must keep apart |
