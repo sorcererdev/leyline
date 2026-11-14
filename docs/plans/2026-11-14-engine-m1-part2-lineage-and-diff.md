@@ -1,0 +1,1201 @@
+# Engine M1, Part 2: Lineage and Semantic Diff — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `montjoie lineage` follows one definition through every rename, move and edit in a repository's history, and `montjoie diff` says what actually changed between two commits once formatting, renames and moves are set aside.
+
+**Architecture:** Part 1 gives every definition at every file version two content hashes. This part walks the commit graph parents-first, matches the definitions that disappear and appear in each commit in three passes (same content, same content after the commit's renames, similarity), and stores each definition's lineage and events in the SQLite store. Lineage ids are derived from the creating commit and address, so they are the same on every machine.
+
+**Tech Stack:** As part 1 (Rust 1.98.1, tree-sitter 0.27, gix 0.90, rusqlite 0.42, blake3, rayon, clap), plus `regex` 1 and `ignore` 0.4 (gitignore matching only).
+
+**Spec:** `docs/design/2026-11-14-engine-m1-lineage-and-diff.md`. This plan implements sections 5.5, 6.2, 6.3, 7 (without the dependency category), the `index`, `lineage`, `diff` and `dupes` rows of 10.1, the lineage half of 10.2, section 11's scripted histories, properties and real histories, the three open decisions of section 14 as decided in `docs/decisions.md` items 7 and 8, and 15.3's first and third bullets. Read those sections and `docs/plans/2026-11-14-engine-m1-part1-outcome.md` ("Carried into part 2") before any task.
+
+**This is part 2 of 4.** Part 3 adds the dependency half (`meaning`, "changed through a dependency"). Part 4 adds test coverage and duplication families.
+
+**Two stages.** Tasks 1 to 4 are groundwork that changes what part 1 produces (and so must land before any lineage is stored). Tasks 5 to 14 build lineage and diff. The branch is in a working state after Task 4 and again after Task 14.
+
+## Global Constraints
+
+Everything in part 1's Global Constraints still binds (toolchain 1.98.1, edition 2024, `publish = false`; fmt, clippy `-D warnings` and tests pass at every commit; BLAKE3; deterministic output; no network; the core never names a language and `scripts/check-language-neutral.sh` passes; every command takes `--json`, documented in `docs/json.md`; nothing may panic, hang or overflow the stack on arbitrary input). In addition:
+
+- **A hash-affecting change bumps `normalization_version`** for that language and updates `crates/montjoie-lang/tests/pinned_hashes.rs`. `shape` and `skeleton` of existing definitions must not change in this part except where a task says so (Task 2, Haskell only).
+- **Lineage ids are derived, not allocated:** the first 16 bytes of BLAKE3 over `lineage`, `0x00`, the creating commit's raw id, `0x00`, the path, `0x00`, the name at creation. Shown as 32 hex characters in JSON and the first 12 in human output.
+- **Output depends only on the history and the ignore file.** The same commits and the same ignore patterns give byte-identical `--json` on any machine, with any thread count, and whatever order the history was indexed in (`index A` then `index B`, or both at once).
+- **A link the engine is not sure of is a guess** and is marked so, with its score, wherever it is shown (design goal 4; anti-goal "a confidently wrong lineage").
+- **A commit's record is written atomically.** A run that is killed leaves every earlier commit stored and no partial commit; the next run resumes.
+- **Constants, each defined once** in `crates/montjoie-history/src/params.rs`: `MIN_SIZE = 8` (items; below it a definition is tiny), `SIMILARITY_THRESHOLD = 0.6`, `SKELETON_FLOOR = 0.8`, `MODULE_OVERLAP = 0.5`, `SHINGLE = 3`, `DUPES_MIN_SIZE = 20`. Task 14 may tune the first four on the tuning half of the labelled sets and must then record the values in the design.
+- **Event kinds**, exactly these strings in JSON: `created`, `body_changed`, `identifiers_changed`, `references_updated`, `renamed`, `moved`, `moved_with_parent`, `reordered`, `deleted`.
+- Work on a new branch `engine-m1-part2` cut from `main` after part 1's pull request is merged (or from `engine-m1-part1` if it is not yet merged). Pushing and opening a pull request are the owner's call.
+
+## Review Focus
+
+Inputs the design implies but does not spell out, most likely first. Each has a test in the task named.
+
+1. **An interrupted index.** A run killed part-way, then run again, gives the same store and output as one uninterrupted run, with no duplicated events. Task 9.
+2. **Merges that are not clean two-parent merges:** an octopus merge, a merge whose resolution wrote new code, and a merge of two histories with no common root. Events land on the merge only for what no parent explains. Task 9, Task 13.
+3. **A shallow clone.** History stops at commits whose parents are missing. The earliest available commit is treated as a root; nothing panics; the output says the history is shallow. Task 6, Task 10.
+4. **Commits that touch nothing the engine reads:** only non-language files, only ignored files, a mode change, a submodule bump, an empty commit. They are processed, produce no events, and cost no parsing. Task 9.
+5. **Awkward paths in addresses:** a case-only rename, a file replaced by a directory of the same name, spaces and non-ASCII characters. Lineages continue across them and human output stays escaped. Task 13.
+
+## File Structure
+
+```
+crates/montjoie-lang/src/
+  budget.rs        Budget, OverBudget
+  parsed.rs        ParsedFile: one parse, many questions
+  renames.rs       Renames; applying them in the walker; module names
+  similarity.rs    shingles and multiset Jaccard
+  extract.rs       (modified) attached nodes; tree hash; size
+crates/montjoie-store/src/
+  oid.rs           Oid: a git object id as raw bytes
+  lineage.rs       LineageId, Event, EventKind, FileState, CommitRecord, LineageStore
+  sqlite_lineage.rs  the SQLite implementation of LineageStore
+crates/montjoie-history/src/
+  params.rs        the constants
+  ignore.rs        IgnoreSet (.montjoie/ignore)
+  walk.rs          commit order, changed paths
+  matching.rs      match_commit: the three passes, pure
+  lineage.rs       index_history, lineages_at, events_of
+  diff.rs          semantic_diff, pure over two states
+crates/montjoie-cli/src/
+  index.rs, lineage.rs, diff.rs, dupes.rs     one file per command
+crates/montjoie-cli/tests/
+  history.rs       scripted histories with golden output
+  corpus.rs        (modified) real-history acceptance
+  corpus-expected/olifant-lineage-facts.toml, httpx-lineage-facts.toml
+docs/json.md       (modified) the new shapes
+```
+
+---
+
+## Stage A: groundwork
+
+### Task 1: An ignore file and a per-file budget
+
+Decision 8 in `docs/decisions.md`. A crafted file inside the 1 MB limit can take a quarter of an hour to analyse, and part 2 reads every file version in history. The answer is a wall-clock budget per file that **fails the command** naming the file, and a way to exclude files. Because a run either completes or fails, output that is produced does not depend on the machine.
+
+**Files:**
+- Create: `crates/montjoie-lang/src/budget.rs`, `crates/montjoie-history/src/ignore.rs`
+- Modify: `crates/montjoie-lang/src/{extract,normalize,lib}.rs`, `crates/montjoie-history/src/{lib,repo,syntactic}.rs`, `crates/montjoie-cli/src/{main,render}.rs`, `docs/json.md`, `README.md` ("Known limits")
+- Test: `crates/montjoie-lang/tests/budget.rs`, `crates/montjoie-history/tests/ignore.rs`, `crates/montjoie-cli/tests/cli.rs`
+
+**Interfaces:**
+- Produces, in `montjoie_lang`:
+
+```rust
+#[derive(Clone, Copy)]
+pub struct Budget { /* a deadline, or none */ }
+impl Budget {
+    pub fn unlimited() -> Budget;
+    pub fn seconds(s: f64) -> Budget;     // the clock starts when this is called
+    pub fn exceeded(&self) -> bool;
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct OverBudget;
+/// As `analyze`, but gives up once the budget is exceeded.
+pub fn analyze_within(lang: &Language, source: &[u8], budget: Budget) -> Result<FileDefs, OverBudget>;
+```
+
+`analyze` stays, as `analyze_within` with `Budget::unlimited()`.
+
+- Produces, in `montjoie_history`:
+
+```rust
+pub struct IgnoreSet { /* compiled patterns and their fingerprint */ }
+impl IgnoreSet {
+    pub fn empty() -> IgnoreSet;
+    /// Patterns in gitignore syntax, one per line.
+    pub fn parse(text: &str) -> Result<IgnoreSet, Error>;
+    pub fn is_ignored(&self, path: &str) -> bool;
+    /// BLAKE3 of the pattern lines after trimming, with blank lines and comments removed.
+    pub fn fingerprint(&self) -> [u8; 32];
+}
+pub struct Options { pub ignore: IgnoreSet, pub file_budget_seconds: f64 }
+impl Default for Options { /* empty ignore, 10.0 seconds */ }
+```
+
+`index_tree` and `defs_at` gain a trailing `options: &Options` parameter. `IndexSummary` and `TreeListing` gain `skipped_ignored: u32`. `Error` gains:
+
+```rust
+#[error("{path} took longer than {seconds} s to analyse; add it to .montjoie/ignore, or raise --file-budget")]
+OverBudget { path: String, seconds: f64 },
+#[error("cannot read the ignore file {0}: {1}")]
+IgnoreFile(String, String),
+```
+
+- CLI: global options `--ignore-file PATH` and `--file-budget SECONDS` (default `10`; `0` means no limit and maps to `Budget::unlimited()`, whereas `Budget::seconds(0.0)` in the library is a budget already spent). Without `--ignore-file`, the file `.montjoie/ignore` at the root of the working tree is read if it exists; a bare repository has none. The stderr summary line gains `, I ignored` at its end, and `skipped` in `defs --json` gains `ignored` as its last key.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+// budget.rs
+#[test] fn an_unlimited_budget_matches_analyze()        // analyze_within(.., unlimited) == Ok(analyze(..)) on a 40-line source
+#[test] fn an_exhausted_budget_stops_at_once()          // Budget::seconds(0.0) on a 200 KB ordinary source: Err(OverBudget), returned within 2 s
+#[test] fn a_hostile_python_file_is_stopped()           // 300 KB of "x = " + "(" repeated: Budget::seconds(1.0) gives Err(OverBudget) within 10 s
+#[test] fn a_hostile_haskell_file_is_stopped()          // 300 KB of "f = " + "do " repeated + "x": the same
+// ignore.rs
+#[test] fn gitignore_patterns_match_paths()             // "vendor/", "*.gen.py", "!keep.gen.py", "/top.py": the expected is_ignored for 8 paths
+#[test] fn comments_and_blank_lines_do_not_change_the_fingerprint()
+#[test] fn ignored_files_are_skipped_and_counted()      // index_tree with "gen/": files under gen/ absent from defs_at; skipped_ignored == their count
+#[test] fn an_over_budget_file_fails_naming_it()        // Options{file_budget_seconds: 1e-9}: Err(Error::OverBudget{path}) with the first path in path order
+#[test] fn work_finished_before_a_failure_is_kept()     // after that failure, a run with a generous budget parses only what the failed run did not store
+// cli.rs
+#[test] fn the_ignore_file_at_the_root_is_read()        // .montjoie/ignore with "src/util.py": defs lists no src/util.py; stderr ends ", 1 ignored"
+#[test] fn ignore_file_flag_overrides_it()
+#[test] fn a_missing_ignore_file_flag_is_an_error()     // exit 1: "montjoie: cannot read the ignore file nope: ..."
+#[test] fn file_budget_failure_message()                // --file-budget 0.000000001: exit 1, stderr == "montjoie: src/shop.py took longer than 0.000000001 s to analyse; add it to .montjoie/ignore, or raise --file-budget\n"
+```
+
+- [ ] **Step 2: Run them; expect a compile failure**
+
+Run: `cargo test -p montjoie-lang --test budget && cargo test -p montjoie-history --test ignore`
+
+- [ ] **Step 3: Implement**
+
+The budget must be able to interrupt the slow paths the final review of part 1 measured: tree-sitter's parse (use its progress callback), the tags query (its cursor's progress callback, or a check between matches if the installed version has none), and the engine's own passes (`Ancestry`, the normalising walker), which check `exceeded()` every 4,096 nodes. A cancelled parse or query returns `OverBudget`; nothing partial is returned.
+
+`IgnoreSet` wraps the `ignore` crate's gitignore matcher, built from text, never from the file system; paths are matched as repository-relative files. In `index_tree`, when several files exceed the budget in one parallel batch, report the first in path order, after storing the batch's finished results.
+
+- [ ] **Step 4: Run the tests; expect PASS. Run the corpus suite: `defs` stdout for both corpora is unchanged**
+
+- [ ] **Step 5: Document and commit**
+
+`README.md` "Known limits": replace the paragraph on hostile input with what now happens. `docs/json.md`: the new `skipped.ignored` key and the two options.
+
+```bash
+git add -A && git commit -m "feat: an ignore file and a per-file analysis budget"
+```
+
+---
+
+### Task 2: Attach nodes to the definition they name
+
+Decision 8. In Haskell, `{-# INLINE f #-}` written between `f`'s signature and its equations currently splits `f` into `f` and `f#2`, and the pragma hashes into the module. A generic mechanism: language data names a node kind and a pattern that extracts a name from the node's text; such a node joins the adjacent definition of that name.
+
+**Files:**
+- Modify: `crates/montjoie-lang/src/{config,extract,rules}.rs`, `languages/haskell/language.toml`, `languages/haskell/SOURCES`, `crates/montjoie-lang/tests/pinned_hashes.rs`
+- Test: unit tests in `extract.rs` on a synthetic language; `crates/montjoie-lang/tests/extract_haskell.rs`, `tests/rules_haskell.rs`
+
+**Interfaces:**
+- Produces, in `LanguageConfig`:
+
+```rust
+#[serde(default)]
+pub attach: Vec<Attach>,
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attach {
+    /// The kind of node that can be attached.
+    pub node: String,
+    /// A regular expression over the node's text; its first capture group is the name.
+    pub name: String,
+}
+```
+
+**The rule.** A node of an `attach` kind whose text matches, sitting among a container's members (its ancestors are transparent or containers, as for a definition), joins the definition under the same parent whose name (after `name_trim`) equals the captured name, **when it is adjacent to that definition's run**: between two of its nodes, directly before its first, or directly after its last. Comments, and other attachable nodes that name the same definition, do not break adjacency. A node that attaches does not break a `merge_adjacent` run. An attached node is one of the definition's nodes: it is inside its byte and line range, it is written in the definition's normalised text in source order, and it is no longer part of the enclosing container's text. A node that matches no adjacent definition stays where it is.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+// synthetic language (Python grammar; attach a `comment` node whose text is "#@ NAME")
+#[test] fn a_node_between_two_parts_of_a_run_attaches_and_does_not_split_it()   // names == ["", "f"]; f spans all three nodes
+#[test] fn a_node_directly_before_or_after_attaches()
+#[test] fn a_node_naming_a_distant_definition_stays_in_the_container()          // another definition lies between: not attached; the container's text contains it
+#[test] fn a_node_naming_nothing_stays()
+#[test] fn an_attached_node_is_in_the_definitions_text_and_not_the_containers()
+#[test] fn an_invalid_pattern_or_unknown_kind_fails_at_registry_build()         // should_panic naming the field
+// extract_haskell.rs
+#[test] fn an_inline_pragma_between_signature_and_equations_keeps_one_definition()
+    // "f :: Int\n{-# INLINE f #-}\nf = 1\n": names == ["", "f"]; f is lines 1-3
+#[test] fn pragmas_before_and_after_attach()                                     // {-# NOINLINE g #-} before g's signature; {-# SPECIALIZE h :: Int -> Int #-} after h
+#[test] fn a_language_pragma_is_not_attached()                                   // {-# LANGUAGE LambdaCase #-} stays in the module
+// rules_haskell.rs: add to DIFFERENT
+//   "f :: Int\n{-# INLINE f #-}\nf = 1\n"  against  "f :: Int\n{-# NOINLINE f #-}\nf = 1\n"      (definition f)
+//   "f :: Int\n{-# INLINE f #-}\nf = 1\n"  against  "f :: Int\nf = 1\n"                           (definition f)
+// and to EQUAL (definition "", the module):
+//   "{-# INLINE f #-}\nf :: Int\nf = 1\ng = 2\n"  against  "f :: Int\n{-# INLINE f #-}\nf = 1\ng = 2\n"
+```
+
+- [ ] **Step 2: Run them; expect failures**
+
+- [ ] **Step 3: Implement, and add Haskell's data**
+
+```toml
+[[attach]]
+node = "pragma"
+name = '^\{-#\s*(?:INLINE|NOINLINE|INLINABLE|OPAQUE|SPECIALI[SZ]E(?:\s+(?:NO)?INLINE)?)\b\s*(?:\[[^\]]*\]\s*)?(?:CONLIKE\s+)?(\S+)'
+```
+
+The tests are the authority: if the grammar's kind for a pragma is different, or the pattern needs adjusting for a spelling Olifant uses, change the data. Fixity declarations are not attached in this part; say so in `SOURCES` and remove the "pragma between a signature and its equations" entry from the known limits there.
+
+Bump Haskell's `normalization_version` to 3 and regenerate its pinned list. Python's version and pinned list are unchanged.
+
+- [ ] **Step 4: Check the change is confined**
+
+Run `defs` on the Olifant corpus before and after, with Haskell's version held at 2 for the comparison: every line that differs is a module or a definition named by one of Olifant's attachable pragmas; count them, and confirm no address disappears except `f#2`-style splits (there should be none in Olifant). Then run the full suite and the corpus suite; the formatter-difference lists must not change (they hold addresses).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(lang): attach nodes to the definition they name; Haskell pragmas"
+```
+
+---
+
+### Task 3: A hash of a container with its members, and a size
+
+Design 15.3. A class's `shape` covers its shell, so 57 test classes with one base and one method share it. `tree` identifies a definition by everything in it.
+
+**Files:**
+- Modify: `crates/montjoie-lang/src/{extract,hash,normalize}.rs`, `crates/montjoie-store/src/{lib,sqlite}.rs`, `crates/montjoie-cli/src/render.rs`, `crates/montjoie-lang/tests/pinned_hashes.rs`, `docs/json.md`
+- Test: `crates/montjoie-lang/tests/hash_python.rs`, `crates/montjoie-store/tests/sqlite.rs`, `crates/montjoie-cli/tests/cli.rs`
+
+**Interfaces:**
+- Produces: `Definition` gains two fields, after `skeleton`:
+
+```rust
+    /// BLAKE3 over this definition's `shape` and, in source order, the `tree` of each
+    /// definition directly inside it. Equal `tree` means equal code all the way down.
+    pub tree: Hash,
+    /// The number of items in the `shape` text: tokens, leaves and placeholders.
+    pub size: u32,
+```
+
+The `tree` input is the hash header with the flavour `tree`, then the 32 bytes of `shape`, then the 32 bytes of each direct child's `tree` in source order. `SCHEMA_VERSION` becomes 2 (an old store is rebuilt). `defs --json` and `show --json` gain `"tree"` and `"size"` after `"partial"`; human `show` gains `tree` and `size` lines after `skeleton`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn tree_changes_when_a_member_changes()         // SHOP with "return 1" -> "return 2": tree of Shop differs, shape of Shop equal
+#[test] fn tree_is_equal_for_identical_classes()        // two classes with the same body under different names: equal tree
+#[test] fn two_one_method_test_classes_differ_in_tree() // class A(T): def test_a(self): x()   /   class B(T): def test_b(self): y()  : equal shape, different tree
+#[test] fn tree_sees_member_order()                     // swapping two methods: shape of the class equal, tree different
+#[test] fn a_leaf_definitions_tree_is_not_its_shape()   // domain separation
+#[test] fn size_counts_items()                          // "def add(a, b):\n    return a + b\n": size == the number of items in its Keep text (count them from normalized_text in the test)
+#[test] fn the_store_round_trips_tree_and_size()
+#[test] fn defs_json_ends_with_tree_and_size()          // key order: ..., "partial", "tree", "size"
+```
+
+Add `tree` and `size` to each row of `pinned_hashes.rs`. `shape` and `skeleton` in that file must not change.
+
+- [ ] **Step 2: Run them; expect failures**
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run the tests and the corpus suite; expect PASS**
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat: a tree hash over a definition and its members, and a size"
+```
+
+---
+
+### Task 4: One parse, many questions
+
+The matching passes need more than hashes: the hash a definition would have under a set of renames, its identifiers in order, and a measure of similarity. `ParsedFile` keeps the tree so each is one walk.
+
+**Files:**
+- Create: `crates/montjoie-lang/src/{parsed,renames,similarity}.rs`
+- Modify: `crates/montjoie-lang/src/{config,normalize,rules,lib}.rs`, `languages/python/language.toml`, `languages/haskell/language.toml`
+- Test: `crates/montjoie-lang/tests/parsed_python.rs`, `tests/parsed_haskell.rs`, unit tests in `similarity.rs`
+
+**Interfaces:**
+- Produces:
+
+```rust
+pub struct ParsedFile<'s> { /* language, source, tree, definitions and their nodes */ }
+pub fn parse_file<'s>(lang: &'static Language, source: &'s [u8], budget: Budget) -> Result<ParsedFile<'s>, OverBudget>;
+impl<'s> ParsedFile<'s> {
+    pub fn defs(&self) -> &FileDefs;
+    pub fn normalized_text(&self, index: usize, idents: Idents) -> Option<String>;
+    /// The `shape` this definition would have with the renames applied.
+    pub fn shape_under(&self, index: usize, renames: &Renames) -> Option<Hash>;
+    /// Its distinct identifiers in the order the skeleton numbers them ($1, $2, …).
+    pub fn identifiers(&self, index: usize) -> Option<Vec<String>>;
+    /// A hash of every run of SHINGLE (3) consecutive items of its `shape` text, sorted, with repeats.
+    pub fn shingles(&self, index: usize) -> Option<Vec<u64>>;
+}
+
+#[derive(Default, Clone, Debug)]
+pub struct Renames {
+    /// Identifier text to its replacement.
+    pub names: std::collections::BTreeMap<String, String>,
+    /// Dotted module names, old to new, longest old first.
+    pub modules: Vec<(String, String)>,
+}
+
+/// Multiset Jaccard of two sorted shingle lists: |A ∩ B| / |A ∪ B|, 1.0 when both are empty.
+pub fn similarity(a: &[u64], b: &[u64]) -> f64;
+
+/// The dotted module names a path could have, one per leading directory dropped:
+/// "src/a/b.py" gives ["src.a.b", "a.b", "b"]. Uses the language's `module_path` data.
+pub fn module_names(lang: &Language, path: &str) -> Vec<String>;
+```
+
+`normalized_text(lang, source, index, idents)` and `analyze` remain as thin wrappers.
+
+- Produces, in `LanguageConfig`:
+
+```rust
+/// Node kinds that hold a dotted name made of identifier-kind children.
+#[serde(default)]
+pub qualified: Vec<String>,
+/// How a path becomes a module name: the separator, and file stems that are dropped.
+#[serde(default)]
+pub module_path: Option<ModulePath>,
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModulePath { pub separator: String, #[serde(default)] pub drop_stems: Vec<String> }
+```
+
+Python: `qualified = ["dotted_name"]`, `module_path = { separator = ".", drop_stems = ["__init__"] }`. Haskell: `qualified = ["module"]` (check the kind against the grammar), `module_path = { separator = "." }`.
+
+**How renames apply in the walker** (Keep mode only):
+- An identifier leaf that is not an own-name node and whose text is a key of `names` is written with the replacement text.
+- A node of a `qualified` kind: join its identifier-kind children's texts with the separator. If that name equals an `old` in `modules`, or starts with `old` plus the separator, the matched prefix is replaced by `new`, and the node is written as its kind with one leaf per component of the result (each of the first component's kind) joined by the separator token. Otherwise it is written as usual, with `names` applying to its leaves.
+- Text inside a `source`-rule node is never mapped.
+- Sort keys are computed under the same renames (one walker per `Renames`).
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+// parsed_python.rs
+#[test] fn parse_file_agrees_with_analyze()                 // defs() == &analyze(..) and normalized_text matches the free function, for the 8 corpus files
+#[test] fn shape_under_no_renames_is_the_shape()
+#[test] fn a_renamed_callee_is_explained()
+    // old: "def f():\n    return fact(3)\n"   new: "def f():\n    return factorial(3)\n"
+    // old.shape_under(f, {fact -> factorial}) == new shape of f; and != old shape of f
+#[test] fn a_renamed_recursive_function_is_explained()
+    // old: "def fact(n):\n    return n * fact(n - 1)\n"  new: the same with factorial; shape_under(fact, {fact -> factorial}) == new shape
+#[test] fn renames_do_not_touch_the_own_name_strings_or_source_nodes()
+    // "def fact():\n    return 'fact', f'{fact=}'\n" under {fact -> g}: the string and the f-string source are unchanged in the text
+#[test] fn a_module_rename_rewrites_imports()
+    // module "from pkg.old import x\nimport pkg.old.sub\n" under modules [("pkg.old", "pkg.new")] has the shape of
+    // "from pkg.new import x\nimport pkg.new.sub\n"; "import pkg.older" is NOT rewritten
+#[test] fn a_module_rename_can_change_the_number_of_components()   // ("a.b.c", "x") turns "import a.b.c.d" into the shape of "import x.d"
+#[test] fn identifiers_are_in_skeleton_order()              // "def add(a, b):\n    return b + a\n" gives ["a", "b"]; own name excluded
+#[test] fn module_names_drop_leading_directories_and_init()
+    // "src/a/b.py" -> ["src.a.b", "a.b", "b"]; "a/__init__.py" -> ["a"]; "b.py" -> ["b"]
+// parsed_haskell.rs
+#[test] fn a_haskell_module_rename_rewrites_imports_and_qualified_uses()
+    // "import Olifant.Server.Draft\nf = Olifant.Server.Draft.run\n" under [("Olifant.Server.Draft", "Olifant.Server.Conjure")]
+#[test] fn haskell_module_names()                           // "src/Olifant/Server/Draft.hs" -> ["src.Olifant.Server.Draft", "Olifant.Server.Draft", "Server.Draft", "Draft"]
+// similarity.rs
+#[test] fn identical_lists_score_one_and_disjoint_score_zero()
+#[test] fn repeats_count()                                   // [1,1,2] against [1,2,2]: 2 / 4 == 0.5
+#[test] fn a_one_line_edit_in_a_twenty_line_function_scores_above_the_threshold()   // > 0.6
+#[test] fn unrelated_functions_score_below_it()              // < 0.3
+```
+
+- [ ] **Step 2: Run them; expect a compile failure**
+- [ ] **Step 3: Implement**
+
+`ParsedFile` owns the tree-sitter tree and the extraction, so each method is one walk with no re-parse. Validate `qualified` kinds at registry build like every other kind list.
+
+- [ ] **Step 4: Run the tests, the neutrality script and the corpus suite; expect PASS, with corpus `defs` output unchanged**
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(lang): ParsedFile, hashing under renames, identifier tables, similarity"
+```
+
+---
+
+## Stage B: lineage and diff
+
+### Task 5: The labelled sets, drafted before the matcher exists
+
+Design section 11: the facts are written from `git log` and `git show` before any matching code, so they cannot be fitted to it. This task writes no product code. Its commit must come before Task 8's.
+
+**Files:**
+- Create: `crates/montjoie-cli/tests/corpus-expected/olifant-lineage-facts.toml`, `httpx-lineage-facts.toml`
+
+**The format:**
+
+```toml
+# How these were chosen, and how to check one by hand (git show --stat -M <commit>).
+
+[[fact]]
+set = "tune"            # or "held-out"; alternate them in file order
+kind = "continues"      # continues | created | deleted
+commit = "<full commit id>"      # the commit that proves it
+from = "src/Olifant/Server/Draft.hs:conjure"     # address at the commit's first parent ("" for created)
+to = "src/Olifant/Server/Conjure.hs:conjure"     # address at the commit ("" for deleted)
+note = "file renamed Draft.hs -> Conjure.hs, 85% similar; function body unchanged"
+```
+
+- `continues`: the definition at `to` in `commit` is the same definition as `from` in its first parent, through a rename, a move, an edit, or all three.
+- `created`: `to` is new in `commit` and continues nothing. Choose cases that could tempt a matcher: a new function added in the commit that deletes a different, unrelated one.
+- `deleted`: `from` is gone in `commit` and nothing continues it.
+
+- [ ] **Step 1: Draft the Olifant facts**
+
+About thirty, from the corpus clone (`scripts/fetch-corpora.sh`), each checked by reading the commit's diff. They must include: definitions in `src/Olifant/Server/Draft.hs` continuing in `Server/Conjure.hs`; `BlockJev` to `BlockDecide` and `BlockDecide` to `Order`; definitions deleted by `7f845c3` ("delete the magic circle"); at least six `created` or `deleted` facts; at least four tiny definitions (under eight items); at least four that are renamed and edited in one commit; at least two across a merge commit.
+
+- [ ] **Step 2: Draft the httpx facts**
+
+About thirty, from the corpus clone's full history, the same mix, drawn from at least three of the large reorganisations in its history (find them with `git log --diff-filter=R --stat -M`).
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add crates/montjoie-cli/tests/corpus-expected/*-lineage-facts.toml
+git commit -m "test: labelled lineage facts for Olifant and httpx, drafted before the matcher"
+```
+
+The owner reviews these two files; the hand-over at the end of the plan asks for that.
+
+---
+
+### Task 6: Scripted histories, and walking the commit graph
+
+**Files:**
+- Create: `crates/montjoie-store/src/oid.rs`, `crates/montjoie-history/src/walk.rs`
+- Modify: `crates/montjoie-testkit/src/lib.rs`, `crates/montjoie-history/src/{lib,repo,syntactic}.rs`, `crates/montjoie-store/src/lib.rs`, `crates/montjoie-cli/src/*.rs` (the id type)
+- Test: `crates/montjoie-history/tests/walk.rs`
+
+**Interfaces:**
+- Produces, in `montjoie_store` (one representation for git object ids: raw bytes inside, hex at the edges):
+
+```rust
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Oid(pub Vec<u8>);
+impl Oid { pub fn to_hex(&self) -> String; pub fn from_hex(s: &str) -> Option<Oid>; pub fn short(&self) -> String /* 7 hex */; }
+```
+
+`montjoie_history::CommitId` and `BlobId` become `pub struct CommitId(pub Oid)` and `pub struct BlobId(pub Oid)`; every use is updated.
+
+- Produces, in `montjoie_testkit::TestRepo`:
+
+```rust
+pub fn mv(&self, from: &str, to: &str) -> &Self;            // git mv, creating directories
+pub fn branch(&self, name: &str) -> &Self;                  // create and switch
+pub fn switch(&self, name: &str) -> &Self;
+pub fn merge(&self, other: &str, message: &str) -> String;  // --no-ff; on conflict, takes the working tree as written by the caller: see merge_resolved
+pub fn merge_resolved(&self, others: &[&str], message: &str, resolve: impl FnOnce(&TestRepo)) -> String;
+```
+
+- Produces, in `montjoie_history`:
+
+```rust
+pub struct CommitInfo { pub id: CommitId, pub parents: Vec<CommitId>, pub author_time: i64 /* seconds since the epoch, UTC */, pub missing_parents: bool }
+impl Repo {
+    /// Every commit reachable from `tips`, parents before children. Among commits that are
+    /// ready at the same time, the one with the smaller id comes first.
+    pub fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error>;
+    /// The files that differ between two commits' trees, sorted by path. Regular files only.
+    pub fn changed_paths(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Change>, Error>;
+    /// The blob at a path in a commit, if it is a regular file.
+    pub fn blob_at(&self, commit: &CommitId, path: &str) -> Result<Option<BlobId>, Error>;
+}
+pub struct Change { pub path: String, pub old: Option<BlobId>, pub new: Option<BlobId> }
+```
+
+`changed_paths(None, c)` lists every file of `c` as added (a root commit). A commit whose parents are absent from the object store (a shallow clone) is returned with `missing_parents: true` and no parents.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn walk_is_parents_first_and_deterministic()   // a history with a branch and a merge: every commit after all its parents; the same order on two runs and from tips in either order
+#[test] fn walk_covers_every_tip_once()                // two tips sharing history: each commit once
+#[test] fn changed_paths_lists_adds_edits_and_deletes()
+#[test] fn changed_paths_skips_unchanged_subtrees()    // 2,000 files in 40 directories, one edited: exactly one Change (and, measured, far fewer tree reads than files)
+#[test] fn a_mode_change_or_submodule_bump_is_not_a_change()
+#[test] fn a_root_commit_adds_everything()
+#[test] fn blob_at_finds_a_nested_file_and_misses_a_directory()
+// Review Focus 3
+#[test] fn a_shallow_clone_ends_at_its_boundary()      // git clone --depth 2 file://…: walk returns 2 commits; the older has missing_parents == true
+#[test] fn an_octopus_merge_has_three_parents()
+```
+
+- [ ] **Step 2: Run them; expect a compile failure**
+- [ ] **Step 3: Implement**
+
+`changed_paths` compares trees top-down and does not descend into subtrees whose ids are equal. `walk` is iterative.
+
+- [ ] **Step 4: Run the whole suite; expect PASS**
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(history): one id type, scripted histories, the commit walk"
+```
+
+---
+
+### Task 7: Storing lineages
+
+**Files:**
+- Create: `crates/montjoie-store/src/{lineage,sqlite_lineage}.rs`
+- Modify: `crates/montjoie-store/src/{lib,sqlite}.rs`
+- Test: `crates/montjoie-store/tests/lineage.rs`
+
+**Interfaces:**
+- Produces, in `montjoie_store`:
+
+```rust
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct LineageId(pub [u8; 16]);
+impl LineageId {
+    pub fn derive(creating_commit: &Oid, path: &str, name: &str) -> LineageId;   // Global Constraints
+    pub fn to_hex(&self) -> String;      // 32 hex
+    pub fn short(&self) -> String;       // 12 hex
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EventKind { Created, BodyChanged, IdentifiersChanged, ReferencesUpdated, Renamed, Moved, MovedWithParent, Reordered, Deleted }
+impl EventKind { pub fn as_str(&self) -> &'static str; pub fn parse(s: &str) -> Option<EventKind>; }
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Event {
+    pub lineage: LineageId,
+    pub commit: Oid,
+    /// Position among this lineage's events in this commit, from 0.
+    pub seq: u32,
+    pub kind: EventKind,
+    /// The definition's path and name after the event (before it, for Deleted).
+    pub path: String,
+    pub name: String,
+    /// The path and name before, for Renamed, Moved and MovedWithParent.
+    pub from: Option<(String, String)>,
+    /// Old and new identifier pairs, for IdentifiersChanged.
+    pub renaming: Vec<(String, String)>,
+    /// For Created: the lineage it was copied from.
+    pub copied_from: Option<LineageId>,
+    /// Set when the link that produced this event was a similarity guess.
+    pub guess: Option<f64>,
+}
+
+/// The lineages of a file's definitions, index for index with its `FileDefs::defs`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct FileState { pub path: String, pub blob: Oid, pub lineages: Vec<LineageId> }
+
+pub struct CommitRecord {
+    pub commit: Oid,
+    pub parents: Vec<Oid>,
+    pub author_time: i64,
+    /// One per language file whose blob differs from the first parent's at that path (all of them, for a root).
+    pub states: Vec<FileState>,
+    pub events: Vec<Event>,
+}
+
+pub trait LineageStore {
+    /// The parameters lineages were computed under. A store holding lineages computed
+    /// under different parameters has them cleared (the blob cache is kept).
+    fn begin_lineages(&mut self, params: &[u8; 32]) -> Result<(), StoreError>;
+    fn has_commit(&self, commit: &Oid) -> Result<bool, StoreError>;
+    /// Writes the record in one transaction. Writing a commit that is present is a no-op.
+    fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError>;
+    fn commit_parents(&self, commit: &Oid) -> Result<Option<(Vec<Oid>, i64)>, StoreError>;
+    /// The state recorded at exactly this commit for this path.
+    fn file_state(&self, commit: &Oid, path: &str) -> Result<Option<FileState>, StoreError>;
+    /// The commits that recorded a state for this path with this blob.
+    fn states_of(&self, path: &str, blob: &Oid) -> Result<Vec<Oid>, StoreError>;
+    /// A lineage's events, in commit processing order then `seq`.
+    fn events(&self, lineage: LineageId) -> Result<Vec<Event>, StoreError>;
+}
+impl LineageStore for SqliteStore { /* ... */ }
+```
+
+`SCHEMA_VERSION` becomes 3. Events are returned in the order their commits were written (an increasing counter stored with each commit), so the order does not depend on SQLite.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn derive_is_stable_and_separates_its_fields()   // a pinned 32-hex value for fixed inputs; ("a", "bc") != ("ab", "c")
+#[test] fn a_commit_round_trips()                        // put, then has_commit, commit_parents, file_state, states_of, events all return what was put
+#[test] fn putting_a_commit_twice_changes_nothing()
+#[test] fn a_put_is_all_or_nothing()                     // while one connection puts a record with 1,000 events, a second connection polling `events` and `has_commit` sees none of it or all of it, never some
+#[test] fn events_come_back_in_processing_order()        // three commits, events interleaved across lineages
+#[test] fn changing_params_clears_lineages_and_keeps_blobs()
+#[test] fn states_of_lists_every_commit_for_a_path_and_blob()
+#[test] fn event_kinds_round_trip_as_strings()           // the nine strings of Global Constraints
+```
+
+- [ ] **Step 2: Run them; expect a compile failure**
+- [ ] **Step 3: Implement.** The physical schema is the implementer's; index events by lineage and states by `(path, blob)` and by `(commit, path)`.
+- [ ] **Step 4: Run the tests; expect PASS**
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(store): lineages, events and per-commit file states"
+```
+
+---
+
+### Task 8: Matching within one commit
+
+The heart of the plan: design section 6.3, plus the decisions since (containers matched by `tree`, the reordered event). It is a pure function over two sets of files, with no git and no store, so every rule can be tested with a few lines of source.
+
+**Files:**
+- Create: `crates/montjoie-history/src/{params,matching}.rs`
+- Test: `crates/montjoie-history/tests/matching.rs`
+
+**Interfaces:**
+- Consumes: `ParsedFile`, `Renames`, `similarity`, `module_names`, `LineageId`, `EventKind`.
+- Produces:
+
+```rust
+/// One side of a comparison: the files that differ, as they are on that side.
+pub struct Side<'a> { pub files: Vec<SideFile<'a>> }
+pub struct SideFile<'a> {
+    pub path: String,
+    pub parsed: ParsedFile<'a>,
+    /// On the old side: the lineage of each definition. Empty on the new side.
+    pub lineages: Vec<LineageId>,
+}
+
+/// What became of one definition of the new side.
+pub struct Outcome {
+    pub file: usize, pub index: usize,           // into new.files[file].parsed.defs().defs
+    pub origin: Origin,
+    /// Events for this definition's lineage in this commit, in the order given under
+    /// "Events for each continued definition" below.
+    pub events: Vec<EventDraft>,
+}
+pub enum Origin {
+    Continues { old_file: usize, old_index: usize, guess: Option<f64> },
+    Created { copied_from: Option<(usize, usize)> /* an old definition that survives */ },
+}
+pub struct EventDraft { pub kind: EventKind, pub renaming: Vec<(String, String)> }
+pub struct Matching {
+    pub outcomes: Vec<Outcome>,                  // one per new definition, in (file, index) order
+    pub deleted: Vec<(usize, usize)>,            // old definitions nothing continues, in order
+    pub renames: Renames,                        // what this commit renamed
+}
+pub fn match_commit(old: &Side, new: &Side) -> Matching;
+/// The same, starting from pairs already known (each an old (file, index) and a new one) and
+/// renames already known. `match_commit` is this with neither. Used by the diff (Task 11).
+pub fn match_with(old: &Side, new: &Side, paired: &[((usize, usize), (usize, usize))], renames: Renames) -> Matching;
+```
+
+**The algorithm.** "Kind" below means `Definition::kind`; a pair is only ever formed between definitions of the same kind. "Tiny" means `size < MIN_SIZE`.
+
+1. **Kept.** A definition whose path and name exist on both sides continues. Call the rest of the old side *gone* and the rest of the new side *came*.
+2. **Same content, containers first.** Take *gone* and *came* definitions in order of depth (modules, then their direct members, and so on). A pair matches when their `tree` hashes are equal. When a container is matched (here or in any later pass), each member of the old container whose name exists in the new container is matched to it, as `moved_with_parent`; those members leave *gone* and *came*.
+3. **Same content, single definitions.** Among what is left, a pair matches when their `shape` hashes are equal.
+4. **Renames so far.** Build `Renames`: for each matched pair whose own name changed, the old last name segment to the new one; for each matched pair of modules whose path changed, every pair of `module_names(old path)` and `module_names(new path)` that drop the same number of leading directories and differ.
+5. **Same content after renames.** A pair matches when `old.shape_under(renames + {old name -> new name})` equals the new `shape`. Add each match's rename to `Renames` and repeat this pass until it finds nothing new.
+6. **Similarity.** Score every remaining pair with `similarity(shingles)`, raised to `SKELETON_FLOOR` when their `skeleton` hashes are equal and it is lower. (Equal skeletons are strong evidence but not proof: in Haskell operators and constructors are identifiers, so `f = Just x` and `g = Left y` share one.) For modules, the score is instead the number of member `shape` hashes they share divided by the number either has, and the threshold is `MODULE_OVERLAP`. Take pairs at or above the threshold (`SIMILARITY_THRESHOLD`) in descending score and match each if both ends are still free. Every such match is a guess carrying its score. Matched containers bring their members as in step 2.
+7. **Left over.** A *came* definition nothing matched is `Created`; if its `shape` equals that of an old definition that survives (it is kept, or was matched to something else), it is `copied_from` that one. A *gone* definition nothing matched is deleted.
+
+**Choosing among candidates** (steps 2, 3, 5 and 6, when one definition could pair with several): prefer the same name; then the same path; then the longest common leading path; then the smaller `(path, index)` on the old side, then on the new. In step 6 this ordering breaks ties in score.
+
+**Rules that keep it honest:**
+- A definition that is still present on the new side under its old address is never the source of a move (it is *kept*, so it is not in *gone*).
+- In steps 2 and 3, a tiny definition pairs only with one that has the same name or the same path. In step 6, tiny definitions are not scored at all.
+- Step 6 never pairs definitions whose kinds differ, and never pairs a module with a non-module.
+
+**Events for each continued definition**, in this order:
+- `moved` when its path, or its container's name, changed and it was not carried by a matched container; `moved_with_parent` when it was.
+- `renamed` when its own last name segment changed.
+- Then one content event at most. None when the `shape` hashes are equal. Otherwise `references_updated` when `old.shape_under(renames)` equals the new `shape`; otherwise `identifiers_changed` when the `skeleton` hashes are equal, with `renaming` being the pairs of `identifiers()` that differ position by position, less those already in `renames`; otherwise `body_changed`.
+- `reordered`, for a container, when the definitions directly inside it that continue from the old container appear in a different relative order.
+
+- [ ] **Step 1: Write the failing tests**
+
+A helper builds the two sides from `(path, source)` lists and gives old definitions made-up lineage ids. Each test states its sources inline and asserts the outcome of the named definitions.
+
+```rust
+// step 1
+#[test] fn an_untouched_definition_in_an_edited_file_continues_with_no_events()
+#[test] fn an_edited_body_is_body_changed()
+#[test] fn a_consistent_local_rename_is_identifiers_changed_with_the_pairs()   // total -> amount: renaming == [("total", "amount")]
+// steps 2 and 3
+#[test] fn a_renamed_function_with_the_same_body_is_renamed()
+#[test] fn a_function_moved_to_another_file_is_moved()
+#[test] fn moved_and_renamed_gives_both_events_in_that_order()
+#[test] fn a_moved_file_carries_its_definitions_as_moved_with_parent()         // module: moved; its functions: moved_with_parent, no other event
+#[test] fn a_renamed_class_carries_its_methods()                               // class A -> B: B renamed; B.m moved_with_parent
+#[test] fn a_class_moved_with_one_method_edited_reports_the_edit()             // tree differs, so it falls to a later pass; B.m gets moved_with_parent then body_changed
+// steps 4 and 5
+#[test] fn callers_of_a_renamed_function_are_references_updated()
+#[test] fn a_renamed_recursive_function_is_found()                             // fact -> factorial with a self call: renamed, no content event
+#[test] fn importers_of_a_moved_module_are_references_updated()                // a/old.py -> a/new.py; b.py: "from a.old import x" -> "from a.new import x": module b references_updated
+#[test] fn a_rename_found_in_pass_5_explains_another()                         // two mutually recursive functions both renamed
+// step 6
+#[test] fn renamed_and_edited_is_a_guess_with_its_score()                      // Origin::Continues{guess: Some(s)} with 0.6 <= s < 1.0; events: renamed, body_changed
+#[test] fn equal_skeletons_score_at_least_the_floor()             // every identifier renamed and the function renamed: guess with score >= 0.8
+#[test] fn unrelated_functions_are_created_and_deleted_not_linked()            // one function removed, a different one added: Created and deleted
+#[test] fn a_file_moved_and_half_rewritten_continues_by_member_overlap()       // 3 of 5 members identical: module matched as a guess with score 0.6
+// step 7
+#[test] fn a_copy_is_created_copied_from_and_the_original_continues()
+// choosing
+#[test] fn the_same_name_wins_a_tie()                                          // two identical gone functions f and g, came: g in another file -> pairs with g
+#[test] fn the_same_path_wins_next() 
+#[test] fn ties_fall_back_to_address_order_and_are_stable()                    // run twice, and with the sides' files in reversed input order: the same pairing
+// honesty
+#[test] fn tiny_definitions_do_not_link_across_a_rename_and_a_move()           // "X = 0" deleted in a.py, "Y = 0" added in b.py: Created and deleted
+#[test] fn a_tiny_definition_renamed_in_place_is_renamed()                     // same file: allowed
+#[test] fn kinds_never_cross()                                                 // a function and a class with the same shingles are not paired
+// reordered
+#[test] fn swapping_two_methods_is_reordered_on_the_class()                    // class shape equal, tree different: Reordered on the class; the methods have no events
+#[test] fn adding_a_method_is_not_a_reorder()
+#[test] fn swapping_two_top_level_functions_is_reordered_on_the_module()
+// both languages
+#[test] fn a_haskell_function_renamed_across_signature_and_equations()
+#[test] fn a_haskell_module_move_updates_qualified_imports()                   // Server/Draft.hs -> Server/Conjure.hs; an importer is references_updated
+```
+
+- [ ] **Step 2: Run them; expect a compile failure**
+
+Run: `cargo test -p montjoie-history --test matching`
+
+- [ ] **Step 3: Implement `params.rs` and `match_commit`**
+
+Everything that orders candidates sorts explicitly; no result may depend on map iteration or input order. Parse nothing here: the sides arrive parsed.
+
+- [ ] **Step 4: Run the tests; expect PASS**
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(history): match a commit's definitions in three passes"
+```
+
+---
+
+### Task 9: Walking history into lineages
+
+**Files:**
+- Create: `crates/montjoie-history/src/lineage.rs`
+- Modify: `crates/montjoie-history/src/lib.rs`
+- Test: `crates/montjoie-history/tests/lineage.rs`
+
+**Interfaces:**
+- Consumes: Tasks 1, 4, 6, 7, 8.
+- Produces:
+
+```rust
+#[derive(Default, PartialEq, Eq, Debug)]
+pub struct HistorySummary { pub commits: u32, pub processed: u32, pub already_done: u32, pub events: u32, pub shallow: bool }
+
+/// Makes sure every commit reachable from `tips` has its lineage record in the store.
+pub fn index_history<S: Store + LineageStore>(repo: &Repo, store: &mut S, tips: &[CommitId], options: &Options) -> Result<HistorySummary, Error>;
+
+pub struct Tracked { pub def: DefAt, pub lineage: LineageId }
+/// Every definition at a commit with its lineage, sorted by (path, index). Requires index_history.
+pub fn lineages_at<S: Store + LineageStore>(repo: &Repo, store: &S, commit: &CommitId, options: &Options) -> Result<Vec<Tracked>, Error>;
+/// The lineages of one file's definitions at a commit.
+pub fn file_lineages<S: Store + LineageStore>(repo: &Repo, store: &S, commit: &CommitId, path: &str) -> Result<Option<FileState>, Error>;
+```
+
+`Error` gains `#[error("history not indexed: {0}")] HistoryNotIndexed(String)`.
+
+**How a commit is processed.**
+
+- *Parameters.* `index_history` first calls `begin_lineages` with BLAKE3 of: the constants of `params.rs`, the ignore fingerprint, and each language's name and `normalization_version`.
+- *Order.* `repo.walk(tips)`; commits the store already has are skipped.
+- *A root* (no parents, or `missing_parents`): every language file not ignored is a state; every definition is `created` with a lineage derived from this commit, its path and its name.
+- *One parent.* `changed_paths(parent, commit)`, restricted to language files not ignored. The old side is the parent's blobs for those paths with the lineages from `file_lineages(parent, path)`; the new side is this commit's blobs. Run `match_commit`. A new definition that continues takes the old lineage; a created one derives a new id. Write one `FileState` per changed path present in this commit, and the events (including `deleted`).
+- *A merge.* Take `changed_paths(first parent, commit)`, restricted as above; files equal to the first parent's inherit silently. For each changed file: if another parent has the same blob at that path, the file's state is that parent's, a `FileState` is written for it, and there are no events. A path that is gone from the commit and also absent from some other parent produces no events (the deletion was recorded on that parent's side). The files left over, which no parent explains, are compared against the **first** parent with `match_commit`, exactly as for one parent; but a new definition whose address and `shape` equal a definition at that address in any other parent takes that parent's lineage with no event. If two parents hold different lineages at one address with that `shape`, the first of them in parent order wins.
+
+**Finding a file's state at any commit** (`file_lineages`): a state is recorded only where a file's blob differs from the first parent's. So take the blob at `path` in `commit`, ask `states_of(path, blob)` for the commits that recorded it, and use the one that is `commit` itself or an ancestor of it; if several are, the one written last. Ancestry is decided from the stored parents (`commit_parents`), walking back from `commit` only as far as the earliest candidate.
+
+**Parsing.** Definitions and hashes come from the blob cache. A blob is parsed (`parse_file`, under the file budget) only when `match_commit` needs its tree: build the sides with every changed file parsed, but skip the commit entirely, with no parsing, when no changed path is a language file.
+
+- [ ] **Step 1: Write the failing tests**
+
+Each builds a scripted history with `TestRepo` and asserts lineages and events.
+
+```rust
+#[test] fn a_root_commit_creates_every_definition()
+#[test] fn an_edit_continues_the_lineage()               // same lineage id across two commits; one body_changed event at the second
+#[test] fn a_rename_keeps_the_lineage_id()               // the id is the one derived from the creating commit and the ORIGINAL address
+#[test] fn a_deletion_ends_it_and_a_later_same_name_is_a_new_lineage()
+#[test] fn lineage_ids_do_not_depend_on_indexing_order() // index branch A then B, or [A, B] at once, or B then A: events(...) for every lineage are equal
+#[test] fn indexing_twice_does_nothing()                 // second summary: processed == 0, already_done == commits
+// Review Focus 1
+#[test] fn an_interrupted_index_resumes()                // index the first half of the walk (tips = an early commit), then the full tip: the store's events equal a one-shot index into a fresh store
+// merges; Review Focus 2
+#[test] fn a_clean_merge_produces_no_events()            // both branches' events exist at their own commits; none at the merge
+#[test] fn a_definition_created_on_a_branch_keeps_its_id_after_the_merge()   // file_lineages(merge, path) gives the branch's lineage
+#[test] fn a_merge_that_writes_new_code_has_events_at_the_merge()            // merge_resolved edits a function: body_changed at the merge commit
+#[test] fn an_octopus_merge_takes_states_from_each_parent()
+#[test] fn merging_unrelated_histories_keeps_both_sets_of_lineages()
+// Review Focus 4
+#[test] fn commits_that_touch_nothing_readable_produce_no_events_and_no_parsing()
+    // a README-only commit, an ignored-file-only commit, a chmod, an empty commit: events == 0 for each; a parse counter (test-only) stays at its value
+// lookups
+#[test] fn file_lineages_at_an_unchanged_commit_finds_the_earlier_state()    // file edited at c2, read at c9
+#[test] fn the_same_content_re_added_later_is_a_different_state()            // delete at c3, identical re-add at c5: lineages at c6 are c5's, not c1's
+#[test] fn lineages_at_before_indexing_is_an_error()     // Error::HistoryNotIndexed
+#[test] fn an_ignored_path_has_no_lineages_and_changing_the_ignore_set_recomputes()
+#[test] fn a_shallow_history_sets_shallow()
+```
+
+- [ ] **Step 2: Run them; expect a compile failure**
+- [ ] **Step 3: Implement**
+
+Process commits one at a time in walk order (the matcher inside a commit may parse its files in parallel). Each commit is one `put_commit`.
+
+- [ ] **Step 4: Run the tests; expect PASS**
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(history): walk the commit graph into lineages"
+```
+
+---
+
+### Task 10: `montjoie index` and `montjoie lineage`
+
+**Files:**
+- Create: `crates/montjoie-cli/src/{index,lineage}.rs`
+- Modify: `crates/montjoie-cli/src/{main,show,render,defs}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/montjoie-cli/tests/cli.rs`, `crates/montjoie-cli/tests/history.rs`
+
+**Interfaces:** the commands.
+
+```
+montjoie index [REV...]
+montjoie lineage TARGET [--at REV] [--all] [--json]
+```
+
+**`index`** indexes the history reachable from the revisions (default `HEAD`). It prints nothing on stdout in human form; with `--json`, `{"commits": N, "processed": P, "already_done": D, "events": E, "shallow": false}`. On stderr, always: `indexed history: N commits (P processed, D already done), E events`, followed by `; the history is shallow` when it is.
+
+**`lineage`** resolves `TARGET` among the definitions at `REV` (default `HEAD`) exactly as `show` does, after indexing the history reachable from `REV`. Human output:
+
+```
+lineage 3f9a1c0b27de  src/billing/commands.py:cancel_invoice
+2026-03-02  a41f9c2  created as src/invoices/service.py:void_invoice
+2026-04-17  7be0d31  body changed
+2026-06-08  c93a5e0  moved to src/billing/commands.py
+2026-06-08  c93a5e0  renamed void_invoice -> cancel_invoice
+2026-10-30  e8840ab  identifiers changed: total -> amount
+```
+
+- The first line is `lineage`, the short id, two spaces, the address at `REV`.
+- One line per event, oldest first: the commit's author date in UTC as `YYYY-MM-DD`, two spaces, the commit's 7-hex id, two spaces, the text.
+- Event text: `created as ADDRESS` (with `, copied from ADDRESS` when it was); `body changed`; `identifiers changed: a -> b, c -> d`; `references updated`; `renamed OLD -> NEW` (last name segments); `moved to PATH` (or `moved to ADDRESS` when only its container changed); `moved with its container to ADDRESS`; `members reordered`; `deleted`.
+- A guess appends two spaces and `(guess 0.82)`, the score to two decimals.
+- `references updated` and `moved with its container` lines are shown only with `--all`.
+- Every string passes through `render::clean`.
+
+`--json`:
+
+```json
+{
+  "lineage": "<32 hex>",
+  "address": "src/billing/commands.py:cancel_invoice",
+  "commit": "<full id of REV>",
+  "events": [
+    {
+      "commit": "<full id>", "time": "2026-03-02T09:14:00Z", "kind": "created",
+      "address": "src/invoices/service.py:void_invoice", "from": null,
+      "renaming": [], "copied_from": null, "guess": null
+    }
+  ]
+}
+```
+
+`from` is an address or null; `renaming` is a list of `[old, new]` pairs; `copied_from` is a lineage id in hex or null. JSON always carries every event, whatever `--all`.
+
+**`show`** gains a `lineage` line after `address` (the short id, or `-` when the history is not indexed) and a `"lineage"` key at the end of its JSON object (32 hex or null). *Deviation from design 10.1, the plan author's call:* `show` and `defs` do not index history themselves, because that would turn a quarter-second command into a full history walk on first use; `lineage`, `diff` and `dupes` do.
+
+Also fix the path defect parked in part 1: an absolute `PATH` for `defs` through a symlinked directory to a file that is in the commit but not on disk must resolve (canonicalise the longest existing ancestor, append the rest).
+
+- [ ] **Step 1: Write the failing tests**
+
+`history.rs` holds scripted histories with golden output, written inline as expected strings. For this task:
+
+```rust
+#[test] fn lineage_of_a_renamed_moved_and_edited_function()   // the six-event history above, built with TestRepo: stdout equals the expected text exactly (dates come from the test kit's fixed clock)
+#[test] fn lineage_hides_references_updated_without_all()
+#[test] fn lineage_json_matches_the_contract()                // key order; every event present; kind strings
+#[test] fn lineage_at_an_older_revision()                     // --at HEAD~2 shows only the events up to it and the address there
+#[test] fn lineage_of_an_ambiguous_name_exits_2()
+#[test] fn a_guess_is_marked()                                // "(guess 0." in the line of a renamed-and-edited function
+#[test] fn index_reports_and_is_idempotent()                  // stderr line; a second run: "(0 processed, N already done)"
+#[test] fn index_json()
+#[test] fn index_two_revisions()                              // montjoie index main feature
+#[test] fn show_has_the_lineage_once_indexed_and_a_dash_before()
+// Review Focus 3
+#[test] fn a_shallow_clone_says_so()                          // stderr ends "; the history is shallow"; the oldest event of a lineage is `created` at the boundary commit
+// the parked path defect
+#[test] fn an_absolute_path_through_a_symlink_to_a_deleted_file_resolves()
+```
+
+- [ ] **Step 2: Run them; expect failures**
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run the tests; expect PASS**
+- [ ] **Step 5: Document and commit**
+
+`docs/json.md`: the two new shapes and `show`'s new key. `README.md`: a `lineage` example that is real output from a fixture.
+
+```bash
+git add -A && git commit -m "feat(cli): montjoie index and montjoie lineage"
+```
+
+---
+
+### Task 11: `montjoie diff`
+
+Design section 7, without the dependency category, with the reordered category from decision 7.
+
+**Files:**
+- Create: `crates/montjoie-history/src/diff.rs`, `crates/montjoie-cli/src/diff.rs`
+- Modify: `crates/montjoie-history/src/lib.rs`, `crates/montjoie-cli/src/{main,render}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/montjoie-history/tests/diff.rs`, `crates/montjoie-cli/tests/history.rs`
+
+**Interfaces:**
+- Produces, in `montjoie_history`:
+
+```rust
+pub struct SemanticDiff {
+    pub added: Vec<String>,                       // addresses at B
+    pub removed: Vec<String>,                     // addresses at A
+    pub changed: Vec<ChangedDef>,
+    pub reordered: Vec<String>,                   // containers, addresses at B
+    pub moved: Vec<(String, String)>,             // (address at A, address at B), content identical
+    pub references_updated: Vec<String>,          // addresses at B
+    pub formatting_only_files: u32,
+}
+pub struct ChangedDef {
+    pub address: String,                          // at B
+    pub from: Option<String>,                     // at A, when it differs
+    pub kind: EventKind,                          // BodyChanged or IdentifiersChanged
+    pub renaming: Vec<(String, String)>,
+    pub guess: Option<f64>,
+}
+pub fn semantic_diff<S: Store + LineageStore>(repo: &Repo, store: &mut S, a: &CommitId, b: &CommitId, options: &Options) -> Result<SemanticDiff, Error>;
+```
+
+**Pairing** (design 7). Index the history reachable from both commits. Take `changed_paths(a, b)` restricted to language files not ignored. Definitions at `a` and `b` in those files that share a lineage are paired. What is left unpaired on each side goes through `match_commit`'s steps 2 to 7 between the two trees, with the renames implied by the lineage pairs as the starting `Renames`. (This second step is what pairs a function deleted and later restored.) This is `match_with` from Task 8, given the lineage pairs.
+
+**Categories.** Each pair, and each unpaired definition, lands in exactly one, tested in this order:
+
+| Category | Rule |
+|---|---|
+| added, removed | unpaired |
+| changed | the content event between the two versions is `body_changed` or `identifiers_changed` (computed as in Task 8, under the diff's renames) |
+| reordered | a container whose continuing members are in a different order |
+| moved | the address differs and the `shape` hashes are equal |
+| references updated | the content event is `references_updated` |
+| unchanged | none of the above; not reported |
+
+A definition carried by a moved or renamed container is reported only if it lands in *changed*; the container itself is reported in *moved*. `formatting_only_files` counts changed language files in which no definition is added, removed, changed, reordered, moved or reference-updated.
+
+**Human output** of `montjoie diff A [B] [--all] [--json]` (`B` defaults to `HEAD`):
+
+```
+Added (2)
+  src/billing/refunds.py:refund_total
+  src/billing/refunds.py:RefundPolicy
+Removed (1)
+  src/billing/legacy.py:old_total
+Changed (3)
+  src/billing/commands.py:cancel_invoice        body changed
+  src/billing/ports.py:InvoiceRepository.save   identifiers changed: row -> record
+  src/billing/totals.py:net_total               body changed, was src/invoices/totals.py:total  (guess 0.74)
+Reordered (1)
+  src/billing/commands.py                       members reordered
+Moved or renamed, content identical (2)
+  src/invoices/service.py:void_invoice -> src/billing/commands.py:void_invoice
+  src/billing/util.py:fmt -> src/billing/util.py:format_amount
+References updated only: 9
+Formatting, comments and docs only: 41 files
+Not reported yet: changes through a dependency (part 3).
+```
+
+- A section with nothing in it is omitted, except the last three lines, which are always printed.
+- Within a section, lines are sorted by address at `B` (at `A` for Removed). The second column is padded to the widest address in that section plus two spaces.
+- `--all` lists the addresses under `References updated only`, indented two spaces.
+- Identical commits print only the last three lines, with zeros.
+
+`--json`: one object with keys in this order: `from`, `to` (full commit ids), `added`, `removed`, `changed` (objects with `address`, `from`, `kind`, `renaming`, `guess`), `reordered`, `moved` (objects with `from`, `to`), `references_updated`, `formatting_only_files`, `dependency_half` (`false`).
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+// diff.rs (history crate)
+#[test] fn each_category_gets_its_definitions()             // one history exercising all six; assert each list exactly
+#[test] fn a_reformatted_file_counts_as_formatting_only()   // quotes and blank lines changed: formatting_only_files == 1, every list empty
+#[test] fn a_docstring_only_change_is_formatting_only()
+#[test] fn deleted_then_restored_is_unchanged_between_the_ends()   // lineage differs; the second pairing step pairs them; nothing reported
+#[test] fn renamed_across_several_commits_is_one_moved_pair()
+#[test] fn a_moved_class_reports_the_class_not_its_methods()
+#[test] fn a_moved_class_with_one_edited_method_reports_both()     // class in moved, the method in changed with `from`
+#[test] fn the_diff_is_the_same_in_either_indexing_order()
+#[test] fn diffing_a_commit_with_itself_is_empty()
+#[test] fn b_before_a_is_the_mirror_image()                 // added and removed swap; moved pairs reverse
+// history.rs (cli)
+#[test] fn diff_human_output_is_exact()                     // a fixture history; stdout equals the expected text
+#[test] fn diff_all_lists_reference_updates()
+#[test] fn diff_json_matches_the_contract()
+#[test] fn diff_of_identical_commits_prints_three_lines()
+#[test] fn diff_with_an_unknown_revision_exits_1()
+```
+
+- [ ] **Step 2: Run them; expect a compile failure**
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run the tests; expect PASS**
+- [ ] **Step 5: Document and commit**
+
+```bash
+git add -A && git commit -m "feat: montjoie diff, the semantic diff between two commits"
+```
+
+---
+
+### Task 12: `montjoie dupes`
+
+**Files:**
+- Create: `crates/montjoie-cli/src/dupes.rs`
+- Modify: `crates/montjoie-cli/src/{main,render}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/montjoie-cli/tests/history.rs`
+
+**Interfaces:** `montjoie dupes [PATH] [--at REV] [--json]`.
+
+A **group** is two or more definitions at `REV` with the same `tree` hash, of the same kind, not modules, each with `size >= DUPES_MIN_SIZE`, in different lineages. (`tree`, not `shape`: two classes are copies only if their members are.) A definition inside a container that is itself in a group is not listed again. `PATH` keeps groups with at least one member under it. Groups are ordered by `size * (members - 1)` descending, then by their first address; members by address.
+
+```
+3 copies, size 41  9f2c61d0a7be
+  src/importers/north.py:parse_row
+  src/importers/south.py:parse_row
+  src/importers/west.py:parse_row
+2 copies, size 28  51d0c3aa9e04
+  ...
+12 groups, 31 definitions, 1,204 items duplicated
+```
+
+The last line is always printed (`0 groups, 0 definitions, 0 items duplicated`); "items duplicated" is the sum over groups of `size * (members - 1)`, with thousands separators. `--json`: `{"commit": …, "groups": [{"tree": "<64 hex>", "size": 41, "definitions": ["…"]}], "items_duplicated": 1204}`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn copies_are_grouped_and_ordered()            // three copies of a 30-item function and two of a 60-item one: the 60-item group first
+#[test] fn small_definitions_are_not_reported()        // two identical 5-item functions: 0 groups
+#[test] fn classes_with_the_same_shell_and_different_methods_are_not_copies()
+#[test] fn an_identical_class_is_one_group_not_one_per_method()
+#[test] fn modules_are_not_reported()                  // two identical files: their functions group, the modules do not
+#[test] fn the_path_filter_keeps_groups_touching_it()
+#[test] fn dupes_json_matches_the_contract()
+#[test] fn the_summary_line_is_always_printed()
+```
+
+- [ ] **Step 2: Run them; expect failures**
+- [ ] **Step 3: Implement.** `dupes` needs the history indexed for `REV` (to tell lineages apart); it indexes it first.
+- [ ] **Step 4: Run the tests; expect PASS**
+- [ ] **Step 5: Document and commit**
+
+```bash
+git add -A && git commit -m "feat(cli): montjoie dupes"
+```
+
+---
+
+### Task 13: A history for every rule, and the properties
+
+Design section 11: each rule in 6.3 has a scripted history; the rename and determinism properties hold. Tasks 8 to 11 tested the pieces; this task tests them through the binary on whole histories and closes the Review Focus items.
+
+**Files:**
+- Modify: `crates/montjoie-cli/tests/history.rs`
+- Create: `crates/montjoie-cli/tests/properties.rs`
+
+- [ ] **Step 1: Write the histories**
+
+One test per row. Each builds a history with `TestRepo`, runs `montjoie lineage … --json --all` or `montjoie diff … --json`, and asserts the events or lists exactly. Use Python unless the row says Haskell.
+
+| Test | History | Asserts |
+|---|---|---|
+| `pass_1_rename` | rename a function, body untouched | one `renamed` event |
+| `pass_1_move` | `git mv` a file | module `moved`; functions `moved_with_parent` |
+| `pass_2_recursive_rename` | rename a recursive function and its calls | `renamed` on it; `references_updated` on callers |
+| `pass_2_module_move` | move a module and update three importers | importers `references_updated`; diff: 0 changed |
+| `pass_3_rename_and_edit` | rename and edit in one commit | `renamed`, `body_changed`, both guesses with a score |
+| `pass_3_file_split` | split a file in two, each half keeping its functions | every function `moved`; no `created` |
+| `copy_rule` | copy a function to a new file | original untouched; the copy `created` with `copied_from` |
+| `tiny_rule` | delete `A = 0`, add `B = 0` elsewhere | `deleted` and `created`, no link |
+| `tie_break_same_name` | two identical functions; one moves | the same-named one is the one that moved |
+| `merge_clean` | two branches edit different functions; merge | events on the branch commits; none on the merge |
+| `merge_with_resolution` | both branches edit one function; the resolution differs from both | `body_changed` at the merge |
+| `octopus` | three branches merged at once | lineages from all three continue |
+| `unrelated_histories` | merge a repository with no common root | both sets of lineages present |
+| `delete_and_restore` | delete a function, restore it three commits later | lineage: `deleted`, and a new lineage `created`; diff across the whole span: nothing |
+| `reorder` | swap two decorated functions | `reordered` on the module; diff: Reordered (1) |
+| `haskell_draft_to_conjure` | Haskell: move `Server/Draft.hs` to `Server/Conjure.hs`, rename the module in its header and in two importers | module `moved`; importers `references_updated` |
+| `haskell_pragma` | Haskell: add `{-# INLINE f #-}` between `f`'s signature and equations | one lineage for `f`, `body_changed`; no `f#2` |
+| `case_only_rename` | rename `util.py` to `Util.py` (use `git mv -f`; skip with a notice if the file system refuses) | module `moved` |
+| `file_becomes_directory` | replace `a.py` with `a/__init__.py` holding the same functions | functions `moved`, or `moved_with_parent`; none `created` |
+| `awkward_paths` | a file named `my dir/café.py`, then renamed to a name containing a tab | lineage continues; human output shows the tab escaped |
+
+- [ ] **Step 2: Write the properties** (`properties.rs`)
+
+```rust
+#[test] fn mechanical_rename_property()
+    // for each of 10 functions in the Python formatter corpus: build a history that renames it and every reference to it
+    // (a whole-word replacement over the corpus files). diff reports it under moved, its callers under references updated, and 0 changed.
+#[test] fn mechanical_module_move_property()
+    // for each of 3 modules of a small package fixture: git mv it and rewrite its importers. 0 changed, 0 added, 0 removed.
+#[test] fn output_is_identical_across_threads_and_indexing_orders()
+    // a 60-commit generated history with two branches: `lineage --json` for every definition at HEAD and `diff --json` root..HEAD are byte-identical for
+    // (1 thread | 8 threads) x (index HEAD | index branch-a then HEAD | index HEAD then branch-a), each into a fresh store
+#[test] fn an_interrupted_index_matches_an_uninterrupted_one_through_the_binary()
+    // run `montjoie index <mid>` then `montjoie index HEAD`; compare every lineage's JSON with a fresh one-shot index
+```
+
+- [ ] **Step 3: Run them; fix what fails in the code, not the tests**
+
+Run: `cargo test -p montjoie-cli --test history --test properties`
+
+If a row cannot pass without contradicting the design, stop and report it with the two outputs; do not weaken the row.
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add -A && git commit -m "test: a scripted history for every matching rule, and the properties"
+```
+
+---
+
+### Task 14: The real histories
+
+**Files:**
+- Modify: `crates/montjoie-cli/tests/corpus.rs`, `.github/workflows/ci.yml`, `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (sections 6.3 and 11), `crates/montjoie-history/src/params.rs`
+- Create: `docs/plans/2026-11-14-engine-m1-part2-outcome.md`
+
+- [ ] **Step 1: Write the acceptance tests** (all `#[ignore]`, release binary, fresh stores under a temp directory)
+
+```rust
+#[test] #[ignore] fn full_histories_index_and_are_deterministic()
+    // each corpus: `index` at the pinned commit with 1 and 8 threads into fresh stores; `diff --json <root>..<pinned>` and `lineage --json` for 50 fixed definitions are byte-identical
+#[test] #[ignore] fn labelled_facts_hold()
+    // for each corpus and each fact of set "held-out":
+    //   continues: file_lineages at `commit` for `to` == file_lineages at commit^ for `from`
+    //   created:   the lineage of `to` at `commit` has its `created` event at `commit` and no non-guess continuation
+    //   deleted:   the lineage of `from` at commit^ has a `deleted` event at `commit`
+    // assert: correct / total >= 0.90 for each corpus; and zero facts where the engine reports a link WITHOUT the guess mark that the fact says is wrong.
+    // print every failing fact with what the engine reported.
+#[test] #[ignore] fn the_named_olifant_facts_hold()
+    // Draft.hs -> Conjure.hs continues; BlockJev -> BlockDecide -> Order continues; the magic circle's definitions are deleted at 7f845c3
+#[test] #[ignore] fn report_history_timings()
+    // prints, per corpus: commits, events, cold `index` time, warm `index` time, and the median `lineage` time over 50 definitions. Only reports.
+```
+
+- [ ] **Step 2: Run on the tuning half first**
+
+A helper flag (`MONTJOIE_FACTS=tune`) runs `labelled_facts_hold` on the tuning half. Adjust `MIN_SIZE`, `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR` and `MODULE_OVERLAP` only against that half, and only if it is under the bar. Do not look at held-out failures while tuning.
+
+- [ ] **Step 3: Run the acceptance tests**
+
+Run: `scripts/fetch-corpora.sh && cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture`
+
+**If the held-out bar is missed, or a wrong link is unmarked, stop and report** the failing facts; do not change the facts, the bar, or the held-out half. A fact that turns out to be wrong about the history is reported too, for the owner to correct.
+
+- [ ] **Step 4: Check the design's timings**
+
+Design section 11, criterion 3: Olifant's full history indexes in under two minutes, an index with nothing new takes under a second, and `lineage` answers in under 200 ms. Record the measured figures. If one is missed, report it with a profile of where the time goes; do not change the criterion.
+
+- [ ] **Step 5: Record and commit**
+
+In the design: replace criterion 3's ESTIMATE with the MEASURED figures; in 6.3 state the final values of the four tuned constants. Add the corpus job's new tests to CI. Write the outcome document in the form of part 1's: what exists, the measurements, the acceptance results on both corpora, every decision taken while building, and what is carried into part 3.
+
+```bash
+git add -A && git commit -m "test: lineage acceptance on Olifant and httpx; measurements recorded"
+```
+
+---
+
+## When this plan is done
+
+`montjoie index`, `lineage`, `diff` and `dupes` work on any Python or Haskell repository. Hand over with: the acceptance results on the held-out facts, the timings, and a request that the owner review the two labelled-fact files (Task 5), since they were drafted by the builder. Then part 3.
