@@ -38,6 +38,10 @@ disagrees with it, this file wins. See also
    definitions (Haskell), and a per-file limit for hostile input with a way to exclude
    files.
 
+9. **A part 4: tests and duplication.** After the dependency half: what each test
+   reaches, which tests overlap, which tests a change affects, and near-duplicate code
+   grouped into families. Valuable, not imminent. Design section 15.
+
 See `docs/plans/2026-11-14-engine-m1-part1-outcome.md` for everything part 1 decided.
 
 ## Proposed, not yet confirmed

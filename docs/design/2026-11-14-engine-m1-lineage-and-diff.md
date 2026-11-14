@@ -1,6 +1,7 @@
 # Engine milestone 1: lineage and semantic diff
 
-Design, 14 November 2026. Status: awaiting approval.
+Design, 14 November 2026. Status: approved; amended while part 1 was built, and extended
+with part 4 (section 15) afterwards.
 
 This is the first milestone of the Montjoie engine. It follows `docs/decisions.md`, which
 overrides `docs/PLAN.md` where they disagree. For the engine, this document replaces plan
@@ -571,7 +572,72 @@ Raised by the build of part 1 (see `docs/plans/2026-11-14-engine-m1-part1-outcom
 - Whether language data moves to a place Olifant and Montjoie both read. Decide after
   this milestone, with what Haskell support taught.
 
-## 15. After this milestone
+## 15. Part 4: what the tests cover, and what is duplicated
+
+Agreed as a goal on 14 November 2026, after part 1 was run on a real Django project. It
+follows part 3, because it reads the reference graph part 3 builds. It is not designed
+yet; this section fixes what it is for, so parts 2 and 3 leave room for it.
+
+### 15.1 Tests
+
+Three questions, none of which a hash answers. All three are answered from edges:
+
+- **Coverage: what does each test reach?** A `covers` edge runs from a test to every
+  definition reachable from it through part 3's `references` edges. From those the engine
+  reports, without running anything, the definitions no test reaches and how many tests
+  reach each one. Reach is an upper bound: reaching code is not executing it.
+- **Overlap: which tests cover the same ground?** Each test has a set of definitions it
+  reaches. Tests whose sets are equal, or contained in another's, are reported, with the
+  code that many tests reach and the code that only one does.
+- **Affected tests: what does this change touch?** Given a diff from parts 2 and 3, the
+  tests whose reach includes a changed definition. The same rule gives caching: a test's
+  result stands until the `meaning` of the test, or of anything it reaches, changes.
+
+What part 4 must settle:
+
+- **What a test is.** Language data, not code: file globs, name prefixes and base classes
+  (plan section 6.4's test conventions).
+- **Reach through a framework.** A test that requests a URL reaches that URL's view only
+  if the engine knows the route. That needs a framework adapter in the sense of plan
+  section 5.2 (`declares-route`, `requests`).
+- **Confirmation from a real run.** Per-test coverage data, where a project has it, turns
+  a reached definition into an executed one (plan section 15: conventions at confidence
+  0.6, a coverage report at 1.0).
+- **Quality.** Whether a test that reaches a definition checks anything about it is
+  answered by mutation testing, which Olifant has. The engine's part is to say which
+  tests to run for a mutated definition. How far part 4 goes here is open.
+
+### 15.2 Duplication
+
+Part 2's `dupes` already lists exact copies: definitions with equal `shape` in different
+lineages. Part 4 adds what that does not cover:
+
+- **Near copies.** Definitions with equal `skeleton` and different `shape` are the same
+  code under different names. A further fingerprint with literals abstracted as well
+  would catch copies that differ in a constant. Whether that is a fourth stored hash is
+  part 4's to decide; it changes no existing hash.
+- **Families, not pairs.** Copies grouped into families, each with its members, its size
+  and the lines it accounts for, ordered by lines duplicated, so the report says "these
+  fourteen modules share this helper" and not a list of pairs.
+- **Tests kept apart.** Duplication is reported separately for tests and for other code,
+  since a repeated three-line test is usually intended and a repeated function is not.
+
+MEASURED on the Django project that prompted this (582 files, 7,974 definitions): of
+2,933 functions outside tests, 309 are exact copies of another, in 69 families, and 406
+share a `skeleton` with another, in 100 families. Of 1,693 test functions, 7 are exact
+copies and 14 share a `skeleton`.
+
+### 15.3 What parts 2 and 3 must leave room for
+
+- **A hash of a container with its members** (part 2). A container's `shape` covers its
+  shell only, so 57 test classes that subclass one base and hold one method share a
+  `shape`. A second hash over the shell and its members' hashes identifies a class by
+  everything in it, and answers "has anything under this changed?" in one comparison.
+- **Edges stored per indexed tree, queryable by target** (part 3), so reach can be
+  walked backwards from a definition to the tests that reach it.
+- **A definition's size** stored with it (part 2), so families can be weighed by lines.
+
+## 16. After this milestone
 
 Not commitments; the order is to be agreed. A live graph over the working tree with
 incremental updates. A first query layer, then Datalog. Many repositories in one store

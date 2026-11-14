@@ -10,7 +10,7 @@
 
 **Spec:** `docs/design/2026-11-14-engine-m1-lineage-and-diff.md`. Read it before any task. Section numbers below refer to it.
 
-**This is part 1 of 3.** The design's milestone is built as three plans, each ending in working software:
+**This is part 1 of 4.** The design's milestone is built as four plans, each ending in working software (part 4 was added on 14 November 2026, after this part was built):
 
 | Part | Delivers | Design sections |
 |---|---|---|
@@ -18,7 +18,9 @@
 | 2 | The history walk, lineages and events, `index`, `lineage`, the syntactic `diff`, `dupes`, the labelled sets | 5.5, 6.2, 6.3, 7, 11 |
 | 3 | The dependency half: running `scip-python`, `references` edges, `meaning`, "changed through a dependency", `doctor` | 8, and 7's dependency category |
 
-Parts 2 and 3 are written after this one lands, because they build on the interfaces it settles and on what the spike finds.
+| 4 | What the tests cover and how they overlap; affected tests; near-duplicate code grouped into families | 15 |
+
+Parts 2 to 4 are written after this one lands, because they build on the interfaces it settles and on what the spike finds.
 
 ## Global Constraints
 

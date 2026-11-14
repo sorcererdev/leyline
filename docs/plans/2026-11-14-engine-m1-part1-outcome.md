@@ -137,6 +137,8 @@ From the final review, so the next plan can design for them:
 - Widen the `Store` trait on purpose: which of these blobs are missing; lookups by
   `shape` and `skeleton`; processed commits. Settle one representation for commit and
   blob ids first.
+- A hash of a container with its members (design 15.3), so a class is identified by
+  everything in it. The finding behind it:
 - A container's own hash says little. On a 582-file Django project (7,974 definitions,
   none partial, 0.7 s cold), the most-shared hashes were test classes: 57 classes that
   subclass `SimpleTestCase` and hold one method share one `shape`, 49 on `TestCase`
@@ -147,4 +149,8 @@ From the final review, so the next plan can design for them:
 - Smaller: two languages claiming one path; SQLite hardening for a copied `.git`
   directory; an unreadable `.git` is still reported as "not a git repository".
 - For part 3: `source` nodes hide references from `meaning` substitution; a
-  normalisation bump should not discard indexer results.
+  normalisation bump should not discard indexer results; store edges so they can be
+  walked from a definition back to what refers to it.
+- For part 4 (design section 15, added after this part): what the tests cover and how
+  they overlap, which tests a change affects, and near-duplicate code grouped into
+  families. Part 2's `dupes` covers exact copies only.
