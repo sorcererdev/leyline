@@ -1,0 +1,11 @@
+name = "python"
+files = ["**/*.py"]
+ignore = [".venv", "__pycache__", ".pytest_cache", "node_modules"]
+normalization_version = 1
+identifiers = ["identifier"]
+comments = ["comment"]
+containers = ["class"]
+transparent = ["module", "block", "decorated_definition", "expression_statement"]
+widen_to = ["decorated_definition"]
+merge_adjacent = []
+keep_name = []

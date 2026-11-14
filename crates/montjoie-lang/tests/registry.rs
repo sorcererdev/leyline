@@ -1,0 +1,27 @@
+#[test]
+fn python_is_registered() {
+    let py = montjoie_lang::by_name("python").unwrap();
+    assert_eq!(py.config.normalization_version, 1);
+    assert_eq!(
+        montjoie_lang::all()
+            .iter()
+            .map(|l| l.name)
+            .collect::<Vec<_>>(),
+        ["python"]
+    );
+}
+
+#[test]
+fn paths_map_to_languages() {
+    let lang = |p| montjoie_lang::for_path(p).map(|l| l.name);
+    assert_eq!(lang("src/app/models.py"), Some("python"));
+    assert_eq!(lang("models.py"), Some("python"));
+    assert_eq!(lang("README.md"), None);
+    assert_eq!(lang(".venv/lib/site.py"), None);
+    assert_eq!(lang("a/node_modules/b/c.py"), None);
+}
+
+#[test]
+fn unknown_config_keys_are_rejected() {
+    assert!(toml::from_str::<montjoie_lang::LanguageConfig>("name = 'x'\nbogus = 1").is_err());
+}
