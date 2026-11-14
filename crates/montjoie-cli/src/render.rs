@@ -1,0 +1,107 @@
+//! The shapes written to stdout: JSON structs (field order is the contract) and human lines.
+
+use montjoie_history::DefAt;
+use montjoie_lang::address;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct DefJson {
+    pub address: String,
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+    pub language: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub start_byte: u32,
+    pub end_byte: u32,
+    pub shape: String,
+    pub skeleton: String,
+    pub partial: bool,
+}
+
+impl DefJson {
+    pub fn new(d: &DefAt) -> DefJson {
+        DefJson {
+            address: address(&d.path, &d.def.name),
+            path: d.path.clone(),
+            name: d.def.name.clone(),
+            kind: d.def.kind.clone(),
+            language: d.language.clone(),
+            start_line: d.def.start_line,
+            end_line: d.def.end_line,
+            start_byte: d.def.start_byte,
+            end_byte: d.def.end_byte,
+            shape: d.def.shape.to_hex(),
+            skeleton: d.def.skeleton.to_hex(),
+            partial: d.def.partial,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Skipped {
+    pub large: u32,
+    pub non_utf8_paths: u32,
+}
+
+#[derive(Serialize)]
+pub struct DefsJson {
+    pub commit: String,
+    pub definitions: Vec<DefJson>,
+    pub skipped: Skipped,
+}
+
+#[derive(Serialize)]
+pub struct ShowJson {
+    #[serde(flatten)]
+    pub def: DefJson,
+    pub normalized: String,
+}
+
+/// Two-space indented JSON with a trailing newline.
+pub fn json<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
+    let mut s = serde_json::to_string_pretty(value)?;
+    s.push('\n');
+    Ok(s)
+}
+
+/// One line per definition: address, kind, short shape, `partial`; columns padded.
+pub fn defs_table(defs: &[&DefAt]) -> String {
+    let rows: Vec<(String, &str)> = defs
+        .iter()
+        .map(|d| (address(&d.path, &d.def.name), d.def.kind.as_str()))
+        .collect();
+    let aw = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
+    let kw = rows.iter().map(|r| r.1.chars().count()).max().unwrap_or(0);
+    let mut out = String::new();
+    for ((addr, kind), d) in rows.iter().zip(defs) {
+        let mut line = format!("{addr:<aw$}  {kind:<kw$}  {}", d.def.shape.short());
+        if d.def.partial {
+            line.push_str("  partial");
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// The `show` fields, then the normalised text indented two spaces.
+pub fn show_human(d: &DefJson, normalized: &str) -> String {
+    let mut out = String::new();
+    let mut field = |label: &str, value: &str| out.push_str(&format!("{label:<10}{value}\n"));
+    field("address", &d.address);
+    field("kind", &d.kind);
+    field("language", &d.language);
+    field("lines", &format!("{}-{}", d.start_line, d.end_line));
+    field("shape", &d.shape);
+    field("skeleton", &d.skeleton);
+    field("flags", if d.partial { "partial" } else { "none" });
+    out.push_str("normalised\n");
+    for line in normalized.lines() {
+        out.push_str("  ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
