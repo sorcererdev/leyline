@@ -27,27 +27,44 @@ file or under a directory. The path is read like git reads one: relative to the 
 you run from (or `-C DIR`), so `montjoie defs .` in `src/` lists `src/`. A path that
 matches no indexed file prints nothing and says so on stderr.
 
+For a repository whose `src/shop.py` holds a module constant, two top-level functions
+named `top`, and a class with a static method and a nested class (the fixture of the CLI
+tests), the first run indexes the commit:
+
 ```console
 $ montjoie defs src/shop.py
-src/shop.py             module    3f9a1c0b27de
-src/shop.py:Shop        class     8c41d70e55a9
-src/shop.py:Shop.open   function  b02e6f1d9c34
+indexed 1 files (1 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules
+src/shop.py                 module    97ac37aee339
+src/shop.py:LIMIT           constant  9dd08388c23e
+src/shop.py:top             function  ef674d8f0473
+src/shop.py:Shop            class     78e8b3ea20cd
+src/shop.py:Shop.open       function  f565509caeba
+src/shop.py:Shop.Till       class     3272a093bd33
+src/shop.py:Shop.Till.ring  function  a1874e87b38e
+src/shop.py:top#2           function  3bdb01dd1ece
 ```
 
-Show one definition by address, by name, or by a hex prefix (six or more characters) of
-its shape or skeleton:
+The first line is the stderr summary; each line after it is a definition's address, its
+kind and the first 12 hex characters of its shape. The second `top` is `top#2`. A
+function inside a function, or one defined under an `if`, is part of the definition
+around it, so the fixture's `inner` and `windows_only` have no line of their own.
+
+Show one definition by address, by name (`show top` lists both `top` and `top#2`), or by
+a hex prefix (six or more characters) of its shape or skeleton; anything but exactly one
+match exits with code 2 and lists the candidates:
 
 ```console
 $ montjoie show src/shop.py:Shop.open
+indexed 1 files (0 parsed, 1 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules
 address   src/shop.py:Shop.open
 kind      function
 language  python
 lines     13-15
-shape     b02e6f1d9c34...
-skeleton  5d7a0e92c1f8...
+shape     f565509caeba479b7567569b18cd23c0481fa2db36414e3f50d87b015f506a50
+skeleton  43433ec9b76c68627947add28842d50b9b41a19ff6df3adfe02680a19c9d9a79
 flags     none
 normalised
-  ...
+  (decorated_definition (decorator "@" (identifier ="staticmethod")) (function_definition "def" $self (parameters (identifier ="x")) ":" (block (return_statement "return" (identifier ="x")))))
 ```
 
 Both take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to find the
