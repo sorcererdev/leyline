@@ -1,0 +1,143 @@
+//! Repository access: discovery, revision parsing, tree listing, blob reads.
+
+use std::path::{Path, PathBuf};
+
+use gix::objs::tree::EntryKind;
+
+use crate::{Error, git_err};
+
+/// A commit id as 40 or 64 hex digits.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct CommitId(pub String);
+
+/// A blob's raw object id bytes.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct BlobId(pub Vec<u8>);
+
+pub struct TreeFile {
+    pub path: String,
+    pub blob: BlobId,
+    pub size: u64,
+}
+
+pub struct TreeListing {
+    /// Regular files only, sorted by path bytes.
+    pub files: Vec<TreeFile>,
+    /// Paths that are not UTF-8.
+    pub skipped_non_utf8: u32,
+}
+
+pub struct Repo {
+    inner: gix::ThreadSafeRepository,
+}
+
+impl Repo {
+    pub fn discover(start: &Path) -> Result<Repo, Error> {
+        match gix::ThreadSafeRepository::discover(start) {
+            Ok(inner) => Ok(Repo { inner }),
+            Err(_) => Err(Error::NotARepository(start.to_path_buf())),
+        }
+    }
+
+    pub fn common_dir(&self) -> PathBuf {
+        let dir = self.local().common_dir().to_path_buf();
+        // A linked worktree reports the shared directory through `..` segments.
+        dir.canonicalize().unwrap_or(dir)
+    }
+
+    pub fn default_store_path(&self) -> PathBuf {
+        self.common_dir().join("montjoie").join("store.db")
+    }
+
+    pub fn resolve(&self, rev: &str) -> Result<CommitId, Error> {
+        let repo = self.local();
+        if repo.head().map_err(git_err)?.is_unborn() {
+            return Err(Error::EmptyRepository);
+        }
+        let unknown = || Error::UnknownRevision(rev.to_string());
+        let id = repo
+            .rev_parse_single(rev)
+            .map_err(|_| unknown())?
+            .object()
+            .map_err(git_err)?
+            .peel_to_commit()
+            .map_err(|_| unknown())?
+            .id;
+        Ok(CommitId(id.to_string()))
+    }
+
+    pub fn files_at(&self, commit: &CommitId) -> Result<TreeListing, Error> {
+        let repo = self.local();
+        let id = gix::ObjectId::from_hex(commit.0.as_bytes()).map_err(git_err)?;
+        let tree = repo
+            .find_object(id)
+            .map_err(git_err)?
+            .peel_to_commit()
+            .map_err(git_err)?
+            .tree_id()
+            .map_err(git_err)?
+            .detach();
+        let mut listing = TreeListing {
+            files: Vec::new(),
+            skipped_non_utf8: 0,
+        };
+        walk(&repo, tree, &mut Vec::new(), &mut listing)?;
+        listing.files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(listing)
+    }
+
+    pub fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
+        read_blob(&self.local(), blob)
+    }
+
+    /// A handle for the calling thread.
+    pub(crate) fn local(&self) -> gix::Repository {
+        self.inner.to_thread_local()
+    }
+}
+
+pub(crate) fn read_blob(repo: &gix::Repository, blob: &BlobId) -> Result<Vec<u8>, Error> {
+    let id = gix::ObjectId::try_from(blob.0.as_slice()).map_err(git_err)?;
+    let object = repo.find_object(id).map_err(git_err)?;
+    Ok(object.detach().data)
+}
+
+fn walk(
+    repo: &gix::Repository,
+    tree: gix::ObjectId,
+    prefix: &mut Vec<u8>,
+    out: &mut TreeListing,
+) -> Result<(), Error> {
+    let object = repo.find_object(tree).map_err(git_err)?;
+    let tree = object.into_tree();
+    let decoded = tree.decode().map_err(git_err)?;
+    for entry in decoded.entries.iter() {
+        let kind = entry.mode.kind();
+        let keep = prefix.len();
+        prefix.extend_from_slice(entry.filename);
+        match kind {
+            EntryKind::Tree => {
+                prefix.push(b'/');
+                walk(repo, entry.oid.to_owned(), prefix, out)?;
+            }
+            EntryKind::Blob | EntryKind::BlobExecutable => {
+                match String::from_utf8(prefix.clone()) {
+                    Ok(path) => {
+                        let id = entry.oid.to_owned();
+                        let size = repo.find_header(id).map_err(git_err)?.size();
+                        out.files.push(TreeFile {
+                            path,
+                            blob: BlobId(id.as_bytes().to_vec()),
+                            size,
+                        });
+                    }
+                    Err(_) => out.skipped_non_utf8 += 1,
+                }
+            }
+            // Symlinks and submodules are not read.
+            EntryKind::Link | EntryKind::Commit => {}
+        }
+        prefix.truncate(keep);
+    }
+    Ok(())
+}
