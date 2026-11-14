@@ -145,3 +145,25 @@ fn hashes_are_not_left_at_zero() {
     assert_ne!(shape(ADD, "add"), Hash([0; 32]));
     assert_ne!(skeleton(ADD, "add"), Hash([0; 32]));
 }
+
+#[test]
+fn whitespace_inside_string_content_is_kept() {
+    assert_ne!(
+        shape("def f():\n    return ' \\n'\n", "f"),
+        shape("def f():\n    return '\\n'\n", "f")
+    );
+    assert_ne!(
+        shape("def f():\n    return 'a  b\\n'\n", "f"),
+        shape("def f():\n    return 'a b\\n'\n", "f")
+    );
+    assert_ne!(
+        shape("def f():\n    return 'hello\\n'\n", "f"),
+        shape("def f():\n    return 'bye\\n'\n", "f")
+    );
+}
+
+#[test]
+fn crlf_and_lf_hash_the_same_in_string_content_with_children() {
+    let lf = "def f():\n    return '''a\\tb\nc'''\n";
+    assert_eq!(shape(lf, "f"), shape(&lf.replace('\n', "\r\n"), "f"));
+}

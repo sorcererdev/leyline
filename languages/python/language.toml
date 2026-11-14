@@ -9,3 +9,4 @@ transparent = ["module", "block", "decorated_definition", "expression_statement"
 widen_to = ["decorated_definition"]
 merge_adjacent = []
 keep_name = []
+verbatim = ["string_content", "format_specifier"]

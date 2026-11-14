@@ -9,9 +9,10 @@
 //!   kind is in `keep_name`), `$hole` once for each nested addressable definition, and
 //!   with [`Idents::Indexed`] `$1`, `$2`, ... for each identifier, numbered by the first
 //!   occurrence of its text.
-//! - Source inside a node with children that no child covers, unless it is only
-//!   whitespace, is written where it occurs as a space, `~` and a JSON string: it is
-//!   the text of tokens the grammar hides, such as the literal parts of a string.
+//! - Source inside a node with children that no child covers is written where it
+//!   occurs as a space, `~` and a JSON string: it is the text of tokens the grammar
+//!   hides, such as the literal parts of a string. Outside a node whose kind is in
+//!   `verbatim`, such text that is only whitespace is layout and is dropped.
 //! - Nodes whose kind is in `comments` are skipped.
 //! - Leaf text has `\r\n` and a lone `\r` turned into `\n`. Bytes that are not UTF-8
 //!   are written as U+FFFD in the text, but the hasher gets the raw bytes.
@@ -180,6 +181,10 @@ impl<'a, 't> Walker<'a, 't> {
         }
     }
 
+    fn is_verbatim(&self, node: Node) -> bool {
+        self.lang.config.verbatim.iter().any(|k| k == node.kind())
+    }
+
     /// Writes the normalised form to `sink`, iteratively so that depth costs no stack.
     fn walk(&self, idents: Idents, sink: &mut impl Sink) {
         let mut state = State {
@@ -192,22 +197,24 @@ impl<'a, 't> Walker<'a, 't> {
                 sink.put(" ");
             }
             let mut cursor = top.walk();
-            // For each open node, from the outermost: how far its children cover it.
-            let mut covered: Vec<usize> = Vec::new();
+            // For each open node, from the outermost: how far its children cover it,
+            // and whether its kind is in `verbatim`.
+            let mut covered: Vec<(usize, bool)> = Vec::new();
             let mut descend = self.visit(top, false, &mut state, sink);
             loop {
                 if descend {
                     // `visit` descends only into a node with children.
-                    covered.push(cursor.node().start_byte());
+                    let node = cursor.node();
+                    covered.push((node.start_byte(), self.is_verbatim(node)));
                     cursor.goto_first_child();
                 } else {
-                    while let Some(&from) = covered.last() {
+                    while let Some(&(from, verbatim)) = covered.last() {
                         if cursor.goto_next_sibling() {
                             break;
                         }
                         cursor.goto_parent();
                         covered.pop();
-                        self.write_gap(from, cursor.node().end_byte(), sink);
+                        self.write_gap(from, cursor.node().end_byte(), verbatim, sink);
                         sink.put(")");
                     }
                     if covered.is_empty() {
@@ -215,8 +222,8 @@ impl<'a, 't> Walker<'a, 't> {
                     }
                 }
                 let node = cursor.node();
-                if let Some(from) = covered.last_mut() {
-                    self.write_gap(*from, node.start_byte(), sink);
+                if let Some((from, verbatim)) = covered.last_mut() {
+                    self.write_gap(*from, node.start_byte(), *verbatim, sink);
                     *from = node.end_byte().max(*from);
                 }
                 descend = self.visit(node, true, &mut state, sink);
@@ -225,13 +232,14 @@ impl<'a, 't> Walker<'a, 't> {
     }
 
     /// Writes the source between `from` and `to` that no child node covers, as a
-    /// space and `~` and a JSON string, unless it is only whitespace. Such text comes
-    /// from tokens the grammar hides, such as the literal parts of a string.
-    fn write_gap(&self, from: usize, to: usize, sink: &mut impl Sink) {
+    /// space and `~` and a JSON string. Such text comes from tokens the grammar hides,
+    /// such as the literal parts of a string. Unless `verbatim`, text that is only
+    /// whitespace is layout and is not written.
+    fn write_gap(&self, from: usize, to: usize, verbatim: bool, sink: &mut impl Sink) {
         let Some(gap) = self.source.get(from..to) else {
             return;
         };
-        if gap.iter().all(u8::is_ascii_whitespace) {
+        if gap.is_empty() || (!verbatim && gap.iter().all(u8::is_ascii_whitespace)) {
             return;
         }
         sink.put(" ~\"");
@@ -456,5 +464,21 @@ keep_name = {keep_name}
     fn line_endings_in_leaves_are_normalised_but_escapes_are_not() {
         assert_eq!(shape("X = '''a\rb'''\n"), shape("X = '''a\nb'''\n"));
         assert_ne!(shape("X = '''a\\rb'''\n"), shape("X = '''a\nb'''\n"));
+    }
+
+    #[test]
+    fn verbatim_comes_from_the_config() {
+        // Without `verbatim`, whitespace-only uncovered text is layout.
+        let l = lang("[]", "[]");
+        let t = text(&l, "X = ' \\n'\n", 0, Idents::Keep);
+        assert!(t.contains("(string_content (escape_sequence"), "{t}");
+        // Python lists `string_content`: the same text is kept exactly.
+        let t = text(py(), "X = ' \\n'\n", 1, Idents::Keep);
+        assert!(t.contains("(string_content ~\" \" (escape_sequence"), "{t}");
+    }
+
+    #[test]
+    fn whitespace_in_a_format_specifier_is_kept() {
+        assert_ne!(shape("X = f'{x:{w} }'\n"), shape("X = f'{x:{w}}'\n"));
     }
 }

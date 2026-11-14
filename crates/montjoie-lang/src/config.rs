@@ -28,6 +28,10 @@ pub struct LanguageConfig {
     pub merge_adjacent: Vec<String>,
     /// Definition kinds whose own name is not replaced by `$self`.
     pub keep_name: Vec<String>,
+    /// Node kinds whose text that no child covers is content, not layout: it is
+    /// written exactly, whitespace included.
+    #[serde(default)]
+    pub verbatim: Vec<String>,
     /// Characters trimmed from both ends of a captured name.
     #[serde(default)]
     pub name_trim: String,
