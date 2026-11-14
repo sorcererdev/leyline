@@ -140,3 +140,41 @@ fn addresses_round_trip() {
     assert_eq!(parse_address("a/B.hs:<:>"), ("a/B.hs", "<:>"));
     assert_eq!(parse_address("a/b.py"), ("a/b.py", ""));
 }
+
+/// Runs `f` on a thread with a 512 KiB stack; fails if it takes over 30 seconds.
+fn on_small_stack_within_30s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || tx.send(f()).unwrap())
+        .unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(30))
+        .expect("finishes within 30 seconds on a 512 KiB stack")
+}
+
+#[test]
+fn deeply_nested_functions_are_analysed_quickly() {
+    let nested = |n: usize| {
+        let mut src = String::new();
+        for i in 0..n {
+            src.push_str(&format!("{}def f{i}():\n", " ".repeat(i)));
+        }
+        src.push_str(&format!("{}pass\n", " ".repeat(n)));
+        src
+    };
+    let src = nested(5_000);
+    let start = std::time::Instant::now();
+    let defs = on_small_stack_within_30s(move || analyze(py(), src.as_bytes()).defs);
+    eprintln!("5,000 nested functions: {:?}", start.elapsed());
+    // The grammar's indentation scanner gives up somewhere between 300 and 1,000
+    // levels, so this much nesting is a parse error: analysed, partially, and quickly.
+    assert_eq!(defs[0].kind, "module");
+    assert!(defs[0].partial);
+    // Within the scanner's reach, the same shape parses and only `f0` is addressable.
+    let names: Vec<(String, bool)> = analyze(py(), nested(300).as_bytes())
+        .defs
+        .into_iter()
+        .map(|d| (d.name, d.partial))
+        .collect();
+    assert_eq!(names, [(String::new(), false), ("f0".to_string(), false)]);
+}

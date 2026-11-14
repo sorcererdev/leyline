@@ -39,6 +39,9 @@ needs more than a rule:
 Known extraction limits of the copied tags.scm and the generic extractor:
 - Type synonyms, type families, pattern synonyms, foreign imports and standalone
   deriving are not captured by tags.scm: they are part of the module definition.
+- The grammar's layout scanner gives up beyond about 125 nested layout blocks (for
+  example `let` inside `let` on one line): deeper code is a parse error, and its
+  definitions are partial. Analysis stays fast at any depth.
 
 Known: valid programs that share a shape. The rule is that two programs which both
 compile and could behave differently never share a shape; these are the known

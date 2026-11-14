@@ -129,3 +129,34 @@ fn the_corpus_parses_without_errors() {
         );
     }
 }
+
+/// Runs `f` on a thread with a 512 KiB stack; fails if it takes over 30 seconds.
+fn on_small_stack_within_30s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || tx.send(f()).unwrap())
+        .unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(30))
+        .expect("finishes within 30 seconds on a 512 KiB stack")
+}
+
+#[test]
+fn deeply_nested_lets_are_analysed_quickly() {
+    let nested = |n: usize| format!("f = {}1{}\n", "let a = ".repeat(n), " in a".repeat(n));
+    let src = nested(5_000);
+    let start = std::time::Instant::now();
+    let defs = on_small_stack_within_30s(move || analyze(hs(), src.as_bytes()).defs);
+    eprintln!("5,000 nested lets: {:?}", start.elapsed());
+    // The grammar's layout scanner gives up beyond about 125 nested blocks, so this
+    // much nesting is a parse error: the file is analysed, partially, and quickly.
+    assert_eq!(defs[0].kind, "module");
+    assert!(defs[0].partial);
+    // Within the scanner's reach, the same shape parses and `f` is found.
+    let names: Vec<(String, bool)> = analyze(hs(), nested(100).as_bytes())
+        .defs
+        .into_iter()
+        .map(|d| (d.name, d.partial))
+        .collect();
+    assert_eq!(names, [(String::new(), false), ("f".to_string(), false)]);
+}

@@ -1,7 +1,7 @@
 //! Finding the addressable definitions of a source file.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator, Tree};
 
@@ -93,7 +93,8 @@ struct Candidate<'t> {
 pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Extraction<'t> {
     let config = &lang.config;
     let root = tree.root_node();
-    let candidates = candidates(lang, source, tree);
+    let ancestry = Ancestry::new(config, root);
+    let candidates = candidates(lang, source, tree, &ancestry);
 
     let mut defs = vec![Definition {
         name: String::new(),
@@ -118,14 +119,24 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
     let mut last_child: BTreeMap<u32, (u32, String)> = BTreeMap::new();
     // (parent, own name) to how many siblings have that name so far.
     let mut seen: BTreeMap<(u32, String), u32> = BTreeMap::new();
+    // Ancestor node ids to the addressable status of the chain above and at them.
+    let mut chains: HashMap<usize, Chain> = HashMap::new();
 
     for c in candidates {
-        let Some(parent) = addressable_parent(config, root, c.node, &owner, &defs) else {
+        let Some(parent) =
+            addressable_parent(config, root, c.node, &owner, &defs, &ancestry, &mut chains)
+        else {
             continue;
         };
         if let Some(&(prev, ref prev_name)) = last_child.get(&parent)
             && *prev_name == c.name
-            && merges(config, &defs[prev as usize], &nodes[prev as usize], &c)
+            && merges(
+                config,
+                &defs[prev as usize],
+                &nodes[prev as usize],
+                &c,
+                &ancestry,
+            )
         {
             let (def, def_nodes) = (&mut defs[prev as usize], &mut nodes[prev as usize]);
             def.end_byte = to_u32(c.node.end_byte());
@@ -184,8 +195,80 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
     }
 }
 
+/// What one traversal of the tree records about each node, so that no later question
+/// about a node walks the tree again: tree-sitter finds a node's parent and siblings by
+/// searching down from the root, which costs the node's depth each time.
+struct NodeInfo<'t> {
+    parent: Option<Node<'t>>,
+    depth: usize,
+    /// The first named sibling after the node that is not a comment.
+    next_kept: Option<Node<'t>>,
+}
+
+/// [`NodeInfo`] for every node of a tree, by node id.
+struct Ancestry<'t> {
+    info: HashMap<usize, NodeInfo<'t>>,
+}
+
+impl<'t> Ancestry<'t> {
+    /// One iterative traversal from `root`.
+    fn new(config: &LanguageConfig, root: Node<'t>) -> Self {
+        let mut info = HashMap::new();
+        info.insert(
+            root.id(),
+            NodeInfo {
+                parent: None,
+                depth: 0,
+                next_kept: None,
+            },
+        );
+        let mut cursor = root.walk();
+        let mut children: Vec<Node<'t>> = Vec::new();
+        let mut open = vec![(root, 0)];
+        while let Some((node, depth)) = open.pop() {
+            children.clear();
+            children.extend(node.children(&mut cursor));
+            let mut next_kept = None;
+            for &child in children.iter().rev() {
+                info.insert(
+                    child.id(),
+                    NodeInfo {
+                        parent: Some(node),
+                        depth: depth + 1,
+                        next_kept,
+                    },
+                );
+                if child.is_named() && !config.comments.iter().any(|k| k == child.kind()) {
+                    next_kept = Some(child);
+                }
+                if child.child_count() > 0 {
+                    open.push((child, depth + 1));
+                }
+            }
+        }
+        Ancestry { info }
+    }
+
+    fn parent(&self, node: Node<'t>) -> Option<Node<'t>> {
+        self.info.get(&node.id()).and_then(|i| i.parent)
+    }
+
+    fn depth(&self, node: Node<'t>) -> usize {
+        self.info.get(&node.id()).map_or(0, |i| i.depth)
+    }
+
+    fn next_kept(&self, node: Node<'t>) -> Option<Node<'t>> {
+        self.info.get(&node.id()).and_then(|i| i.next_kept)
+    }
+}
+
 /// Every `definition.*` match with a name, widened, outermost first and in source order.
-fn candidates<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Vec<Candidate<'t>> {
+fn candidates<'t>(
+    lang: &Language,
+    source: &[u8],
+    tree: &'t Tree,
+    ancestry: &Ancestry<'t>,
+) -> Vec<Candidate<'t>> {
     let config = &lang.config;
     let query = lang.tags();
     let capture_names = query.capture_names();
@@ -219,7 +302,7 @@ fn candidates<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Vec<Candida
             name.push_str(&words.join(" "));
         }
         let mut node = captured;
-        while let Some(parent) = node.parent()
+        while let Some(parent) = ancestry.parent(node)
             && config.widen_to.iter().any(|k| k == parent.kind())
         {
             node = parent;
@@ -236,65 +319,80 @@ fn candidates<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Vec<Candida
         (
             c.node.start_byte(),
             Reverse(c.node.end_byte()),
-            depth(c.node),
+            ancestry.depth(c.node),
         )
     });
     found.dedup_by_key(|c| c.node.id());
     found
 }
 
+/// Whether the ancestors of a node, from one of them up to the root, allow a member:
+/// `None` if one is neither transparent nor a container definition's node, otherwise
+/// the nearest container definition among them, if any.
+type Chain = Option<Option<u32>>;
+
 /// The definition a candidate is a member of, or `None` when the candidate is
 /// not addressable: some ancestor is neither transparent nor the widened or
-/// captured node of a container definition.
-fn addressable_parent(
+/// captured node of a container definition. `chains` memoises each ancestor's
+/// [`Chain`]; an ancestor's own status is final before any node below it asks,
+/// because candidates come outermost first.
+fn addressable_parent<'t>(
     config: &LanguageConfig,
-    root: Node,
-    node: Node,
+    root: Node<'t>,
+    node: Node<'t>,
     owner: &BTreeMap<usize, u32>,
     defs: &[Definition],
+    ancestry: &Ancestry<'t>,
+    chains: &mut HashMap<usize, Chain>,
 ) -> Option<u32> {
-    let mut parent = None;
-    let mut ancestor = node.parent();
+    // The ancestors below the nearest one already known, nearest the candidate first.
+    let mut path = Vec::new();
+    let mut chain: Chain = Some(None);
+    let mut ancestor = ancestry.parent(node);
     while let Some(a) = ancestor
         && a.id() != root.id()
     {
-        if let Some(&def) = owner.get(&a.id())
-            && config.containers.contains(&defs[def as usize].kind)
-        {
-            parent.get_or_insert(def);
-        } else if !config.transparent.iter().any(|k| k == a.kind()) {
-            return None;
+        if let Some(&known) = chains.get(&a.id()) {
+            chain = known;
+            break;
         }
-        ancestor = a.parent();
+        path.push(a);
+        ancestor = ancestry.parent(a);
     }
-    Some(parent.unwrap_or(0))
+    for a in path.into_iter().rev() {
+        chain = chain.and_then(|above| {
+            if let Some(&def) = owner.get(&a.id())
+                && config.containers.contains(&defs[def as usize].kind)
+            {
+                Some(Some(def))
+            } else if config.transparent.iter().any(|k| k == a.kind()) {
+                Some(above)
+            } else {
+                None
+            }
+        });
+        chains.insert(a.id(), chain);
+    }
+    chain.map(|parent| parent.unwrap_or(0))
 }
 
 /// Whether `c`, of the same name, continues the run of siblings ending at `prev`.
-fn merges(
+fn merges<'t>(
     config: &LanguageConfig,
     prev: &Definition,
-    prev_nodes: &DefNodes,
-    c: &Candidate,
+    prev_nodes: &DefNodes<'t>,
+    c: &Candidate<'t>,
+    ancestry: &Ancestry<'t>,
 ) -> bool {
     if prev.kind != c.kind || !config.merge_adjacent.contains(&c.kind) {
         return false;
     }
-    let mut next = prev_nodes.nodes.last().and_then(|n| n.next_named_sibling());
-    while let Some(n) = next
-        && config.comments.iter().any(|k| k == n.kind())
-    {
-        next = n.next_named_sibling();
-    }
+    let next = prev_nodes.nodes.last().and_then(|&n| ancestry.next_kept(n));
     next.is_some_and(|n| n.id() == c.node.id())
 }
 
 fn text(source: &[u8], node: Node) -> String {
     String::from_utf8_lossy(&source[node.byte_range()]).into_owned()
-}
-
-fn depth(node: Node) -> usize {
-    std::iter::successors(node.parent(), |n| n.parent()).count()
 }
 
 /// The 1-based last line of `node`, not counting a line it ends at the start of.
