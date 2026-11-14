@@ -25,7 +25,8 @@ cargo build --release    # the binary is target/release/montjoie
 List the definitions at a revision (`--at`, default `HEAD`), optionally only those in a
 file or under a directory. The path is read like git reads one: relative to the directory
 you run from (or `-C DIR`), so `montjoie defs .` in `src/` lists `src/`. A path that
-matches no indexed file prints nothing and says so on stderr.
+matches no indexed file prints no rows (with `--json`, an empty `definitions` list) and
+says so on stderr.
 
 For a repository whose `src/shop.py` holds a module constant, two top-level functions
 named `top`, and a class with a static method and a nested class (the fixture of the CLI

@@ -604,16 +604,27 @@ fn defs_path_is_a_whole_component() {
 
 #[test]
 fn defs_path_matching_nothing_says_so_on_stderr() {
-    let (r, _) = shop_repo();
-    for args in [
-        &["defs", "nothing-here"][..],
-        &["defs", "nothing-here", "--json"][..],
-    ] {
-        let (code, out, err) = run_in(r.path(), args);
-        assert_eq!((code, out.as_str()), (0, ""), "{args:?}");
+    let (r, id) = shop_repo();
+    for json in [false, true] {
+        let mut args = vec!["defs", "nothing-here"];
+        if json {
+            args.push("--json");
+        }
+        let (code, out, err) = run_in(r.path(), &args);
+        assert_eq!(code, 0, "{args:?}");
         let last = err.lines().last().unwrap();
         assert_eq!(last, "montjoie: no indexed file matches nothing-here");
         assert_eq!(err.lines().count(), 2, "{err}"); // the summary, then this
+        if json {
+            // A JSON consumer always gets a document from a successful run.
+            let v: Value = serde_json::from_str(&out).expect("defs --json is JSON");
+            assert_eq!(v["commit"], id.as_str());
+            assert_eq!(v["definitions"], Value::Array(Vec::new()));
+            assert_eq!(v["skipped"]["large"], 0);
+            assert_in_order(&out, &["commit", "definitions", "skipped"]);
+        } else {
+            assert_eq!(out, "");
+        }
     }
 }
 

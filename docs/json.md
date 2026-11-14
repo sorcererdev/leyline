@@ -13,8 +13,10 @@ tree, and relative to the root in a bare repository. A leading `./` and a traili
 ignored, `.` is that directory and `..` its parent; an absolute path must be inside the
 working tree. A `PATH` that resolves outside the repository is an error (exit code 1,
 `montjoie: path is outside the repository: PATH`). A `PATH` that matches no indexed file
-writes nothing to stdout, not even with `--json`, exits 0, and writes one line to stderr:
-`montjoie: no indexed file matches PATH`.
+exits 0 and writes one line to stderr, `montjoie: no indexed file matches PATH`; with
+`--json` stdout is still the usual object, with `"definitions": []` and the `skipped`
+counts, so a successful run always gives a JSON consumer a document; without `--json`
+nothing is written to stdout.
 
 ```json
 {
