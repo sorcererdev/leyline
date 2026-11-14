@@ -2,3 +2,5 @@
 node_modules/
 dist/
 .env
+/target
+spikes/**/node_modules/

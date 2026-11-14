@@ -1,0 +1,47 @@
+# Decisions
+
+A running log. `docs/PLAN.md` (8 October) is the starting point; where this file
+disagrees with it, this file wins. See also
+`docs/research/2026-11-14-ecosystem-review.md`.
+
+## Decided, 14 November 2026
+
+1. **Name.** The project is Montjoie, in a private repository under `sorcererdev`. The
+   product name may change later. npm and crates.io names are free.
+2. **Engine first.** The graph engine is the heart of the project and is built before the
+   city. The city is one client of it. Others are Olifant (cross-file rules), cross-repo
+   analysis, and AI agents.
+3. **Rust** for the engine. The viewer is web technology whatever hosts it.
+4. **A real graph database, purpose-built and embedded.** This overturns plan section 7's
+   "none needs a query language". The engine has:
+   - an in-memory graph with deterministic algorithms run in process;
+   - durable storage that holds history and, later, many repositories;
+   - a declarative query language (Datalog is the working assumption), so questions do
+     not have to be hard-coded.
+
+   It does not adopt a general-purpose graph database product. Kuzu and stack-graphs were
+   archived in 2025 and CozoDB is dormant.
+5. **Content-addressed definitions, in the manner of Unison.** A definition's identity is
+   a hash of its normalised syntax tree together with the hashes of the definitions it
+   depends on. Names point at hashes. This gives identity across renames and moves,
+   detection of a change in meaning, caching keyed by hash, semantic diffs, and exact
+   duplicates across repositories. Plan section 5.4's `bodyHash` is the syntactic half of
+   this.
+6. **Olifant, Durandal and Alder can be changed** to give Montjoie what it needs. Nothing
+   has to be relayed through an editor client because of the one-client stdio limit.
+
+## Proposed, not yet confirmed
+
+- **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational
+  insight"): the comprehension engine beside Olifant's conventions engine. Durandal is the
+  product; Alder is a separate bet.
+- **No editor of our own.** The plan's "the floor becomes the editor" is a someday idea.
+- **Hosts for the city.** One viewer bundle served on localhost: a browser tab beside any
+  editor first, with a small Neovim bridge, then a VS Code webview.
+- **Olifant's `plans/*.md` replace Montjoie's own plan format.** Montjoie draws them.
+
+## Open
+
+- What the engine proves first, and on which language.
+- Which editor the people building this use daily.
+- A one-page map of how the Sorcerer projects fit together.
