@@ -103,6 +103,27 @@ const EQUAL: &[(&str, &str, &str)] = &[
         "def f():\n    a = 1; b = 2\n",
         "def f():\n    a = 1\n    b = 2\n",
     ),
+    // Fix round 1.
+    (
+        "f",
+        "def f():\n    return f'{(x:=1)}'\n",
+        "def f():\n    return f\"{(x:=1)}\"\n",
+    ),
+    (
+        "f",
+        "def f():\n    if (a):\n        pass\n",
+        "def f():\n    if a:\n        pass\n",
+    ),
+    (
+        "f",
+        "def f():\n    if b:\n        pass\n    elif (a):\n        pass\n",
+        "def f():\n    if b:\n        pass\n    elif a:\n        pass\n",
+    ),
+    (
+        "f",
+        "def f():\n    if b:\n        pass\n    elif (n := g()):\n        pass\n",
+        "def f():\n    if b:\n        pass\n    elif n := g():\n        pass\n",
+    ),
 ];
 
 const DIFFERENT: &[(&str, &str, &str)] = &[
@@ -349,6 +370,41 @@ const DIFFERENT: &[(&str, &str, &str)] = &[
         "def f():\n    if x: a; b\n",
         "def f():\n    if x: a\n    b\n",
     ),
+    // Fix round 1: `:` in an interpolation starts a format spec, so `{x:=1}` is the
+    // spec `=1` and `{x:= 1}` the spec `= 1`, though both parse as a walrus.
+    (
+        "f",
+        "def f():\n    return f'{x:=1}'\n",
+        "def f():\n    return f'{x:= 1}'\n",
+    ),
+    (
+        "f",
+        "def f():\n    return f'{x:=1}'\n",
+        "def f():\n    return f'{x :=1}'\n",
+    ),
+    // The `if` and `elif` unwraps: precedence is kept, and only the condition itself
+    // is unwrapped (without the `parent` narrowing, `g((*a))` would become `g(*a)`).
+    (
+        "f",
+        "def f():\n    if (n := g()) > 0:\n        pass\n",
+        "def f():\n    if n := g() > 0:\n        pass\n",
+    ),
+    (
+        "f",
+        "def f():\n    if g((*a)):\n        pass\n",
+        "def f():\n    if g(*a):\n        pass\n",
+    ),
+    (
+        "f",
+        "def f():\n    if b:\n        pass\n    elif (n := g()) > 0:\n        pass\n",
+        "def f():\n    if b:\n        pass\n    elif n := g() > 0:\n        pass\n",
+    ),
+    (
+        "f",
+        "def f():\n    if b:\n        pass\n    elif g((*a)):\n        pass\n",
+        "def f():\n    if b:\n        pass\n    elif g(*a):\n        pass\n",
+    ),
+    ("f", "def f():\n    return a,\n", "def f():\n    return a\n"),
 ];
 
 #[test]

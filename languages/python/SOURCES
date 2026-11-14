@@ -23,3 +23,17 @@ would risk hashing two definitions that could behave differently the same:
   `case _ if (n := f()):` becomes `case _ if n := f():`. The grammar gives a guard
   and a comprehension's condition the same kind, `if_clause`, and in a comprehension
   the parentheses are required: `[a for a in b if n := a]` does not compile.
+
+Known: code Python rejects that hashes like valid code. The rule that two programs
+which both compile and behave differently never share a shape is judged for code
+Python accepts; these pairs share a shape although the first of each does not compile:
+- `raise a, b` and `raise a,` against `raise (a, b)` and `raise (a,)`.
+- An unparenthesised assignment expression inside a bare tuple: `x = a := 1, 2`,
+  `return a := 1, 2` and `for x in a := 1, 2:` against `x = (a := 1), 2`,
+  `return (a := 1), 2` and `for x in (a := 1), 2:`.
+- Trailing commas Python rejects: `from a import b,`, `from a import b as c,`,
+  `import a,`, `with a,:`, `with a as b,:`, `with a, b,:`, `g(,)` and `class C(,):`
+  against the same without the comma.
+- Bare string statements that do not compile, or that put a later statement out of
+  place: a second string before `from __future__ import ...`; `b'é'`; `'\N{NOPE}'`;
+  each against the same without the string.

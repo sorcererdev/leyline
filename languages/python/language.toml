@@ -21,6 +21,11 @@ node = "interpolation"
 with_token = "="
 
 [[rules]]
+kind = "source"               # in f'{x:=1}' the : starts the format spec =1, so f'{x:= 1}'
+node = "interpolation"        # differs; a parenthesised (x:=1) is a real walrus
+with_child = "named_expression"
+
+[[rules]]
 kind = "drop_node"            # docstrings, and any bare string statement: it does nothing
 node = "expression_statement"
 only_child = "string"

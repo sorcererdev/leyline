@@ -49,9 +49,13 @@ impl<'r> Rules<'r> {
             if let Rule::Source {
                 node: k,
                 with_token,
+                with_child,
             } = rule
                 && k == kind
-                && self.has_token(node, with_token)
+                && (with_token.as_ref().is_some_and(|t| self.has_token(node, t))
+                    || with_child
+                        .as_ref()
+                        .is_some_and(|c| has_named_child(node, c)))
             {
                 return Decision::Source;
             }
@@ -213,6 +217,76 @@ impl<'r> Rules<'r> {
         let mut cursor = node.walk();
         node.children(&mut cursor)
             .any(|c| !c.is_named() && c.kind() == token)
+    }
+}
+
+/// Whether `node` has a direct named child of this kind.
+fn has_named_child(node: Node, kind: &str) -> bool {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).any(|c| c.kind() == kind)
+}
+
+/// Panics if a rule names a node kind the grammar does not have, so that a rule left
+/// behind by a grammar's renaming fails loudly instead of silently matching nothing.
+pub(crate) fn check_rules(name: &str, grammar: &tree_sitter::Language, rules: &[Rule]) {
+    let check = |kind: &str| {
+        let known =
+            grammar.id_for_node_kind(kind, true) != 0 || grammar.id_for_node_kind(kind, false) != 0;
+        assert!(
+            known,
+            "languages/{name}/language.toml: rules: the grammar has no node kind {kind:?}"
+        );
+    };
+    for rule in rules {
+        match rule {
+            Rule::DropToken { tokens } => tokens.iter().for_each(|t| check(t)),
+            Rule::KeepLoneTrailing { token, parents } => {
+                check(token);
+                parents.iter().for_each(|p| check(p));
+            }
+            Rule::DropNode {
+                node,
+                only_child,
+                unless_descendant,
+                parent,
+                ..
+            } => {
+                check(node);
+                [only_child, unless_descendant, parent]
+                    .into_iter()
+                    .flatten()
+                    .for_each(|k| check(k));
+            }
+            Rule::Unwrap {
+                node,
+                unless_child,
+                unless_token,
+                parent,
+            } => {
+                check(node);
+                unless_child.iter().for_each(|k| check(k));
+                [unless_token, parent]
+                    .into_iter()
+                    .flatten()
+                    .for_each(|k| check(k));
+            }
+            Rule::Alias { node, .. } | Rule::LeafText { node, .. } => check(node),
+            Rule::Source {
+                node,
+                with_token,
+                with_child,
+            } => {
+                check(node);
+                assert!(
+                    with_token.is_some() || with_child.is_some(),
+                    "languages/{name}/language.toml: rules: a source rule for {node:?} needs with_token or with_child"
+                );
+                [with_token, with_child]
+                    .into_iter()
+                    .flatten()
+                    .for_each(|k| check(k));
+            }
+        }
     }
 }
 

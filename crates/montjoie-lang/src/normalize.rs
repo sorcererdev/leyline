@@ -39,7 +39,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tree_sitter::Node;
+use tree_sitter::{Node, TreeCursor};
 
 use crate::extract::{DefNodes, Extraction, extract, parse};
 use crate::hash::{Flavor, Hash, hasher};
@@ -270,18 +270,10 @@ impl<'a, 't> Walker<'a, 't> {
             let mut cursor = top.walk();
             // The open nodes, from the outermost.
             let mut frames: Vec<Frame> = Vec::new();
-            let mut descend = self.visit(top, None, &[], false, &mut state, sink);
+            let mut descend = self.visit(&mut cursor, None, &[], false, &mut state, sink);
             loop {
                 if let Some((node, unwrapped)) = descend {
-                    // Down the unwrapped nodes to `node`: each has one named child
-                    // that is not a comment.
-                    for _ in 0..unwrapped {
-                        cursor.goto_first_child();
-                        while !cursor.node().is_named() || self.rules.is_comment(cursor.node()) {
-                            cursor.goto_next_sibling();
-                        }
-                    }
-                    debug_assert_eq!(cursor.node().id(), node.id());
+                    // `visit` has moved the cursor down to `node`.
                     frames.push(Frame {
                         node,
                         from: node.start_byte(),
@@ -311,7 +303,14 @@ impl<'a, 't> Walker<'a, 't> {
                 let node = cursor.node();
                 self.write_gap(frame.from, node.start_byte(), frame.verbatim, sink);
                 frame.from = node.end_byte().max(frame.from);
-                descend = self.visit(node, Some(frame.node), &frame.keep, true, &mut state, sink);
+                descend = self.visit(
+                    &mut cursor,
+                    Some(frame.node),
+                    &frame.keep,
+                    true,
+                    &mut state,
+                    sink,
+                );
             }
         }
     }
@@ -332,12 +331,13 @@ impl<'a, 't> Walker<'a, 't> {
         sink.put("\"");
     }
 
-    /// Writes `node`, preceded by a space if `spaced` and anything is written. When
-    /// the walk should descend, returns the node whose children it has opened, and how
-    /// many nodes were unwrapped to reach it from `node`.
+    /// Writes the cursor's node, preceded by a space if `spaced` and anything is
+    /// written. When the walk should descend, returns the node whose children it has
+    /// opened, with the cursor moved down to it, and how many nodes were unwrapped to
+    /// reach it.
     fn visit(
         &self,
-        node: Node<'t>,
+        cursor: &mut TreeCursor<'t>,
         parent: Option<Node<'t>>,
         keep: &[usize],
         spaced: bool,
@@ -345,7 +345,7 @@ impl<'a, 't> Walker<'a, 't> {
         sink: &mut impl Sink,
     ) -> Option<(Node<'t>, usize)> {
         let space = if spaced { " " } else { "" };
-        let (node, unwrapped, step) = self.step(node, parent, keep);
+        let (node, unwrapped, step) = self.step(cursor.node(), parent, keep);
         match step {
             Step::Skip => {}
             Step::Hole(h) => {
@@ -385,12 +385,57 @@ impl<'a, 't> Walker<'a, 't> {
             }
             Step::Node(kind) => {
                 sink.put(space);
+                if node.child_count() > 0
+                    && unwrapped > 0
+                    && !self.descend_unwrapped(cursor, node, unwrapped)
+                {
+                    // Cannot happen while `Unwrap` picks the one named child that is
+                    // not a comment; if it did, the node is written as it is.
+                    let node = cursor.node();
+                    return self
+                        .write_node(node, node.kind(), sink)
+                        .then_some((node, 0));
+                }
                 if self.write_node(node, kind, sink) {
                     return Some((node, unwrapped));
                 }
             }
         }
         None
+    }
+
+    /// Moves `cursor` down `levels` unwrapped nodes, at each level to the one named
+    /// child that is not a comment, and returns whether it reached `target`. If not,
+    /// the cursor is left where it started.
+    fn descend_unwrapped(
+        &self,
+        cursor: &mut TreeCursor<'t>,
+        target: Node<'t>,
+        levels: usize,
+    ) -> bool {
+        let start = cursor.node().id();
+        let mut down = 0;
+        let reached = 'walk: {
+            for _ in 0..levels {
+                if !cursor.goto_first_child() {
+                    break 'walk false;
+                }
+                down += 1;
+                while !cursor.node().is_named() || self.rules.is_comment(cursor.node()) {
+                    if !cursor.goto_next_sibling() {
+                        break 'walk false;
+                    }
+                }
+            }
+            cursor.node().id() == target.id()
+        };
+        if !reached {
+            for _ in 0..down {
+                cursor.goto_parent();
+            }
+            debug_assert_eq!(cursor.node().id(), start);
+        }
+        reached
     }
 
     /// Writes a node under `kind` by the plain rules and `LeafText`; returns whether
@@ -838,5 +883,49 @@ with_token = "="
         assert!(toml::from_str::<crate::LanguageConfig>(&config).is_err());
         let good = config.replace("bogus = 1\n", "");
         assert!(toml::from_str::<crate::LanguageConfig>(&good).is_ok());
+    }
+
+    #[test]
+    fn source_matches_a_named_child_too() {
+        let rules = r#"
+[[rules]]
+kind = "source"
+node = "interpolation"
+with_child = "named_expression"
+"#;
+        let t = module(rules, "f'{x:= 1}'\n");
+        assert!(t.contains(r#"(interpolation ~"{x:= 1}")"#), "{t}");
+        let t = module(rules, "f'{(x := 1)}'\n");
+        assert!(
+            t.contains(r#"(interpolation "{" (parenthesized_expression"#),
+            "{t}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "needs with_token or with_child")]
+    fn a_source_rule_needs_a_condition() {
+        with_rules("[[rules]]\nkind = \"source\"\nnode = \"interpolation\"\n");
+    }
+
+    #[test]
+    fn a_failed_unwrap_descent_stops_and_leaves_the_cursor() {
+        use crate::extract::{extract, parse};
+        let l = with_rules(UNWRAP);
+        let src = b"((a))\n";
+        let tree = parse(&l, src);
+        let extraction = extract(&l, src, &tree);
+        let walker = super::Walker::new(&l, src, &extraction, 0).unwrap();
+        let outer = tree.root_node().child(0).unwrap().child(0).unwrap();
+        assert_eq!(outer.kind(), "parenthesized_expression");
+        let a = outer.named_child(0).unwrap().named_child(0).unwrap();
+        let mut cursor = outer.walk();
+        // Too few levels, too many, and a target that is not on the way: all refused.
+        assert!(!walker.descend_unwrapped(&mut cursor, a, 1));
+        assert!(!walker.descend_unwrapped(&mut cursor, a, 3));
+        assert!(!walker.descend_unwrapped(&mut cursor, outer, 2));
+        assert_eq!(cursor.node().id(), outer.id());
+        assert!(walker.descend_unwrapped(&mut cursor, a, 2));
+        assert_eq!(cursor.node().id(), a.id());
     }
 }

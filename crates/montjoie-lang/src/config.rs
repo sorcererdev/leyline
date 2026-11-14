@@ -64,8 +64,13 @@ pub enum Rule {
         clear: bool,
     },
     /// Write the node as `(kind ~"its exact source text")`, without descending,
-    /// when it has a direct anonymous child token with this text.
-    Source { node: String, with_token: String },
+    /// when it has a direct anonymous child token with the text `with_token`, or a
+    /// direct named child of the kind `with_child`. At least one must be given.
+    Source {
+        node: String,
+        with_token: Option<String>,
+        with_child: Option<String>,
+    },
 }
 
 /// Per-language data, parsed from `languages/<name>/language.toml`.
