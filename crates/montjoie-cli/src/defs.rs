@@ -1,11 +1,12 @@
 //! `montjoie defs`.
 
-use crate::render::{DefJson, DefsJson, Skipped, defs_table, json};
+use std::path::{Component, Path};
+
+use crate::render::{DefJson, DefsJson, Skipped, clean, defs_table, json};
 use crate::{Failure, Indexed};
 
-/// `path` itself, or a file below it.
+/// `path` itself, or a file below it; every file when `path` is empty (the root).
 fn within(file: &str, path: &str) -> bool {
-    let path = path.trim_end_matches('/');
     path.is_empty()
         || file == path
         || file
@@ -13,12 +14,79 @@ fn within(file: &str, path: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// Where the command runs from, as a `/`-separated path from the root of the working
+/// tree: empty at the root, in a bare repository, or outside the working tree.
+fn prefix(ix: &Indexed) -> String {
+    let Some(work) = ix.repo.work_dir() else {
+        return String::new();
+    };
+    let start = ix.start.canonicalize().unwrap_or_else(|_| ix.start.clone());
+    let Ok(rel) = start.strip_prefix(&work) else {
+        return String::new();
+    };
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.first().is_some_and(|p| p == ".git") {
+        return String::new();
+    }
+    parts.join("/")
+}
+
+/// `path` joined to `base`, both `/`-separated, with `.`, `..`, empty components and a
+/// trailing `/` resolved; `None` if it climbs above the root.
+fn join(base: &str, path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// PATH as typed, resolved to a path from the root of the repository: relative to the
+/// directory the command runs from when that is inside the working tree, else to the
+/// root. An absolute PATH must be inside the working tree.
+fn repo_path(ix: &Indexed, path: &str) -> Result<String, Failure> {
+    let outside = || Failure::error(format!("path is outside the repository: {path}"));
+    let as_path = Path::new(path);
+    if as_path.is_absolute() {
+        let work = ix.repo.work_dir().ok_or_else(outside)?;
+        let full = as_path
+            .canonicalize()
+            .unwrap_or_else(|_| as_path.to_path_buf());
+        let rel = full.strip_prefix(&work).map_err(|_| outside())?;
+        let mut parts = Vec::new();
+        for c in rel.components() {
+            match c {
+                Component::Normal(p) => parts.push(p.to_string_lossy().into_owned()),
+                _ => return Err(outside()),
+            }
+        }
+        return join("", &parts.join("/")).ok_or_else(outside);
+    }
+    join(&prefix(ix), path).ok_or_else(outside)
+}
+
 pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Failure> {
+    let wanted = path.map(|p| repo_path(&ix, p)).transpose()?;
     let defs: Vec<_> = ix
         .defs
         .iter()
-        .filter(|d| path.is_none_or(|p| within(&d.path, p)))
+        .filter(|d| wanted.as_deref().is_none_or(|p| within(&d.path, p)))
         .collect();
+    if let Some(path) = path
+        && defs.is_empty()
+    {
+        eprintln!("montjoie: no indexed file matches {}", clean(path));
+        return Ok(String::new());
+    }
     if !as_json {
         return Ok(defs_table(&defs));
     }

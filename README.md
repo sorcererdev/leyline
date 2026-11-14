@@ -22,7 +22,10 @@ Build:
 cargo build --release    # the binary is target/release/montjoie
 ```
 
-List the definitions at a revision (`--at`, default `HEAD`), optionally under a path:
+List the definitions at a revision (`--at`, default `HEAD`), optionally only those in a
+file or under a directory. The path is read like git reads one: relative to the directory
+you run from (or `-C DIR`), so `montjoie defs .` in `src/` lists `src/`. A path that
+matches no indexed file prints nothing and says so on stderr.
 
 ```console
 $ montjoie defs src/shop.py
@@ -49,7 +52,9 @@ normalised
 
 Both take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to find the
 repository from another directory. Each run first indexes the commit and reports it on
-stderr.
+stderr. In human output and in messages, control characters in paths, names and source
+text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send
+an escape sequence to the terminal; JSON carries every string exactly.
 
 The store is a cache, safe to delete. It lives at `montjoie/store.db` inside the git
 common directory (`.git/montjoie/store.db`, shared by linked worktrees); `--store PATH`

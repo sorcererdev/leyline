@@ -4,7 +4,17 @@ Every command takes `--json`. Output is one object, two-space indented, with a t
 newline. Keys are written in the order shown here. Fields may be added in later versions;
 none will be removed or reordered.
 
-## `montjoie defs --json`
+## `montjoie defs [PATH] --json`
+
+`PATH`, when given, keeps the definitions in that file or under that directory. It is
+read like a path given to git: relative to the directory the command runs from (the
+current directory, or `-C DIR`) when that directory is inside the repository's working
+tree, and relative to the root in a bare repository. A leading `./` and a trailing `/` are
+ignored, `.` is that directory and `..` its parent; an absolute path must be inside the
+working tree. A `PATH` that resolves outside the repository is an error (exit code 1,
+`montjoie: path is outside the repository: PATH`). A `PATH` that matches no indexed file
+writes nothing to stdout, not even with `--json`, exits 0, and writes one line to stderr:
+`montjoie: no indexed file matches PATH`.
 
 ```json
 {
@@ -63,7 +73,8 @@ One object: the fields of a `defs` entry in the same order, then:
   while the hash is computed from the raw bytes (see [Hash input](#hash-input)).
 
 `TARGET` is tried as an exact address, then as a name (the full name or its last
-`.`-separated segment), then as a hex prefix of six or more characters of a `shape` or
+`.`-separated segment, each also without a `#2`-style ordinal, so `top` finds `top` and
+`top#2` while `top#2` finds only `top#2`), then as a hex prefix of six or more characters of a `shape` or
 `skeleton`; the first tier that matches anything decides. Matching nothing or several
 definitions exits with code 2 and writes nothing to stdout.
 

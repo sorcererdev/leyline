@@ -60,6 +60,12 @@ impl Repo {
         dir.canonicalize().unwrap_or(dir)
     }
 
+    /// The root of the working tree, as a canonical path; `None` for a bare repository.
+    pub fn work_dir(&self) -> Option<PathBuf> {
+        let dir = self.local().workdir()?.to_path_buf();
+        Some(dir.canonicalize().unwrap_or(dir))
+    }
+
     pub fn default_store_path(&self) -> PathBuf {
         self.common_dir().join("montjoie").join("store.db")
     }

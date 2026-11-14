@@ -33,7 +33,8 @@ struct Cli {
 enum Command {
     /// List the definitions at a revision.
     Defs {
-        /// Only definitions in this file or under this directory.
+        /// Only definitions in this file or under this directory, relative to the
+        /// directory the command runs from (`-C DIR`, or the current directory).
         path: Option<String>,
         /// The revision to read.
         #[arg(long, default_value = "HEAD")]
@@ -62,10 +63,11 @@ pub struct Failure {
 }
 
 impl Failure {
+    /// Exit code 1 with `montjoie: ` and the error's text, made safe by [`render::clean`].
     fn error(e: impl std::fmt::Display) -> Failure {
         Failure {
             code: 1,
-            message: format!("montjoie: {e}"),
+            message: format!("montjoie: {}", render::clean(&e.to_string())),
         }
     }
 }
@@ -78,6 +80,8 @@ impl<E: std::fmt::Display> From<E> for Failure {
 
 /// A repository with its commit's definitions, indexed.
 pub struct Indexed {
+    /// The directory the command runs from: `-C DIR`, or the current directory.
+    pub start: PathBuf,
     pub repo: Repo,
     pub commit: CommitId,
     pub defs: Vec<DefAt>,
@@ -110,6 +114,7 @@ fn load(dir: Option<PathBuf>, store: Option<PathBuf>, rev: &str) -> Result<Index
     );
     let defs = defs_at(&repo, &store, &commit)?;
     Ok(Indexed {
+        start,
         repo,
         commit,
         defs,
@@ -132,12 +137,22 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
         Ok(out) => {
-            // A closed stdout (`| head -1`) is not an error worth a message.
             let mut stdout = std::io::stdout().lock();
-            let _ = stdout
+            match stdout
                 .write_all(out.as_bytes())
-                .and_then(|()| stdout.flush());
-            ExitCode::SUCCESS
+                .and_then(|()| stdout.flush())
+            {
+                Ok(()) => ExitCode::SUCCESS,
+                // A reader that stops early (`| head -1`) is not an error worth a message.
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!(
+                        "{}",
+                        Failure::error(format!("cannot write output: {e}")).message
+                    );
+                    ExitCode::FAILURE
+                }
+            }
         }
         Err(f) => {
             eprintln!("{}", f.message);

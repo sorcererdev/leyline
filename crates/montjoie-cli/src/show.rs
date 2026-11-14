@@ -3,15 +3,34 @@
 use montjoie_history::DefAt;
 use montjoie_lang::{Idents, address, by_name, normalized_text};
 
-use crate::render::{DefJson, ShowJson, json, show_human};
+use crate::render::{DefJson, ShowJson, clean, json, show_human};
 use crate::{Failure, Indexed};
 
 fn is_hex_prefix(s: &str) -> bool {
     s.len() >= 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// `name` without a trailing `#n` ordinal: `top#2` is `top`.
+fn without_ordinal(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
+    }
+}
+
+/// Whether `target` names the definition `name`: it is the full name or its last `.`
+/// segment, either as written or without its `#n` ordinal, so that `top` finds `top`
+/// and `top#2` alike, and `top#2` finds only `top#2`.
+fn names(name: &str, target: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or(name);
+    !name.is_empty()
+        && [name, last]
+            .into_iter()
+            .any(|n| n == target || without_ordinal(n) == target)
+}
+
 /// The definitions the first matching tier selects: an exact address; a name or its last
-/// `.` segment; a hex prefix of a shape or skeleton.
+/// `.` segment, ordinals aside; a hex prefix of a shape or skeleton.
 fn resolve<'a>(defs: &'a [DefAt], target: &str) -> Vec<&'a DefAt> {
     let by_address: Vec<_> = defs
         .iter()
@@ -20,14 +39,7 @@ fn resolve<'a>(defs: &'a [DefAt], target: &str) -> Vec<&'a DefAt> {
     if !by_address.is_empty() {
         return by_address;
     }
-    let by_name: Vec<_> = defs
-        .iter()
-        .filter(|d| {
-            let name = d.def.name.as_str();
-            !name.is_empty()
-                && (name == target || name.rsplit('.').next().is_some_and(|last| last == target))
-        })
-        .collect();
+    let by_name: Vec<_> = defs.iter().filter(|d| names(&d.def.name, target)).collect();
     if !by_name.is_empty() || !is_hex_prefix(target) {
         return by_name;
     }
@@ -46,15 +58,15 @@ pub fn run(ix: Indexed, target: &str, as_json: bool) -> Result<String, Failure> 
         [] => {
             return Err(Failure {
                 code: 2,
-                message: format!("no definition matches {target}"),
+                message: format!("no definition matches {}", clean(target)),
             });
         }
         [one] => *one,
         many => {
-            let mut message = format!("{target} matches {} definitions:", many.len());
+            let mut message = format!("{} matches {} definitions:", clean(target), many.len());
             for m in many {
                 message.push_str("\n  ");
-                message.push_str(&address(&m.path, &m.def.name));
+                message.push_str(&clean(&address(&m.path, &m.def.name)));
             }
             return Err(Failure { code: 2, message });
         }

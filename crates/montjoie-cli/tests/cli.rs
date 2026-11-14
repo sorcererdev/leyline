@@ -393,3 +393,320 @@ fn a_repository_that_cannot_be_opened_names_the_git_error() {
     assert!(!err.contains("not a git repository"), "{err}");
     assert_eq!(err.lines().count(), 1, "{err}");
 }
+
+/// Whether `s` holds a control character other than the line breaks between rows.
+fn has_raw_control(s: &str) -> bool {
+    s.chars().any(|c| c.is_control() && c != '\n')
+}
+
+/// A repository with a file whose name has an escape sequence, a newline and a forged
+/// row in it, and a plain `ok.py`; each defines `f`.
+fn evil_repo() -> (TestRepo, String) {
+    let r = TestRepo::new();
+    let name = "src/evil\u{1b}[31m\nsrc/forged.py:fake  function  000000000000\t\u{85}.py";
+    r.write("body.py", "def f():\n    return '\u{1b}[2J\u{9b}'\n");
+    let blob = r.git(&["hash-object", "-w", "body.py"]);
+    std::fs::remove_file(r.path().join("body.py")).unwrap();
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},{name}"),
+    ]);
+    r.write("ok.py", "def f():\n    pass\n");
+    r.git(&["add", "ok.py"]);
+    r.commit_index("evil");
+    (r, name.to_string())
+}
+
+#[test]
+fn control_characters_in_paths_cannot_forge_rows_or_reach_the_terminal() {
+    let (r, name) = evil_repo();
+    let out = stdout_of(&r, &["defs"]);
+    assert_eq!(out.lines().count(), 4, "{out:?}");
+    assert!(!has_raw_control(&out), "{out:?}");
+    assert!(
+        out.contains(r"src/evil\u{1b}[31m\nsrc/forged.py:fake"),
+        "{out:?}"
+    );
+    assert!(out.contains(r"\t\u{85}.py:f"), "{out:?}");
+    // JSON keeps the exact path, escaped by JSON's own rules.
+    let v = json_of(&r, &["defs", "--json"]);
+    assert_eq!(v["definitions"][2]["path"], name.as_str());
+}
+
+#[test]
+fn control_characters_cannot_reach_the_terminal_from_show_or_stderr() {
+    let (r, name) = evil_repo();
+    let address = format!("{name}:f");
+    let out = stdout_of(&r, &["show", &address]);
+    assert!(!has_raw_control(&out), "{out:?}");
+    assert!(out.contains(r"\u{9b}"), "{out:?}");
+    // An error message naming the target.
+    let (mut cmd, _d) = run(&r, &["show", "f\u{1b}]0;title\u{7}"]);
+    let err = text(&cmd.assert().code(2).get_output().stderr);
+    assert!(!has_raw_control(&err), "{err:?}");
+    // The candidates of an ambiguous target: one per line, each line clean.
+    let (mut cmd, _d) = run(&r, &["show", "f"]);
+    let err = text(&cmd.assert().code(2).get_output().stderr);
+    assert!(!has_raw_control(&err), "{err:?}");
+    assert_eq!(err.lines().count(), 4, "{err:?}"); // summary, header, two candidates
+}
+
+#[test]
+fn show_name_lists_ordinal_siblings_too() {
+    let (r, _) = shop_repo();
+    let (mut cmd, _d) = run(&r, &["show", "top"]);
+    let err = text(&cmd.assert().code(2).get_output().stderr);
+    assert!(err.contains("top matches 2 definitions:"), "{err}");
+    assert!(err.contains("\n  src/shop.py:top\n"), "{err}");
+    assert!(err.ends_with("\n  src/shop.py:top#2\n"), "{err}");
+    // An exact address still selects one.
+    let out = stdout_of(&r, &["show", "src/shop.py:top#2"]);
+    assert!(out.starts_with("address   src/shop.py:top#2\n"), "{out}");
+    // So does the full name with its ordinal.
+    let out = stdout_of(&r, &["show", "top#2"]);
+    assert!(out.starts_with("address   src/shop.py:top#2\n"), "{out}");
+}
+
+#[test]
+fn show_name_lists_a_property_and_its_setter() {
+    let r = TestRepo::new();
+    r.write(
+        "p.py",
+        "class C:\n    @property\n    def x(self):\n        return 1\n\n    @x.setter\n    def x(self, v):\n        pass\n",
+    );
+    r.commit("p");
+    let (mut cmd, _d) = run(&r, &["show", "x"]);
+    let err = text(&cmd.assert().code(2).get_output().stderr);
+    assert!(err.contains("\n  p.py:C.x\n  p.py:C.x#2\n"), "{err}");
+}
+
+#[test]
+fn show_hex_prefix_needs_six_characters_and_ignores_case() {
+    let (r, _) = shop_repo();
+    let v = json_of(&r, &["defs", "--json"]);
+    let shape = v["definitions"][4]["shape"].as_str().unwrap().to_string();
+    // Five characters are not a prefix: nothing matches.
+    let (mut cmd, _d) = run(&r, &["show", &shape[..5]]);
+    let err = text(&cmd.assert().code(2).get_output().stderr);
+    assert!(err.contains("no definition matches"), "{err}");
+    // Six are, in either case.
+    let out = stdout_of(&r, &["show", &shape[..6]]);
+    assert!(
+        out.starts_with("address   src/shop.py:Shop.open\n"),
+        "{out}"
+    );
+    let upper = shape[..12].to_ascii_uppercase();
+    assert_ne!(upper, shape[..12]);
+    let out = stdout_of(&r, &["show", &upper]);
+    assert!(
+        out.starts_with("address   src/shop.py:Shop.open\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn show_exact_address_beats_a_name() {
+    // The module `x.py` and the method `x.py` of class `x` in it: `x.py` is the
+    // module's exact address and the method's full name.
+    let r = TestRepo::new();
+    r.write("x.py", "class x:\n    def py(self):\n        pass\n");
+    r.commit("x");
+    let out = stdout_of(&r, &["show", "x.py"]);
+    assert!(
+        out.starts_with("address   x.py\nkind      module\n"),
+        "{out}"
+    );
+    let out = stdout_of(&r, &["show", "x.py:x.py"]);
+    assert!(
+        out.starts_with("address   x.py:x.py\nkind      function\n"),
+        "{out}"
+    );
+}
+
+/// `montjoie -C <dir> --store <fresh> <args>`: (exit code, stdout, stderr).
+fn run_in(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+    let store = tempfile::tempdir().unwrap();
+    let out = Command::cargo_bin("montjoie")
+        .unwrap()
+        .arg("-C")
+        .arg(dir)
+        .arg("--store")
+        .arg(store.path().join("s.db"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        text(&out.stdout),
+        text(&out.stderr),
+    )
+}
+
+/// The first column of each line.
+fn addresses(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .map(|l| l.split_whitespace().next().unwrap())
+        .collect()
+}
+
+#[test]
+fn defs_path_may_have_a_leading_dot_slash_or_a_trailing_slash() {
+    let (r, _) = shop_repo();
+    let all = stdout_of(&r, &["defs"]);
+    assert_eq!(stdout_of(&r, &["defs", "src"]), all);
+    assert_eq!(stdout_of(&r, &["defs", "./src"]), all);
+    assert_eq!(stdout_of(&r, &["defs", "src/"]), all);
+    assert_eq!(stdout_of(&r, &["defs", "."]), all);
+    assert_eq!(
+        addresses(&stdout_of(&r, &["defs", "./src/util.py"])),
+        ["src/util.py", "src/util.py:open"]
+    );
+}
+
+#[test]
+fn defs_path_is_relative_to_the_directory_it_runs_from() {
+    let (r, _) = shop_repo();
+    let src = r.path().join("src");
+    let (code, out, _) = run_in(&src, &["defs", "util.py"]);
+    assert_eq!(code, 0);
+    assert_eq!(addresses(&out), ["src/util.py", "src/util.py:open"]);
+    let (code, out, _) = run_in(&src, &["defs", "."]);
+    assert_eq!(code, 0);
+    assert_eq!(out, stdout_of(&r, &["defs"]));
+    let (code, out, _) = run_in(&src, &["defs", "../src/shop.py"]);
+    assert_eq!(code, 0);
+    assert_eq!(addresses(&out)[0], "src/shop.py");
+    // Without PATH, everything, from anywhere.
+    let (_, out, _) = run_in(&src, &["defs"]);
+    assert_eq!(out, stdout_of(&r, &["defs"]));
+    // An absolute PATH inside the working tree.
+    let abs = src.join("util.py");
+    let (code, out, _) = run_in(&src, &["defs", abs.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert_eq!(addresses(&out), ["src/util.py", "src/util.py:open"]);
+}
+
+#[test]
+fn defs_path_is_a_whole_component() {
+    let (r, _) = shop_repo();
+    r.write("src/shopping.py", "def buy():\n    pass\n");
+    r.commit("more");
+    let (code, out, err) = run_in(r.path(), &["defs", "src/shop"]);
+    assert_eq!((code, out.as_str()), (0, ""));
+    assert!(
+        err.ends_with("montjoie: no indexed file matches src/shop\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn defs_path_matching_nothing_says_so_on_stderr() {
+    let (r, _) = shop_repo();
+    for args in [
+        &["defs", "nothing-here"][..],
+        &["defs", "nothing-here", "--json"][..],
+    ] {
+        let (code, out, err) = run_in(r.path(), args);
+        assert_eq!((code, out.as_str()), (0, ""), "{args:?}");
+        let last = err.lines().last().unwrap();
+        assert_eq!(last, "montjoie: no indexed file matches nothing-here");
+        assert_eq!(err.lines().count(), 2, "{err}"); // the summary, then this
+    }
+}
+
+#[test]
+fn defs_path_outside_the_repository_is_an_error() {
+    let (r, _) = shop_repo();
+    let (code, out, err) = run_in(r.path(), &["defs", "../elsewhere"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!(
+        err.lines().last().unwrap(),
+        "montjoie: path is outside the repository: ../elsewhere"
+    );
+    let (code, _, err) = run_in(&r.path().join("src"), &["defs", "../../x.py"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.ends_with("outside the repository: ../../x.py\n"),
+        "{err}"
+    );
+    let elsewhere = tempfile::tempdir().unwrap();
+    let abs = elsewhere.path().to_str().unwrap();
+    let (code, _, err) = run_in(r.path(), &["defs", abs]);
+    assert_eq!(code, 1);
+    assert!(
+        err.ends_with(&format!("outside the repository: {abs}\n")),
+        "{err}"
+    );
+}
+
+#[test]
+fn defs_path_in_a_bare_repository_is_relative_to_the_root() {
+    let (r, _) = shop_repo();
+    let holder = tempfile::tempdir().unwrap();
+    let bare = holder.path().join("bare.git");
+    r.git(&["clone", "--quiet", "--bare", ".", bare.to_str().unwrap()]);
+    let (code, out, _) = run_in(&bare, &["defs", "src/util.py"]);
+    assert_eq!(code, 0);
+    assert_eq!(addresses(&out), ["src/util.py", "src/util.py:open"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stdout_that_cannot_be_written_is_an_error() {
+    let (r, _) = shop_repo();
+    let dir = tempfile::tempdir().unwrap();
+    // A datagram socket with no peer: every write to it fails ("destination address
+    // required" or "not connected"), and not with a broken pipe. (A file opened for
+    // reading would fail with EBADF, which Rust's stdout ignores.)
+    let socket = std::os::unix::net::UnixDatagram::unbound().unwrap();
+    let stdout = std::process::Stdio::from(std::os::fd::OwnedFd::from(socket));
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_montjoie"))
+        .arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(dir.path().join("s.db"))
+        .arg("defs")
+        .stdout(stdout)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(
+        err.lines()
+            .last()
+            .unwrap()
+            .starts_with("montjoie: cannot write output: "),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_closed_pipe_on_stdout_is_a_quiet_exit() {
+    // Enough definitions that the output cannot fit in a pipe's buffer.
+    let r = TestRepo::new();
+    let body: String = (0..4000)
+        .map(|i| format!("def function_number_{i}():\n    pass\n"))
+        .collect();
+    r.write("many.py", body);
+    r.commit("many");
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_montjoie"))
+        .arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(dir.path().join("s.db"))
+        .arg("defs")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let err = text(&out.stderr);
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.starts_with("indexed 1 files"), "{err}");
+}

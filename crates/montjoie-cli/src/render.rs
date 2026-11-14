@@ -61,6 +61,22 @@ pub struct ShowJson {
     pub normalized: String,
 }
 
+/// `s` safe to write to a terminal: every control character (C0, including tab and
+/// newline, DEL and C1) is replaced by its `char::escape_default` form, such as `\n` or
+/// `\u{1b}`, so that no value can start a line of its own or send an escape sequence.
+/// Every string written in human output and every stderr message passes through here.
+pub fn clean(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Two-space indented JSON with a trailing newline.
 pub fn json<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
     let mut s = serde_json::to_string_pretty(value)?;
@@ -70,9 +86,9 @@ pub fn json<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
 
 /// One line per definition: address, kind, short shape, `partial`; columns padded.
 pub fn defs_table(defs: &[&DefAt]) -> String {
-    let rows: Vec<(String, &str)> = defs
+    let rows: Vec<(String, String)> = defs
         .iter()
-        .map(|d| (address(&d.path, &d.def.name), d.def.kind.as_str()))
+        .map(|d| (clean(&address(&d.path, &d.def.name)), clean(&d.def.kind)))
         .collect();
     let aw = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
     let kw = rows.iter().map(|r| r.1.chars().count()).max().unwrap_or(0);
@@ -91,7 +107,8 @@ pub fn defs_table(defs: &[&DefAt]) -> String {
 /// The `show` fields, then the normalised text indented two spaces.
 pub fn show_human(d: &DefJson, normalized: &str) -> String {
     let mut out = String::new();
-    let mut field = |label: &str, value: &str| out.push_str(&format!("{label:<10}{value}\n"));
+    let mut field =
+        |label: &str, value: &str| out.push_str(&format!("{label:<10}{}\n", clean(value)));
     field("address", &d.address);
     field("kind", &d.kind);
     field("language", &d.language);
@@ -102,7 +119,7 @@ pub fn show_human(d: &DefJson, normalized: &str) -> String {
     out.push_str("normalised\n");
     for line in normalized.lines() {
         out.push_str("  ");
-        out.push_str(line);
+        out.push_str(&clean(line));
         out.push('\n');
     }
     out
