@@ -208,6 +208,40 @@ fn symlinks_are_skipped_and_counted() {
     assert!(paths.iter().all(|p| p == "a.py"), "{paths:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_path_is_skipped_and_counted() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
+    let (r, repo, dir) = setup();
+    r.write("a.py", TWO_FNS);
+    let blob = r.git(&["hash-object", "-w", "a.py"]);
+    let mut entry = format!("100644,{blob},").into_bytes();
+    entry.extend_from_slice(b"caf\xe9.py");
+    let entry = OsString::from_vec(entry);
+    let args: [&OsStr; 4] = [
+        "update-index".as_ref(),
+        "--add".as_ref(),
+        "--cacheinfo".as_ref(),
+        &entry,
+    ];
+    if let Err(e) = r.try_git(&args) {
+        println!("skipped: git refuses a non-UTF-8 path here: {e}");
+        return;
+    }
+    r.git(&["add", "a.py"]);
+    let c = repo.resolve(&r.commit_index("c")).unwrap();
+    let mut store = open_store(&dir);
+    let s = index_tree(&repo, &mut store, &c).unwrap();
+    assert_eq!((s.files, s.parsed, s.skipped_non_utf8), (1, 1, 1));
+    let paths: Vec<String> = defs_at(&repo, &store, &c)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.path)
+        .collect();
+    assert_eq!(paths, ["a.py", "a.py", "a.py"]);
+}
+
 #[test]
 fn a_bare_repository_can_be_indexed() {
     let (r, _repo, dir) = setup();

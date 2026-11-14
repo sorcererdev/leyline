@@ -88,6 +88,17 @@ impl TestRepo {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
+    /// Runs git with arguments that need not be UTF-8; trimmed stdout, or the error
+    /// text when git fails, so that a test can skip what this git or filesystem refuses.
+    pub fn try_git(&self, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+        let out = self.command(&[]).args(args).output().expect("run git");
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new("git");
         cmd.current_dir(self.path());

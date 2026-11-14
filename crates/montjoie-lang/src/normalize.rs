@@ -1116,9 +1116,12 @@ parent = "argument_list"
     #[test]
     fn sort_keys_are_bounded_for_a_self_nesting_sorted_kind() {
         // Every list holds an identifier and the next list: each level sorts a run of
-        // two, whose keys would otherwise be the whole text below it.
+        // two, whose keys would otherwise be the whole text below it. 4,000 levels is
+        // enough: without MAX_SORT_NESTING the key walks recurse and overflow the
+        // 512 KiB stack (they do from 500 levels), and without MAX_KEY_BYTES this test
+        // takes over ten times as long and six times the memory (O(depth^2)).
         let deep = |n: usize, a: &str| format!("{}{a}{}\n", "[x, ".repeat(n), "]".repeat(n));
-        let t = on_small_stack(move || module(SORT_LIST, &deep(20_000, "a")));
+        let t = on_small_stack(move || module(SORT_LIST, &deep(4_000, "a")));
         assert!(t.contains(r#"(list "[" (identifier ="a") "," (identifier ="x") "]")"#));
         let m = |src: &str| module(SORT_LIST, src);
         assert_eq!(m(&deep(2_000, "a")), m(&deep(2_000, "a")));

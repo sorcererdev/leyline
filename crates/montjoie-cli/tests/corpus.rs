@@ -15,8 +15,16 @@ use serde_json::Value;
 const OLIFANT_COMMIT: &str = "ea15e113f825e8219918bd155ea30e1372ee0e2f";
 const HTTPX_COMMIT: &str = "26d48e0634e6ee9cdc0533996db289ce4b430177";
 
-/// Regenerate an expected file instead of comparing: `MONTJOIE_BLESS=1`.
+/// Regenerate an expected file instead of comparing: `MONTJOIE_BLESS=1` (exactly `1`).
 const BLESS: &str = "MONTJOIE_BLESS";
+
+/// Whether expected files are to be regenerated.
+fn blessing() -> bool {
+    std::env::var_os(BLESS).is_some_and(|v| v == "1")
+}
+
+/// How many Olifant files ormolu may reject before the formatter test fails.
+const MAX_ORMOLU_REJECTED: usize = 5;
 
 fn corpus(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/corpora");
@@ -140,13 +148,18 @@ fn pipe(cmd: &str, args: &[&str], source: &str) -> Result<String, String> {
 
 type Row = (String, Hash, Hash); // kind, shape, skeleton
 
-/// name -> (kind, shape, skeleton).
+/// name -> (kind, shape, skeleton). Names are unique within a file (repeats carry `#n`
+/// ordinals); this asserts it, so that two definitions cannot collapse into one entry
+/// and hide a difference.
 fn rows(lang: &Language, source: &str) -> BTreeMap<String, Row> {
-    analyze(lang, source.as_bytes())
-        .defs
+    let defs = analyze(lang, source.as_bytes()).defs;
+    let count = defs.len();
+    let rows: BTreeMap<String, Row> = defs
         .into_iter()
         .map(|d| (d.name, (d.kind, d.shape, d.skeleton)))
-        .collect()
+        .collect();
+    assert_eq!(rows.len(), count, "definition names repeat within a file");
+    rows
 }
 
 /// The `path:name  <variant>` lines for definitions the formatted text changes, adds or
@@ -179,7 +192,7 @@ fn check_expected(file: &str, mut lines: Vec<String>) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/corpus-expected")
         .join(file);
-    if std::env::var_os(BLESS).is_some() {
+    if blessing() {
         let header = std::fs::read_to_string(&path)
             .map(|t| {
                 t.lines()
@@ -303,6 +316,11 @@ fn olifant_is_formatter_invariant() {
     }
     eprintln!(
         "olifant: {} files, ormolu rejected {rejected} (skipped)",
+        files.len()
+    );
+    assert!(
+        rejected <= MAX_ORMOLU_REJECTED,
+        "ormolu rejected {rejected} of {} Olifant files, more than {MAX_ORMOLU_REJECTED}",
         files.len()
     );
     check_expected("olifant-formatter-differences.txt", lines);

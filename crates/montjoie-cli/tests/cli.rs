@@ -710,3 +710,29 @@ fn a_closed_pipe_on_stdout_is_a_quiet_exit() {
     assert_eq!(err.lines().count(), 1, "{err}");
     assert!(err.starts_with("indexed 1 files"), "{err}");
 }
+
+#[test]
+fn a_linked_worktree_at_an_older_commit_lists_that_commit() {
+    let (r, _) = shop_repo();
+    r.write(
+        "src/util.py",
+        "def open(p):\n    return p\n\ndef added():\n    pass\n",
+    );
+    r.commit("more");
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt = wt_parent.path().join("wt");
+    r.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        wt.to_str().unwrap(),
+        "HEAD~1",
+    ]);
+    let (code, older, _) = run_in(&wt, &["defs"]);
+    assert_eq!(code, 0);
+    assert!(!older.contains("added"), "{older}");
+    assert_eq!(older, stdout_of(&r, &["defs", "--at", "HEAD~1"]));
+    let (_, newer, _) = run_in(r.path(), &["defs"]);
+    assert!(newer.contains("src/util.py:added"), "{newer}");
+}
