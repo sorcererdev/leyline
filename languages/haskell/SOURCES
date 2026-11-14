@@ -1,0 +1,56 @@
+tags.scm
+  copied unchanged from Olifant, library/queries/haskell/tags.scm, at commit
+  ea15e113f825e8219918bd155ea30e1372ee0e2f. It is Olifant's own query, not vendored:
+  tree-sitter-haskell ships no tags.scm. Olifant's SOURCES for it says so, and that
+  Olifant pins the grammar at tree-sitter-haskell 0.23.1 (the crate ast-grep 0.45.3
+  locks, sha256 977c51e504548cba13fc27cb5a2edab2124cf6716a1934915d07ab99523b05a4).
+
+Grammar: tree-sitter-haskell 0.24.1, revision 97288e585b0bd44199720280d067fa35bacd81ff
+Crate used: tree-sitter-haskell 0.24.1 with tree-sitter 0.27 (loads without pinning).
+  A spike parsed all 230 Haskell files of Olifant with it: 0 of 6951 declarations
+  had a parse error. Olifant itself uses 0.23.1; the node kinds in language.toml are
+  those of 0.24.1.
+
+Formatter: ormolu 0.9.0.0 (CI installs the release binary of that version).
+
+Known formatter differences (ormolu 0.9.0.0) that the rules leave, because removing
+them would risk hashing two definitions that could behave differently the same, or
+needs more than a rule:
+- Duplicate imports of one module are merged: `import A (x)` and `import A (y)`
+  become `import A (x, y)`. Merging is not a reordering: `import A` with
+  `import A (x)` is all of A, and qualified and aliased imports do not merge.
+- With ImportQualifiedPost, `import qualified A` becomes `import A qualified`: a
+  token moves across a node, which no rule does.
+- LANGUAGE pragmas are split, sorted and respaced: `{-#LANGUAGE B, A#-}` becomes
+  `{-# LANGUAGE A #-}` and `{-# LANGUAGE B #-}`. A pragma is one leaf; removing its
+  spaces would also join the words of a SPECIALIZE or ANN pragma. Respacing of any
+  other pragma (`{-#INLINE f#-}`) is left for the same reason.
+- String gaps are reindented: in `"a\` newline `      \b"` the whitespace between the
+  backslashes changes. A string is one leaf, and telling a gap from an escaped
+  backslash followed by a space needs the language's escape rules, which no generic
+  leaf rule knows.
+- These affect only the module definition, except string gaps and pragmas inside a
+  definition. Formatting all of Olifant with ormolu changed no other definition.
+
+Known extraction limits of the copied tags.scm and the generic extractor:
+- An equation written with a backtick operator, ``a `plus` b = ...``, is not
+  captured by tags.scm: it is part of its enclosing definition (the module, for a
+  top-level one), and its signature `plus :: ...` is a definition on its own.
+- Top-level pragmas that name a definition (`{-# INLINE f #-}`, `{-# NOINLINE f #-}`,
+  `{-# SPECIALIZE f ... #-}`) and fixity declarations (`infixl 6 <+>`) are their own
+  declarations: they count in the module's hash, not the definition's. A NOINLINE
+  pragma can change what `f = unsafePerformIO ...` does, so adding one changes the
+  module's hash but not `f`'s. A pragma between a signature and its equations ends
+  the run of adjacent same-name declarations, so they become `f` and `f#2`; none of
+  Olifant's 22 such pragmas is placed there.
+- Type synonyms, type families, pattern synonyms, foreign imports and standalone
+  deriving are not captured by tags.scm: they are part of the module definition.
+
+Known: code Haskell rejects that hashes like valid code. Two programs that both
+compile and behave differently never share a shape; these pairs share one although
+the first of each does not compile:
+- `deriving C a` against `deriving (C a)`: a deriving clause names a class with
+  arguments only in parentheses, but the grammar parses both, and the parentheses
+  are unwrapped.
+(Empty statements, `do { a;; b }`, and a lone comma in an import or export list,
+`import A (,)`, are accepted by the Haskell report and mean the same as without.)

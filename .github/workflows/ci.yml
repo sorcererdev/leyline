@@ -10,6 +10,17 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - run: pipx install ruff==0.15.4
+      - name: Install ormolu 0.9.0.0
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ormolu.zip" \
+            https://github.com/tweag/ormolu/releases/download/0.9.0.0/ormolu-x86_64-linux.zip
+          unzip -o "$RUNNER_TEMP/ormolu.zip" -d "$RUNNER_TEMP/ormolu"
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "$(find "$RUNNER_TEMP/ormolu" -type f -name ormolu | head -n 1)" \
+            "$HOME/.local/bin/ormolu"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/ormolu" --version
+      - run: scripts/check-language-neutral.sh
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

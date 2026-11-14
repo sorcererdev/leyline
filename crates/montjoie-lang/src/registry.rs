@@ -33,14 +33,24 @@ struct Entry {
     tags_scm: &'static str,
 }
 
-const ENTRIES: &[(&str, Entry)] = &[(
-    "python",
-    Entry {
-        grammar: || tree_sitter_python::LANGUAGE.into(),
-        config_toml: include_str!("../../../languages/python/language.toml"),
-        tags_scm: include_str!("../../../languages/python/tags.scm"),
-    },
-)];
+const ENTRIES: &[(&str, Entry)] = &[
+    (
+        "haskell",
+        Entry {
+            grammar: || tree_sitter_haskell::LANGUAGE.into(),
+            config_toml: include_str!("../../../languages/haskell/language.toml"),
+            tags_scm: include_str!("../../../languages/haskell/tags.scm"),
+        },
+    ),
+    (
+        "python",
+        Entry {
+            grammar: || tree_sitter_python::LANGUAGE.into(),
+            config_toml: include_str!("../../../languages/python/language.toml"),
+            tags_scm: include_str!("../../../languages/python/tags.scm"),
+        },
+    ),
+];
 
 fn build(
     name: &'static str,

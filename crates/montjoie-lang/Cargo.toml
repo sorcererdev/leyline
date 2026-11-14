@@ -10,6 +10,7 @@ globset = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "1.2"
 tree-sitter = "0.27"
+tree-sitter-haskell = "0.24.1"
 tree-sitter-python = "0.25"
 
 [dev-dependencies]

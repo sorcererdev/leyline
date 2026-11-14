@@ -1,0 +1,72 @@
+name = "haskell"
+files = ["**/*.hs"]
+ignore = ["dist-newstyle", ".stack-work"]
+normalization_version = 1
+identifiers = [
+  "variable",
+  "name",
+  "constructor",
+  "operator",
+  "constructor_operator",
+  "module_id",
+  "implicit_variable",
+  "label",
+]
+# Haddock is documentation. Pragmas and CPP directives are not comments: they change
+# what the code does, and are kept as content.
+comments = ["comment", "haddock"]
+containers = ["class", "instance"]
+transparent = ["haskell", "declarations", "class_declarations", "instance_declarations"]
+widen_to = []
+merge_adjacent = ["function"]
+keep_name = ["instance"]
+name_trim = "()"
+
+# Normalisation rules. Node kinds are those of tree-sitter-haskell 0.24.1. A rule must
+# never make two definitions that could behave differently hash the same: each is
+# guarded by DIFFERENT rows in crates/montjoie-lang/tests/rules_haskell.rs.
+#
+# Layout needs no rule: the grammar's scanner turns indentation into the tree's
+# blocks, so the whitespace the walker drops between nodes holds nothing the tree
+# does not. String and character literals are leaves, written exactly.
+
+[[rules]]
+kind = "drop_token"           # explicit braces and semicolons: `do { a; b }` is the
+tokens = ["{", "}", ";"]      # layout block `do a; b`; the tree holds the blocks, and a
+                              # record keeps its own kind: `R {}` is not `R`
+
+[[rules]]
+kind = "drop_token"           # a trailing comma in an import or export list; elsewhere
+tokens = [","]                # commas are kept: `(, a)` is not `(a ,)`
+parents = ["import_list", "exports"]
+
+[[rules]]
+kind = "drop_token"           # `class C a where` with nothing after it is `class C a`;
+tokens = ["where"]            # not in a type family, where `where` makes it closed
+parents = ["class", "instance", "data_type"]
+
+[[rules]]
+kind = "unwrap"               # `(Eq a) => t` is `Eq a => t`, and `C => (t)` is `C => t`;
+node = "parens"               # parentheses deeper in the type are kept
+parent = "context"
+
+[[rules]]
+kind = "unwrap"               # `deriving (Show)` is `deriving Show`
+node = "parens"
+parent = "deriving"
+
+[[rules]]
+kind = "sort_children"        # the order of imports does nothing; a CPP directive or
+node = "imports"              # pragma between them ends a run
+children = ["import"]
+
+[[rules]]
+kind = "sort_children"        # nor the order of the names an import lists or hides
+node = "import_list"
+children = ["import_name"]
+
+[[rules]]
+kind = "sort_children"        # nor of the constructors or fields imported with a type,
+node = "children"             # `T (a, b)`; an export list's order is kept as written
+children = ["all_names", "associated_type", "constructor", "prefix_id", "qualified", "variable"]
+parent = "import_name"

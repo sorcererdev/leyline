@@ -7,7 +7,7 @@ fn python_is_registered() {
             .iter()
             .map(|l| l.name)
             .collect::<Vec<_>>(),
-        ["python"]
+        ["haskell", "python"]
     );
 }
 
