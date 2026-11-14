@@ -177,6 +177,15 @@ in section 11: running the language's standard formatter over a file must not ch
 hash, and no rule may merge two definitions that behave differently. Parameter names are
 kept in Python, because callers can pass arguments by name.
 
+Where the two halves of that test pull apart, the second wins. Part 1 left a short list
+of formatter differences alone, because removing each risked merging code that behaves
+differently: in Python, joined implicit string concatenations and quote escapes among
+others; in Haskell, merged duplicate imports and the position of `qualified`, which
+change module hashes only. They are listed in each language's `SOURCES` file, and the
+real-corpus tests pin the exact set of definitions they affect (29 in httpx, 32 in
+Olifant, MEASURED), so a new difference fails. A commit that only reformats will show
+those definitions as changed.
+
 A file with parse errors is still indexed. Definitions that overlap an error node are
 flagged `partial`, and that flag is shown wherever they appear.
 
@@ -451,7 +460,8 @@ the copy rule, the tiny-definition rule and merges.
 **Property tests.**
 
 - Formatter invariance: running `ruff format` or `black` on Python, and `ormolu` or
-  `fourmolu` on Haskell, over corpus files changes no hash.
+  `fourmolu` on Haskell, over corpus files changes no hash, except for the known
+  differences section 5.4 describes, which are pinned by an exact expected list.
 - Mutation sensitivity: changing an operator, a literal, a called name or a keyword in a
   definition changes its `shape`.
 - Rename: mechanically renaming a definition and its references is reported as a rename
@@ -540,6 +550,22 @@ Within A, three further calls are the designer's and not yet confirmed by the ow
   the most common refactor and Haskell has no dependency half to fall back on.
 
 ## 14. Open decisions
+
+Raised by the build of part 1 (see `docs/plans/2026-11-14-engine-m1-part1-outcome.md`):
+
+- **Reordering definitions changes no hash.** Holes carry no name and nothing records
+  the order of a container's members (5.2), so swapping two decorated functions, or
+  moving a class above its base, changes no hash, though in Python it can change
+  behaviour. The store keeps source order, so part 2 can report a "reordered within
+  container" event without changing any hash. Decide before the diff categories are
+  built.
+- **Hostile input.** A crafted file within the 1 MB limit can take a quarter of an hour
+  to analyse. A limit by wall-clock time would make output depend on the machine. The
+  candidate design is a per-file budget that fails the command naming the file, with a
+  way to exclude files.
+- **Pragmas and fixity declarations** (Haskell) hash into the module, and a pragma
+  between a signature and its equations splits the definition. Attaching them needs a
+  generic mechanism.
 
 - The licence. Olifant is Apache-2.0; nothing is published until this is settled.
 - Whether language data moves to a place Olifant and Montjoie both read. Decide after

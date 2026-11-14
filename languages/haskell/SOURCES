@@ -69,6 +69,11 @@ exceptions, left for a later plan:
   Olifant's 22 such pragmas is placed there. Attaching them needs a generic
   mechanism; deferred to the next plan.
 
+Skeletons: an operator the grammar gives children (`*`, and operators that begin
+with `#`) is written whole in a skeleton, as `(operator "*")`, not numbered like other
+identifiers. So `a + b` and `a - b` share a skeleton, but `a * b` shares one with
+neither.
+
 Known: code Haskell rejects that hashes like valid code. Apart from the cases above,
 the rule is judged for code Haskell accepts; these pairs share a shape although the
 first of each does not compile:
