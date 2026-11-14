@@ -427,6 +427,12 @@ pub fn normalized_text(lang: &Language, source: &[u8], index: usize, idents: Ide
 - In leaf text, `\r\n` and a lone `\r` become `\n`. Bytes that are not UTF-8 are written as `\u{FFFD}` in the text but **hashed from the raw bytes**: the hasher is fed the same structure with raw leaf bytes, so two different invalid sequences do not collide.
 - A definition made of several sibling nodes is its nodes' texts joined by a space.
 
+Added during the build, after the implementer found that text no child covers was being lost:
+
+- Text inside a node that no child covers is written as `~` followed by the text as a JSON string, when it is not all whitespace. Inside a node whose kind is in the language's `verbatim` list (`LanguageConfig::verbatim`, Python: `string_content`, `format_specifier`) every uncovered stretch is written, whitespace included.
+- An anonymous node that has children is written like a named one, with its kind as a JSON string.
+- A named leaf with empty text is `(kind)`.
+
 **The hash input** is the bytes `montjoie`, `0x00`, the language name, `0x00`, the normalisation version in decimal, `0x00`, `shape` or `skeleton`, `0x00`, then the normalised bytes.
 
 - [ ] **Step 1: Write the failing tests**
@@ -564,7 +570,25 @@ pub enum Rule {
 }
 ```
 
-For each node the walker applies, in this order: skip if a comment; `DropNode`; `Unwrap` (then treat the child as the node, repeating); `Alias`; and for its tokens and leaves, `DropToken` and `LeafText`. Counting "named children" ignores comments.
+For each node the walker applies, in this order: skip if a comment; `Source`; `DropNode`; `Unwrap` (then treat the child as the node, repeating); `Alias`; and for its tokens and leaves, `DropToken` and `LeafText`. Counting "named children" ignores comments.
+
+**Added after Task 4's review.** Four changes to the normalised text and one more rule kind, all in this task because it owns the walker's per-node step (`Walker::step` in `normalize.rs`):
+
+1. **Mark leaf text.** A named leaf is now `(kind ="text")`, with `=` before the JSON string. Without it, a named leaf with text `x` and a named node whose only child is the anonymous token `x` both write `(kind "x")`. Update Task 4's tests and snapshot that assert the old form.
+2. **Mark missing nodes.** A node for which `is_missing()` is true is written as the bare placeholder `$missing`, so a token the parser invented never looks like a real one.
+3. **Line continuations are layout.** Add `line_continuation` to Python's `comments` list, so `X = 1 + \\` continued on the next line hashes the same as `X = 1 + 2` on one line. Add the pair to `EQUAL`.
+4. **One more rule kind:**
+
+```rust
+    /// Write the node as `(kind ~"its exact source text")`, without descending,
+    /// when it has a direct anonymous child token with this text.
+    Source { node: String, with_token: String },
+```
+
+   Python needs it for self-documenting f-strings, which print their own source: `f'{ x = }'` and `f'{x=}'` behave differently. Add `{ kind = "source", node = "interpolation", with_token = "=" }` to Python's rules, and these rows to `DIFFERENT`: `return f'{ x = }'` against `return f'{x=}'`; `return f'{a+b=}'` against `return f'{a + b=}'`. Add to `EQUAL`: `return f'{x == y}'` against `return f"{x == y}"` (a comparison is not the `=` token, so it is normalised as usual).
+5. **A gap-boundary test.** Assert that the normalised text of `X = 'a\\` + newline + `b'` contains `~"a"`, then an `escape_sequence`, then `~"b"`, which pins uncovered text before, between and after children.
+
+Bump nothing: `normalization_version` stays 1 because no store exists yet.
 
 - [ ] **Step 1: Write the failing table tests**
 
