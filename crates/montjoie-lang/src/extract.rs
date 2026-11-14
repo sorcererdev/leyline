@@ -74,6 +74,8 @@ pub(crate) fn parse(lang: &Language, source: &[u8]) -> Tree {
 struct Candidate<'t> {
     /// The captured node, widened.
     node: Node<'t>,
+    /// The captured node before widening.
+    captured: Node<'t>,
     names: Vec<Node<'t>>,
     name: String,
     kind: String,
@@ -101,7 +103,7 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
         names: Vec::new(),
         holes: Vec::new(),
     }];
-    // Widened node id to the definition it belongs to.
+    // Widened and captured node ids to the definition they belong to.
     let mut owner: BTreeMap<usize, u32> = BTreeMap::new();
     // Parent index to its latest child and that child's own name, for merging.
     let mut last_child: BTreeMap<u32, (u32, String)> = BTreeMap::new();
@@ -123,6 +125,7 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
             def_nodes.nodes.push(c.node);
             def_nodes.names.extend(c.names);
             owner.insert(c.node.id(), prev);
+            owner.insert(c.captured.id(), prev);
             continue;
         }
 
@@ -158,6 +161,7 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
         });
         nodes[parent as usize].holes.push(index);
         owner.insert(c.node.id(), index);
+        owner.insert(c.captured.id(), index);
         last_child.insert(parent, (index, c.name));
     }
 
@@ -194,18 +198,18 @@ fn candidates<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Vec<Candida
                 }
             }
         }
-        let (Some((mut node, kind)), Some(first_name)) = (def, names.first()) else {
+        let (Some((captured, kind)), Some(first_name)) = (def, names.first()) else {
             continue;
         };
-        let mut name = text(source, *first_name);
+        let mut name = text(source, *first_name)
+            .trim_matches(|ch| config.name_trim.contains(ch))
+            .to_string();
         if !unit.is_empty() {
             name.push(' ');
             let words: Vec<&str> = unit.iter().flat_map(|u| u.split_whitespace()).collect();
             name.push_str(&words.join(" "));
         }
-        let name = name
-            .trim_matches(|ch| config.name_trim.contains(ch))
-            .to_string();
+        let mut node = captured;
         while let Some(parent) = node.parent()
             && config.widen_to.iter().any(|k| k == parent.kind())
         {
@@ -213,12 +217,13 @@ fn candidates<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Vec<Candida
         }
         found.push(Candidate {
             node,
+            captured,
             names,
             name,
             kind: kind.to_string(),
         });
     }
-    found.sort_by_key(|c| {
+    found.sort_by_cached_key(|c| {
         (
             c.node.start_byte(),
             Reverse(c.node.end_byte()),
@@ -230,7 +235,8 @@ fn candidates<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Vec<Candida
 }
 
 /// The definition a candidate is a member of, or `None` when the candidate is
-/// not addressable: some ancestor is neither transparent nor a container definition.
+/// not addressable: some ancestor is neither transparent nor the widened or
+/// captured node of a container definition.
 fn addressable_parent(
     config: &LanguageConfig,
     root: Node,
@@ -302,4 +308,101 @@ fn line_count(source: &[u8]) -> u32 {
 
 fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::analyze;
+    use crate::registry::{Language, for_test};
+
+    const TAGS: &str = r#"
+(class_definition name: (identifier) @name) @definition.class
+(function_definition name: (identifier) @name) @definition.function
+"#;
+
+    /// A language on the Python grammar with the given generic fields and tags query.
+    fn lang(containers: &str, merge_adjacent: &str, name_trim: &str, tags: &str) -> Language {
+        let config = format!(
+            r#"name = "synthetic"
+files = []
+ignore = []
+normalization_version = 1
+identifiers = ["identifier"]
+comments = ["comment"]
+containers = {containers}
+transparent = ["module", "block", "decorated_definition", "expression_statement"]
+widen_to = ["decorated_definition"]
+merge_adjacent = {merge_adjacent}
+keep_name = []
+name_trim = "{name_trim}"
+"#
+        );
+        for_test("synthetic", "python", &config, tags)
+    }
+
+    fn names(lang: &Language, src: &str) -> Vec<String> {
+        analyze(lang, src.as_bytes())
+            .defs
+            .into_iter()
+            .map(|d| d.name)
+            .collect()
+    }
+
+    #[test]
+    fn adjacent_same_name_definitions_merge() {
+        let l = lang(r#"["class"]"#, r#"["function"]"#, "", TAGS);
+        let src = "def f(a):\n    pass\ndef f(b):\n    pass\n";
+        let f = analyze(&l, src.as_bytes());
+        assert_eq!(f.defs.len(), 2);
+        let d = &f.defs[1];
+        assert_eq!((d.name.as_str(), d.start_line, d.end_line), ("f", 1, 4));
+        assert_eq!(
+            (d.start_byte, d.end_byte as usize),
+            (0, src.trim_end().len())
+        );
+    }
+
+    #[test]
+    fn a_comment_does_not_break_a_merge_run() {
+        let l = lang(r#"["class"]"#, r#"["function"]"#, "", TAGS);
+        assert_eq!(
+            names(&l, "def f(a): pass\n# between\ndef f(b): pass\n"),
+            ["", "f"]
+        );
+    }
+
+    #[test]
+    fn another_definition_breaks_a_merge_run_and_a_run_takes_one_number() {
+        let l = lang(r#"["class"]"#, r#"["function"]"#, "", TAGS);
+        let src = "def f(a): pass\ndef f(b): pass\ndef g(): pass\ndef f(c): pass\n";
+        assert_eq!(names(&l, src), ["", "f", "g", "f#2"]);
+    }
+
+    #[test]
+    fn name_trim_strips_the_ends_and_trimmed_names_merge() {
+        let l = lang(r#"["class"]"#, r#"["function"]"#, "_", TAGS);
+        assert_eq!(names(&l, "def _x_(): pass\n"), ["", "x"]);
+        assert_eq!(names(&l, "def _f(): pass\ndef f_(): pass\n"), ["", "f"]);
+    }
+
+    #[test]
+    fn unit_name_is_appended_untrimmed_and_collapsed() {
+        let tags = r#"
+(class_definition
+  name: (identifier) @name
+  superclasses: (argument_list) @unit.name) @definition.class
+"#;
+        let l = lang(r#"["class"]"#, "[]", "()", tags);
+        assert_eq!(
+            names(&l, "class Show(Maybe,\n           a): pass\n"),
+            ["", "Show (Maybe, a)"]
+        );
+    }
+
+    #[test]
+    fn containers_come_from_the_config() {
+        let l = lang(r#"["function"]"#, "[]", "", TAGS);
+        let src = "def outer():\n    def inner(): pass\nclass C:\n    def m(self): pass\n";
+        assert_eq!(names(&l, src), ["", "outer", "outer.inner", "C"]);
+    }
 }

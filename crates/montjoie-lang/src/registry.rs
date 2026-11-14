@@ -41,15 +41,19 @@ const ENTRIES: &[(&str, Entry)] = &[(
     },
 )];
 
-fn build(name: &'static str, entry: &Entry) -> Language {
-    let config: LanguageConfig = toml::from_str(entry.config_toml)
+fn build(
+    name: &'static str,
+    grammar: tree_sitter::Language,
+    config_toml: &str,
+    tags_scm: &str,
+) -> Language {
+    let config: LanguageConfig = toml::from_str(config_toml)
         .unwrap_or_else(|e| panic!("languages/{name}/language.toml: {e}"));
     assert_eq!(
         config.name, name,
         "languages/{name}/language.toml: name does not match its registry entry"
     );
-    let grammar = (entry.grammar)();
-    let tags = tree_sitter::Query::new(&grammar, entry.tags_scm)
+    let tags = tree_sitter::Query::new(&grammar, tags_scm)
         .unwrap_or_else(|e| panic!("languages/{name}/tags.scm: {e}"));
     let mut files = GlobSetBuilder::new();
     for pattern in &config.files {
@@ -69,11 +73,30 @@ fn build(name: &'static str, entry: &Entry) -> Language {
     }
 }
 
+/// A language that is not registered, for tests of the generic machinery: the
+/// grammar of the registered language `grammar_of` with its own config and tags query.
+#[cfg(test)]
+pub(crate) fn for_test(
+    name: &'static str,
+    grammar_of: &str,
+    config_toml: &str,
+    tags_scm: &str,
+) -> Language {
+    let grammar = by_name(grammar_of)
+        .unwrap_or_else(|| panic!("no registered language {grammar_of}"))
+        .grammar()
+        .clone();
+    build(name, grammar, config_toml, tags_scm)
+}
+
 /// All languages, sorted by name.
 pub fn all() -> &'static [Language] {
     static ALL: OnceLock<Vec<Language>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let mut languages: Vec<Language> = ENTRIES.iter().map(|(n, e)| build(n, e)).collect();
+        let mut languages: Vec<Language> = ENTRIES
+            .iter()
+            .map(|(n, e)| build(n, (e.grammar)(), e.config_toml, e.tags_scm))
+            .collect();
         languages.sort_by_key(|l| l.name);
         languages
     })

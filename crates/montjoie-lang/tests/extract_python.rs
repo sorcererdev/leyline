@@ -76,6 +76,19 @@ fn a_decorated_definition_starts_at_its_decorator() {
 }
 
 #[test]
+fn a_decorated_class_keeps_its_members() {
+    let src = "@dataclass\nclass A:\n    def m(self):\n        pass\n\n    @dec\n    class B:\n        def n(self):\n            pass\n";
+    let f = analyze(py(), src.as_bytes());
+    assert_eq!(
+        f.defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        ["", "A", "A.m", "A.B", "A.B.n"]
+    );
+    assert_eq!(def(&f, "A").start_line, 1); // the @dataclass line
+    assert_eq!(def(&f, "A.B").start_line, 6); // the @dec line
+    assert_eq!(def(&f, "A.B.n").parent, Some(3));
+}
+
+#[test]
 fn the_module_spans_the_file() {
     let f = analyze(py(), SRC.as_bytes());
     assert_eq!(
@@ -91,7 +104,7 @@ fn parse_errors_flag_only_what_they_touch() {
     assert!(!def(&f, "ok").partial);
 }
 
-// Review Focus 5 and 1
+// Files with nothing to define, and bytes that are not UTF-8, must not panic.
 #[test]
 fn an_empty_file_is_one_module() {
     for src in [&b""[..], b"# only a comment\n"] {
