@@ -78,6 +78,19 @@ fn a_signature_and_its_equations_are_one_definition() {
 }
 
 #[test]
+fn a_backtick_equation_joins_its_signature() {
+    let src = "plus :: Int -> Int -> Int\na `plus` b = a + b\n\nnext :: Int\nnext = 1\n";
+    let f = analyze(hs(), src.as_bytes());
+    let names: Vec<&str> = f.defs.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["", "plus", "next"]);
+    let plus = def(&f, "plus");
+    assert_eq!(
+        (plus.kind.as_str(), plus.start_line, plus.end_line),
+        ("function", 1, 2)
+    );
+}
+
+#[test]
 fn where_bindings_are_not_definitions() {
     let f = analyze(hs(), SRC.as_bytes());
     assert!(

@@ -46,6 +46,13 @@ const EQUAL: &[(&str, &str, &str, &str)] = &[
         "f",
         "f x = g x\n    where\n        g y = y\n",
     ),
+    // An equation written with a backtick operator is part of the function.
+    (
+        "plus",
+        "plus :: Int -> Int -> Int\na `plus` b = a + b\n",
+        "add",
+        "add :: Int -> Int -> Int\na `add` b = a + b\n",
+    ),
     // Explicit braces and semicolons are layout: the tree already holds the blocks.
     (
         "f",
@@ -155,6 +162,15 @@ const DIFFERENT: &[(&str, &str, &str, &str)] = &[
         "f Nothing = 0\nf (Just x) = x\n",
     ),
     ("T", "data T = A | B\n", "T", "data T = A | C\n"),
+    // A backtick equation's body is part of the function.
+    (
+        "plus",
+        "plus :: Int -> Int -> Int\na `plus` b = a + b\n",
+        "plus",
+        "plus :: Int -> Int -> Int\na `plus` b = a - b\n",
+    ),
+    // Export order is kept: only an import's `T (a, b)` list is sorted.
+    ("", "module M (b, a) where\n", "", "module M (a, b) where\n"),
     // Dropping braces and semicolons: the statements and alternatives stay apart,
     // in order, and a record keeps its kind.
     ("f", "f = do { a; b }\n", "f", "f = do { a b }\n"),

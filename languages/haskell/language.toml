@@ -28,7 +28,9 @@ name_trim = "()"
 #
 # Layout needs no rule: the grammar's scanner turns indentation into the tree's
 # blocks, so the whitespace the walker drops between nodes holds nothing the tree
-# does not. String and character literals are leaves, written exactly.
+# does not, in standard Haskell. Extensions that make other whitespace significant,
+# such as LexicalNegation (`(- 1)` against `(-1)`), are not modelled by the grammar;
+# see SOURCES. String and character literals are leaves, written exactly.
 
 [[rules]]
 kind = "drop_token"           # explicit braces and semicolons: `do { a; b }` is the

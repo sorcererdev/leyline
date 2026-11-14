@@ -15,3 +15,7 @@
 ; an infix equation (`a <+> b = …`), named by its operator: it joins its
 ; `(<+>) ::` signature (the rule reads `(op)` and `op` as one name)
 (function (infix operator: (operator) @name)) @definition.function
+; Montjoie's addition, not in Olifant's file: an infix equation whose operator is a
+; backtick name (`a `plus` b = …`), named by that name, so it joins its `plus ::`
+; signature and its other equations
+(function (infix operator: (infix_id (variable) @name))) @definition.function

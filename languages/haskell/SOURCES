@@ -1,6 +1,10 @@
 tags.scm
-  copied unchanged from Olifant, library/queries/haskell/tags.scm, at commit
-  ea15e113f825e8219918bd155ea30e1372ee0e2f. It is Olifant's own query, not vendored:
+  copied from Olifant, library/queries/haskell/tags.scm, at commit
+  ea15e113f825e8219918bd155ea30e1372ee0e2f, with one pattern added at the end
+  (marked in the file, to offer upstream): an infix equation whose operator is a
+  backtick name, ``a `plus` b = ...``, captured as a function named `plus`. Without
+  it such an equation is no definition, so `plus` is only its signature and a change
+  to the equation's body does not change `plus`'s hash. It is Olifant's own query, not vendored:
   tree-sitter-haskell ships no tags.scm. Olifant's SOURCES for it says so, and that
   Olifant pins the grammar at tree-sitter-haskell 0.23.1 (the crate ast-grep 0.45.3
   locks, sha256 977c51e504548cba13fc27cb5a2edab2124cf6716a1934915d07ab99523b05a4).
@@ -33,22 +37,28 @@ needs more than a rule:
   definition. Formatting all of Olifant with ormolu changed no other definition.
 
 Known extraction limits of the copied tags.scm and the generic extractor:
-- An equation written with a backtick operator, ``a `plus` b = ...``, is not
-  captured by tags.scm: it is part of its enclosing definition (the module, for a
-  top-level one), and its signature `plus :: ...` is a definition on its own.
+- Type synonyms, type families, pattern synonyms, foreign imports and standalone
+  deriving are not captured by tags.scm: they are part of the module definition.
+
+Known: valid programs that share a shape. The rule is that two programs which both
+compile and could behave differently never share a shape; these are the known
+exceptions, left for a later plan:
+- Extensions that make whitespace significant, which the grammar does not model.
+  Under LexicalNegation (and similarly NegativeLiterals), `f = (- 1)` is a section
+  and `f = (-1)` a number, but the grammar gives both the same tree, as it does
+  `f = g -1` and `f = g - 1`. Documented, not fixed: no rule is added for it.
 - Top-level pragmas that name a definition (`{-# INLINE f #-}`, `{-# NOINLINE f #-}`,
   `{-# SPECIALIZE f ... #-}`) and fixity declarations (`infixl 6 <+>`) are their own
   declarations: they count in the module's hash, not the definition's. A NOINLINE
   pragma can change what `f = unsafePerformIO ...` does, so adding one changes the
   module's hash but not `f`'s. A pragma between a signature and its equations ends
   the run of adjacent same-name declarations, so they become `f` and `f#2`; none of
-  Olifant's 22 such pragmas is placed there.
-- Type synonyms, type families, pattern synonyms, foreign imports and standalone
-  deriving are not captured by tags.scm: they are part of the module definition.
+  Olifant's 22 such pragmas is placed there. Attaching them needs a generic
+  mechanism; deferred to the next plan.
 
-Known: code Haskell rejects that hashes like valid code. Two programs that both
-compile and behave differently never share a shape; these pairs share one although
-the first of each does not compile:
+Known: code Haskell rejects that hashes like valid code. Apart from the cases above,
+the rule is judged for code Haskell accepts; these pairs share a shape although the
+first of each does not compile:
 - `deriving C a` against `deriving (C a)`: a deriving clause names a class with
   arguments only in parentheses, but the grammar parses both, and the parentheses
   are unwrapped.
