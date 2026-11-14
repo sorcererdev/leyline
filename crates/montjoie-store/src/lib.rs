@@ -1,0 +1,29 @@
+//! The store: a per-blob cache of extracted definitions behind the `Store` trait.
+
+mod sqlite;
+
+use montjoie_lang::FileDefs;
+
+pub use sqlite::SqliteStore;
+
+/// The on-disk schema version. A file with any other version is rebuilt.
+pub const SCHEMA_VERSION: u32 = 1;
+
+pub trait Store {
+    /// The cached definitions of a blob under a language, if present.
+    fn blob_defs(&self, blob: &[u8], language: &str) -> Result<Option<FileDefs>, StoreError>;
+    /// Insert many in one transaction. Re-inserting an existing (blob, language) is a no-op.
+    fn put_blob_defs(&mut self, entries: &[(Vec<u8>, FileDefs)]) -> Result<(), StoreError>;
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum StoreError {
+    #[error("store I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("store database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("{0} is a database but not a Montjoie store; refusing to touch it")]
+    Foreign(String),
+    #[error("stored data is invalid: {0}")]
+    Corrupt(String),
+}
