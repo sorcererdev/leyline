@@ -30,6 +30,16 @@ disagrees with it, this file wins. See also
 6. **Olifant, Durandal and Alder can be changed** to give Montjoie what it needs. Nothing
    has to be relayed through an editor client because of the one-client stdio limit.
 
+## Decided after part 1 of the engine, 14 November 2026
+
+7. **Reordering definitions is an event, not a hash change.** Swapping two definitions in
+   a container changes no hash. Part 2 reports it as "reordered within container".
+8. **Two things open part 2**, before the history walk: attaching pragmas to their
+   definitions (Haskell), and a per-file limit for hostile input with a way to exclude
+   files.
+
+See `docs/plans/2026-11-14-engine-m1-part1-outcome.md` for everything part 1 decided.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational

@@ -556,9 +556,9 @@ Raised by the build of part 1 (see `docs/plans/2026-11-14-engine-m1-part1-outcom
 - **Reordering definitions changes no hash.** Holes carry no name and nothing records
   the order of a container's members (5.2), so swapping two decorated functions, or
   moving a class above its base, changes no hash, though in Python it can change
-  behaviour. The store keeps source order, so part 2 can report a "reordered within
-  container" event without changing any hash. Decide before the diff categories are
-  built.
+  behaviour. **Decided, 14 November 2026:** the hashes stay as they are, and part 2
+  reports a "reordered within container" event from the source order the store already
+  keeps, as its own diff category, shown by default.
 - **Hostile input.** A crafted file within the 1 MB limit can take a quarter of an hour
   to analyse. A limit by wall-clock time would make output depend on the machine. The
   candidate design is a per-file budget that fails the command naming the file, with a
