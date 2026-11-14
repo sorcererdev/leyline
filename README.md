@@ -55,6 +55,22 @@ The store is a cache, safe to delete. It lives at `montjoie/store.db` inside the
 common directory (`.git/montjoie/store.db`, shared by linked worktrees); `--store PATH`
 moves it.
 
+### Known limits
+
+Files over 1 MB (1,048,576 bytes) are skipped and counted. Within that limit, some
+hostile inputs are slow, because time grows faster than linearly inside the parser
+libraries (tree-sitter's query cursor, and the Haskell grammar's layout scanner):
+
+- Python, deeply nested parentheses such as `x = ((((...`: 40,000 levels take 1.5 s and
+  80,000 take 5.7 s, so 1 MB of them takes about a quarter of an hour.
+- Haskell, a long chain of `do` blocks such as `f = do do do ... x`: 8,000 take 0.6 s and
+  16,000 take 1.8 s, so 1 MB of them takes about a quarter of an hour.
+
+There is no time budget yet, and no way to exclude a file: a run on such a file is
+slow, but finishes and gives the same output on every machine. Memory grows with
+nesting as well: a 1 MB file of nested brackets, `x = [[[[...`, needed about 1.2 GB
+before the extractor's per-node records were made smaller, and about 0.9 GB since.
+
 - [`docs/PLAN.md`](docs/PLAN.md): the plan, version 2 (2026-10-08). It is the starting
   point for discussion, not a settled spec. Open questions include whether Montjoie is a
   standalone app or an add-on to VS Code, Neovim and other editors.

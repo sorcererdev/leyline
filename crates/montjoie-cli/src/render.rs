@@ -43,6 +43,8 @@ impl DefJson {
 pub struct Skipped {
     pub large: u32,
     pub non_utf8_paths: u32,
+    pub symlinks: u32,
+    pub submodules: u32,
 }
 
 #[derive(Serialize)]

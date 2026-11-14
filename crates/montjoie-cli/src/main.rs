@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use montjoie_history::{CommitId, DefAt, Repo, defs_at, index_tree};
+use montjoie_history::{CommitId, DefAt, IndexSummary, Repo, defs_at, index_tree};
 use montjoie_store::SqliteStore;
 
 #[derive(Parser)]
@@ -81,8 +81,7 @@ pub struct Indexed {
     pub repo: Repo,
     pub commit: CommitId,
     pub defs: Vec<DefAt>,
-    pub skipped_large: u32,
-    pub skipped_non_utf8: u32,
+    pub summary: IndexSummary,
 }
 
 fn load(dir: Option<PathBuf>, store: Option<PathBuf>, rev: &str) -> Result<Indexed, Failure> {
@@ -99,20 +98,22 @@ fn load(dir: Option<PathBuf>, store: Option<PathBuf>, rev: &str) -> Result<Index
     let mut store = SqliteStore::open(&store_path, &languages)?;
     let summary = index_tree(&repo, &mut store, &commit)?;
     eprintln!(
-        "indexed {} files ({} parsed, {} cached); skipped {} large, {} with non-UTF-8 paths",
+        "indexed {} files ({} parsed, {} cached); skipped {} large, {} with non-UTF-8 paths, \
+         {} symlinks, {} submodules",
         summary.files,
         summary.parsed,
         summary.cached,
         summary.skipped_large,
-        summary.skipped_non_utf8
+        summary.skipped_non_utf8,
+        summary.skipped_symlinks,
+        summary.skipped_submodules,
     );
     let defs = defs_at(&repo, &store, &commit)?;
     Ok(Indexed {
         repo,
         commit,
         defs,
-        skipped_large: summary.skipped_large,
-        skipped_non_utf8: summary.skipped_non_utf8,
+        summary,
     })
 }
 

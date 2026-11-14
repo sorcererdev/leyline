@@ -35,7 +35,9 @@ fn indexes_only_language_files() {
             parsed: 1,
             cached: 0,
             skipped_large: 0,
-            skipped_non_utf8: 0
+            skipped_non_utf8: 0,
+            skipped_symlinks: 0,
+            skipped_submodules: 0,
         }
     );
     let defs = defs_at(&repo, &store, &c).unwrap();
@@ -178,10 +180,32 @@ fn a_tree_with_a_submodule_can_be_indexed() {
         "--cacheinfo",
         "160000,1111111111111111111111111111111111111111,sub",
     ]);
+    r.git(&["add", "a.py"]);
+    let c = repo.resolve(&r.commit_index("c")).unwrap();
+    let mut store = open_store(&dir);
+    let s = index_tree(&repo, &mut store, &c).unwrap();
+    assert_eq!((s.files, s.parsed), (1, 1));
+    assert_eq!((s.skipped_submodules, s.skipped_symlinks), (1, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_are_skipped_and_counted() {
+    let (r, repo, dir) = setup();
+    r.write("a.py", TWO_FNS);
+    std::os::unix::fs::symlink("a.py", r.path().join("link.py")).unwrap();
+    std::os::unix::fs::symlink("nowhere", r.path().join("dangling.py")).unwrap();
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
     let s = index_tree(&repo, &mut store, &c).unwrap();
     assert_eq!((s.files, s.parsed), (1, 1));
+    assert_eq!((s.skipped_symlinks, s.skipped_submodules), (2, 0));
+    let paths: Vec<String> = defs_at(&repo, &store, &c)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.path)
+        .collect();
+    assert!(paths.iter().all(|p| p == "a.py"), "{paths:?}");
 }
 
 #[test]

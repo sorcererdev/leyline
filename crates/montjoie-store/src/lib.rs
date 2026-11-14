@@ -27,6 +27,6 @@ pub enum StoreError {
     Sqlite(String),
     #[error("{0} is a database but not a Montjoie store; refusing to touch it")]
     Foreign(String),
-    #[error("stored data is invalid: {0}")]
+    #[error("stored data is invalid: {0}; the store is a cache: delete it, or pass --store")]
     Corrupt(String),
 }

@@ -26,8 +26,10 @@ pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Fai
         commit: ix.commit.0.clone(),
         definitions: defs.iter().map(|d| DefJson::new(d)).collect(),
         skipped: Skipped {
-            large: ix.skipped_large,
-            non_utf8_paths: ix.skipped_non_utf8,
+            large: ix.summary.skipped_large,
+            non_utf8_paths: ix.summary.skipped_non_utf8,
+            symlinks: ix.summary.skipped_symlinks,
+            submodules: ix.summary.skipped_submodules,
         },
     })?)
 }

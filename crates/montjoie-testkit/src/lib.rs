@@ -51,10 +51,18 @@ impl TestRepo {
     /// `git add -A` then commit; returns the full commit id. Dates start at
     /// 2026-01-01T00:00:00Z and advance one hour per commit.
     pub fn commit(&self, message: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.commit_index(message)
+    }
+
+    /// Commits the index as it stands, without `git add`: entries made with
+    /// `git update-index --cacheinfo` that have no file in the working tree (a
+    /// submodule, a symlink, a path the filesystem refuses) are kept. Returns the full
+    /// commit id; dates as for [`TestRepo::commit`].
+    pub fn commit_index(&self, message: &str) -> String {
         let n = self.commits.get();
         self.commits.set(n + 1);
         let date = format!("2026-01-{:02}T{:02}:00:00Z", 1 + n / 24, n % 24);
-        self.git(&["add", "-A"]);
         let out = self
             .command(&["commit", "--quiet", "--allow-empty", "-m", message])
             .env("GIT_AUTHOR_DATE", &date)

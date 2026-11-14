@@ -270,3 +270,53 @@ fn extreme_offsets_and_norm_versions_round_trip() {
     store.put_blob_defs(&[(b"b".to_vec(), fd.clone())]).unwrap();
     assert_eq!(store.blob_defs(b"b", "python").unwrap(), Some(fd));
 }
+
+const CURE: &str = "; the store is a cache: delete it, or pass --store";
+
+/// A store holding one blob, then `sql` run on it directly.
+fn tampered(sql: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let mut store = SqliteStore::open(&path, PY).unwrap();
+    store
+        .put_blob_defs(&[(b"b".to_vec(), file_defs("python"))])
+        .unwrap();
+    drop(store);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(sql).unwrap();
+    drop(conn);
+    (dir, path)
+}
+
+#[test]
+fn unreadable_bookkeeping_in_our_store_rebuilds_it() {
+    for sql in [
+        "UPDATE languages SET norm_version = 'one'",
+        "UPDATE languages SET norm_version = -1",
+        "UPDATE languages SET norm_version = 1.5",
+        "DROP TABLE languages",
+    ] {
+        let (_dir, path) = tampered(sql);
+        let mut store = SqliteStore::open(&path, PY).unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert_eq!(store.blob_defs(b"b", "python").unwrap(), None, "{sql}");
+        let fd = file_defs("python");
+        store.put_blob_defs(&[(b"b".to_vec(), fd.clone())]).unwrap();
+        assert_eq!(store.blob_defs(b"b", "python").unwrap(), Some(fd), "{sql}");
+    }
+}
+
+#[test]
+fn an_invalid_stored_row_is_an_error_that_names_the_cure() {
+    for sql in [
+        "UPDATE defs SET shape = x'0102'",
+        "UPDATE defs SET skeleton = 'not a hash'",
+        "UPDATE defs SET start_line = 'one'",
+        "UPDATE defs SET end_byte = -5",
+        "UPDATE blobs SET norm_version = 'one'",
+    ] {
+        let (_dir, path) = tampered(sql);
+        let store = SqliteStore::open(&path, PY).unwrap();
+        let err = store.blob_defs(b"b", "python").expect_err(sql).to_string();
+        assert!(err.ends_with(CURE), "{sql}: {err}");
+    }
+}

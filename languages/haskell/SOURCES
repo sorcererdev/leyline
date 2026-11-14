@@ -47,6 +47,12 @@ Known extraction limits of the copied tags.scm and the generic extractor:
   example `let` inside `let` on one line): deeper code is a parse error, and its
   definitions are partial. Analysis stays fast at any depth.
 
+Known limits: hostile input within the 1 MB file limit can be slow, because time grows
+faster than linearly in the grammar's layout scanner and tree-sitter's query cursor. A
+long chain of `do` blocks, `f = do do do ... x`: 8,000 take 0.6 s, 16,000 take 1.8 s; 1 MB
+of them takes about a quarter of an hour. No time budget exists yet (see the README's
+"Known limits").
+
 Known: valid programs that share a shape. The rule is that two programs which both
 compile and could behave differently never share a shape; these are the known
 exceptions, left for a later plan:

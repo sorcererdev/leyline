@@ -81,7 +81,11 @@ fn defs_lists_addresses_in_order() {
     let (mut cmd, _d) = run(&r, &["defs"]);
     let out = cmd.assert().success();
     let o = out.get_output();
-    assert!(text(&o.stderr).contains("indexed 2 files (2 parsed, 0 cached)"));
+    assert_eq!(
+        text(&o.stderr),
+        "indexed 2 files (2 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, \
+         0 symlinks, 0 submodules\n"
+    );
     let stdout = text(&o.stdout);
     let first: Vec<_> = stdout
         .lines()
@@ -144,8 +148,41 @@ fn defs_json_matches_the_contract() {
             "skipped",
             "large",
             "non_utf8_paths",
+            "symlinks",
+            "submodules",
         ],
     );
+}
+
+#[test]
+fn symlinks_and_submodules_are_counted() {
+    let (r, _) = shop_repo();
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "160000,1111111111111111111111111111111111111111,vendor/sub",
+    ]);
+    let blob = r.git(&["hash-object", "-w", "src/util.py"]);
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("120000,{blob},src/link.py"),
+    ]);
+    r.commit_index("odd entries");
+    let (mut cmd, _d) = run(&r, &["defs", "--json"]);
+    let out = cmd.assert().success();
+    let o = out.get_output();
+    assert!(
+        text(&o.stderr)
+            .ends_with("skipped 0 large, 0 with non-UTF-8 paths, 1 symlinks, 1 submodules\n"),
+        "{}",
+        text(&o.stderr)
+    );
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["skipped"]["symlinks"], 1);
+    assert_eq!(v["skipped"]["submodules"], 1);
 }
 
 #[test]
@@ -328,4 +365,31 @@ fn paths_with_spaces_and_non_ascii_resolve() {
     r.commit("odd");
     let (mut cmd, _d) = run(&r, &["show", "my dir/caf\u{e9}.py:f"]);
     cmd.assert().success();
+}
+
+#[test]
+fn a_repository_that_cannot_be_opened_names_the_git_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet", "--object-format=sha256"])
+        .arg(dir.path())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    if !init.status.success() {
+        println!("skipped: this git cannot create a SHA-256 repository");
+        return;
+    }
+    let out = Command::cargo_bin("montjoie")
+        .unwrap()
+        .arg("-C")
+        .arg(dir.path())
+        .arg("defs")
+        .assert()
+        .code(1);
+    let err = text(&out.get_output().stderr);
+    assert!(err.starts_with("montjoie: git: "), "{err}");
+    assert!(!err.contains("not a git repository"), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
 }

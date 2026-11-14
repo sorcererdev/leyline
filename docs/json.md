@@ -25,7 +25,7 @@ none will be removed or reordered.
       "partial": false
     }
   ],
-  "skipped": { "large": 0, "non_utf8_paths": 0 }
+  "skipped": { "large": 0, "non_utf8_paths": 0, "symlinks": 0, "submodules": 0 }
 }
 ```
 
@@ -45,6 +45,14 @@ none will be removed or reordered.
   - `partial`: some of the definition's source failed to parse.
 - `skipped.large`: language files over the size limit, not indexed.
 - `skipped.non_utf8_paths`: files whose paths are not UTF-8, not indexed.
+- `skipped.symlinks`: symbolic links in the commit's tree, whatever their names; never
+  followed or read.
+- `skipped.submodules`: submodule entries in the commit's tree; their contents belong to
+  another repository and are not read.
+
+The counts are the same whether or not `PATH` narrows the list. Every run also writes
+them to stderr in one line:
+`indexed N files (P parsed, C cached); skipped L large, U with non-UTF-8 paths, S symlinks, M submodules`.
 
 ## `montjoie show TARGET --json`
 

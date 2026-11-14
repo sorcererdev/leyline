@@ -195,70 +195,165 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
     }
 }
 
-/// What one traversal of the tree records about each node, so that no later question
+/// No node: the marker for an absent parent or sibling in a [`Record`].
+const NONE: u32 = u32::MAX;
+
+/// What one traversal of the tree records about a node, so that no later question
 /// about a node walks the tree again: tree-sitter finds a node's parent and siblings by
-/// searching down from the root, which costs the node's depth each time.
-struct NodeInfo<'t> {
-    parent: Option<Node<'t>>,
-    depth: usize,
+/// searching down from the root, which costs the node's depth each time. Nodes are
+/// indices into [`Ancestry::nodes`].
+struct Record {
+    parent: u32,
+    depth: u32,
     /// The first named sibling after the node that is not a comment.
-    next_kept: Option<Node<'t>>,
+    next_kept: u32,
 }
 
-/// [`NodeInfo`] for every node of a tree, by node id.
+/// [`Record`]s for the nodes of a tree that are named or have children: every node a
+/// definition or an ancestor can be. An anonymous leaf is not recorded, which halves
+/// the memory for a long list of tokens; a question about one, or about any node when
+/// the tree has more nodes than a `u32` counts, is answered by tree-sitter instead,
+/// with the same answer.
 struct Ancestry<'t> {
-    info: HashMap<usize, NodeInfo<'t>>,
+    /// Recorded nodes in traversal order; `records[i]` is about `nodes[i]`.
+    nodes: Vec<Node<'t>>,
+    records: Vec<Record>,
+    /// (node id, index into `nodes`), sorted by id.
+    index: Vec<(usize, u32)>,
+}
+
+/// Whether [`Ancestry`] records this node.
+fn is_recorded(node: Node) -> bool {
+    node.is_named() || node.child_count() > 0
 }
 
 impl<'t> Ancestry<'t> {
-    /// One iterative traversal from `root`.
+    /// One counting traversal to size the tables, then one recording traversal; both
+    /// iterative.
     fn new(config: &LanguageConfig, root: Node<'t>) -> Self {
-        let mut info = HashMap::new();
-        info.insert(
-            root.id(),
-            NodeInfo {
-                parent: None,
-                depth: 0,
-                next_kept: None,
-            },
-        );
+        let mut count = 0usize;
         let mut cursor = root.walk();
-        let mut children: Vec<Node<'t>> = Vec::new();
-        let mut open = vec![(root, 0)];
-        while let Some((node, depth)) = open.pop() {
-            children.clear();
-            children.extend(node.children(&mut cursor));
-            let mut next_kept = None;
-            for &child in children.iter().rev() {
-                info.insert(
-                    child.id(),
-                    NodeInfo {
-                        parent: Some(node),
-                        depth: depth + 1,
-                        next_kept,
-                    },
-                );
-                if child.is_named() && !config.comments.iter().any(|k| k == child.kind()) {
-                    next_kept = Some(child);
+        loop {
+            if is_recorded(cursor.node()) {
+                count += 1;
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    break;
                 }
+            }
+            if cursor.node().id() == root.id() {
+                break;
+            }
+        }
+        let mut ancestry = Ancestry {
+            nodes: Vec::new(),
+            records: Vec::new(),
+            index: Vec::new(),
+        };
+        if u32::try_from(count).is_ok_and(|c| c < NONE) {
+            ancestry.record(config, root, count);
+        }
+        ancestry
+    }
+
+    fn record(&mut self, config: &LanguageConfig, root: Node<'t>, count: usize) {
+        self.nodes.reserve_exact(count);
+        self.records.reserve_exact(count);
+        self.nodes.push(root);
+        self.records.push(Record {
+            parent: NONE,
+            depth: 0,
+            next_kept: NONE,
+        });
+        let mut cursor = root.walk();
+        let mut open: Vec<u32> = vec![0];
+        while let Some(at) = open.pop() {
+            let node = self.nodes[at as usize];
+            let depth = self.records[at as usize].depth + 1;
+            let first = self.nodes.len();
+            for child in node.children(&mut cursor) {
+                if !is_recorded(child) {
+                    continue;
+                }
+                let i = self.nodes.len() as u32;
+                self.nodes.push(child);
+                self.records.push(Record {
+                    parent: at,
+                    depth,
+                    next_kept: NONE,
+                });
                 if child.child_count() > 0 {
-                    open.push((child, depth + 1));
+                    open.push(i);
+                }
+            }
+            let mut next_kept = NONE;
+            for i in (first..self.nodes.len()).rev() {
+                self.records[i].next_kept = next_kept;
+                let child = self.nodes[i];
+                if child.is_named() && !config.comments.iter().any(|k| k == child.kind()) {
+                    next_kept = i as u32;
                 }
             }
         }
-        Ancestry { info }
+        self.index = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id(), i as u32))
+            .collect();
+        self.index.sort_unstable();
+    }
+
+    fn lookup(&self, node: Node<'t>) -> Option<&Record> {
+        let id = node.id();
+        let at = self.index.binary_search_by_key(&id, |&(k, _)| k).ok()?;
+        Some(&self.records[self.index[at].1 as usize])
+    }
+
+    fn node(&self, i: u32) -> Option<Node<'t>> {
+        (i != NONE).then(|| self.nodes[i as usize])
     }
 
     fn parent(&self, node: Node<'t>) -> Option<Node<'t>> {
-        self.info.get(&node.id()).and_then(|i| i.parent)
+        match self.lookup(node) {
+            Some(r) => self.node(r.parent),
+            None => node.parent(),
+        }
     }
 
     fn depth(&self, node: Node<'t>) -> usize {
-        self.info.get(&node.id()).map_or(0, |i| i.depth)
+        let mut steps = 0;
+        let mut at = node;
+        loop {
+            if let Some(r) = self.lookup(at) {
+                return steps + r.depth as usize;
+            }
+            match at.parent() {
+                Some(p) => {
+                    steps += 1;
+                    at = p;
+                }
+                None => return steps,
+            }
+        }
     }
 
-    fn next_kept(&self, node: Node<'t>) -> Option<Node<'t>> {
-        self.info.get(&node.id()).and_then(|i| i.next_kept)
+    fn next_kept(&self, node: Node<'t>, config: &LanguageConfig) -> Option<Node<'t>> {
+        if let Some(r) = self.lookup(node) {
+            return self.node(r.next_kept);
+        }
+        let mut next = node.next_sibling();
+        while let Some(n) = next {
+            if n.is_named() && !config.comments.iter().any(|k| k == n.kind()) {
+                return Some(n);
+            }
+            next = n.next_sibling();
+        }
+        None
     }
 }
 
@@ -387,7 +482,10 @@ fn merges<'t>(
     if prev.kind != c.kind || !config.merge_adjacent.contains(&c.kind) {
         return false;
     }
-    let next = prev_nodes.nodes.last().and_then(|&n| ancestry.next_kept(n));
+    let next = prev_nodes
+        .nodes
+        .last()
+        .and_then(|&n| ancestry.next_kept(n, config));
     next.is_some_and(|n| n.id() == c.node.id())
 }
 

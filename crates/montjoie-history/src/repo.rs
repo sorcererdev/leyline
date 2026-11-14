@@ -23,8 +23,12 @@ pub struct TreeFile {
 pub struct TreeListing {
     /// Regular files only, sorted by path bytes.
     pub files: Vec<TreeFile>,
-    /// Paths that are not UTF-8.
+    /// Regular files whose paths are not UTF-8.
     pub skipped_non_utf8: u32,
+    /// Symbolic links, which are never followed or read.
+    pub skipped_symlinks: u32,
+    /// Submodule entries, whose trees belong to another repository.
+    pub skipped_submodules: u32,
 }
 
 pub struct Repo {
@@ -32,10 +36,20 @@ pub struct Repo {
 }
 
 impl Repo {
+    /// The repository at or above `start`. Only finding none is `NotARepository`; a
+    /// repository that is found but cannot be opened is a `Git` error with gix's text.
     pub fn discover(start: &Path) -> Result<Repo, Error> {
+        use gix::discover::upwards::Error as Upwards;
         match gix::ThreadSafeRepository::discover(start) {
             Ok(inner) => Ok(Repo { inner }),
-            Err(_) => Err(Error::NotARepository(start.to_path_buf())),
+            Err(e) => match e.downcast_any_ref::<Upwards>() {
+                Some(
+                    Upwards::NoGitRepository { .. }
+                    | Upwards::NoGitRepositoryWithinCeiling { .. }
+                    | Upwards::NoGitRepositoryWithinFs { .. },
+                ) => Err(Error::NotARepository(start.to_path_buf())),
+                _ => Err(git_err(one_line(&e))),
+            },
         }
     }
 
@@ -92,6 +106,8 @@ impl Repo {
         let mut listing = TreeListing {
             files: Vec::new(),
             skipped_non_utf8: 0,
+            skipped_symlinks: 0,
+            skipped_submodules: 0,
         };
         walk(&repo, tree, &mut listing)?;
         listing.files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -106,6 +122,18 @@ impl Repo {
     pub(crate) fn local(&self) -> gix::Repository {
         self.inner.to_thread_local()
     }
+}
+
+/// An error and its causes on one line, joined by `: `.
+fn one_line(e: &gix::Error) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for cause in e.iter_errors() {
+        let text = cause.to_string().replace('\n', " ");
+        if !parts.iter().any(|p| p.contains(&text)) {
+            parts.push(text);
+        }
+    }
+    parts.join(": ")
 }
 
 pub(crate) fn read_blob(repo: &gix::Repository, blob: &BlobId) -> Result<Vec<u8>, Error> {
@@ -142,8 +170,9 @@ fn walk(repo: &gix::Repository, root: gix::ObjectId, out: &mut TreeListing) -> R
                     }
                     Err(_) => out.skipped_non_utf8 += 1,
                 },
-                // Symlinks and submodules are not read.
-                EntryKind::Link | EntryKind::Commit => {}
+                // Symlinks and submodules are not read, only counted.
+                EntryKind::Link => out.skipped_symlinks += 1,
+                EntryKind::Commit => out.skipped_submodules += 1,
             }
         }
     }

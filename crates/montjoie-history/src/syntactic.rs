@@ -17,6 +17,10 @@ pub struct IndexSummary {
     pub cached: u32,
     pub skipped_large: u32,
     pub skipped_non_utf8: u32,
+    /// Symbolic links in the tree, whatever their names.
+    pub skipped_symlinks: u32,
+    /// Submodule entries in the tree.
+    pub skipped_submodules: u32,
 }
 
 pub struct DefAt {
@@ -27,10 +31,16 @@ pub struct DefAt {
     pub def: Definition,
 }
 
-/// Indexable files in path order, the large-file count, the non-UTF-8 count.
-type LanguageFiles = (Vec<(TreeFile, &'static Language)>, u32, u32);
+/// Indexable files in path order, and the summary's counts of skipped entries.
+struct LanguageFiles {
+    files: Vec<(TreeFile, &'static Language)>,
+    large: u32,
+    non_utf8: u32,
+    symlinks: u32,
+    submodules: u32,
+}
 
-/// Language files of the commit within the size limit, in path order, plus the large-file count.
+/// Language files of the commit within the size limit, in path order, and what was skipped.
 fn language_files(repo: &Repo, commit: &CommitId) -> Result<LanguageFiles, Error> {
     let listing = repo.files_at(commit)?;
     let mut large = 0;
@@ -45,18 +55,70 @@ fn language_files(repo: &Repo, commit: &CommitId) -> Result<LanguageFiles, Error
             files.push((file, lang));
         }
     }
-    Ok((files, large, listing.skipped_non_utf8))
+    Ok(LanguageFiles {
+        files,
+        large,
+        non_utf8: listing.skipped_non_utf8,
+        symlinks: listing.skipped_symlinks,
+        submodules: listing.skipped_submodules,
+    })
+}
+
+/// How many parsed blobs are written to the store in one transaction.
+const BATCH: usize = 256;
+
+/// Runs `work` on `items` a batch of `batch` at a time, the items of a batch in
+/// parallel, and passes each batch's results, in item order, to `put` before starting
+/// the next, so that work finished before a failure or an interruption is kept. When an
+/// item fails, the other results of its batch are still put, and the first failure in
+/// item order is returned. Otherwise returns how many results were put.
+fn in_batches<T, R, S>(
+    items: &[T],
+    batch: usize,
+    init: impl Fn() -> S + Sync + Send,
+    work: impl Fn(&mut S, &T) -> Result<R, Error> + Sync + Send,
+    mut put: impl FnMut(&[R]) -> Result<(), Error>,
+) -> Result<u32, Error>
+where
+    T: Sync,
+    R: Send,
+{
+    let mut done = 0;
+    for chunk in items.chunks(batch.max(1)) {
+        let outcomes: Vec<Result<R, Error>> = chunk.par_iter().map_init(&init, &work).collect();
+        let mut results = Vec::with_capacity(outcomes.len());
+        let mut failure = None;
+        for outcome in outcomes {
+            match outcome {
+                Ok(r) => results.push(r),
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        }
+        if !results.is_empty() {
+            put(&results)?;
+            done += results.len() as u32;
+        }
+        if let Some(e) = failure {
+            return Err(e);
+        }
+    }
+    Ok(done)
 }
 
 /// Makes sure every language file in the commit's tree has its definitions in the store.
+/// Parsed blobs are written in batches, so a run that fails or is interrupted part-way
+/// keeps the batches it finished.
 pub fn index_tree(
     repo: &Repo,
     store: &mut dyn Store,
     commit: &CommitId,
 ) -> Result<IndexSummary, Error> {
-    let (files, skipped_large, skipped_non_utf8) = language_files(repo, commit)?;
+    let listing = language_files(repo, commit)?;
+    let files = &listing.files;
     let mut missing: BTreeSet<(&BlobId, &'static str)> = BTreeSet::new();
-    for (file, lang) in &files {
+    for (file, lang) in files {
         if !missing.contains(&(&file.blob, lang.name))
             && store.blob_defs(&file.blob.0, lang.name)?.is_none()
         {
@@ -64,38 +126,34 @@ pub fn index_tree(
         }
     }
     let todo: Vec<(&BlobId, &'static str)> = missing.into_iter().collect();
-    let mut results: Vec<(Vec<u8>, montjoie_lang::FileDefs)> = todo
-        .par_iter()
-        .map_init(
-            || repo.local(),
-            |local, (blob, name)| {
-                let lang = montjoie_lang::by_name(name).expect("language came from the registry");
-                let source = read_blob(local, blob)?;
-                Ok((blob.0.clone(), analyze(lang, &source)))
-            },
-        )
-        .collect::<Result<_, Error>>()?;
-    results.sort_by(|a, b| a.0.cmp(&b.0));
-    if !results.is_empty() {
-        store.put_blob_defs(&results)?;
-    }
+    let parsed = in_batches(
+        &todo,
+        BATCH,
+        || repo.local(),
+        |local, (blob, name)| {
+            let lang = montjoie_lang::by_name(name).expect("language came from the registry");
+            let source = read_blob(local, blob)?;
+            Ok((blob.0.clone(), analyze(lang, &source)))
+        },
+        |results| Ok(store.put_blob_defs(results)?),
+    )?;
     let files_n = files.len() as u32;
-    let parsed = results.len() as u32;
     Ok(IndexSummary {
         files: files_n,
         parsed,
         cached: files_n - parsed,
-        skipped_large,
-        skipped_non_utf8,
+        skipped_large: listing.large,
+        skipped_non_utf8: listing.non_utf8,
+        skipped_symlinks: listing.symlinks,
+        skipped_submodules: listing.submodules,
     })
 }
 
 /// Every definition at the commit, sorted by (path, index). Requires `index_tree` first;
 /// a language file missing from the store is `Error::NotIndexed`.
 pub fn defs_at(repo: &Repo, store: &dyn Store, commit: &CommitId) -> Result<Vec<DefAt>, Error> {
-    let (files, _, _) = language_files(repo, commit)?;
     let mut out = Vec::new();
-    for (file, lang) in files {
+    for (file, lang) in language_files(repo, commit)?.files {
         let Some(fd) = store.blob_defs(&file.blob.0, lang.name)? else {
             return Err(Error::NotIndexed(file.path));
         };
@@ -110,4 +168,80 @@ pub fn defs_at(repo: &Repo, store: &dyn Store, commit: &CommitId) -> Result<Vec<
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_batches;
+    use crate::Error;
+
+    #[test]
+    fn batches_put_before_a_failure_are_kept() {
+        let items: Vec<u32> = (0..10).collect();
+        let mut stored: Vec<Vec<u32>> = Vec::new();
+        let result = in_batches(
+            &items,
+            3,
+            || (),
+            |(), &i| {
+                if i == 7 {
+                    Err(Error::Git(format!("item {i} failed")))
+                } else {
+                    Ok(i)
+                }
+            },
+            |batch| {
+                stored.push(batch.to_vec());
+                Ok(())
+            },
+        );
+        assert!(
+            matches!(&result, Err(Error::Git(m)) if m == "item 7 failed"),
+            "{result:?}"
+        );
+        // The batches before the failure, then the rest of the failing batch; the batch
+        // after it is never started.
+        assert_eq!(stored, [vec![0, 1, 2], vec![3, 4, 5], vec![6, 8]]);
+    }
+
+    #[test]
+    fn every_batch_is_put_in_item_order() {
+        let items: Vec<u32> = (0..7).collect();
+        let mut stored: Vec<Vec<u32>> = Vec::new();
+        let n = in_batches(
+            &items,
+            3,
+            || (),
+            |(), &i| Ok(i * 10),
+            |batch| {
+                stored.push(batch.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(n, 7);
+        assert_eq!(stored, [vec![0, 10, 20], vec![30, 40, 50], vec![60]]);
+    }
+
+    #[test]
+    fn a_failing_put_stops_the_run() {
+        let items: Vec<u32> = (0..7).collect();
+        let mut calls = 0;
+        let result = in_batches(
+            &items,
+            3,
+            || (),
+            |(), &i| Ok(i),
+            |_| {
+                calls += 1;
+                if calls == 2 {
+                    Err(Error::Git("disk full".into()))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 2);
+    }
 }

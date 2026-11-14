@@ -120,14 +120,49 @@ fn is_current(
     if version != SCHEMA_VERSION {
         return Ok(false);
     }
-    let mut stmt = conn.prepare("SELECT norm_version FROM languages WHERE name = ?1")?;
+    // The bookkeeping of a store that is ours: if it cannot be read, rebuild.
+    let mut stmt = match conn.prepare("SELECT norm_version FROM languages WHERE name = ?1") {
+        Ok(stmt) => stmt,
+        Err(e) if is_unreadable(&e) => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
     for (name, norm) in languages {
-        let recorded: Option<u32> = stmt.query_row([name], |r| r.get(0)).optional()?;
-        if recorded.is_some_and(|v| v != *norm) {
+        let recorded: Option<i64> = match stmt.query_row([name], |r| r.get(0)).optional() {
+            Ok(recorded) => recorded,
+            Err(e) if is_unreadable(&e) => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        if recorded.is_some_and(|v| u32::try_from(v) != Ok(*norm)) {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Whether an error says the stored data does not have the shape this schema gives it
+/// (a value of the wrong type or range, a missing table, a corrupt page), as opposed to
+/// the database being busy or the disk failing.
+fn is_unreadable(e: &rusqlite::Error) -> bool {
+    match e {
+        rusqlite::Error::InvalidColumnType(..)
+        | rusqlite::Error::FromSqlConversionFailure(..)
+        | rusqlite::Error::IntegralValueOutOfRange(..) => true,
+        rusqlite::Error::SqliteFailure(f, _) => matches!(
+            f.code,
+            rusqlite::ErrorCode::Unknown | rusqlite::ErrorCode::DatabaseCorrupt
+        ),
+        _ => false,
+    }
+}
+
+/// An error reading a stored row: invalid data is `Corrupt`, whose message says how to
+/// recover; anything else is the database's own error.
+fn read_err(e: rusqlite::Error) -> StoreError {
+    if is_unreadable(&e) {
+        StoreError::Corrupt(e.to_string())
+    } else {
+        e.into()
+    }
 }
 
 fn remove_store_files(path: &Path) -> Result<(), StoreError> {
@@ -179,7 +214,8 @@ impl Store for SqliteStore {
                 params![blob, language],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()
+            .map_err(read_err)?;
         let Some(norm_version) = norm_version else {
             return Ok(None);
         };
@@ -207,7 +243,7 @@ impl Store for SqliteStore {
         })?;
         let mut defs = Vec::new();
         for row in rows {
-            let (mut def, shape, skeleton) = row?;
+            let (mut def, shape, skeleton) = row.map_err(read_err)?;
             def.shape = to_hash(&shape)?;
             def.skeleton = to_hash(&skeleton)?;
             defs.push(def);

@@ -29,6 +29,8 @@ fn files_at_lists_regular_files_sorted() {
     let sizes: Vec<u64> = listing.files.iter().map(|f| f.size).collect();
     assert_eq!(sizes, [5, 6, 14]);
     assert_eq!(listing.skipped_non_utf8, 0);
+    assert_eq!(listing.skipped_symlinks, 1);
+    assert_eq!(listing.skipped_submodules, 0);
 }
 
 #[test]
@@ -113,11 +115,14 @@ fn a_tree_containing_a_submodule_lists_the_other_files() {
         "--cacheinfo",
         "160000,1111111111111111111111111111111111111111,sub",
     ]);
-    let id = r.commit("c");
+    r.git(&["add", "a.py"]);
+    let id = r.commit_index("c");
     let repo = Repo::discover(r.path()).unwrap();
     let listing = repo.files_at(&repo.resolve(&id).unwrap()).unwrap();
     let paths: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a.py"]);
+    assert_eq!(listing.skipped_submodules, 1);
+    assert_eq!(listing.skipped_symlinks, 0);
 }
 
 #[test]
@@ -165,4 +170,28 @@ fn a_very_deep_tree_does_not_overflow_the_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn a_repository_gix_cannot_open_is_a_git_error_not_a_missing_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new("git")
+        .args(["init", "--quiet", "--object-format=sha256"])
+        .arg(dir.path())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    if !out.status.success() {
+        println!(
+            "skipped: this git cannot create a SHA-256 repository: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        return;
+    }
+    match Repo::discover(dir.path()) {
+        Err(Error::Git(message)) => assert!(!message.is_empty()),
+        Err(other) => panic!("expected a git error, got {other:?}"),
+        Ok(_) => panic!("a SHA-256 repository opened, but only SHA-1 is supported"),
+    }
 }
