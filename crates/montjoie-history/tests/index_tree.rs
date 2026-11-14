@@ -1,4 +1,4 @@
-use montjoie_history::{IndexSummary, MAX_FILE_BYTES, Repo, defs_at, index_tree};
+use montjoie_history::{Error, IndexSummary, MAX_FILE_BYTES, Repo, defs_at, index_tree};
 use montjoie_lang::address;
 use montjoie_store::SqliteStore;
 use montjoie_testkit::TestRepo;
@@ -153,4 +153,49 @@ fn defs_at_is_the_same_with_one_thread_and_many() {
     let (one, many) = (run(1), run(8));
     assert!(!one.is_empty());
     assert_eq!(one, many);
+}
+
+#[test]
+fn defs_at_without_index_tree_is_an_error() {
+    let (r, repo, dir) = setup();
+    r.write("a.py", TWO_FNS);
+    let c = repo.resolve(&r.commit("c")).unwrap();
+    let store = open_store(&dir);
+    let err = defs_at(&repo, &store, &c).err().unwrap();
+    assert!(
+        matches!(&err, Error::NotIndexed(p) if p == "a.py"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn a_tree_with_a_submodule_can_be_indexed() {
+    let (r, repo, dir) = setup();
+    r.write("a.py", TWO_FNS);
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "160000,1111111111111111111111111111111111111111,sub",
+    ]);
+    let c = repo.resolve(&r.commit("c")).unwrap();
+    let mut store = open_store(&dir);
+    let s = index_tree(&repo, &mut store, &c).unwrap();
+    assert_eq!((s.files, s.parsed), (1, 1));
+}
+
+#[test]
+fn a_bare_repository_can_be_indexed() {
+    let (r, _repo, dir) = setup();
+    r.write("a.py", TWO_FNS);
+    r.commit("c");
+    let holder = tempfile::tempdir().unwrap();
+    let bare = holder.path().join("bare.git");
+    r.git(&["clone", "--quiet", "--bare", ".", bare.to_str().unwrap()]);
+    let repo = Repo::discover(&bare).unwrap();
+    let c = repo.resolve("HEAD").unwrap();
+    let mut store = open_store(&dir);
+    let s = index_tree(&repo, &mut store, &c).unwrap();
+    assert_eq!((s.files, s.parsed), (1, 1));
+    assert_eq!(defs_at(&repo, &store, &c).unwrap().len(), 3);
 }

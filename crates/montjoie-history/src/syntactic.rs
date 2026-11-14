@@ -91,13 +91,13 @@ pub fn index_tree(
 }
 
 /// Every definition at the commit, sorted by (path, index). Requires `index_tree` first;
-/// files not yet indexed contribute nothing.
+/// a language file missing from the store is `Error::NotIndexed`.
 pub fn defs_at(repo: &Repo, store: &dyn Store, commit: &CommitId) -> Result<Vec<DefAt>, Error> {
     let (files, _, _) = language_files(repo, commit)?;
     let mut out = Vec::new();
     for (file, lang) in files {
         let Some(fd) = store.blob_defs(&file.blob.0, lang.name)? else {
-            continue;
+            return Err(Error::NotIndexed(file.path));
         };
         for (i, def) in fd.defs.into_iter().enumerate() {
             out.push(DefAt {

@@ -23,6 +23,8 @@ pub enum Error {
     UnknownRevision(String),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error("not indexed: {0}")]
+    NotIndexed(String),
     #[error("git: {0}")]
     Git(String),
 }

@@ -39,6 +39,7 @@ impl Repo {
         }
     }
 
+    /// The shared git directory, as a canonical path.
     pub fn common_dir(&self) -> PathBuf {
         let dir = self.local().common_dir().to_path_buf();
         // A linked worktree reports the shared directory through `..` segments.
@@ -51,13 +52,24 @@ impl Repo {
 
     pub fn resolve(&self, rev: &str) -> Result<CommitId, Error> {
         let repo = self.local();
-        if repo.head().map_err(git_err)?.is_unborn() {
-            return Err(Error::EmptyRepository);
-        }
         let unknown = || Error::UnknownRevision(rev.to_string());
-        let id = repo
-            .rev_parse_single(rev)
-            .map_err(|_| unknown())?
+        let parsed = repo.rev_parse_single(rev).map_err(|_| unknown());
+        let id = match parsed {
+            Ok(id) => id,
+            Err(unknown_err) => {
+                let unborn = repo.head().map_err(git_err)?.is_unborn();
+                let no_refs = repo
+                    .references()
+                    .and_then(|r| r.all().map(|mut all| all.next().is_none()))
+                    .unwrap_or_default();
+                return Err(if unborn && (rev == "HEAD" || no_refs) {
+                    Error::EmptyRepository
+                } else {
+                    unknown_err
+                });
+            }
+        };
+        let id = id
             .object()
             .map_err(git_err)?
             .peel_to_commit()
@@ -81,7 +93,7 @@ impl Repo {
             files: Vec::new(),
             skipped_non_utf8: 0,
         };
-        walk(&repo, tree, &mut Vec::new(), &mut listing)?;
+        walk(&repo, tree, &mut listing)?;
         listing.files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(listing)
     }
@@ -102,26 +114,23 @@ pub(crate) fn read_blob(repo: &gix::Repository, blob: &BlobId) -> Result<Vec<u8>
     Ok(object.detach().data)
 }
 
-fn walk(
-    repo: &gix::Repository,
-    tree: gix::ObjectId,
-    prefix: &mut Vec<u8>,
-    out: &mut TreeListing,
-) -> Result<(), Error> {
-    let object = repo.find_object(tree).map_err(git_err)?;
-    let tree = object.into_tree();
-    let decoded = tree.decode().map_err(git_err)?;
-    for entry in decoded.entries.iter() {
-        let kind = entry.mode.kind();
-        let keep = prefix.len();
-        prefix.extend_from_slice(entry.filename);
-        match kind {
-            EntryKind::Tree => {
-                prefix.push(b'/');
-                walk(repo, entry.oid.to_owned(), prefix, out)?;
-            }
-            EntryKind::Blob | EntryKind::BlobExecutable => {
-                match String::from_utf8(prefix.clone()) {
+/// Collects the regular files under `root` with an explicit stack, so depth cannot
+/// exhaust the call stack. The caller sorts the result.
+fn walk(repo: &gix::Repository, root: gix::ObjectId, out: &mut TreeListing) -> Result<(), Error> {
+    let mut pending: Vec<(gix::ObjectId, Vec<u8>)> = vec![(root, Vec::new())];
+    while let Some((tree_id, prefix)) = pending.pop() {
+        let object = repo.find_object(tree_id).map_err(git_err)?;
+        let tree = object.into_tree();
+        let decoded = tree.decode().map_err(git_err)?;
+        for entry in decoded.entries.iter() {
+            let mut path = prefix.clone();
+            path.extend_from_slice(entry.filename);
+            match entry.mode.kind() {
+                EntryKind::Tree => {
+                    path.push(b'/');
+                    pending.push((entry.oid.to_owned(), path));
+                }
+                EntryKind::Blob | EntryKind::BlobExecutable => match String::from_utf8(path) {
                     Ok(path) => {
                         let id = entry.oid.to_owned();
                         let size = repo.find_header(id).map_err(git_err)?.size();
@@ -132,12 +141,11 @@ fn walk(
                         });
                     }
                     Err(_) => out.skipped_non_utf8 += 1,
-                }
+                },
+                // Symlinks and submodules are not read.
+                EntryKind::Link | EntryKind::Commit => {}
             }
-            // Symlinks and submodules are not read.
-            EntryKind::Link | EntryKind::Commit => {}
         }
-        prefix.truncate(keep);
     }
     Ok(())
 }

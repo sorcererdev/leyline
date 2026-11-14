@@ -1,4 +1,4 @@
-use montjoie_history::{BlobId, Error, Repo};
+use montjoie_history::{Error, Repo};
 use montjoie_testkit::TestRepo;
 
 #[test]
@@ -13,6 +13,7 @@ fn commit_ids_are_reproducible() {
     assert_eq!(make(), make());
 }
 
+#[cfg(unix)]
 #[test]
 fn files_at_lists_regular_files_sorted() {
     let r = TestRepo::new();
@@ -49,7 +50,6 @@ fn read_blob_returns_the_committed_bytes() {
     let repo = Repo::discover(r.path()).unwrap();
     let listing = repo.files_at(&repo.resolve(&id).unwrap()).unwrap();
     assert_eq!(repo.read_blob(&listing.files[0].blob).unwrap(), b"x = 1\n");
-    let _: &BlobId = &listing.files[0].blob;
 }
 
 // Review Focus 2
@@ -83,13 +83,86 @@ fn a_linked_worktree_shares_the_store_path() {
     let r = TestRepo::new();
     r.write("a.py", "x = 1\n");
     r.commit("c");
-    let wt = r.path().parent().unwrap().join(format!(
-        "wt-{}",
-        r.path().file_name().unwrap().to_string_lossy()
-    ));
+    let holder = tempfile::tempdir().unwrap();
+    let wt = holder.path().join("wt");
     r.git(&["worktree", "add", wt.to_str().unwrap()]);
     let main = Repo::discover(r.path()).unwrap().default_store_path();
     let linked = Repo::discover(&wt).unwrap().default_store_path();
-    std::fs::remove_dir_all(&wt).unwrap();
     assert_eq!(main, linked);
+}
+
+#[test]
+fn resolve_succeeds_on_another_branch_when_head_is_unborn() {
+    let r = TestRepo::new();
+    r.write("a.py", "x = 1\n");
+    let id = r.commit("c");
+    r.git(&["checkout", "--quiet", "--orphan", "fresh"]);
+    let repo = Repo::discover(r.path()).unwrap();
+    assert_eq!(repo.resolve("main").unwrap().0, id);
+    let err = repo.resolve("HEAD").unwrap_err();
+    assert!(matches!(err, Error::EmptyRepository), "{err:?}");
+}
+
+#[test]
+fn a_tree_containing_a_submodule_lists_the_other_files() {
+    let r = TestRepo::new();
+    r.write("a.py", "x = 1\n");
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "160000,1111111111111111111111111111111111111111,sub",
+    ]);
+    let id = r.commit("c");
+    let repo = Repo::discover(r.path()).unwrap();
+    let listing = repo.files_at(&repo.resolve(&id).unwrap()).unwrap();
+    let paths: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["a.py"]);
+}
+
+#[test]
+fn a_bare_repository_can_be_read() {
+    let r = TestRepo::new();
+    r.write("a.py", "def f():\n    return 1\n");
+    r.commit("c");
+    let holder = tempfile::tempdir().unwrap();
+    let bare = holder.path().join("bare.git");
+    r.git(&["clone", "--quiet", "--bare", ".", bare.to_str().unwrap()]);
+    let repo = Repo::discover(&bare).unwrap();
+    let commit = repo.resolve("HEAD").unwrap();
+    let listing = repo.files_at(&commit).unwrap();
+    assert_eq!(listing.files.len(), 1);
+    assert!(
+        repo.default_store_path()
+            .starts_with(bare.canonicalize().unwrap())
+    );
+}
+
+#[test]
+fn a_very_deep_tree_does_not_overflow_the_stack() {
+    let r = TestRepo::new();
+    r.write("blob.txt", "x = 1\n");
+    let blob = r.git(&["hash-object", "-w", "blob.txt"]);
+    let path = format!("{}f.py", "d/".repeat(2000));
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},{path}"),
+    ]);
+    let tree = r.git(&["write-tree"]);
+    let commit = r.git(&["commit-tree", &tree, "-m", "deep"]);
+    r.git(&["update-ref", "refs/heads/main", &commit]);
+    let repo_path = r.path().to_path_buf();
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let repo = Repo::discover(&repo_path).unwrap();
+            let listing = repo.files_at(&repo.resolve("main").unwrap()).unwrap();
+            assert_eq!(listing.files.len(), 1);
+            assert_eq!(listing.files[0].path, path);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
