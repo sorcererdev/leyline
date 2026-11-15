@@ -807,7 +807,17 @@ pub fn file_lineages<S: Store + LineageStore>(repo: &Repo, store: &S, commit: &C
 - *One parent.* `changed_paths(parent, commit)`, restricted to language files not ignored. The old side is the parent's blobs for those paths with the lineages from `file_lineages(parent, path)`; the new side is this commit's blobs. Run `match_commit`. A new definition that continues takes the old lineage; a created one derives a new id. Write one `FileState` per changed path present in this commit, and the events (including `deleted`).
 - *A merge.* Take `changed_paths(first parent, commit)`, restricted as above; files equal to the first parent's inherit silently. For each changed file: if another parent has the same blob at that path, the file's state is that parent's, a `FileState` is written for it, and there are no events. A path that is gone from the commit and also absent from some other parent produces no events (the deletion was recorded on that parent's side). The files left over, which no parent explains, are compared against the **first** parent with `match_commit`, exactly as for one parent; but a new definition whose address and `shape` equal a definition at that address in any other parent takes that parent's lineage with no event. If two parents hold different lineages at one address with that `shape`, the first of them in parent order wins.
 
-**Finding a file's state at any commit** (`file_lineages`): a state is recorded only where a file's blob differs from the first parent's. So take the blob at `path` in `commit`, ask `states_of(path, blob)` for the commits that recorded it, and use the one that is `commit` itself or an ancestor of it; if several are, the one written last. Ancestry is decided from the stored parents (`commit_parents`), walking back from `commit` only as far as the earliest candidate.
+**Finding a file's state at any commit** (`file_lineages`): a state is recorded only where a file's blob differs from the first parent's. So take the blob at `path` in `commit`, ask `states_of(path, blob)` for the commits that recorded it, and use the one reached first by walking **first parents only** back from `commit` (a commit that leaves a file alone inherits it from its first parent, and a merge whose file differs from its first parent's always writes a state). The walk uses the stored parents and stops once past the earliest candidate. *Amended during the build:* the first draft said "the one written last", which depended on the order tips were indexed in.
+
+**A lineage's events as seen from a commit** (added during the build). `LineageStore::events` returns events from every indexed commit, in processing order, including branches not merged into the commit being asked about. Nothing shown to a user may come from it directly. Instead:
+
+```rust
+/// The events of `lineage` at `at` and its ancestors, oldest first: ordered by the
+/// commit's position in `repo.walk(&[at])`, then by `seq`. Requires index_history.
+pub fn events_at<S: Store + LineageStore>(repo: &Repo, store: &S, lineage: LineageId, at: &CommitId) -> Result<Vec<Event>, Error>;
+```
+
+**Merges, as built.** An old definition nothing continues gets no `deleted` event at a merge when its file is gone and absent from some other parent, when its lineage is still present in the merge, or when another parent's side already deleted it. A file gone at the merge and absent from another parent stays on the old side of the match with its deletions silenced, so a file moved on one branch and edited on the other keeps its lineages. Known limits: a lineage that loses its address to another parent's lineage ends with no event; a lineage deleted on a branch, kept by one merge and dropped by a later merge's resolution gets no event.
 
 **Parsing.** Definitions and hashes come from the blob cache. A blob is parsed (`parse_file`, under the file budget) only when `match_commit` needs its tree: build the sides with every changed file parsed, but skip the commit entirely, with no parsing, when no changed path is a language file.
 
@@ -871,7 +881,7 @@ montjoie lineage TARGET [--at REV] [--all] [--json]
 
 **`index`** indexes the history reachable from the revisions (default `HEAD`). It prints nothing on stdout in human form; with `--json`, `{"commits": N, "processed": P, "already_done": D, "events": E, "shallow": false}`. On stderr, always: `indexed history: N commits (P processed, D already done), E events`, followed by `; the history is shallow` when it is.
 
-**`lineage`** resolves `TARGET` among the definitions at `REV` (default `HEAD`) exactly as `show` does, after indexing the history reachable from `REV`. Human output:
+**`lineage`** resolves `TARGET` among the definitions at `REV` (default `HEAD`) exactly as `show` does, after indexing the history reachable from `REV`. Its events come from `events_at(.., REV)` (Task 9), never from the store's `events` directly, so an edit on an unmerged branch is not shown and the order depends only on the history of `REV`. Human output:
 
 ```
 lineage 3f9a1c0b27de  src/billing/commands.py:cancel_invoice
