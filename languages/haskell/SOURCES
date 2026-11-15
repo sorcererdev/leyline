@@ -46,9 +46,9 @@ declaration outside the list of declarations, and one before an instance's first
 method outside the instance's declarations; both still attach, because adjacency
 passes out of a transparent node. One that is the last thing in the import list
 (directly before the first declaration of a module with imports) is inside the
-`imports` node and stays in the module. A pragma's text, including the name it gives,
-is written as it is: two functions that differ only in name and both carry a pragma
-naming themselves do not share a shape.
+`imports` node and stays in the module. In an attached pragma the name is written as
+the function's own name (`$self`), so a function renamed together with its pragma
+keeps its shape; the rest of the pragma's text is written as it is.
 
 Known extraction limits of the copied tags.scm and the generic extractor:
 - Type synonyms, type families, pattern synonyms, foreign imports and standalone
