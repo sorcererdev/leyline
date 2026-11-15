@@ -1,0 +1,275 @@
+# Labelled lineage facts for the Olifant corpus (target/corpora/olifant), drafted
+# from `git log` and `git show` before any matching code existed, so they could
+# not be fitted to the matcher.
+#
+# How they were chosen: each fact comes from reading one commit's diff. A
+# `continues` fact is one a person reading the diff would call "the same
+# definition, carried over" (renamed, moved, edited, or all three); `created`
+# means new and continuing nothing; `deleted` means gone with nothing continuing
+# it. Created and deleted facts were picked where a careless matcher would be
+# tempted (something else removed or added in the same commit or file). Every
+# address was listed by `montjoie defs --at <commit>` (and `from` at the first
+# parent), never guessed from the source. `from` is at the commit's FIRST
+# parent; for a merge commit that is the mainline side.
+#
+# How to check one by hand, with the clone open:
+#   git -C target/corpora/olifant show --stat -M -C <commit>
+#   git -C target/corpora/olifant show -M <commit> -- <from path> <to path>
+#   (for a merge: git -C target/corpora/olifant diff -M <commit>^1 <commit> -- <paths>)
+# `set` alternates tune / held-out in file order.
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "9d5aa54438f44903016862e76b8820adf1b87448"
+from = "src/Olifant/Server/Draft.hs"
+to = "src/Olifant/Server/Conjure.hs"
+note = "the file itself: git shows R085 Server/Draft.hs -> Server/Conjure.hs (\"the draft command is conjure\"); module header renamed, draft -> conjure in identifiers, strings and comments, every definition kept"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "c14e1822c1c94cbd6afe422b0ddf4105a0b1afa2"
+from = "src/Olifant/Server/BlockJev.hs"
+to = "src/Olifant/Server/BlockDecide.hs"
+note = "the file itself: R089 Server/BlockJev.hs -> Server/BlockDecide.hs; only the module line and two comments change (Jev -> the decision model)"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "9d5aa54438f44903016862e76b8820adf1b87448"
+from = "src/Olifant/Server/Draft.hs:draftAt"
+to = "src/Olifant/Server/Conjure.hs:conjureAt"
+note = "renamed and edited, file renamed too: draftAt -> conjureAt; same body, with draft -> conjure in its error strings, the step-log line, and the names it calls (testDraft/functionDraft -> testConjure/functionConjure, DraftAnswer -> ConjureAnswer)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "64ddfb221f06742339560338143caf50a3ca2f26"
+from = "src/Olifant/Language/Captures.hs:nameIs"
+to = "src/Olifant/Language/Captures.hs:nameMatcher"
+note = "renamed and edited in place: nameIs :: Text -> Text -> Bool becomes nameMatcher :: [Text] -> Text -> Text -> Bool, same job (does a phrase's NAME match, literally or as a whole-name POSIX regex) but the regex is compiled once and an exact name wins; the commit message names it (\"nameIs compiled a regex for every comparison\"). Body rewritten as guards, so a reviewer may weigh the edit"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "ec187f4f67a5ecc4a72640fc9e89a30b75d4bc88"
+from = "src/Olifant/Server/BlockJev.hs:orderSurvivors"
+to = "src/Olifant/Server/BlockDecide.hs:orderSurvivors"
+note = "across a merge (Merge branch 'decide-naming'): the first parent still has Server/BlockJev.hs; the merge brings c14e182's rename to Server/BlockDecide.hs; orderSurvivors itself unchanged (only its doc comment's wording changes)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "db3f343b38a5e0e62d8b17a2d6b80f93b8865414"
+from = "src/Olifant/Model.hs:draftSystemPrompt"
+to = "src/Olifant/Model.hs:conjureSystemPrompt"
+note = "across a merge (Merge branch 'conjure'), diff against ^1: draftSystemPrompt renamed conjureSystemPrompt in the same file and export list; body (the prompt text) unchanged, doc comment says conjure"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "9d5aa54438f44903016862e76b8820adf1b87448"
+from = "src/Olifant/Server/Draft.hs:noModel"
+to = "src/Olifant/Server/Conjure.hs:noModel"
+note = "tiny (size 6): a Text constant carried by the file rename Draft.hs -> Conjure.hs, its string edited (\"... to draft\" -> \"... to conjure\")"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "346a59f2ee25589cc5db14bfb82d9a2142f08c95"
+from = "src/Olifant/LanguageInit.hs:initHeader"
+to = "src/Olifant/Doctor.hs:initHeader"
+note = "tiny (size 6): initHeader = \"# written by olifant init --language\" moved from LanguageInit.hs to Doctor.hs unchanged (only its doc comment grows) so doctor can read it"
+
+[[fact]]
+set = "tune"
+kind = "deleted"
+commit = "7f845c3676aa97e148541eb9985c886c62b59c95"
+from = "src/Olifant/Mutate.hs:waiverOn"
+to = ""
+note = "\"delete the magic circle\": the waiver syntax goes; waiverOn is removed from Mutate.hs and its export list, its one call outside the specs (in mutantsOf) becomes muWaived = Nothing, and its specs go. Mutate.hs survives and gains nothing"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "7f845c3676aa97e148541eb9985c886c62b59c95"
+from = "src/Olifant/Server/Block.hs:blockJudge"
+to = ""
+note = "\"delete the magic circle\": Server/Block.hs (1408 lines) is deleted whole and blockJudge's export leaves Server.hs; the commit adds no definition but two specs in ServerSpec.hs (orderSpecs, siteSpecs), neither of them a judge"
+
+[[fact]]
+set = "tune"
+kind = "created"
+commit = "29a6a5b1715eb11088adc1e2cfbe2a1d61d8ce94"
+from = ""
+to = "src/Olifant/App.hs:countedIn"
+note = "new helper in App.hs, written where signatureHead was removed (signatureHead went to Language/TreeSitter.hs, rewritten). countedIn names the querySyntax mgCount query that migrationFor and newWorkHints used to inline, plus a functionMatches fallback; it continues no definition"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "758d27c1e2f5a78248e582e6d6ad630780145c64"
+from = ""
+to = "src/Olifant/Lsp.hs:planCheckCost"
+note = "new at the end of Lsp.hs: the configured check_cost ceiling, for the new \"Stopped at $X\" message of olifant.checkPlan. The same commit deletes checkEstimate (same file, also Env -> ... -> IO Double), but that was the mean of past errand costs and its job goes to estimateFor (new in Server/Loop.hs, per check mode); planCheckCost reads config and continues nothing"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "57d583a04151d65285d09109d0e0e9f715448c03"
+from = "src/Olifant/Server/BlockDecide.hs"
+to = "src/Olifant/Server/Order.hs"
+note = "the file itself: R097 Server/BlockDecide.hs -> Server/Order.hs; only the module line changes"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "499a6b17a6f653fad3a5a625a5cf3d958f49ee3b"
+from = "src/Olifant/Cli/Output.hs"
+to = "src/Olifant/Output.hs"
+note = "the file itself: R099 Cli/Output.hs -> Output.hs (\"Output is its own unit\"); only the module line changes and a one-line module doc comment is added"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "db3f343b38a5e0e62d8b17a2d6b80f93b8865414"
+from = "src/Olifant/ServerSpec.hs:draftSpecs"
+to = "src/Olifant/ServerSpec.hs:conjureSpecs"
+note = "across a merge (Merge branch 'conjure'), diff against ^1: draftSpecs renamed conjureSpecs and edited throughout (describe/it strings, the local draft helper -> conjure, draftAt -> conjureAt, \"drafter\" -> \"conjurer\"); same tests, same structure"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "4d4869f24b18ddb476b339ef0a34c34aa28a594b"
+from = "src/Olifant/Server/Unit.hs:unitHeader"
+to = "src/Olifant/Server/Unit.hs:ownerHeader"
+note = "JUDGEMENT CALL, renamed and substantially edited: the commit message says \"ownerHeader replaces unitHeader\". Same job and shape (the header of the unit at a line: owner line plus constructor, or the def line) and the same case expression, but generalised from Python keywords to the language's patterns (new Language parameter, about half the where-clause rewritten)"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "57d583a04151d65285d09109d0e0e9f715448c03"
+from = "src/Olifant/Server/Block.hs:siteAt"
+to = "src/Olifant/Server/Site.hs:siteAt"
+note = "moved to another file unchanged: the commit moves the helpers the four commands use out of Server/Block.hs into the new Server/Site.hs (Site, siteAt, runOver, defName, ...); siteAt's text is removed from Block.hs and added to Site.hs as is"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "57d583a04151d65285d09109d0e0e9f715448c03"
+from = "src/Olifant/Block/Draft.hs:stubNameFor"
+to = "src/Olifant/TestName.hs:stubNameFor"
+note = "moved to another file unchanged: stubNameFor, uniqueTestName and helpedIn go from Block/Draft.hs to the new Olifant/TestName.hs (commit message names them)"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "cfbf275062dd741907189e7929cbf7dae2317928"
+from = "src/Olifant/Server/Block.hs:stubName"
+to = "src/Olifant/Block/Draft.hs:stubName"
+note = "tiny (size 6): stubName = \"test_name\" moved from Server/Block.hs to Block/Draft.hs, body unchanged, doc comment reworded"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "8978810da98cb62346375b4564496a8e2dab7e5a"
+from = ""
+to = "src/Olifant/Language/Grammar.hs:Exception GrammarUnavailable"
+note = "tiny (size 3), an instance: the one-line `instance Exception GrammarUnavailable`, added with the new GrammarUnavailable type; the commit deletes nothing anywhere"
+
+[[fact]]
+set = "tune"
+kind = "deleted"
+commit = "7f845c3676aa97e148541eb9985c886c62b59c95"
+from = "src/Olifant/Block.hs"
+to = ""
+note = "the whole file: \"delete the magic circle\" removes src/Olifant/Block.hs (320 lines, the Block state machine) with Block/Draft.hs, BlockSpec.hs, Server/Block.hs and Server/BlockMoves.hs; no file is added"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "a9a77bb1afb015f97e36beb14c7bb1ca61605563"
+from = "src/Olifant/WorkspaceSync.hs"
+to = ""
+note = "the whole file, tiny (size 7), across a merge (Merge branch 'delimiters'): the branch's 2e2c326 removes the stray 2-line module WorkspaceSync.hs (and its spec) committed by mistake; the merge also brings the {= =} template changes, which add no file"
+
+[[fact]]
+set = "tune"
+kind = "created"
+commit = "2feeed1028adeec86af147ed2f1164ab27425884"
+from = ""
+to = "src/Olifant/App.hs:definesIn"
+note = "new in App.hs: whether a line is a definition by the language's [unit] name patterns, used by the edited isDefinition. In the same commit switchPath is removed from App.hs (it moves to Migration.hs), so App.hs loses one function and gains this unrelated one"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "e00e243697606034961dafa85d945934e4b027d9"
+from = ""
+to = "src/Olifant/Glob.hs:globPrefix"
+note = "new in the new file Glob.hs, right after matchesGlob, which moves there from Language/Adapter.hs in the same commit; globPrefix (the literal directories before a glob's first wildcard) has no counterpart removed anywhere"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "2feeed1028adeec86af147ed2f1164ab27425884"
+from = "src/Olifant/App.hs:switchPath"
+to = "src/Olifant/Migration.hs:switchPath"
+note = "moved to another file and edited, same name: the strangler's switch guard becomes a parameter (Maybe Text, regex) instead of the hard-coded `if switches.on(` prefix; the indentation-stripping body is the same lines re-indented under a new case"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "7f845c3676aa97e148541eb9985c886c62b59c95"
+from = "src/Olifant/Mutate.hs:mutantsOf"
+to = "src/Olifant/Mutate.hs:mutantsOf"
+note = "edited in place: \"delete the magic circle\" changes one field, muWaived = waiverOn ... -> muWaived = Nothing, and trims its doc comment; same file, same name"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "e00e243697606034961dafa85d945934e4b027d9"
+from = "src/Olifant/Language/Adapter.hs:matchesGlob"
+to = "src/Olifant/Glob.hs:matchesGlob"
+note = "moved to another file unchanged: \"globs as their own unit\"; matchesGlob's equations are removed from Language/Adapter.hs and added to the new Glob.hs as is"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "11a74489f8cc071a6b575c41c0c28a15806c6a32"
+from = "src/Olifant/Generation/FillPhase.hs:dedented"
+to = "src/Olifant/Holes.hs:dedented"
+note = "moved to another file unchanged: dedented (with its where-clause) removed from Generation/FillPhase.hs, added to Holes.hs and exported; FillPhase now imports it"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "51f9a41d2ed12d2471e2ecce0620f29a99ccb1f8"
+from = "src/Olifant/Generation/Compose.hs:ResolveFailure"
+to = "src/Olifant/Generator/Definition.hs:ResolveFailure"
+note = "a type moved to another file: data ResolveFailure = ResolveNotFound Text | ResolveInvalid Text moves from Generation/Compose.hs to Generator/Definition.hs unchanged (doc comment reworded)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9d5aa54438f44903016862e76b8820adf1b87448"
+from = "src/Olifant/Server/Draft.hs:DraftAnswer"
+to = "src/Olifant/Server/Conjure.hs:ConjureAnswer"
+note = "a type renamed, with its file: data DraftAnswer = DraftAnswer {...} -> data ConjureAnswer = ConjureAnswer {...}; the fields (daFile, daUnit, ...) and deriving are unchanged"
+
+[[fact]]
+set = "tune"
+kind = "created"
+commit = "a0860f0d08ff047a924abd772798e78faacd6350"
+from = ""
+to = "src/Olifant/Language/Ghc.hs:typeNames"
+note = "new in Ghc.hs: splits a printed type into unqualified names (Maybe (M.T, Bool) -> Maybe, T, Bool) for supportVisible. The same commit deletes splitTop from Ghc.hs, a different splitter (top-level commas, for the old pattern list), whose job is gone; typeNames continues nothing"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "a0860f0d08ff047a924abd772798e78faacd6350"
+from = "src/Olifant/Language/Ghc.hs:splitTop"
+to = ""
+note = "deleted: splitTop split GHC's \"not matched:\" patterns on top-level commas; the commit reads them one per line instead (patternsOf rewritten inline) and drops splitTop's uses in patternsOf and typeOf. typeNames, added in the same file, splits types into names and is not its successor"

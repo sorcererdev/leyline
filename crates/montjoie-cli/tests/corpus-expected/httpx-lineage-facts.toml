@@ -1,0 +1,267 @@
+# Labelled lineage facts for the httpx corpus (target/corpora/httpx), drafted
+# from `git log` and `git show` before any matching code existed, so they could
+# not be fitted to the matcher.
+#
+# How they were chosen: each fact comes from reading one commit's diff. A
+# `continues` fact is one a person reading the diff would call "the same
+# definition, carried over" (renamed, moved, edited, or all three); `created`
+# means new and continuing nothing; `deleted` means gone with nothing continuing
+# it. Created and deleted facts were picked where a careless matcher would be
+# tempted (something else removed or added in the same commit or file). Every
+# address was listed by `montjoie defs --at <commit>` (and `from` at the first
+# parent), never guessed from the source. `from` is at the commit's FIRST
+# parent; for a merge commit that is the mainline side.
+#
+# The facts draw on the large reorganisations in the history: e09fc37
+# "Restructuring" (2019-04), c9747aa httpcore -> http3 (2019-06), 2d09d5b
+# http3 -> httpx (2019-07), 82dc6f3 private module names (2020-01), d2816c9
+# Transport API, _dispatch -> _transports (2020-05), 1a6e254 Transport API
+# (2021-03), ff9813e Transport API as request -> response (2021-09), d07c4b4
+# URL and QueryParams to _urls.py (2022-02), and the 2024
+# moves out of _utils.py.
+#
+# How to check one by hand, with the clone open:
+#   git -C target/corpora/httpx show --stat -M -C <commit>
+#   git -C target/corpora/httpx show -M <commit> -- <from path> <to path>
+#   (for a merge: git -C target/corpora/httpx diff -M <commit>^1 <commit> -- <paths>)
+# `set` alternates tune / held-out in file order.
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "e09fc3741f8b5f311a463634afcef0f3cfd97243"
+from = "httpcore/auth.py:AuthAdapter"
+to = "httpcore/adapters/authentication.py:AuthenticationAdapter"
+note = "\"Restructuring\": R078 httpcore/auth.py -> httpcore/adapters/authentication.py; the class is renamed AuthAdapter -> AuthenticationAdapter, its body untouched (the only other hunk is the imports)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "d2816c9c48b6ea77c9644ea9229b3b212feed737"
+from = "httpx/_dispatch/asgi.py:ASGIDispatch"
+to = "httpx/_transports/asgi.py:ASGITransport"
+note = "\"Transport API\": R086 _dispatch/asgi.py -> _transports/asgi.py; class ASGIDispatch renamed ASGITransport with its methods, docstring edited (Dispatcher/ASGIDispatch -> Transport/ASGITransport). A new, different ASGIDispatch is added below it (see the created fact for that commit)"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "1a6e254f72d9fd5694a1c10a28927e193ab4f76b"
+from = "httpx/_exceptions.py:map_exceptions"
+to = "httpx/_transports/default.py:map_httpcore_exceptions"
+note = "renamed, moved and edited (\"push httpcore exception wrapping out of client into transport\"): map_exceptions(mapping, **kwargs) leaves _exceptions.py and reappears in _transports/default.py as map_httpcore_exceptions() with the same loop over HTTPCORE_EXC_MAP; the mapping and kwargs parameters are dropped. In its old place a different context manager, request_context, is added"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a7092af2fda78d92daaad7627e4cf0cf5e94b019"
+from = "httpx/_urlparse.py:percent_encode"
+to = "httpx/_urlparse.py:PERCENT"
+note = "renamed and edited in place: def percent_encode(char) with a docstring becomes def PERCENT(string) without one; the same one-line join of %XX bytes (02x + .upper() becomes 02X); its call in percent_encoded is renamed to match"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "0c20fba8a9a4e61898893f2f7967020933a0631f"
+from = "httpcore/connections.py:Connection._connect"
+to = "httpcore/http11.py:HTTP11Connection._connect"
+note = "across a merge (PR #15 module-renaming), diff against ^1: R096 connections.py -> http11.py and class Connection -> HTTP11Connection; _connect edited (origin.is_secure -> origin.is_ssl, hostname and port pulled into locals for open_connection)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "30692272fd287c83eed527e5ec488bee223e96f6"
+from = "httpx/concurrency/asyncio.py:Reader.is_connection_dropped"
+to = "httpx/concurrency/asyncio.py:Stream.is_connection_dropped"
+note = "across a merge (PR #255 refactor/stream-interface), diff against ^1: classes Reader and Writer are merged into one class Stream; the two-line is_connection_dropped (return self.stream_reader.at_eof()) moves from Reader into Stream unchanged"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "2d09d5b36c108f7d669c13e87e0958a1833a6422"
+from = "http3/__version__.py:__title__"
+to = "httpx/__version__.py:__title__"
+note = "tiny constant, \"Renaming -> httpx\": R081 http3/__version__.py -> httpx/__version__.py, and its value edited __title__ = \"http3\" -> \"httpx\""
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "ff9813e84dab56f0f3c4ef3a159a4cce8c644a91"
+from = "httpx/_transports/base.py:SyncByteStream.close"
+to = "httpx/_types.py:SyncByteStream.close"
+note = "tiny (size 6, a docstring-only method), \"Transport API as plain request -> response method\": class SyncByteStream moves from _transports/base.py to _types.py; close() comes with it unchanged (the class gains a new read() method beside it)"
+
+[[fact]]
+set = "tune"
+kind = "created"
+commit = "d2816c9c48b6ea77c9644ea9229b3b212feed737"
+from = ""
+to = "httpx/_transports/asgi.py:ASGIDispatch"
+note = "a new class with an old name: the original ASGIDispatch became ASGITransport in this commit; at the end of _transports/asgi.py a new ASGIDispatch(ASGITransport) is added whose __init__ only calls warn_deprecated and super().__init__. It is a deprecation shim, not the old class (which continues as ASGITransport)"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "1a6e254f72d9fd5694a1c10a28927e193ab4f76b"
+from = ""
+to = "httpx/_exceptions.py:request_context"
+note = "new @contextlib.contextmanager in _exceptions.py, written exactly where map_exceptions was removed (that one moved to _transports/default.py as map_httpcore_exceptions). request_context attaches a request to RequestError exceptions; it maps nothing and continues nothing"
+
+[[fact]]
+set = "tune"
+kind = "deleted"
+commit = "926a55a84f0add72f689182c5ca64b4135829907"
+from = "httpx/_config.py:SSLConfig.__repr__"
+to = ""
+note = "deleted: the commit message says \"Dropped the __repr__ and __eq__ methods from SSLConfig\"; the same commit adds create_ssl_context to _config.py, which is unrelated"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "a7092af2fda78d92daaad7627e4cf0cf5e94b019"
+from = "httpx/_urlparse.py:is_safe"
+to = ""
+note = "deleted: is_safe(string, safe) is removed; percent_encoded now does its own fast-path check inline (not string.rstrip(NON_ESCAPED_CHARS)). The new PERCENT next to it is the renamed percent_encode, not is_safe"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "82dc6f32f864d26677df8fc61249a7fc74c687e8"
+from = "httpx/utils.py"
+to = "httpx/_utils.py"
+note = "the file itself, \"Switch to private module names\": R099 httpx/utils.py -> httpx/_utils.py; only relative imports change (.exceptions -> ._exceptions, .models -> ._models)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "0c20fba8a9a4e61898893f2f7967020933a0631f"
+from = "httpcore/pool.py"
+to = "httpcore/connectionpool.py"
+note = "the file itself, across a merge (PR #15 module-renaming), diff against ^1: R093 pool.py -> connectionpool.py; Connection -> HTTP11Connection in its import, a type comment, two annotations and one constructor call"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "36af9d959764a4b82d2a8bd30fb0904da0223e16"
+from = "httpx/concurrency/auto.py:AutoBackend.get_semaphore"
+to = "httpx/concurrency/auto.py:AutoBackend.create_semaphore"
+note = "renamed and edited (\"Rationalize backend Semaphore interface\"): get_semaphore(self, max_value) -> BasePoolSemaphore becomes create_semaphore(self, max_value, exc_class) -> BaseSemaphore, still a one-line delegation to self.backend; it moves below run_in_threadpool in the class"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "910aa9094c4dde3516f38086da30adf52127ba49"
+from = "httpx/exceptions.py:RedirectBodyUnavailable"
+to = "httpx/exceptions.py:RequestBodyUnavailable"
+note = "tiny (size 4), renamed and edited, by the commit's own words (\"Repurpose RedirectBodyUnavailable as RequestBodyUnavailable\"): the docstring-only exception class is renamed, its base changes RedirectError -> StreamError (so it moves down the file) and its docstring is reworded"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "7b19cd5f4b749064c6452892a5e58a3758da1d1b"
+from = "httpx/_utils.py:is_https_redirect"
+to = "httpx/_client.py:_is_https_redirect"
+note = "renamed, moved and lightly edited (\"Move utility functions from _utils.py to _client.py\"): is_https_redirect becomes the private _is_https_redirect in _client.py; body the same except its port_or_default calls become _port_or_default"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "1a6e254f72d9fd5694a1c10a28927e193ab4f76b"
+from = "httpx/_transports/wsgi.py:WSGITransport.request"
+to = "httpx/_transports/wsgi.py:WSGITransport.handle_request"
+note = "renamed and edited (\"Use 'handle_request' for the transport API\"): request -> handle_request; headers/stream/ext lose their None defaults (ext -> extensions), the httpcore byte-stream wrappers are dropped, and it returns the WSGI result iterable directly; the WSGI environ building in between is unchanged"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "afc836939cca50502e31416286140d5142bcb7fa"
+from = "httpcore/constants.py:Protocol"
+to = "httpcore/interfaces.py:Protocol"
+note = "across a merge (PR #59 use-stdlib-status-codes), diff against ^1: constants.py is deleted; its class Protocol(str, enum.Enum) with HTTP_11 and HTTP_2 is added to interfaces.py unchanged (constants.py's codes is not carried over: a new 3-line status_codes.py sets codes = HTTPStatus)"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "e69ee77843ddaae2f2bde23482d3345f76040205"
+from = "httpx/interfaces.py:Protocol"
+to = ""
+note = "across a merge (\"Drop Protocol str enum class in favor of plain old strings (#251)\"), diff against ^1: class Protocol is removed from interfaces.py and ConcurrencyBackend.connect's return annotation uses str instead; nothing replaces it"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "c9747aa35731991de2965f23cc047b7d4ea33af9"
+from = "httpcore/decoders.py:DeflateDecoder.decode"
+to = "http3/decoders.py:DeflateDecoder.decode"
+note = "\"http3\": R089 httpcore/decoders.py -> http3/decoders.py; DeflateDecoder.decode's raise httpcore.exceptions.DecodingError becomes raise DecodingError (now imported); otherwise unchanged"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "e09fc3741f8b5f311a463634afcef0f3cfd97243"
+from = "httpcore/redirects.py:RedirectAdapter.redirect_method"
+to = "httpcore/adapters/redirects.py:RedirectAdapter.redirect_method"
+note = "\"Restructuring\": R077 httpcore/redirects.py -> httpcore/adapters/redirects.py; redirect_method edited: codes[\"see_other\"]/codes[\"found\"]/codes[\"moved\"] -> codes.see_other/codes.found/codes.moved_permanently, two comments reworded"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "1a6e254f72d9fd5694a1c10a28927e193ab4f76b"
+from = "httpx/_exceptions.py:HTTPCORE_EXC_MAP"
+to = "httpx/_transports/default.py:HTTPCORE_EXC_MAP"
+note = "a constant moved to another file unchanged: the httpcore -> httpx exception dict (15 entries) leaves _exceptions.py and is added verbatim to _transports/default.py"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "41597adffa9d34171a63f7511fc0f702558dd08c"
+from = "httpx/_utils.py:SENSITIVE_HEADERS"
+to = "httpx/_models.py:SENSITIVE_HEADERS"
+note = "a constant moved to another file unchanged: SENSITIVE_HEADERS = {\"authorization\", \"proxy-authorization\"} goes from _utils.py to _models.py, with the helpers that use it (which gain a leading underscore)"
+
+[[fact]]
+set = "tune"
+kind = "continues"
+commit = "d07c4b4407b4f7ee1fef29b9e3f6fd57de407b51"
+from = "httpx/_models.py:URL.copy_with"
+to = "httpx/_urls.py:URL.copy_with"
+note = "moved to another file unchanged: class URL leaves _models.py for the new _urls.py (772 lines out, 773 in); copy_with's text is identical"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "550fff933f103e16aaddc9ff315f69aba974db40"
+from = "httpx/_exceptions.py:RequestError.request#2"
+to = "httpx/_exceptions.py:HTTPError.request#2"
+note = "moved between classes in one file, unchanged (\"Add request getter/setter to HTTPError\"): the @request.setter (the second def named request, hence #2) moves from RequestError up to its base HTTPError, together with the getter"
+
+[[fact]]
+set = "tune"
+kind = "created"
+commit = "926a55a84f0add72f689182c5ca64b4135829907"
+from = ""
+to = "httpx/_config.py:create_ssl_context"
+note = "new public function in _config.py, a thin wrapper returning SSLConfig(...).ssl_context; the same commit deletes SSLConfig.__eq__ and SSLConfig.__repr__ from the same file, which it does not replace"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "d2816c9c48b6ea77c9644ea9229b3b212feed737"
+from = ""
+to = "httpx/_utils.py:warn_deprecated"
+note = "new two-line helper at the end of _utils.py (warnings.warn(message, DeprecationWarning)), used by the new deprecation shims; nothing is removed from _utils.py"
+
+[[fact]]
+set = "tune"
+kind = "deleted"
+commit = "1d73150c1f663757d63585aecfcb329d0ec00825"
+from = "httpx/_utils.py:guess_json_utf"
+to = ""
+note = "deleted (\"Cleanup response.json() method\"): guess_json_utf and its _null/_null2/_null3 constants are removed from _utils.py; Response.json stops sniffing the encoding. The commit adds no definition anywhere"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "1c33a2854e5d18955c8766c5c01e6229716b5b7a"
+from = "httpx/_models.py:Response.apparent_encoding"
+to = ""
+note = "deleted (\"Make charset auto-detection optional\"): the apparent_encoding property (charset_normalizer) is removed from Response; detection moves to a default_encoding argument handled inside the existing Response.encoding, not to a new definition"
