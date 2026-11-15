@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use montjoie_history::{Matching, Origin, Side, SideFile, match_commit, match_with};
+use montjoie_history::{
+    MatchError, MatchWork, Matching, Origin, Side, SideFile, match_commit, match_with,
+    match_work_on_this_thread,
+};
 use montjoie_lang::{Budget, Renames, for_path, parse_file};
 use montjoie_store::{EventKind, LineageId};
 
@@ -664,6 +667,241 @@ fn a_copied_class_needs_the_same_members() {
     r.created("a.py:C");
 }
 
+// ---- fix round 1: shells one level up ----
+
+/// Every new definition is created and every old one deleted: nothing links.
+fn nothing_links(r: &Run) {
+    for (addr, (from, _)) in &r.outcomes {
+        assert!(matches!(from, From::Created(_)), "{addr} links: {from:?}");
+    }
+}
+
+#[test]
+fn a_file_whose_classes_were_all_rewritten_is_not_linked() {
+    let old = "import json\n\nclass Config:\n    def load(self):\n        return json.load(open(self.path))\n\n\
+               class Runner:\n    def go(self, x):\n        return [y * 2 for y in x if y]\n";
+    let new = "import yaml\nimport sys\n\nclass Config:\n    def load(self):\n        return yaml.safe_load(sys.stdin.read())\n\n\
+               class Runner:\n    def go(self, n):\n        while n > 1:\n            n = n // 3\n        return n\n";
+    let r = run(&[("a.py", old)], &[("b.py", new)]);
+    nothing_links(&r);
+    assert_eq!(r.deleted.len(), 5, "{:?}", r.deleted);
+}
+
+#[test]
+fn a_moved_class_with_its_methods_rewritten_is_not_linked() {
+    let old = "import base\n\nclass Handler(base.Base):\n    def run(self, job):\n        return self.queue.put(job, block=False)\n\n    def stop(self):\n        self.alive = False\n        self.queue.close()\n";
+    let new = "import base\n\nclass Handler(base.Base):\n    def run(self, path):\n        with open(path) as fh:\n            return len(fh.read())\n\n    def stop(self):\n        raise SystemExit(3)\n";
+    let r = run(&[("old/handlers.py", old)], &[("new/handlers.py", new)]);
+    nothing_links(&r);
+}
+
+// ---- fix round 1: tiny members ----
+
+#[test]
+fn a_tiny_method_does_not_link_across_unrelated_classes() {
+    let r = run(
+        &[(
+            "a.py",
+            "class Alpha(Base):\n    def __init__(self):\n        pass\n\n    def go(self, x):\n        return self.fetch(x) + compute(x, 3)\n",
+        )],
+        &[(
+            "b.py",
+            "class Beta(Other):\n    def __init__(self):\n        pass\n\n    def run(self, path):\n        return open(path).read().split()\n",
+        )],
+    );
+    r.created("b.py:Beta.__init__");
+    assert!(r.is_deleted("a.py:Alpha.__init__"));
+}
+
+#[test]
+fn a_tiny_method_follows_its_class_when_it_is_moved_and_renamed() {
+    let class = "class A(Base):\n    def __init__(self):\n        pass\n\n    def go(self, x):\n        return self.fetch(x) + compute(x, 3)\n";
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{class}"))],
+        &[
+            ("a.py", KEEP),
+            ("b.py", &class.replace("class A", "class B")),
+        ],
+    );
+    r.continues("b.py:B", "a.py:A");
+    r.continues("b.py:B.__init__", "a.py:A.__init__");
+    assert_eq!(r.events("b.py:B.__init__"), [MovedWithParent]);
+}
+
+#[test]
+fn one_shared_tiny_member_is_not_evidence() {
+    let r = run(
+        &[(
+            "a.py",
+            "class P(B):\n    alpha = compute_alpha(1, 2, 3)\n\n    def __init__(self):\n        pass\n",
+        )],
+        &[(
+            "a.py",
+            "class Q(C, D):\n    beta = something_else('x', y=2)\n\n    def __init__(self):\n        pass\n",
+        )],
+    );
+    r.created("a.py:Q");
+    assert!(r.is_deleted("a.py:P"));
+}
+
+#[test]
+fn a_file_of_constants_still_links() {
+    // (In Python, class attributes are not definitions; a file's constants are.) Three
+    // tiny members shared, 3 + 3 + 3 items: enough evidence together.
+    let r = run(
+        &[("a.py", "A = 1\nB = 2\nC = 3\n")],
+        &[("b.py", "A = 1\nB = 2\nC = 3\nD = 4\n")],
+    );
+    assert_eq!(r.guess("b.py:", "a.py:"), 0.75);
+    r.continues("b.py:A", "a.py:A");
+}
+
+// ---- fix round 1: following a container to where its members went ----
+
+/// A method of `n` lines, its own constant `k` in each, so that methods differ.
+fn method(name: &str, k: usize) -> String {
+    format!(
+        "    def {name}(self, items, limit):\n        total = {k}\n        for item in items:\n            if item.weight > limit:\n                total += item.weight * {k}\n        self.log.info('done %d', total)\n        return total\n"
+    )
+}
+
+fn edited(m: &str) -> String {
+    m.replace(
+        "self.log.info('done %d', total)",
+        "self.log.warning('done %s', total)",
+    )
+}
+
+#[test]
+fn a_moved_file_whose_only_class_was_renamed_and_edited_continues_as_a_guess() {
+    let (a, b, c) = (method("a", 1), method("b", 2), method("c", 3));
+    let old = format!("import log\n\nclass Dispatcher(Base):\n{a}\n{b}\n{c}");
+    let new = format!(
+        "import log\n\nclass Transport(Base):\n{a}\n{b}\n{}",
+        edited(&c)
+    );
+    let r = run(&[("x/dispatch.py", &old)], &[("y/transport.py", &new)]);
+    let class = r.guess("y/transport.py:Transport", "x/dispatch.py:Dispatcher");
+    assert_eq!(class, 2.0 / 3.0);
+    let file = r.guess("y/transport.py:", "x/dispatch.py:");
+    assert_eq!(file, 1.0);
+    assert_eq!(r.events("y/transport.py:"), [Moved]);
+}
+
+#[test]
+fn a_moved_file_whose_classes_were_each_edited_continues_as_a_guess() {
+    let class = |name: &str, k: usize, edit: bool| {
+        let (m, n) = (method("m", k), method("n", k + 1));
+        let n = if edit { edited(&n) } else { n };
+        format!("class {name}(Base):\n{m}\n{n}")
+    };
+    let old = ["P", "Q", "R"]
+        .iter()
+        .enumerate()
+        .map(|(i, c)| class(c, i * 10, false))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let new = ["P", "Q", "R"]
+        .iter()
+        .enumerate()
+        .map(|(i, c)| class(c, i * 10, true))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let r = run(&[("a.py", &old)], &[("b.py", &new)]);
+    for c in ["P", "Q", "R"] {
+        let s = r.guess(&format!("b.py:{c}"), &format!("a.py:{c}"));
+        assert!(s >= 0.5, "{c}: {s}");
+    }
+    assert_eq!(r.guess("b.py:", "a.py:"), 1.0);
+}
+
+#[test]
+fn two_files_whose_members_went_to_one_file_give_it_to_one() {
+    let f = |name: &str, k: usize, edit: bool| {
+        // As a top-level function: one level of indentation less.
+        let m: String = method(name, k)
+            .lines()
+            .map(|l| l.strip_prefix("    ").unwrap_or(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        if edit { edited(&m) } else { m }
+    };
+    let x = format!("{}\n{}", f("f1", 1, false), f("f2", 2, false));
+    let y = format!("{}\n{}", f("f3", 3, false), f("f4", 4, false));
+    let z = [
+        f("f1", 1, true),
+        f("f2", 2, true),
+        f("f3", 3, true),
+        f("f4", 4, true),
+    ]
+    .join("\n");
+    let old = [("p/x.py", x.as_str()), ("p/y.py", y.as_str())];
+    let new = [("q/z.py", z.as_str())];
+    let r = run(&old, &new);
+    // A tie at 2 / (2 + 4 - 2): the candidate order gives it to the first address.
+    assert_eq!(r.guess("q/z.py:", "p/x.py:"), 0.5);
+    assert!(r.is_deleted("p/y.py:"));
+    let mut reversed = old.to_vec();
+    reversed.reverse();
+    let again = run(&reversed, &new);
+    assert_eq!(again.outcomes, r.outcomes);
+    assert_eq!(again.deleted, r.deleted);
+}
+
+#[test]
+fn a_file_one_of_whose_functions_moved_does_not_follow_it() {
+    let f = |name: &str, k: usize| {
+        let m = method(name, k);
+        m.lines()
+            .map(|l| l.strip_prefix("    ").unwrap_or(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    };
+    let old: Vec<String> = (1..=5).map(|i| f(&format!("f{i}"), i)).collect();
+    let r = run(
+        &[("a.py", &old.join("\n"))],
+        &[("b.py", &format!("{}\n{}", edited(&old[0]), f("other", 9)))],
+    );
+    r.created("b.py:");
+    assert!(r.is_deleted("a.py:"));
+}
+
+// ---- fix round 1: small items ----
+
+#[test]
+fn a_module_and_a_definition_do_not_pair_at_the_floor() {
+    // A file with no definitions and a function of the same statements.
+    let body = "total = compute(alpha, beta)\nreport(total, gamma)\n";
+    let func = format!(
+        "def run():\n{}",
+        body.lines()
+            .map(|l| format!("    {l}\n"))
+            .collect::<String>()
+    );
+    let r = run(
+        &[("a.py", body), ("b.py", KEEP)],
+        &[("b.py", &format!("{KEEP}\n{func}"))],
+    );
+    r.created("b.py:run");
+    assert!(r.is_deleted("a.py:"));
+}
+
+#[test]
+fn a_budget_failure_names_the_file() {
+    let (old, new) = (Files::of(&[("a.py", F)]), Files::of(&[("b.py", RENDER)]));
+    let (mut os, ns) = (old.side(true), new.side(false));
+    os.files[0].parsed.set_budget(Budget::seconds(0.0));
+    let err = match_commit(&os, &ns).unwrap_err();
+    assert_eq!(
+        err,
+        MatchError::OverBudget {
+            path: "a.py".to_string()
+        }
+    );
+}
+
 // ---- step 7 ----
 
 #[test]
@@ -1051,6 +1289,10 @@ fn pairs_at_the_floor_are_linked_in_candidate_order() {
         let r = run(&o3, &n3);
         let mut got = BTreeMap::new();
         for (addr, (from, _)) in &r.outcomes {
+            // Files follow their members (the last pass); here only the functions count.
+            if addr.ends_with(':') {
+                continue;
+            }
             if let From::Old(o, Some(score)) = from {
                 assert_eq!(*score, 0.8, "{addr}");
                 got.insert(addr.clone(), o.clone());
@@ -1107,8 +1349,8 @@ fn time_reorganisation(n: usize) -> (f64, Run) {
 #[test]
 fn a_large_reorganisation_is_matched_quickly() {
     let n = 3000;
-    let (seconds, r) = time_reorganisation(n);
-    assert!(seconds < 20.0, "{seconds} s");
+    let (_, work, r) = measure(reorganisation(n));
+    assert!(work.walks <= 8 * 2 * n as u64, "{work:?}");
     for i in 0..n {
         let k = i / 50;
         if i.is_multiple_of(2) {
@@ -1140,22 +1382,159 @@ fn getters(n: usize) -> (Sources, Sources) {
 }
 
 fn time(sources: (Sources, Sources)) -> (f64, Run) {
+    let (seconds, _, r) = measure(sources);
+    (seconds, r)
+}
+
+/// The matching of these sources, how long it took, and the work it did.
+fn measure(sources: (Sources, Sources)) -> (f64, MatchWork, Run) {
     let (old, new) = sources;
     let old: Vec<(&str, &str)> = old.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
     let new: Vec<(&str, &str)> = new.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
     let (old, new) = (Files::of(&old), Files::of(&new));
     let (os, ns) = (old.side(true), new.side(false));
+    let before = match_work_on_this_thread();
     let start = Instant::now();
     let m = match_commit(&os, &ns).unwrap();
     let seconds = start.elapsed().as_secs_f64();
-    (seconds, summarise(&old, &new, &os, &ns, &m))
+    let after = match_work_on_this_thread();
+    let work = MatchWork {
+        walks: after.walks - before.walks,
+        shape_walks: after.shape_walks - before.shape_walks,
+        probes: after.probes - before.probes,
+        scored: after.scored - before.scored,
+    };
+    (seconds, work, summarise(&old, &new, &os, &ns, &m))
+}
+
+/// The work at `n` and at `2n`: each at most `per` times its size, and doubling the
+/// size at most a little more than doubles it.
+fn grows_linearly(
+    label: &str,
+    at: impl Fn(usize) -> (Sources, Sources),
+    n: usize,
+    per: u64,
+    of: impl Fn(&MatchWork) -> u64,
+) {
+    let (_, small, _) = measure(at(n));
+    let (_, large, _) = measure(at(2 * n));
+    let (a, b) = (of(&small), of(&large));
+    eprintln!("{label}: {a} at {n}, {b} at {}", 2 * n);
+    assert!(a <= per * n as u64, "{label}: {a} at {n}");
+    assert!(b <= per * 2 * n as u64, "{label}: {b} at {}", 2 * n);
+    assert!(b * 10 <= a * 22, "{label}: {a} at {n}, {b} at {}", 2 * n);
+}
+
+/// `n` unrelated functions that call their own name on another object, deleted, and
+/// `n` others added.
+fn self_delegating(n: usize) -> (Sources, Sources) {
+    let mut old = String::new();
+    let mut new = String::new();
+    for i in 0..n {
+        old.push_str(&format!(
+            "def op_{i}(self, value, extra):\n    return self.inner.op_{i}(value, extra) + {i}\n\n"
+        ));
+        new.push_str(&format!(
+            "def act_{i}(self, data, more):\n    return self.other.act_{i}(more, data) - {}\n\n",
+            i * 7
+        ));
+    }
+    (
+        vec![("a.py".to_string(), old)],
+        vec![("b.py".to_string(), new)],
+    )
+}
+
+/// `n` files of a package moved and changed, each importing its own package.
+fn package_importing_itself(n: usize) -> (Sources, Sources) {
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        old.push((
+            format!("pkg/old/m{i}.py"),
+            format!("from pkg.old import base\n\ndef f{i}(x):\n    return base.run(x, {i}) * 2 + 1\n\ndef g{i}(y):\n    return base.walk(y, {i}) - 3\n"),
+        ));
+        new.push((
+            format!("pkg/new/n{i}.py"),
+            format!("from pkg.new import base\n\ndef h{i}(x):\n    return base.jump(x, {i}) * 5 + 9\n\ndef k{i}(y):\n    return base.fly(y, {i}) - 30\n"),
+        ));
+    }
+    (old, new)
+}
+
+/// `n` constants `A{i} = None` renamed `B{i}`, in one file or into another.
+fn constants(n: usize, other_file: bool) -> (Sources, Sources) {
+    let old: String = (0..n).map(|i| format!("A{i} = None\n")).collect();
+    let new: String = (0..n).map(|i| format!("B{i} = None\n")).collect();
+    let to = if other_file { "b.py" } else { "a.py" };
+    (vec![("a.py".to_string(), old)], vec![(to.to_string(), new)])
+}
+
+/// An identical helper in each of `n` files, all moved.
+fn helpers(n: usize) -> (Sources, Sources) {
+    let helper = "def helper(items, limit):\n    return [x for x in items if x < limit]\n";
+    let old = (0..n)
+        .map(|i| (format!("a/c{i}.py"), format!("{helper}\nK{i} = {i}\n")))
+        .collect();
+    let new = (0..n)
+        .map(|i| (format!("b/d{i}.py"), format!("{helper}\nJ{i} = {i}\n")))
+        .collect();
+    (old, new)
+}
+
+#[test]
+fn self_delegating_functions_cost_a_few_walks_each() {
+    grows_linearly("self-delegating walks", self_delegating, 150, 8, |w| {
+        w.walks
+    });
+    grows_linearly(
+        "self-delegating shape walks",
+        self_delegating,
+        150,
+        4,
+        |w| w.shape_walks,
+    );
+}
+
+#[test]
+fn a_package_importing_itself_costs_a_few_walks_per_definition() {
+    // Three definitions a file.
+    grows_linearly("package walks", package_importing_itself, 40, 3 * 8, |w| {
+        w.walks
+    });
+}
+
+#[test]
+fn twenty_thousand_constants_renamed_look_at_few_candidates_each() {
+    grows_linearly(
+        "constants in place",
+        |n| constants(n, false),
+        10_000,
+        40,
+        |w| w.probes,
+    );
+    grows_linearly(
+        "constants moved",
+        |n| constants(n, true),
+        10_000,
+        40,
+        |w| w.probes,
+    );
+    let (_, _, r) = measure(constants(20_000, false));
+    r.continues("a.py:B19999", "a.py:A19999");
+    let (_, _, r) = measure(constants(2_000, true));
+    r.created("b.py:B0");
+}
+
+#[test]
+fn a_helper_in_each_of_thousands_of_moved_files_looks_at_few_candidates_each() {
+    grows_linearly("helpers", helpers, 1_500, 60, |w| w.probes);
 }
 
 #[test]
 fn thousands_of_one_skeleton_are_matched_quickly() {
     let n = 3000;
-    let (seconds, r) = time(getters(n));
-    assert!(seconds < 20.0, "{seconds} s");
+    let (_, work, r) = measure(getters(n));
+    assert!(work.walks <= 8 * 2 * n as u64, "{work:?}");
     // All at the floor, in candidate order: the same leading path, then address order.
     let s = r.guess("new/g0.py:fetch_0", "old/g0.py:get_0");
     assert_eq!(s, 0.8);
@@ -1196,11 +1575,17 @@ fn classes(n: usize) -> (Sources, Sources) {
                 method("o", i, 2)
             )
         } else {
+            // Unrelated: another skeleton, other text.
+            let other = |m: usize| {
+                format!(
+                    "    def m{m}(self, path):\n        with open(path) as fh:\n            return fh.read().split()[{m}:{i}]\n"
+                )
+            };
             format!(
                 "class New{i}(Base):\n{}\n{}\n{}",
-                method("n", i, 1),
-                method("n", i, 2),
-                method("n", i, 3)
+                other(1),
+                other(2),
+                other(3)
             )
         }
     });
@@ -1210,8 +1595,8 @@ fn classes(n: usize) -> (Sources, Sources) {
 #[test]
 fn thousands_of_classes_are_matched_by_members_quickly() {
     let n = 2000;
-    let (seconds, r) = time(classes(n));
-    assert!(seconds < 20.0, "{seconds} s");
+    let (_, work, r) = measure(classes(n));
+    assert!(work.walks <= 8 * 8 * n as u64, "{work:?}");
     for i in 0..n {
         let k = i / 50;
         if i.is_multiple_of(2) {

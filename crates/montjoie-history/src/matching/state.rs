@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use montjoie_lang::{Definition, Hash, Language, OverBudget, ParsedFile, Renames, by_name};
 
+use super::classes::{self, Node};
 use super::renames::{RenameBook, for_definition};
 use super::{MatchError, Side};
 use crate::params::MIN_SIZE;
@@ -52,15 +53,6 @@ pub(super) struct Table<'s, 'a> {
     pub canon: Vec<usize>,
     identifiers: Vec<Vec<Option<Vec<String>>>>,
     shingles: Vec<Vec<Option<Vec<u64>>>>,
-    /// `shape_under` answers already asked, by definition and renames.
-    under: BTreeMap<(At, RenameKey), Option<Hash>>,
-}
-
-/// Renames as a map key.
-pub(super) type RenameKey = (BTreeMap<String, String>, Vec<(String, String)>);
-
-pub(super) fn rename_key(r: &Renames) -> RenameKey {
-    (r.names.clone(), r.modules.clone())
 }
 
 impl<'s, 'a> Table<'s, 'a> {
@@ -88,7 +80,6 @@ impl<'s, 'a> Table<'s, 'a> {
         Table {
             identifiers: files.iter().map(|f| vec![None; f.defs.len()]).collect(),
             shingles: files.iter().map(|f| vec![None; f.defs.len()]).collect(),
-            under: BTreeMap::new(),
             files,
             caller,
             canon,
@@ -146,6 +137,7 @@ impl<'s, 'a> Table<'s, 'a> {
 
     pub fn identifiers(&mut self, at: At) -> Result<&[String], MatchError> {
         if self.identifiers[at.0][at.1].is_none() {
+            super::count(|w| w.walks += 1);
             let ids = self.files[at.0].parsed.identifiers(at.1);
             let ids = ids
                 .map_err(|OverBudget| self.budget(at))?
@@ -157,6 +149,7 @@ impl<'s, 'a> Table<'s, 'a> {
 
     pub fn shingles(&mut self, at: At) -> Result<&[u64], MatchError> {
         if self.shingles[at.0][at.1].is_none() {
+            super::count(|w| w.walks += 1);
             let s = self.files[at.0].parsed.shingles(at.1);
             let s = s.map_err(|OverBudget| self.budget(at))?.unwrap_or_default();
             self.shingles[at.0][at.1] = Some(s);
@@ -170,27 +163,13 @@ impl<'s, 'a> Table<'s, 'a> {
             return Ok(Some(self.def(at).shape));
         }
         let parsed = self.files[at.0].parsed;
+        super::count(|w| {
+            w.walks += 1;
+            w.shape_walks += 1;
+        });
         parsed
             .shape_under(at.1, renames)
             .map_err(|OverBudget| self.budget(at))
-    }
-
-    /// [`Table::shape_under`], remembered.
-    pub fn shape_under_memo(
-        &mut self,
-        at: At,
-        renames: &Renames,
-    ) -> Result<Option<Hash>, MatchError> {
-        if renames.is_empty() {
-            return Ok(Some(self.def(at).shape));
-        }
-        let key = (at, rename_key(renames));
-        if let Some(h) = self.under.get(&key) {
-            return Ok(*h);
-        }
-        let h = self.shape_under(at, renames)?;
-        self.under.insert(key, h);
-        Ok(h)
     }
 
     /// A container with members: some definition's container is it.
@@ -236,7 +215,7 @@ impl<'s, 'a> Table<'s, 'a> {
                 let ids = self.identifiers(x)?.to_vec();
                 for_definition(renames, &ids, sep)
             };
-            let Some(own) = self.shape_under_memo(x, &r)? else {
+            let Some(own) = self.shape_under(x, &r)? else {
                 return Ok(None);
             };
             let mut members: Vec<(&str, &str, Hash)> = Vec::new();
@@ -409,12 +388,23 @@ impl<'s, 'a> State<'s, 'a> {
 
     /// A tiny definition pairs only with one of the same name or the same path.
     pub fn tiny_allows(&self, o: At, n: At, whole: bool) -> bool {
-        !(self.old.tiny(o, whole) || self.new.tiny(n, whole))
-            || self.same_name(o, n)
-            || self.same_path(o, n)
+        classes::allowed(&self.old_node(o, whole), &self.new_node(n, whole))
     }
 
-    /// The one rule that orders candidates, for every pass.
+    /// What the candidate order and the tiny rule look at, on the old side; tiny is
+    /// measured with everything inside when `whole`.
+    pub fn old_node(&self, at: At, whole: bool) -> Node {
+        node(&self.old, at, whole)
+    }
+
+    pub fn new_node(&self, at: At, whole: bool) -> Node {
+        node(&self.new, at, whole)
+    }
+
+    /// The one rule that orders candidates, for every pass. `classes::link_by_class`
+    /// (steps 2, 3 and 5, and pairs at the skeleton floor in step 6) re-encodes this
+    /// order without listing pairs, and is held to it by the brute-force comparison
+    /// tests in `classes.rs`.
     pub fn order_key(&self, o: At, n: At) -> OrderKey {
         let (a, b) = (self.old.path(o), self.new.path(n));
         let common = a
@@ -429,14 +419,6 @@ impl<'s, 'a> State<'s, 'a> {
             o,
             n,
         )
-    }
-
-    /// Containers before their members.
-    pub fn depth(&self, o: At, n: At) -> u32 {
-        self.old
-            .info(o)
-            .depth
-            .saturating_add(self.new.info(n).depth)
     }
 
     /// Links `o` to `n`, then each member of `o` to the member of `n` of the same own
@@ -472,15 +454,63 @@ impl<'s, 'a> State<'s, 'a> {
         }
     }
 
-    /// Links each pair in turn when both ends are still free. `pairs` must be sorted.
-    pub fn link_greedily(&mut self, pairs: &[(At, At, Option<f64>)]) -> Vec<(At, At)> {
-        let mut made = Vec::new();
-        for &(o, n, guess) in pairs {
-            if self.free(o, n) {
-                self.link(o, n, guess);
-                made.push((o, n));
-            }
-        }
-        made
+    /// Links, in candidate order and without listing pairs, each old definition of
+    /// `sources` to a new one of `targets` sharing a bucket (or a pair of `extras`), when
+    /// both are free and the tiny rule allows; see [`classes::link_by_class`].
+    pub fn link_classes<B: Ord + Clone>(
+        &mut self,
+        sources: &[(Node, Vec<B>)],
+        targets: &[(Node, Vec<B>)],
+        extras: &[(usize, usize)],
+        by_depth: bool,
+        guess: Option<f64>,
+    ) -> Vec<(At, At)> {
+        let mut work = 0;
+        let mut linking = Linking {
+            st: self,
+            guess,
+            made: Vec::new(),
+        };
+        classes::link_by_class(sources, targets, extras, by_depth, &mut linking, &mut work);
+        super::count(|w| w.probes += work);
+        linking.made
+    }
+}
+
+struct Linking<'x, 's, 'a> {
+    st: &'x mut State<'s, 'a>,
+    guess: Option<f64>,
+    made: Vec<(At, At)>,
+}
+
+impl classes::Linker for Linking<'_, '_, '_> {
+    fn old_free(&self, at: At) -> bool {
+        self.st.old_link(at).is_none()
+    }
+
+    fn new_free(&self, at: At) -> bool {
+        self.st.new_link(at).is_none()
+    }
+
+    fn link(&mut self, o: At, n: At) {
+        self.st.link(o, n, self.guess);
+        self.made.push((o, n));
+    }
+}
+
+/// A definition as the candidate order and the tiny rule see it: a module by its path.
+fn node(table: &Table, at: At, whole: bool) -> Node {
+    let (bare, full) = if table.is_module(at) {
+        (table.path(at).to_string(), table.path(at).to_string())
+    } else {
+        (table.info(at).bare.clone(), table.def(at).name.clone())
+    };
+    Node {
+        at,
+        depth: table.info(at).depth,
+        bare,
+        full,
+        path: table.path(at).to_string(),
+        tiny: table.tiny(at, whole),
     }
 }

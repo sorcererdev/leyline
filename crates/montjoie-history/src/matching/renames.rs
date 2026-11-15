@@ -53,12 +53,16 @@ impl RenameBook {
         let given_modules: BTreeSet<&str> =
             self.given.modules.iter().map(|(o, _)| o.as_str()).collect();
         modules.extend(single(&self.modules, &|o| given_modules.contains(o)));
-        modules.sort_by(|a, b| {
-            (Reverse(a.0.len()), &a.0, &a.1).cmp(&(Reverse(b.0.len()), &b.0, &b.1))
-        });
-        modules.dedup();
+        sort_modules(&mut modules);
         Renames { names, modules }
     }
+}
+
+/// Module renames in the order the renamer wants them: longest old name first, then by
+/// old and new name; each once.
+pub(super) fn sort_modules(modules: &mut Vec<(String, String)>) {
+    modules.sort_by(|a, b| (Reverse(a.0.len()), &a.0, &a.1).cmp(&(Reverse(b.0.len()), &b.0, &b.1)));
+    modules.dedup();
 }
 
 /// The part of `renames` that can apply to a definition whose identifiers are `ids`,
@@ -153,9 +157,7 @@ impl State<'_, '_> {
             r.modules
                 .retain(|(old, _)| !pair.iter().any(|(po, _)| po == old));
             r.modules.extend(pair);
-            r.modules.sort_by(|a, b| {
-                (Reverse(a.0.len()), &a.0, &a.1).cmp(&(Reverse(b.0.len()), &b.0, &b.1))
-            });
+            sort_modules(&mut r.modules);
         } else {
             r.names.extend(pair);
         }

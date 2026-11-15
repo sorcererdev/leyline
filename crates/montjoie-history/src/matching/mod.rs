@@ -4,11 +4,14 @@
 //!
 //! The passes, in order (design 6.3): kept by address; equal `tree`, containers first;
 //! equal `shape`; the renames found so far; equal `shape` after renames, repeated; and
-//! similarity, the only pass that guesses. What is left is created or deleted. Files
+//! similarity, the only pass that guesses; then a container nothing matched follows its
+//! members, as a guess. What is left is created or deleted. Files
 //! are taken in path order whatever order the caller gives them, and reported in the
 //! caller's.
 
+mod classes;
 mod events;
+mod follow;
 mod passes;
 mod renames;
 mod similar;
@@ -18,6 +21,40 @@ use montjoie_lang::{ParsedFile, Renames};
 use montjoie_store::{EventKind, LineageId};
 
 use state::State;
+
+use std::cell::Cell;
+
+/// How much work matching did on this thread, for tests that check it grows linearly.
+#[doc(hidden)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct MatchWork {
+    /// Walks of a parsed definition: `shape_under`, `identifiers`, `shingles`.
+    pub walks: u64,
+    /// Of those, `shape_under` walks.
+    pub shape_walks: u64,
+    /// Index entries looked at while linking pairs of equal hashes.
+    pub probes: u64,
+    /// Pairs scored for similarity or member overlap.
+    pub scored: u64,
+}
+
+thread_local! {
+    static WORK: Cell<MatchWork> = const { Cell::new(MatchWork { walks: 0, shape_walks: 0, probes: 0, scored: 0 }) };
+}
+
+/// The work counted on this thread so far.
+#[doc(hidden)]
+pub fn match_work_on_this_thread() -> MatchWork {
+    WORK.with(Cell::get)
+}
+
+pub(crate) fn count(f: impl FnOnce(&mut MatchWork)) {
+    WORK.with(|w| {
+        let mut v = w.get();
+        f(&mut v);
+        w.set(v);
+    });
+}
 
 /// One side of a comparison: the files that differ, as they are on that side.
 pub struct Side<'a> {
@@ -109,6 +146,7 @@ pub fn match_with(
     st.derive_renames();
     st.same_shape_after_renames()?;
     st.similar()?;
+    st.follow()?;
     st.finish()
 }
 

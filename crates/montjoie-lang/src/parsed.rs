@@ -115,6 +115,13 @@ impl<'s> ParsedFile<'s> {
         &self.defs
     }
 
+    /// For tests: the budget each later question runs under, as if parsed under it. A
+    /// budget of zero seconds makes every question fail with `OverBudget`.
+    #[doc(hidden)]
+    pub fn set_budget(&mut self, budget: Budget) {
+        self.budget = budget;
+    }
+
     pub(crate) fn into_defs(self) -> FileDefs {
         self.defs
     }

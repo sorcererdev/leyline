@@ -15,18 +15,15 @@
 //! order straight from indexes of each group of equal skeletons, with the same result
 //! as listing and sorting them.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use montjoie_lang::{Hash, similarity};
+use montjoie_lang::{Hash, Renames, similarity};
 
 use super::MatchError;
+use super::classes::Node;
 use super::renames::for_definition;
 use super::state::{At, OrderKey, State};
-use crate::params::{MODULE_OVERLAP, SIMILARITY_THRESHOLD, SKELETON_FLOOR};
-
-/// A group's new definitions by name (or any name) and leading path.
-type Index = BTreeMap<(Option<String>, String), BTreeSet<At>>;
+use crate::params::{MIN_SIZE, MODULE_OVERLAP, SIMILARITY_THRESHOLD, SKELETON_FLOOR};
 
 /// A shingle and which occurrence of it in its list.
 type Token = (u64, u32);
@@ -70,99 +67,47 @@ impl State<'_, '_> {
     }
 
     /// Links the pairs scoring exactly the floor, in candidate order, each when both ends
-    /// are still free: every pair of a group, and the `listed` pairs.
-    ///
-    /// The candidate order is (same name, same path, longest common leading path), call
-    /// it the class, then the old end, then the new. So it is: for each class in turn,
-    /// for each free old definition in order, the first free new one of that class. In a
-    /// group, that is the first free member of an index of new definitions by name and
-    /// leading path: any free one of a better class would have been taken by this old
-    /// definition when that class was processed.
+    /// are still free: every pair of a group, and the `listed` pairs, without listing the
+    /// groups' pairs (see [`super::classes`]).
     fn link_at_floor(&mut self, groups: &[Group], listed: &[Scored]) {
         if groups.is_empty() && listed.is_empty() {
             return;
         }
-        // Per old definition: its group, and its listed partners.
-        let mut group_of: BTreeMap<At, usize> = BTreeMap::new();
-        let mut index: Vec<Index> = Vec::new();
-        let mut deepest = 0;
+        let mut sources: Vec<(Node, Vec<usize>)> = Vec::new();
+        let mut targets: Vec<(Node, Vec<usize>)> = Vec::new();
+        let mut source_of: BTreeMap<At, usize> = BTreeMap::new();
+        let mut target_of: BTreeMap<At, usize> = BTreeMap::new();
+        let mut source = |st: &Self, sources: &mut Vec<(Node, Vec<usize>)>, o: At| {
+            *source_of.entry(o).or_insert_with(|| {
+                sources.push((st.old_node(o, st.old.has_members(o)), Vec::new()));
+                sources.len() - 1
+            })
+        };
+        let mut target = |st: &Self, targets: &mut Vec<(Node, Vec<usize>)>, n: At| {
+            *target_of.entry(n).or_insert_with(|| {
+                targets.push((st.new_node(n, st.new.has_members(n)), Vec::new()));
+                targets.len() - 1
+            })
+        };
         for (g, group) in groups.iter().enumerate() {
-            let mut by: Index = BTreeMap::new();
-            for &n in &group.came {
-                let name = self.new.name_key(n).to_string();
-                let parts: Vec<&str> = self.new.path(n).split('/').collect();
-                deepest = deepest.max(parts.len());
-                for c in 0..=parts.len() {
-                    let prefix = parts[..c].join("/");
-                    by.entry((Some(name.clone()), prefix.clone()))
-                        .or_default()
-                        .insert(n);
-                    by.entry((None, prefix)).or_default().insert(n);
-                }
-            }
-            index.push(by);
             for &o in &group.gone {
-                group_of.insert(o, g);
+                let i = source(self, &mut sources, o);
+                sources[i].1.push(g);
+            }
+            for &n in &group.came {
+                let j = target(self, &mut targets, n);
+                targets[j].1.push(g);
             }
         }
-        let mut partners: BTreeMap<At, Vec<At>> = BTreeMap::new();
+        let mut extras = Vec::new();
         for s in listed {
-            partners.entry(s.o).or_default().push(s.n);
-        }
-        let olds: BTreeSet<At> = group_of.keys().chain(partners.keys()).copied().collect();
-        for o in &olds {
-            deepest = deepest.max(self.old.path(*o).split('/').count());
-        }
-        let mut classes = Vec::new();
-        for same_name in [true, false] {
-            classes.push((same_name, true, None));
-            for c in (0..=deepest).rev() {
-                classes.push((same_name, false, Some(c)));
+            if self.same_kind(s.o, s.n) {
+                let i = source(self, &mut sources, s.o);
+                let j = target(self, &mut targets, s.n);
+                extras.push((i, j));
             }
         }
-        for (same_name, same_path, common) in classes {
-            for &o in &olds {
-                if self.old_link(o).is_some() {
-                    continue;
-                }
-                let class = (!same_name, !same_path, Reverse(common.unwrap_or(0)));
-                let mut best: Option<At> = None;
-                if let Some(&g) = group_of.get(&o) {
-                    let parts: Vec<&str> = self.old.path(o).split('/').collect();
-                    let prefix = match common {
-                        None => Some(self.old.path(o).to_string()),
-                        Some(c) if c < parts.len() => Some(parts[..c].join("/")),
-                        Some(_) => None,
-                    };
-                    if let Some(prefix) = prefix {
-                        let name = same_name.then(|| self.old.name_key(o).to_string());
-                        if let Some(set) = index[g].get_mut(&(name, prefix)) {
-                            // Entries only ever become taken: drop them as they are met.
-                            while let Some(&n) = set.first() {
-                                if self.new_link(n).is_none() {
-                                    break;
-                                }
-                                set.pop_first();
-                            }
-                            best = set.first().copied();
-                        }
-                    }
-                }
-                for &n in partners.get(&o).into_iter().flatten() {
-                    let key = self.order_key(o, n);
-                    let of_class = match common {
-                        None => (key.0, key.1) == (class.0, class.1),
-                        Some(_) => (key.0, key.1, key.2) == class,
-                    };
-                    if of_class && self.new_link(n).is_none() && best.is_none_or(|b| n < b) {
-                        best = Some(n);
-                    }
-                }
-                if let Some(n) = best {
-                    self.link(o, n, Some(SKELETON_FLOOR));
-                }
-            }
-        }
+        self.link_classes(&sources, &targets, &extras, false, Some(SKELETON_FLOOR));
     }
 
     fn score_definitions(&mut self) -> Result<(Vec<Scored>, Vec<Group>), MatchError> {
@@ -225,10 +170,10 @@ impl State<'_, '_> {
                 index.entry(t).or_default().push(g);
             }
         }
-        let mut by_skeleton: BTreeMap<(&str, Hash), Group> = BTreeMap::new();
+        let mut by_skeleton: BTreeMap<(bool, &str, Hash), Group> = BTreeMap::new();
         for &o in &gone {
             let d = self.old.def(o);
-            let group = by_skeleton.entry((d.kind.as_str(), d.skeleton));
+            let group = by_skeleton.entry((self.old.is_module(o), d.kind.as_str(), d.skeleton));
             group
                 .or_insert_with(|| Group {
                     gone: Vec::new(),
@@ -239,7 +184,8 @@ impl State<'_, '_> {
         }
         for &n in &came {
             let d = self.new.def(n);
-            if let Some(group) = by_skeleton.get_mut(&(d.kind.as_str(), d.skeleton)) {
+            let key = (self.new.is_module(n), d.kind.as_str(), d.skeleton);
+            if let Some(group) = by_skeleton.get_mut(&key) {
                 group.came.push(n);
             }
         }
@@ -291,10 +237,13 @@ impl State<'_, '_> {
     /// Containers with members, by their direct members, not their own text: the
     /// members shared divided by the members either has (a shared member counted once,
     /// and so is a member of the same relative name on both sides), at or above
-    /// [`MODULE_OVERLAP`]. A member is shared with one on the other side of equal `tree`,
-    /// or of the same relative name and a `shape` equal under the renames known so far;
-    /// each member pairs once. A container that is tiny with everything inside it is not
-    /// scored.
+    /// [`MODULE_OVERLAP`], and only when the shared members' sizes sum to at least
+    /// [`MIN_SIZE`]. A member with no members of its own is shared with one on the other
+    /// side of equal `tree`, or of the same relative name and a `shape` equal under the
+    /// renames known so far. A member that is itself a container with members is shared
+    /// only with one equal all the way down (under those renames, or plainly), never on
+    /// its own text. Each member pairs once. A container that is tiny with everything
+    /// inside it is not scored.
     fn score_containers(&mut self) -> Result<Vec<Scored>, MatchError> {
         let base = self.book.current();
         let gone: Vec<At> = self
@@ -313,17 +262,34 @@ impl State<'_, '_> {
         let mut theirs: BTreeMap<At, Vec<Member>> = BTreeMap::new();
         let mut by_tree: BTreeMap<Hash, Vec<At>> = BTreeMap::new();
         let mut by_name: BTreeMap<(String, Hash), Vec<At>> = BTreeMap::new();
+        let mut by_deep: BTreeMap<Hash, Vec<At>> = BTreeMap::new();
         for &n in &came {
             let mut members = Vec::new();
-            for &d in &self.new.info(n).children {
-                let def = &self.new.files[n.0].defs[d];
-                let own = self.new.files[n.0].info[d].own.clone();
-                by_tree.entry(def.tree).or_default().push(n);
-                by_name.entry((own.clone(), def.shape)).or_default().push(n);
+            for d in self.new.info(n).children.clone() {
+                let at = (n.0, d);
+                let def = self.new.def(at);
+                let (own, tree, shape) = (self.new.info(at).own.clone(), def.tree, def.shape);
+                by_tree.entry(tree).or_default().push(n);
+                let (shape, deep) = if self.new.has_members(at) {
+                    let deep: Vec<Hash> = self
+                        .new
+                        .deep(at, &Renames::default())?
+                        .into_iter()
+                        .collect();
+                    for &h in &deep {
+                        by_deep.entry(h).or_default().push(n);
+                    }
+                    (None, deep)
+                } else {
+                    by_name.entry((own.clone(), shape)).or_default().push(n);
+                    (Some(shape), Vec::new())
+                };
                 members.push(Member {
                     own,
-                    tree: def.tree,
-                    shape: Some(def.shape),
+                    tree,
+                    shape,
+                    deep,
+                    size: self.new.info(at).whole_size,
                 });
             }
             theirs.insert(n, members);
@@ -334,14 +300,24 @@ impl State<'_, '_> {
             let mut ours = Vec::new();
             for c in self.old.info(o).children.clone() {
                 let at = (o.0, c);
-                let ids = self.old.identifiers(at)?.to_vec();
-                let shape = self
-                    .old
-                    .shape_under_memo(at, &for_definition(&base, &ids, sep))?;
+                let (shape, deep) = if self.old.has_members(at) {
+                    let mut deep: Vec<Hash> = Vec::new();
+                    deep.extend(self.old.deep(at, &base)?);
+                    deep.extend(self.old.deep(at, &Renames::default())?);
+                    deep.sort();
+                    deep.dedup();
+                    (None, deep)
+                } else {
+                    let ids = self.old.identifiers(at)?.to_vec();
+                    let r = for_definition(&base, &ids, sep);
+                    (self.old.shape_under(at, &r)?, Vec::new())
+                };
                 ours.push(Member {
-                    own: self.old.files[o.0].info[c].own.clone(),
-                    tree: self.old.files[o.0].defs[c].tree,
+                    own: self.old.info(at).own.clone(),
+                    tree: self.old.def(at).tree,
                     shape,
+                    deep,
+                    size: self.old.info(at).whole_size,
                 });
             }
             let mut partners: Vec<At> = Vec::new();
@@ -350,6 +326,9 @@ impl State<'_, '_> {
                 if let Some(shape) = m.shape {
                     partners.extend(by_name.get(&(m.own.clone(), shape)).into_iter().flatten());
                 }
+                for h in &m.deep {
+                    partners.extend(by_deep.get(h).into_iter().flatten());
+                }
             }
             partners.sort_unstable();
             partners.dedup();
@@ -357,11 +336,12 @@ impl State<'_, '_> {
                 let Some(members) = theirs.get(&n) else {
                     continue;
                 };
+                super::count(|w| w.scored += 1);
                 if !self.same_kind(o, n) || bound(ours.len(), members.len()) < MODULE_OVERLAP {
                     continue;
                 }
-                let score = overlap(&ours, members);
-                if score >= MODULE_OVERLAP {
+                let (score, size) = overlap(&ours, members);
+                if score >= MODULE_OVERLAP && size >= u64::from(MIN_SIZE) {
                     scored.push(Scored {
                         score,
                         key: self.order_key(o, n),
@@ -375,49 +355,68 @@ impl State<'_, '_> {
     }
 }
 
-/// A direct member as container scoring sees it: its relative name, its `tree`, and its
-/// `shape` (on the old side, under the renames known so far).
+/// A direct member as container scoring sees it: its relative name, its `tree`; for one
+/// with no members its `shape`, for a container with members its hashes all the way
+/// down (on the old side under the renames known so far, and plainly); and its size
+/// with everything inside it.
 struct Member {
     own: String,
     tree: Hash,
     shape: Option<Hash>,
+    deep: Vec<Hash>,
+    size: u64,
 }
 
-/// Shared members over the members either side has. Each old member, in order, pairs
-/// with the first unpaired new member it shares (the same name first); then each one
-/// left with an unpaired new member of the same name, which is counted once but not
-/// shared.
-fn overlap(ours: &[Member], theirs: &[Member]) -> f64 {
+impl Member {
+    /// Whether an old member (`self`) is shared with a new one.
+    fn shares(&self, new: &Member) -> bool {
+        if self.tree == new.tree {
+            return true;
+        }
+        match (self.shape, new.shape) {
+            (Some(a), Some(b)) => self.own == new.own && a == b,
+            (None, None) => self.deep.iter().any(|h| new.deep.contains(h)),
+            _ => false,
+        }
+    }
+}
+
+/// Shared members over the members either side has, and the shared members' sizes
+/// summed. Each old member, in order, pairs with the first unpaired new member it shares
+/// (the same name first); then each one left with an unpaired new member of the same
+/// name, which is counted once but not shared.
+fn overlap(ours: &[Member], theirs: &[Member]) -> (f64, u64) {
     let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    let mut by_tree: BTreeMap<Hash, Vec<usize>> = BTreeMap::new();
+    let mut by_hash: BTreeMap<Hash, Vec<usize>> = BTreeMap::new();
     for (j, t) in theirs.iter().enumerate() {
         by_name.entry(t.own.as_str()).or_default().push(j);
-        by_tree.entry(t.tree).or_default().push(j);
+        by_hash.entry(t.tree).or_default().push(j);
+        for &h in &t.deep {
+            by_hash.entry(h).or_default().push(j);
+        }
     }
     let mut used = vec![false; theirs.len()];
     let mut paired = vec![false; ours.len()];
-    let mut shared = 0usize;
+    let (mut shared, mut size) = (0usize, 0u64);
     for (i, m) in ours.iter().enumerate() {
         let same_name = by_name.get(m.own.as_str()).into_iter().flatten().copied();
         let pick = same_name
             .clone()
-            .find(|&j| {
-                !used[j]
-                    && (theirs[j].tree == m.tree
-                        || (m.shape.is_some() && theirs[j].shape == m.shape))
-            })
+            .find(|&j| !used[j] && m.shares(&theirs[j]))
             .or_else(|| {
-                by_tree
-                    .get(&m.tree)
-                    .into_iter()
+                std::iter::once(&m.tree)
+                    .chain(&m.deep)
+                    .filter_map(|h| by_hash.get(h))
                     .flatten()
                     .copied()
-                    .find(|&j| !used[j])
+                    .filter(|&j| !used[j] && m.shares(&theirs[j]))
+                    .min()
             });
         if let Some(j) = pick {
             used[j] = true;
             paired[i] = true;
             shared += 1;
+            size = size.saturating_add(m.size);
         }
     }
     let mut named = 0usize;
@@ -432,10 +431,11 @@ fn overlap(ours: &[Member], theirs: &[Member]) -> f64 {
         }
     }
     let union = (ours.len() + theirs.len()).saturating_sub(shared + named);
-    match union {
+    let score = match union {
         0 => 0.0,
         u => shared as f64 / u as f64,
-    }
+    };
+    (score, size)
 }
 
 /// Each shingle with the number of times it occurred before it in the sorted list.

@@ -9,7 +9,8 @@ mod walk;
 
 pub use ignore::IgnoreSet;
 pub use matching::{
-    EventDraft, MatchError, Matching, Origin, Outcome, Side, SideFile, match_commit, match_with,
+    EventDraft, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile, match_commit,
+    match_with, match_work_on_this_thread,
 };
 pub use repo::{BlobId, Change, CommitId, Repo, TreeFile, TreeListing, tree_reads_on_this_thread};
 pub use syntactic::{DefAt, IndexSummary, defs_at, index_tree};
