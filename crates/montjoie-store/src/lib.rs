@@ -34,4 +34,7 @@ pub enum StoreError {
     Foreign(String),
     #[error("stored data is invalid: {0}; the store is a cache: delete it, or pass --store")]
     Corrupt(String),
+    /// A record handed to the store that it refuses to write.
+    #[error("invalid record: {0}")]
+    Invalid(String),
 }

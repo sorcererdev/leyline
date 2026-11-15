@@ -77,7 +77,7 @@ CREATE TABLE events (
     from_name TEXT,
     renaming TEXT NOT NULL,
     copied_from BLOB,
-    guess REAL,
+    guess INTEGER, -- the f64's bits, so -0.0 and every other value survive exactly
     PRIMARY KEY (lineage, ord, seq)
 ) WITHOUT ROWID;
 ";
@@ -186,6 +186,7 @@ fn is_unreadable(e: &rusqlite::Error) -> bool {
     match e {
         rusqlite::Error::InvalidColumnType(..)
         | rusqlite::Error::FromSqlConversionFailure(..)
+        | rusqlite::Error::Utf8Error(..)
         | rusqlite::Error::IntegralValueOutOfRange(..) => true,
         rusqlite::Error::SqliteFailure(f, _) => matches!(
             f.code,

@@ -183,7 +183,7 @@ fn a_put_is_all_or_nothing() {
             assert!(reader.file_state(&c, "p").unwrap().is_some());
             break;
         }
-        if handle.is_finished() && n == 1000 {
+        if handle.is_finished() {
             break;
         }
     }
@@ -441,11 +441,224 @@ fn unreadable_rows_are_corrupt_not_a_panic() {
 fn a_version_two_store_is_rebuilt() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s.db");
-    drop(SqliteStore::open(&path, LANGS).unwrap());
+    let c = oid(1, 20);
+    {
+        let mut store = SqliteStore::open(&path, LANGS).unwrap();
+        store.begin_lineages(&[1; 32]).unwrap();
+        let mut rec = record(&c);
+        rec.events = vec![event(1, &c, 0, EventKind::Created)];
+        store.put_commit(&rec).unwrap();
+        store
+            .put_blob_defs(&[(
+                vec![9; 20],
+                FileDefs {
+                    language: "lang".into(),
+                    norm_version: 1,
+                    defs: vec![],
+                },
+            )])
+            .unwrap();
+    }
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.pragma_update(None, "user_version", 2).unwrap();
     drop(conn);
     let mut store = SqliteStore::open(&path, LANGS).unwrap();
     store.begin_lineages(&[1; 32]).unwrap();
-    assert!(!store.has_commit(&oid(1, 20)).unwrap());
+    assert!(!store.has_commit(&c).unwrap());
+    assert_eq!(store.events(lid(1)).unwrap(), vec![]);
+    assert_eq!(store.blob_defs(&[9; 20], "lang").unwrap(), None);
+    drop(store);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let v: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 3);
+}
+
+fn stored_state(dir: &tempfile::TempDir) -> (Oid, rusqlite::Connection) {
+    let c = oid(1, 20);
+    let mut store = open(dir);
+    let mut rec = record(&c);
+    rec.states = vec![FileState {
+        path: "p".into(),
+        blob: oid(9, 20),
+        lineages: vec![lid(1)],
+    }];
+    rec.events = vec![event(1, &c, 0, EventKind::Created)];
+    store.put_commit(&rec).unwrap();
+    drop(store);
+    (
+        c,
+        rusqlite::Connection::open(dir.path().join("s.db")).unwrap(),
+    )
+}
+
+#[test]
+fn wrongly_typed_or_non_utf8_values_are_corrupt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (c, conn) = stored_state(&dir);
+    let store = open(&dir);
+    conn.execute("UPDATE file_states SET lineages = 'text'", [])
+        .unwrap();
+    assert!(matches!(
+        store.file_state(&c, "p"),
+        Err(StoreError::Corrupt(_))
+    ));
+    conn.execute("UPDATE events SET path = CAST(x'ff80' AS TEXT)", [])
+        .unwrap();
+    assert!(matches!(store.events(lid(1)), Err(StoreError::Corrupt(_))));
+    conn.execute("UPDATE events SET path = 'p', kind = x'01'", [])
+        .unwrap();
+    assert!(matches!(store.events(lid(1)), Err(StoreError::Corrupt(_))));
+    conn.execute("UPDATE commit_parents SET parent = 'text'", [])
+        .unwrap();
+    assert!(matches!(
+        store.commit_parents(&c),
+        Err(StoreError::Corrupt(_))
+    ));
+    conn.execute("UPDATE commits SET author_time = 'text'", [])
+        .unwrap();
+    assert!(matches!(
+        store.commit_parents(&c),
+        Err(StoreError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn a_nan_guess_is_rejected_and_other_floats_round_trip_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir);
+    let c = oid(1, 20);
+    let mut rec = record(&c);
+    rec.events = vec![event(1, &c, 0, EventKind::Created)];
+    rec.events[0].guess = Some(f64::NAN);
+    assert!(matches!(
+        store.put_commit(&rec),
+        Err(StoreError::Invalid(_))
+    ));
+    assert!(!store.has_commit(&c).unwrap());
+    let values = [
+        -0.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        5e-324,
+        f64::MIN_POSITIVE / 3.0,
+        0.0,
+    ];
+    rec.events = values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let mut e = event(1, &c, i as u32, EventKind::Created);
+            e.guess = Some(*v);
+            e
+        })
+        .collect();
+    store.put_commit(&rec).unwrap();
+    let got = store.events(lid(1)).unwrap();
+    assert_eq!(got.len(), values.len());
+    for (e, v) in got.iter().zip(values) {
+        assert_eq!(e.guess.unwrap().to_bits(), v.to_bits());
+    }
+}
+
+#[test]
+fn invalid_records_are_refused_before_anything_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir);
+    let c = oid(1, 20);
+    let state = |p: &str, blob: Oid| FileState {
+        path: p.into(),
+        blob,
+        lineages: vec![],
+    };
+    let mut cases: Vec<CommitRecord> = Vec::new();
+    cases.push(record(&Oid(vec![1; 19])));
+    cases.push(record(&Oid(vec![])));
+    let mut r = record(&c);
+    r.parents = vec![oid(2, 20), Oid(vec![3; 21])];
+    cases.push(r);
+    let mut r = record(&c);
+    r.states = vec![state("p", Oid(vec![9; 7]))];
+    cases.push(r);
+    let mut r = record(&c);
+    r.events = vec![event(1, &oid(2, 20), 0, EventKind::Created)];
+    cases.push(r);
+    let mut r = record(&c);
+    r.states = vec![state("p", oid(9, 20)), state("p", oid(10, 20))];
+    cases.push(r);
+    let mut r = record(&c);
+    r.events = vec![
+        event(1, &c, 0, EventKind::Created),
+        event(1, &c, 0, EventKind::Moved),
+    ];
+    cases.push(r);
+    for (i, r) in cases.iter().enumerate() {
+        assert!(
+            matches!(store.put_commit(r), Err(StoreError::Invalid(_))),
+            "case {i}"
+        );
+        assert!(!store.has_commit(&r.commit).unwrap(), "case {i}");
+        assert_eq!(store.events(lid(1)).unwrap(), vec![], "case {i}");
+    }
+    // The same lineage with the same seq in different commits, and a shared path across
+    // commits, are fine.
+    let mut a = record(&c);
+    a.events = vec![event(1, &c, 0, EventKind::Created)];
+    a.states = vec![state("p", oid(9, 20))];
+    let c2 = oid(2, 32);
+    let mut b = record(&c2);
+    b.events = vec![event(1, &c2, 0, EventKind::Moved)];
+    b.states = vec![state("p", oid(9, 20))];
+    store.put_commit(&a).unwrap();
+    store.put_commit(&b).unwrap();
+}
+
+#[test]
+fn nul_bytes_and_extreme_times_round_trip_and_blobs_may_be_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir);
+    let blob = oid(9, 20);
+    for (n, time) in [(1u8, i64::MIN), (2, i64::MAX)] {
+        let c = oid(n, 20);
+        let mut rec = record(&c);
+        rec.author_time = time;
+        rec.states = vec![
+            FileState {
+                path: "a\0b".into(),
+                blob: blob.clone(),
+                lineages: vec![lid(1)],
+            },
+            FileState {
+                path: "c".into(),
+                blob: blob.clone(),
+                lineages: vec![lid(2), lid(3)],
+            },
+        ];
+        let mut e = event(1, &c, 0, EventKind::Renamed);
+        e.path = "x\0y".into();
+        e.name = "\0n\0".into();
+        e.from = Some(("f\0".into(), "\0g".into()));
+        e.renaming = vec![("o\0".into(), "\0p".into())];
+        rec.events = vec![e];
+        store.put_commit(&rec).unwrap();
+        assert_eq!(store.commit_parents(&c).unwrap().unwrap().1, time);
+        assert_eq!(
+            store.events(lid(1)).unwrap().last().unwrap(),
+            &rec.events[0]
+        );
+        assert_eq!(
+            store.file_state(&c, "a\0b").unwrap().unwrap(),
+            rec.states[0]
+        );
+        assert_eq!(store.file_state(&c, "c").unwrap().unwrap(), rec.states[1]);
+    }
+    assert_eq!(
+        store.states_of("a\0b", &blob).unwrap(),
+        vec![oid(1, 20), oid(2, 20)]
+    );
+    assert_eq!(
+        store.states_of("c", &blob).unwrap(),
+        vec![oid(1, 20), oid(2, 20)]
+    );
 }

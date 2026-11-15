@@ -42,7 +42,7 @@ struct RawEvent {
     from_name: Option<String>,
     renaming: String,
     copied_from: Option<Vec<u8>>,
-    guess: Option<f64>,
+    guess: Option<i64>,
 }
 
 impl RawEvent {
@@ -66,9 +66,53 @@ impl RawEvent {
             from,
             renaming,
             copied_from: self.copied_from.as_deref().map(lineage_from).transpose()?,
-            guess: self.guess,
+            guess: self.guess.map(|bits| f64::from_bits(bits as u64)),
         })
     }
+}
+
+fn check_oid(what: &str, oid: &Oid) -> Result<(), StoreError> {
+    match oid.0.len() {
+        20 | 32 => Ok(()),
+        n => Err(StoreError::Invalid(format!("{what} of {n} bytes"))),
+    }
+}
+
+/// Everything `put_commit` refuses, checked before anything is written.
+fn validate(record: &CommitRecord) -> Result<(), StoreError> {
+    check_oid("commit id", &record.commit)?;
+    for p in &record.parents {
+        check_oid("parent id", p)?;
+    }
+    let mut paths = std::collections::HashSet::new();
+    for s in &record.states {
+        check_oid("blob id", &s.blob)?;
+        if !paths.insert(s.path.as_str()) {
+            return Err(StoreError::Invalid(format!(
+                "two states for path {:?}",
+                s.path
+            )));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for e in &record.events {
+        if e.commit != record.commit {
+            return Err(StoreError::Invalid(
+                "event names a different commit than its record".into(),
+            ));
+        }
+        if e.guess.is_some_and(f64::is_nan) {
+            return Err(StoreError::Invalid("event guess is NaN".into()));
+        }
+        if !seen.insert((e.lineage, e.seq)) {
+            return Err(StoreError::Invalid(format!(
+                "two events with seq {} for lineage {}",
+                e.seq,
+                e.lineage.short()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn insert_commit(tx: &Transaction, record: &CommitRecord) -> Result<(), StoreError> {
@@ -118,7 +162,7 @@ fn insert_commit(tx: &Transaction, record: &CommitRecord) -> Result<(), StoreErr
                 e.from.as_ref().map(|f| f.1.as_str()),
                 renaming,
                 e.copied_from.as_ref().map(|l| l.0.as_slice()),
-                e.guess,
+                e.guess.map(|g| g.to_bits() as i64),
             ])?;
         }
     }
@@ -155,6 +199,7 @@ impl LineageStore for SqliteStore {
     }
 
     fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError> {
+        validate(record)?;
         let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
         let present: bool = tx
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM commits WHERE commit_id = ?1)")?
@@ -168,22 +213,22 @@ impl LineageStore for SqliteStore {
     }
 
     fn commit_parents(&self, commit: &Oid) -> Result<Option<(Vec<Oid>, i64)>, StoreError> {
-        let time: Option<i64> = self
-            .conn
-            .prepare_cached("SELECT author_time FROM commits WHERE commit_id = ?1")?
-            .query_row([&commit.0], |r| r.get(0))
-            .optional()
-            .map_err(read_err)?;
-        let Some(time) = time else {
-            return Ok(None);
-        };
+        // One statement, so the commit's time and parents come from one snapshot.
         let mut stmt = self.conn.prepare_cached(
-            "SELECT parent FROM commit_parents WHERE commit_id = ?1 ORDER BY idx",
+            "SELECT c.author_time, p.parent FROM commits c
+             LEFT JOIN commit_parents p ON p.commit_id = c.commit_id
+             WHERE c.commit_id = ?1 ORDER BY p.idx",
         )?;
-        let parents = stmt
-            .query_map([&commit.0], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
+        let rows = stmt
+            .query_map([&commit.0], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()
             .map_err(read_err)?;
+        let Some(&(time, _)) = rows.first() else {
+            return Ok(None);
+        };
+        let parents = rows.into_iter().filter_map(|(_, p)| p.map(Oid)).collect();
         Ok(Some((parents, time)))
     }
 
