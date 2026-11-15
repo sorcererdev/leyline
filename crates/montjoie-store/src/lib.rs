@@ -1,15 +1,18 @@
 //! The store: a per-blob cache of extracted definitions behind the `Store` trait.
 
+mod lineage;
 mod oid;
 mod sqlite;
+mod sqlite_lineage;
 
 use montjoie_lang::FileDefs;
 
+pub use lineage::{CommitRecord, Event, EventKind, FileState, LineageId, LineageStore};
 pub use oid::Oid;
 pub use sqlite::SqliteStore;
 
 /// The on-disk schema version. A file with any other version is rebuilt.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 pub trait Store {
     /// The cached definitions of a blob under a language, if present.

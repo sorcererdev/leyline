@@ -1414,8 +1414,10 @@ dependencies = [
 name = "montjoie-store"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "montjoie-lang",
  "rusqlite",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

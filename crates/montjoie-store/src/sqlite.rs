@@ -42,6 +42,44 @@ CREATE TABLE defs (
 ) WITHOUT ROWID;
 CREATE INDEX defs_by_shape ON defs (shape);
 CREATE INDEX defs_by_skeleton ON defs (skeleton);
+CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE commits (
+    commit_id BLOB PRIMARY KEY,
+    ord INTEGER NOT NULL UNIQUE,
+    author_time INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE commit_parents (
+    commit_id BLOB NOT NULL,
+    idx INTEGER NOT NULL,
+    parent BLOB NOT NULL,
+    PRIMARY KEY (commit_id, idx)
+) WITHOUT ROWID;
+CREATE TABLE file_states (
+    commit_id BLOB NOT NULL,
+    path TEXT NOT NULL,
+    blob BLOB NOT NULL,
+    lineages BLOB NOT NULL,
+    PRIMARY KEY (commit_id, path)
+) WITHOUT ROWID;
+CREATE INDEX file_states_by_path_blob ON file_states (path, blob);
+CREATE TABLE events (
+    lineage BLOB NOT NULL,
+    ord INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    commit_id BLOB NOT NULL,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    name TEXT NOT NULL,
+    from_path TEXT,
+    from_name TEXT,
+    renaming TEXT NOT NULL,
+    copied_from BLOB,
+    guess REAL,
+    PRIMARY KEY (lineage, ord, seq)
+) WITHOUT ROWID;
 ";
 
 impl From<rusqlite::Error> for StoreError {
@@ -51,7 +89,7 @@ impl From<rusqlite::Error> for StoreError {
 }
 
 pub struct SqliteStore {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl SqliteStore {
@@ -159,7 +197,7 @@ fn is_unreadable(e: &rusqlite::Error) -> bool {
 
 /// An error reading a stored row: invalid data is `Corrupt`, whose message says how to
 /// recover; anything else is the database's own error.
-fn read_err(e: rusqlite::Error) -> StoreError {
+pub(crate) fn read_err(e: rusqlite::Error) -> StoreError {
     if is_unreadable(&e) {
         StoreError::Corrupt(e.to_string())
     } else {

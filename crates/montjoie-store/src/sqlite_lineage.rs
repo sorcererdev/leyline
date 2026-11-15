@@ -1,0 +1,245 @@
+//! `LineageStore` over SQLite. A file's lineage ids are one BLOB of concatenated 16-byte
+//! ids (a file can have thousands of definitions); an event's `renaming` list is JSON text.
+
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+
+use crate::sqlite::read_err;
+use crate::{
+    CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, SqliteStore,
+    StoreError,
+};
+
+const PARAMS_KEY: &str = "lineage_params";
+
+fn corrupt(what: impl std::fmt::Display) -> StoreError {
+    StoreError::Corrupt(what.to_string())
+}
+
+fn lineage_from(bytes: &[u8]) -> Result<LineageId, StoreError> {
+    let arr: [u8; 16] = bytes
+        .try_into()
+        .map_err(|_| corrupt(format!("lineage id of {} bytes", bytes.len())))?;
+    Ok(LineageId(arr))
+}
+
+fn lineages_from(bytes: &[u8]) -> Result<Vec<LineageId>, StoreError> {
+    if !bytes.len().is_multiple_of(16) {
+        return Err(corrupt(format!("lineage list of {} bytes", bytes.len())));
+    }
+    let (chunks, _) = bytes.as_chunks::<16>();
+    Ok(chunks.iter().map(|c| LineageId(*c)).collect())
+}
+
+/// An event row as stored, before it is checked.
+struct RawEvent {
+    lineage: Vec<u8>,
+    commit: Vec<u8>,
+    seq: i64,
+    kind: String,
+    path: String,
+    name: String,
+    from_path: Option<String>,
+    from_name: Option<String>,
+    renaming: String,
+    copied_from: Option<Vec<u8>>,
+    guess: Option<f64>,
+}
+
+impl RawEvent {
+    fn into_event(self) -> Result<Event, StoreError> {
+        let kind = EventKind::parse(&self.kind)
+            .ok_or_else(|| corrupt(format!("unknown event kind {:?}", self.kind)))?;
+        let from = match (self.from_path, self.from_name) {
+            (Some(p), Some(n)) => Some((p, n)),
+            (None, None) => None,
+            _ => return Err(corrupt("event with half a `from`")),
+        };
+        let renaming: Vec<(String, String)> = serde_json::from_str(&self.renaming)
+            .map_err(|e| corrupt(format!("event renaming: {e}")))?;
+        Ok(Event {
+            lineage: lineage_from(&self.lineage)?,
+            commit: Oid(self.commit),
+            seq: u32::try_from(self.seq).map_err(|_| corrupt("event seq out of range"))?,
+            kind,
+            path: self.path,
+            name: self.name,
+            from,
+            renaming,
+            copied_from: self.copied_from.as_deref().map(lineage_from).transpose()?,
+            guess: self.guess,
+        })
+    }
+}
+
+fn insert_commit(tx: &Transaction, record: &CommitRecord) -> Result<(), StoreError> {
+    let ord: i64 = tx
+        .prepare_cached("SELECT COALESCE(MAX(ord), 0) + 1 FROM commits")?
+        .query_row([], |r| r.get(0))?;
+    tx.prepare_cached("INSERT INTO commits (commit_id, ord, author_time) VALUES (?1, ?2, ?3)")?
+        .execute(params![record.commit.0, ord, record.author_time])?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO commit_parents (commit_id, idx, parent) VALUES (?1, ?2, ?3)",
+        )?;
+        for (i, parent) in record.parents.iter().enumerate() {
+            stmt.execute(params![record.commit.0, i as i64, parent.0])?;
+        }
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO file_states (commit_id, path, blob, lineages) VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for s in &record.states {
+            let mut packed = Vec::with_capacity(s.lineages.len() * 16);
+            for l in &s.lineages {
+                packed.extend_from_slice(&l.0);
+            }
+            stmt.execute(params![record.commit.0, s.path, s.blob.0, packed])?;
+        }
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO events (lineage, ord, seq, commit_id, kind, path, name, from_path,
+                                 from_name, renaming, copied_from, guess)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?;
+        for e in &record.events {
+            let renaming = serde_json::to_string(&e.renaming)
+                .map_err(|err| corrupt(format!("event renaming: {err}")))?;
+            stmt.execute(params![
+                e.lineage.0.as_slice(),
+                ord,
+                e.seq,
+                e.commit.0,
+                e.kind.as_str(),
+                e.path,
+                e.name,
+                e.from.as_ref().map(|f| f.0.as_str()),
+                e.from.as_ref().map(|f| f.1.as_str()),
+                renaming,
+                e.copied_from.as_ref().map(|l| l.0.as_slice()),
+                e.guess,
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+impl LineageStore for SqliteStore {
+    fn begin_lineages(&mut self, params: &[u8; 32]) -> Result<(), StoreError> {
+        let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
+        let recorded: Option<Vec<u8>> = tx
+            .query_row("SELECT value FROM meta WHERE key = ?1", [PARAMS_KEY], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(read_err)?;
+        if recorded.as_deref() != Some(params.as_slice()) {
+            for table in ["events", "file_states", "commit_parents", "commits"] {
+                tx.execute(&format!("DELETE FROM {table}"), [])?;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                params![PARAMS_KEY, params.as_slice()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn has_commit(&self, commit: &Oid) -> Result<bool, StoreError> {
+        self.conn
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM commits WHERE commit_id = ?1)")?
+            .query_row([&commit.0], |r| r.get(0))
+            .map_err(read_err)
+    }
+
+    fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError> {
+        let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
+        let present: bool = tx
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM commits WHERE commit_id = ?1)")?
+            .query_row([&record.commit.0], |r| r.get(0))?;
+        if present {
+            return Ok(());
+        }
+        insert_commit(&tx, record)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn commit_parents(&self, commit: &Oid) -> Result<Option<(Vec<Oid>, i64)>, StoreError> {
+        let time: Option<i64> = self
+            .conn
+            .prepare_cached("SELECT author_time FROM commits WHERE commit_id = ?1")?
+            .query_row([&commit.0], |r| r.get(0))
+            .optional()
+            .map_err(read_err)?;
+        let Some(time) = time else {
+            return Ok(None);
+        };
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT parent FROM commit_parents WHERE commit_id = ?1 ORDER BY idx",
+        )?;
+        let parents = stmt
+            .query_map([&commit.0], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(read_err)?;
+        Ok(Some((parents, time)))
+    }
+
+    fn file_state(&self, commit: &Oid, path: &str) -> Result<Option<FileState>, StoreError> {
+        let row: Option<(Vec<u8>, Vec<u8>)> = self
+            .conn
+            .prepare_cached(
+                "SELECT blob, lineages FROM file_states WHERE commit_id = ?1 AND path = ?2",
+            )?
+            .query_row(params![commit.0, path], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(read_err)?;
+        row.map(|(blob, packed)| {
+            Ok(FileState {
+                path: path.to_string(),
+                blob: Oid(blob),
+                lineages: lineages_from(&packed)?,
+            })
+        })
+        .transpose()
+    }
+
+    fn states_of(&self, path: &str, blob: &Oid) -> Result<Vec<Oid>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.commit_id FROM file_states s JOIN commits c ON c.commit_id = s.commit_id
+             WHERE s.path = ?1 AND s.blob = ?2 ORDER BY c.ord",
+        )?;
+        stmt.query_map(params![path, blob.0], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(read_err)
+    }
+
+    fn events(&self, lineage: LineageId) -> Result<Vec<Event>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT lineage, commit_id, seq, kind, path, name, from_path, from_name, renaming,
+                    copied_from, guess
+             FROM events WHERE lineage = ?1 ORDER BY ord, seq",
+        )?;
+        let rows = stmt
+            .query_map([lineage.0.as_slice()], |r| {
+                Ok(RawEvent {
+                    lineage: r.get(0)?,
+                    commit: r.get(1)?,
+                    seq: r.get(2)?,
+                    kind: r.get(3)?,
+                    path: r.get(4)?,
+                    name: r.get(5)?,
+                    from_path: r.get(6)?,
+                    from_name: r.get(7)?,
+                    renaming: r.get(8)?,
+                    copied_from: r.get(9)?,
+                    guess: r.get(10)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(read_err)?;
+        rows.into_iter().map(RawEvent::into_event).collect()
+    }
+}
