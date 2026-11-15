@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use montjoie_lang::{Definition, Hash, Language, OverBudget, ParsedFile, Renames, by_name};
 
-use super::renames::RenameBook;
+use super::renames::{RenameBook, for_definition};
 use super::{MatchError, Side};
 use crate::params::MIN_SIZE;
 
@@ -52,6 +52,15 @@ pub(super) struct Table<'s, 'a> {
     pub canon: Vec<usize>,
     identifiers: Vec<Vec<Option<Vec<String>>>>,
     shingles: Vec<Vec<Option<Vec<u64>>>>,
+    /// `shape_under` answers already asked, by definition and renames.
+    under: BTreeMap<(At, RenameKey), Option<Hash>>,
+}
+
+/// Renames as a map key.
+pub(super) type RenameKey = (BTreeMap<String, String>, Vec<(String, String)>);
+
+pub(super) fn rename_key(r: &Renames) -> RenameKey {
+    (r.names.clone(), r.modules.clone())
 }
 
 impl<'s, 'a> Table<'s, 'a> {
@@ -79,6 +88,7 @@ impl<'s, 'a> Table<'s, 'a> {
         Table {
             identifiers: files.iter().map(|f| vec![None; f.defs.len()]).collect(),
             shingles: files.iter().map(|f| vec![None; f.defs.len()]).collect(),
+            under: BTreeMap::new(),
             files,
             caller,
             canon,
@@ -163,6 +173,94 @@ impl<'s, 'a> Table<'s, 'a> {
         parsed
             .shape_under(at.1, renames)
             .map_err(|OverBudget| self.budget(at))
+    }
+
+    /// [`Table::shape_under`], remembered.
+    pub fn shape_under_memo(
+        &mut self,
+        at: At,
+        renames: &Renames,
+    ) -> Result<Option<Hash>, MatchError> {
+        if renames.is_empty() {
+            return Ok(Some(self.def(at).shape));
+        }
+        let key = (at, rename_key(renames));
+        if let Some(h) = self.under.get(&key) {
+            return Ok(*h);
+        }
+        let h = self.shape_under(at, renames)?;
+        self.under.insert(key, h);
+        Ok(h)
+    }
+
+    /// A container with members: some definition's container is it.
+    pub fn has_members(&self, at: At) -> bool {
+        !self.info(at).children.is_empty()
+    }
+
+    /// It and everything inside it, containers before their members.
+    pub fn subtree(&self, at: At) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut stack = vec![at.1];
+        while let Some(i) = stack.pop() {
+            out.push(i);
+            stack.extend(self.files[at.0].info[i].children.iter().rev());
+        }
+        out
+    }
+
+    /// The identifiers of it and everything inside it, sorted, each once.
+    pub fn subtree_identifiers(&mut self, at: At) -> Result<Vec<String>, MatchError> {
+        let mut all = Vec::new();
+        for i in self.subtree(at) {
+            all.extend_from_slice(self.identifiers((at.0, i))?);
+        }
+        all.sort();
+        all.dedup();
+        Ok(all)
+    }
+
+    /// A hash of it all the way down under `renames`: its `shape` under the renames that
+    /// apply to it, then each direct member by own name, its kind and its own such hash.
+    /// Two containers with equal hashes have equal text under the renames and the same
+    /// members by relative name, each equal all the way down; member order aside.
+    pub fn deep(&mut self, at: At, renames: &Renames) -> Result<Option<Hash>, MatchError> {
+        let sep = self.separator(at.0);
+        let order = self.subtree(at);
+        let mut hashes: BTreeMap<usize, Hash> = BTreeMap::new();
+        for &i in order.iter().rev() {
+            let x = (at.0, i);
+            let r = if renames.is_empty() {
+                Renames::default()
+            } else {
+                let ids = self.identifiers(x)?.to_vec();
+                for_definition(renames, &ids, sep)
+            };
+            let Some(own) = self.shape_under_memo(x, &r)? else {
+                return Ok(None);
+            };
+            let mut members: Vec<(&str, &str, Hash)> = Vec::new();
+            for &c in &self.files[at.0].info[i].children {
+                let Some(&h) = hashes.get(&c) else {
+                    return Ok(None);
+                };
+                let info = &self.files[at.0].info[c];
+                members.push((info.own.as_str(), self.files[at.0].defs[c].kind.as_str(), h));
+            }
+            members.sort();
+            let mut h = blake3::Hasher::new();
+            h.update(b"montjoie\0deep\0");
+            h.update(&own.0);
+            for (name, kind, hash) in members {
+                h.update(name.as_bytes());
+                h.update(&[0]);
+                h.update(kind.as_bytes());
+                h.update(&[0]);
+                h.update(&hash.0);
+            }
+            hashes.insert(i, Hash(*h.finalize().as_bytes()));
+        }
+        Ok(hashes.get(&at.1).copied())
     }
 
     /// The module names of its file's path.

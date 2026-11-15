@@ -1,5 +1,6 @@
 //! Step 6, the only pass that guesses: similarity of shingles for definitions, the
-//! overlap of member shapes for modules.
+//! overlap of direct members for containers with members (never their own text: a
+//! container's own text is its shell, which unrelated containers share).
 //!
 //! Every pair that can reach its threshold is scored, and no other: a pair of different
 //! kinds never is, nor one with a tiny end. Multiset Jaccard over shingles is set
@@ -14,12 +15,13 @@
 //! order straight from indexes of each group of equal skeletons, with the same result
 //! as listing and sorting them.
 
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{Hash, similarity};
 
 use super::MatchError;
+use super::renames::for_definition;
 use super::state::{At, OrderKey, State};
 use crate::params::{MODULE_OVERLAP, SIMILARITY_THRESHOLD, SKELETON_FLOOR};
 
@@ -49,7 +51,7 @@ impl State<'_, '_> {
     /// score, each when both ends are still free, as a guess carrying its score.
     pub fn similar(&mut self) -> Result<(), MatchError> {
         let (mut scored, groups) = self.score_definitions()?;
-        scored.extend(self.score_modules());
+        scored.extend(self.score_containers()?);
         scored.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.key.cmp(&b.key)));
         let above = scored.partition_point(|s| s.score > SKELETON_FLOOR);
         let at = scored.partition_point(|s| s.score >= SKELETON_FLOOR);
@@ -167,12 +169,12 @@ impl State<'_, '_> {
         let gone: Vec<At> = self
             .gone()
             .into_iter()
-            .filter(|&o| !self.old.is_module(o) && !self.old.tiny(o, false))
+            .filter(|&o| !self.old.has_members(o) && !self.old.tiny(o, false))
             .collect();
         let came: Vec<At> = self
             .came()
             .into_iter()
-            .filter(|&n| !self.new.is_module(n) && !self.new.tiny(n, false))
+            .filter(|&n| !self.new.has_members(n) && !self.new.tiny(n, false))
             .collect();
         if gone.is_empty() || came.is_empty() {
             return Ok((Vec::new(), Vec::new()));
@@ -260,7 +262,7 @@ impl State<'_, '_> {
             for g in partners {
                 let o = gone[g];
                 let od = self.old.def(o);
-                if od.kind != nd.kind {
+                if !self.same_kind(o, n) {
                     continue;
                 }
                 let floor = od.skeleton == nd.skeleton;
@@ -286,55 +288,153 @@ impl State<'_, '_> {
         Ok((scored, groups))
     }
 
-    /// Modules: the member `shape` hashes they share (with repeats) divided by the
-    /// number the larger has, at or above [`MODULE_OVERLAP`]. A module none of whose
-    /// definitions, itself included, reach [`MIN_SIZE`](crate::params::MIN_SIZE)
-    /// together is tiny and not scored.
-    fn score_modules(&self) -> Vec<Scored> {
-        let members = |old: bool, at: At| -> Vec<Hash> {
-            let table = if old { &self.old } else { &self.new };
-            let mut shapes: Vec<Hash> = table.files[at.0]
-                .defs
-                .get(1..)
-                .unwrap_or_default()
-                .iter()
-                .map(|d| d.shape)
-                .collect();
-            shapes.sort_unstable();
-            shapes
-        };
-        let gone: Vec<(At, Vec<Hash>)> = self
+    /// Containers with members, by their direct members, not their own text: the
+    /// members shared divided by the members either has (a shared member counted once,
+    /// and so is a member of the same relative name on both sides), at or above
+    /// [`MODULE_OVERLAP`]. A member is shared with one on the other side of equal `tree`,
+    /// or of the same relative name and a `shape` equal under the renames known so far;
+    /// each member pairs once. A container that is tiny with everything inside it is not
+    /// scored.
+    fn score_containers(&mut self) -> Result<Vec<Scored>, MatchError> {
+        let base = self.book.current();
+        let gone: Vec<At> = self
             .gone()
             .into_iter()
-            .filter(|&o| self.old.is_module(o) && !self.old.tiny(o, true))
-            .map(|o| (o, members(true, o)))
-            .filter(|(_, m)| !m.is_empty())
+            .filter(|&o| self.old.has_members(o) && !self.old.tiny(o, true))
             .collect();
-        let came: Vec<(At, Vec<Hash>)> = self
+        let came: Vec<At> = self
             .came()
             .into_iter()
-            .filter(|&n| self.new.is_module(n) && !self.new.tiny(n, true))
-            .map(|n| (n, members(false, n)))
-            .filter(|(_, m)| !m.is_empty())
+            .filter(|&n| self.new.has_members(n) && !self.new.tiny(n, true))
             .collect();
+        if gone.is_empty() || came.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut theirs: BTreeMap<At, Vec<Member>> = BTreeMap::new();
+        let mut by_tree: BTreeMap<Hash, Vec<At>> = BTreeMap::new();
+        let mut by_name: BTreeMap<(String, Hash), Vec<At>> = BTreeMap::new();
+        for &n in &came {
+            let mut members = Vec::new();
+            for &d in &self.new.info(n).children {
+                let def = &self.new.files[n.0].defs[d];
+                let own = self.new.files[n.0].info[d].own.clone();
+                by_tree.entry(def.tree).or_default().push(n);
+                by_name.entry((own.clone(), def.shape)).or_default().push(n);
+                members.push(Member {
+                    own,
+                    tree: def.tree,
+                    shape: Some(def.shape),
+                });
+            }
+            theirs.insert(n, members);
+        }
         let mut scored = Vec::new();
-        for (o, a) in &gone {
-            for (n, b) in &came {
-                if !self.same_kind(*o, *n) || bound(a.len(), b.len()) < MODULE_OVERLAP {
+        for &o in &gone {
+            let sep = self.old.separator(o.0);
+            let mut ours = Vec::new();
+            for c in self.old.info(o).children.clone() {
+                let at = (o.0, c);
+                let ids = self.old.identifiers(at)?.to_vec();
+                let shape = self
+                    .old
+                    .shape_under_memo(at, &for_definition(&base, &ids, sep))?;
+                ours.push(Member {
+                    own: self.old.files[o.0].info[c].own.clone(),
+                    tree: self.old.files[o.0].defs[c].tree,
+                    shape,
+                });
+            }
+            let mut partners: Vec<At> = Vec::new();
+            for m in &ours {
+                partners.extend(by_tree.get(&m.tree).into_iter().flatten());
+                if let Some(shape) = m.shape {
+                    partners.extend(by_name.get(&(m.own.clone(), shape)).into_iter().flatten());
+                }
+            }
+            partners.sort_unstable();
+            partners.dedup();
+            for n in partners {
+                let Some(members) = theirs.get(&n) else {
+                    continue;
+                };
+                if !self.same_kind(o, n) || bound(ours.len(), members.len()) < MODULE_OVERLAP {
                     continue;
                 }
-                let score = shared(a, b) as f64 / a.len().max(b.len()) as f64;
+                let score = overlap(&ours, members);
                 if score >= MODULE_OVERLAP {
                     scored.push(Scored {
                         score,
-                        key: self.order_key(*o, *n),
-                        o: *o,
-                        n: *n,
+                        key: self.order_key(o, n),
+                        o,
+                        n,
                     });
                 }
             }
         }
-        scored
+        Ok(scored)
+    }
+}
+
+/// A direct member as container scoring sees it: its relative name, its `tree`, and its
+/// `shape` (on the old side, under the renames known so far).
+struct Member {
+    own: String,
+    tree: Hash,
+    shape: Option<Hash>,
+}
+
+/// Shared members over the members either side has. Each old member, in order, pairs
+/// with the first unpaired new member it shares (the same name first); then each one
+/// left with an unpaired new member of the same name, which is counted once but not
+/// shared.
+fn overlap(ours: &[Member], theirs: &[Member]) -> f64 {
+    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut by_tree: BTreeMap<Hash, Vec<usize>> = BTreeMap::new();
+    for (j, t) in theirs.iter().enumerate() {
+        by_name.entry(t.own.as_str()).or_default().push(j);
+        by_tree.entry(t.tree).or_default().push(j);
+    }
+    let mut used = vec![false; theirs.len()];
+    let mut paired = vec![false; ours.len()];
+    let mut shared = 0usize;
+    for (i, m) in ours.iter().enumerate() {
+        let same_name = by_name.get(m.own.as_str()).into_iter().flatten().copied();
+        let pick = same_name
+            .clone()
+            .find(|&j| {
+                !used[j]
+                    && (theirs[j].tree == m.tree
+                        || (m.shape.is_some() && theirs[j].shape == m.shape))
+            })
+            .or_else(|| {
+                by_tree
+                    .get(&m.tree)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .find(|&j| !used[j])
+            });
+        if let Some(j) = pick {
+            used[j] = true;
+            paired[i] = true;
+            shared += 1;
+        }
+    }
+    let mut named = 0usize;
+    for (i, m) in ours.iter().enumerate() {
+        if paired[i] {
+            continue;
+        }
+        let same_name = by_name.get(m.own.as_str()).into_iter().flatten().copied();
+        if let Some(j) = same_name.clone().find(|&j| !used[j]) {
+            used[j] = true;
+            named += 1;
+        }
+    }
+    let union = (ours.len() + theirs.len()).saturating_sub(shared + named);
+    match union {
+        0 => 0.0,
+        u => shared as f64 / u as f64,
     }
 }
 
@@ -366,21 +466,4 @@ fn bound(a: usize, b: usize) -> f64 {
         0 => 1.0,
         m => a.min(b) as f64 / m as f64,
     }
-}
-
-/// The size of the multiset intersection of two sorted lists.
-fn shared<T: Ord>(a: &[T], b: &[T]) -> usize {
-    let (mut i, mut j, mut common) = (0, 0, 0);
-    while i < a.len() && j < b.len() {
-        match a[i].cmp(&b[j]) {
-            Ordering::Less => i += 1,
-            Ordering::Greater => j += 1,
-            Ordering::Equal => {
-                common += 1;
-                i += 1;
-                j += 1;
-            }
-        }
-    }
-    common
 }

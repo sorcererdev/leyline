@@ -319,9 +319,11 @@ fn a_class_moved_with_one_method_edited_reports_the_edit() {
         &[("a.py", &format!("{KEEP}\n{b}"))],
         &[("a.py", KEEP), ("b.py", &edited)],
     );
-    r.continues("b.py:B", "a.py:B");
+    // Its tree differs and its shell alone links nothing: it continues by its members,
+    // n shared and m of the same name, 1 / (2 + 2 - 1 - 1), as a guess.
+    assert_eq!(r.guess("b.py:B", "a.py:B"), 0.5);
     assert_eq!(r.events("b.py:B"), [Moved]);
-    r.continues("b.py:B.m", "a.py:B.m");
+    assert_eq!(r.guess("b.py:B.m", "a.py:B.m"), 0.5);
     assert_eq!(r.events("b.py:B.m"), [MovedWithParent, BodyChanged]);
     r.continues("b.py:B.n", "a.py:B.n");
     assert_eq!(r.events("b.py:B.n"), [MovedWithParent]);
@@ -474,10 +476,11 @@ fn a_file_moved_and_half_rewritten_continues_by_member_overlap() {
     let f3 = "def f3(s):\n    return s.strip().lower()\n";
     let f4 = "def f4(xs):\n    return sorted(xs)[0]\n";
     let f5 = "def f5(d):\n    return list(d.keys())\n";
-    let h4 = "class H4:\n    size = 3\n    name = 'h'\n";
-    let h5 = "def h5(path):\n    with open(path) as fh:\n        return fh.read()\n";
+    // f4 and f5 keep their names with other bodies: 3 shared of 5 by relative name.
+    let g4 = "def f4(path):\n    with open(path) as fh:\n        return fh.read()\n";
+    let g5 = "def f5(n):\n    while n > 1:\n        n //= 2\n    return n\n";
     let old = [f1, f2, f3, f4, f5].join("\n");
-    let new = [f1, f2, f3, h4, h5].join("\n");
+    let new = [f1, f2, f3, g4, g5].join("\n");
     let r = run(&[("a.py", &old)], &[("b.py", &new)]);
     assert_eq!(r.guess("b.py:", "a.py:"), 0.6);
     assert_eq!(r.events("b.py:"), [Moved]);
@@ -485,9 +488,12 @@ fn a_file_moved_and_half_rewritten_continues_by_member_overlap() {
         r.continues(&format!("b.py:{f}"), &format!("a.py:{f}"));
         assert_eq!(r.events(&format!("b.py:{f}")), [MovedWithParent]);
     }
-    r.created("b.py:H4");
-    r.created("b.py:h5");
-    assert!(r.is_deleted("a.py:f4") && r.is_deleted("a.py:f5"));
+    for f in ["f4", "f5"] {
+        let at = format!("b.py:{f}");
+        assert_eq!(r.guess(&at, &format!("a.py:{f}")), 0.6);
+        assert_eq!(r.events(&at), [MovedWithParent, BodyChanged]);
+    }
+    assert!(r.deleted.is_empty());
     // A guess explains nothing else: no module renames from it.
     assert!(r.modules.is_empty());
 }
@@ -502,6 +508,160 @@ fn members_carried_by_a_guessed_container_are_guesses_too() {
     assert_eq!(r.guess("b.py:f3", "a.py:f3"), s);
     assert_eq!(r.events("b.py:f3"), [MovedWithParent, BodyChanged]);
     r.continues("b.py:f1", "a.py:f1");
+}
+
+// ---- containers match by members ----
+
+/// `class Test{x}(T)` holding one method `test_{x}` that calls `{x}()`.
+fn one_method_class(x: &str) -> String {
+    format!("class Test{x}(T):\n    def test_{x}(self):\n        {x}()\n")
+}
+
+#[test]
+fn two_one_method_classes_with_the_same_base_are_not_linked() {
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{}", one_method_class("a")))],
+        &[("a.py", &format!("{KEEP}\n{}", one_method_class("b")))],
+    );
+    r.created("a.py:Testb");
+    assert!(r.is_deleted("a.py:Testa"));
+}
+
+#[test]
+fn two_one_method_classes_in_two_files_are_not_linked() {
+    let r = run(
+        &[
+            ("a.py", &format!("{KEEP}\n{}", one_method_class("a"))),
+            ("b.py", OTHER),
+        ],
+        &[
+            ("a.py", KEEP),
+            ("b.py", &format!("{OTHER}\n{}", one_method_class("b"))),
+        ],
+    );
+    r.created("b.py:Testb");
+    assert!(r.is_deleted("a.py:Testa"));
+}
+
+#[test]
+fn five_one_method_classes_replaced_by_five_others_are_not_linked() {
+    let old: Vec<String> = ["a", "b", "c", "d", "e"]
+        .iter()
+        .map(|x| one_method_class(x))
+        .collect();
+    let new: Vec<String> = ["p", "q", "r", "s", "t"]
+        .iter()
+        .map(|x| one_method_class(x))
+        .collect();
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{}", old.join("\n")))],
+        &[("a.py", &format!("{KEEP}\n{}", new.join("\n")))],
+    );
+    for x in ["p", "q", "r", "s", "t"] {
+        r.created(&format!("a.py:Test{x}"));
+    }
+    for x in ["a", "b", "c", "d", "e"] {
+        assert!(r.is_deleted(&format!("a.py:Test{x}")), "{x}");
+    }
+}
+
+#[test]
+fn two_files_with_the_same_imports_and_unrelated_functions_are_not_linked() {
+    let imports = "import os\nimport sys\nimport json\nfrom typing import Any\n\n";
+    let r = run(
+        &[(
+            "a.py",
+            &format!(
+                "{imports}def f(x):\n    return os.path.join(x, 'a')\n\ndef g(y):\n    return sys.argv[y]\n"
+            ),
+        )],
+        &[(
+            "b.py",
+            &format!(
+                "{imports}def h(z):\n    return json.dumps(z)\n\ndef k(w: Any):\n    return w is None\n"
+            ),
+        )],
+    );
+    r.created("b.py:");
+    assert!(r.is_deleted("a.py:"));
+}
+
+#[test]
+fn a_renamed_class_whose_methods_name_it_is_found_with_certainty() {
+    let old = "class Old:\n    def make(self):\n        return Old()\n";
+    let r = run(&[("a.py", old)], &[("a.py", &old.replace("Old", "New"))]);
+    r.continues("a.py:New", "a.py:Old");
+    assert_eq!(r.events("a.py:New"), [Renamed]);
+    r.continues("a.py:New.make", "a.py:Old.make");
+    // `make` changed only by the class's own rename, found in this commit.
+    assert_eq!(
+        r.events("a.py:New.make"),
+        [MovedWithParent, ReferencesUpdated]
+    );
+}
+
+const M1: &str = "    def m1(self, a):\n        return self.base + a\n";
+const M2: &str = "    def m2(self, items):\n        return [i * 2 for i in items]\n";
+const M3: &str = "    def m3(self):\n        self.count += 1\n        return self.count\n";
+const M4: &str = "    def m4(self, key):\n        return self.table.get(key, None)\n";
+const M5: &str =
+    "    def m5(self, path):\n        with open(path) as fh:\n            return fh.read()\n";
+
+#[test]
+fn a_renamed_class_with_one_method_rewritten_is_a_guess_by_member_overlap() {
+    let m3 = "    def m3(self):\n        raise NotImplementedError('later')\n";
+    let r = run(
+        &[("a.py", &format!("class A(Base):\n{M1}\n{M2}\n{M3}"))],
+        &[("a.py", &format!("class B(Base):\n{M1}\n{M2}\n{m3}"))],
+    );
+    let s = r.guess("a.py:B", "a.py:A");
+    assert_eq!(s, 2.0 / 3.0);
+    assert_eq!(r.events("a.py:B"), [Renamed]);
+    assert_eq!(r.guess("a.py:B.m3", "a.py:A.m3"), s);
+    assert_eq!(r.events("a.py:B.m3"), [MovedWithParent, BodyChanged]);
+    r.continues("a.py:B.m1", "a.py:A.m1");
+    assert_eq!(r.events("a.py:B.m1"), [MovedWithParent]);
+}
+
+#[test]
+fn a_class_keeping_one_of_five_methods_is_not_linked() {
+    let r = run(
+        &[(
+            "a.py",
+            &format!("class A(Base):\n{M1}\n{M2}\n{M3}\n{M4}\n{M5}"),
+        )],
+        &[("a.py", &format!("class B(Base):\n{M1}"))],
+    );
+    r.created("a.py:B");
+    assert!(r.is_deleted("a.py:A"));
+    // The method itself still continues, from a container that did not.
+    r.continues("a.py:B.m1", "a.py:A.m1");
+    assert_eq!(r.events("a.py:B.m1"), [Moved]);
+}
+
+#[test]
+fn a_moved_file_with_all_its_definitions_is_certain() {
+    let src = format!("import os\n\nclass C(Base):\n{M1}\n{M2}\n\n{F}");
+    let r = run(&[("a.py", &src)], &[("b.py", &src)]);
+    r.continues("b.py:", "a.py:");
+    r.continues("b.py:C", "a.py:C");
+    r.continues("b.py:C.m1", "a.py:C.m1");
+    assert_eq!(r.events("b.py:C.m1"), [MovedWithParent]);
+}
+
+#[test]
+fn a_copied_class_needs_the_same_members() {
+    let a = format!("class A(Base):\n{M1}\n{M2}");
+    let b = format!("class B(Base):\n{M1}\n{M2}");
+    let c = format!("class C(Base):\n{M3}\n{M4}");
+    let r = run(&[("a.py", &a)], &[("a.py", &format!("{a}\n{b}\n{c}"))]);
+    r.continues("a.py:A", "a.py:A");
+    assert_eq!(
+        r.origin("a.py:B"),
+        &From::Created(Some("a.py:A".to_string()))
+    );
+    // The same shell, other members: not a copy.
+    r.created("a.py:C");
 }
 
 // ---- step 7 ----
@@ -1004,6 +1164,76 @@ fn thousands_of_one_skeleton_are_matched_quickly() {
         "{:?}",
         &r.deleted[..3]
     );
+}
+
+/// `n` gone and `n` came classes of three methods, one base, other names and paths:
+/// half keep two methods and rewrite the third, half are unrelated.
+fn classes(n: usize) -> (Sources, Sources) {
+    let method = |c: &str, i: usize, m: usize| {
+        format!("    def m{m}(self, a):\n        return self.{c}{i}_{m}(a) + {m}\n")
+    };
+    let side = |prefix: &str, f: &dyn Fn(usize) -> String| {
+        (0..n.div_ceil(50))
+            .map(|k| {
+                let body: Vec<String> = (k * 50..((k + 1) * 50).min(n)).map(f).collect();
+                (format!("{prefix}/c{k}.py"), body.join("\n"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let old = side("old", &|i| {
+        format!(
+            "class Old{i}(Base):\n{}\n{}\n{}",
+            method("o", i, 1),
+            method("o", i, 2),
+            method("o", i, 3)
+        )
+    });
+    let new = side("new", &|i| {
+        if i.is_multiple_of(2) {
+            format!(
+                "class New{i}(Base):\n{}\n{}\n    def m3(self):\n        raise ValueError({i})\n",
+                method("o", i, 1),
+                method("o", i, 2)
+            )
+        } else {
+            format!(
+                "class New{i}(Base):\n{}\n{}\n{}",
+                method("n", i, 1),
+                method("n", i, 2),
+                method("n", i, 3)
+            )
+        }
+    });
+    (old, new)
+}
+
+#[test]
+fn thousands_of_classes_are_matched_by_members_quickly() {
+    let n = 2000;
+    let (seconds, r) = time(classes(n));
+    assert!(seconds < 20.0, "{seconds} s");
+    for i in 0..n {
+        let k = i / 50;
+        if i.is_multiple_of(2) {
+            let s = r.guess(
+                &format!("new/c{k}.py:New{i}"),
+                &format!("old/c{k}.py:Old{i}"),
+            );
+            assert_eq!(s, 2.0 / 3.0, "{i}");
+        } else {
+            r.created(&format!("new/c{k}.py:New{i}"));
+        }
+    }
+}
+
+/// Release timings (the same command).
+#[test]
+#[ignore]
+fn class_timings() {
+    for n in [1000, 2000, 4000] {
+        let (seconds, _) = time(classes(n));
+        println!("{n} classes of three methods: {seconds:.3} s");
+    }
 }
 
 /// Release timings: `cargo test --release -p montjoie-history --test matching -- --ignored --nocapture`.

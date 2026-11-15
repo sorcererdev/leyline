@@ -15,7 +15,8 @@ pub const SIMILARITY_THRESHOLD: f64 = 0.6;
 /// The score of two definitions with equal skeletons, when their similarity is lower.
 pub const SKELETON_FLOOR: f64 = 0.8;
 
-/// The share of member `shape` hashes at or above which a file continues another.
+/// The share of direct members at or above which a container with members (a file, a
+/// class) continues another.
 pub const MODULE_OVERLAP: f64 = 0.5;
 
 /// How many consecutive items of a `shape` text make one shingle.
