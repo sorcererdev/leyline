@@ -13,8 +13,8 @@ calls, the sword acts, the cairn shows the way.
 ## Status
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Two commands exist
-so far; the plan below is the longer road.
+each source file, and gives each one an identity based on its content. Four commands exist
+so far (`defs`, `show`, `index`, `lineage`); the plan below is the longer road.
 
 Build:
 
@@ -56,21 +56,50 @@ match exits with code 2 and lists the candidates:
 
 ```console
 $ montjoie show src/shop.py:Shop.open
-indexed 1 files (0 parsed, 1 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules
+indexed 2 files (2 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules, 0 ignored
 address   src/shop.py:Shop.open
+lineage   -
 kind      function
 language  python
 lines     13-15
 shape     f565509caeba479b7567569b18cd23c0481fa2db36414e3f50d87b015f506a50
 skeleton  43433ec9b76c68627947add28842d50b9b41a19ff6df3adfe02680a19c9d9a79
+tree      3d0d9c61046ec24a6e05982ca476c50356e910d1df2aa2d379da0fe72074631d
+size      8
 flags     none
 normalised
   (decorated_definition (decorator "@" (identifier ="staticmethod")) (function_definition "def" $self (parameters (identifier ="x")) ":" (block (return_statement "return" (identifier ="x")))))
 ```
 
-Both take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to find the
-repository from another directory. Each run first indexes the commit and reports it on
-stderr. In human output and in messages, control characters in paths, names and source
+`show` prints the definition's lineage on the line after its address: the first 12 hex
+characters of its id, or `-` while the history has not been indexed. `show` and `defs`
+never index history themselves, because that means walking every commit.
+
+`montjoie index [REV...]` indexes the history reachable from the revisions (default
+`HEAD`) and reports on stderr; a second run finds every commit done. `montjoie lineage
+TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the events in
+the life of one definition, oldest first: the author date in UTC, the commit, and what
+happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
+`references updated` and `moved with its container` events are left out unless `--all`
+asks for them. For a repository where `void_invoice` was created in
+`src/invoices/service.py`, edited, moved to `src/billing/commands.py` and renamed in one
+commit, then had a local variable renamed (the fixture of the history tests, whose clock
+puts every commit on the same day):
+
+```console
+$ montjoie lineage cancel_invoice
+indexed history: 4 commits (4 processed, 0 already done), 11 events
+lineage cc4708d26927  src/billing/commands.py:cancel_invoice
+2026-01-01  2a6c03b  created as src/invoices/service.py:void_invoice
+2026-01-01  f229f50  body changed
+2026-01-01  2f52a39  moved to src/billing/commands.py
+2026-01-01  2f52a39  renamed void_invoice -> cancel_invoice
+2026-01-01  a30de69  identifiers changed: total -> amount
+```
+
+All four take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to find the
+repository from another directory. `defs` and `show` first index the commit and report it on
+stderr; `index` and `lineage` report the history they indexed. In human output and in messages, control characters in paths, names and source
 text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send
 an escape sequence to the terminal; JSON carries every string exactly.
 

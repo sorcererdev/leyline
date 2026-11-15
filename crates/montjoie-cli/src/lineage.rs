@@ -1,0 +1,198 @@
+//! `montjoie lineage`.
+
+use std::collections::BTreeMap;
+
+use montjoie_history::{Error, events_at};
+use montjoie_lang::address;
+use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
+
+use crate::index::index_revs;
+use crate::render::{EventJson, LineageJson, clean, json};
+use crate::show::pick;
+use crate::{Env, Failure};
+
+/// `(year, month, day)` of the day `days` after 1970-01-01 (proleptic Gregorian).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// `YYYY-MM-DD` of a time in seconds since the epoch, in UTC.
+fn date(seconds: i64) -> String {
+    let (y, m, d) = civil(seconds.div_euclid(86_400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ`.
+fn timestamp(seconds: i64) -> String {
+    let in_day = seconds.rem_euclid(86_400);
+    format!(
+        "{}T{:02}:{:02}:{:02}Z",
+        date(seconds),
+        in_day / 3600,
+        in_day % 3600 / 60,
+        in_day % 60
+    )
+}
+
+fn event_address(e: &Event) -> String {
+    address(&e.path, &e.name)
+}
+
+fn from_address(e: &Event) -> Option<String> {
+    e.from.as_ref().map(|(path, name)| address(path, name))
+}
+
+/// The last `.`-separated segment of a definition's name.
+fn last_segment(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+/// The name of what contains a definition: its name without the last segment.
+fn container(name: &str) -> &str {
+    name.rsplit_once('.').map_or("", |(parent, _)| parent)
+}
+
+/// Where `source` lived when `e` copied it: its address after its last event before the
+/// commit of `e`.
+fn copy_source(
+    env: &Env,
+    store: &SqliteStore,
+    e: &Event,
+    source: LineageId,
+    at: &montjoie_history::CommitId,
+) -> Result<String, Failure> {
+    let events = events_at(&env.repo, store, source, at)?;
+    Ok(events
+        .iter()
+        .rfind(|o| o.commit != e.commit)
+        .map_or_else(|| source.short(), event_address))
+}
+
+/// What happened, as one line of text.
+fn describe(e: &Event, copied: Option<&str>) -> String {
+    let mut text = match e.kind {
+        EventKind::Created => match copied {
+            Some(from) => format!("created as {}, copied from {from}", event_address(e)),
+            None => format!("created as {}", event_address(e)),
+        },
+        EventKind::BodyChanged => "body changed".to_string(),
+        EventKind::IdentifiersChanged => {
+            let pairs: Vec<String> = e
+                .renaming
+                .iter()
+                .map(|(old, new)| format!("{old} -> {new}"))
+                .collect();
+            format!("identifiers changed: {}", pairs.join(", "))
+        }
+        EventKind::ReferencesUpdated => "references updated".to_string(),
+        EventKind::Renamed => {
+            let old = e.from.as_ref().map_or("", |(_, n)| last_segment(n));
+            format!("renamed {old} -> {}", last_segment(&e.name))
+        }
+        EventKind::Moved => match &e.from {
+            // Only the file changed: its path is enough. A change of container (another
+            // class, or none) needs the whole address.
+            Some((path, name)) if *path != e.path && container(name) == container(&e.name) => {
+                format!("moved to {}", e.path)
+            }
+            _ => format!("moved to {}", event_address(e)),
+        },
+        EventKind::MovedWithParent => {
+            format!("moved with its container to {}", event_address(e))
+        }
+        EventKind::Reordered => "members reordered".to_string(),
+        EventKind::Deleted => "deleted".to_string(),
+    };
+    if let Some(score) = e.guess {
+        text.push_str(&format!("  (guess {score:.2})"));
+    }
+    text
+}
+
+pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Result<String, Failure> {
+    let commit = env.repo.resolve(at)?;
+    let mut store = env.open_store()?;
+    index_revs(env, &mut store, &[at.to_string()])?;
+    let (defs, lineages): (Vec<_>, Vec<_>) =
+        montjoie_history::lineages_at(&env.repo, &store, &commit, &env.options)?
+            .into_iter()
+            .map(|t| (t.def, t.lineage))
+            .unzip();
+    let chosen = pick(&defs, target)?;
+    let lineage = defs
+        .iter()
+        .position(|d| std::ptr::eq(d, chosen))
+        .map(|i| lineages[i])
+        .ok_or_else(|| Failure::error("definition is out of range"))?;
+    let here = address(&chosen.path, &chosen.def.name);
+    let events = events_at(&env.repo, &store, lineage, &commit)?;
+
+    let mut times: BTreeMap<Oid, i64> = BTreeMap::new();
+    for e in &events {
+        if !times.contains_key(&e.commit) {
+            let (_, time) = store
+                .commit_parents(&e.commit)?
+                .ok_or_else(|| Failure::error(Error::HistoryNotIndexed(e.commit.to_hex())))?;
+            times.insert(e.commit.clone(), time);
+        }
+    }
+    let mut copies: Vec<Option<String>> = Vec::new();
+    for e in &events {
+        copies.push(match e.copied_from {
+            Some(source) => Some(copy_source(env, &store, e, source, &commit)?),
+            None => None,
+        });
+    }
+
+    if as_json {
+        let events = events
+            .iter()
+            .map(|e| EventJson {
+                commit: e.commit.to_hex(),
+                time: timestamp(times[&e.commit]),
+                kind: e.kind.as_str().to_string(),
+                address: event_address(e),
+                from: from_address(e),
+                renaming: e
+                    .renaming
+                    .iter()
+                    .map(|(a, b)| [a.clone(), b.clone()])
+                    .collect(),
+                copied_from: e.copied_from.map(|l| l.to_hex()),
+                guess: e.guess,
+            })
+            .collect();
+        return Ok(json(&LineageJson {
+            lineage: lineage.to_hex(),
+            address: here,
+            commit: commit.0.to_hex(),
+            events,
+        })?);
+    }
+
+    let mut out = format!("lineage {}  {}\n", lineage.short(), clean(&here));
+    for (e, copied) in events.iter().zip(&copies) {
+        let quiet = matches!(
+            e.kind,
+            EventKind::ReferencesUpdated | EventKind::MovedWithParent
+        );
+        if quiet && !all {
+            continue;
+        }
+        out.push_str(&format!(
+            "{}  {}  {}\n",
+            date(times[&e.commit]),
+            e.commit.short(),
+            clean(&describe(e, copied.as_deref()))
+        ));
+    }
+    Ok(out)
+}

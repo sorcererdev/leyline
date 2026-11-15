@@ -1,0 +1,484 @@
+//! Scripted histories through `montjoie index` and `montjoie lineage`, with golden output.
+
+use assert_cmd::Command;
+use montjoie_store::{LineageId, Oid};
+use montjoie_testkit::TestRepo;
+use serde_json::Value;
+
+const V1: &str = "def void_invoice(invoice):\n    total = invoice.balance\n    if total > 0:\n        \
+                  invoice.status = \"void\"\n    return total\n";
+const V2: &str = "def void_invoice(invoice):\n    total = invoice.balance\n    if total > 0:\n        \
+                  invoice.status = \"void\"\n        invoice.log.append(\"void\")\n    return total\n";
+const V3: &str = "def cancel_invoice(invoice):\n    total = invoice.balance\n    if total > 0:\n        \
+                  invoice.status = \"void\"\n        invoice.log.append(\"void\")\n    return total\n";
+const V4: &str = "def cancel_invoice(invoice):\n    amount = invoice.balance\n    if amount > 0:\n        \
+                  invoice.status = \"void\"\n        invoice.log.append(\"void\")\n    return amount\n";
+
+const OTHER: &str = "def lookup(key):\n    return key.strip().lower()\n";
+const OTHER2: &str = "def charge(card, cents):\n    return card.send(cents * 100)\n";
+
+struct Out {
+    stdout: String,
+    stderr: String,
+}
+
+/// `montjoie -C <repo> --store <fresh> <args>`, expecting `code`.
+fn run_in(store: &std::path::Path, r: &TestRepo, args: &[&str], code: i32) -> Out {
+    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    cmd.arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(store)
+        .args(args);
+    let out = cmd.assert().code(code).get_output().clone();
+    Out {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    }
+}
+
+fn run(r: &TestRepo, args: &[&str]) -> Out {
+    let dir = tempfile::tempdir().unwrap();
+    run_in(&dir.path().join("s.db"), r, args, 0)
+}
+
+fn lineage_id(commit: &str, path: &str, name: &str) -> LineageId {
+    LineageId::derive(&Oid::from_hex(commit).unwrap(), path, name)
+}
+
+/// A function that is created, edited, moved to another file with a new name, and then
+/// has a local renamed; the files hold other definitions, so no module moves with it.
+/// Returns the commits.
+fn invoice_history() -> (TestRepo, Vec<String>) {
+    let r = TestRepo::new();
+    r.write("src/invoices/service.py", format!("{OTHER}\n{V1}"));
+    r.write("src/billing/commands.py", OTHER2);
+    let c1 = r.commit("create");
+    r.write("src/invoices/service.py", format!("{OTHER}\n{V2}"));
+    let c2 = r.commit("log it");
+    r.write("src/invoices/service.py", OTHER);
+    r.write("src/billing/commands.py", format!("{OTHER2}\n{V3}"));
+    let c3 = r.commit("move and rename");
+    r.write("src/billing/commands.py", format!("{OTHER2}\n{V4}"));
+    let c4 = r.commit("identifiers");
+    (r, vec![c1, c2, c3, c4])
+}
+
+#[test]
+fn lineage_of_a_renamed_moved_and_edited_function() {
+    let (r, c) = invoice_history();
+    let out = run(&r, &["lineage", "cancel_invoice"]);
+    let id = lineage_id(&c[0], "src/invoices/service.py", "void_invoice");
+    let s = |i: usize| &c[i][..7];
+    let expected = format!(
+        "lineage {}  src/billing/commands.py:cancel_invoice\n\
+         2026-01-01  {}  created as src/invoices/service.py:void_invoice\n\
+         2026-01-01  {}  body changed\n\
+         2026-01-01  {}  moved to src/billing/commands.py\n\
+         2026-01-01  {}  renamed void_invoice -> cancel_invoice\n\
+         2026-01-01  {}  identifiers changed: total -> amount\n",
+        id.short(),
+        s(0),
+        s(1),
+        s(2),
+        s(2),
+        s(3),
+    );
+    assert_eq!(out.stdout, expected);
+    assert!(
+        out.stderr
+            .contains("indexed history: 4 commits (4 processed, 0 already done), "),
+        "{}",
+        out.stderr
+    );
+}
+
+const HELPER: &str =
+    "def helper(x):\n    y = x + 1\n    return y * 2\n\ndef main():\n    return helper(3)\n";
+
+fn references_repo() -> (TestRepo, String, String) {
+    let r = TestRepo::new();
+    r.write("a.py", HELPER);
+    let c1 = r.commit("create");
+    r.write("a.py", HELPER.replace("helper", "assist"));
+    let c2 = r.commit("rename helper");
+    (r, c1, c2)
+}
+
+#[test]
+fn lineage_hides_references_updated_without_all() {
+    let (r, c1, c2) = references_repo();
+    let id = lineage_id(&c1, "a.py", "main");
+    let head = format!("lineage {}  a.py:main\n", id.short());
+    let created = format!("2026-01-01  {}  created as a.py:main\n", &c1[..7]);
+    let updated = format!("2026-01-01  {}  references updated\n", &c2[..7]);
+    assert_eq!(
+        run(&r, &["lineage", "main"]).stdout,
+        format!("{head}{created}")
+    );
+    assert_eq!(
+        run(&r, &["lineage", "main", "--all"]).stdout,
+        format!("{head}{created}{updated}")
+    );
+}
+
+#[test]
+fn lineage_json_matches_the_contract() {
+    let (r, c) = invoice_history();
+    let raw = run(&r, &["lineage", "cancel_invoice", "--json"]).stdout;
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    let id = lineage_id(&c[0], "src/invoices/service.py", "void_invoice");
+    assert_eq!(v["lineage"], id.to_hex().as_str());
+    assert_eq!(v["address"], "src/billing/commands.py:cancel_invoice");
+    assert_eq!(v["commit"], c[3].as_str());
+    let kinds: Vec<&str> = v["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "created",
+            "body_changed",
+            "moved",
+            "renamed",
+            "identifiers_changed"
+        ]
+    );
+    let events = v["events"].as_array().unwrap();
+    assert_eq!(events[0]["commit"], c[0].as_str());
+    assert_eq!(events[0]["time"], "2026-01-01T00:00:00Z");
+    assert_eq!(events[0]["address"], "src/invoices/service.py:void_invoice");
+    assert_eq!(events[0]["from"], Value::Null);
+    assert_eq!(events[0]["renaming"], serde_json::json!([]));
+    assert_eq!(events[0]["copied_from"], Value::Null);
+    assert_eq!(events[0]["guess"], Value::Null);
+    assert_eq!(events[2]["from"], "src/invoices/service.py:void_invoice");
+    assert_eq!(events[2]["time"], "2026-01-01T02:00:00Z");
+    assert_eq!(
+        events[4]["renaming"],
+        serde_json::json!([["total", "amount"]])
+    );
+    assert_eq!(events[4]["time"], "2026-01-01T03:00:00Z");
+    // Key order is the contract.
+    let mut at = 0;
+    for key in ["lineage", "address", "commit", "events"] {
+        at += raw[at..].find(&format!("\"{key}\":")).unwrap() + key.len();
+    }
+    let first = &raw[raw.find("\"events\"").unwrap()..];
+    let first = &first[..first.find("}").unwrap()];
+    let mut at = 0;
+    for key in [
+        "commit",
+        "time",
+        "kind",
+        "address",
+        "from",
+        "renaming",
+        "copied_from",
+        "guess",
+    ] {
+        at += first[at..]
+            .find(&format!("\"{key}\":"))
+            .unwrap_or_else(|| panic!("key {key} missing or out of order"))
+            + key.len();
+    }
+    // JSON carries every event, whatever `--all`.
+    let (r, _, _) = references_repo();
+    let v: Value = serde_json::from_str(&run(&r, &["lineage", "main", "--json"]).stdout).unwrap();
+    assert_eq!(v["events"].as_array().unwrap().len(), 2);
+    assert_eq!(v["events"][1]["kind"], "references_updated");
+}
+
+#[test]
+fn lineage_at_an_older_revision() {
+    let (r, c) = invoice_history();
+    let out = run(&r, &["lineage", "void_invoice", "--at", "HEAD~2"]).stdout;
+    let id = lineage_id(&c[0], "src/invoices/service.py", "void_invoice");
+    assert_eq!(
+        out,
+        format!(
+            "lineage {}  src/invoices/service.py:void_invoice\n\
+             2026-01-01  {}  created as src/invoices/service.py:void_invoice\n\
+             2026-01-01  {}  body changed\n",
+            id.short(),
+            &c[0][..7],
+            &c[1][..7]
+        )
+    );
+}
+
+#[test]
+fn lineage_of_an_ambiguous_name_exits_2() {
+    let r = TestRepo::new();
+    r.write("a.py", "def f():\n    return 1\n");
+    r.write("b.py", "def f():\n    return 2\n");
+    r.commit("two");
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_in(&dir.path().join("s.db"), &r, &["lineage", "f"], 2);
+    assert_eq!(out.stdout, "");
+    assert!(
+        out.stderr
+            .contains("f matches 2 definitions:\n  a.py:f\n  b.py:f\n"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_guess_is_marked() {
+    let old = "def process(items):\n    out = []\n    for item in items:\n        if not item:\n            \
+               raise ValueError(item)\n        out.append(item.strip())\n    total = len(out)\n    \
+               return out, total\n";
+    let new = old
+        .replace("def process", "def handle")
+        .replace("raise ValueError(item)", "raise TypeError(item.name)");
+    let r = TestRepo::new();
+    r.write("a.py", old);
+    r.commit("create");
+    r.write("a.py", &new);
+    r.commit("rename and edit");
+    let out = run(&r, &["lineage", "handle"]).stdout;
+    let line = out.lines().find(|l| l.contains("renamed")).unwrap();
+    let score = line
+        .strip_prefix("2026-01-01  ")
+        .and_then(|l| l.split_once("  renamed process -> handle  (guess 0."))
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(score.len(), 2, "{line}");
+    assert!(score.bytes().all(|b| b.is_ascii_digit()), "{line}");
+}
+
+#[test]
+fn a_move_between_containers_names_the_new_address() {
+    let body = "    def run(self, n):\n        total = 0\n        for i in range(n):\n            \
+                total += i * 2\n        return total\n";
+    let r = TestRepo::new();
+    r.write(
+        "a.py",
+        format!("class A:\n{body}\nclass B:\n    def other(self):\n        return 1\n"),
+    );
+    r.commit("create");
+    r.write(
+        "a.py",
+        format!("class A:\n    pass\n\nclass B:\n    def other(self):\n        return 1\n\n{body}"),
+    );
+    r.commit("move");
+    let out = run(&r, &["lineage", "B.run"]).stdout;
+    assert!(out.contains("  moved to a.py:B.run\n"), "{out}");
+}
+
+#[test]
+fn index_reports_and_is_idempotent() {
+    let (r, _) = invoice_history();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    let first = run_in(&store, &r, &["index"], 0);
+    assert_eq!(first.stdout, "");
+    assert!(
+        first
+            .stderr
+            .starts_with("indexed history: 4 commits (4 processed, 0 already done), "),
+        "{}",
+        first.stderr
+    );
+    assert!(first.stderr.ends_with(" events\n"), "{}", first.stderr);
+    let events: u32 = first
+        .stderr
+        .rsplit_once(", ")
+        .unwrap()
+        .1
+        .trim_end()
+        .strip_suffix(" events")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(events >= 5);
+    let second = run_in(&store, &r, &["index"], 0);
+    assert_eq!(
+        second.stderr,
+        "indexed history: 4 commits (0 processed, 4 already done), 0 events\n"
+    );
+}
+
+#[test]
+fn index_json() {
+    let (r, _) = invoice_history();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    let out = run_in(&store, &r, &["index", "--json"], 0);
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(v["commits"], 4);
+    assert_eq!(v["processed"], 4);
+    assert_eq!(v["already_done"], 0);
+    assert!(v["events"].as_u64().unwrap() >= 5);
+    assert_eq!(v["shallow"], false);
+    let mut at = 0;
+    for key in ["commits", "processed", "already_done", "events", "shallow"] {
+        at += out.stdout[at..].find(&format!("\"{key}\":")).unwrap() + key.len();
+    }
+    let again = run_in(&store, &r, &["index", "--json"], 0);
+    let v: Value = serde_json::from_str(&again.stdout).unwrap();
+    assert_eq!(
+        (
+            &v["commits"],
+            &v["processed"],
+            &v["already_done"],
+            &v["events"]
+        ),
+        (
+            &Value::from(4),
+            &Value::from(0),
+            &Value::from(4),
+            &Value::from(0)
+        )
+    );
+}
+
+#[test]
+fn index_two_revisions() {
+    let r = TestRepo::new();
+    r.write("a.py", "def f():\n    return 1\n");
+    r.commit("base");
+    r.branch("feature");
+    r.switch("feature");
+    r.write("b.py", "def g():\n    return 2\n");
+    r.commit("on feature");
+    r.switch("main");
+    r.write("a.py", "def f():\n    return 3\n");
+    r.commit("on main");
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    let out = run_in(&store, &r, &["index", "main", "feature"], 0);
+    assert!(
+        out.stderr
+            .starts_with("indexed history: 3 commits (3 processed, 0 already done), "),
+        "{}",
+        out.stderr
+    );
+    let again = run_in(&store, &r, &["index", "feature"], 0);
+    assert_eq!(
+        again.stderr,
+        "indexed history: 2 commits (0 processed, 2 already done), 0 events\n"
+    );
+}
+
+#[test]
+fn show_has_the_lineage_once_indexed_and_a_dash_before() {
+    let (r, c) = invoice_history();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    let before = run_in(&store, &r, &["show", "cancel_invoice"], 0).stdout;
+    assert!(
+        before.starts_with(
+            "address   src/billing/commands.py:cancel_invoice\nlineage   -\nkind      "
+        ),
+        "{before}"
+    );
+    let json: Value =
+        serde_json::from_str(&run_in(&store, &r, &["show", "cancel_invoice", "--json"], 0).stdout)
+            .unwrap();
+    assert_eq!(json["lineage"], Value::Null);
+    run_in(&store, &r, &["index"], 0);
+    let id = lineage_id(&c[0], "src/invoices/service.py", "void_invoice");
+    let after = run_in(&store, &r, &["show", "cancel_invoice"], 0).stdout;
+    assert!(
+        after.starts_with(&format!(
+            "address   src/billing/commands.py:cancel_invoice\nlineage   {}\nkind      ",
+            id.short()
+        )),
+        "{after}"
+    );
+    let raw = run_in(&store, &r, &["show", "cancel_invoice", "--json"], 0).stdout;
+    let json: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(json["lineage"], id.to_hex().as_str());
+    // The key comes last.
+    assert!(
+        raw.trim_end()
+            .ends_with(&format!("\"lineage\": \"{}\"\n}}", id.to_hex())),
+        "{raw}"
+    );
+}
+
+#[test]
+fn a_shallow_clone_says_so() {
+    let r = TestRepo::new();
+    let mut ids = Vec::new();
+    for n in 0..4 {
+        r.write("a.py", format!("def f():\n    return {n}\n"));
+        ids.push(r.commit(&format!("c{n}")));
+    }
+    let dest = tempfile::tempdir().unwrap();
+    let clone = dest.path().join("clone");
+    r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &format!("file://{}", r.path().display()),
+        clone.to_str().unwrap(),
+    ]);
+    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    let store = dest.path().join("s.db");
+    let out = cmd
+        .arg("-C")
+        .arg(&clone)
+        .arg("--store")
+        .arg(&store)
+        .args(["lineage", "f"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.ends_with("; the history is shallow\n"), "{stderr}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let id = lineage_id(&ids[2], "a.py", "f");
+    assert_eq!(
+        stdout,
+        format!(
+            "lineage {}  a.py:f\n2026-01-01  {}  created as a.py:f\n2026-01-01  {}  body changed\n",
+            id.short(),
+            &ids[2][..7],
+            &ids[3][..7]
+        )
+    );
+    let idx = Command::cargo_bin("montjoie")
+        .unwrap()
+        .arg("-C")
+        .arg(&clone)
+        .arg("--store")
+        .arg(&store)
+        .args(["index", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let v: Value = serde_json::from_slice(&idx.stdout).unwrap();
+    assert_eq!(v["shallow"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_absolute_path_through_a_symlink_to_a_deleted_file_resolves() {
+    let r = TestRepo::new();
+    r.write("src/gone.py", "def f():\n    return 1\n");
+    r.write("src/kept.py", "def g():\n    return 2\n");
+    r.commit("two files");
+    r.remove("src/gone.py");
+    let links = tempfile::tempdir().unwrap();
+    let link = links.path().join("link");
+    std::os::unix::fs::symlink(r.path().join("src"), &link).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = link.join("gone.py");
+    let out = run_in(
+        &dir.path().join("s.db"),
+        &r,
+        &["defs", path.to_str().unwrap()],
+        0,
+    );
+    assert!(out.stdout.contains("src/gone.py:f"), "{}", out.stdout);
+    assert!(!out.stdout.contains("kept"), "{}", out.stdout);
+}

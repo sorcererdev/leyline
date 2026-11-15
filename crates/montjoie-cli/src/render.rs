@@ -64,6 +64,37 @@ pub struct ShowJson {
     #[serde(flatten)]
     pub def: DefJson,
     pub normalized: String,
+    /// The lineage's 32 hex digits; null when the history is not indexed.
+    pub lineage: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct IndexJson {
+    pub commits: u32,
+    pub processed: u32,
+    pub already_done: u32,
+    pub events: u32,
+    pub shallow: bool,
+}
+
+#[derive(Serialize)]
+pub struct EventJson {
+    pub commit: String,
+    pub time: String,
+    pub kind: String,
+    pub address: String,
+    pub from: Option<String>,
+    pub renaming: Vec<[String; 2]>,
+    pub copied_from: Option<String>,
+    pub guess: Option<f64>,
+}
+
+#[derive(Serialize)]
+pub struct LineageJson {
+    pub lineage: String,
+    pub address: String,
+    pub commit: String,
+    pub events: Vec<EventJson>,
 }
 
 /// `s` safe to write to a terminal: every control character (C0, including tab and
@@ -109,12 +140,16 @@ pub fn defs_table(defs: &[&DefAt]) -> String {
     out
 }
 
-/// The `show` fields, then the normalised text indented two spaces.
-pub fn show_human(d: &DefJson, normalized: &str) -> String {
+/// The `show` fields (the lineage as its short id, or `-`), then the normalised text indented two spaces.
+pub fn show_human(d: &DefJson, normalized: &str, lineage: Option<&str>) -> String {
     let mut out = String::new();
     let mut field =
         |label: &str, value: &str| out.push_str(&format!("{label:<10}{}\n", clean(value)));
     field("address", &d.address);
+    field(
+        "lineage",
+        &lineage.map_or("-".to_string(), |l| l[..12.min(l.len())].to_string()),
+    );
     field("kind", &d.kind);
     field("language", &d.language);
     field("lines", &format!("{}-{}", d.start_line, d.end_line));

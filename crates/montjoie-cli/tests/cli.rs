@@ -292,9 +292,10 @@ fn show_json_carries_the_normalised_text() {
     let (r, _) = shop_repo();
     let raw = stdout_of(&r, &["show", "src/shop.py:Shop.open", "--json"]);
     let v: Value = serde_json::from_str(&raw).unwrap();
-    assert_in_order(&raw, &["address", "partial", "normalized"]);
-    assert_eq!(v.as_object().unwrap().len(), 15);
-    assert_in_order(&raw, &["partial", "tree", "size", "normalized"]);
+    assert_in_order(&raw, &["address", "partial", "normalized", "lineage"]);
+    assert_eq!(v.as_object().unwrap().len(), 16);
+    assert_in_order(&raw, &["partial", "tree", "size", "normalized", "lineage"]);
+    assert_eq!(v["lineage"], Value::Null);
     assert_eq!(v["address"], "src/shop.py:Shop.open");
     assert!(v["normalized"].as_str().unwrap().contains("$self"));
 }
@@ -520,12 +521,12 @@ fn show_exact_address_beats_a_name() {
     r.commit("x");
     let out = stdout_of(&r, &["show", "x.py"]);
     assert!(
-        out.starts_with("address   x.py\nkind      module\n"),
+        out.starts_with("address   x.py\nlineage   -\nkind      module\n"),
         "{out}"
     );
     let out = stdout_of(&r, &["show", "x.py:x.py"]);
     assert!(
-        out.starts_with("address   x.py:x.py\nkind      function\n"),
+        out.starts_with("address   x.py:x.py\nlineage   -\nkind      function\n"),
         "{out}"
     );
 }

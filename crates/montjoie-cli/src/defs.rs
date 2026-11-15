@@ -17,10 +17,14 @@ fn within(file: &str, path: &str) -> bool {
 /// Where the command runs from, as a `/`-separated path from the root of the working
 /// tree: empty at the root, in a bare repository, or outside the working tree.
 fn prefix(ix: &Indexed) -> String {
-    let Some(work) = ix.repo.work_dir() else {
+    let Some(work) = ix.env.repo.work_dir() else {
         return String::new();
     };
-    let start = ix.start.canonicalize().unwrap_or_else(|_| ix.start.clone());
+    let start = ix
+        .env
+        .start
+        .canonicalize()
+        .unwrap_or_else(|_| ix.env.start.clone());
     let Ok(rel) = start.strip_prefix(&work) else {
         return String::new();
     };
@@ -50,6 +54,27 @@ fn join(base: &str, path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// `path` with symlinks resolved as far as it exists: the longest existing ancestor is
+/// canonicalised and the rest, which may be a file that is in a commit but not on disk,
+/// is appended as written.
+fn canonical(path: &Path) -> std::path::PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(done) = at.canonicalize() {
+            return rest.iter().rev().fold(done, |p, c| p.join(c));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                at = parent;
+            }
+            // `..` at the end, or the root itself: nothing more to resolve.
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 /// PATH as typed, resolved to a path from the root of the repository: relative to the
 /// directory the command runs from when that is inside the working tree, else to the
 /// root. An absolute PATH must be inside the working tree.
@@ -57,10 +82,8 @@ fn repo_path(ix: &Indexed, path: &str) -> Result<String, Failure> {
     let outside = || Failure::error(format!("path is outside the repository: {path}"));
     let as_path = Path::new(path);
     if as_path.is_absolute() {
-        let work = ix.repo.work_dir().ok_or_else(outside)?;
-        let full = as_path
-            .canonicalize()
-            .unwrap_or_else(|_| as_path.to_path_buf());
+        let work = ix.env.repo.work_dir().ok_or_else(outside)?;
+        let full = canonical(as_path);
         let rel = full.strip_prefix(&work).map_err(|_| outside())?;
         let mut parts = Vec::new();
         for c in rel.components() {

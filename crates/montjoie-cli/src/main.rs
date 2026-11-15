@@ -1,9 +1,12 @@
-//! The `montjoie` binary: `defs` and `show`.
+//! The `montjoie` binary: `defs`, `show`, `index` and `lineage`.
 
 mod defs;
+mod index;
+mod lineage;
 mod render;
 mod show;
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,8 +14,9 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use montjoie_history::{
     CommitId, DefAt, Error, IgnoreSet, IndexSummary, Options, Repo, defs_at, index_tree,
+    lineages_at,
 };
-use montjoie_store::SqliteStore;
+use montjoie_store::{LineageId, SqliteStore};
 
 #[derive(Parser)]
 #[command(
@@ -60,6 +64,29 @@ enum Command {
         /// The revision to read.
         #[arg(long, default_value = "HEAD")]
         at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Index the history reachable from some revisions, so lineages can be read.
+    Index {
+        /// The revisions whose history to index; `HEAD` when none.
+        #[arg(value_name = "REV")]
+        revs: Vec<String>,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the events in the life of one definition: edits, renames, moves.
+    Lineage {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Also show `references updated` and `moved with its container` events.
+        #[arg(long)]
+        all: bool,
         /// Write JSON.
         #[arg(long)]
         json: bool,
@@ -128,35 +155,65 @@ fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<
     })
 }
 
-/// A repository with its commit's definitions, indexed.
-pub struct Indexed {
+/// Where a command runs and what it reads with: the repository, the indexing options and
+/// the store's path.
+pub struct Env {
     /// The directory the command runs from: `-C DIR`, or the current directory.
     pub start: PathBuf,
     pub repo: Repo,
+    pub options: Options,
+    pub store_path: PathBuf,
+}
+
+impl Env {
+    fn new(cli: &Cli) -> Result<Env, Failure> {
+        let start = cli
+            .dir
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let repo = Repo::discover(&start)?;
+        let options = options(&repo, cli.ignore_file.as_deref(), cli.file_budget)?;
+        let store_path = cli
+            .store
+            .clone()
+            .unwrap_or_else(|| repo.default_store_path());
+        Ok(Env {
+            start,
+            repo,
+            options,
+            store_path,
+        })
+    }
+
+    pub fn open_store(&self) -> Result<SqliteStore, Failure> {
+        let languages: Vec<(&str, u32)> = montjoie_lang::all()
+            .iter()
+            .map(|l| (l.name, l.config.normalization_version))
+            .collect();
+        Ok(SqliteStore::open(&self.store_path, &languages)?)
+    }
+}
+
+/// A repository with its commit's definitions, indexed.
+pub struct Indexed {
+    pub env: Env,
     pub commit: CommitId,
     pub defs: Vec<DefAt>,
     pub summary: IndexSummary,
+    /// Each definition's lineage by (path, index in its file); `None` when the history
+    /// was not looked for, or has not been indexed.
+    pub lineages: Option<BTreeMap<(String, u32), LineageId>>,
 }
 
-fn load(cli: &Cli, rev: &str) -> Result<Indexed, Failure> {
-    let start = cli
-        .dir
-        .clone()
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."));
-    let repo = Repo::discover(&start)?;
-    let commit = repo.resolve(rev)?;
-    let options = options(&repo, cli.ignore_file.as_deref(), cli.file_budget)?;
-    let store_path = cli
-        .store
-        .clone()
-        .unwrap_or_else(|| repo.default_store_path());
-    let languages: Vec<(&str, u32)> = montjoie_lang::all()
-        .iter()
-        .map(|l| (l.name, l.config.normalization_version))
-        .collect();
-    let mut store = SqliteStore::open(&store_path, &languages)?;
-    let summary = index_tree(&repo, &mut store, &commit, &options)?;
+/// The commit's definitions, indexed. With `with_lineages`, also their lineages when the
+/// history has been indexed (`montjoie index`, `montjoie lineage`); this never indexes
+/// history itself.
+fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
+    let env = Env::new(cli)?;
+    let commit = env.repo.resolve(rev)?;
+    let mut store = env.open_store()?;
+    let summary = index_tree(&env.repo, &mut store, &commit, &env.options)?;
     eprintln!(
         "indexed {} files ({} parsed, {} cached); skipped {} large, {} with non-UTF-8 paths, \
          {} symlinks, {} submodules, {} ignored",
@@ -169,20 +226,43 @@ fn load(cli: &Cli, rev: &str) -> Result<Indexed, Failure> {
         summary.skipped_submodules,
         summary.skipped_ignored,
     );
-    let defs = defs_at(&repo, &store, &commit, &options)?;
+    let defs = defs_at(&env.repo, &store, &commit, &env.options)?;
+    let lineages = if with_lineages {
+        match lineages_at(&env.repo, &store, &commit, &env.options) {
+            Ok(tracked) => Some(
+                tracked
+                    .into_iter()
+                    .map(|t| ((t.def.path, t.def.index), t.lineage))
+                    .collect(),
+            ),
+            Err(Error::HistoryNotIndexed(_)) => None,
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        None
+    };
     Ok(Indexed {
-        start,
-        repo,
+        env,
         commit,
         defs,
         summary,
+        lineages,
     })
 }
 
 fn run(cli: Cli) -> Result<String, Failure> {
     match &cli.command {
-        Command::Defs { path, at, json } => defs::run(load(&cli, at)?, path.as_deref(), *json),
-        Command::Show { target, at, json } => show::run(load(&cli, at)?, target, *json),
+        Command::Defs { path, at, json } => {
+            defs::run(load(&cli, at, false)?, path.as_deref(), *json)
+        }
+        Command::Show { target, at, json } => show::run(load(&cli, at, true)?, target, *json),
+        Command::Index { revs, json } => index::run(&Env::new(&cli)?, revs, *json),
+        Command::Lineage {
+            target,
+            at,
+            all,
+            json,
+        } => lineage::run(&Env::new(&cli)?, target, at, *all, *json),
     }
 }
 

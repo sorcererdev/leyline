@@ -1,7 +1,8 @@
-//! `montjoie show`.
+//! `montjoie show`, and the resolution of a target that `lineage` shares.
 
 use montjoie_history::DefAt;
 use montjoie_lang::{Idents, address, by_name, normalized_text};
+use montjoie_store::LineageId;
 
 use crate::render::{DefJson, ShowJson, clean, json, show_human};
 use crate::{Failure, Indexed};
@@ -52,33 +53,46 @@ fn resolve<'a>(defs: &'a [DefAt], target: &str) -> Vec<&'a DefAt> {
         .collect()
 }
 
-pub fn run(ix: Indexed, target: &str, as_json: bool) -> Result<String, Failure> {
-    let found = resolve(&ix.defs, target);
-    let d = match found.as_slice() {
-        [] => {
-            return Err(Failure {
-                code: 2,
-                message: format!("no definition matches {}", clean(target)),
-            });
-        }
-        [one] => *one,
+/// The one definition `target` names; exit code 2 with the candidates when it names none
+/// or several.
+pub fn pick<'a>(defs: &'a [DefAt], target: &str) -> Result<&'a DefAt, Failure> {
+    let found = resolve(defs, target);
+    match found.as_slice() {
+        [] => Err(Failure {
+            code: 2,
+            message: format!("no definition matches {}", clean(target)),
+        }),
+        [one] => Ok(one),
         many => {
             let mut message = format!("{} matches {} definitions:", clean(target), many.len());
             for m in many {
                 message.push_str("\n  ");
                 message.push_str(&clean(&address(&m.path, &m.def.name)));
             }
-            return Err(Failure { code: 2, message });
+            Err(Failure { code: 2, message })
         }
-    };
+    }
+}
+
+pub fn run(ix: Indexed, target: &str, as_json: bool) -> Result<String, Failure> {
+    let d = pick(&ix.defs, target)?;
+    let lineage = ix
+        .lineages
+        .as_ref()
+        .and_then(|l| l.get(&(d.path.clone(), d.index)))
+        .map(LineageId::to_hex);
     let lang = by_name(&d.language).ok_or_else(|| Failure::error("unknown language"))?;
-    let source = ix.repo.read_blob(&d.blob)?;
+    let source = ix.env.repo.read_blob(&d.blob)?;
     let normalized = normalized_text(lang, &source, d.index as usize, Idents::Keep)
         .ok_or_else(|| Failure::error("definition is out of range"))?;
     let def = DefJson::new(d);
     if as_json {
-        Ok(json(&ShowJson { def, normalized })?)
+        Ok(json(&ShowJson {
+            def,
+            normalized,
+            lineage,
+        })?)
     } else {
-        Ok(show_human(&def, &normalized))
+        Ok(show_human(&def, &normalized, lineage.as_deref()))
     }
 }

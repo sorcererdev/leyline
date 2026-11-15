@@ -91,12 +91,84 @@ before `normalized`), then:
 - `normalized`: the definition's normalised text with identifiers kept: the text `shape`
   hashes, except that bytes of the source that are not valid UTF-8 are shown as U+FFFD
   while the hash is computed from the raw bytes (see [Hash input](#hash-input)).
+- `lineage`: the definition's lineage id, 32 hex digits, or `null` when the history
+  reachable from the revision has not been indexed (`montjoie index`, or `montjoie
+  lineage`). `show` does not index history itself.
 
 `TARGET` is tried as an exact address, then as a name (the full name or its last
 `.`-separated segment, each also without a `#2`-style ordinal, so `top` finds `top` and
 `top#2` while `top#2` finds only `top#2`), then as a hex prefix of six or more characters of a `shape` or
 `skeleton`; the first tier that matches anything decides. Matching nothing or several
 definitions exits with code 2 and writes nothing to stdout.
+
+## `montjoie index [REV...] --json`
+
+Indexes the history reachable from the revisions (`HEAD` when none is given) and writes
+one object; the same counts go to stderr as `indexed history: N commits (P processed, D
+already done), E events`, followed by `; the history is shallow` when it is. Without
+`--json` stdout is empty.
+
+```json
+{
+  "commits": 4,
+  "processed": 4,
+  "already_done": 0,
+  "events": 11,
+  "shallow": false
+}
+```
+
+- `commits`: the commits reachable from the revisions.
+- `processed`: of those, the commits this run wrote; `already_done`: those the store
+  already had.
+- `events`: the events written by this run, so `0` on a second run.
+- `shallow`: some commit has a parent that is not in the repository (a shallow clone); the
+  oldest commits then count as creating what they hold.
+
+## `montjoie lineage TARGET [--at REV] [--all] --json`
+
+`TARGET` is resolved among the definitions at `REV` (default `HEAD`) as for `show`
+(exit code 2 for none or several), after indexing the history reachable from `REV`. The
+events are those of the definition's lineage at `REV` and its ancestors, oldest first;
+an edit on a branch not merged into `REV` is not among them. `--all` has no effect on
+JSON, which always carries every event.
+
+```json
+{
+  "lineage": "<32 hex>",
+  "address": "src/billing/commands.py:cancel_invoice",
+  "commit": "<full id of REV>",
+  "events": [
+    {
+      "commit": "<full id>",
+      "time": "2026-03-02T09:14:00Z",
+      "kind": "created",
+      "address": "src/invoices/service.py:void_invoice",
+      "from": null,
+      "renaming": [],
+      "copied_from": null,
+      "guess": null
+    }
+  ]
+}
+```
+
+- `lineage`: the lineage id; `address`: where the definition is at `REV`.
+- `events[].commit`: the commit that caused the event; `time`: its author time in UTC,
+  `YYYY-MM-DDTHH:MM:SSZ`.
+- `kind`: one of `created`, `body_changed`, `identifiers_changed`, `references_updated`,
+  `renamed`, `moved`, `moved_with_parent`, `reordered`, `deleted`.
+- `address`: the definition's address after the event (before it, for `deleted`).
+- `from`: its address before the event, for `renamed`, `moved` and `moved_with_parent`;
+  otherwise `null`.
+- `renaming`: `[old, new]` pairs of identifiers, for `identifiers_changed`; otherwise `[]`.
+- `copied_from`: for `created`, the 32-hex lineage id of the definition it was copied
+  from, or `null`.
+- `guess`: the similarity score (a number below 1) when a similarity guess linked the
+  definition to its earlier self, else `null`.
+
+Events of one commit come in the order they were recorded. The human output shows the
+same events, leaving out `references_updated` and `moved_with_parent` unless `--all`.
 
 ## Hash input
 
@@ -145,6 +217,6 @@ Every command takes these, before or after its name:
 
 - 0: success.
 - 1: an error: one line on stderr, prefixed `montjoie: `.
-- 2: `show` matched no definition or several, or the arguments could not be parsed. The
-  messages `show` writes for exit code 2 are not prefixed and may be several lines (the
+- 2: `show` or `lineage` matched no definition or several, or the arguments could not be parsed. The
+  messages `show` and `lineage` write for exit code 2 are not prefixed and may be several lines (the
   candidates, one per line); argument errors are clap's usual usage text.
