@@ -304,17 +304,21 @@ The matching passes need more than hashes: the hash a definition would have unde
 
 ```rust
 pub struct ParsedFile<'s> { /* language, source, tree, definitions and their nodes */ }
-pub fn parse_file<'s>(lang: &'static Language, source: &'s [u8], budget: Budget) -> Result<ParsedFile<'s>, OverBudget>;
+pub fn parse_file<'s>(lang: &'s Language, source: &'s [u8], budget: Budget) -> Result<ParsedFile<'s>, OverBudget>;
 impl<'s> ParsedFile<'s> {
     pub fn defs(&self) -> &FileDefs;
-    pub fn normalized_text(&self, index: usize, idents: Idents) -> Option<String>;
+    pub fn normalized_text(&self, index: usize, idents: Idents) -> Result<Option<String>, OverBudget>;
     /// The `shape` this definition would have with the renames applied.
-    pub fn shape_under(&self, index: usize, renames: &Renames) -> Option<Hash>;
+    pub fn shape_under(&self, index: usize, renames: &Renames) -> Result<Option<Hash>, OverBudget>;
     /// Its distinct identifiers in the order the skeleton numbers them ($1, $2, …).
-    pub fn identifiers(&self, index: usize) -> Option<Vec<String>>;
+    pub fn identifiers(&self, index: usize) -> Result<Option<Vec<String>>, OverBudget>;
     /// A hash of every run of SHINGLE (3) consecutive items of its `shape` text, sorted, with repeats.
-    pub fn shingles(&self, index: usize) -> Option<Vec<u64>>;
+    pub fn shingles(&self, index: usize) -> Result<Option<Vec<u64>>, OverBudget>;
 }
+// As built (amended after Task 4's review): `Ok(None)` means only "no such definition".
+// A ParsedFile remembers its budget's duration, and each question runs under a fresh
+// deadline of that length (`Budget::restarted`), so an answer never depends on when it is
+// asked. Running out is `Err(OverBudget)`, never a silent `None`.
 
 #[derive(Default, Clone, Debug)]
 pub struct Renames {
@@ -663,10 +667,12 @@ pub struct Matching {
     pub deleted: Vec<(usize, usize)>,            // old definitions nothing continues, in order
     pub renames: Renames,                        // what this commit renamed
 }
-pub fn match_commit(old: &Side, new: &Side) -> Matching;
+pub fn match_commit(old: &Side, new: &Side) -> Result<Matching, MatchError>;
 /// The same, starting from pairs already known (each an old (file, index) and a new one) and
 /// renames already known. `match_commit` is this with neither. Used by the diff (Task 11).
-pub fn match_with(old: &Side, new: &Side, paired: &[((usize, usize), (usize, usize))], renames: Renames) -> Matching;
+pub fn match_with(old: &Side, new: &Side, paired: &[((usize, usize), (usize, usize))], renames: Renames) -> Result<Matching, MatchError>;
+/// A question to a ParsedFile ran out of budget; `path` is the file it was asked of.
+pub enum MatchError { OverBudget { path: String } }
 ```
 
 **The algorithm.** "Kind" below means `Definition::kind`; a pair is only ever formed between definitions of the same kind. "Tiny" means `size < MIN_SIZE`.
@@ -685,6 +691,8 @@ pub fn match_with(old: &Side, new: &Side, paired: &[((usize, usize), (usize, usi
 - A definition that is still present on the new side under its old address is never the source of a move (it is *kept*, so it is not in *gone*).
 - In steps 2 and 3, a tiny definition pairs only with one that has the same name or the same path. In step 6, tiny definitions are not scored at all.
 - Step 6 never pairs definitions whose kinds differ, and never pairs a module with a non-module.
+- A rename is not used for a definition that already contains its target: before calling `shape_under` for a definition, drop from the renames every `a -> b` where `b` is in that definition's `identifiers()` and `a` is too. (Otherwise two different identifiers collapse into one and a changed definition looks explained.)
+- Module renames come from `module_names` pairs. A pair whose old name has a single component also rewrites other qualified names equal to it (in Python, the name imported by `from x import b`); that is accepted, because it can only explain a change that really was made in the same commit.
 
 **Events for each continued definition**, in this order:
 - `moved` when its path, or its container's name, changed and it was not carried by a matched container; `moved_with_parent` when it was.
@@ -826,7 +834,7 @@ Each builds a scripted history with `TestRepo` and asserts lineages and events.
 - [ ] **Step 2: Run them; expect a compile failure**
 - [ ] **Step 3: Implement**
 
-Process commits one at a time in walk order (the matcher inside a commit may parse its files in parallel). Each commit is one `put_commit`.
+Process commits one at a time in walk order (the matcher inside a commit may parse its files in parallel). Each commit is one `put_commit`. A `MatchError::OverBudget { path }` from the matcher becomes `Error::OverBudget { path, seconds }`, and the commit is not written.
 
 - [ ] **Step 4: Run the tests; expect PASS**
 - [ ] **Step 5: Commit**
