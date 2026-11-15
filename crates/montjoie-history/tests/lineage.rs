@@ -936,3 +936,121 @@ fn a_deletion_on_an_unmerged_branch_does_not_hide_one_at_a_merge() {
         assert_eq!(kinds.last(), Some(&(id(&m).0, Deleted)), "{kinds:?}");
     }
 }
+
+/// (commit, kind) of a lineage's events as seen from `at`.
+fn kinds_at(h: &H, lineage: LineageId, at: &str) -> Vec<(Oid, EventKind)> {
+    events_at(&h.repo, &h.store, lineage, &h.id(at))
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.commit, e.kind))
+        .collect()
+}
+
+#[test]
+fn a_merge_that_drops_a_file_the_other_parent_never_had_deletes_its_definitions() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", G_EDITED);
+    h.r.commit("feat edits g");
+    h.r.switch("main");
+    h.r.write("n.py", "def h():\n    return 3\n");
+    let main = h.r.commit("main adds n.py");
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.remove("n.py");
+    });
+    h.index(&[&m]);
+    for name in ["", "h"] {
+        let l = h.lineage(&main, "n.py", name);
+        assert_eq!(
+            kinds_at(&h, l, &m),
+            [(h.oid(&main), Created), (h.oid(&m), Deleted)],
+            "n.py:{name}"
+        );
+    }
+}
+
+#[test]
+fn a_file_deleted_on_a_branch_is_not_deleted_again_at_the_merge() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.write("x.py", "def x():\n    return 1\n");
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.remove("x.py");
+    let fc = h.r.commit("feat deletes x.py");
+    h.r.switch("main");
+    h.r.write("a.py", F_EDITED);
+    h.r.commit("main edits a.py");
+    let m = h.r.merge("feat", "merge");
+    h.index(&[&m]);
+    for name in ["", "x"] {
+        let l = h.lineage(&base, "x.py", name);
+        assert_eq!(
+            kinds_at(&h, l, &m),
+            [(h.oid(&base), Created), (h.oid(&fc), Deleted)],
+            "x.py:{name}"
+        );
+    }
+}
+
+/// `f` large enough for similarity to follow it when it moves and changes at once,
+/// with `extra` added before its `return`; and a small `g`.
+fn summing(extra: &str) -> String {
+    format!(
+        "def f(items):\n    total = 0\n    for i in items:\n        total += i\n{extra}    return total\n\n\ndef g():\n    return 2\n"
+    )
+}
+
+/// base: a.py (f, g); feat moves a.py to b.py; main edits f.
+fn moved_on_a_branch_edited_on_main(h: &H) -> (String, String) {
+    h.r.write("a.py", summing(""));
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.mv("a.py", "b.py");
+    let fc = h.r.commit("feat moves a.py");
+    h.r.switch("main");
+    h.r.write("a.py", summing("    print(total)\n"));
+    let main = h.r.commit("main edits f");
+    (fc, main)
+}
+
+#[test]
+fn a_merge_repeats_no_move_a_parent_already_recorded() {
+    let mut h = H::new();
+    let (fc, _) = moved_on_a_branch_edited_on_main(&h);
+    let m = h.r.merge("feat", "merge");
+    assert_eq!(
+        h.r.git(&["show", &format!("{m}:b.py")]) + "\n",
+        summing("    print(total)\n")
+    );
+    h.index(&[&m]);
+    let at_m = h.events_at(&m, &m);
+    assert!(at_m.is_empty(), "{at_m:#?}");
+    let f = h.lineage(&m, "b.py", "f");
+    let moves: Vec<Oid> = events_at(&h.repo, &h.store, f, &h.id(&m))
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == MovedWithParent)
+        .map(|e| e.commit)
+        .collect();
+    assert_eq!(moves, [h.oid(&fc)]);
+}
+
+#[test]
+fn a_merge_that_rewrites_a_moved_definition_records_only_the_new_content() {
+    let mut h = H::new();
+    moved_on_a_branch_edited_on_main(&h);
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("b.py", summing("    print(total)\n    print(len(items))\n"));
+    });
+    h.index(&[&m]);
+    let f = h.lineage(&m, "b.py", "f");
+    let at_m: Vec<(LineageId, EventKind)> = h
+        .events_at(&m, &m)
+        .into_iter()
+        .map(|e| (e.lineage, e.kind))
+        .collect();
+    assert_eq!(at_m, [(f, BodyChanged)]);
+}

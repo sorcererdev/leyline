@@ -1,0 +1,230 @@
+//! The rules that apply only at a merge, each on its own. A merge is matched against
+//! its first parent like any commit; these rules make an event at a merge say only what
+//! no parent already says (design 6.2).
+//!
+//! - A changed file equal to another parent's takes that parent's state ([`inherited`]).
+//! - A new definition equal in address and `shape` to one in another parent takes that
+//!   parent's lineage, with no event ([`Versions::lineage_elsewhere`]).
+//! - A continuing definition's address events are dropped when some parent holds its
+//!   lineage at its address, and its content event when some parent holds its lineage
+//!   with its `shape` ([`Holders`]).
+//! - A `deleted` is dropped for a lineage that lives on in the merge, or whose deletion
+//!   is recorded in another parent's history ([`deletion_explained`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use montjoie_lang::{Definition, FileDefs, Language};
+use montjoie_store::{EventKind, FileState, LineageId, LineageStore, Store};
+
+use crate::lineage::commit::{blob_within_limit, required_state};
+use crate::lineage::lookup::{Graph, is_ancestor};
+use crate::{BlobId, CommitId, Error, Repo};
+
+/// The state of a changed file whose blob equals the one at the same path in another
+/// parent: the first such parent's, in parent order.
+pub(super) fn inherited<S: LineageStore>(
+    repo: &Repo,
+    store: &S,
+    graph: &mut Graph,
+    others: &[CommitId],
+    path: &str,
+    blob: &BlobId,
+) -> Result<Option<FileState>, Error> {
+    for p in others {
+        if blob_within_limit(repo, p, path)?.as_ref() == Some(blob) {
+            return Ok(Some(required_state(store, graph, p, path, blob)?));
+        }
+    }
+    Ok(None)
+}
+
+/// A file as one parent holds it: its definitions and their lineages.
+struct Version {
+    defs: FileDefs,
+    lineages: Vec<LineageId>,
+}
+
+/// A version of a file, borrowed: its definitions and their lineages, index for index.
+pub(super) type View<'v> = (&'v FileDefs, &'v [LineageId]);
+
+/// Whether the version holds `lineage` in a definition that satisfies `test`.
+fn holds((defs, lineages): View, lineage: LineageId, test: impl Fn(&Definition) -> bool) -> bool {
+    defs.defs
+        .iter()
+        .zip(lineages)
+        .any(|(d, l)| *l == lineage && test(d))
+}
+
+/// The versions of files in the parents other than the first, read once each.
+pub(super) struct Versions<'a> {
+    others: &'a [CommitId],
+    read: BTreeMap<(usize, String), Option<Version>>,
+}
+
+impl<'a> Versions<'a> {
+    pub fn new(others: &'a [CommitId]) -> Versions<'a> {
+        Versions {
+            others,
+            read: BTreeMap::new(),
+        }
+    }
+
+    /// Reads `path` in every other parent, if not read yet.
+    fn load<S: Store + LineageStore>(
+        &mut self,
+        repo: &Repo,
+        store: &S,
+        graph: &mut Graph,
+        path: &str,
+        lang: &Language,
+    ) -> Result<(), Error> {
+        for (i, parent) in self.others.iter().enumerate() {
+            let key = (i, path.to_string());
+            if self.read.contains_key(&key) {
+                continue;
+            }
+            let version = match blob_within_limit(repo, parent, path)? {
+                None => None,
+                Some(blob) => {
+                    let defs = store.blob_defs(&blob.0.0, lang.name)?.ok_or_else(|| {
+                        Error::HistoryNotIndexed(format!("{path} at {}", parent.0.to_hex()))
+                    })?;
+                    let state = required_state(store, graph, parent, path, &blob)?;
+                    Some(Version {
+                        defs,
+                        lineages: state.lineages,
+                    })
+                }
+            };
+            self.read.insert(key, version);
+        }
+        Ok(())
+    }
+
+    /// The versions of `path` in the other parents, in parent order; `load` first.
+    fn of(&self, path: &str) -> impl Iterator<Item = &Version> {
+        (0..self.others.len()).filter_map(move |i| {
+            self.read
+                .get(&(i, path.to_string()))
+                .and_then(Option::as_ref)
+        })
+    }
+
+    /// The lineage of the definition at `path`:`def.name` with `def.shape` in another
+    /// parent, the first in parent order; `None` when `first` (the first parent's
+    /// version of `path`) already has that address and `shape`, since the first parent
+    /// comes first and the matcher keeps its address.
+    ///
+    /// Known limit: when this takes another parent's lineage, the first parent's lineage
+    /// the matcher linked here (if it differs) ends with no event; the design calls it
+    /// an alias, which the store does not record.
+    pub fn lineage_elsewhere<S: Store + LineageStore>(
+        &mut self,
+        repo: &Repo,
+        store: &S,
+        graph: &mut Graph,
+        (path, lang): (&str, &Language),
+        def: &Definition,
+        first: Option<&FileDefs>,
+    ) -> Result<Option<LineageId>, Error> {
+        let same = |d: &Definition| d.name == def.name && d.shape == def.shape;
+        if first.is_some_and(|f| f.defs.iter().any(same)) {
+            return Ok(None);
+        }
+        self.load(repo, store, graph, path, lang)?;
+        Ok(self
+            .of(path)
+            .find_map(|v| v.defs.defs.iter().position(same).map(|i| v.lineages[i])))
+    }
+}
+
+/// What the parents already say about one continuing definition at a merge: whether
+/// some parent holds its lineage at its address, and whether some parent holds it with
+/// its `shape`. Only the parents' versions of the path it is at now and of the path it
+/// came from are looked at.
+pub(super) struct Holders {
+    at_address: bool,
+    with_shape: bool,
+}
+
+impl Holders {
+    /// `first` are the first parent's versions of the path the definition is at now (if
+    /// it had one) and of the path it came from; `places` the same two paths with their
+    /// language, for the other parents.
+    #[allow(clippy::too_many_arguments)]
+    pub fn find<S: Store + LineageStore>(
+        repo: &Repo,
+        store: &S,
+        graph: &mut Graph,
+        versions: &mut Versions,
+        lineage: LineageId,
+        def: &Definition,
+        first: [Option<View>; 2],
+        places: [(&str, &Language); 2],
+    ) -> Result<Holders, Error> {
+        let mut holders = Holders {
+            at_address: false,
+            with_shape: false,
+        };
+        let mut look = |v: View, here: bool| {
+            if here && holds(v, lineage, |d| d.name == def.name) {
+                holders.at_address = true;
+            }
+            if holds(v, lineage, |d| d.shape == def.shape) {
+                holders.with_shape = true;
+            }
+        };
+        for (n, v) in first.into_iter().enumerate() {
+            if let Some(v) = v {
+                look(v, n == 0);
+            }
+        }
+        for (n, (path, lang)) in places.into_iter().enumerate() {
+            versions.load(repo, store, graph, path, lang)?;
+            for v in versions.of(path) {
+                look((&v.defs, &v.lineages), n == 0);
+            }
+        }
+        Ok(holders)
+    }
+
+    /// Whether an event of this kind still says something no parent says.
+    pub fn keeps(&self, kind: EventKind) -> bool {
+        match kind {
+            EventKind::Moved | EventKind::MovedWithParent | EventKind::Renamed => !self.at_address,
+            EventKind::BodyChanged
+            | EventKind::IdentifiersChanged
+            | EventKind::ReferencesUpdated => !self.with_shape,
+            EventKind::Reordered | EventKind::Created | EventKind::Deleted => true,
+        }
+    }
+}
+
+/// Whether a `deleted` for `lineage` at a merge is already accounted for: the lineage
+/// lives on in the merge (`alive`), or it has a `deleted` event at one of the other
+/// parents or an ancestor of one.
+///
+/// Known gap: a lineage deleted on a branch, kept by an earlier merge, then dropped by a
+/// later merge's resolution gets no event at that later merge.
+pub(super) fn deletion_explained<S: LineageStore>(
+    store: &S,
+    graph: &mut Graph,
+    lineage: LineageId,
+    alive: &BTreeSet<LineageId>,
+    others: &[CommitId],
+) -> Result<bool, Error> {
+    if alive.contains(&lineage) {
+        return Ok(true);
+    }
+    for e in store.events(lineage)? {
+        if e.kind != EventKind::Deleted {
+            continue;
+        }
+        for p in others {
+            if is_ancestor(store, graph, &e.commit, &p.0)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}

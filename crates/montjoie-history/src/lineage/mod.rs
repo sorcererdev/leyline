@@ -8,6 +8,7 @@
 
 mod commit;
 mod lookup;
+mod merge;
 
 use std::cell::Cell;
 
