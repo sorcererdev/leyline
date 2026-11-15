@@ -685,6 +685,16 @@ pub enum MatchError { OverBudget { path: String } }
 6. **Similarity.** Score every remaining pair with `similarity(shingles)`, raised to `SKELETON_FLOOR` when their `skeleton` hashes are equal and it is lower. (Equal skeletons are strong evidence but not proof: in Haskell operators and constructors are identifiers, so `f = Just x` and `g = Left y` share one.) For modules, the score is instead the number of member `shape` hashes they share divided by the number either has, and the threshold is `MODULE_OVERLAP`. Take pairs at or above the threshold (`SIMILARITY_THRESHOLD`) in descending score and match each if both ends are still free. Every such match is a guess carrying its score. Matched containers bring their members as in step 2.
 7. **Left over.** A *came* definition nothing matched is `Created`; if its `shape` equals that of an old definition that survives (it is kept, or was matched to something else), it is `copied_from` that one. A *gone* definition nothing matched is deleted.
 
+**Amended during the build.** The steps above linked unrelated code when a container was compared by its own `shape`, which covers its shell only (57 one-method test classes share one). Where this block differs from the steps above, this block wins.
+
+- *Containers with members are matched by their members, never by their shell.* Step 3 skips them. Step 5 matches one only when it is equal all the way down under the renames. In step 6 every container with members (not only a module) is scored by member overlap: the direct members the two share, divided by the number either has, against `MODULE_OVERLAP`. A member with no members of its own is shared on equal name and `shape`; a member that is itself a container with members is shared only when equal all the way down. The shared members' sizes must sum to at least `MIN_SIZE`. `copied_from` for a container needs an equal `tree`.
+- *Step 6b, following the members.* After step 6, a container still unmatched continues into the unmatched container of the same kind that received its direct members by earlier steps, scored and thresholded as in step 6, deepest containers first, each target taking one source. Always a guess. Its unmatched same-named members are carried as in step 2, as guesses with its score.
+- *The tiny rule compares the full name within the file* (`Alpha.__init__`, not `__init__`). A tiny member reaches its link through its container.
+- *Renames from step 6 and 6b are never recorded* in `Renames`; mutually recursive renames therefore stay guesses.
+- *Members carried by a guessed container are guesses with the container's score.*
+- *`match_with` runs step 1 too*, on what the given pairs leave unpaired.
+- *Work is linear.* Equal-hash buckets are linked class by class (same name, then same path, then common leading path) without listing every pair, and step 5's self-reference case is one walk per definition joined on a hash with the own name replaced by a sentinel. Both are held to brute-force references in the tests, and the scaling tests count work, not time.
+
 **Choosing among candidates** (steps 2, 3, 5 and 6, when one definition could pair with several): prefer the same name; then the same path; then the longest common leading path; then the smaller `(path, index)` on the old side, then on the new. In step 6 this ordering breaks ties in score.
 
 **Rules that keep it honest:**
@@ -968,7 +978,7 @@ pub struct ChangedDef {
 pub fn semantic_diff<S: Store + LineageStore>(repo: &Repo, store: &mut S, a: &CommitId, b: &CommitId, options: &Options) -> Result<SemanticDiff, Error>;
 ```
 
-**Pairing** (design 7). Index the history reachable from both commits. Take `changed_paths(a, b)` restricted to language files not ignored. Definitions at `a` and `b` in those files that share a lineage are paired. What is left unpaired on each side goes through `match_commit`'s steps 2 to 7 between the two trees, with the renames implied by the lineage pairs as the starting `Renames`. (This second step is what pairs a function deleted and later restored.) This is `match_with` from Task 8, given the lineage pairs.
+**Pairing** (design 7). Index the history reachable from both commits. Take `changed_paths(a, b)` restricted to language files not ignored. Definitions at `a` and `b` in those files that share a lineage are paired. What is left unpaired on each side goes through `match_commit`'s steps 1 to 7 between the two trees (step 1 pairs a definition whose address exists at both ends but whose lineages differ, such as one deleted and later restored), with the renames implied by the lineage pairs as the starting `Renames`. (This second step is what pairs a function deleted and later restored.) This is `match_with` from Task 8, given the lineage pairs.
 
 **Categories.** Each pair, and each unpaired definition, lands in exactly one, tested in this order:
 

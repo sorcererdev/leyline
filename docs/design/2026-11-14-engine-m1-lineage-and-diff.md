@@ -261,8 +261,22 @@ considers what earlier passes left unmatched, and only pairs of the same kind.
    `skeleton` is a strong signal; otherwise a token-level similarity score, with a
    threshold. Every pass 3 link is recorded as a guess with its score, and shown as such.
 
-For modules, pass 3 uses the overlap of their children: a file continues another if at
-least half of their member `shape` hashes are shared (plan section 5.4, rule 2).
+**Containers are matched by their members, never by their shell** (amended in part 2).
+A container's `shape` covers its shell and counts its members without naming them (5.2),
+so two unrelated one-method classes on the same base share one. For a file, a class, or
+any other container that has members:
+
+- pass 1 uses the `tree` hash, which covers the members;
+- pass 2 requires equality all the way down under the renames;
+- pass 3 scores by overlap: the direct members the two share, divided by the number
+  either has. They match at one half or more, as a guess. A member that is itself a
+  container counts as shared only when equal all the way down, and the shared members
+  together must be above the minimum size;
+- a last pass follows the members: a container still unmatched continues into the one
+  that received at least half of its members in the earlier passes, as a guess. This is
+  what follows a file whose only class was renamed and edited in the same commit.
+
+Members of a container matched as a guess are carried as guesses with its score.
 
 Rules that keep matching honest and deterministic:
 
@@ -272,7 +286,8 @@ Rules that keep matching honest and deterministic:
   equals a surviving one, the new one is `created` with `copied from`.
 - Equal `shape` alone does not link two tiny definitions across both a rename and a
   move. Below a minimum size (the builder tunes it on the labelled set) such a pair
-  needs the same name or the same file.
+  needs the same name or the same file. The name is the full name within the file,
+  so a trivial `__init__` does not link two unrelated classes.
 - When a container is renamed or moved, its members follow as `moved with parent`.
 
 The similarity measure, the threshold and the minimum size are the builder's calls, under
