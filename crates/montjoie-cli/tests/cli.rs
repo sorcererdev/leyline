@@ -84,7 +84,7 @@ fn defs_lists_addresses_in_order() {
     assert_eq!(
         text(&o.stderr),
         "indexed 2 files (2 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, \
-         0 symlinks, 0 submodules\n"
+         0 symlinks, 0 submodules, 0 ignored\n"
     );
     let stdout = text(&o.stdout);
     let first: Vec<_> = stdout
@@ -150,6 +150,7 @@ fn defs_json_matches_the_contract() {
             "non_utf8_paths",
             "symlinks",
             "submodules",
+            "ignored",
         ],
     );
 }
@@ -175,8 +176,9 @@ fn symlinks_and_submodules_are_counted() {
     let out = cmd.assert().success();
     let o = out.get_output();
     assert!(
-        text(&o.stderr)
-            .ends_with("skipped 0 large, 0 with non-UTF-8 paths, 1 symlinks, 1 submodules\n"),
+        text(&o.stderr).ends_with(
+            "skipped 0 large, 0 with non-UTF-8 paths, 1 symlinks, 1 submodules, 0 ignored\n"
+        ),
         "{}",
         text(&o.stderr)
     );
@@ -746,4 +748,75 @@ fn a_linked_worktree_at_an_older_commit_lists_that_commit() {
     assert_eq!(older, stdout_of(&r, &["defs", "--at", "HEAD~1"]));
     let (_, newer, _) = run_in(r.path(), &["defs"]);
     assert!(newer.contains("src/util.py:added"), "{newer}");
+}
+
+#[test]
+fn the_ignore_file_at_the_root_is_read() {
+    let (r, _) = shop_repo();
+    r.write(".montjoie/ignore", "src/util.py\n");
+    let (mut cmd, _d) = run(&r, &["defs"]);
+    let out = cmd.assert().success();
+    let o = out.get_output();
+    let stdout = text(&o.stdout);
+    let addrs = addresses(&stdout);
+    assert!(
+        addrs.iter().all(|a| !a.starts_with("src/util.py")),
+        "{addrs:?}"
+    );
+    assert!(addrs.contains(&"src/shop.py"), "{addrs:?}");
+    assert!(
+        text(&o.stderr).ends_with(", 1 ignored\n"),
+        "{}",
+        text(&o.stderr)
+    );
+}
+
+#[test]
+fn ignore_file_flag_overrides_it() {
+    let (r, _) = shop_repo();
+    r.write(".montjoie/ignore", "src/util.py\n");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let flag_file = elsewhere.path().join("ignore");
+    std::fs::write(&flag_file, "src/shop.py\n").unwrap();
+    let (mut cmd, _d) = run(&r, &["--ignore-file", flag_file.to_str().unwrap(), "defs"]);
+    let out = cmd.assert().success();
+    let o = out.get_output();
+    assert_eq!(
+        addresses(&text(&o.stdout)),
+        ["src/util.py", "src/util.py:open"]
+    );
+    assert!(
+        text(&o.stderr).ends_with(", 1 ignored\n"),
+        "{}",
+        text(&o.stderr)
+    );
+}
+
+#[test]
+fn a_missing_ignore_file_flag_is_an_error() {
+    let (r, _) = shop_repo();
+    let (mut cmd, _d) = run(&r, &["--ignore-file", "nope", "defs"]);
+    let out = cmd.current_dir(r.path()).assert().code(1);
+    let o = out.get_output();
+    assert_eq!(text(&o.stdout), "");
+    let err = text(&o.stderr);
+    assert!(
+        err.starts_with("montjoie: cannot read the ignore file nope: "),
+        "{err}"
+    );
+    assert_eq!(err.lines().count(), 1, "{err}");
+}
+
+#[test]
+fn file_budget_failure_message() {
+    let (r, _) = shop_repo();
+    let (mut cmd, _d) = run(&r, &["--file-budget", "0.000000001", "defs"]);
+    let out = cmd.assert().code(1);
+    let o = out.get_output();
+    assert_eq!(text(&o.stdout), "");
+    assert_eq!(
+        text(&o.stderr),
+        "montjoie: src/shop.py took longer than 0.000000001 s to analyse; \
+         add it to .montjoie/ignore, or raise --file-budget\n"
+    );
 }

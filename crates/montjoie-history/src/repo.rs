@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gix::objs::tree::EntryKind;
 
-use crate::{Error, git_err};
+use crate::{Error, IgnoreSet, git_err};
 
 /// A commit id as 40 or 64 hex digits.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -29,6 +29,8 @@ pub struct TreeListing {
     pub skipped_symlinks: u32,
     /// Submodule entries, whose trees belong to another repository.
     pub skipped_submodules: u32,
+    /// Regular files whose paths the ignore set matches.
+    pub skipped_ignored: u32,
 }
 
 pub struct Repo {
@@ -98,7 +100,9 @@ impl Repo {
         Ok(CommitId(id.to_string()))
     }
 
-    pub fn files_at(&self, commit: &CommitId) -> Result<TreeListing, Error> {
+    /// The regular files of the commit's tree, without those `ignore` matches, which
+    /// are only counted: they are left out by path, before their blobs are looked at.
+    pub fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
         let repo = self.local();
         let id = gix::ObjectId::from_hex(commit.0.as_bytes()).map_err(git_err)?;
         let tree = repo
@@ -114,8 +118,9 @@ impl Repo {
             skipped_non_utf8: 0,
             skipped_symlinks: 0,
             skipped_submodules: 0,
+            skipped_ignored: 0,
         };
-        walk(&repo, tree, &mut listing)?;
+        walk(&repo, tree, ignore, &mut listing)?;
         listing.files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(listing)
     }
@@ -150,7 +155,12 @@ pub(crate) fn read_blob(repo: &gix::Repository, blob: &BlobId) -> Result<Vec<u8>
 
 /// Collects the regular files under `root` with an explicit stack, so depth cannot
 /// exhaust the call stack. The caller sorts the result.
-fn walk(repo: &gix::Repository, root: gix::ObjectId, out: &mut TreeListing) -> Result<(), Error> {
+fn walk(
+    repo: &gix::Repository,
+    root: gix::ObjectId,
+    ignore: &IgnoreSet,
+    out: &mut TreeListing,
+) -> Result<(), Error> {
     let mut pending: Vec<(gix::ObjectId, Vec<u8>)> = vec![(root, Vec::new())];
     while let Some((tree_id, prefix)) = pending.pop() {
         let object = repo.find_object(tree_id).map_err(git_err)?;
@@ -165,6 +175,7 @@ fn walk(repo: &gix::Repository, root: gix::ObjectId, out: &mut TreeListing) -> R
                     pending.push((entry.oid.to_owned(), path));
                 }
                 EntryKind::Blob | EntryKind::BlobExecutable => match String::from_utf8(path) {
+                    Ok(path) if ignore.is_ignored(&path) => out.skipped_ignored += 1,
                     Ok(path) => {
                         let id = entry.oid.to_owned();
                         let size = repo.find_header(id).map_err(git_err)?.size();

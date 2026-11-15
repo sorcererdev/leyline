@@ -45,6 +45,7 @@ pub struct Skipped {
     pub non_utf8_paths: u32,
     pub symlinks: u32,
     pub submodules: u32,
+    pub ignored: u32,
 }
 
 #[derive(Serialize)]

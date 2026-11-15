@@ -7,8 +7,10 @@ publish.workspace = true
 [dependencies]
 montjoie-lang = { path = "../montjoie-lang" }
 montjoie-store = { path = "../montjoie-store" }
+blake3 = "1.8"
 gix = { version = "0.90", default-features = false, features = ["sha1", "revision", "parallel"] }
 rayon = "1.12"
+ignore = "0.4"
 thiserror = "2"
 
 [dev-dependencies]

@@ -40,12 +40,13 @@
 //! placeholder = "$self" | "$hole" | "$missing" | "$" digits
 //! ```
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use tree_sitter::Node;
 
+use crate::budget::{Budget, Meter, OverBudget};
 use crate::extract::{DefNodes, Extraction, extract, parse};
 use crate::hash::{Flavor, Hash, hasher};
 use crate::registry::Language;
@@ -67,10 +68,16 @@ pub fn normalized_text(
     index: usize,
     idents: Idents,
 ) -> Option<String> {
-    let tree = parse(lang, source);
-    let extraction = extract(lang, source, &tree);
+    const UNLIMITED: &str = "an unlimited budget is never exceeded";
+    let meter = Meter::new(Budget::unlimited());
+    let Ok(tree) = parse(lang, source, Budget::unlimited()) else {
+        unreachable!("{UNLIMITED}");
+    };
+    let Ok(extraction) = extract(lang, source, &tree, &meter) else {
+        unreachable!("{UNLIMITED}");
+    };
     let mut text = String::new();
-    Walker::new(lang, source, &extraction, index)?.walk(idents, &mut text);
+    Walker::new(lang, source, &extraction, index, &meter)?.walk(idents, &mut text);
     Some(text)
 }
 
@@ -80,8 +87,9 @@ pub(crate) fn hashes(
     source: &[u8],
     extraction: &Extraction,
     index: usize,
-) -> (Hash, Hash) {
-    let Some(walker) = Walker::new(lang, source, extraction, index) else {
+    meter: &Meter,
+) -> Result<(Hash, Hash), OverBudget> {
+    let Some(walker) = Walker::new(lang, source, extraction, index, meter) else {
         unreachable!("definition index {index} out of range");
     };
     let config = &lang.config;
@@ -89,7 +97,10 @@ pub(crate) fn hashes(
     walker.walk(Idents::Keep, &mut shape);
     let mut skeleton = hasher(&config.name, config.normalization_version, Flavor::Skeleton);
     walker.walk(Idents::Indexed, &mut skeleton);
-    (shape.finalize().into(), skeleton.finalize().into())
+    if walker.over_budget.get() {
+        return Err(OverBudget);
+    }
+    Ok((shape.finalize().into(), skeleton.finalize().into()))
 }
 
 /// Where the normalised form goes: a `String` to read, or a hasher.
@@ -233,6 +244,11 @@ struct Walker<'a, 't> {
     holes: BTreeMap<usize, u32>,
     /// Node ids to their sort keys, each computed once.
     keys: RefCell<BTreeMap<usize, Rc<str>>>,
+    /// Counts the nodes walked against the file's budget.
+    meter: &'a Meter,
+    /// Set once the budget is found exceeded: every walk then stops, and what it
+    /// wrote, sort keys included, is not to be used.
+    over_budget: Cell<bool>,
 }
 
 impl<'a, 't> Walker<'a, 't> {
@@ -241,6 +257,7 @@ impl<'a, 't> Walker<'a, 't> {
         source: &'a [u8],
         extraction: &'a Extraction<'t>,
         index: usize,
+        meter: &'a Meter,
     ) -> Option<Self> {
         let kind = &extraction.defs.defs.get(index)?.kind;
         let def = extraction.nodes.get(index)?;
@@ -267,7 +284,18 @@ impl<'a, 't> Walker<'a, 't> {
             own_names,
             holes,
             keys: RefCell::new(BTreeMap::new()),
+            meter,
+            over_budget: Cell::new(false),
         })
+    }
+
+    /// Counts one step of a walk; whether the walk must stop because the budget is
+    /// exceeded.
+    fn stopped(&self) -> bool {
+        if !self.over_budget.get() && self.meter.tick().is_err() {
+            self.over_budget.set(true);
+        }
+        self.over_budget.get()
     }
 
     /// The decision for one node. Every per-node rule belongs here. Returns the node
@@ -357,7 +385,7 @@ impl<'a, 't> Walker<'a, 't> {
             let mut frames: Vec<Frame> = Vec::new();
             let mut open = self.visit(top, parent, keep, false, &mut state, sink);
             loop {
-                if sink.is_full() {
+                if sink.is_full() || self.stopped() {
                     return;
                 }
                 if let Some((node, parent)) = open.take() {

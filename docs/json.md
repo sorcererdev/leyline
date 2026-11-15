@@ -37,7 +37,13 @@ nothing is written to stdout.
       "partial": false
     }
   ],
-  "skipped": { "large": 0, "non_utf8_paths": 0, "symlinks": 0, "submodules": 0 }
+  "skipped": {
+    "large": 0,
+    "non_utf8_paths": 0,
+    "symlinks": 0,
+    "submodules": 0,
+    "ignored": 0
+  }
 }
 ```
 
@@ -61,10 +67,12 @@ nothing is written to stdout.
   followed or read.
 - `skipped.submodules`: submodule entries in the commit's tree; their contents belong to
   another repository and are not read.
+- `skipped.ignored`: files in the commit's tree that the ignore file matches, whatever
+  their names; not read. See [Options](#options).
 
 The counts are the same whether or not `PATH` narrows the list. Every run also writes
 them to stderr in one line:
-`indexed N files (P parsed, C cached); skipped L large, U with non-UTF-8 paths, S symlinks, M submodules`.
+`indexed N files (P parsed, C cached); skipped L large, U with non-UTF-8 paths, S symlinks, M submodules, I ignored`.
 
 ## `montjoie show TARGET --json`
 
@@ -100,6 +108,23 @@ valid UTF-8 are fed to the hash raw and unescaped; in `normalized` they are show
 U+FFFD. The language's grammar, its `language.toml` and `tags.scm`, and the
 engine decide the normalised text; any change to them that changes a hash comes with a new
 `normalization_version`.
+
+## Options
+
+Every command takes these, before or after its name:
+
+- `--ignore-file PATH`: leave out the files whose paths, from the root of the repository,
+  match the patterns in `PATH`, in gitignore syntax (`!` negates, a leading `/` anchors
+  to the root, a trailing `/` matches a directory and everything under it, `#` starts a
+  comment). Without it, `.montjoie/ignore` at the root of the working tree is read when it
+  exists; a bare repository has none. A file that cannot be read, or holds a pattern that
+  is not a valid glob, is an error: `montjoie: cannot read the ignore file PATH: REASON`.
+- `--file-budget SECONDS`: how long one file may take to analyse; default `10`, and `0`
+  is no limit. A file that takes longer fails the command (exit code 1) with
+  `montjoie: PATH took longer than SECONDS s to analyse; add it to .montjoie/ignore, or raise --file-budget`,
+  naming the first such file in path order among those analysed together. No file is
+  ever skipped or partly analysed for lack of time, so the output of a run that succeeds
+  does not depend on the machine.
 
 ## Exit codes
 

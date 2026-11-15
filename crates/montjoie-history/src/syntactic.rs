@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use montjoie_lang::{Definition, Language, analyze, for_path};
+use montjoie_lang::{Budget, Definition, Language, OverBudget, analyze_within, for_path};
 use montjoie_store::Store;
 use rayon::prelude::*;
 
 use crate::repo::read_blob;
-use crate::{BlobId, CommitId, Error, MAX_FILE_BYTES, Repo, TreeFile};
+use crate::{BlobId, CommitId, Error, MAX_FILE_BYTES, Options, Repo, TreeFile};
 
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct IndexSummary {
@@ -21,6 +21,8 @@ pub struct IndexSummary {
     pub skipped_symlinks: u32,
     /// Submodule entries in the tree.
     pub skipped_submodules: u32,
+    /// Regular files in the tree that the ignore set matches, whatever their names.
+    pub skipped_ignored: u32,
 }
 
 pub struct DefAt {
@@ -38,11 +40,17 @@ struct LanguageFiles {
     non_utf8: u32,
     symlinks: u32,
     submodules: u32,
+    ignored: u32,
 }
 
-/// Language files of the commit within the size limit, in path order, and what was skipped.
-fn language_files(repo: &Repo, commit: &CommitId) -> Result<LanguageFiles, Error> {
-    let listing = repo.files_at(commit)?;
+/// Language files of the commit within the size limit and not ignored, in path order,
+/// and what was skipped.
+fn language_files(
+    repo: &Repo,
+    commit: &CommitId,
+    options: &Options,
+) -> Result<LanguageFiles, Error> {
+    let listing = repo.files_at(commit, &options.ignore)?;
     let mut large = 0;
     let mut files = Vec::new();
     for file in listing.files {
@@ -61,6 +69,7 @@ fn language_files(repo: &Repo, commit: &CommitId) -> Result<LanguageFiles, Error
         non_utf8: listing.skipped_non_utf8,
         symlinks: listing.skipped_symlinks,
         submodules: listing.skipped_submodules,
+        ignored: listing.skipped_ignored,
     })
 }
 
@@ -109,31 +118,43 @@ where
 
 /// Makes sure every language file in the commit's tree has its definitions in the store.
 /// Parsed blobs are written in batches, so a run that fails or is interrupted part-way
-/// keeps the batches it finished.
+/// keeps the batches it finished. A file whose analysis takes longer than the budget
+/// fails the run with `Error::OverBudget`, naming the first such file in path order of
+/// its batch, once the rest of the batch is stored.
 pub fn index_tree(
     repo: &Repo,
     store: &mut dyn Store,
     commit: &CommitId,
+    options: &Options,
 ) -> Result<IndexSummary, Error> {
-    let listing = language_files(repo, commit)?;
+    let listing = language_files(repo, commit, options)?;
     let files = &listing.files;
+    // Blobs to parse, each under the first path it has, in path order.
     let mut missing: BTreeSet<(&BlobId, &'static str)> = BTreeSet::new();
+    let mut todo: Vec<(&BlobId, &'static str, &str)> = Vec::new();
     for (file, lang) in files {
         if !missing.contains(&(&file.blob, lang.name))
             && store.blob_defs(&file.blob.0, lang.name)?.is_none()
         {
             missing.insert((&file.blob, lang.name));
+            todo.push((&file.blob, lang.name, &file.path));
         }
     }
-    let todo: Vec<(&BlobId, &'static str)> = missing.into_iter().collect();
+    let seconds = options.file_budget_seconds;
     let parsed = in_batches(
         &todo,
         BATCH,
         || repo.local(),
-        |local, (blob, name)| {
+        |local, (blob, name, path)| {
             let lang = montjoie_lang::by_name(name).expect("language came from the registry");
             let source = read_blob(local, blob)?;
-            Ok((blob.0.clone(), analyze(lang, &source)))
+            match analyze_within(lang, &source, Budget::seconds(seconds)) {
+                Ok(defs) => Ok((blob.0.clone(), defs)),
+                Err(OverBudget) => Err(Error::OverBudget {
+                    path: path.to_string(),
+                    seconds,
+                }),
+            }
         },
         |results| Ok(store.put_blob_defs(results)?),
     )?;
@@ -146,14 +167,20 @@ pub fn index_tree(
         skipped_non_utf8: listing.non_utf8,
         skipped_symlinks: listing.symlinks,
         skipped_submodules: listing.submodules,
+        skipped_ignored: listing.ignored,
     })
 }
 
 /// Every definition at the commit, sorted by (path, index). Requires `index_tree` first;
 /// a language file missing from the store is `Error::NotIndexed`.
-pub fn defs_at(repo: &Repo, store: &dyn Store, commit: &CommitId) -> Result<Vec<DefAt>, Error> {
+pub fn defs_at(
+    repo: &Repo,
+    store: &dyn Store,
+    commit: &CommitId,
+    options: &Options,
+) -> Result<Vec<DefAt>, Error> {
     let mut out = Vec::new();
-    for (file, lang) in language_files(repo, commit)?.files {
+    for (file, lang) in language_files(repo, commit, options)?.files {
         let Some(fd) = store.blob_defs(&file.blob.0, lang.name)? else {
             return Err(Error::NotIndexed(file.path));
         };

@@ -97,6 +97,7 @@ pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Fai
             non_utf8_paths: ix.summary.skipped_non_utf8,
             symlinks: ix.summary.skipped_symlinks,
             submodules: ix.summary.skipped_submodules,
+            ignored: ix.summary.skipped_ignored,
         },
     })?)
 }

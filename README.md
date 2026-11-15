@@ -89,10 +89,22 @@ libraries (tree-sitter's query cursor, and the Haskell grammar's layout scanner)
 - Haskell, a long chain of `do` blocks such as `f = do do do ... x`: 8,000 take 0.6 s and
   16,000 take 1.8 s, so 1 MB of them takes about a quarter of an hour.
 
-There is no time budget yet, and no way to exclude a file: a run on such a file is
-slow, but finishes and gives the same output on every machine. Memory grows with
-nesting as well: a 1 MB file of nested brackets, `x = [[[[...`, needed about 1.2 GB
-before the extractor's per-node records were made smaller, and about 0.9 GB since.
+Each file therefore has a time budget, 10 seconds unless `--file-budget SECONDS` says
+otherwise (`0` is no limit). A file that takes longer fails the command, naming it:
+`montjoie: PATH took longer than 10 s to analyse; add it to .montjoie/ignore, or raise
+--file-budget`. A file is never skipped or half analysed for lack of time, so a run either
+gives the same output as on any other machine or fails; files finished before the failure
+stay in the store. The budget interrupts the parse and the tags query from tree-sitter's
+progress callbacks. The query's callback comes after every thousand steps of its cursor,
+and on the parentheses above one step can visit every sibling, so there the command
+stops about half a second after the budget runs out (a release build, on 1 MB).
+
+`.montjoie/ignore` at the root of the working tree, or the file `--ignore-file PATH`
+names, lists paths to leave out, in gitignore syntax; they are counted as `ignored`.
+
+Memory grows with nesting as well: a 1 MB file of nested brackets, `x = [[[[...`, needed
+about 1.2 GB before the extractor's per-node records were made smaller, and about 0.9 GB
+since.
 
 - [`docs/PLAN.md`](docs/PLAN.md): the plan, version 2 (2026-10-08). It is the starting
   point for discussion, not a settled spec. Open questions include whether Montjoie is a

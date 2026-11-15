@@ -1,8 +1,10 @@
 //! Reads git with `gix` and fills the store with each blob's definitions.
 
+mod ignore;
 mod repo;
 mod syntactic;
 
+pub use ignore::IgnoreSet;
 pub use repo::{BlobId, CommitId, Repo, TreeFile, TreeListing};
 pub use syntactic::{DefAt, IndexSummary, defs_at, index_tree};
 
@@ -27,6 +29,32 @@ pub enum Error {
     NotIndexed(String),
     #[error("git: {0}")]
     Git(String),
+    #[error(
+        "{path} took longer than {seconds} s to analyse; add it to .montjoie/ignore, \
+         or raise --file-budget"
+    )]
+    OverBudget { path: String, seconds: f64 },
+    #[error("cannot read the ignore file {0}: {1}")]
+    IgnoreFile(String, String),
+}
+
+/// How a tree is indexed.
+pub struct Options {
+    /// Paths left out of the listing, before any blob is read.
+    pub ignore: IgnoreSet,
+    /// How long one file may take to analyse before the run fails naming it. Zero or
+    /// less is a budget already spent; infinity is no limit.
+    pub file_budget_seconds: f64,
+}
+
+impl Default for Options {
+    /// Nothing ignored, and 10 seconds a file.
+    fn default() -> Self {
+        Options {
+            ignore: IgnoreSet::empty(),
+            file_budget_seconds: 10.0,
+        }
+    }
 }
 
 pub(crate) fn git_err(e: impl std::fmt::Display) -> Error {

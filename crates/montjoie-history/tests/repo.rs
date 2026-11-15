@@ -1,4 +1,4 @@
-use montjoie_history::{Error, Repo};
+use montjoie_history::{Error, IgnoreSet, Repo};
 use montjoie_testkit::TestRepo;
 
 #[test]
@@ -23,7 +23,9 @@ fn files_at_lists_regular_files_sorted() {
     std::os::unix::fs::symlink("b.py", r.path().join("link.py")).unwrap();
     let id = r.commit("c");
     let repo = Repo::discover(r.path()).unwrap();
-    let listing = repo.files_at(&repo.resolve(&id).unwrap()).unwrap();
+    let listing = repo
+        .files_at(&repo.resolve(&id).unwrap(), &IgnoreSet::empty())
+        .unwrap();
     let paths: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a/y.txt", "a/z.py", "b.py"]);
     let sizes: Vec<u64> = listing.files.iter().map(|f| f.size).collect();
@@ -50,7 +52,9 @@ fn read_blob_returns_the_committed_bytes() {
     r.write("a.py", "x = 1\n");
     let id = r.commit("c");
     let repo = Repo::discover(r.path()).unwrap();
-    let listing = repo.files_at(&repo.resolve(&id).unwrap()).unwrap();
+    let listing = repo
+        .files_at(&repo.resolve(&id).unwrap(), &IgnoreSet::empty())
+        .unwrap();
     assert_eq!(repo.read_blob(&listing.files[0].blob).unwrap(), b"x = 1\n");
 }
 
@@ -118,7 +122,9 @@ fn a_tree_containing_a_submodule_lists_the_other_files() {
     r.git(&["add", "a.py"]);
     let id = r.commit_index("c");
     let repo = Repo::discover(r.path()).unwrap();
-    let listing = repo.files_at(&repo.resolve(&id).unwrap()).unwrap();
+    let listing = repo
+        .files_at(&repo.resolve(&id).unwrap(), &IgnoreSet::empty())
+        .unwrap();
     let paths: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a.py"]);
     assert_eq!(listing.skipped_submodules, 1);
@@ -135,7 +141,7 @@ fn a_bare_repository_can_be_read() {
     r.git(&["clone", "--quiet", "--bare", ".", bare.to_str().unwrap()]);
     let repo = Repo::discover(&bare).unwrap();
     let commit = repo.resolve("HEAD").unwrap();
-    let listing = repo.files_at(&commit).unwrap();
+    let listing = repo.files_at(&commit, &IgnoreSet::empty()).unwrap();
     assert_eq!(listing.files.len(), 1);
     assert!(
         repo.default_store_path()
@@ -163,7 +169,9 @@ fn a_very_deep_tree_does_not_overflow_the_stack() {
         .stack_size(512 * 1024)
         .spawn(move || {
             let repo = Repo::discover(&repo_path).unwrap();
-            let listing = repo.files_at(&repo.resolve("main").unwrap()).unwrap();
+            let listing = repo
+                .files_at(&repo.resolve("main").unwrap(), &IgnoreSet::empty())
+                .unwrap();
             assert_eq!(listing.files.len(), 1);
             assert_eq!(listing.files[0].path, path);
         })

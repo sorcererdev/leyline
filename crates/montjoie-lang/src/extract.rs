@@ -1,9 +1,16 @@
 //! Finding the addressable definitions of a source file.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::ControlFlow;
 
-use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{
+    Node, ParseOptions, ParseState, Parser, QueryCursor, QueryCursorOptions, QueryCursorState,
+    StreamingIterator, Tree,
+};
+
+use crate::budget::{Budget, Meter, OverBudget};
 
 use crate::config::LanguageConfig;
 use crate::hash::Hash;
@@ -40,17 +47,36 @@ pub struct FileDefs {
 
 /// The definitions of `source`.
 pub fn analyze(lang: &Language, source: &[u8]) -> FileDefs {
-    let tree = parse(lang, source);
-    let extraction = extract(lang, source, &tree);
-    let hashes: Vec<(Hash, Hash)> = (0..extraction.defs.defs.len())
-        .map(|i| normalize::hashes(lang, source, &extraction, i))
-        .collect();
+    match analyze_within(lang, source, Budget::unlimited()) {
+        Ok(defs) => defs,
+        Err(OverBudget) => unreachable!("an unlimited budget is never exceeded"),
+    }
+}
+
+/// As `analyze`, but gives up once the budget is exceeded. The parse and the tags
+/// query are interrupted from tree-sitter's progress callbacks, and the engine's own
+/// passes look at the clock every few thousand nodes; nothing partial is returned.
+pub fn analyze_within(
+    lang: &Language,
+    source: &[u8],
+    budget: Budget,
+) -> Result<FileDefs, OverBudget> {
+    let meter = Meter::new(budget);
+    meter.check()?;
+    let tree = parse(lang, source, budget)?;
+    meter.check()?;
+    let extraction = extract(lang, source, &tree, &meter)?;
+    let mut hashes: Vec<(Hash, Hash)> = Vec::with_capacity(extraction.defs.defs.len());
+    for i in 0..extraction.defs.defs.len() {
+        meter.check()?;
+        hashes.push(normalize::hashes(lang, source, &extraction, i, &meter)?);
+    }
     let mut defs = extraction.defs;
     for (def, (shape, skeleton)) in defs.defs.iter_mut().zip(hashes) {
         def.shape = shape;
         def.skeleton = skeleton;
     }
-    defs
+    Ok(defs)
 }
 
 /// The tree-sitter nodes behind one [`Definition`].
@@ -69,14 +95,26 @@ pub(crate) struct Extraction<'t> {
     pub nodes: Vec<DefNodes<'t>>,
 }
 
-pub(crate) fn parse(lang: &Language, source: &[u8]) -> Tree {
+/// The tree of `source`. tree-sitter calls the progress callback every hundred or so
+/// parser operations, and a callback that breaks cancels the parse.
+pub(crate) fn parse(lang: &Language, source: &[u8], budget: Budget) -> Result<Tree, OverBudget> {
     let mut parser = Parser::new();
     parser
         .set_language(lang.grammar())
         .unwrap_or_else(|e| panic!("{}: grammar does not load: {e}", lang.name));
+    let mut input = |at: usize, _| source.get(at..).unwrap_or_default();
+    let mut progress = |_: &ParseState| {
+        if budget.exceeded() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let options = ParseOptions::new().progress_callback(&mut progress);
+    // With a language set, the only way to get no tree is the callback's cancellation.
     parser
-        .parse(source, None)
-        .expect("parsing without a timeout or cancellation always yields a tree")
+        .parse_with_options(&mut input, None, Some(options))
+        .ok_or(OverBudget)
 }
 
 /// A match of a `definition.*` pattern of the tags query.
@@ -90,11 +128,16 @@ struct Candidate<'t> {
     kind: String,
 }
 
-pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Extraction<'t> {
+pub(crate) fn extract<'t>(
+    lang: &Language,
+    source: &[u8],
+    tree: &'t Tree,
+    meter: &Meter,
+) -> Result<Extraction<'t>, OverBudget> {
     let config = &lang.config;
     let root = tree.root_node();
-    let ancestry = Ancestry::new(config, root);
-    let candidates = candidates(lang, source, tree, &ancestry);
+    let ancestry = Ancestry::new(config, root, meter)?;
+    let candidates = candidates(lang, source, tree, &ancestry, meter.budget())?;
 
     let mut defs = vec![Definition {
         name: String::new(),
@@ -123,6 +166,7 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
     let mut chains: HashMap<usize, Chain> = HashMap::new();
 
     for c in candidates {
+        meter.tick()?;
         let Some(parent) =
             addressable_parent(config, root, c.node, &owner, &defs, &ancestry, &mut chains)
         else {
@@ -185,14 +229,14 @@ pub(crate) fn extract<'t>(lang: &Language, source: &[u8], tree: &'t Tree) -> Ext
         last_child.insert(parent, (index, c.name));
     }
 
-    Extraction {
+    Ok(Extraction {
         defs: FileDefs {
             language: config.name.clone(),
             norm_version: config.normalization_version,
             defs,
         },
         nodes,
-    }
+    })
 }
 
 /// No node: the marker for an absent parent or sibling in a [`Record`].
@@ -229,11 +273,12 @@ fn is_recorded(node: Node) -> bool {
 
 impl<'t> Ancestry<'t> {
     /// One counting traversal to size the tables, then one recording traversal; both
-    /// iterative.
-    fn new(config: &LanguageConfig, root: Node<'t>) -> Self {
+    /// iterative, and both looking at the budget as they go.
+    fn new(config: &LanguageConfig, root: Node<'t>, meter: &Meter) -> Result<Self, OverBudget> {
         let mut count = 0usize;
         let mut cursor = root.walk();
         loop {
+            meter.tick()?;
             if is_recorded(cursor.node()) {
                 count += 1;
             }
@@ -255,12 +300,18 @@ impl<'t> Ancestry<'t> {
             index: Vec::new(),
         };
         if u32::try_from(count).is_ok_and(|c| c < NONE) {
-            ancestry.record(config, root, count);
+            ancestry.record(config, root, count, meter)?;
         }
-        ancestry
+        Ok(ancestry)
     }
 
-    fn record(&mut self, config: &LanguageConfig, root: Node<'t>, count: usize) {
+    fn record(
+        &mut self,
+        config: &LanguageConfig,
+        root: Node<'t>,
+        count: usize,
+        meter: &Meter,
+    ) -> Result<(), OverBudget> {
         self.nodes.reserve_exact(count);
         self.records.reserve_exact(count);
         self.nodes.push(root);
@@ -276,6 +327,7 @@ impl<'t> Ancestry<'t> {
             let depth = self.records[at as usize].depth + 1;
             let first = self.nodes.len();
             for child in node.children(&mut cursor) {
+                meter.tick()?;
                 if !is_recorded(child) {
                     continue;
                 }
@@ -306,6 +358,7 @@ impl<'t> Ancestry<'t> {
             .map(|(i, n)| (n.id(), i as u32))
             .collect();
         self.index.sort_unstable();
+        Ok(())
     }
 
     fn lookup(&self, node: Node<'t>) -> Option<&Record> {
@@ -358,19 +411,35 @@ impl<'t> Ancestry<'t> {
 }
 
 /// Every `definition.*` match with a name, widened, outermost first and in source order.
+/// tree-sitter calls the progress callback after a bounded amount of matching work, and
+/// a callback that breaks ends the matches early; that is reported as `OverBudget`.
 fn candidates<'t>(
     lang: &Language,
     source: &[u8],
     tree: &'t Tree,
     ancestry: &Ancestry<'t>,
-) -> Vec<Candidate<'t>> {
+    budget: Budget,
+) -> Result<Vec<Candidate<'t>>, OverBudget> {
     let config = &lang.config;
     let query = lang.tags();
     let capture_names = query.capture_names();
+    let halted = Cell::new(false);
+    let mut progress = |_: &QueryCursorState| {
+        if budget.exceeded() {
+            halted.set(true);
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let options = QueryCursorOptions::new().progress_callback(&mut progress);
     let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), source);
+    let mut matches = cursor.matches_with_options(query, tree.root_node(), source, options);
     let mut found = Vec::new();
     while let Some(m) = matches.next() {
+        if halted.get() {
+            break;
+        }
         let mut def = None;
         let mut names = Vec::new();
         let mut unit = Vec::new();
@@ -410,6 +479,9 @@ fn candidates<'t>(
             kind: kind.to_string(),
         });
     }
+    if halted.get() || budget.exceeded() {
+        return Err(OverBudget);
+    }
     found.sort_by_cached_key(|c| {
         (
             c.node.start_byte(),
@@ -418,7 +490,7 @@ fn candidates<'t>(
         )
     });
     found.dedup_by_key(|c| c.node.id());
-    found
+    Ok(found)
 }
 
 /// Whether the ancestors of a node, from one of them up to the root, allow a member:

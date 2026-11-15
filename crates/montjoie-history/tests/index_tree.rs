@@ -1,4 +1,4 @@
-use montjoie_history::{Error, IndexSummary, MAX_FILE_BYTES, Repo, defs_at, index_tree};
+use montjoie_history::{Error, IndexSummary, MAX_FILE_BYTES, Options, Repo, defs_at, index_tree};
 use montjoie_lang::address;
 use montjoie_store::SqliteStore;
 use montjoie_testkit::TestRepo;
@@ -27,7 +27,7 @@ fn indexes_only_language_files() {
     r.write(".venv/x.py", "x = 1\n");
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let summary = index_tree(&repo, &mut store, &c).unwrap();
+    let summary = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!(
         summary,
         IndexSummary {
@@ -38,9 +38,10 @@ fn indexes_only_language_files() {
             skipped_non_utf8: 0,
             skipped_symlinks: 0,
             skipped_submodules: 0,
+            skipped_ignored: 0,
         }
     );
-    let defs = defs_at(&repo, &store, &c).unwrap();
+    let defs = defs_at(&repo, &store, &c, &Options::default()).unwrap();
     let addrs: Vec<String> = defs.iter().map(|d| address(&d.path, &d.def.name)).collect();
     assert_eq!(addrs, ["a.py", "a.py:f", "a.py:g"]);
     assert!(defs.iter().all(|d| !d.language.is_empty()));
@@ -52,8 +53,8 @@ fn a_second_run_parses_nothing() {
     r.write("a.py", TWO_FNS);
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    index_tree(&repo, &mut store, &c).unwrap();
-    let s = index_tree(&repo, &mut store, &c).unwrap();
+    index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!(s.parsed, 0);
     assert_eq!(s.cached, 1);
 }
@@ -65,7 +66,7 @@ fn identical_files_are_parsed_once() {
     r.write("b/copy.py", TWO_FNS);
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c).unwrap();
+    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!(s.files, 2);
     assert_eq!(s.parsed, 1);
 }
@@ -78,10 +79,10 @@ fn only_changed_blobs_are_parsed_at_the_next_commit() {
     r.write("c.py", "c = 3\n");
     let c1 = repo.resolve(&r.commit("one")).unwrap();
     let mut store = open_store(&dir);
-    index_tree(&repo, &mut store, &c1).unwrap();
+    index_tree(&repo, &mut store, &c1, &Options::default()).unwrap();
     r.write("b.py", "b = 22\n");
     let c2 = repo.resolve(&r.commit("two")).unwrap();
-    let s = index_tree(&repo, &mut store, &c2).unwrap();
+    let s = index_tree(&repo, &mut store, &c2, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed, s.cached), (3, 1, 2));
 }
 
@@ -94,10 +95,10 @@ fn large_files_are_skipped_and_counted() {
     r.write("a.py", "a = 1\n");
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c).unwrap();
+    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!(s.skipped_large, 1);
     assert_eq!(s.files, 1);
-    let defs = defs_at(&repo, &store, &c).unwrap();
+    let defs = defs_at(&repo, &store, &c, &Options::default()).unwrap();
     assert!(defs.iter().all(|d| d.path != "big.py"));
 }
 
@@ -113,10 +114,10 @@ fn defs_at_an_older_commit_sees_the_older_tree() {
     r.write("b.py", "def h():\n    return 3\n");
     let c2 = repo.resolve(&r.commit("two")).unwrap();
     let mut store = open_store(&dir);
-    index_tree(&repo, &mut store, &c1).unwrap();
-    index_tree(&repo, &mut store, &c2).unwrap();
+    index_tree(&repo, &mut store, &c1, &Options::default()).unwrap();
+    index_tree(&repo, &mut store, &c2, &Options::default()).unwrap();
     let names = |c| -> Vec<String> {
-        defs_at(&repo, &store, c)
+        defs_at(&repo, &store, c, &Options::default())
             .unwrap()
             .iter()
             .map(|d| address(&d.path, &d.def.name))
@@ -144,8 +145,8 @@ fn defs_at_is_the_same_with_one_thread_and_many() {
         pool.install(|| {
             let dir = tempfile::tempdir().unwrap();
             let mut store = open_store(&dir);
-            index_tree(&repo, &mut store, &c).unwrap();
-            defs_at(&repo, &store, &c)
+            index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
+            defs_at(&repo, &store, &c, &Options::default())
                 .unwrap()
                 .into_iter()
                 .map(|d| (d.path, d.index, d.def.shape))
@@ -163,7 +164,9 @@ fn defs_at_without_index_tree_is_an_error() {
     r.write("a.py", TWO_FNS);
     let c = repo.resolve(&r.commit("c")).unwrap();
     let store = open_store(&dir);
-    let err = defs_at(&repo, &store, &c).err().unwrap();
+    let err = defs_at(&repo, &store, &c, &Options::default())
+        .err()
+        .unwrap();
     assert!(
         matches!(&err, Error::NotIndexed(p) if p == "a.py"),
         "{err:?}"
@@ -183,7 +186,7 @@ fn a_tree_with_a_submodule_can_be_indexed() {
     r.git(&["add", "a.py"]);
     let c = repo.resolve(&r.commit_index("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c).unwrap();
+    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed), (1, 1));
     assert_eq!((s.skipped_submodules, s.skipped_symlinks), (1, 0));
 }
@@ -197,10 +200,10 @@ fn symlinks_are_skipped_and_counted() {
     std::os::unix::fs::symlink("nowhere", r.path().join("dangling.py")).unwrap();
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c).unwrap();
+    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed), (1, 1));
     assert_eq!((s.skipped_symlinks, s.skipped_submodules), (2, 0));
-    let paths: Vec<String> = defs_at(&repo, &store, &c)
+    let paths: Vec<String> = defs_at(&repo, &store, &c, &Options::default())
         .unwrap()
         .into_iter()
         .map(|d| d.path)
@@ -232,9 +235,9 @@ fn a_non_utf8_path_is_skipped_and_counted() {
     r.git(&["add", "a.py"]);
     let c = repo.resolve(&r.commit_index("c")).unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c).unwrap();
+    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed, s.skipped_non_utf8), (1, 1, 1));
-    let paths: Vec<String> = defs_at(&repo, &store, &c)
+    let paths: Vec<String> = defs_at(&repo, &store, &c, &Options::default())
         .unwrap()
         .into_iter()
         .map(|d| d.path)
@@ -253,7 +256,12 @@ fn a_bare_repository_can_be_indexed() {
     let repo = Repo::discover(&bare).unwrap();
     let c = repo.resolve("HEAD").unwrap();
     let mut store = open_store(&dir);
-    let s = index_tree(&repo, &mut store, &c).unwrap();
+    let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed), (1, 1));
-    assert_eq!(defs_at(&repo, &store, &c).unwrap().len(), 3);
+    assert_eq!(
+        defs_at(&repo, &store, &c, &Options::default())
+            .unwrap()
+            .len(),
+        3
+    );
 }
