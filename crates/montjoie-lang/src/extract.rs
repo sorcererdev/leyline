@@ -2,8 +2,9 @@
 
 use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
+use std::ops::Range;
 
 use tree_sitter::{
     Node, ParseOptions, ParseState, Parser, QueryCursor, QueryCursorOptions, QueryCursorState,
@@ -89,10 +90,11 @@ pub(crate) struct DefNodes<'t> {
     pub names: Vec<Node<'t>>,
     /// Indices into [`FileDefs::defs`] of the definitions directly inside this one.
     pub holes: Vec<u32>,
-    /// Ids of the nodes among `nodes` that were attached to the definition (see
-    /// [`LanguageConfig::attach`]). The enclosing definition writes nothing for them:
-    /// its one `$hole` for this definition is at the first node that is not attached.
-    pub attached: BTreeSet<usize>,
+    /// The nodes among `nodes` that were attached to the definition (see
+    /// [`LanguageConfig::attach`]), by id, with the byte range of the name each gives
+    /// (the pattern's first capture group). The enclosing definition writes nothing for
+    /// them: its one `$hole` for this definition is at the first node not attached.
+    pub attached: BTreeMap<usize, Range<usize>>,
 }
 
 /// [`FileDefs`] with the nodes of each definition, index for index.
@@ -161,7 +163,7 @@ pub(crate) fn extract<'t>(
         nodes: vec![root],
         names: Vec::new(),
         holes: Vec::new(),
-        attached: BTreeSet::new(),
+        attached: BTreeMap::new(),
     }];
     // Widened and captured node ids to the definition they belong to.
     let mut owner: BTreeMap<usize, u32> = BTreeMap::new();
@@ -201,7 +203,7 @@ pub(crate) fn extract<'t>(
             for n in between {
                 def.partial |= n.has_error();
                 def_nodes.nodes.push(n);
-                def_nodes.attached.insert(n.id());
+                def_nodes.attached.insert(n.id(), attachables.span(n));
                 owner.insert(n.id(), prev);
             }
             def_nodes.nodes.push(c.node);
@@ -240,7 +242,7 @@ pub(crate) fn extract<'t>(
             nodes: vec![c.node],
             names: c.names,
             holes: Vec::new(),
-            attached: BTreeSet::new(),
+            attached: BTreeMap::new(),
         });
         nodes[parent as usize].holes.push(index);
         owner.insert(c.node.id(), index);
@@ -702,7 +704,9 @@ fn attach_adjacent<'t>(
                 owner.insert(n.id(), index);
             }
             let def_nodes = &mut nodes[i];
-            def_nodes.attached.extend(run.iter().map(|n| n.id()));
+            def_nodes
+                .attached
+                .extend(run.iter().map(|&n| (n.id(), attachables.span(n))));
             if before {
                 run.reverse();
                 run.append(&mut def_nodes.nodes);
@@ -968,7 +972,7 @@ name = '^#@ (\w+)'"#;
         assert_eq!(module.matches("$hole").count(), 1, "{module}");
         let f = text(&l, src, 1);
         assert!(
-            f.starts_with("(comment =\"#@ f\") (function_definition"),
+            f.starts_with("(comment =\"#@ \" $self =\"\") (function_definition"),
             "{f}"
         );
         // Between two nodes, in source order, and still one hole in the container.
@@ -978,12 +982,58 @@ name = '^#@ (\w+)'"#;
         assert!(!module.contains("#@"), "{module}");
         let f = text(&l, src, 1);
         let at = |s: &str| f.find(s).unwrap_or_else(|| panic!("{s} in {f}"));
-        assert!(at("(identifier =\"a\")") < at("#@ f") && at("#@ f") < at("(identifier =\"b\")"));
+        let comment = at("(comment =\"#@ \" $self =\"\")");
+        assert!(at("(identifier =\"a\")") < comment && comment < at("(identifier =\"b\")"));
         // A different attached node is a different definition.
         let other = "#@ f\n#@ f\ndef f(): pass\n";
         assert_ne!(
             analyze(&l, "#@ f\ndef f(): pass\n".as_bytes()).defs[1].shape,
             analyze(&l, other.as_bytes()).defs[1].shape
+        );
+    }
+
+    #[test]
+    fn an_attached_nodes_name_is_written_as_self() {
+        let l = attaching("[[attach]]\nnode = \"comment\"\nname = '^#@ *(\\w+) *(.*)'");
+        let src = "#@ f  [x] \"q\" $self\ndef f(): pass\n";
+        let full = "(comment =\"#@ \" $self =\"  [x] \\\"q\\\" $self\") \
+                    (function_definition \"def\" $self (parameters \"(\" \")\") \":\" \
+                    (block (pass_statement \"pass\")))";
+        assert_eq!(text(&l, src, 1), full);
+        assert_eq!(
+            normalized_text(&l, src.as_bytes(), 1, Idents::Indexed).unwrap(),
+            full
+        );
+        // Renamed, the same text; a literal `$self` in the text is not the placeholder.
+        let renamed = "#@ g  [x] \"q\" $self\ndef g(): pass\n";
+        let defs = |s: &str| analyze(&l, s.as_bytes()).defs;
+        assert_eq!(defs(src)[1].shape, defs(renamed)[1].shape);
+        assert_eq!(defs(src)[1].skeleton, defs(renamed)[1].skeleton);
+        let literal = "#@ f $self\ndef f(): pass\n";
+        assert_ne!(
+            defs(literal)[1].shape,
+            defs("#@ f f\ndef f(): pass\n")[1].shape
+        );
+        // A node that stays is written with its name as text.
+        let stays = "#@ h x\ndef f(): pass\n";
+        assert!(text(&l, stays, 0).contains("(comment =\"#@ h x\")"));
+        // With keep_name, the attached node keeps its name as text too.
+        let config_keep = "[[attach]]\nnode = \"comment\"\nname = '^#@ (\\w+)'";
+        let k = for_test(
+            "synthetic",
+            TEST_GRAMMAR,
+            &format!(
+                "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n\
+                 identifiers = [\"identifier\"]\ncomments = []\ncontainers = [\"class\"]\n\
+                 transparent = [\"module\", \"block\"]\nwiden_to = []\n\
+                 merge_adjacent = [\"function\"]\nkeep_name = [\"function\"]\n{config_keep}\n"
+            ),
+            TAGS,
+        );
+        assert!(
+            text(&k, "#@ f\ndef f(): pass\n", 1).starts_with("(comment =\"#@ f\") "),
+            "{}",
+            text(&k, "#@ f\ndef f(): pass\n", 1)
         );
     }
 

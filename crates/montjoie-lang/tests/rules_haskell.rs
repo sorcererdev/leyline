@@ -142,6 +142,13 @@ const EQUAL: &[(&str, &str, &str, &str)] = &[
     // Spacing around `*` is layout.
     ("f", "f a b = a * b\n", "f", "f a b = a*b\n"),
     ("f", "f = ( * )\n", "f", "f = (*)\n"),
+    // A pragma's name is the function's own name: renaming renames it too.
+    (
+        "f",
+        "f :: Int\n{-# INLINE f #-}\nf = 1\n",
+        "g",
+        "g :: Int\n{-# INLINE g #-}\ng = 1\n",
+    ),
     // A pragma naming a function is part of the function, wherever beside it it sits:
     // the module holds one hole for it either way.
     (
@@ -153,6 +160,12 @@ const EQUAL: &[(&str, &str, &str, &str)] = &[
 ];
 
 const DIFFERENT: &[(&str, &str, &str, &str)] = &[
+    (
+        "f",
+        "f :: Int -> Int\n{-# SPECIALIZE f :: Int -> Int #-}\nf = id\n",
+        "f",
+        "f :: Int -> Int\n{-# SPECIALIZE f :: Integer -> Integer #-}\nf = id\n",
+    ),
     (
         "f",
         "f :: Int\n{-# INLINE f #-}\nf = 1\n",

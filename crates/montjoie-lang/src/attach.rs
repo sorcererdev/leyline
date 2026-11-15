@@ -2,6 +2,7 @@
 //! can, and the name each one gives. Where they join is decided in `extract`.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use regex::bytes::Regex;
 use tree_sitter::Node;
@@ -64,8 +65,8 @@ pub(crate) struct Attachables<'a> {
     rules: &'a [AttachRule],
     name_trim: &'a str,
     source: &'a [u8],
-    /// Node id to the name it gives, if any.
-    names: HashMap<usize, Option<String>>,
+    /// Node id to the name it gives, if any, with its byte range (see `lookup`).
+    names: HashMap<usize, Option<(String, Range<usize>)>>,
 }
 
 impl<'a> Attachables<'a> {
@@ -84,8 +85,9 @@ impl<'a> Attachables<'a> {
     }
 
     /// The name `node` gives, after `name_trim`: the first capture group of the first
-    /// rule for its kind whose pattern matches its text.
-    pub(crate) fn name(&mut self, node: Node) -> Option<&str> {
+    /// rule for its kind whose pattern matches its text; and that group's byte range
+    /// in the source, before trimming.
+    fn lookup(&mut self, node: Node) -> Option<&(String, Range<usize>)> {
         if !self.rules.iter().any(|r| r.kind == node.kind()) {
             return None;
         }
@@ -100,14 +102,22 @@ impl<'a> Attachables<'a> {
                     .find_map(|r| {
                         let group = r.pattern.captures(text)?.get(1)?;
                         let name = String::from_utf8_lossy(group.as_bytes());
-                        Some(name.trim_matches(|ch| trim.contains(ch)).to_string())
+                        let name = name.trim_matches(|ch| trim.contains(ch)).to_string();
+                        let at = node.start_byte();
+                        Some((name, at + group.start()..at + group.end()))
                     })
             })
-            .as_deref()
+            .as_ref()
     }
 
     /// Whether `node` is attachable and names `name`.
     pub(crate) fn names(&mut self, node: Node, name: &str) -> bool {
-        self.name(node) == Some(name)
+        self.lookup(node).is_some_and(|(n, _)| n == name)
+    }
+
+    /// The byte range in the source of the name an attachable node gives, untrimmed;
+    /// empty if it gives none.
+    pub(crate) fn span(&mut self, node: Node) -> Range<usize> {
+        self.lookup(node).map_or(0..0, |(_, span)| span.clone())
     }
 }

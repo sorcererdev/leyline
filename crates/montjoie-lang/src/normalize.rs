@@ -29,7 +29,14 @@
 //! - A node attached to a definition (see [`LanguageConfig::attach`]) is one of its
 //!   nodes, written in source order among them; the enclosing definition writes
 //!   nothing for it, and writes its one `$hole` at the definition's first node that
-//!   is not attached.
+//!   is not attached. When such a node is a named leaf written by the plain rules,
+//!   the name it gives (the text its pattern's first capture group matched) is the
+//!   definition's own name: unless the definition's kind is in `keep_name`, it is
+//!   written `(` kind ` =` json ` $self =` json `)`, the two JSON strings being the
+//!   text before and after the name (each through `LeafText`, both written even when
+//!   empty), so `$self` is bare and a literal `$self` in the text stays quoted. It is
+//!   `$self` under [`Idents::Indexed`] too. An attached node with children, and a node
+//!   that does not attach, are written as any other.
 //!
 //! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
 //! As a grammar, where `json` is a JSON string and `kind` a node kind:
@@ -39,6 +46,7 @@
 //! item        = node | leaf | token | source | placeholder
 //! node        = "(" ( kind | json ) { " " ( item | gap ) } ")"
 //! leaf        = "(" kind [ " =" json ] ")"
+//!             | "(" kind " =" json " $self =" json ")"     an attached leaf
 //! token       = json
 //! source      = "(" ( kind | json ) " ~" json ")"
 //! gap         = "~" json
@@ -47,6 +55,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use tree_sitter::Node;
@@ -245,6 +254,9 @@ struct Walker<'a, 't> {
     def: &'a DefNodes<'t>,
     /// Node ids of the definition's own name, when they become `$self`.
     own_names: BTreeSet<usize>,
+    /// The definition's attached nodes, by id, with the byte range of the name each
+    /// gives, when it becomes `$self`.
+    own_spans: BTreeMap<usize, Range<usize>>,
     /// Node ids of the nested definitions to the index of their definition.
     holes: BTreeMap<usize, u32>,
     /// Ids of the nodes attached to the nested definitions, which are written as
@@ -269,10 +281,13 @@ impl<'a, 't> Walker<'a, 't> {
     ) -> Option<Self> {
         let kind = &extraction.defs.defs.get(index)?.kind;
         let def = extraction.nodes.get(index)?;
-        let own_names = if lang.config.keep_name.contains(kind) {
-            BTreeSet::new()
+        let (own_names, own_spans) = if lang.config.keep_name.contains(kind) {
+            (BTreeSet::new(), BTreeMap::new())
         } else {
-            def.names.iter().map(Node::id).collect()
+            (
+                def.names.iter().map(Node::id).collect(),
+                def.attached.clone(),
+            )
         };
         let holes = def
             .holes
@@ -282,14 +297,14 @@ impl<'a, 't> Walker<'a, 't> {
                 nested
                     .nodes
                     .iter()
-                    .filter(|n| !nested.attached.contains(&n.id()))
+                    .filter(|n| !nested.attached.contains_key(&n.id()))
                     .map(move |n| (n.id(), h))
             })
             .collect();
         let attached = def
             .holes
             .iter()
-            .flat_map(|&h| extraction.nodes[h as usize].attached.iter().copied())
+            .flat_map(|&h| extraction.nodes[h as usize].attached.keys().copied())
             .collect();
         Some(Walker {
             lang,
@@ -297,6 +312,7 @@ impl<'a, 't> Walker<'a, 't> {
             source,
             def,
             own_names,
+            own_spans,
             holes,
             attached,
             keys: RefCell::new(BTreeMap::new()),
@@ -577,12 +593,35 @@ impl<'a, 't> Walker<'a, 't> {
             }
             Step::Node(kind) => {
                 sink.put(space);
-                if self.write_node(node, kind, sink) {
+                if let Some(span) = self.own_spans.get(&node.id())
+                    && node.child_count() == 0
+                    && node.is_named()
+                {
+                    self.write_named_leaf(node, kind, span, sink);
+                } else if self.write_node(node, kind, sink) {
                     return Some((node, parent));
                 }
             }
         }
         None
+    }
+
+    /// Writes an attached leaf whose text holds the definition's own name at `span`:
+    /// `(` kind ` =` the text before as a JSON string ` $self =` the text after as a
+    /// JSON string `)`, each piece through `LeafText`, both written even when empty.
+    fn write_named_leaf(&self, node: Node, kind: &str, span: &Range<usize>, sink: &mut impl Sink) {
+        let range = node.byte_range();
+        let start = span.start.clamp(range.start, range.end);
+        let end = span.end.clamp(start, range.end);
+        sink.put("(");
+        sink.put(kind);
+        sink.put(" =\"");
+        let before = normalize_line_endings(&self.source[range.start..start]);
+        sink.put_leaf(&self.rules.leaf_text(node.kind(), before));
+        sink.put("\" $self =\"");
+        let after = normalize_line_endings(&self.source[end..range.end]);
+        sink.put_leaf(&self.rules.leaf_text(node.kind(), after));
+        sink.put("\")");
     }
 
     /// Writes a node under `kind` by the plain rules and `LeafText`; returns whether

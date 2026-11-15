@@ -163,8 +163,8 @@ const HASKELL_PINNED: &[Pinned] = &[
     (
         "ring",
         "function",
-        "d853ecc78505b844f02a71b06689dc2394c1a9e7b41f3dc78d083468090a5efe",
-        "b296f1f8761a931a8a783f291c502ba1318624466a0d37f32ecfd036f8b6a81a",
+        "b2f8ffae5b2a31012e1379af5aa9c81a713b58f7c2f37e5abf2f9ce6fb0fd1fb",
+        "b300d0bdcaaf98cfb2d43723dbda3ffc33d8750670c2215e1f57a153d4ffbb5e",
     ),
     (
         "greeting",
