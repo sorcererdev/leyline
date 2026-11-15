@@ -115,7 +115,7 @@ fn changed_paths_skips_unchanged_subtrees() {
     let reads = tree_reads_on_this_thread() - before;
     assert_eq!(paths(&ch), vec![("d17/f33.txt", true, true)]);
     // Both roots and both versions of d17: nothing else is opened.
-    assert!(reads <= 4, "{reads} tree reads for 2,000 files");
+    assert_eq!(reads, 4, "tree reads for 2,000 files");
 }
 
 #[cfg(unix)]
@@ -264,4 +264,163 @@ fn several_roots_and_an_empty_tree_are_walked() {
             .iter()
             .all(|c| c.new.is_none())
     );
+}
+
+#[test]
+fn a_diamond_with_unequal_path_lengths_is_parents_first() {
+    let r = TestRepo::new();
+    r.write("r.txt", "r");
+    r.commit("root");
+    r.branch("left");
+    r.write("b.txt", "b");
+    r.commit("b");
+    r.write("a.txt", "a");
+    r.commit("a");
+    r.switch("main");
+    r.write("c.txt", "c");
+    r.commit("c");
+    let tip = r.merge("left", "tip");
+    let repo = Repo::discover(r.path()).unwrap();
+    let w = repo.walk(&[id(&repo, &tip)]).unwrap();
+    assert_eq!(w.len(), 5);
+    let pos: HashMap<_, _> = w.iter().enumerate().map(|(i, c)| (&c.id, i)).collect();
+    for c in &w {
+        for p in &c.parents {
+            assert!(pos[p] < pos[&c.id]);
+        }
+    }
+    assert_eq!(w.last().unwrap().id, id(&repo, &tip));
+}
+
+#[test]
+fn commits_ready_together_come_in_raw_id_order() {
+    let r = TestRepo::new();
+    r.write("r.txt", "r");
+    let root = r.commit("root");
+    let mut tips = Vec::new();
+    for n in 0..6 {
+        r.switch("main");
+        r.branch(&format!("b{n}"));
+        r.write(&format!("{n}.txt"), "x");
+        tips.push(r.commit(&format!("b{n}")));
+    }
+    r.switch("main");
+    let names: Vec<String> = (0..6).map(|n| format!("b{n}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let m = r.merge_resolved(&refs, "octopus", |_| {});
+    let repo = Repo::discover(r.path()).unwrap();
+    let w = repo.walk(&[id(&repo, &m)]).unwrap();
+    let got: Vec<CommitId> = w.iter().map(|c| c.id.clone()).collect();
+    let mut siblings: Vec<CommitId> = tips.iter().map(|t| id(&repo, t)).collect();
+    siblings.sort_by(|a, b| a.0.0.cmp(&b.0.0));
+    let mut expected = vec![id(&repo, &root)];
+    expected.extend(siblings);
+    expected.push(id(&repo, &m));
+    assert_eq!(got, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn one_missing_and_one_present_parent() {
+    let r = TestRepo::new();
+    r.write("a.txt", "a");
+    r.commit("a");
+    r.branch("feat");
+    r.write("c.txt", "c");
+    let c = r.commit("c");
+    r.switch("main");
+    r.write("b.txt", "b");
+    r.commit("b");
+    let m = r.merge("feat", "merge");
+    // Delete the loose object of `c`, as a partial copy of the history would lack it.
+    let obj = r.path().join(".git/objects").join(&c[..2]).join(&c[2..]);
+    std::fs::remove_file(&obj).expect("c is a loose object");
+    let repo = Repo::discover(r.path()).unwrap();
+    let w = repo.walk(&[id(&repo, &m)]).unwrap();
+    assert_eq!(w.len(), 3);
+    let tip = w.last().unwrap();
+    assert!(tip.missing_parents);
+    assert_eq!(tip.parents.len(), 1);
+    assert!(w.iter().filter(|c| c.missing_parents).count() == 1);
+}
+
+fn two_commits(
+    before: impl FnOnce(&TestRepo),
+    after: impl FnOnce(&TestRepo),
+) -> (TestRepo, CommitId, CommitId) {
+    let r = TestRepo::new();
+    before(&r);
+    let c1 = r.commit("one");
+    after(&r);
+    let c2 = r.commit("two");
+    let repo = Repo::discover(r.path()).unwrap();
+    let (a, b) = (id(&repo, &c1), id(&repo, &c2));
+    (r, a, b)
+}
+
+#[test]
+fn a_file_replaced_by_a_directory_and_back() {
+    let (r, a, b) = two_commits(
+        |r| {
+            r.write("x", "file");
+        },
+        |r| {
+            r.remove("x");
+            r.write("x/y.txt", "y");
+        },
+    );
+    let repo = Repo::discover(r.path()).unwrap();
+    let ch = repo.changed_paths(Some(&a), &b).unwrap();
+    assert_eq!(
+        paths(&ch),
+        vec![("x", true, false), ("x/y.txt", false, true)]
+    );
+    let back = repo.changed_paths(Some(&b), &a).unwrap();
+    assert_eq!(
+        paths(&back),
+        vec![("x", false, true), ("x/y.txt", true, false)]
+    );
+}
+
+#[test]
+fn a_renamed_directory_is_deletes_plus_adds() {
+    let (r, a, b) = two_commits(
+        |r| {
+            r.write("old/one.txt", "1");
+            r.write("old/deep/two.txt", "2");
+            r.write("keep.txt", "k");
+        },
+        |r| {
+            r.mv("old", "new");
+        },
+    );
+    let repo = Repo::discover(r.path()).unwrap();
+    let ch = repo.changed_paths(Some(&a), &b).unwrap();
+    assert_eq!(
+        paths(&ch),
+        vec![
+            ("new/deep/two.txt", false, true),
+            ("new/one.txt", false, true),
+            ("old/deep/two.txt", true, false),
+            ("old/one.txt", true, false),
+        ]
+    );
+}
+
+#[test]
+fn a_file_beside_a_directory_of_the_same_prefix_sorts_by_path() {
+    // Git orders the entries `a` (as `a/`) and `a.b`; the paths sort the other way.
+    let (r, a, b) = two_commits(
+        |r| {
+            r.write("a.b", "1");
+            r.write("a/c", "1");
+        },
+        |r| {
+            r.write("a.b", "2");
+            r.write("a/c", "2");
+        },
+    );
+    let repo = Repo::discover(r.path()).unwrap();
+    let ch = repo.changed_paths(Some(&a), &b).unwrap();
+    assert_eq!(paths(&ch), vec![("a.b", true, true), ("a/c", true, true)]);
 }

@@ -20,7 +20,8 @@ pub struct CommitInfo {
 
 impl Repo {
     /// Every commit reachable from `tips`, parents before children. Among commits that are
-    /// ready at the same time, the one with the smaller id comes first.
+    /// ready at the same time, the one with the smaller id comes first. A commit whose
+    /// author line cannot be parsed makes the walk return an error.
     pub fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
         let repo = self.local();
         let mut index: HashMap<gix::ObjectId, usize> = HashMap::new();

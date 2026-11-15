@@ -57,4 +57,27 @@ mod tests {
         assert_eq!(Oid::from_hex("zz"), None);
         assert_eq!(Oid::from_hex(""), Some(Oid(vec![])));
     }
+
+    #[test]
+    fn twenty_and_thirty_two_byte_ids_round_trip() {
+        for len in [20usize, 32] {
+            let oid = Oid((0..len as u8)
+                .map(|b| b.wrapping_mul(37).wrapping_add(11))
+                .collect());
+            let hex = oid.to_hex();
+            assert_eq!(hex.len(), len * 2);
+            assert_eq!(Oid::from_hex(&hex), Some(oid.clone()));
+            assert_eq!(Oid::from_hex(&hex.to_uppercase()), Some(oid.clone()));
+            assert_eq!(oid.short().len(), 7);
+            assert_eq!(oid.short(), hex[..7]);
+        }
+    }
+
+    #[test]
+    fn from_hex_rejects_odd_length_and_non_hex() {
+        assert_eq!(Oid::from_hex("abcde"), None);
+        assert_eq!(Oid::from_hex("ab cd"), None);
+        assert_eq!(Oid::from_hex("0g"), None);
+        assert_eq!(Oid::from_hex("é1"), None);
+    }
 }

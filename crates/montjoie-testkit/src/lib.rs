@@ -141,6 +141,21 @@ impl TestRepo {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+        // A mistyped branch also exits 1, and a branch already merged exits 0 with
+        // nothing to do: either way no merge started, and committing would make an
+        // ordinary commit that a test would take for a merge.
+        assert!(
+            self.try_git(&[
+                "rev-parse".as_ref(),
+                "-q".as_ref(),
+                "--verify".as_ref(),
+                "MERGE_HEAD".as_ref()
+            ])
+            .is_ok(),
+            "no merge in progress after merging {others:?}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         resolve(self);
         self.git(&["add", "-A"]);
         let out = self
@@ -154,7 +169,15 @@ impl TestRepo {
             "git commit failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        self.git(&["rev-parse", "HEAD"])
+        let id = self.git(&["rev-parse", "HEAD"]);
+        let parents = self.git(&["rev-list", "--parents", "-n1", &id]);
+        assert_eq!(
+            parents.split(' ').count(),
+            1 + 1 + others.len(),
+            "the merge commit should have {} parents: {parents}",
+            1 + others.len()
+        );
+        id
     }
 
     /// The next fixed date: 2026-01-01T00:00:00Z, then one hour later each time.

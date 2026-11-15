@@ -177,15 +177,7 @@ impl Repo {
     /// are only counted: they are left out by path, before their blobs are looked at.
     pub fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
         let repo = self.local();
-        let id = to_gix(&commit.0)?;
-        let tree = repo
-            .find_object(id)
-            .map_err(git_err)?
-            .peel_to_commit()
-            .map_err(git_err)?
-            .tree_id()
-            .map_err(git_err)?
-            .detach();
+        let tree = tree_of(&repo, commit)?;
         let mut listing = TreeListing {
             files: Vec::new(),
             skipped_non_utf8: 0,
