@@ -12,7 +12,22 @@ use std::collections::BTreeMap;
 use crate::config::LanguageConfig;
 use crate::registry::Language;
 
-/// Renames to apply to a definition's `shape` text.
+/// Renames to apply to a definition's `shape` text; see
+/// [`ParsedFile::shape_under`](crate::ParsedFile::shape_under) for how they apply.
+///
+/// A rename whose target already occurs in a definition collapses two identifiers into
+/// one there (`def f(a, b): return a - b` under `a -> b`): the caller must not use such
+/// a rename for that definition, and can check with
+/// [`ParsedFile::identifiers`](crate::ParsedFile::identifiers). Identifier renames reach
+/// every identifier leaf with that text, attribute names and keyword-argument names
+/// included. When a module rename matches a qualified node, `names` renames are not
+/// applied inside it. A module rename of a single component also rewrites any other
+/// qualified node equal to it, such as the imported name in
+/// `from x import b`. Some real renames are not explained: text inside a `source`-rule
+/// node; a qualified use the grammar does not give a `qualified` kind (an
+/// attribute chain); an attached node of a `keep_name` definition; a `qualified` node
+/// spelled like a renamed module that is not one (an import alias); and names
+/// inside a leaf's text (a pragma naming another function).
 #[derive(Default, Clone, Debug)]
 pub struct Renames {
     /// Identifier text to its replacement.
@@ -109,13 +124,15 @@ fn split<'b>(bytes: &'b [u8], sep: &[u8]) -> Vec<&'b [u8]> {
 
 /// The dotted module names a path could have, one per leading directory dropped:
 /// "src/a/b.py" gives ["src.a.b", "a.b", "b"]. Uses the language's `module_path` data:
-/// the final component's extension is removed, and the final component dropped when
-/// its stem is one of `drop_stems`. Empty without `module_path`.
+/// the final component's extension (from its last `.`, unless that is its first
+/// character) is removed, and the final component dropped when its stem is one of
+/// `drop_stems`. Empty without `module_path`, and for a path any of whose components,
+/// so taken, is empty or holds the separator (`a/.hidden`, `a.b/c.py`, `b.tar.gz`).
 pub fn module_names(lang: &Language, path: &str) -> Vec<String> {
     let Some(module_path) = &lang.config.module_path else {
         return Vec::new();
     };
-    let mut components: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+    let mut components: Vec<&str> = path.split('/').collect();
     if let Some(last) = components.pop() {
         let stem = match last.rfind('.') {
             Some(dot) if dot > 0 => &last[..dot],
@@ -124,6 +141,10 @@ pub fn module_names(lang: &Language, path: &str) -> Vec<String> {
         if !module_path.drop_stems.iter().any(|d| d == stem) {
             components.push(stem);
         }
+    }
+    let sep = module_path.separator.as_str();
+    if components.iter().any(|c| c.is_empty() || c.contains(sep)) {
+        return Vec::new();
     }
     (0..components.len())
         .map(|i| components[i..].join(&module_path.separator))
@@ -134,6 +155,24 @@ pub fn module_names(lang: &Language, path: &str) -> Vec<String> {
 mod tests {
     use super::{Renamer, Renames, split};
     use crate::registry::{TEST_GRAMMAR, by_name};
+
+    #[test]
+    fn a_path_with_an_empty_or_dotted_component_has_no_module_name() {
+        let lang = by_name(TEST_GRAMMAR).unwrap();
+        for path in [
+            "a/.hidden",
+            "a.b/c.py",
+            "b.tar.gz",
+            "a//b.py",
+            "/a/b.py",
+            "a/.py",
+            "",
+        ] {
+            assert!(super::module_names(lang, path).is_empty(), "{path:?}");
+        }
+        assert_eq!(super::module_names(lang, "a/b.py"), ["a.b", "b"]);
+        assert_eq!(super::module_names(lang, "a/b"), ["a.b", "b"]);
+    }
 
     #[test]
     fn split_keeps_empty_parts() {

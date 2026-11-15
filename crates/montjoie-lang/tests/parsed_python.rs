@@ -51,7 +51,7 @@ fn modules(pairs: &[(&str, &str)]) -> Renames {
 
 fn shape_under(src: &str, name: &str, renames: &Renames) -> Hash {
     let p = parsed(src);
-    p.shape_under(index_of(&p, name), renames).unwrap()
+    p.shape_under(index_of(&p, name), renames).unwrap().unwrap()
 }
 
 fn corpus() -> Vec<(String, Vec<u8>)> {
@@ -78,17 +78,17 @@ fn parse_file_agrees_with_analyze() {
         for i in 0..p.defs().defs.len() {
             for idents in [Idents::Keep, Idents::Indexed] {
                 assert_eq!(
-                    p.normalized_text(i, idents),
+                    p.normalized_text(i, idents).unwrap(),
                     normalized_text(py(), src, i, idents),
                     "{path} #{i} {idents:?}"
                 );
             }
         }
         let past = p.defs().defs.len();
-        assert_eq!(p.normalized_text(past, Idents::Keep), None);
-        assert_eq!(p.shape_under(past, &Renames::default()), None);
-        assert_eq!(p.identifiers(past), None);
-        assert_eq!(p.shingles(past), None);
+        assert_eq!(p.normalized_text(past, Idents::Keep), Ok(None));
+        assert_eq!(p.shape_under(past, &Renames::default()), Ok(None));
+        assert_eq!(p.identifiers(past), Ok(None));
+        assert_eq!(p.shingles(past), Ok(None));
     }
 }
 
@@ -99,7 +99,7 @@ fn shape_under_no_renames_is_the_shape() {
         for (i, d) in p.defs().defs.iter().enumerate() {
             assert_eq!(
                 p.shape_under(i, &Renames::default()),
-                Some(d.shape),
+                Ok(Some(d.shape)),
                 "{path} {}",
                 d.name
             );
@@ -131,13 +131,13 @@ fn renames_do_not_touch_the_own_name_strings_or_source_nodes() {
     let p = parsed(src);
     let i = index_of(&p, "fact");
     let renames = names(&[("fact", "g")]);
-    let text = p.normalized_text(i, Idents::Keep).unwrap();
+    let text = p.normalized_text(i, Idents::Keep).unwrap().unwrap();
     assert!(text.contains("(string_content =\"fact\")"), "{text}");
     assert!(text.contains("(interpolation ~\"{fact=}\")"), "{text}");
     assert!(text.contains("\"def\" $self"), "{text}");
     // Nothing in this definition is an identifier leaf outside a source node, so the
     // renames change nothing.
-    assert_eq!(p.shape_under(i, &renames), Some(p.defs().defs[i].shape));
+    assert_eq!(p.shape_under(i, &renames), Ok(Some(p.defs().defs[i].shape)));
     // Where the name is an identifier, it is renamed.
     let src = "def fact():\n    return 'fact', f'{fact=}', fact\n";
     let renamed = "def fact():\n    return 'fact', f'{fact=}', g\n";
@@ -174,7 +174,7 @@ fn a_module_rename_can_change_the_number_of_components() {
 fn identifiers_are_in_skeleton_order() {
     let p = parsed("def add(a, b):\n    return b + a\n");
     let i = index_of(&p, "add");
-    assert_eq!(p.identifiers(i).unwrap(), ["a", "b"]);
+    assert_eq!(p.identifiers(i).unwrap().unwrap(), ["a", "b"]);
 }
 
 #[test]
@@ -190,7 +190,12 @@ fn shingles_cover_the_items_size_counts() {
         let p = parse_file(py(), &src, Budget::unlimited()).unwrap();
         for (i, d) in p.defs().defs.iter().enumerate() {
             let expected = (d.size as usize).saturating_sub(2).max(1);
-            assert_eq!(p.shingles(i).unwrap().len(), expected, "{path} {}", d.name);
+            assert_eq!(
+                p.shingles(i).unwrap().unwrap().len(),
+                expected,
+                "{path} {}",
+                d.name
+            );
         }
     }
 }
@@ -200,8 +205,8 @@ fn identifiers_number_every_identifier_once() {
     for (path, src) in corpus() {
         let p = parse_file(py(), &src, Budget::unlimited()).unwrap();
         for i in 0..p.defs().defs.len() {
-            let ids = p.identifiers(i).unwrap();
-            let skeleton = p.normalized_text(i, Idents::Indexed).unwrap();
+            let ids = p.identifiers(i).unwrap().unwrap();
+            let skeleton = p.normalized_text(i, Idents::Indexed).unwrap().unwrap();
             let n = ids.len();
             assert!(n == 0 || skeleton.contains(&format!("${n}")), "{path} #{i}");
             assert!(!skeleton.contains(&format!("${}", n + 1)), "{path} #{i}");
@@ -210,16 +215,27 @@ fn identifiers_number_every_identifier_once() {
 }
 
 #[test]
-fn a_spent_budget_gives_no_answers() {
-    let src = "def f():\n    return 1\n";
-    let p = parse_file(py(), src.as_bytes(), Budget::seconds(0.2)).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(p.normalized_text(1, Idents::Keep), None);
-    assert_eq!(p.shape_under(1, &Renames::default()), None);
-    assert_eq!(p.identifiers(1), None);
-    assert_eq!(p.shingles(1), None);
-    // What was computed within the budget stays.
-    assert_eq!(p.defs().defs.len(), 2);
+fn answers_do_not_depend_on_when_they_are_asked() {
+    // Parsed under a budget of 50 ms, then asked again and again for longer than that:
+    // each question has its own 50 ms, so every one is answered.
+    let src = "def f(a, b):\n    return g(a) + b\n";
+    let lang = py();
+    let budget = std::time::Duration::from_millis(50);
+    let start = std::time::Instant::now();
+    let p = parse_file(lang, src.as_bytes(), Budget::seconds(budget.as_secs_f64())).unwrap();
+    let shape = p.defs().defs[1].shape;
+    let mut asked = 0;
+    while start.elapsed() < 3 * budget || asked < 100 {
+        assert_eq!(p.shape_under(1, &Renames::default()), Ok(Some(shape)));
+        assert!(matches!(p.normalized_text(1, Idents::Keep), Ok(Some(_))));
+        assert_eq!(p.identifiers(1).unwrap().unwrap(), ["a", "b", "g"]);
+        assert!(matches!(p.shingles(1), Ok(Some(_))));
+        asked += 1;
+    }
+    assert!(
+        start.elapsed() > budget,
+        "the questions outlasted the parse deadline"
+    );
 }
 
 #[test]
@@ -228,5 +244,27 @@ fn a_name_rename_reaches_a_dotted_name_when_no_module_rename_applies() {
     assert_eq!(
         shape_under("import pkg.old\n", "", &renames),
         shape("import pkg.new\n", "")
+    );
+}
+
+#[test]
+fn asking_about_every_definition_of_a_large_file_scales() {
+    let n = 20_000;
+    let src: String = (0..n)
+        .map(|k| format!("def f{k}(): return {k}\n"))
+        .collect();
+    let p = parse_file(py(), src.as_bytes(), Budget::unlimited()).unwrap();
+    assert_eq!(p.defs().defs.len(), n + 1);
+    let renames = names(&[("x", "y")]);
+    let start = std::time::Instant::now();
+    for i in 0..=n {
+        assert!(matches!(p.shape_under(i, &renames), Ok(Some(_))));
+        assert!(matches!(p.identifiers(i), Ok(Some(_))));
+        assert!(matches!(p.shingles(i), Ok(Some(_))));
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "{n} definitions took {elapsed:?}"
     );
 }

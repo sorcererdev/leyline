@@ -75,7 +75,7 @@ mod tests {
     fn shingles(src: &str) -> Vec<u64> {
         let lang = by_name(TEST_GRAMMAR).unwrap();
         let p = parse_file(lang, src.as_bytes(), Budget::unlimited()).unwrap();
-        p.shingles(p.defs().defs.len() - 1).unwrap()
+        p.shingles(p.defs().defs.len() - 1).unwrap().unwrap()
     }
 
     const TWENTY: &str = "def process(items, limit):

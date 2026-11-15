@@ -112,25 +112,31 @@ impl<'r> Rules<'r> {
     /// Whether `DropToken` skips an anonymous token of this kind, a child of `parent`
     /// when the caller knows it.
     pub(crate) fn drops_token(&self, token: Node, parent: Option<Node>) -> bool {
-        self.drops_token_kind(token.kind(), || {
-            parent.or_else(|| token.parent()).map(|p| p.kind())
+        self.rules().iter().any(|rule| match rule {
+            Rule::DropToken { tokens, parents } => {
+                tokens.iter().any(|t| t == token.kind())
+                    && (parents.is_empty()
+                        || parent
+                            .or_else(|| token.parent())
+                            .is_some_and(|p| parents.iter().any(|k| k == p.kind())))
+            }
+            _ => false,
         })
     }
 
-    /// Whether `DropToken` skips an anonymous token of kind `token` whose parent's kind
-    /// `parent_kind` gives, when it is needed.
-    pub(crate) fn drops_token_kind<'k>(
-        &self,
-        token: &str,
-        parent_kind: impl Fn() -> Option<&'k str>,
-    ) -> bool {
+    /// Whether any rule applies to nodes or tokens of this kind, under any condition.
+    pub(crate) fn names_kind(&self, kind: &str) -> bool {
         self.rules().iter().any(|rule| match rule {
-            Rule::DropToken { tokens, parents } => {
-                tokens.iter().any(|t| t == token)
-                    && (parents.is_empty()
-                        || parent_kind().is_some_and(|p| parents.iter().any(|k| k == p)))
+            Rule::DropToken { tokens, .. } => tokens.iter().any(|t| t == kind),
+            Rule::KeepLoneTrailing { token, .. } => token == kind,
+            Rule::SortChildren { node, children, .. } => {
+                node == kind || children.iter().any(|c| c == kind)
             }
-            _ => false,
+            Rule::DropNode { node, .. }
+            | Rule::Unwrap { node, .. }
+            | Rule::Alias { node, .. }
+            | Rule::LeafText { node, .. }
+            | Rule::Source { node, .. } => node == kind,
         })
     }
 

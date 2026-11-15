@@ -22,7 +22,7 @@ fn shapes_under(src: &str, renames: &Renames) -> Vec<(String, Hash)> {
         .defs
         .iter()
         .enumerate()
-        .map(|(i, d)| (d.name.clone(), p.shape_under(i, renames).unwrap()))
+        .map(|(i, d)| (d.name.clone(), p.shape_under(i, renames).unwrap().unwrap()))
         .collect()
 }
 

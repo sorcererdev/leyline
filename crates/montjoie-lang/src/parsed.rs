@@ -23,7 +23,8 @@ pub struct ParsedFile<'s> {
     defs: FileDefs,
     /// The node ids of each definition, index for index with `defs.defs`.
     ids: Vec<DefIds>,
-    /// The file's budget, which every walk is metered against.
+    /// The budget the file was parsed under: each later walk runs under a fresh deadline
+    /// of its duration.
     budget: Budget,
 }
 
@@ -118,54 +119,93 @@ impl<'s> ParsedFile<'s> {
         self.defs
     }
 
-    /// The text that is hashed for definition `index`. Each method that walks a
-    /// definition gives None when `index` is out of range, or when the file's budget
-    /// is exceeded during the walk.
-    pub fn normalized_text(&self, index: usize, idents: Idents) -> Option<String> {
+    /// The text that is hashed for definition `index`.
+    ///
+    /// Each method that walks a definition runs under a fresh deadline of the duration
+    /// of the budget the file was parsed under, so an answer does not depend on when it
+    /// is asked. `Ok(None)` means there is no definition `index`; running out of budget
+    /// is `Err(OverBudget)`.
+    pub fn normalized_text(
+        &self,
+        index: usize,
+        idents: Idents,
+    ) -> Result<Option<String>, OverBudget> {
         self.with_walker(index, &Renames::default(), |w| w.text(idents))
     }
 
     /// The `shape` this definition would have with the renames applied.
-    pub fn shape_under(&self, index: usize, renames: &Renames) -> Option<Hash> {
+    ///
+    /// Identifier leaves whose text is a key of `renames.names` are written with the
+    /// replacement; a node of a `qualified` kind whose dotted name is, or starts with, an
+    /// old module name is written with the new one. Note:
+    /// - A rename whose target already occurs in the definition collapses two
+    ///   identifiers into one: `def f(a, b): return a - b` under `a -> b` has the shape
+    ///   of `return b - b`. Such a rename must not be used for that definition; whether
+    ///   the target occurs can be checked with [`ParsedFile::identifiers`].
+    /// - Identifier renames reach every identifier leaf with that text, attribute names
+    ///   and keyword-argument names included.
+    /// - When a module rename matches a qualified node, `names` renames are not applied
+    ///   inside it.
+    /// - A module rename of a single component also rewrites any other qualified node
+    ///   equal to it, such as the imported name `b` in `from x import b`.
+    /// - It is declined, and the node written as usual, when a rule touches the
+    ///   separator token.
+    ///
+    /// Where a real rename is not explained (the renamed source's shape differs):
+    /// - text inside a `source`-rule node, such as `f'{fact=}'`, is never
+    ///   mapped;
+    /// - a qualified use that the grammar does not give a `qualified` kind, such as an
+    ///   attribute chain `pkg.old.f`, is not rewritten by a module rename;
+    /// - an attached node of a definition whose kind is in `keep_name` keeps its whole
+    ///   text, its name included;
+    /// - a node of a `qualified` kind that is not a module's name but is spelled like
+    ///   one, such as an import alias, is rewritten too;
+    /// - names inside the text of a leaf, such as a pragma naming another function, are
+    ///   not renamed.
+    pub fn shape_under(&self, index: usize, renames: &Renames) -> Result<Option<Hash>, OverBudget> {
         self.with_walker(index, renames, |w| w.shape())
     }
 
     /// Its distinct identifiers in the order the skeleton numbers them ($1, $2, …).
     /// Text that is not UTF-8 is decoded lossily.
-    pub fn identifiers(&self, index: usize) -> Option<Vec<String>> {
+    pub fn identifiers(&self, index: usize) -> Result<Option<Vec<String>>, OverBudget> {
         let numbered = self.with_walker(index, &Renames::default(), |w| w.identifiers())?;
-        Some(
+        Ok(numbered.map(|numbered| {
             numbered
                 .iter()
                 .map(|t| String::from_utf8_lossy(t).into_owned())
-                .collect(),
-        )
+                .collect()
+        }))
     }
 
     /// A hash of every run of SHINGLE (3) consecutive items of its `shape` text, sorted,
     /// with repeats; one hash of all its items when it has fewer.
-    pub fn shingles(&self, index: usize) -> Option<Vec<u64>> {
+    pub fn shingles(&self, index: usize) -> Result<Option<Vec<u64>>, OverBudget> {
         let items = self.with_walker(index, &Renames::default(), |w| w.items())?;
-        Some(shingle_hashes(&items))
+        Ok(items.map(|items| shingle_hashes(&items)))
     }
 
-    /// `f` of the walker of definition `index` under `renames`, metered against the
-    /// file's budget.
+    /// `f` of the walker of definition `index` under `renames`, metered against a fresh
+    /// deadline of the file's budget; `Ok(None)` if there is no definition `index`.
     fn with_walker<T>(
         &self,
         index: usize,
         renames: &Renames,
         f: impl FnOnce(&Walker<'_, '_>) -> Result<T, OverBudget>,
-    ) -> Option<T> {
-        let ids = self.ids.get(index)?;
-        let meter = Meter::new(self.budget);
-        meter.check().ok()?;
+    ) -> Result<Option<T>, OverBudget> {
+        let Some(ids) = self.ids.get(index) else {
+            return Ok(None);
+        };
+        let meter = Meter::new(self.budget.restarted());
+        meter.check()?;
         let root = self.tree.root_node();
-        let tops = ids
-            .nodes
-            .iter()
-            .map(|at| find(root, at, &meter))
-            .collect::<Option<Vec<_>>>()?;
+        let mut tops = Vec::with_capacity(ids.nodes.len());
+        for at in &ids.nodes {
+            let Some(node) = find(root, at, &meter)? else {
+                unreachable!("a definition's node is in the tree it was found in");
+            };
+            tops.push(node);
+        }
         let renamer = Renamer::new(renames, &self.lang.config);
         let file = File {
             lang: self.lang,
@@ -173,25 +213,73 @@ impl<'s> ParsedFile<'s> {
             defs: &self.defs,
             ids: &self.ids,
         };
-        let walker = Walker::new(file, index, tops, renamer, &meter)?;
-        f(&walker).ok()
+        let Some(walker) = Walker::new(file, index, tops, renamer, &meter) else {
+            unreachable!("definition index {index} is in range");
+        };
+        f(&walker).map(Some)
     }
 }
 
-/// The node of `root`'s tree that `at` names: searched for among the nodes whose range
-/// holds its range, iteratively. None if absent or the budget is exceeded.
-fn find<'t>(root: Node<'t>, at: &NodeAt, meter: &Meter) -> Option<Node<'t>> {
+/// The node of `root`'s tree that `at` names. tree-sitter finds the smallest node that
+/// spans `at`'s range by descending from the root; the node is that one or an ancestor
+/// of it with the same range. Only if that fails (two nodes of the same range side by
+/// side, which takes zero-width nodes) are the nodes holding the range searched.
+fn find<'t>(root: Node<'t>, at: &NodeAt, meter: &Meter) -> Result<Option<Node<'t>>, OverBudget> {
+    let mut next = root.descendant_for_byte_range(at.range.start, at.range.end);
+    while let Some(node) = next {
+        meter.tick()?;
+        if node.id() == at.id {
+            return Ok(Some(node));
+        }
+        if node.byte_range() != at.range {
+            break;
+        }
+        next = node.parent();
+    }
     let mut stack = vec![root];
     let mut cursor = root.walk();
     while let Some(node) = stack.pop() {
-        meter.tick().ok()?;
+        meter.tick()?;
         if node.id() == at.id {
-            return Some(node);
+            return Ok(Some(node));
         }
-        stack.extend(
-            node.children(&mut cursor)
-                .filter(|c| c.start_byte() <= at.range.start && at.range.end <= c.end_byte()),
-        );
+        for child in node.children(&mut cursor) {
+            meter.tick()?;
+            if child.start_byte() <= at.range.start && at.range.end <= child.end_byte() {
+                stack.push(child);
+            }
+        }
     }
-    None
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_file;
+    use crate::budget::{Budget, OverBudget};
+    use crate::normalize::Idents;
+    use crate::registry::{TEST_GRAMMAR, by_name};
+    use crate::renames::Renames;
+
+    #[test]
+    fn a_large_definition_under_a_tiny_budget_is_over_budget() {
+        let lang = by_name(TEST_GRAMMAR).unwrap();
+        let mut src = String::from("def f():\n");
+        for _ in 0..30_000 {
+            src.push_str("    x = a + b * c - d\n");
+        }
+        let mut p = parse_file(lang, src.as_bytes(), Budget::unlimited()).unwrap();
+        assert!(matches!(p.shape_under(1, &Renames::default()), Ok(Some(_))));
+        for budget in [Budget::seconds(0.0), Budget::seconds(0.001)] {
+            // As if parsed under this budget: each question gets it afresh, and the walk
+            // takes far longer than a millisecond.
+            p.budget = budget;
+            assert_eq!(p.normalized_text(1, Idents::Keep), Err(OverBudget));
+            assert_eq!(p.shape_under(1, &Renames::default()), Err(OverBudget));
+            assert_eq!(p.identifiers(1), Err(OverBudget));
+            assert_eq!(p.shingles(1), Err(OverBudget));
+            // No such definition is still Ok(None), whatever the budget.
+            assert_eq!(p.shingles(2), Ok(None));
+        }
+    }
 }

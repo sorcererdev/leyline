@@ -69,3 +69,18 @@ fn a_hostile_haskell_file_is_stopped() {
     assert!(took < Duration::from_secs(10), "took {took:?}");
     println!("stopped after {took:?}");
 }
+
+#[test]
+fn a_restarted_budget_has_the_same_duration_from_now() {
+    assert!(!Budget::unlimited().restarted().exceeded());
+    assert!(Budget::seconds(0.0).restarted().exceeded());
+    assert!(!Budget::seconds(f64::INFINITY).restarted().exceeded());
+    // A budget whose deadline has passed is fresh again once restarted.
+    let budget = Budget::seconds(0.05);
+    while !budget.exceeded() {
+        std::hint::spin_loop();
+    }
+    let restarted = budget.restarted();
+    assert!(!restarted.exceeded());
+    assert!(budget.exceeded());
+}

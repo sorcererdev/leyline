@@ -93,7 +93,10 @@ pub fn normalized_text(
     idents: Idents,
 ) -> Option<String> {
     match parse_file(lang, source, Budget::unlimited()) {
-        Ok(parsed) => parsed.normalized_text(index, idents),
+        Ok(parsed) => match parsed.normalized_text(index, idents) {
+            Ok(text) => text,
+            Err(OverBudget) => unreachable!("an unlimited budget is never exceeded"),
+        },
         Err(OverBudget) => unreachable!("an unlimited budget is never exceeded"),
     }
 }
@@ -774,8 +777,10 @@ impl<'a, 't> Walker<'a, 't> {
     /// When `node` is of a `qualified` kind and a module rename applies to its name,
     /// that name renamed; only for the `shape` text. Its children, comments aside, must
     /// be identifier leaves with one separator token between two (any number before the
-    /// first or after the last), and no text but whitespace outside them; otherwise it
-    /// is written as usual, where `names` renames apply to its leaves.
+    /// first or after the last), and no text but whitespace outside them; and no rule may
+    /// name the separator, so that each separator is written as the plain walk would
+    /// write it. Otherwise it is written as usual, where `names` renames apply to its
+    /// leaves.
     fn renamed_module(&self, node: Node<'t>, idents: Idents) -> Option<QualifiedName<'a>> {
         let renamer = self.renamer.as_ref()?;
         let config = &self.lang.config;
@@ -786,6 +791,10 @@ impl<'a, 't> Walker<'a, 't> {
             return None;
         }
         let sep = renamer.separator()?;
+        if self.rules.names_kind(sep) {
+            return None;
+        }
+        let keep = self.rules.kept_tokens(node);
         let mut components: Vec<&[u8]> = Vec::new();
         let mut kind = None;
         let (mut before, mut after) = (0, 0);
@@ -812,6 +821,10 @@ impl<'a, 't> Walker<'a, 't> {
                 continue;
             }
             if child.child_count() == 0 && !child.is_named() && child.kind() == sep {
+                let (_, _, step) = self.step(child, Some(node), &keep);
+                if !matches!(step, Step::Node(k) if k == sep) {
+                    return None;
+                }
                 if components.is_empty() {
                     before += 1;
                 } else {
@@ -854,12 +867,10 @@ impl<'a, 't> Walker<'a, 't> {
         sink: &mut S,
     ) {
         let write_sep = |sink: &mut S| {
-            if !self.rules.drops_token_kind(name.sep, || Some(node.kind())) {
-                sink.put(" ");
-                sink.item();
-                sink.put(&json_string(name.sep));
-                sink.item_end();
-            }
+            sink.put(" ");
+            sink.item();
+            sink.put(&json_string(name.sep));
+            sink.item_end();
         };
         sink.put("(");
         put_kind(node, kind, sink);
@@ -1559,6 +1570,73 @@ parent = "argument_list"
     #[should_panic(expected = "the grammar has no node kind \"nope\"")]
     fn sort_children_kinds_are_checked() {
         with_rules("[[rules]]\nkind = \"sort_children\"\nnode = \"list\"\nchildren = [\"nope\"]\n");
+    }
+
+    /// A language on the test grammar whose dotted names are qualified, with these rules.
+    fn qualified(rules: &str) -> Language {
+        with_rules(&format!(
+            "qualified = [\"dotted_name\"]\nmodule_path = {{ separator = \".\" }}\n{rules}"
+        ))
+    }
+
+    /// The module's `shape` under renames of modules and names.
+    fn module_shape_under(
+        l: &Language,
+        src: &str,
+        modules: &[(&str, &str)],
+        names: &[(&str, &str)],
+    ) -> crate::hash::Hash {
+        let renames = crate::renames::Renames {
+            names: names
+                .iter()
+                .map(|&(a, b)| (a.to_string(), b.to_string()))
+                .collect(),
+            modules: modules
+                .iter()
+                .map(|&(a, b)| (a.to_string(), b.to_string()))
+                .collect(),
+        };
+        let p = crate::parsed::parse_file(l, src.as_bytes(), crate::budget::Budget::unlimited())
+            .unwrap();
+        p.shape_under(0, &renames).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_module_rename_is_declined_when_a_rule_touches_the_separator() {
+        let module_shape = |l: &Language, src: &str| analyze(l, src.as_bytes()).defs[0].shape;
+        let src = "import a.b\n";
+        // With no rule on the separator, the rename is applied.
+        let plain = qualified("");
+        assert_eq!(
+            module_shape_under(&plain, src, &[("a.b", "c.d")], &[]),
+            module_shape(&plain, "import c.d\n")
+        );
+        for rules in [
+            "[[rules]]\nkind = \"drop_token\"\ntokens = [\".\"]\n",
+            "[[rules]]\nkind = \"alias\"\nnode = \".\"\nas = \"dot\"\n",
+            "[[rules]]\nkind = \"drop_token\"\ntokens = [\".\"]\n\
+             [[rules]]\nkind = \"keep_lone_trailing\"\ntoken = \".\"\nparents = [\"dotted_name\"]\n",
+        ] {
+            let l = qualified(rules);
+            // Declined: the node is written as usual...
+            assert_eq!(
+                module_shape_under(&l, src, &[("a.b", "c.d")], &[]),
+                module_shape(&l, src),
+                "{rules}"
+            );
+            // ...where names still apply to its leaves.
+            assert_eq!(
+                module_shape_under(&l, src, &[("a.b", "c.d")], &[("b", "z")]),
+                module_shape(&l, "import a.z\n"),
+                "{rules}"
+            );
+            // Also when the name has one component and so no separator child.
+            assert_eq!(
+                module_shape_under(&l, "import a\n", &[("a", "c.d")], &[]),
+                module_shape(&l, "import a\n"),
+                "{rules}"
+            );
+        }
     }
 
     #[test]

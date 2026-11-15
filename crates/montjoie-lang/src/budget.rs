@@ -6,32 +6,53 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-/// A deadline, or none.
+/// A deadline and the duration it was set for, or none.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     deadline: Option<Instant>,
+    /// How long from its start the deadline is: None for an unlimited budget.
+    duration: Option<Duration>,
 }
 
 impl Budget {
     /// A budget that is never exceeded.
     pub fn unlimited() -> Budget {
-        Budget { deadline: None }
+        Budget {
+            deadline: None,
+            duration: None,
+        }
     }
 
     /// `s` seconds from now: the clock starts when this is called. Zero, a negative
     /// number or NaN is a budget already spent; a budget too large to represent as a
     /// deadline, such as infinity, is unlimited.
     pub fn seconds(s: f64) -> Budget {
-        let now = Instant::now();
         if s.is_nan() || s <= 0.0 {
-            return Budget {
-                deadline: Some(now),
-            };
+            return Budget::lasting(Duration::ZERO);
         }
-        let deadline = Duration::try_from_secs_f64(s)
-            .ok()
-            .and_then(|d| now.checked_add(d));
-        Budget { deadline }
+        match Duration::try_from_secs_f64(s) {
+            Ok(d) => Budget::lasting(d),
+            Err(_) => Budget::unlimited(),
+        }
+    }
+
+    /// A budget of `duration` from now; unlimited when the deadline cannot be represented.
+    fn lasting(duration: Duration) -> Budget {
+        match Instant::now().checked_add(duration) {
+            Some(deadline) => Budget {
+                deadline: Some(deadline),
+                duration: Some(duration),
+            },
+            None => Budget::unlimited(),
+        }
+    }
+
+    /// The same duration, starting now. An unlimited budget stays unlimited.
+    pub fn restarted(&self) -> Budget {
+        match self.duration {
+            Some(d) => Budget::lasting(d),
+            None => Budget::unlimited(),
+        }
     }
 
     /// Whether the deadline has passed.
