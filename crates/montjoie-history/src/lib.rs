@@ -1,11 +1,16 @@
 //! Reads git with `gix` and fills the store with each blob's definitions.
 
 mod ignore;
+mod matching;
+pub mod params;
 mod repo;
 mod syntactic;
 mod walk;
 
 pub use ignore::IgnoreSet;
+pub use matching::{
+    EventDraft, MatchError, Matching, Origin, Outcome, Side, SideFile, match_commit, match_with,
+};
 pub use repo::{BlobId, Change, CommitId, Repo, TreeFile, TreeListing, tree_reads_on_this_thread};
 pub use syntactic::{DefAt, IndexSummary, defs_at, index_tree};
 pub use walk::CommitInfo;

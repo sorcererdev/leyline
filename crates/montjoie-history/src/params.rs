@@ -1,0 +1,69 @@
+//! The constants lineages are computed under, each defined once.
+//!
+//! A store records a hash of [`fingerprint`]: lineages computed under other values are
+//! recomputed.
+
+/// Items of `shape` text below which a definition is tiny: equal content alone does not
+/// link two tiny definitions across both a rename and a move, and similarity never
+/// scores one.
+pub const MIN_SIZE: u32 = 8;
+
+/// The similarity at or above which two definitions renamed or moved and edited are
+/// linked, as a guess.
+pub const SIMILARITY_THRESHOLD: f64 = 0.6;
+
+/// The score of two definitions with equal skeletons, when their similarity is lower.
+pub const SKELETON_FLOOR: f64 = 0.8;
+
+/// The share of member `shape` hashes at or above which a file continues another.
+pub const MODULE_OVERLAP: f64 = 0.5;
+
+/// How many consecutive items of a `shape` text make one shingle.
+pub const SHINGLE: usize = montjoie_lang::SHINGLE;
+const _: () = assert!(SHINGLE == 3);
+
+/// The size at or above which identical definitions are listed as duplicates.
+pub const DUPES_MIN_SIZE: u32 = 20;
+
+/// The constants' names and values in a fixed order, as bytes: each line
+/// `name=value\n`, floats by their exact bits.
+pub fn fingerprint() -> Vec<u8> {
+    let lines = [
+        format!("MIN_SIZE={MIN_SIZE}"),
+        format!(
+            "SIMILARITY_THRESHOLD={:#018x}",
+            SIMILARITY_THRESHOLD.to_bits()
+        ),
+        format!("SKELETON_FLOOR={:#018x}", SKELETON_FLOOR.to_bits()),
+        format!("MODULE_OVERLAP={:#018x}", MODULE_OVERLAP.to_bits()),
+        format!("SHINGLE={SHINGLE}"),
+        format!("DUPES_MIN_SIZE={DUPES_MIN_SIZE}"),
+    ];
+    let mut bytes = Vec::new();
+    for line in lines {
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_fingerprint_names_every_constant_in_order() {
+        let text = String::from_utf8(super::fingerprint()).unwrap();
+        let names: Vec<&str> = text.lines().map(|l| l.split('=').next().unwrap()).collect();
+        assert_eq!(
+            names,
+            [
+                "MIN_SIZE",
+                "SIMILARITY_THRESHOLD",
+                "SKELETON_FLOOR",
+                "MODULE_OVERLAP",
+                "SHINGLE",
+                "DUPES_MIN_SIZE"
+            ]
+        );
+        assert!(text.starts_with("MIN_SIZE=8\nSIMILARITY_THRESHOLD=0x3fe3333333333333\n"));
+    }
+}

@@ -1,0 +1,1019 @@
+//! Matching one commit's definitions: each test states its sources inline and asserts
+//! what became of the named definitions.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use montjoie_history::{Matching, Origin, Side, SideFile, match_commit, match_with};
+use montjoie_lang::{Budget, Renames, for_path, parse_file};
+use montjoie_store::{EventKind, LineageId};
+
+use EventKind::*;
+
+/// The files of one side, owned, so that a [`Side`] can borrow them.
+struct Files(Vec<(String, Vec<u8>)>);
+
+impl Files {
+    fn of(files: &[(&str, &str)]) -> Files {
+        Files(
+            files
+                .iter()
+                .map(|&(p, s)| (p.to_string(), s.as_bytes().to_vec()))
+                .collect(),
+        )
+    }
+
+    /// The side these files make; old definitions get made-up lineage ids.
+    fn side(&self, old: bool) -> Side<'_> {
+        Side {
+            files: self
+                .0
+                .iter()
+                .enumerate()
+                .map(|(f, (path, source))| {
+                    let lang = for_path(path).unwrap_or_else(|| panic!("no language for {path}"));
+                    let parsed = parse_file(lang, source, Budget::unlimited()).unwrap();
+                    let lineages = if old {
+                        (0..parsed.defs().defs.len())
+                            .map(|i| {
+                                let mut id = [0u8; 16];
+                                id[..8].copy_from_slice(&(f as u64).to_le_bytes());
+                                id[8..].copy_from_slice(&(i as u64).to_le_bytes());
+                                LineageId(id)
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    SideFile {
+                        path: path.clone(),
+                        parsed,
+                        lineages,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// `path:name` of definition `index` of file `file`.
+    fn address(&self, side: &Side, file: usize, index: usize) -> String {
+        format!(
+            "{}:{}",
+            self.0[file].0,
+            side.files[file].parsed.defs().defs[index].name
+        )
+    }
+}
+
+type Events = Vec<(EventKind, Vec<(String, String)>)>;
+type Sources = Vec<(String, String)>;
+
+#[derive(Clone, PartialEq, Debug)]
+enum From {
+    Old(String, Option<f64>),
+    Created(Option<String>),
+}
+
+/// A matching, by address.
+#[derive(Clone, PartialEq, Debug)]
+struct Run {
+    outcomes: BTreeMap<String, (From, Events)>,
+    deleted: Vec<String>,
+    names: BTreeMap<String, String>,
+    modules: Vec<(String, String)>,
+}
+
+impl Run {
+    fn origin(&self, addr: &str) -> &From {
+        &self.outcome(addr).0
+    }
+
+    fn events(&self, addr: &str) -> Vec<EventKind> {
+        self.outcome(addr).1.iter().map(|e| e.0).collect()
+    }
+
+    fn renaming(&self, addr: &str, kind: EventKind) -> Vec<(String, String)> {
+        let e = self.outcome(addr).1.iter().find(|e| e.0 == kind);
+        e.unwrap_or_else(|| panic!("{addr} has no {kind:?}"))
+            .1
+            .clone()
+    }
+
+    fn outcome(&self, addr: &str) -> &(From, Events) {
+        self.outcomes
+            .get(addr)
+            .unwrap_or_else(|| panic!("no new definition {addr}; have {:#?}", self.outcomes))
+    }
+
+    fn continues(&self, addr: &str, from: &str) {
+        assert_eq!(
+            self.origin(addr),
+            &From::Old(from.to_string(), None),
+            "{addr}: {self:#?}"
+        );
+    }
+
+    fn guess(&self, addr: &str, from: &str) -> f64 {
+        match self.origin(addr) {
+            From::Old(f, Some(s)) if f == from => *s,
+            other => panic!("{addr}: expected a guess from {from}, got {other:?}"),
+        }
+    }
+
+    fn created(&self, addr: &str) {
+        assert_eq!(self.origin(addr), &From::Created(None), "{addr}: {self:#?}");
+    }
+
+    fn is_deleted(&self, addr: &str) -> bool {
+        self.deleted.iter().any(|d| d == addr)
+    }
+}
+
+fn summarise(old: &Files, new: &Files, os: &Side, ns: &Side, m: &Matching) -> Run {
+    let mut outcomes = BTreeMap::new();
+    let mut last = None;
+    for o in &m.outcomes {
+        // One per new definition, in (file, index) order.
+        assert!(last < Some((o.file, o.index)), "outcomes out of order");
+        last = Some((o.file, o.index));
+        let from = match o.origin {
+            Origin::Continues {
+                old_file,
+                old_index,
+                guess,
+            } => From::Old(old.address(os, old_file, old_index), guess),
+            Origin::Created { copied_from } => {
+                From::Created(copied_from.map(|(f, i)| old.address(os, f, i)))
+            }
+        };
+        let events = o
+            .events
+            .iter()
+            .map(|e| (e.kind, e.renaming.clone()))
+            .collect();
+        outcomes.insert(new.address(ns, o.file, o.index), (from, events));
+    }
+    let total: usize = ns.files.iter().map(|f| f.parsed.defs().defs.len()).sum();
+    assert_eq!(m.outcomes.len(), total, "one outcome per new definition");
+    let mut sorted = m.deleted.clone();
+    sorted.sort();
+    assert_eq!(sorted, m.deleted, "deleted in order");
+    Run {
+        outcomes,
+        deleted: m
+            .deleted
+            .iter()
+            .map(|&(f, i)| old.address(os, f, i))
+            .collect(),
+        names: m.renames.names.clone(),
+        modules: m.renames.modules.clone(),
+    }
+}
+
+fn run(old: &[(&str, &str)], new: &[(&str, &str)]) -> Run {
+    let (old, new) = (Files::of(old), Files::of(new));
+    let (os, ns) = (old.side(true), new.side(false));
+    let m = match_commit(&os, &ns).unwrap();
+    summarise(&old, &new, &os, &ns, &m)
+}
+
+// ---- step 1 ----
+
+#[test]
+fn an_untouched_definition_in_an_edited_file_continues_with_no_events() {
+    let r = run(
+        &[(
+            "a.py",
+            "def f(x):\n    return x + 1\n\ndef g(y):\n    return y * 2\n",
+        )],
+        &[(
+            "a.py",
+            "def f(x):\n    return x + 1\n\ndef g(y):\n    return y * 3\n",
+        )],
+    );
+    r.continues("a.py:f", "a.py:f");
+    assert_eq!(r.events("a.py:f"), []);
+    r.continues("a.py:", "a.py:");
+    assert_eq!(r.events("a.py:"), []);
+    assert!(r.deleted.is_empty());
+}
+
+#[test]
+fn an_edited_body_is_body_changed() {
+    let r = run(
+        &[("a.py", "def g(y):\n    return y * 2\n")],
+        &[(
+            "a.py",
+            "def g(y):\n    if y:\n        return str(y)\n    return None\n",
+        )],
+    );
+    r.continues("a.py:g", "a.py:g");
+    assert_eq!(r.events("a.py:g"), [BodyChanged]);
+}
+
+#[test]
+fn a_consistent_local_rename_is_identifiers_changed_with_the_pairs() {
+    let r = run(
+        &[(
+            "a.py",
+            "def add(items):\n    total = 0\n    for i in items:\n        total += i\n    return total\n",
+        )],
+        &[(
+            "a.py",
+            "def add(items):\n    amount = 0\n    for i in items:\n        amount += i\n    return amount\n",
+        )],
+    );
+    r.continues("a.py:add", "a.py:add");
+    assert_eq!(r.events("a.py:add"), [IdentifiersChanged]);
+    assert_eq!(
+        r.renaming("a.py:add", IdentifiersChanged),
+        [("total".to_string(), "amount".to_string())]
+    );
+}
+
+#[test]
+fn a_kind_changed_at_the_same_address_is_kept_and_body_changed() {
+    let r = run(
+        &[("a.py", "def X(a, b):\n    return a + b\n")],
+        &[("a.py", "class X:\n    limit = 10\n")],
+    );
+    r.continues("a.py:X", "a.py:X");
+    assert_eq!(r.events("a.py:X"), [BodyChanged]);
+}
+
+// ---- steps 2 and 3 ----
+
+const F: &str = "def f(x):\n    y = x + 1\n    return y * 2\n";
+const KEEP: &str = "def keep(a, b):\n    return a - b\n";
+const OTHER: &str = "def other(s):\n    return s.strip()\n";
+
+#[test]
+fn a_renamed_function_with_the_same_body_is_renamed() {
+    let r = run(
+        &[("a.py", F)],
+        &[("a.py", "def g(x):\n    y = x + 1\n    return y * 2\n")],
+    );
+    r.continues("a.py:g", "a.py:f");
+    assert_eq!(r.events("a.py:g"), [Renamed]);
+    assert_eq!(r.names.get("f").map(String::as_str), Some("g"));
+}
+
+#[test]
+fn a_function_moved_to_another_file_is_moved() {
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{F}")), ("b.py", OTHER)],
+        &[("a.py", KEEP), ("b.py", &format!("{OTHER}\n{F}"))],
+    );
+    r.continues("b.py:f", "a.py:f");
+    assert_eq!(r.events("b.py:f"), [Moved]);
+    assert_eq!(r.events("a.py:keep"), []);
+    assert!(r.deleted.is_empty());
+}
+
+#[test]
+fn moved_and_renamed_gives_both_events_in_that_order() {
+    let g = F.replace("def f", "def g");
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{F}")), ("b.py", OTHER)],
+        &[("a.py", KEEP), ("b.py", &format!("{OTHER}\n{g}"))],
+    );
+    r.continues("b.py:g", "a.py:f");
+    assert_eq!(r.events("b.py:g"), [Moved, Renamed]);
+}
+
+#[test]
+fn a_moved_file_carries_its_definitions_as_moved_with_parent() {
+    let src = format!("import os\n\n{F}\n{KEEP}");
+    let r = run(&[("a.py", &src)], &[("b.py", &src)]);
+    r.continues("b.py:", "a.py:");
+    assert_eq!(r.events("b.py:"), [Moved]);
+    r.continues("b.py:f", "a.py:f");
+    assert_eq!(r.events("b.py:f"), [MovedWithParent]);
+    r.continues("b.py:keep", "a.py:keep");
+    assert_eq!(r.events("b.py:keep"), [MovedWithParent]);
+    assert!(r.deleted.is_empty());
+    assert_eq!(r.modules, [("a".to_string(), "b".to_string())]);
+}
+
+#[test]
+fn a_renamed_class_carries_its_methods() {
+    let a = "class A:\n    def m(self):\n        return self.x + 1\n";
+    let r = run(
+        &[("a.py", a)],
+        &[("a.py", &a.replace("class A", "class B"))],
+    );
+    r.continues("a.py:B", "a.py:A");
+    assert_eq!(r.events("a.py:B"), [Renamed]);
+    r.continues("a.py:B.m", "a.py:A.m");
+    assert_eq!(r.events("a.py:B.m"), [MovedWithParent]);
+}
+
+#[test]
+fn a_class_moved_with_one_method_edited_reports_the_edit() {
+    let b = "class B:\n    def m(self):\n        return self.x + 1\n\n    def n(self):\n        return self.y * 2\n";
+    let edited = b.replace(
+        "return self.x + 1",
+        "if self.x:\n            return 0\n        return self.x",
+    );
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{b}"))],
+        &[("a.py", KEEP), ("b.py", &edited)],
+    );
+    r.continues("b.py:B", "a.py:B");
+    assert_eq!(r.events("b.py:B"), [Moved]);
+    r.continues("b.py:B.m", "a.py:B.m");
+    assert_eq!(r.events("b.py:B.m"), [MovedWithParent, BodyChanged]);
+    r.continues("b.py:B.n", "a.py:B.n");
+    assert_eq!(r.events("b.py:B.n"), [MovedWithParent]);
+    r.created("b.py:");
+}
+
+// ---- steps 4 and 5 ----
+
+#[test]
+fn callers_of_a_renamed_function_are_references_updated() {
+    let old =
+        "def helper(x):\n    y = x + 1\n    return y * 2\n\ndef main():\n    return helper(3)\n";
+    let r = run(
+        &[("a.py", old)],
+        &[("a.py", &old.replace("helper", "assist"))],
+    );
+    r.continues("a.py:assist", "a.py:helper");
+    assert_eq!(r.events("a.py:assist"), [Renamed]);
+    r.continues("a.py:main", "a.py:main");
+    assert_eq!(r.events("a.py:main"), [ReferencesUpdated]);
+}
+
+#[test]
+fn a_renamed_recursive_function_is_found() {
+    let old = "def fact(n):\n    return 1 if n == 0 else n * fact(n - 1)\n";
+    let r = run(
+        &[("a.py", old)],
+        &[("a.py", &old.replace("fact", "factorial"))],
+    );
+    r.continues("a.py:factorial", "a.py:fact");
+    assert_eq!(r.events("a.py:factorial"), [Renamed]);
+    assert_eq!(r.names.get("fact").map(String::as_str), Some("factorial"));
+}
+
+#[test]
+fn importers_of_a_moved_module_are_references_updated() {
+    let x = "def x(v):\n    w = v + 1\n    return w * 2\n";
+    let b = "from a.old import x\n\ndef use(v):\n    return x(v) * 2\n";
+    let r = run(
+        &[("a/old.py", x), ("b.py", b)],
+        &[("a/new.py", x), ("b.py", &b.replace("a.old", "a.new"))],
+    );
+    r.continues("a/new.py:", "a/old.py:");
+    assert_eq!(r.events("a/new.py:"), [Moved]);
+    assert_eq!(r.events("a/new.py:x"), [MovedWithParent]);
+    r.continues("b.py:", "b.py:");
+    assert_eq!(r.events("b.py:"), [ReferencesUpdated]);
+    assert_eq!(r.events("b.py:use"), []);
+}
+
+#[test]
+fn a_rename_found_in_pass_5_explains_another() {
+    // `run` is recursive: its own rename explains it, in the first round. `wrapper` calls
+    // it: only `run -> go`, found in that round, explains it, in the second. (Two
+    // mutually recursive functions both renamed cannot be found this way: each needs the
+    // other's rename first. See the report.)
+    let old = "def run(n):\n    return 0 if n == 0 else run(n - 1) + 1\n\n\
+               def wrapper(n):\n    return run(n) * 2\n\n\
+               def main():\n    return wrapper(3)\n";
+    let new = old.replace("run", "go").replace("wrapper", "wrap");
+    let r = run(&[("a.py", old)], &[("a.py", &new)]);
+    r.continues("a.py:go", "a.py:run");
+    assert_eq!(r.events("a.py:go"), [Renamed]);
+    r.continues("a.py:wrap", "a.py:wrapper");
+    assert_eq!(r.events("a.py:wrap"), [Renamed, ReferencesUpdated]);
+    r.continues("a.py:main", "a.py:main");
+    assert_eq!(r.events("a.py:main"), [ReferencesUpdated]);
+}
+
+#[test]
+fn two_mutually_recursive_functions_both_renamed_are_guesses() {
+    // Neither rename can be found before the other, so pass 5 finds neither; their
+    // skeletons are equal, so pass 6 links both as guesses.
+    let old = "def is_even(n):\n    if n == 0:\n        return True\n    return is_odd(n - 1)\n\n\
+               def is_odd(n):\n    if n == 0:\n        return False\n    return is_even(n - 1)\n";
+    let new = old.replace("is_even", "even").replace("is_odd", "odd");
+    let r = run(&[("a.py", old)], &[("a.py", &new)]);
+    assert!(r.guess("a.py:even", "a.py:is_even") >= 0.8);
+    assert!(r.guess("a.py:odd", "a.py:is_odd") >= 0.8);
+    assert_eq!(r.events("a.py:even"), [Renamed, IdentifiersChanged]);
+}
+
+// ---- step 6 ----
+
+const TWENTY: &str = "def process(items, limit):
+    total = 0
+    count = 0
+    seen = set()
+    for item in items:
+        if item in seen:
+            continue
+        seen.add(item)
+        if item.weight > limit:
+            raise ValueError(item)
+        total += item.weight
+        count += 1
+    if count == 0:
+        return None
+    average = total / count
+    report = {'total': total, 'count': count}
+    report['average'] = average
+    log.info('processed %d items', count)
+    cache[limit] = report
+    return report
+";
+
+const RENDER: &str = "def render(page, width=80):
+    lines = []
+    for block in page.blocks:
+        text = block.text.strip()
+        while len(text) > width:
+            lines.append(text[:width])
+            text = text[width:]
+        lines.append(text)
+    return '\\n'.join(lines)
+";
+
+#[test]
+fn renamed_and_edited_is_a_guess_with_its_score() {
+    let new = TWENTY
+        .replace("def process", "def handle")
+        .replace("raise ValueError(item)", "raise TypeError(item.name)");
+    let r = run(&[("a.py", TWENTY)], &[("a.py", &new)]);
+    let s = r.guess("a.py:handle", "a.py:process");
+    assert!((0.6..1.0).contains(&s), "{s}");
+    assert_eq!(r.events("a.py:handle"), [Renamed, BodyChanged]);
+}
+
+#[test]
+fn equal_skeletons_score_at_least_the_floor() {
+    let old = "def scale(values, factor):\n    out = []\n    for v in values:\n        out.append(v * factor)\n    return out\n";
+    let new = "def stretch(xs, k):\n    res = []\n    for x in xs:\n        res.append(x * k)\n    return res\n";
+    let r = run(&[("a.py", old)], &[("a.py", new)]);
+    let s = r.guess("a.py:stretch", "a.py:scale");
+    assert!(s >= 0.8, "{s}");
+    assert_eq!(r.events("a.py:stretch"), [Renamed, IdentifiersChanged]);
+}
+
+#[test]
+fn unrelated_functions_are_created_and_deleted_not_linked() {
+    let r = run(&[("a.py", TWENTY)], &[("a.py", RENDER)]);
+    r.created("a.py:render");
+    assert!(r.is_deleted("a.py:process"));
+}
+
+#[test]
+fn a_file_moved_and_half_rewritten_continues_by_member_overlap() {
+    let f1 = "def f1(a):\n    return a + 1\n";
+    let f2 = "def f2(a, b):\n    return a * b\n";
+    let f3 = "def f3(s):\n    return s.strip().lower()\n";
+    let f4 = "def f4(xs):\n    return sorted(xs)[0]\n";
+    let f5 = "def f5(d):\n    return list(d.keys())\n";
+    let h4 = "class H4:\n    size = 3\n    name = 'h'\n";
+    let h5 = "def h5(path):\n    with open(path) as fh:\n        return fh.read()\n";
+    let old = [f1, f2, f3, f4, f5].join("\n");
+    let new = [f1, f2, f3, h4, h5].join("\n");
+    let r = run(&[("a.py", &old)], &[("b.py", &new)]);
+    assert_eq!(r.guess("b.py:", "a.py:"), 0.6);
+    assert_eq!(r.events("b.py:"), [Moved]);
+    for f in ["f1", "f2", "f3"] {
+        r.continues(&format!("b.py:{f}"), &format!("a.py:{f}"));
+        assert_eq!(r.events(&format!("b.py:{f}")), [MovedWithParent]);
+    }
+    r.created("b.py:H4");
+    r.created("b.py:h5");
+    assert!(r.is_deleted("a.py:f4") && r.is_deleted("a.py:f5"));
+    // A guess explains nothing else: no module renames from it.
+    assert!(r.modules.is_empty());
+}
+
+#[test]
+fn members_carried_by_a_guessed_container_are_guesses_too() {
+    let old = "import os\nimport sys\n\ndef f1(a):\n    return a + 1\n\ndef f2(a, b):\n    return a * b\n\ndef f3(s):\n    return s.strip()\n";
+    let new = "import os\nimport sys\n\ndef f1(a):\n    return a + 1\n\ndef f2(a, b):\n    return a * b\n\ndef f3(s):\n    return s.upper() + '!'\n";
+    let r = run(&[("a.py", old)], &[("b.py", new)]);
+    let s = r.guess("b.py:", "a.py:");
+    assert!(s >= 0.5, "{s}");
+    assert_eq!(r.guess("b.py:f3", "a.py:f3"), s);
+    assert_eq!(r.events("b.py:f3"), [MovedWithParent, BodyChanged]);
+    r.continues("b.py:f1", "a.py:f1");
+}
+
+// ---- step 7 ----
+
+#[test]
+fn a_copy_is_created_copied_from_and_the_original_continues() {
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{F}"))],
+        &[("a.py", &format!("{KEEP}\n{F}")), ("b.py", F)],
+    );
+    r.continues("a.py:f", "a.py:f");
+    assert_eq!(r.events("a.py:f"), []);
+    assert_eq!(
+        r.origin("b.py:f"),
+        &From::Created(Some("a.py:f".to_string()))
+    );
+    assert_eq!(r.events("b.py:f"), []);
+}
+
+// ---- choosing ----
+
+#[test]
+fn the_same_name_wins_a_tie() {
+    let f = F;
+    let g = F.replace("def f", "def g");
+    let r = run(
+        &[("a.py", &format!("{KEEP}\n{f}\n{g}"))],
+        &[("a.py", KEEP), ("b.py", &g)],
+    );
+    r.continues("b.py:g", "a.py:g");
+    assert!(r.is_deleted("a.py:f"));
+}
+
+#[test]
+fn the_same_path_wins_next() {
+    let g = F.replace("def f", "def g");
+    let h = F.replace("def f", "def h");
+    let r = run(
+        &[
+            ("a.py", &format!("{KEEP}\n{F}")),
+            ("b.py", &format!("{OTHER}\n{g}")),
+        ],
+        &[("a.py", &format!("{KEEP}\n{h}")), ("b.py", OTHER)],
+    );
+    r.continues("a.py:h", "a.py:f");
+    assert!(r.is_deleted("b.py:g"));
+}
+
+#[test]
+fn the_longest_common_leading_path_wins_after_that() {
+    let g = F.replace("def f", "def g");
+    let h = F.replace("def f", "def h");
+    let r = run(
+        &[
+            ("p/q/a.py", &format!("{KEEP}\n{F}")),
+            ("p/r/b.py", &format!("{OTHER}\n{g}")),
+        ],
+        &[("p/q/a.py", KEEP), ("p/r/b.py", OTHER), ("p/r/c.py", &h)],
+    );
+    r.continues("p/r/c.py:h", "p/r/b.py:g");
+    assert!(r.is_deleted("p/q/a.py:f"));
+}
+
+#[test]
+fn ties_fall_back_to_address_order_and_are_stable() {
+    let g = F.replace("def f", "def g");
+    let h = F.replace("def f", "def h");
+    let p = format!("{KEEP}\n{F}");
+    let q = format!("{OTHER}\n{g}");
+    let old = [("x/p.py", p.as_str()), ("x/q.py", q.as_str())];
+    let new = [("x/p.py", KEEP), ("x/q.py", OTHER), ("y/r.py", h.as_str())];
+    let first = run(&old, &new);
+    first.continues("y/r.py:h", "x/p.py:f");
+    assert!(first.is_deleted("x/q.py:g"));
+    assert_eq!(run(&old, &new), first);
+    let (mut old_rev, mut new_rev) = (old.to_vec(), new.to_vec());
+    old_rev.reverse();
+    new_rev.reverse();
+    let reversed = run(&old_rev, &new_rev);
+    // The same pairing, with deletions listed in the caller's order.
+    assert_eq!(reversed.outcomes, first.outcomes);
+    assert_eq!(reversed.deleted, first.deleted);
+    assert_eq!(reversed.names, first.names);
+    assert_eq!(reversed.modules, first.modules);
+}
+
+#[test]
+fn indices_are_reported_in_the_callers_order() {
+    let old = Files::of(&[("b.py", KEEP), ("a.py", F)]);
+    let new = Files::of(&[("b.py", KEEP), ("c.py", F)]);
+    let (os, ns) = (old.side(true), new.side(false));
+    let m = match_commit(&os, &ns).unwrap();
+    let f = m
+        .outcomes
+        .iter()
+        .find(|o| o.file == 1 && o.index == 1)
+        .unwrap();
+    assert_eq!(
+        f.origin,
+        Origin::Continues {
+            old_file: 1,
+            old_index: 1,
+            guess: None
+        }
+    );
+    assert_eq!(m.outcomes[0].file, 0);
+}
+
+// ---- honesty ----
+
+#[test]
+fn tiny_definitions_do_not_link_across_a_rename_and_a_move() {
+    let r = run(
+        &[("a.py", &format!("X = 0\n\n{KEEP}")), ("b.py", OTHER)],
+        &[("a.py", KEEP), ("b.py", &format!("{OTHER}\nY = 0\n"))],
+    );
+    r.created("b.py:Y");
+    assert!(r.is_deleted("a.py:X"));
+}
+
+#[test]
+fn a_tiny_definition_renamed_in_place_is_renamed() {
+    let r = run(
+        &[("a.py", &format!("X = 0\n\n{KEEP}"))],
+        &[("a.py", &format!("Y = 0\n\n{KEEP}"))],
+    );
+    r.continues("a.py:Y", "a.py:X");
+    assert_eq!(r.events("a.py:Y"), [Renamed]);
+}
+
+#[test]
+fn kinds_never_cross() {
+    let body =
+        "    a = compute(1)\n    b = compute(2)\n    c = a + b\n    d = a * b\n    log(c, d)\n";
+    let r = run(
+        &[("a.py", &format!("def build():\n{body}"))],
+        &[("a.py", &format!("class Build:\n{body}"))],
+    );
+    r.created("a.py:Build");
+    assert!(r.is_deleted("a.py:build"));
+}
+
+#[test]
+fn a_rename_is_not_used_where_its_target_already_occurs() {
+    // `a` is renamed `b` beside an existing `b` (so it is `b#2`): `a -> b` is a rename
+    // of this commit. `f` used both, so under it `a(x) - b(x)` would look like
+    // `b(x) - b(x)`. f really changed: body_changed, not references_updated.
+    let b = "def b(x):\n    return x\n";
+    let body = "(x):\n    y = x + 1\n    return y * 2\n";
+    let old = format!("def a{body}\n{b}\ndef f(x):\n    return a(x) - b(x)\n");
+    let new = format!("{b}\ndef b{body}\ndef f(x):\n    return b(x) - b(x)\n");
+    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
+    r.continues("a.py:b#2", "a.py:a");
+    assert_eq!(r.names.get("a").map(String::as_str), Some("b"));
+    r.continues("a.py:f", "a.py:f");
+    assert_eq!(r.events("a.py:f"), [BodyChanged]);
+}
+
+// ---- reordered ----
+
+#[test]
+fn swapping_two_methods_is_reordered_on_the_class() {
+    let m = "    def m(self):\n        return self.x + 1\n";
+    let n = "    def n(self):\n        return self.y * 2\n";
+    let r = run(
+        &[("a.py", &format!("class C:\n{m}\n{n}"))],
+        &[("a.py", &format!("class C:\n{n}\n{m}"))],
+    );
+    assert_eq!(r.events("a.py:C"), [Reordered]);
+    assert_eq!(r.events("a.py:C.m"), []);
+    assert_eq!(r.events("a.py:C.n"), []);
+    assert_eq!(r.events("a.py:"), []);
+}
+
+#[test]
+fn adding_a_method_is_not_a_reorder() {
+    let m = "    def m(self):\n        return self.x + 1\n";
+    let n = "    def n(self):\n        return self.y * 2\n";
+    let r = run(
+        &[("a.py", &format!("class C:\n{m}"))],
+        &[("a.py", &format!("class C:\n{n}\n{m}"))],
+    );
+    // A hole more changes the class's shape, but nothing that continues moved.
+    assert!(
+        !r.events("a.py:C").contains(&Reordered),
+        "{:?}",
+        r.events("a.py:C")
+    );
+    assert_eq!(r.events("a.py:C.m"), []);
+    r.created("a.py:C.n");
+}
+
+#[test]
+fn swapping_two_top_level_functions_is_reordered_on_the_module() {
+    let r = run(
+        &[("a.py", &format!("{F}\n{KEEP}"))],
+        &[("a.py", &format!("{KEEP}\n{F}"))],
+    );
+    assert_eq!(r.events("a.py:"), [Reordered]);
+    assert_eq!(r.events("a.py:f"), []);
+    assert_eq!(r.events("a.py:keep"), []);
+}
+
+// ---- both languages ----
+
+#[test]
+fn a_haskell_function_renamed_across_signature_and_equations() {
+    let old = "module M where\n\nfact :: Int -> Int\nfact 0 = 1\nfact n = n * fact (n - 1)\n";
+    let r = run(
+        &[("M.hs", old)],
+        &[("M.hs", &old.replace("fact", "factorial"))],
+    );
+    r.continues("M.hs:factorial", "M.hs:fact");
+    assert_eq!(r.events("M.hs:factorial"), [Renamed]);
+}
+
+#[test]
+fn a_haskell_module_move_updates_qualified_imports() {
+    let draft = "module Server.Draft where\n\nimport Data.List (sort)\nimport Data.Maybe (fromMaybe)\n\nrun :: [Int] -> [Int]\nrun xs = sort (map (+ 1) xs)\n";
+    let main = "module Main where\n\nimport qualified Server.Draft\n\nmain :: IO ()\nmain = print (Server.Draft.run [3, 1, 2])\n";
+    let r = run(
+        &[("Server/Draft.hs", draft), ("Main.hs", main)],
+        &[
+            (
+                "Server/Conjure.hs",
+                &draft.replace("Server.Draft", "Server.Conjure"),
+            ),
+            ("Main.hs", &main.replace("Server.Draft", "Server.Conjure")),
+        ],
+    );
+    r.continues("Server/Conjure.hs:", "Server/Draft.hs:");
+    assert_eq!(r.events("Server/Conjure.hs:"), [Moved]);
+    r.continues("Server/Conjure.hs:run", "Server/Draft.hs:run");
+    assert_eq!(r.events("Server/Conjure.hs:run"), [MovedWithParent]);
+    r.continues("Main.hs:", "Main.hs:");
+    assert_eq!(r.events("Main.hs:"), [ReferencesUpdated]);
+    assert_eq!(r.events("Main.hs:main"), [ReferencesUpdated]);
+}
+
+// ---- match_with ----
+
+#[test]
+fn match_with_starts_from_the_given_pairs_and_renames() {
+    let old = Files::of(&[("a.py", &format!("{F}\ndef main():\n    return f(1)\n"))]);
+    let new = Files::of(&[(
+        "a.py",
+        &format!("{}\ndef main():\n    return zz(1)\n", RENDER),
+    )]);
+    let (os, ns) = (old.side(true), new.side(false));
+    // f is paired with render although they are unrelated, and f -> zz is known.
+    let renames = Renames {
+        names: [("f".to_string(), "zz".to_string())].into_iter().collect(),
+        modules: Vec::new(),
+    };
+    let m = match_with(&os, &ns, &[((0, 1), (0, 1))], renames).unwrap();
+    let r = summarise(&old, &new, &os, &ns, &m);
+    r.continues("a.py:render", "a.py:f");
+    assert_eq!(r.events("a.py:render"), [Renamed, BodyChanged]);
+    assert_eq!(r.events("a.py:main"), [ReferencesUpdated]);
+    // Pairs out of range, or naming a definition twice, are ignored.
+    let m = match_with(
+        &os,
+        &ns,
+        &[
+            ((0, 1), (0, 1)),
+            ((0, 1), (0, 2)),
+            ((9, 9), (0, 0)),
+            ((0, 0), (5, 0)),
+        ],
+        Renames::default(),
+    )
+    .unwrap();
+    let r = summarise(&old, &new, &os, &ns, &m);
+    r.continues("a.py:render", "a.py:f");
+    r.continues("a.py:main", "a.py:main");
+}
+
+#[test]
+fn an_empty_comparison_is_empty() {
+    let (old, new) = (Files::of(&[]), Files::of(&[]));
+    let m = match_commit(&old.side(true), &new.side(false)).unwrap();
+    assert!(m.outcomes.is_empty() && m.deleted.is_empty() && m.renames.is_empty());
+}
+
+#[test]
+fn pairs_at_the_floor_are_linked_in_candidate_order() {
+    // Definitions of one skeleton, unlike in their shingles: every pair scores exactly
+    // the floor. They are linked without being listed; the result must be that of
+    // sorting every pair in candidate order and linking greedily.
+    let paths_old = ["a/x.py", "a/y.py", "b/x.py", "c/d/e.py", "c/g.py"];
+    let paths_new = ["a/x.py", "a/z.py", "b/y.py", "c/d/f.py", "q.py"];
+    let names = ["get", "put", "run", "load", "save"];
+    let mut seed = 12345u64;
+    let mut next = |m: usize| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((seed >> 33) as usize) % m
+    };
+    for round in 0..20 {
+        let mut uniq = 0;
+        let mut make = |paths: &[&str],
+                        avoid: &[(String, String)],
+                        next: &mut dyn FnMut(usize) -> usize| {
+            let mut files: Vec<(String, Vec<String>)> =
+                paths.iter().map(|p| (p.to_string(), vec![])).collect();
+            for _ in 0..12 {
+                let f = next(paths.len());
+                let name = names[next(names.len())].to_string();
+                if files[f].1.contains(&name)
+                    || avoid.contains(&(paths[f].to_string(), name.clone()))
+                {
+                    continue;
+                }
+                files[f].1.push(name);
+            }
+            files
+                .into_iter()
+                .map(|(p, ns)| {
+                    let src: Vec<String> = ns
+                        .iter()
+                        .map(|n| {
+                            uniq += 1;
+                            format!("def {n}(self, a{uniq}):\n    return self.f{uniq}(a{uniq}).g{uniq}\n")
+                        })
+                        .collect();
+                    (p, ns, src.join("\n"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let old = make(&paths_old, &[], &mut next);
+        let taken: Vec<(String, String)> = old
+            .iter()
+            .flat_map(|(p, ns, _)| ns.iter().map(move |n| (p.clone(), n.clone())))
+            .collect();
+        let new = make(&paths_new, &taken, &mut next);
+        // Brute force: (path, index, name) of each definition, every pair sorted.
+        let defs = |side: &Vec<(String, Vec<String>, String)>| -> Vec<(String, usize, String)> {
+            side.iter()
+                .flat_map(|(p, ns, _)| {
+                    ns.iter()
+                        .enumerate()
+                        .map(move |(i, n)| (p.clone(), i + 1, n.clone()))
+                })
+                .collect()
+        };
+        let (od, nd) = (defs(&old), defs(&new));
+        let mut pairs = Vec::new();
+        for o in &od {
+            for n in &nd {
+                let common =
+                    o.0.split('/')
+                        .zip(n.0.split('/'))
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                pairs.push((
+                    (
+                        o.2 != n.2,
+                        o.0 != n.0,
+                        std::cmp::Reverse(common),
+                        (o.0.clone(), o.1),
+                        (n.0.clone(), n.1),
+                    ),
+                    o,
+                    n,
+                ));
+            }
+        }
+        pairs.sort();
+        let mut expected = BTreeMap::new();
+        let (mut used_o, mut used_n) = (Vec::new(), Vec::new());
+        for (_, o, n) in pairs {
+            if !used_o.contains(o) && !used_n.contains(n) {
+                used_o.push(o.clone());
+                used_n.push(n.clone());
+                expected.insert(format!("{}:{}", n.0, n.2), format!("{}:{}", o.0, o.2));
+            }
+        }
+        let as_refs = |side: &Vec<(String, Vec<String>, String)>| -> Vec<(String, String)> {
+            side.iter()
+                .map(|(p, _, s)| (p.clone(), s.clone()))
+                .collect()
+        };
+        let (o2, n2) = (as_refs(&old), as_refs(&new));
+        let o3: Vec<(&str, &str)> = o2.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+        let n3: Vec<(&str, &str)> = n2.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+        let r = run(&o3, &n3);
+        let mut got = BTreeMap::new();
+        for (addr, (from, _)) in &r.outcomes {
+            if let From::Old(o, Some(score)) = from {
+                assert_eq!(*score, 0.8, "{addr}");
+                got.insert(addr.clone(), o.clone());
+            }
+        }
+        assert!(expected.len() >= 5, "round {round}: {expected:?}");
+        assert_eq!(got, expected, "round {round}");
+    }
+}
+
+// ---- scale ----
+
+/// `n` gone and `n` came functions of a few lines, in files of 50; half of the came
+/// ones are near-copies of a gone one under another name and path, the rest unrelated.
+fn reorganisation(n: usize) -> (Sources, Sources) {
+    let gone = |i: usize| {
+        format!(
+            "def old_{i}(a{i}, b):\n    total_{i} = a{i} + {i}\n    for item in b.items_{i}:\n        total_{i} += item * {}\n    if total_{i} > {}:\n        return str(total_{i})\n    return log_{i}(total_{i}, b)\n",
+            i % 7,
+            i * 3
+        )
+    };
+    let came = |i: usize| {
+        if i.is_multiple_of(2) {
+            // A near-copy: renamed, and one line edited.
+            gone(i)
+                .replace(&format!("def old_{i}"), &format!("def new_{i}"))
+                .replace(
+                    &format!("return str(total_{i})"),
+                    &format!("return repr(total_{i}) + 'x'"),
+                )
+        } else {
+            format!(
+                "def fresh_{i}(path_{i}, mode='r'):\n    with open(path_{i}, mode) as fh_{i}:\n        data_{i} = fh_{i}.read().split()\n    while len(data_{i}) > {}:\n        data_{i}.pop()\n    return {{'n': len(data_{i}), 'k': {i}}}\n",
+                i % 11
+            )
+        }
+    };
+    let files = |prefix: &str, f: &dyn Fn(usize) -> String| {
+        (0..n.div_ceil(50))
+            .map(|k| {
+                let body: Vec<String> = (k * 50..((k + 1) * 50).min(n)).map(f).collect();
+                (format!("{prefix}/m{k}.py"), body.join("\n"))
+            })
+            .collect::<Vec<_>>()
+    };
+    (files("old", &gone), files("new", &came))
+}
+
+fn time_reorganisation(n: usize) -> (f64, Run) {
+    time(reorganisation(n))
+}
+
+#[test]
+fn a_large_reorganisation_is_matched_quickly() {
+    let n = 3000;
+    let (seconds, r) = time_reorganisation(n);
+    assert!(seconds < 20.0, "{seconds} s");
+    for i in 0..n {
+        let k = i / 50;
+        if i.is_multiple_of(2) {
+            let s = r.guess(
+                &format!("new/m{k}.py:new_{i}"),
+                &format!("old/m{k}.py:old_{i}"),
+            );
+            assert!((0.6..1.0).contains(&s), "{i}: {s}");
+        } else {
+            r.created(&format!("new/m{k}.py:fresh_{i}"));
+        }
+    }
+}
+
+/// `n` gone and `n` came getters of one skeleton, under other names and paths: every
+/// pair scores the floor.
+fn getters(n: usize) -> (Sources, Sources) {
+    let side = |prefix: &str, verb: &str| {
+        (0..n.div_ceil(50))
+            .map(|k| {
+                let body: Vec<String> = (k * 50..((k + 1) * 50).min(n))
+                    .map(|i| format!("def {verb}_{i}(self):\n    return self._{verb}{i}.value\n"))
+                    .collect();
+                (format!("{prefix}/g{k}.py"), body.join("\n"))
+            })
+            .collect::<Vec<_>>()
+    };
+    (side("old", "get"), side("new", "fetch"))
+}
+
+fn time(sources: (Sources, Sources)) -> (f64, Run) {
+    let (old, new) = sources;
+    let old: Vec<(&str, &str)> = old.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let new: Vec<(&str, &str)> = new.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let (old, new) = (Files::of(&old), Files::of(&new));
+    let (os, ns) = (old.side(true), new.side(false));
+    let start = Instant::now();
+    let m = match_commit(&os, &ns).unwrap();
+    let seconds = start.elapsed().as_secs_f64();
+    (seconds, summarise(&old, &new, &os, &ns, &m))
+}
+
+#[test]
+fn thousands_of_one_skeleton_are_matched_quickly() {
+    let n = 3000;
+    let (seconds, r) = time(getters(n));
+    assert!(seconds < 20.0, "{seconds} s");
+    // All at the floor, in candidate order: the same leading path, then address order.
+    let s = r.guess("new/g0.py:fetch_0", "old/g0.py:get_0");
+    assert_eq!(s, 0.8);
+    assert!(
+        r.deleted.iter().all(|d| d.ends_with(':')),
+        "{:?}",
+        &r.deleted[..3]
+    );
+}
+
+/// Release timings: `cargo test --release -p montjoie-history --test matching -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn reorganisation_timings() {
+    for n in [1000, 3000, 6000] {
+        let (seconds, _) = time_reorganisation(n);
+        println!("{n} gone and {n} came: {seconds:.3} s");
+        let (seconds, _) = time(getters(n));
+        println!("{n} getters of one skeleton: {seconds:.3} s");
+    }
+}
