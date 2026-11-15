@@ -142,9 +142,29 @@ const EQUAL: &[(&str, &str, &str, &str)] = &[
     // Spacing around `*` is layout.
     ("f", "f a b = a * b\n", "f", "f a b = a*b\n"),
     ("f", "f = ( * )\n", "f", "f = (*)\n"),
+    // A pragma naming a function is part of the function, wherever beside it it sits:
+    // the module holds one hole for it either way.
+    (
+        "",
+        "{-# INLINE f #-}\nf :: Int\nf = 1\ng = 2\n",
+        "",
+        "f :: Int\n{-# INLINE f #-}\nf = 1\ng = 2\n",
+    ),
 ];
 
 const DIFFERENT: &[(&str, &str, &str, &str)] = &[
+    (
+        "f",
+        "f :: Int\n{-# INLINE f #-}\nf = 1\n",
+        "f",
+        "f :: Int\n{-# NOINLINE f #-}\nf = 1\n",
+    ),
+    (
+        "f",
+        "f :: Int\n{-# INLINE f #-}\nf = 1\n",
+        "f",
+        "f :: Int\nf = 1\n",
+    ),
     ("f", "f a b = a * b\n", "f", "f a b = a + b\n"),
     // `*` and operators starting with `#` are operator nodes with a child token; each is
     // written with it, so they differ from each other and from other operators.

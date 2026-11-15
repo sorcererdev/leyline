@@ -125,6 +125,26 @@ pub struct LanguageConfig {
     pub name_trim: String,
     #[serde(default)]
     pub rules: Vec<Rule>,
+    /// Nodes that join the adjacent definition they name. A node of an `attach` kind
+    /// whose text the pattern matches, among a container's members, becomes one of the
+    /// nodes of the definition under the same parent whose own name equals the captured
+    /// name (after `name_trim`), when it is adjacent to that definition's nodes: between
+    /// two of them, directly before the first or directly after the last. Comments, and
+    /// other such nodes naming the same definition, do not break adjacency, and such a
+    /// node does not break a run of `merge_adjacent` siblings. A node that is adjacent
+    /// to no definition of its name stays where it is.
+    #[serde(default)]
+    pub attach: Vec<Attach>,
+}
+
+/// One kind of node that can join the definition it names; see [`LanguageConfig::attach`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attach {
+    /// The kind of node that can be attached.
+    pub node: String,
+    /// A regular expression over the node's text; its first capture group is the name.
+    pub name: String,
 }
 
 #[cfg(test)]

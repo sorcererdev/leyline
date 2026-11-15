@@ -121,6 +121,7 @@ import qualified Data.Map as M
 
 -- | Ring up a sale.
 ring :: Int -> Int -> Int
+{-# INLINE ring #-}
 ring 0 _ = 0
 ring price qty = total
   where
@@ -156,68 +157,68 @@ const HASKELL_PINNED: &[Pinned] = &[
     (
         "",
         "module",
-        "be383f1df8f4ae08388177c9120c59267db68b4e1db24573f90c49ce20cac2b1",
-        "cc268cad2c5c4cd58176d90c29c354f52858de8354bc11d589577df72a4fa2a4",
+        "035589e56db18875766ef4f60212cb8066cbfe2920533c13a4c8695d7df85c0a",
+        "bfa681be971f89b68853cb31ce65d9f03359d66c6de368b39c9dc9584da3a9da",
     ),
     (
         "ring",
         "function",
-        "bf2b5a826d2a51daf2fa61972f945a056926a4f34524b4608de1920963421999",
-        "4d8e5b532212a4396d3fd69e4889db48801b7b7d235739fa3ae4d06ebb8ac1e0",
+        "d853ecc78505b844f02a71b06689dc2394c1a9e7b41f3dc78d083468090a5efe",
+        "b296f1f8761a931a8a783f291c502ba1318624466a0d37f32ecfd036f8b6a81a",
     ),
     (
         "greeting",
         "function",
-        "da182c1758d5a0de73ae87d4f2cde730319913f2cd177d28a5d79eb05720153f",
-        "f56b91ba7289e4b0e02fba9a996f5dbf8f8f82107820e5b8979ce4afdb74859d",
+        "378e2280571297ee430fec136a8082d4d1927ec7c1f9c350c1bd50e61743b5a0",
+        "862f730df7da6c2f86bad0901f1c419bf8bfe70e9311ee7bc411900afa4a0afe",
     ),
     (
         "Till",
         "type",
-        "466c70afc320994a3697331689357db6bae3acacec2266dd2119402861ceed8a",
-        "3a4c1671f9860783785ef8ad5a85a1e3a3047bc7558d9531b8198915269f3512",
+        "04a332290eabbb6ed09b220a3e4ced06245ecbf8a813ab03b69d958f2f323594",
+        "ffcc957acc84df38e679c2b548adf8ac9e0e43c87939c96deeba4e995d8c7081",
     ),
     (
         "Priced",
         "class",
-        "57d671557c4a1777b39e71414b54a565c84e3620a0ce94959c5248b730f41d2f",
-        "a205aa5ea2adc079719c432212fe2f5302cd19a7d16f64e23138b41fc0123085",
+        "713e5d86e0cdbd56535520af7e5c8fc56f56bdcbf085278931c64b106859c3ca",
+        "a3d511f15ddfe749b592ed4b4f9dab69fc7b06bf83e4108031788674ed72bafe",
     ),
     (
         "Priced.price",
         "function",
-        "6bfefcef6814b6b0bc9ec5c634a1b5d22881fa3b3697403588e2aa7d8cb496d4",
-        "c1a53e5e1c970a36a50937050f6cd130519e9bf687f53c0122ae15975a7ccc34",
+        "8fc96ed4cb03ff99ca15df4ea1fc126a62fb9efc54bfa95dd56a45e02b4611f0",
+        "abbcbaf3d4e227cf98c8e975ad802c639693754392ca08a83daefa266b9f3871",
     ),
     (
         "Priced Till",
         "instance",
-        "7a1354f1bea2dc2ac69ea2d98060a856544942ea3dee3bd95e9640a42f8bd0b0",
-        "1761581c0b66dae0feb00b2e68f464e29346c761dff55d00b7bb9572d65c2a30",
+        "84a7bb6c1cd1dfac4465fa83843f3c129ee0048de78869328d935a737b48cadf",
+        "49356f66cb926cfd546be056f789f585c619b01790fa8c4e7dc958f5204ee987",
     ),
     (
         "Priced Till.price",
         "function",
-        "bb58414f0a3c4ef411294dbcc30cacd8ae1a4569ebe82bd75b83a3d9478d79c6",
-        "9a4969daf9c6ef3bc197907f361ae8f2af04a9c92da2540fd5d2f415a340a854",
+        "50ceff2179cef2cc66704ba7db603947eaadd7683af989c042c396e2f89df1fa",
+        "ad55a32de05eaf88741e17490ed92eff2c962fd5ea454ff2fc670d2352040080",
     ),
     (
         "<+>",
         "function",
-        "45786ef04cd8cf190318038506599c58638d3e34645eddc829d57e152e665aac",
-        "9d67236807f2e054fdc02c7c0838fb85d0f01dd00596c299898790820fea9e48",
+        "6c984b5850c1830470a03575328c2ceff119be808d60d38b802bea334bc76c4f",
+        "116d37c753fe9f8b3ed1d869ae48b312067ec54133a0df3957c7bd66d6caae39",
     ),
     (
         "plus",
         "function",
-        "d1752f06c2552eba6efddb177ee60947e4e747672040cd95446dc29679207dad",
-        "ae1b66c967aa533443279c40d208f03ab715537450f4325c2edf0ee60a68e9e4",
+        "364844f971072fe42559bc41c44b38d13d8e2d0e0693254391a3edc944ab1d6f",
+        "e34a344aefe7cda0dba1ba2748c02dca34b19994676748ceb2dada870dcdb810",
     ),
     (
         "classify",
         "function",
-        "13e3e4e0e8f951caa7f03d3f7e3bd65eaa863b837f4270dc079ffe1482e7df9e",
-        "03a67d16f43ae75a8b8d9890de31dbb2891a722cd6768f55fc95dcb7af22a3df",
+        "e64edf441630eeebb0e030d76c167523ce8dd509a5774b7edc6b5f5e9554142f",
+        "42c893f5183da05d044c52ecee6a1387b8d196d1584806e79c007fbaa8e9eaf0",
     ),
 ];
 
@@ -260,5 +261,5 @@ fn python_hashes_are_pinned() {
 
 #[test]
 fn haskell_hashes_are_pinned() {
-    check("haskell", 2, HASKELL, HASKELL_PINNED);
+    check("haskell", 3, HASKELL, HASKELL_PINNED);
 }

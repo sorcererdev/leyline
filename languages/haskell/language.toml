@@ -1,7 +1,7 @@
 name = "haskell"
 files = ["**/*.hs"]
 ignore = ["dist-newstyle", ".stack-work"]
-normalization_version = 2
+normalization_version = 3
 identifiers = [
   "variable",
   "name",
@@ -21,6 +21,15 @@ widen_to = []
 merge_adjacent = ["function"]
 keep_name = ["instance"]
 name_trim = "()"
+
+# A pragma that names a definition is part of it: `{-# INLINE f #-}` changes what `f`
+# compiles to, and between `f`'s signature and its equations it must not split `f`.
+# The name is the first word after the pragma's keyword, its phase control (`[~1]`)
+# and CONLIKE; `(<+>)` is trimmed to `<+>` by name_trim. A LANGUAGE, OPTIONS_GHC,
+# COMPLETE or other pragma names no definition and stays in the module.
+[[attach]]
+node = "pragma"
+name = '^\{-#\s*(?:INLINE|NOINLINE|INLINABLE|OPAQUE|SPECIALI[SZ]E(?:\s+(?:NO)?INLINE)?)\b\s*(?:\[[^\]]*\]\s*)?(?:CONLIKE\s+)?(\S+)'
 
 # Normalisation rules. Node kinds are those of tree-sitter-haskell 0.24.1. A rule must
 # never make two definitions that could behave differently hash the same: each is

@@ -36,6 +36,20 @@ needs more than a rule:
 - These affect only the module definition, except string gaps and pragmas inside a
   definition. Formatting all of Olifant with ormolu changed no other definition.
 
+Pragmas that name a definition (`INLINE`, `NOINLINE`, `INLINABLE`, `OPAQUE`,
+`SPECIALIZE`/`SPECIALISE`, with phase control and `CONLIKE`) are attached to it by the
+`attach` entry in language.toml (normalization_version 3): they are part of its
+definition and its hash, not the module's, wherever beside it they sit, and one
+between a signature and its equations no longer splits them into `f` and `f#2`. All
+22 such pragmas in Olifant attach. The grammar puts a pragma before a module's first
+declaration outside the list of declarations, and one before an instance's first
+method outside the instance's declarations; both still attach, because adjacency
+passes out of a transparent node. One that is the last thing in the import list
+(directly before the first declaration of a module with imports) is inside the
+`imports` node and stays in the module. A pragma's text, including the name it gives,
+is written as it is: two functions that differ only in name and both carry a pragma
+naming themselves do not share a shape.
+
 Known extraction limits of the copied tags.scm and the generic extractor:
 - Type synonyms, type families, pattern synonyms, foreign imports and standalone
   deriving are not captured by tags.scm: they are part of the module definition.
@@ -60,14 +74,9 @@ exceptions, left for a later plan:
   Under LexicalNegation (and similarly NegativeLiterals), `f = (- 1)` is a section
   and `f = (-1)` a number, but the grammar gives both the same tree, as it does
   `f = g -1` and `f = g - 1`. Documented, not fixed: no rule is added for it.
-- Top-level pragmas that name a definition (`{-# INLINE f #-}`, `{-# NOINLINE f #-}`,
-  `{-# SPECIALIZE f ... #-}`) and fixity declarations (`infixl 6 <+>`) are their own
-  declarations: they count in the module's hash, not the definition's. A NOINLINE
-  pragma can change what `f = unsafePerformIO ...` does, so adding one changes the
-  module's hash but not `f`'s. A pragma between a signature and its equations ends
-  the run of adjacent same-name declarations, so they become `f` and `f#2`; none of
-  Olifant's 22 such pragmas is placed there. Attaching them needs a generic
-  mechanism; deferred to the next plan.
+- Fixity declarations (`infixl 6 <+>`) are their own declarations: they count in
+  the module's hash, not the definition's, so changing one changes the module's hash
+  but not the operator's. They are not attached in this version.
 
 Skeletons: an operator the grammar gives children (`*`, and operators that begin
 with `#`) is written whole in a skeleton, as `(operator "*")`, not numbered like other

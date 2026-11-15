@@ -1402,6 +1402,7 @@ dependencies = [
  "blake3",
  "globset",
  "insta",
+ "regex",
  "serde",
  "toml",
  "tree-sitter",

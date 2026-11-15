@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
+use crate::attach::{self, AttachRule};
 use crate::config::LanguageConfig;
 use crate::rules::check_config;
 
@@ -13,6 +14,7 @@ pub struct Language {
     grammar: tree_sitter::Language,
     tags: tree_sitter::Query,
     files: GlobSet,
+    attach: Vec<AttachRule>,
 }
 
 impl Language {
@@ -24,6 +26,11 @@ impl Language {
     /// The compiled tags query.
     pub(crate) fn tags(&self) -> &tree_sitter::Query {
         &self.tags
+    }
+
+    /// The compiled `attach` entries of the config.
+    pub(crate) fn attach_rules(&self) -> &[AttachRule] {
+        &self.attach
     }
 }
 
@@ -67,6 +74,7 @@ fn build(
     let tags = tree_sitter::Query::new(&grammar, tags_scm)
         .unwrap_or_else(|e| panic!("languages/{name}/tags.scm: {e}"));
     check_config(name, &grammar, &tags, &config);
+    let attach = attach::compile(name, &grammar, &config);
     let mut files = GlobSetBuilder::new();
     for pattern in &config.files {
         let glob = Glob::new(pattern)
@@ -82,6 +90,7 @@ fn build(
         grammar,
         tags,
         files,
+        attach,
     }
 }
 

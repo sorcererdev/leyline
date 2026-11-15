@@ -299,7 +299,12 @@ pub(crate) fn check_config(
 }
 
 /// Panics unless the grammar has a node kind, named or anonymous, of this name.
-fn check_node_kind(name: &str, field: &str, grammar: &tree_sitter::Language, kind: &str) {
+pub(crate) fn check_node_kind(
+    name: &str,
+    field: &str,
+    grammar: &tree_sitter::Language,
+    kind: &str,
+) {
     let known =
         grammar.id_for_node_kind(kind, true) != 0 || grammar.id_for_node_kind(kind, false) != 0;
     assert!(

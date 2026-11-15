@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
 use tree_sitter::{
@@ -10,6 +10,7 @@ use tree_sitter::{
     StreamingIterator, Tree,
 };
 
+use crate::attach::Attachables;
 use crate::budget::{Budget, Meter, OverBudget};
 
 use crate::config::LanguageConfig;
@@ -81,12 +82,17 @@ pub fn analyze_within(
 
 /// The tree-sitter nodes behind one [`Definition`].
 pub(crate) struct DefNodes<'t> {
-    /// One or more sibling nodes, in source order; the root for the module.
+    /// One or more nodes, in source order: siblings, except that an attached node may
+    /// be beside a transparent node the others are in; the root for the module.
     pub nodes: Vec<Node<'t>>,
     /// The nodes of the definition's own name; empty for the module.
     pub names: Vec<Node<'t>>,
     /// Indices into [`FileDefs::defs`] of the definitions directly inside this one.
     pub holes: Vec<u32>,
+    /// Ids of the nodes among `nodes` that were attached to the definition (see
+    /// [`LanguageConfig::attach`]). The enclosing definition writes nothing for them:
+    /// its one `$hole` for this definition is at the first node that is not attached.
+    pub attached: BTreeSet<usize>,
 }
 
 /// [`FileDefs`] with the nodes of each definition, index for index.
@@ -155,6 +161,7 @@ pub(crate) fn extract<'t>(
         nodes: vec![root],
         names: Vec::new(),
         holes: Vec::new(),
+        attached: BTreeSet::new(),
     }];
     // Widened and captured node ids to the definition they belong to.
     let mut owner: BTreeMap<usize, u32> = BTreeMap::new();
@@ -164,6 +171,9 @@ pub(crate) fn extract<'t>(
     let mut seen: BTreeMap<(u32, String), u32> = BTreeMap::new();
     // Ancestor node ids to the addressable status of the chain above and at them.
     let mut chains: HashMap<usize, Chain> = HashMap::new();
+    // Each definition's own name, unqualified and unnumbered.
+    let mut own_names = vec![String::new()];
+    let mut attachables = Attachables::new(lang.attach_rules(), &config.name_trim, source);
 
     for c in candidates {
         meter.tick()?;
@@ -174,18 +184,26 @@ pub(crate) fn extract<'t>(
         };
         if let Some(&(prev, ref prev_name)) = last_child.get(&parent)
             && *prev_name == c.name
-            && merges(
+            && let Some(between) = merges(
                 config,
                 &defs[prev as usize],
                 &nodes[prev as usize],
                 &c,
                 &ancestry,
+                &owner,
+                &mut attachables,
             )
         {
             let (def, def_nodes) = (&mut defs[prev as usize], &mut nodes[prev as usize]);
             def.end_byte = to_u32(c.node.end_byte());
             def.end_line = end_line(c.node);
             def.partial |= c.node.has_error();
+            for n in between {
+                def.partial |= n.has_error();
+                def_nodes.nodes.push(n);
+                def_nodes.attached.insert(n.id());
+                owner.insert(n.id(), prev);
+            }
             def_nodes.nodes.push(c.node);
             def_nodes.names.extend(c.names);
             owner.insert(c.node.id(), prev);
@@ -222,11 +240,26 @@ pub(crate) fn extract<'t>(
             nodes: vec![c.node],
             names: c.names,
             holes: Vec::new(),
+            attached: BTreeSet::new(),
         });
         nodes[parent as usize].holes.push(index);
         owner.insert(c.node.id(), index);
         owner.insert(c.captured.id(), index);
+        own_names.push(c.name.clone());
         last_child.insert(parent, (index, c.name));
+    }
+
+    if attachables.any() {
+        attach_adjacent(
+            config,
+            &mut defs,
+            &mut nodes,
+            &own_names,
+            &mut owner,
+            &ancestry,
+            &mut attachables,
+            meter,
+        )?;
     }
 
     Ok(Extraction {
@@ -251,6 +284,8 @@ struct Record {
     depth: u32,
     /// The first named sibling after the node that is not a comment.
     next_kept: u32,
+    /// The last named sibling before the node that is not a comment.
+    prev_kept: u32,
 }
 
 /// [`Record`]s for the nodes of a tree that are named or have children: every node a
@@ -319,6 +354,7 @@ impl<'t> Ancestry<'t> {
             parent: NONE,
             depth: 0,
             next_kept: NONE,
+            prev_kept: NONE,
         });
         let mut cursor = root.walk();
         let mut open: Vec<u32> = vec![0];
@@ -337,17 +373,27 @@ impl<'t> Ancestry<'t> {
                     parent: at,
                     depth,
                     next_kept: NONE,
+                    prev_kept: NONE,
                 });
                 if child.child_count() > 0 {
                     open.push(i);
                 }
             }
+            let kept = |child: Node| {
+                child.is_named() && !config.comments.iter().any(|k| k == child.kind())
+            };
             let mut next_kept = NONE;
             for i in (first..self.nodes.len()).rev() {
                 self.records[i].next_kept = next_kept;
-                let child = self.nodes[i];
-                if child.is_named() && !config.comments.iter().any(|k| k == child.kind()) {
+                if kept(self.nodes[i]) {
                     next_kept = i as u32;
+                }
+            }
+            let mut prev_kept = NONE;
+            for i in first..self.nodes.len() {
+                self.records[i].prev_kept = prev_kept;
+                if kept(self.nodes[i]) {
+                    prev_kept = i as u32;
                 }
             }
         }
@@ -405,6 +451,20 @@ impl<'t> Ancestry<'t> {
                 return Some(n);
             }
             next = n.next_sibling();
+        }
+        None
+    }
+
+    fn prev_kept(&self, node: Node<'t>, config: &LanguageConfig) -> Option<Node<'t>> {
+        if let Some(r) = self.lookup(node) {
+            return self.node(r.prev_kept);
+        }
+        let mut prev = node.prev_sibling();
+        while let Some(n) = prev {
+            if n.is_named() && !config.comments.iter().any(|k| k == n.kind()) {
+                return Some(n);
+            }
+            prev = n.prev_sibling();
         }
         None
     }
@@ -543,22 +603,126 @@ fn addressable_parent<'t>(
     chain.map(|parent| parent.unwrap_or(0))
 }
 
-/// Whether `c`, of the same name, continues the run of siblings ending at `prev`.
+/// Whether `c`, of the same name, continues the run of siblings ending at `prev`: if
+/// so, the attachable nodes naming it that lie between, which join the run, in order.
 fn merges<'t>(
     config: &LanguageConfig,
     prev: &Definition,
     prev_nodes: &DefNodes<'t>,
     c: &Candidate<'t>,
     ancestry: &Ancestry<'t>,
-) -> bool {
+    owner: &BTreeMap<usize, u32>,
+    attachables: &mut Attachables,
+) -> Option<Vec<Node<'t>>> {
     if prev.kind != c.kind || !config.merge_adjacent.contains(&c.kind) {
-        return false;
+        return None;
     }
-    let next = prev_nodes
+    let mut between = Vec::new();
+    let mut next = prev_nodes
         .nodes
         .last()
         .and_then(|&n| ancestry.next_kept(n, config));
-    next.is_some_and(|n| n.id() == c.node.id())
+    while let Some(n) = next {
+        if n.id() == c.node.id() {
+            return Some(between);
+        }
+        if !attachables.any() || owner.contains_key(&n.id()) || !attachables.names(n, &c.name) {
+            return None;
+        }
+        between.push(n);
+        next = ancestry.next_kept(n, config);
+    }
+    None
+}
+
+/// Attaches to each definition the attachable nodes naming it directly before its first
+/// node and directly after its last; between its nodes they were attached as its run
+/// was merged. A node directly after one definition of its name and directly before
+/// another joins the later. "Directly" passes over comments, and out of a transparent
+/// node that the definition begins or ends (a grammar may put a node before the first
+/// declaration outside the list of declarations). Each scan stops at the first member
+/// that is neither a comment nor an unattached node naming the definition, so no node
+/// is looked at more than twice: the pass is linear in the number of members, times
+/// the depth of nested transparent nodes for each definition.
+#[allow(clippy::too_many_arguments)]
+fn attach_adjacent<'t>(
+    config: &LanguageConfig,
+    defs: &mut [Definition],
+    nodes: &mut [DefNodes<'t>],
+    own_names: &[String],
+    owner: &mut BTreeMap<usize, u32>,
+    ancestry: &Ancestry<'t>,
+    attachables: &mut Attachables,
+    meter: &Meter,
+) -> Result<(), OverBudget> {
+    for before in [true, false] {
+        for i in 1..defs.len() {
+            let def_nodes = &nodes[i];
+            let (Some(&first), Some(&last)) = (def_nodes.nodes.first(), def_nodes.nodes.last())
+            else {
+                continue;
+            };
+            // The member directly before or after `n`, comments aside. When `n` begins
+            // or ends a transparent node, that is the member beside the transparent node.
+            let step = |n: Node<'t>, owner: &BTreeMap<usize, u32>| {
+                let mut at = n;
+                loop {
+                    let beside = if before {
+                        ancestry.prev_kept(at, config)
+                    } else {
+                        ancestry.next_kept(at, config)
+                    };
+                    if beside.is_some() {
+                        return beside;
+                    }
+                    let parent = ancestry.parent(at)?;
+                    if !config.transparent.iter().any(|k| k == parent.kind())
+                        || owner.contains_key(&parent.id())
+                    {
+                        return None;
+                    }
+                    at = parent;
+                }
+            };
+            let mut run = Vec::new();
+            let mut at = step(if before { first } else { last }, owner);
+            while let Some(n) = at {
+                meter.tick()?;
+                if owner.contains_key(&n.id()) || !attachables.names(n, &own_names[i]) {
+                    break;
+                }
+                run.push(n);
+                at = step(n, owner);
+            }
+            if run.is_empty() {
+                continue;
+            }
+            let index = to_u32(i);
+            for n in &run {
+                owner.insert(n.id(), index);
+            }
+            let def_nodes = &mut nodes[i];
+            def_nodes.attached.extend(run.iter().map(|n| n.id()));
+            if before {
+                run.reverse();
+                run.append(&mut def_nodes.nodes);
+                def_nodes.nodes = run;
+            } else {
+                def_nodes.nodes.append(&mut run);
+            }
+            let def = &mut defs[i];
+            let (first, last) = (
+                def_nodes.nodes[0],
+                def_nodes.nodes[def_nodes.nodes.len() - 1],
+            );
+            def.start_byte = to_u32(first.start_byte());
+            def.start_line = to_u32(first.start_position().row + 1);
+            def.end_byte = to_u32(last.end_byte());
+            def.end_line = end_line(last);
+            def.partial = def_nodes.nodes.iter().any(|n| n.has_error());
+        }
+    }
+    Ok(())
 }
 
 fn text(source: &[u8], node: Node) -> String {
@@ -590,6 +754,7 @@ fn to_u32(n: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::analyze;
+    use crate::normalize::{Idents, normalized_text};
     use crate::registry::{Language, TEST_GRAMMAR, for_test};
 
     const TAGS: &str = r#"
@@ -674,6 +839,191 @@ name_trim = "{name_trim}"
             names(&l, "class Show(Maybe,\n           a): pass\n"),
             ["", "Show (Maybe, a)"]
         );
+    }
+
+    /// A language on the test grammar where a comment `#@ NAME` attaches to the
+    /// definition `NAME`. Comments are not comments here, so that the text of one that
+    /// stays in the module is part of the module's text.
+    fn attaching(attach: &str) -> Language {
+        let config = format!(
+            r#"name = "synthetic"
+files = []
+ignore = []
+normalization_version = 1
+identifiers = ["identifier"]
+comments = []
+containers = ["class"]
+transparent = ["module", "block", "decorated_definition", "expression_statement"]
+widen_to = ["decorated_definition"]
+merge_adjacent = ["function"]
+keep_name = []
+{attach}
+"#
+        );
+        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+    }
+
+    const ATTACH: &str = r#"[[attach]]
+node = "comment"
+name = '^#@ (\w+)'"#;
+
+    fn lines(lang: &Language, src: &str) -> Vec<(String, u32, u32)> {
+        analyze(lang, src.as_bytes())
+            .defs
+            .into_iter()
+            .map(|d| (d.name, d.start_line, d.end_line))
+            .collect()
+    }
+
+    fn owned(v: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
+        v.iter().map(|&(n, a, b)| (n.to_string(), a, b)).collect()
+    }
+
+    fn text(lang: &Language, src: &str, index: usize) -> String {
+        normalized_text(lang, src.as_bytes(), index, Idents::Keep).unwrap()
+    }
+
+    #[test]
+    fn a_node_between_two_parts_of_a_run_attaches_and_does_not_split_it() {
+        let l = attaching(ATTACH);
+        let src = "def f(a): pass\n#@ f\ndef f(b): pass\n";
+        assert_eq!(names(&l, src), ["", "f"]);
+        let f = &analyze(&l, src.as_bytes()).defs[1];
+        assert_eq!((f.start_line, f.end_line), (1, 3));
+        assert_eq!((f.start_byte, f.end_byte as usize), (0, src.len() - 1));
+        // Two such nodes naming the same definition are one stretch.
+        let src = "def f(a): pass\n#@ f\n#@ f\ndef f(b): pass\n";
+        assert_eq!(lines(&l, src), owned(&[("", 1, 4), ("f", 1, 4)]));
+    }
+
+    #[test]
+    fn a_node_directly_before_or_after_attaches() {
+        let l = attaching(ATTACH);
+        let src = "#@ f\ndef f(): pass\ndef g(): pass\n#@ g\n";
+        assert_eq!(
+            lines(&l, src),
+            owned(&[("", 1, 4), ("f", 1, 2), ("g", 3, 4)])
+        );
+        // Several before, and inside a container. (The grammar puts a comment before
+        // the first statement of a class body outside the body.)
+        let src = "class C:\n    x = 1\n    #@ m\n    #@ m\n    def m(self): pass\n";
+        assert_eq!(
+            lines(&l, src),
+            owned(&[("", 1, 5), ("C", 1, 5), ("C.m", 3, 5)])
+        );
+    }
+
+    #[test]
+    fn a_node_between_two_definitions_of_its_name_joins_the_later() {
+        // Classes do not merge, so the node sits after one and before the other.
+        let l = attaching(ATTACH);
+        let src = "class C: pass\n#@ C\nclass C: pass\n";
+        assert_eq!(
+            lines(&l, src),
+            owned(&[("", 1, 3), ("C", 1, 1), ("C#2", 2, 3)])
+        );
+    }
+
+    #[test]
+    fn a_node_naming_a_distant_definition_stays_in_the_container() {
+        let l = attaching(ATTACH);
+        for src in [
+            "#@ f\ndef g(): pass\ndef f(): pass\n",
+            "def f(): pass\ndef g(): pass\n#@ f\n",
+        ] {
+            let defs = analyze(&l, src.as_bytes()).defs;
+            assert!(
+                defs.iter()
+                    .filter(|d| d.name.starts_with('f'))
+                    .all(|d| d.start_line == d.end_line),
+                "{src:?}: {defs:?}"
+            );
+            assert!(text(&l, src, 0).contains("#@ f"), "{src:?}");
+        }
+        // A node naming another definition breaks a run.
+        assert_eq!(
+            names(&l, "def f(a): pass\n#@ g\ndef f(b): pass\ndef g(): pass\n"),
+            ["", "f", "f#2", "g"]
+        );
+    }
+
+    #[test]
+    fn a_node_naming_nothing_stays() {
+        let l = attaching(ATTACH);
+        let src = "#@ h\ndef f(): pass\n# f\n";
+        assert_eq!(lines(&l, src), owned(&[("", 1, 3), ("f", 2, 2)]));
+        let module = text(&l, src, 0);
+        assert!(
+            module.contains("#@ h") && module.contains("# f"),
+            "{module}"
+        );
+    }
+
+    #[test]
+    fn an_attached_node_is_in_the_definitions_text_and_not_the_containers() {
+        let l = attaching(ATTACH);
+        let src = "#@ f\ndef f(): pass\n";
+        let module = text(&l, src, 0);
+        assert!(!module.contains("#@"), "{module}");
+        assert_eq!(module.matches("$hole").count(), 1, "{module}");
+        let f = text(&l, src, 1);
+        assert!(
+            f.starts_with("(comment =\"#@ f\") (function_definition"),
+            "{f}"
+        );
+        // Between two nodes, in source order, and still one hole in the container.
+        let src = "def f(a): pass\n#@ f\ndef f(b): pass\n";
+        let module = text(&l, src, 0);
+        assert_eq!(module.matches("$hole").count(), 1, "{module}");
+        assert!(!module.contains("#@"), "{module}");
+        let f = text(&l, src, 1);
+        let at = |s: &str| f.find(s).unwrap_or_else(|| panic!("{s} in {f}"));
+        assert!(at("(identifier =\"a\")") < at("#@ f") && at("#@ f") < at("(identifier =\"b\")"));
+        // A different attached node is a different definition.
+        let other = "#@ f\n#@ f\ndef f(): pass\n";
+        assert_ne!(
+            analyze(&l, "#@ f\ndef f(): pass\n".as_bytes()).defs[1].shape,
+            analyze(&l, other.as_bytes()).defs[1].shape
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "languages/synthetic/language.toml: attach: ")]
+    fn an_invalid_pattern_or_unknown_kind_fails_at_registry_build() {
+        attaching("[[attach]]\nnode = \"comment\"\nname = '^#@ (\\w+'");
+    }
+
+    #[test]
+    #[should_panic(expected = "attach: the grammar has no node kind \"coment\"")]
+    fn an_unknown_attach_kind_fails_at_registry_build() {
+        attaching("[[attach]]\nnode = \"coment\"\nname = '^#@ (\\w+)'");
+    }
+
+    #[test]
+    #[should_panic(expected = "attach: the pattern \"^#@ \\\\w+\" has no capture group")]
+    fn an_attach_pattern_without_a_capture_group_fails_at_registry_build() {
+        attaching("[[attach]]\nnode = \"comment\"\nname = '^#@ \\w+'");
+    }
+
+    #[test]
+    #[should_panic(expected = "attach: \"block\" is transparent")]
+    fn a_transparent_attach_kind_fails_at_registry_build() {
+        attaching("[[attach]]\nnode = \"block\"\nname = '(x)'");
+    }
+
+    #[test]
+    fn many_attachable_nodes_are_analysed_quickly() {
+        // Before the definition: this grammar's parse time grows quadratically with
+        // comments after a definition, which is not what is measured here.
+        let l = attaching(ATTACH);
+        let mut src = "#@ g\n#@ f\n".repeat(50_000);
+        src.push_str(&format!("#@ {}\n", "f".repeat(500_000)));
+        src.push_str(&"#@ f\n".repeat(100_000));
+        src.push_str("def f(a): pass\n");
+        let start = std::time::Instant::now();
+        let defs = analyze(&l, src.as_bytes()).defs;
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        assert_eq!((defs[1].start_line, defs[1].end_line), (100_002, 200_002));
     }
 
     #[test]

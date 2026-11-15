@@ -25,8 +25,13 @@
 //!   whichever child is written beside it.
 //! - Leaf and source text has `\r\n` and a lone `\r` turned into `\n`. Bytes that are
 //!   not UTF-8 are written as U+FFFD in the text, but the hasher gets the raw bytes.
-//! - A definition of several sibling nodes is their texts joined by a space.
+//! - A definition of several nodes is their texts joined by a space.
+//! - A node attached to a definition (see [`LanguageConfig::attach`]) is one of its
+//!   nodes, written in source order among them; the enclosing definition writes
+//!   nothing for it, and writes its one `$hole` at the definition's first node that
+//!   is not attached.
 //!
+//! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
 //! As a grammar, where `json` is a JSON string and `kind` a node kind:
 //!
 //! ```text
@@ -242,6 +247,9 @@ struct Walker<'a, 't> {
     own_names: BTreeSet<usize>,
     /// Node ids of the nested definitions to the index of their definition.
     holes: BTreeMap<usize, u32>,
+    /// Ids of the nodes attached to the nested definitions, which are written as
+    /// nothing: each nested definition's hole is at its first node not attached.
+    attached: BTreeSet<usize>,
     /// Node ids to their sort keys, each computed once.
     keys: RefCell<BTreeMap<usize, Rc<str>>>,
     /// Counts the nodes walked against the file's budget.
@@ -270,11 +278,18 @@ impl<'a, 't> Walker<'a, 't> {
             .holes
             .iter()
             .flat_map(|&h| {
-                extraction.nodes[h as usize]
+                let nested = &extraction.nodes[h as usize];
+                nested
                     .nodes
                     .iter()
+                    .filter(|n| !nested.attached.contains(&n.id()))
                     .map(move |n| (n.id(), h))
             })
+            .collect();
+        let attached = def
+            .holes
+            .iter()
+            .flat_map(|&h| extraction.nodes[h as usize].attached.iter().copied())
             .collect();
         Some(Walker {
             lang,
@@ -283,6 +298,7 @@ impl<'a, 't> Walker<'a, 't> {
             def,
             own_names,
             holes,
+            attached,
             keys: RefCell::new(BTreeMap::new()),
             meter,
             over_budget: Cell::new(false),
@@ -312,6 +328,8 @@ impl<'a, 't> Walker<'a, 't> {
         let step = loop {
             if let Some(&h) = self.holes.get(&node.id()) {
                 break Step::Hole(h);
+            } else if self.attached.contains(&node.id()) {
+                break Step::Skip;
             } else if self.own_names.contains(&node.id()) {
                 break Step::OwnName;
             } else if node.is_missing() {
