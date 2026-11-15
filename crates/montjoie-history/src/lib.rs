@@ -3,10 +3,12 @@
 mod ignore;
 mod repo;
 mod syntactic;
+mod walk;
 
 pub use ignore::IgnoreSet;
-pub use repo::{BlobId, CommitId, Repo, TreeFile, TreeListing};
+pub use repo::{BlobId, Change, CommitId, Repo, TreeFile, TreeListing, tree_reads_on_this_thread};
 pub use syntactic::{DefAt, IndexSummary, defs_at, index_tree};
+pub use walk::CommitInfo;
 
 use std::path::PathBuf;
 

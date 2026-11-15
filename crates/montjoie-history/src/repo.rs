@@ -4,15 +4,88 @@ use std::path::{Path, PathBuf};
 
 use gix::objs::tree::EntryKind;
 
+use montjoie_store::Oid;
+
 use crate::{Error, IgnoreSet, git_err};
 
-/// A commit id as 40 or 64 hex digits.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct CommitId(pub String);
+/// A commit's object id.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct CommitId(pub Oid);
 
-/// A blob's raw object id bytes.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct BlobId(pub Vec<u8>);
+/// A blob's object id.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct BlobId(pub Oid);
+
+pub(crate) fn to_gix(oid: &Oid) -> Result<gix::ObjectId, Error> {
+    gix::ObjectId::try_from(oid.0.as_slice()).map_err(git_err)
+}
+
+pub(crate) fn from_gix(id: impl AsRef<gix::oid>) -> Oid {
+    Oid(id.as_ref().as_bytes().to_vec())
+}
+
+/// A regular file that differs between two trees.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Change {
+    pub path: String,
+    /// The blob before, if the file existed.
+    pub old: Option<BlobId>,
+    /// The blob after, if the file exists.
+    pub new: Option<BlobId>,
+}
+
+thread_local! {
+    static TREE_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many tree objects `changed_paths` and `blob_at` have read on this thread. For
+/// tests that check unchanged subtrees are never opened.
+#[doc(hidden)]
+pub fn tree_reads_on_this_thread() -> u64 {
+    TREE_READS.with(std::cell::Cell::get)
+}
+
+/// What one tree entry is, for comparing trees: regular files and subtrees only;
+/// symlinks and submodules count as absent.
+#[derive(Clone, Copy)]
+enum Slot {
+    File(gix::ObjectId),
+    Dir(gix::ObjectId),
+}
+
+/// The entries of a tree by name; names that are not regular files or directories are
+/// left out.
+fn read_tree(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+) -> Result<std::collections::BTreeMap<Vec<u8>, Slot>, Error> {
+    TREE_READS.with(|c| c.set(c.get() + 1));
+    let object = repo.find_object(id).map_err(git_err)?;
+    let tree = object.into_tree();
+    let decoded = tree.decode().map_err(git_err)?;
+    let mut map = std::collections::BTreeMap::new();
+    for e in decoded.entries.iter() {
+        let slot = match e.mode.kind() {
+            EntryKind::Tree => Slot::Dir(e.oid.to_owned()),
+            EntryKind::Blob | EntryKind::BlobExecutable => Slot::File(e.oid.to_owned()),
+            EntryKind::Link | EntryKind::Commit => continue,
+        };
+        map.insert(e.filename.to_vec(), slot);
+    }
+    Ok(map)
+}
+
+fn tree_of(repo: &gix::Repository, commit: &CommitId) -> Result<gix::ObjectId, Error> {
+    let id = to_gix(&commit.0)?;
+    Ok(repo
+        .find_object(id)
+        .map_err(git_err)?
+        .peel_to_commit()
+        .map_err(git_err)?
+        .tree_id()
+        .map_err(git_err)?
+        .detach())
+}
 
 pub struct TreeFile {
     pub path: String,
@@ -97,14 +170,14 @@ impl Repo {
             .peel_to_commit()
             .map_err(|_| unknown())?
             .id;
-        Ok(CommitId(id.to_string()))
+        Ok(CommitId(from_gix(id)))
     }
 
     /// The regular files of the commit's tree, without those `ignore` matches, which
     /// are only counted: they are left out by path, before their blobs are looked at.
     pub fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
         let repo = self.local();
-        let id = gix::ObjectId::from_hex(commit.0.as_bytes()).map_err(git_err)?;
+        let id = to_gix(&commit.0)?;
         let tree = repo
             .find_object(id)
             .map_err(git_err)?
@@ -123,6 +196,87 @@ impl Repo {
         walk(&repo, tree, ignore, &mut listing)?;
         listing.files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(listing)
+    }
+
+    /// The files that differ between two commits' trees, sorted by path. Regular files
+    /// only: a regular file that is a symlink, submodule or directory on the other side
+    /// is an add or a delete; a mode change alone is nothing. Subtrees with equal ids
+    /// are not opened. Paths that are not UTF-8 are skipped. `from: None` is the empty
+    /// tree. Neither the ignore set nor any language filter applies.
+    pub fn changed_paths(
+        &self,
+        from: Option<&CommitId>,
+        to: &CommitId,
+    ) -> Result<Vec<Change>, Error> {
+        let repo = self.local();
+        let old_root = from.map(|c| tree_of(&repo, c)).transpose()?;
+        let new_root = tree_of(&repo, to)?;
+        let mut out: Vec<Change> = Vec::new();
+        let mut pending: Vec<(Option<gix::ObjectId>, Option<gix::ObjectId>, Vec<u8>)> = Vec::new();
+        if old_root != Some(new_root) {
+            pending.push((old_root, Some(new_root), Vec::new()));
+        }
+        let empty = std::collections::BTreeMap::new();
+        while let Some((old, new, prefix)) = pending.pop() {
+            let old_entries = old.map(|id| read_tree(&repo, id)).transpose()?;
+            let new_entries = new.map(|id| read_tree(&repo, id)).transpose()?;
+            let (old_entries, new_entries) = (
+                old_entries.as_ref().unwrap_or(&empty),
+                new_entries.as_ref().unwrap_or(&empty),
+            );
+            let mut names: Vec<&Vec<u8>> = old_entries.keys().chain(new_entries.keys()).collect();
+            names.sort();
+            names.dedup();
+            for name in names {
+                let (o, n) = (old_entries.get(name), new_entries.get(name));
+                let file = |s: Option<&Slot>| match s {
+                    Some(Slot::File(id)) => Some(*id),
+                    _ => None,
+                };
+                let dir = |s: Option<&Slot>| match s {
+                    Some(Slot::Dir(id)) => Some(*id),
+                    _ => None,
+                };
+                let mut path = prefix.clone();
+                path.extend_from_slice(name);
+                let (fo, fn_) = (file(o), file(n));
+                if fo != fn_
+                    && let Ok(path) = String::from_utf8(path.clone())
+                {
+                    out.push(Change {
+                        path,
+                        old: fo.map(|i| BlobId(from_gix(i))),
+                        new: fn_.map(|i| BlobId(from_gix(i))),
+                    });
+                }
+                let (dold, dnew) = (dir(o), dir(n));
+                if dold != dnew {
+                    path.push(b'/');
+                    pending.push((dold, dnew, path));
+                }
+            }
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    /// The blob at a path in a commit, if it is a regular file.
+    pub fn blob_at(&self, commit: &CommitId, path: &str) -> Result<Option<BlobId>, Error> {
+        let repo = self.local();
+        let mut tree = tree_of(&repo, commit)?;
+        let parts: Vec<&str> = path.split('/').collect();
+        for (i, part) in parts.iter().enumerate() {
+            if part.is_empty() {
+                return Ok(None);
+            }
+            let entries = read_tree(&repo, tree)?;
+            match (entries.get(part.as_bytes()), i + 1 == parts.len()) {
+                (Some(Slot::File(id)), true) => return Ok(Some(BlobId(from_gix(id)))),
+                (Some(Slot::Dir(id)), false) => tree = *id,
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 
     pub fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
@@ -148,7 +302,7 @@ fn one_line(e: &gix::Error) -> String {
 }
 
 pub(crate) fn read_blob(repo: &gix::Repository, blob: &BlobId) -> Result<Vec<u8>, Error> {
-    let id = gix::ObjectId::try_from(blob.0.as_slice()).map_err(git_err)?;
+    let id = to_gix(&blob.0)?;
     let object = repo.find_object(id).map_err(git_err)?;
     Ok(object.detach().data)
 }
@@ -181,7 +335,7 @@ fn walk(
                         let size = repo.find_header(id).map_err(git_err)?.size();
                         out.files.push(TreeFile {
                             path,
-                            blob: BlobId(id.as_bytes().to_vec()),
+                            blob: BlobId(from_gix(id)),
                             size,
                         });
                     }

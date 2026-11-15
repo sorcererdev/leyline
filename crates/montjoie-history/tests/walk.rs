@@ -1,0 +1,267 @@
+use std::collections::HashMap;
+
+use montjoie_history::{Change, CommitId, Repo, tree_reads_on_this_thread};
+use montjoie_testkit::TestRepo;
+
+fn id(repo: &Repo, hex: &str) -> CommitId {
+    repo.resolve(hex).unwrap()
+}
+
+fn paths(changes: &[Change]) -> Vec<(&str, bool, bool)> {
+    changes
+        .iter()
+        .map(|c| (c.path.as_str(), c.old.is_some(), c.new.is_some()))
+        .collect()
+}
+
+/// main: a - b - m (merge of f), f: a - c - d.
+fn branchy() -> (TestRepo, String, String) {
+    let r = TestRepo::new();
+    r.write("a.txt", "a");
+    r.commit("a");
+    r.branch("feat");
+    r.write("c.txt", "c");
+    r.commit("c");
+    r.write("d.txt", "d");
+    let d = r.commit("d");
+    r.switch("main");
+    r.write("b.txt", "b");
+    r.commit("b");
+    let m = r.merge("feat", "merge");
+    (r, d, m)
+}
+
+#[test]
+fn walk_is_parents_first_and_deterministic() {
+    let (r, d, m) = branchy();
+    let repo = Repo::discover(r.path()).unwrap();
+    let (tm, td) = (id(&repo, &m), id(&repo, &d));
+    let order = repo.walk(std::slice::from_ref(&tm)).unwrap();
+    assert_eq!(order.len(), 5);
+    let pos: HashMap<_, _> = order.iter().enumerate().map(|(i, c)| (&c.id, i)).collect();
+    for c in &order {
+        for p in &c.parents {
+            assert!(pos[p] < pos[&c.id], "parent after child");
+        }
+        assert!(!c.missing_parents);
+    }
+    let again = repo.walk(std::slice::from_ref(&tm)).unwrap();
+    let ids =
+        |v: &[montjoie_history::CommitInfo]| v.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&order), ids(&again));
+    let ab = repo.walk(&[tm.clone(), td.clone()]).unwrap();
+    let ba = repo.walk(&[td, tm]).unwrap();
+    assert_eq!(ids(&ab), ids(&ba));
+    assert_eq!(ids(&ab), ids(&order));
+    // Author times are the fixed, advancing dates.
+    assert_eq!(order[0].author_time, 1_767_225_600);
+}
+
+#[test]
+fn walk_covers_every_tip_once() {
+    let (r, d, m) = branchy();
+    let repo = Repo::discover(r.path()).unwrap();
+    let both = repo
+        .walk(&[id(&repo, &d), id(&repo, &m), id(&repo, &d)])
+        .unwrap();
+    assert_eq!(both.len(), 5);
+    let mut seen: Vec<_> = both.iter().map(|c| c.id.clone()).collect();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 5);
+}
+
+#[test]
+fn changed_paths_lists_adds_edits_and_deletes() {
+    let r = TestRepo::new();
+    r.write("keep.txt", "k");
+    r.write("edit.txt", "1");
+    r.write("dir/gone.txt", "g");
+    let c1 = r.commit("one");
+    r.write("edit.txt", "2");
+    r.write("dir/sub/new.txt", "n");
+    r.remove("dir/gone.txt");
+    let c2 = r.commit("two");
+    let repo = Repo::discover(r.path()).unwrap();
+    let ch = repo
+        .changed_paths(Some(&id(&repo, &c1)), &id(&repo, &c2))
+        .unwrap();
+    assert_eq!(
+        paths(&ch),
+        vec![
+            ("dir/gone.txt", true, false),
+            ("dir/sub/new.txt", false, true),
+            ("edit.txt", true, true),
+        ]
+    );
+    assert_ne!(ch[2].old, ch[2].new);
+}
+
+#[test]
+fn changed_paths_skips_unchanged_subtrees() {
+    let r = TestRepo::new();
+    for d in 0..40 {
+        for f in 0..50 {
+            r.write(&format!("d{d:02}/f{f:02}.txt"), format!("{d} {f}"));
+        }
+    }
+    let c1 = r.commit("many");
+    r.write("d17/f33.txt", "edited");
+    let c2 = r.commit("edit");
+    let repo = Repo::discover(r.path()).unwrap();
+    let (a, b) = (id(&repo, &c1), id(&repo, &c2));
+    let before = tree_reads_on_this_thread();
+    let ch = repo.changed_paths(Some(&a), &b).unwrap();
+    let reads = tree_reads_on_this_thread() - before;
+    assert_eq!(paths(&ch), vec![("d17/f33.txt", true, true)]);
+    // Both roots and both versions of d17: nothing else is opened.
+    assert!(reads <= 4, "{reads} tree reads for 2,000 files");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mode_change_or_submodule_bump_is_not_a_change() {
+    let r = TestRepo::new();
+    r.write("run.sh", "echo hi\n");
+    r.git(&["add", "-A"]);
+    let sub1 = "1".repeat(40);
+    let sub2 = "2".repeat(40);
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("160000,{sub1},vendor/lib"),
+    ]);
+    let c1 = r.commit_index("one");
+    r.git(&["update-index", "--chmod=+x", "run.sh"]);
+    r.git(&[
+        "update-index",
+        "--cacheinfo",
+        &format!("160000,{sub2},vendor/lib"),
+    ]);
+    let c2 = r.commit_index("two");
+    let repo = Repo::discover(r.path()).unwrap();
+    let ch = repo
+        .changed_paths(Some(&id(&repo, &c1)), &id(&repo, &c2))
+        .unwrap();
+    assert!(ch.is_empty(), "{:?}", paths(&ch));
+    // A regular file replaced by a symlink is a delete of the file.
+    r.git(&["rm", "--quiet", "--cached", "run.sh"]);
+    let blob = r.git(&["hash-object", "-w", "--stdin"]); // empty stdin: a blob for the target
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("120000,{blob},run.sh"),
+    ]);
+    let c3 = r.commit_index("three");
+    let ch = repo
+        .changed_paths(Some(&id(&repo, &c2)), &id(&repo, &c3))
+        .unwrap();
+    assert_eq!(paths(&ch), vec![("run.sh", true, false)]);
+}
+
+#[test]
+fn a_root_commit_adds_everything() {
+    let r = TestRepo::new();
+    r.write("a.txt", "a");
+    r.write("x/y/z.txt", "z");
+    let c = r.commit("root");
+    let repo = Repo::discover(r.path()).unwrap();
+    let ch = repo.changed_paths(None, &id(&repo, &c)).unwrap();
+    assert_eq!(
+        paths(&ch),
+        vec![("a.txt", false, true), ("x/y/z.txt", false, true)]
+    );
+    let w = repo.walk(&[id(&repo, &c)]).unwrap();
+    assert_eq!(w.len(), 1);
+    assert!(w[0].parents.is_empty() && !w[0].missing_parents);
+}
+
+#[test]
+fn blob_at_finds_a_nested_file_and_misses_a_directory() {
+    let r = TestRepo::new();
+    r.write("a/b/c.txt", "c");
+    let c = r.commit("one");
+    let repo = Repo::discover(r.path()).unwrap();
+    let c = id(&repo, &c);
+    let got = repo.blob_at(&c, "a/b/c.txt").unwrap().unwrap();
+    assert_eq!(repo.read_blob(&got).unwrap(), b"c");
+    assert_eq!(repo.blob_at(&c, "a/b").unwrap(), None);
+    assert_eq!(repo.blob_at(&c, "a/b/c.txt/x").unwrap(), None);
+    assert_eq!(repo.blob_at(&c, "nope").unwrap(), None);
+    assert_eq!(repo.blob_at(&c, "").unwrap(), None);
+}
+
+#[test]
+fn a_shallow_clone_ends_at_its_boundary() {
+    let r = TestRepo::new();
+    for n in 0..4 {
+        r.write("f.txt", n.to_string());
+        r.commit(&format!("c{n}"));
+    }
+    let dest = tempfile::tempdir().unwrap();
+    let clone = dest.path().join("clone");
+    r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &format!("file://{}", r.path().display()),
+        clone.to_str().unwrap(),
+    ]);
+    let repo = Repo::discover(&clone).unwrap();
+    let head = repo.resolve("HEAD").unwrap();
+    let w = repo.walk(&[head]).unwrap();
+    assert_eq!(w.len(), 2);
+    assert!(!w[1].missing_parents);
+    assert!(w[0].missing_parents && w[0].parents.is_empty());
+    // The boundary commit's tree is still readable, as a root.
+    assert_eq!(repo.changed_paths(None, &w[0].id).unwrap().len(), 1);
+}
+
+#[test]
+fn an_octopus_merge_has_three_parents() {
+    let r = TestRepo::new();
+    r.write("a.txt", "a");
+    r.commit("a");
+    r.branch("b1");
+    r.write("b1.txt", "1");
+    r.commit("b1");
+    r.switch("main");
+    r.branch("b2");
+    r.write("b2.txt", "2");
+    r.commit("b2");
+    r.switch("main");
+    r.write("m.txt", "m");
+    r.commit("m");
+    let m = r.merge_resolved(&["b1", "b2"], "octopus", |_| {});
+    let repo = Repo::discover(r.path()).unwrap();
+    let w = repo.walk(&[id(&repo, &m)]).unwrap();
+    assert_eq!(w.len(), 5);
+    assert_eq!(w.last().unwrap().parents.len(), 3);
+}
+
+#[test]
+fn several_roots_and_an_empty_tree_are_walked() {
+    let r = TestRepo::new();
+    r.write("a.txt", "a");
+    let a = r.commit("a");
+    r.orphan("other");
+    r.write("o.txt", "o");
+    let o = r.commit("o");
+    let repo = Repo::discover(r.path()).unwrap();
+    let w = repo.walk(&[id(&repo, &a), id(&repo, &o)]).unwrap();
+    assert_eq!(w.len(), 2);
+    assert!(w.iter().all(|c| c.parents.is_empty()));
+    r.orphan("empty");
+    let e = r.commit("empty");
+    let e = id(&repo, &e);
+    assert!(repo.changed_paths(None, &e).unwrap().is_empty());
+    assert!(
+        repo.changed_paths(Some(&id(&repo, &a)), &e)
+            .unwrap()
+            .iter()
+            .all(|c| c.new.is_none())
+    );
+}

@@ -90,7 +90,7 @@ pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Fai
         return Ok(defs_table(&defs));
     }
     Ok(json(&DefsJson {
-        commit: ix.commit.0.clone(),
+        commit: ix.commit.0.to_hex(),
         definitions: defs.iter().map(|d| DefJson::new(d)).collect(),
         skipped: Skipped {
             large: ix.summary.skipped_large,

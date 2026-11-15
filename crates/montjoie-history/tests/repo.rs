@@ -41,9 +41,9 @@ fn resolve_accepts_head_branch_and_abbreviated_ids() {
     r.write("a.py", "x = 1\n");
     let id = r.commit("c");
     let repo = Repo::discover(r.path()).unwrap();
-    assert_eq!(repo.resolve("HEAD").unwrap().0, id);
-    assert_eq!(repo.resolve("main").unwrap().0, id);
-    assert_eq!(repo.resolve(&id[..8]).unwrap().0, id);
+    assert_eq!(repo.resolve("HEAD").unwrap().0.to_hex(), id);
+    assert_eq!(repo.resolve("main").unwrap().0.to_hex(), id);
+    assert_eq!(repo.resolve(&id[..8]).unwrap().0.to_hex(), id);
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn resolve_succeeds_on_another_branch_when_head_is_unborn() {
     let id = r.commit("c");
     r.git(&["checkout", "--quiet", "--orphan", "fresh"]);
     let repo = Repo::discover(r.path()).unwrap();
-    assert_eq!(repo.resolve("main").unwrap().0, id);
+    assert_eq!(repo.resolve("main").unwrap().0.to_hex(), id);
     let err = repo.resolve("HEAD").unwrap_err();
     assert!(matches!(err, Error::EmptyRepository), "{err:?}");
 }

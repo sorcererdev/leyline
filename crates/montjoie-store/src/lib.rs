@@ -1,9 +1,11 @@
 //! The store: a per-blob cache of extracted definitions behind the `Store` trait.
 
+mod oid;
 mod sqlite;
 
 use montjoie_lang::FileDefs;
 
+pub use oid::Oid;
 pub use sqlite::SqliteStore;
 
 /// The on-disk schema version. A file with any other version is rebuilt.

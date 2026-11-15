@@ -60,9 +60,7 @@ impl TestRepo {
     /// submodule, a symlink, a path the filesystem refuses) are kept. Returns the full
     /// commit id; dates as for [`TestRepo::commit`].
     pub fn commit_index(&self, message: &str) -> String {
-        let n = self.commits.get();
-        self.commits.set(n + 1);
-        let date = format!("2026-01-{:02}T{:02}:00:00Z", 1 + n / 24, n % 24);
+        let date = self.next_date();
         let out = self
             .command(&["commit", "--quiet", "--allow-empty", "-m", message])
             .env("GIT_AUTHOR_DATE", &date)
@@ -75,6 +73,97 @@ impl TestRepo {
             String::from_utf8_lossy(&out.stderr)
         );
         self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// `git mv`, creating the destination's directories first.
+    pub fn mv(&self, from: &str, to: &str) -> &Self {
+        if let Some(parent) = self.path().join(to).parent() {
+            std::fs::create_dir_all(parent).expect("create parent directories");
+        }
+        self.git(&["mv", from, to]);
+        self
+    }
+
+    /// Creates a branch at HEAD and switches to it.
+    pub fn branch(&self, name: &str) -> &Self {
+        self.git(&["switch", "--quiet", "--create", name]);
+        self
+    }
+
+    /// Switches to an existing branch.
+    pub fn switch(&self, name: &str) -> &Self {
+        self.git(&["switch", "--quiet", name]);
+        self
+    }
+
+    /// Switches to a new orphan branch with an empty index and no files, for histories
+    /// that share no commit with the rest. The next commit is a root commit.
+    pub fn orphan(&self, name: &str) -> &Self {
+        self.git(&["switch", "--quiet", "--orphan", name]);
+        self.git(&["rm", "-rf", "--quiet", "--ignore-unmatch", "."]);
+        self
+    }
+
+    /// Merges `other` into the current branch with `--no-ff`, so a merge commit always
+    /// exists; returns its full id. A conflict is a panic here: use
+    /// [`TestRepo::merge_resolved`] to write the resolution.
+    pub fn merge(&self, other: &str, message: &str) -> String {
+        self.merge_resolved(&[other], message, |r| {
+            let unmerged = r.git(&["diff", "--name-only", "--diff-filter=U"]);
+            assert!(unmerged.is_empty(), "merge conflicts in: {unmerged}");
+        })
+    }
+
+    /// Starts a `--no-ff` merge of `others` without committing (a conflict is
+    /// tolerated), calls `resolve` so the caller can write the final contents of any
+    /// files, stages everything and commits. Two or more `others` make an octopus
+    /// merge. Dates and identity are fixed as for [`TestRepo::commit`]; returns the
+    /// merge commit's full id.
+    pub fn merge_resolved(
+        &self,
+        others: &[&str],
+        message: &str,
+        resolve: impl FnOnce(&TestRepo),
+    ) -> String {
+        let date = self.next_date();
+        let mut args = vec!["merge", "--no-ff", "--no-commit", "--quiet"];
+        args.extend_from_slice(others);
+        let out = self
+            .command(&args)
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .output()
+            .expect("run git merge");
+        // Exit status 1 is a conflict, which the caller resolves.
+        assert!(
+            out.status.success() || out.status.code() == Some(1),
+            "git merge failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        resolve(self);
+        self.git(&["add", "-A"]);
+        let out = self
+            .command(&["commit", "--quiet", "--allow-empty", "-m", message])
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .output()
+            .expect("run git commit");
+        assert!(
+            out.status.success(),
+            "git commit failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// The next fixed date: 2026-01-01T00:00:00Z, then one hour later each time.
+    fn next_date(&self) -> String {
+        let n = self.commits.get();
+        self.commits.set(n + 1);
+        // Raw epoch seconds (2026-01-01T00:00:00Z plus n hours), so long histories
+        // never produce an invalid calendar date.
+        format!("@{} +0000", 1_767_225_600u64 + u64::from(n) * 3600)
     }
 
     /// Runs git in the repository and returns trimmed stdout; panics on failure.

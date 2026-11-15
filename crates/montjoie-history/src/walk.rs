@@ -1,0 +1,105 @@
+//! The commit graph: every commit reachable from some tips, parents first.
+
+use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
+use std::collections::{BinaryHeap, HashMap};
+
+use crate::repo::{from_gix, to_gix};
+use crate::{CommitId, Error, Repo, git_err};
+
+/// One commit's place in the graph.
+pub struct CommitInfo {
+    pub id: CommitId,
+    /// Parents present in the object store, in the commit's own order.
+    pub parents: Vec<CommitId>,
+    /// Seconds since the epoch, UTC.
+    pub author_time: i64,
+    /// Some parent is absent from the object store (a shallow clone's boundary).
+    pub missing_parents: bool,
+}
+
+impl Repo {
+    /// Every commit reachable from `tips`, parents before children. Among commits that are
+    /// ready at the same time, the one with the smaller id comes first.
+    pub fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
+        let repo = self.local();
+        let mut index: HashMap<gix::ObjectId, usize> = HashMap::new();
+        let mut infos: Vec<CommitInfo> = Vec::new();
+        let mut parent_idx: Vec<Vec<gix::ObjectId>> = Vec::new();
+        let mut pending: Vec<gix::ObjectId> = Vec::new();
+        for tip in tips {
+            let id = to_gix(&tip.0)?;
+            if let Entry::Vacant(e) = index.entry(id) {
+                e.insert(usize::MAX);
+                pending.push(id);
+            }
+        }
+        // Discovery: each commit is loaded once, with an explicit stack.
+        while let Some(id) = pending.pop() {
+            let commit = repo
+                .find_object(id)
+                .map_err(git_err)?
+                .try_into_commit()
+                .map_err(git_err)?;
+            let author_time = commit
+                .decode()
+                .map_err(git_err)?
+                .author()
+                .map_err(git_err)?
+                .seconds();
+            let mut present = Vec::new();
+            let mut missing = false;
+            for p in commit.parent_ids() {
+                let p = p.detach();
+                if repo.has_object(p) {
+                    if !present.contains(&p) {
+                        present.push(p);
+                    }
+                    if let Entry::Vacant(e) = index.entry(p) {
+                        e.insert(usize::MAX);
+                        pending.push(p);
+                    }
+                } else {
+                    missing = true;
+                }
+            }
+            index.insert(id, infos.len());
+            infos.push(CommitInfo {
+                id: CommitId(from_gix(id)),
+                parents: present.iter().map(|p| CommitId(from_gix(p))).collect(),
+                author_time,
+                missing_parents: missing,
+            });
+            parent_idx.push(present);
+        }
+        // Kahn's algorithm; the ready set is a heap on raw id bytes.
+        let n = infos.len();
+        let mut waiting: Vec<usize> = parent_idx.iter().map(Vec::len).collect();
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (child, parents) in parent_idx.iter().enumerate() {
+            for p in parents {
+                children[index[p]].push(child);
+            }
+        }
+        let mut ready: BinaryHeap<Reverse<(&[u8], usize)>> = (0..n)
+            .filter(|&i| waiting[i] == 0)
+            .map(|i| Reverse((infos[i].id.0.0.as_slice(), i)))
+            .collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(Reverse((_, i))) = ready.pop() {
+            order.push(i);
+            for &c in &children[i] {
+                waiting[c] -= 1;
+                if waiting[c] == 0 {
+                    ready.push(Reverse((infos[c].id.0.0.as_slice(), c)));
+                }
+            }
+        }
+        drop(ready);
+        let mut slots: Vec<Option<CommitInfo>> = infos.into_iter().map(Some).collect();
+        Ok(order
+            .into_iter()
+            .map(|i| slots[i].take().expect("each commit is emitted once"))
+            .collect())
+    }
+}

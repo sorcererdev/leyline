@@ -134,7 +134,7 @@ pub fn index_tree(
     let mut todo: Vec<(&BlobId, &'static str, &str)> = Vec::new();
     for (file, lang) in files {
         if !missing.contains(&(&file.blob, lang.name))
-            && store.blob_defs(&file.blob.0, lang.name)?.is_none()
+            && store.blob_defs(&file.blob.0.0, lang.name)?.is_none()
         {
             missing.insert((&file.blob, lang.name));
             todo.push((&file.blob, lang.name, &file.path));
@@ -149,7 +149,7 @@ pub fn index_tree(
             let lang = montjoie_lang::by_name(name).expect("language came from the registry");
             let source = read_blob(local, blob)?;
             match analyze_within(lang, &source, Budget::seconds(seconds)) {
-                Ok(defs) => Ok((blob.0.clone(), defs)),
+                Ok(defs) => Ok((blob.0.0.clone(), defs)),
                 Err(OverBudget) => Err(Error::OverBudget {
                     path: path.to_string(),
                     seconds,
@@ -181,7 +181,7 @@ pub fn defs_at(
 ) -> Result<Vec<DefAt>, Error> {
     let mut out = Vec::new();
     for (file, lang) in language_files(repo, commit, options)?.files {
-        let Some(fd) = store.blob_defs(&file.blob.0, lang.name)? else {
+        let Some(fd) = store.blob_defs(&file.blob.0.0, lang.name)? else {
             return Err(Error::NotIndexed(file.path));
         };
         for (i, def) in fd.defs.into_iter().enumerate() {
