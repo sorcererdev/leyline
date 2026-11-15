@@ -17,8 +17,8 @@ pub(crate) struct AttachRule {
 }
 
 /// The `attach` entries of a language, compiled. Panics, naming the field, if one names
-/// a node kind the grammar does not have or a transparent kind, or has a pattern that
-/// does not compile or has no capture group.
+/// a node kind the grammar does not have, a transparent kind or a comment kind, or has
+/// a pattern that does not compile or has no capture group.
 pub(crate) fn compile(
     name: &str,
     grammar: &tree_sitter::Language,

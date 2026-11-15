@@ -160,6 +160,55 @@ const EQUAL: &[(&str, &str, &str, &str)] = &[
 ];
 
 const DIFFERENT: &[(&str, &str, &str, &str)] = &[
+    // Each spelling of a pragma naming a function is in the function's hash.
+    (
+        "f",
+        "f :: Int\n{-# INLINE CONLIKE [1] f #-}\nf = 1\n",
+        "f",
+        "f :: Int\nf = 1\n",
+    ),
+    (
+        "f",
+        "f :: Int\n{-# inline f #-}\nf = 1\n",
+        "f",
+        "f :: Int\nf = 1\n",
+    ),
+    (
+        "f",
+        "f :: Int\n{-# INLINEABLE f #-}\nf = 1\n",
+        "f",
+        "f :: Int\nf = 1\n",
+    ),
+    (
+        "f",
+        "f :: Int\n{-# NOTINLINE f #-}\nf = 1\n",
+        "f",
+        "f :: Int\nf = 1\n",
+    ),
+    (
+        "f",
+        "f :: Int\n{-# INLINE f#-}\nf = 1\n",
+        "f",
+        "f :: Int\nf = 1\n",
+    ),
+    (
+        "f",
+        "f :: Int\n{-# SPECIALIZE f:: Int #-}\nf = 1\n",
+        "f",
+        "f :: Int\nf = 1\n",
+    ),
+    (
+        "f#",
+        "f# :: Int\n{-# INLINE f# #-}\nf# = 1\n",
+        "f#",
+        "f# :: Int\nf# = 1\n",
+    ),
+    (
+        "f#",
+        "f# :: Int\n{-# INLINE f##-}\nf# = 1\n",
+        "f#",
+        "f# :: Int\nf# = 1\n",
+    ),
     (
         "f",
         "f :: Int -> Int\n{-# SPECIALIZE f :: Int -> Int #-}\nf = id\n",

@@ -175,7 +175,12 @@ pub(crate) fn extract<'t>(
     let mut chains: HashMap<usize, Chain> = HashMap::new();
     // Each definition's own name, unqualified and unnumbered.
     let mut own_names = vec![String::new()];
-    let mut attachables = Attachables::new(lang.attach_rules(), &config.name_trim, source);
+    let mut scan = Scan {
+        config,
+        ancestry: &ancestry,
+        attachables: Attachables::new(lang.attach_rules(), &config.name_trim, source),
+        meter,
+    };
 
     for c in candidates {
         meter.tick()?;
@@ -187,14 +192,12 @@ pub(crate) fn extract<'t>(
         if let Some(&(prev, ref prev_name)) = last_child.get(&parent)
             && *prev_name == c.name
             && let Some(between) = merges(
-                config,
+                &mut scan,
                 &defs[prev as usize],
                 &nodes[prev as usize],
                 &c,
-                &ancestry,
                 &owner,
-                &mut attachables,
-            )
+            )?
         {
             let (def, def_nodes) = (&mut defs[prev as usize], &mut nodes[prev as usize]);
             def.end_byte = to_u32(c.node.end_byte());
@@ -203,7 +206,7 @@ pub(crate) fn extract<'t>(
             for n in between {
                 def.partial |= n.has_error();
                 def_nodes.nodes.push(n);
-                def_nodes.attached.insert(n.id(), attachables.span(n));
+                def_nodes.attached.insert(n.id(), scan.attachables.span(n));
                 owner.insert(n.id(), prev);
             }
             def_nodes.nodes.push(c.node);
@@ -251,17 +254,8 @@ pub(crate) fn extract<'t>(
         last_child.insert(parent, (index, c.name));
     }
 
-    if attachables.any() {
-        attach_adjacent(
-            config,
-            &mut defs,
-            &mut nodes,
-            &own_names,
-            &mut owner,
-            &ancestry,
-            &mut attachables,
-            meter,
-        )?;
+    if scan.attachables.any() {
+        attach_adjacent(&mut scan, &mut defs, &mut nodes, &own_names, &mut owner)?;
     }
 
     Ok(Extraction {
@@ -605,36 +599,82 @@ fn addressable_parent<'t>(
     chain.map(|parent| parent.unwrap_or(0))
 }
 
+/// What the search for attachable nodes beside definitions needs.
+struct Scan<'s, 't> {
+    config: &'s LanguageConfig,
+    ancestry: &'s Ancestry<'t>,
+    attachables: Attachables<'s>,
+    meter: &'s Meter,
+}
+
+impl<'t> Scan<'_, 't> {
+    /// The member directly before (or after) `n`, comments aside. When `n` begins (or
+    /// ends) a transparent node that no definition owns, that is the member beside the
+    /// transparent node.
+    fn beside(
+        &self,
+        n: Node<'t>,
+        before: bool,
+        owner: &BTreeMap<usize, u32>,
+    ) -> Result<Option<Node<'t>>, OverBudget> {
+        let (config, ancestry) = (self.config, self.ancestry);
+        let mut at = n;
+        loop {
+            self.meter.tick()?;
+            let beside = if before {
+                ancestry.prev_kept(at, config)
+            } else {
+                ancestry.next_kept(at, config)
+            };
+            if beside.is_some() {
+                return Ok(beside);
+            }
+            let Some(parent) = ancestry.parent(at) else {
+                return Ok(None);
+            };
+            if !config.transparent.iter().any(|k| k == parent.kind())
+                || owner.contains_key(&parent.id())
+            {
+                return Ok(None);
+            }
+            at = parent;
+        }
+    }
+}
+
 /// Whether `c`, of the same name, continues the run of siblings ending at `prev`: if
 /// so, the attachable nodes naming it that lie between, which join the run, in order.
 fn merges<'t>(
-    config: &LanguageConfig,
+    scan: &mut Scan<'_, 't>,
     prev: &Definition,
     prev_nodes: &DefNodes<'t>,
     c: &Candidate<'t>,
-    ancestry: &Ancestry<'t>,
     owner: &BTreeMap<usize, u32>,
-    attachables: &mut Attachables,
-) -> Option<Vec<Node<'t>>> {
+) -> Result<Option<Vec<Node<'t>>>, OverBudget> {
+    let config = scan.config;
     if prev.kind != c.kind || !config.merge_adjacent.contains(&c.kind) {
-        return None;
+        return Ok(None);
     }
     let mut between = Vec::new();
     let mut next = prev_nodes
         .nodes
         .last()
-        .and_then(|&n| ancestry.next_kept(n, config));
+        .and_then(|&n| scan.ancestry.next_kept(n, config));
     while let Some(n) = next {
+        scan.meter.tick()?;
         if n.id() == c.node.id() {
-            return Some(between);
+            return Ok(Some(between));
         }
-        if !attachables.any() || owner.contains_key(&n.id()) || !attachables.names(n, &c.name) {
-            return None;
+        if !scan.attachables.any()
+            || owner.contains_key(&n.id())
+            || !scan.attachables.names(n, &c.name)
+        {
+            return Ok(None);
         }
         between.push(n);
-        next = ancestry.next_kept(n, config);
+        next = scan.ancestry.next_kept(n, config);
     }
-    None
+    Ok(None)
 }
 
 /// Attaches to each definition the attachable nodes naming it directly before its first
@@ -646,16 +686,12 @@ fn merges<'t>(
 /// that is neither a comment nor an unattached node naming the definition, so no node
 /// is looked at more than twice: the pass is linear in the number of members, times
 /// the depth of nested transparent nodes for each definition.
-#[allow(clippy::too_many_arguments)]
 fn attach_adjacent<'t>(
-    config: &LanguageConfig,
+    scan: &mut Scan<'_, 't>,
     defs: &mut [Definition],
     nodes: &mut [DefNodes<'t>],
     own_names: &[String],
     owner: &mut BTreeMap<usize, u32>,
-    ancestry: &Ancestry<'t>,
-    attachables: &mut Attachables,
-    meter: &Meter,
 ) -> Result<(), OverBudget> {
     for before in [true, false] {
         for i in 1..defs.len() {
@@ -664,37 +700,15 @@ fn attach_adjacent<'t>(
             else {
                 continue;
             };
-            // The member directly before or after `n`, comments aside. When `n` begins
-            // or ends a transparent node, that is the member beside the transparent node.
-            let step = |n: Node<'t>, owner: &BTreeMap<usize, u32>| {
-                let mut at = n;
-                loop {
-                    let beside = if before {
-                        ancestry.prev_kept(at, config)
-                    } else {
-                        ancestry.next_kept(at, config)
-                    };
-                    if beside.is_some() {
-                        return beside;
-                    }
-                    let parent = ancestry.parent(at)?;
-                    if !config.transparent.iter().any(|k| k == parent.kind())
-                        || owner.contains_key(&parent.id())
-                    {
-                        return None;
-                    }
-                    at = parent;
-                }
-            };
             let mut run = Vec::new();
-            let mut at = step(if before { first } else { last }, owner);
+            let mut at = scan.beside(if before { first } else { last }, before, owner)?;
             while let Some(n) = at {
-                meter.tick()?;
-                if owner.contains_key(&n.id()) || !attachables.names(n, &own_names[i]) {
+                scan.meter.tick()?;
+                if owner.contains_key(&n.id()) || !scan.attachables.names(n, &own_names[i]) {
                     break;
                 }
                 run.push(n);
-                at = step(n, owner);
+                at = scan.beside(n, before, owner)?;
             }
             if run.is_empty() {
                 continue;
@@ -706,7 +720,7 @@ fn attach_adjacent<'t>(
             let def_nodes = &mut nodes[i];
             def_nodes
                 .attached
-                .extend(run.iter().map(|&n| (n.id(), attachables.span(n))));
+                .extend(run.iter().map(|&n| (n.id(), scan.attachables.span(n))));
             if before {
                 run.reverse();
                 run.append(&mut def_nodes.nodes);

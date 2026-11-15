@@ -204,12 +204,61 @@ fn pragmas_before_and_after_attach() {
     // But not across a list of imports, which is not transparent.
     let src = "import A\n{-# NOINLINE g #-}\ng = 1\n";
     assert_eq!(lines(src), owned(&[("", 1, 3), ("g", 3, 3)]));
-    // An operator, phase control and CONLIKE; in a class.
-    let src = "class C a where\n  (<+>) :: a -> a -> a\n  {-# INLINE [~1] CONLIKE (<+>) #-}\n";
+    // In a class, after a method's default binding.
+    let src = "class C a where\n  m :: a\n  m = undefined\n  {-# INLINE m #-}\n";
+    assert_eq!(lines(src), owned(&[("", 1, 4), ("C", 1, 4), ("C.m", 2, 4)]));
+}
+
+/// `f`'s signature, a pragma, and `f`'s equation: asserts the pragma joins `f` and
+/// `f` is one definition over all three lines.
+fn joins(name: &str, pragma: &str) {
+    let src = format!("{name} :: Int\n{pragma}\n{name} = 1\n");
     assert_eq!(
-        lines(src),
-        owned(&[("", 1, 3), ("C", 1, 3), ("C.<+>", 2, 3)])
+        lines(&src),
+        owned(&[("", 1, 3), (name.trim_matches(['(', ')']), 1, 3)]),
+        "{src:?}"
     );
+}
+
+#[test]
+fn inline_conlike_with_phase_control_on_an_operator_attaches() {
+    let src = "(<+>) :: Int -> Int -> Int\n{-# INLINE CONLIKE [~1] (<+>) #-}\na <+> b = a + b\n";
+    assert_eq!(lines(src), owned(&[("", 1, 3), ("<+>", 1, 3)]));
+    joins("f", "{-# NOINLINE CONLIKE [1] f #-}");
+}
+
+#[test]
+fn a_lowercase_pragma_keyword_attaches_and_names_stay_case_sensitive() {
+    joins("f", "{-# inline f #-}");
+    joins("f", "{-# Specialise f :: Int #-}");
+    let src = "f :: Int\n{-# inline F #-}\nf = 1\n";
+    assert_eq!(lines(src), owned(&[("", 1, 3), ("f", 1, 1), ("f#2", 3, 3)]));
+}
+
+#[test]
+fn inlineable_attaches() {
+    joins("f", "{-# INLINEABLE f #-}");
+}
+
+#[test]
+fn notinline_attaches() {
+    joins("f", "{-# NOTINLINE f #-}");
+}
+
+#[test]
+fn a_pragma_with_no_space_before_its_close_attaches() {
+    joins("f", "{-# INLINE f#-}");
+}
+
+#[test]
+fn a_specialize_with_no_space_before_the_signature_attaches() {
+    joins("f", "{-# SPECIALIZE f:: Int #-}");
+}
+
+#[test]
+fn a_magic_hash_name_attaches() {
+    joins("f#", "{-# INLINE f# #-}");
+    joins("f#", "{-# INLINE f##-}");
 }
 
 #[test]

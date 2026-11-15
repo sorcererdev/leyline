@@ -38,11 +38,10 @@
 //!   `$self` under [`Idents::Indexed`] too. An attached node with children, and a node
 //!   that does not attach, are written as any other.
 //!
-//! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
 //! As a grammar, where `json` is a JSON string and `kind` a node kind:
 //!
 //! ```text
-//! text        = item { " " item }                 one item per sibling node
+//! text        = item { " " item }                 one item per node of the definition
 //! item        = node | leaf | token | source | placeholder
 //! node        = "(" ( kind | json ) { " " ( item | gap ) } ")"
 //! leaf        = "(" kind [ " =" json ] ")"
@@ -52,6 +51,8 @@
 //! gap         = "~" json
 //! placeholder = "$self" | "$hole" | "$missing" | "$" digits
 //! ```
+//!
+//! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
