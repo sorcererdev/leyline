@@ -125,8 +125,29 @@ impl TestRepo {
         message: &str,
         resolve: impl FnOnce(&TestRepo),
     ) -> String {
+        self.merge_with(&[], others, message, resolve)
+    }
+
+    /// As [`TestRepo::merge`], for a branch that shares no commit with the current one
+    /// (`--allow-unrelated-histories`).
+    pub fn merge_unrelated(&self, other: &str, message: &str) -> String {
+        self.merge_with(&["--allow-unrelated-histories"], &[other], message, |r| {
+            let unmerged = r.git(&["diff", "--name-only", "--diff-filter=U"]);
+            assert!(unmerged.is_empty(), "merge conflicts in: {unmerged}");
+        })
+    }
+
+    /// [`TestRepo::merge_resolved`] with extra flags for `git merge`.
+    fn merge_with(
+        &self,
+        flags: &[&str],
+        others: &[&str],
+        message: &str,
+        resolve: impl FnOnce(&TestRepo),
+    ) -> String {
         let date = self.next_date();
         let mut args = vec!["merge", "--no-ff", "--no-commit", "--quiet"];
+        args.extend_from_slice(flags);
         args.extend_from_slice(others);
         let out = self
             .command(&args)

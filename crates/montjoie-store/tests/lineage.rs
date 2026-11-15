@@ -662,3 +662,21 @@ fn nul_bytes_and_extreme_times_round_trip_and_blobs_may_be_shared() {
         vec![oid(1, 20), oid(2, 20)]
     );
 }
+
+#[test]
+fn commit_ord_is_the_processing_position() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir);
+    let (c1, c2, c3) = (oid(1, 20), oid(2, 20), oid(3, 20));
+    for c in [&c3, &c1] {
+        store.put_commit(&record(c)).unwrap();
+    }
+    assert_eq!(store.commit_ord(&c3).unwrap(), Some(1));
+    assert_eq!(store.commit_ord(&c1).unwrap(), Some(2));
+    assert_eq!(store.commit_ord(&c2).unwrap(), None);
+    // Writing a commit twice does not move it.
+    store.put_commit(&record(&c3)).unwrap();
+    store.put_commit(&record(&c2)).unwrap();
+    assert_eq!(store.commit_ord(&c3).unwrap(), Some(1));
+    assert_eq!(store.commit_ord(&c2).unwrap(), Some(3));
+}

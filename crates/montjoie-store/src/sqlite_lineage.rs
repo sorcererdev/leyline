@@ -232,6 +232,17 @@ impl LineageStore for SqliteStore {
         Ok(Some((parents, time)))
     }
 
+    fn commit_ord(&self, commit: &Oid) -> Result<Option<u64>, StoreError> {
+        let ord: Option<i64> = self
+            .conn
+            .prepare_cached("SELECT ord FROM commits WHERE commit_id = ?1")?
+            .query_row([&commit.0], |r| r.get(0))
+            .optional()
+            .map_err(read_err)?;
+        ord.map(|o| u64::try_from(o).map_err(|_| corrupt("commit ord out of range")))
+            .transpose()
+    }
+
     fn file_state(&self, commit: &Oid, path: &str) -> Result<Option<FileState>, StoreError> {
         let row: Option<(Vec<u8>, Vec<u8>)> = self
             .conn

@@ -1,6 +1,8 @@
-//! Reads git with `gix` and fills the store with each blob's definitions.
+//! Reads git with `gix` and fills the store with each blob's definitions and each
+//! commit's lineages.
 
 mod ignore;
+mod lineage;
 mod matching;
 pub mod params;
 mod repo;
@@ -8,6 +10,10 @@ mod syntactic;
 mod walk;
 
 pub use ignore::IgnoreSet;
+pub use lineage::{
+    HistorySummary, Tracked, file_lineages, history_parses_on_this_thread, index_history,
+    lineages_at,
+};
 pub use matching::{
     EventDraft, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile, match_commit,
     match_with, match_work_on_this_thread,
@@ -35,6 +41,8 @@ pub enum Error {
     Store(#[from] StoreError),
     #[error("not indexed: {0}")]
     NotIndexed(String),
+    #[error("history not indexed: {0}")]
+    HistoryNotIndexed(String),
     #[error("git: {0}")]
     Git(String),
     #[error(

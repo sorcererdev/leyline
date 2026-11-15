@@ -275,6 +275,12 @@ impl Repo {
         read_blob(&self.local(), blob)
     }
 
+    /// A blob's size in bytes, from its header alone.
+    pub(crate) fn blob_size(&self, blob: &BlobId) -> Result<u64, Error> {
+        let id = to_gix(&blob.0)?;
+        Ok(self.local().find_header(id).map_err(git_err)?.size())
+    }
+
     /// A handle for the calling thread.
     pub(crate) fn local(&self) -> gix::Repository {
         self.inner.to_thread_local()

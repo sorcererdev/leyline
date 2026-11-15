@@ -1,0 +1,788 @@
+//! Walking history into lineages: each test scripts a history with `TestRepo`, indexes
+//! it, and asserts lineage ids and events.
+
+use std::collections::BTreeMap;
+
+use montjoie_history::{
+    CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, file_lineages,
+    history_parses_on_this_thread, index_history, lineages_at,
+};
+use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
+use montjoie_testkit::TestRepo;
+
+use EventKind::*;
+
+const TWO_FNS: &str = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+/// `f` with a statement added: its `shape` and `skeleton` both change.
+const F_EDITED: &str = "def f():\n    print(1)\n    return 1\n\n\ndef g():\n    return 2\n";
+/// `g` with a statement added.
+const G_EDITED: &str = "def f():\n    return 1\n\n\ndef g():\n    print(2)\n    return 2\n";
+/// Both edits.
+const BOTH_EDITED: &str =
+    "def f():\n    print(1)\n    return 1\n\n\ndef g():\n    print(2)\n    return 2\n";
+
+fn open_store(dir: &tempfile::TempDir, name: &str) -> SqliteStore {
+    let langs: Vec<(&str, u32)> = montjoie_lang::all()
+        .iter()
+        .map(|l| (l.name, l.config.normalization_version))
+        .collect();
+    SqliteStore::open(&dir.path().join(name), &langs).unwrap()
+}
+
+struct H {
+    r: TestRepo,
+    repo: Repo,
+    dir: tempfile::TempDir,
+    store: SqliteStore,
+}
+
+impl H {
+    fn new() -> H {
+        let r = TestRepo::new();
+        let repo = Repo::discover(r.path()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(&dir, "store.db");
+        H {
+            r,
+            repo,
+            dir,
+            store,
+        }
+    }
+
+    fn id(&self, hex: &str) -> CommitId {
+        self.repo.resolve(hex).unwrap()
+    }
+
+    fn index(&mut self, tips: &[&str]) -> HistorySummary {
+        self.index_with(tips, &Options::default())
+    }
+
+    fn index_with(&mut self, tips: &[&str], options: &Options) -> HistorySummary {
+        let tips: Vec<CommitId> = tips.iter().map(|t| self.id(t)).collect();
+        index_history(&self.repo, &mut self.store, &tips, options).unwrap()
+    }
+
+    /// The lineage of `path:name` at a commit.
+    fn lineage(&self, commit: &str, path: &str, name: &str) -> LineageId {
+        lineage_in(&self.repo, &self.store, &self.id(commit), path, name)
+    }
+
+    fn events(&self, lineage: LineageId) -> Vec<Event> {
+        self.store.events(lineage).unwrap()
+    }
+
+    /// A lineage's events as (commit, kind).
+    fn kinds(&self, lineage: LineageId) -> Vec<(Oid, EventKind)> {
+        self.events(lineage)
+            .into_iter()
+            .map(|e| (e.commit, e.kind))
+            .collect()
+    }
+
+    fn oid(&self, hex: &str) -> Oid {
+        self.id(hex).0
+    }
+
+    /// The events recorded at one commit, over every lineage present at any commit.
+    fn events_at(&self, tips: &[&str], commit: &str) -> Vec<Event> {
+        let tips: Vec<CommitId> = tips.iter().map(|t| self.id(t)).collect();
+        let at = self.oid(commit);
+        all_events(&self.repo, &self.store, &tips)
+            .into_values()
+            .flatten()
+            .filter(|e| e.commit == at)
+            .collect()
+    }
+}
+
+fn lineage_in(
+    repo: &Repo,
+    store: &SqliteStore,
+    commit: &CommitId,
+    path: &str,
+    name: &str,
+) -> LineageId {
+    lineages_at(repo, store, commit, &Options::default())
+        .unwrap()
+        .into_iter()
+        .find(|t| t.def.path == path && t.def.def.name == name)
+        .unwrap_or_else(|| panic!("no {path}:{name} at the commit"))
+        .lineage
+}
+
+/// Every lineage present at any commit reachable from `tips`, with its events sorted by
+/// (commit, seq) so that the comparison does not depend on processing order.
+fn all_events(
+    repo: &Repo,
+    store: &SqliteStore,
+    tips: &[CommitId],
+) -> BTreeMap<LineageId, Vec<Event>> {
+    let mut out = BTreeMap::new();
+    for c in repo.walk(tips).unwrap() {
+        for t in lineages_at(repo, store, &c.id, &Options::default()).unwrap() {
+            out.entry(t.lineage).or_insert_with(|| {
+                let mut events = store.events(t.lineage).unwrap();
+                events.sort_by(|a, b| (&a.commit.0, a.seq).cmp(&(&b.commit.0, b.seq)));
+                events
+            });
+        }
+    }
+    out
+}
+
+fn summary(commits: u32, processed: u32, events: u32) -> HistorySummary {
+    HistorySummary {
+        commits,
+        processed,
+        already_done: commits - processed,
+        events,
+        shallow: false,
+    }
+}
+
+#[test]
+fn a_root_commit_creates_every_definition() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.write("b.py", "class C:\n    def m(self):\n        return 1\n");
+    h.r.write("notes.md", "# notes\n");
+    let c1 = h.r.commit("c1");
+    // Modules, f, g; and C, C.m.
+    assert_eq!(h.index(&[&c1]), summary(1, 1, 6));
+    let tracked = lineages_at(&h.repo, &h.store, &h.id(&c1), &Options::default()).unwrap();
+    let names: Vec<(&str, &str)> = tracked
+        .iter()
+        .map(|t| (t.def.path.as_str(), t.def.def.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("a.py", ""),
+            ("a.py", "f"),
+            ("a.py", "g"),
+            ("b.py", ""),
+            ("b.py", "C"),
+            ("b.py", "C.m")
+        ]
+    );
+    for t in &tracked {
+        let expected = LineageId::derive(&h.oid(&c1), &t.def.path, &t.def.def.name);
+        assert_eq!(t.lineage, expected);
+        let events = h.events(t.lineage);
+        assert_eq!(events.len(), 1);
+        let e = &events[0];
+        assert_eq!((e.kind, e.seq, &e.commit), (Created, 0, &h.oid(&c1)));
+        assert_eq!(
+            (e.path.as_str(), e.name.as_str()),
+            (t.def.path.as_str(), t.def.def.name.as_str())
+        );
+        assert_eq!((&e.from, &e.copied_from, e.guess), (&None, &None, None));
+    }
+}
+
+#[test]
+fn an_edit_continues_the_lineage() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let c1 = h.r.commit("c1");
+    h.r.write("a.py", F_EDITED);
+    let c2 = h.r.commit("c2");
+    h.index(&[&c2]);
+    let f = h.lineage(&c1, "a.py", "f");
+    assert_eq!(h.lineage(&c2, "a.py", "f"), f);
+    assert_eq!(
+        h.kinds(f),
+        [(h.oid(&c1), Created), (h.oid(&c2), BodyChanged)]
+    );
+    let g = h.lineage(&c2, "a.py", "g");
+    assert_eq!(h.kinds(g), [(h.oid(&c1), Created)]);
+}
+
+#[test]
+fn a_rename_keeps_the_lineage_id() {
+    let mut h = H::new();
+    let body = "    total = 0\n    for i in items:\n        total += i\n    return total\n";
+    h.r.write(
+        "a.py",
+        format!("def f(items):\n{body}\n\ndef g():\n    return 2\n"),
+    );
+    let c1 = h.r.commit("c1");
+    h.r.write(
+        "a.py",
+        format!("def h(items):\n{body}\n\ndef g():\n    return 2\n"),
+    );
+    let c2 = h.r.commit("c2");
+    h.index(&[&c2]);
+    let l = h.lineage(&c2, "a.py", "h");
+    assert_eq!(l, LineageId::derive(&h.oid(&c1), "a.py", "f"));
+    let events = h.events(l);
+    assert_eq!(events.len(), 2);
+    assert_eq!((events[0].kind, events[0].name.as_str()), (Created, "f"));
+    assert_eq!((events[1].kind, events[1].name.as_str()), (Renamed, "h"));
+    assert_eq!(events[1].commit, h.oid(&c2));
+    assert_eq!(events[1].from, Some(("a.py".into(), "f".into())));
+}
+
+#[test]
+fn a_deletion_ends_it_and_a_later_same_name_is_a_new_lineage() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let c1 = h.r.commit("c1");
+    h.r.write("a.py", "def f():\n    return 1\n");
+    let c2 = h.r.commit("c2");
+    h.r.write("a.py", TWO_FNS);
+    let c3 = h.r.commit("c3");
+    h.index(&[&c3]);
+    let old = h.lineage(&c1, "a.py", "g");
+    let events = h.events(old);
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (e.commit.clone(), e.kind, e.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(h.oid(&c1), Created, "g"), (h.oid(&c2), Deleted, "g")]
+    );
+    let new = h.lineage(&c3, "a.py", "g");
+    assert_ne!(new, old);
+    assert_eq!(new, LineageId::derive(&h.oid(&c3), "a.py", "g"));
+    let events = h.events(new);
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0].kind, events[0].copied_from), (Created, None));
+}
+
+/// main: c0 - a1 - a2 (branch A); c0 - b1 - b2 (branch B).
+fn two_branches(r: &TestRepo) -> (String, String) {
+    r.write("a.py", TWO_FNS);
+    r.write(
+        "s.py",
+        "def total(items):\n    t = 0\n    for i in items:\n        t += i\n    return t\n",
+    );
+    r.commit("c0");
+    r.branch("A");
+    r.write("a.py", F_EDITED);
+    r.commit("a1");
+    r.write("n.py", "def fresh():\n    return 3\n");
+    let a = r.commit("a2");
+    r.switch("main");
+    r.branch("B");
+    r.write("a.py", G_EDITED);
+    r.commit("b1");
+    r.mv("s.py", "t.py");
+    r.write(
+        "t.py",
+        "def sum_all(items):\n    t = 0\n    for i in items:\n        t += i\n    return t\n",
+    );
+    let b = r.commit("b2");
+    (a, b)
+}
+
+#[test]
+fn lineage_ids_do_not_depend_on_indexing_order() {
+    let r = TestRepo::new();
+    let (a, b) = two_branches(&r);
+    let repo = Repo::discover(r.path()).unwrap();
+    let (ta, tb) = (repo.resolve(&a).unwrap(), repo.resolve(&b).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let orders: [Vec<Vec<CommitId>>; 3] = [
+        vec![vec![ta.clone()], vec![tb.clone()]],
+        vec![vec![ta.clone(), tb.clone()]],
+        vec![vec![tb.clone()], vec![ta.clone()]],
+    ];
+    let mut results = Vec::new();
+    for (n, order) in orders.iter().enumerate() {
+        let mut store = open_store(&dir, &format!("s{n}.db"));
+        for tips in order {
+            index_history(&repo, &mut store, tips, &Options::default()).unwrap();
+        }
+        results.push(all_events(&repo, &store, &[ta.clone(), tb.clone()]));
+    }
+    assert!(results[0].len() > 6, "{}", results[0].len());
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[0], results[2]);
+}
+
+#[test]
+fn indexing_twice_does_nothing() {
+    let mut h = H::new();
+    let (a, b) = two_branches(&h.r);
+    let first = h.index(&[&a, &b]);
+    assert_eq!(
+        (first.commits, first.processed, first.already_done),
+        (5, 5, 0)
+    );
+    assert!(first.events > 0);
+    assert_eq!(h.index(&[&a, &b]), summary(5, 0, 0));
+}
+
+#[test]
+fn an_interrupted_index_resumes() {
+    let r = TestRepo::new();
+    let mut commits = Vec::new();
+    r.write("a.py", TWO_FNS);
+    commits.push(r.commit("c0"));
+    r.write("a.py", F_EDITED);
+    commits.push(r.commit("c1"));
+    r.write("b.py", "def h():\n    return 3\n");
+    commits.push(r.commit("c2"));
+    r.write("a.py", BOTH_EDITED);
+    commits.push(r.commit("c3"));
+    r.remove("b.py");
+    commits.push(r.commit("c4"));
+    r.write("a.py", "def f():\n    return 1\n");
+    commits.push(r.commit("c5"));
+    let repo = Repo::discover(r.path()).unwrap();
+    let ids: Vec<CommitId> = commits.iter().map(|c| repo.resolve(c).unwrap()).collect();
+    let tip = ids.last().unwrap().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let mut halves = open_store(&dir, "halves.db");
+    let first = index_history(&repo, &mut halves, &ids[2..3], &Options::default()).unwrap();
+    assert_eq!((first.commits, first.processed), (3, 3));
+    let second = index_history(
+        &repo,
+        &mut halves,
+        std::slice::from_ref(&tip),
+        &Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        (second.commits, second.processed, second.already_done),
+        (6, 3, 3)
+    );
+    let mut whole = open_store(&dir, "whole.db");
+    let once = index_history(
+        &repo,
+        &mut whole,
+        std::slice::from_ref(&tip),
+        &Options::default(),
+    )
+    .unwrap();
+    assert_eq!(once.events, first.events + second.events);
+    let tips = std::slice::from_ref(&tip);
+    // Linear history: the stored order is the same, so compare it unsorted too.
+    let unsorted = |store: &SqliteStore| -> BTreeMap<LineageId, Vec<Event>> {
+        all_events(&repo, store, tips)
+            .into_keys()
+            .map(|l| (l, store.events(l).unwrap()))
+            .collect()
+    };
+    assert_eq!(unsorted(&halves), unsorted(&whole));
+    for c in &ids {
+        for path in ["a.py", "b.py"] {
+            assert_eq!(
+                file_lineages(&repo, &halves, c, path).unwrap(),
+                file_lineages(&repo, &whole, c, path).unwrap()
+            );
+        }
+    }
+}
+
+/// base: a.py (f, g), b.py; main edits f, feat edits g and b.py.
+fn edits_on_both_sides(h: &H) -> (String, String, String) {
+    h.r.write("a.py", TWO_FNS);
+    h.r.write("b.py", "def k():\n    return 4\n");
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", G_EDITED);
+    h.r.commit("feat g");
+    h.r.write("b.py", "def k():\n    print(4)\n    return 4\n");
+    let feat = h.r.commit("feat k");
+    h.r.switch("main");
+    h.r.write("a.py", F_EDITED);
+    let main = h.r.commit("main f");
+    (base, feat, main)
+}
+
+#[test]
+fn a_clean_merge_produces_no_events() {
+    let mut h = H::new();
+    let (base, feat, main) = edits_on_both_sides(&h);
+    let m = h.r.merge("feat", "merge");
+    assert_eq!(h.r.git(&["show", &format!("{m}:a.py")]) + "\n", BOTH_EDITED);
+    h.index(&[&main, &feat]);
+    assert_eq!(h.index(&[&m]), summary(5, 1, 0));
+    assert!(h.events_at(&[&m], &m).is_empty());
+    let (f, g, k) = (
+        h.lineage(&m, "a.py", "f"),
+        h.lineage(&m, "a.py", "g"),
+        h.lineage(&m, "b.py", "k"),
+    );
+    let feat_g = h.r.git(&["rev-parse", "feat~1"]);
+    assert_eq!(
+        h.kinds(f),
+        [(h.oid(&base), Created), (h.oid(&main), BodyChanged)]
+    );
+    assert_eq!(
+        h.kinds(g),
+        [(h.oid(&base), Created), (h.oid(&feat_g), BodyChanged)]
+    );
+    assert_eq!(
+        h.kinds(k),
+        [(h.oid(&base), Created), (h.oid(&feat), BodyChanged)]
+    );
+}
+
+#[test]
+fn a_definition_created_on_a_branch_keeps_its_id_after_the_merge() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("n.py", "def fresh():\n    return 3\n");
+    h.r.write("a.py", format!("{TWO_FNS}\n\ndef k():\n    return 4\n"));
+    let fc = h.r.commit("feat");
+    h.r.switch("main");
+    h.r.write("a.py", F_EDITED);
+    h.r.commit("main");
+    let m = h.r.merge("feat", "merge");
+    h.index(&[&m]);
+    let at_merge = file_lineages(&h.repo, &h.store, &h.id(&m), "n.py")
+        .unwrap()
+        .unwrap();
+    let at_branch = file_lineages(&h.repo, &h.store, &h.id(&fc), "n.py")
+        .unwrap()
+        .unwrap();
+    assert_eq!(at_merge.lineages, at_branch.lineages);
+    assert_eq!(
+        h.lineage(&m, "n.py", "fresh"),
+        LineageId::derive(&h.oid(&fc), "n.py", "fresh")
+    );
+    // A definition added on the branch to a file both sides changed.
+    let k = h.lineage(&m, "a.py", "k");
+    assert_eq!(k, LineageId::derive(&h.oid(&fc), "a.py", "k"));
+    assert_eq!(h.kinds(k), [(h.oid(&fc), Created)]);
+    // Nothing the branch brought has an event at the merge. (The module of `a.py`, a
+    // container equal by `tree` to neither parent, may.)
+    let brought: Vec<LineageId> = at_merge.lineages.iter().copied().chain([k]).collect();
+    let at_m = h.events_at(&[&m], &m);
+    assert!(
+        at_m.iter().all(|e| !brought.contains(&e.lineage)),
+        "{at_m:#?}"
+    );
+}
+
+#[test]
+fn a_merge_that_writes_new_code_has_events_at_the_merge() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.write("b.py", "def k():\n    return 4\n");
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", G_EDITED);
+    let fc = h.r.commit("feat");
+    h.r.switch("main");
+    h.r.write("b.py", "def k():\n    print(4)\n    return 4\n");
+    h.r.commit("main");
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("a.py", BOTH_EDITED);
+    });
+    h.index(&[&m]);
+    let f = h.lineage(&m, "a.py", "f");
+    assert_eq!(f, LineageId::derive(&h.oid(&base), "a.py", "f"));
+    assert_eq!(
+        h.kinds(f),
+        [(h.oid(&base), Created), (h.oid(&m), BodyChanged)]
+    );
+    let g = h.lineage(&m, "a.py", "g");
+    assert_eq!(
+        h.kinds(g),
+        [(h.oid(&base), Created), (h.oid(&fc), BodyChanged)]
+    );
+    let at_merge: Vec<(LineageId, EventKind)> = h
+        .events_at(&[&m], &m)
+        .into_iter()
+        .map(|e| (e.lineage, e.kind))
+        .collect();
+    assert_eq!(at_merge, [(f, BodyChanged)]);
+}
+
+#[test]
+fn an_octopus_merge_takes_states_from_each_parent() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let base = h.r.commit("base");
+    h.r.branch("b1");
+    h.r.write("x.py", "def x():\n    return 1\n");
+    let c1 = h.r.commit("b1");
+    h.r.switch("main");
+    h.r.branch("b2");
+    h.r.write("y.py", "def y():\n    return 2\n");
+    h.r.write("a.py", G_EDITED);
+    let c2 = h.r.commit("b2");
+    h.r.switch("main");
+    h.r.write("a.py", F_EDITED);
+    let c0 = h.r.commit("main");
+    let m = h.r.merge_resolved(&["b1", "b2"], "octopus", |_| {});
+    assert_eq!(h.r.git(&["show", &format!("{m}:a.py")]) + "\n", BOTH_EDITED);
+    h.index(&[&m]);
+    let state = |c: &str, path: &str| {
+        file_lineages(&h.repo, &h.store, &h.id(c), path)
+            .unwrap()
+            .unwrap()
+            .lineages
+    };
+    assert_eq!(state(&m, "x.py"), state(&c1, "x.py"));
+    assert_eq!(state(&m, "y.py"), state(&c2, "y.py"));
+    assert_eq!(
+        state(&m, "x.py")[1],
+        LineageId::derive(&h.oid(&c1), "x.py", "x")
+    );
+    assert_eq!(
+        state(&m, "y.py")[1],
+        LineageId::derive(&h.oid(&c2), "y.py", "y")
+    );
+    let g = h.lineage(&m, "a.py", "g");
+    assert_eq!(
+        h.kinds(g),
+        [(h.oid(&base), Created), (h.oid(&c2), BodyChanged)]
+    );
+    let f = h.lineage(&m, "a.py", "f");
+    assert_eq!(
+        h.kinds(f),
+        [(h.oid(&base), Created), (h.oid(&c0), BodyChanged)]
+    );
+    assert!(h.events_at(&[&m], &m).is_empty());
+}
+
+#[test]
+fn merging_unrelated_histories_keeps_both_sets_of_lineages() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let ra = h.r.commit("root a");
+    h.r.orphan("other");
+    h.r.write("b.py", "def k():\n    return 4\n");
+    let rb = h.r.commit("root b");
+    h.r.switch("main");
+    let m = h.r.merge_unrelated("other", "merge");
+    let s = h.index(&[&m]);
+    assert_eq!((s.commits, s.processed), (3, 3));
+    for (root, path, name) in [(&ra, "a.py", "f"), (&ra, "a.py", "g"), (&rb, "b.py", "k")] {
+        assert_eq!(
+            h.lineage(&m, path, name),
+            LineageId::derive(&h.oid(root), path, name)
+        );
+    }
+    assert!(h.events_at(&[&m], &m).is_empty());
+}
+
+#[test]
+fn a_deletion_on_a_branch_is_not_repeated_at_the_merge() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", "def f():\n    return 1\n");
+    let fc = h.r.commit("feat drops g");
+    h.r.switch("main");
+    h.r.write(
+        "a.py",
+        "def f():\n    print(1)\n    return 1\n\n\ndef g():\n    return 2\n",
+    );
+    h.r.commit("main edits f");
+    let m = h.r.merge("feat", "merge");
+    assert_eq!(
+        h.r.git(&["show", &format!("{m}:a.py")]) + "\n",
+        "def f():\n    print(1)\n    return 1\n"
+    );
+    h.index(&[&m]);
+    let g = h.lineage(&base, "a.py", "g");
+    assert_eq!(h.kinds(g), [(h.oid(&base), Created), (h.oid(&fc), Deleted)]);
+}
+
+#[test]
+fn commits_that_touch_nothing_readable_produce_no_events_and_no_parsing() {
+    let mut h = H::new();
+    let options = Options {
+        ignore: IgnoreSet::parse("vendor/\n").unwrap(),
+        ..Options::default()
+    };
+    h.r.write("a.py", TWO_FNS);
+    let c1 = h.r.commit("c1");
+    let before = history_parses_on_this_thread();
+    h.index_with(&[&c1], &options);
+    assert!(
+        history_parses_on_this_thread() > before,
+        "the root is parsed"
+    );
+    h.r.write("README.md", "# readme\n");
+    let readme = h.r.commit("readme");
+    h.r.write("vendor/x.py", TWO_FNS);
+    let ignored = h.r.commit("ignored");
+    h.r.git(&["update-index", "--chmod=+x", "a.py"]);
+    let chmod = h.r.commit_index("chmod");
+    let empty = h.r.commit("empty");
+    let before = history_parses_on_this_thread();
+    for c in [&readme, &ignored, &chmod, &empty] {
+        assert_eq!(h.index_with(&[c], &options).events, 0);
+    }
+    assert_eq!(history_parses_on_this_thread(), before);
+    assert_eq!(h.index_with(&[&empty], &options), summary(5, 0, 0));
+}
+
+#[test]
+fn file_lineages_at_an_unchanged_commit_finds_the_earlier_state() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.commit("c1");
+    h.r.write("a.py", F_EDITED);
+    let c2 = h.r.commit("c2");
+    let mut last = c2.clone();
+    for n in 3..=9 {
+        h.r.write("b.py", format!("def b():\n    return {n}\n"));
+        last = h.r.commit(&format!("c{n}"));
+    }
+    h.index(&[&last]);
+    let recorded = h.store.file_state(&h.oid(&c2), "a.py").unwrap();
+    assert!(recorded.is_some());
+    assert_eq!(h.store.file_state(&h.oid(&last), "a.py").unwrap(), None);
+    assert_eq!(
+        file_lineages(&h.repo, &h.store, &h.id(&last), "a.py").unwrap(),
+        recorded
+    );
+    assert_eq!(
+        file_lineages(&h.repo, &h.store, &h.id(&last), "missing.py").unwrap(),
+        None
+    );
+}
+
+#[test]
+fn the_same_content_re_added_later_is_a_different_state() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.write("b.py", "def b():\n    return 1\n");
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", "def b():\n    return 2\n");
+    h.r.commit("c2");
+    h.r.remove("a.py");
+    h.r.commit("c3");
+    h.r.write("b.py", "def b():\n    return 4\n");
+    h.r.commit("c4");
+    h.r.write("a.py", TWO_FNS);
+    let c5 = h.r.commit("c5");
+    h.r.write("b.py", "def b():\n    return 6\n");
+    let c6 = h.r.commit("c6");
+    h.index(&[&c6]);
+    let at = |c: &str| {
+        file_lineages(&h.repo, &h.store, &h.id(c), "a.py")
+            .unwrap()
+            .unwrap()
+    };
+    let (s1, s5, s6) = (at(&c1), at(&c5), at(&c6));
+    assert_eq!(s1.blob, s5.blob);
+    assert_ne!(s1.lineages, s5.lineages);
+    assert_eq!(s6, s5);
+    assert_eq!(h.store.file_state(&h.oid(&c5), "a.py").unwrap(), Some(s5));
+}
+
+#[test]
+fn lineages_at_before_indexing_is_an_error() {
+    let h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let c1 = h.r.commit("c1");
+    let got = lineages_at(&h.repo, &h.store, &h.id(&c1), &Options::default());
+    assert!(
+        matches!(got, Err(Error::HistoryNotIndexed(_))),
+        "{:?}",
+        got.err()
+    );
+    let got = file_lineages(&h.repo, &h.store, &h.id(&c1), "a.py");
+    assert!(matches!(got, Err(Error::HistoryNotIndexed(_))), "{got:?}");
+}
+
+#[test]
+fn an_ignored_path_has_no_lineages_and_changing_the_ignore_set_recomputes() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.write("gen/x.py", "def x():\n    return 1\n");
+    h.r.commit("c1");
+    h.r.write("gen/x.py", "def x():\n    return 2\n");
+    let c2 = h.r.commit("c2");
+    let ignoring = Options {
+        ignore: IgnoreSet::parse("gen/\n").unwrap(),
+        ..Options::default()
+    };
+    assert_eq!(h.index_with(&[&c2], &ignoring), summary(2, 2, 3));
+    let paths = |h: &H, options: &Options| -> Vec<String> {
+        lineages_at(&h.repo, &h.store, &h.id(&c2), options)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.def.path)
+            .collect()
+    };
+    assert_eq!(paths(&h, &ignoring), ["a.py", "a.py", "a.py"]);
+    assert_eq!(
+        file_lineages(&h.repo, &h.store, &h.id(&c2), "gen/x.py").unwrap(),
+        None
+    );
+    // Without the ignore set every commit is processed again.
+    let all = Options::default();
+    let s = h.index_with(&[&c2], &all);
+    assert_eq!((s.processed, s.already_done), (2, 0));
+    assert_eq!(
+        paths(&h, &all),
+        ["a.py", "a.py", "a.py", "gen/x.py", "gen/x.py"]
+    );
+    assert!(
+        file_lineages(&h.repo, &h.store, &h.id(&c2), "gen/x.py")
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn a_shallow_history_sets_shallow() {
+    let r = TestRepo::new();
+    for n in 0..4 {
+        r.write("a.py", format!("def f():\n    return {n}\n"));
+        r.commit(&format!("c{n}"));
+    }
+    let dest = tempfile::tempdir().unwrap();
+    let clone = dest.path().join("clone");
+    r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &format!("file://{}", r.path().display()),
+        clone.to_str().unwrap(),
+    ]);
+    let repo = Repo::discover(&clone).unwrap();
+    let head = repo.resolve("HEAD").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_store(&dir, "store.db");
+    let s = index_history(
+        &repo,
+        &mut store,
+        std::slice::from_ref(&head),
+        &Options::default(),
+    )
+    .unwrap();
+    assert!(s.shallow);
+    assert_eq!((s.commits, s.processed), (2, 2));
+    let boundary = repo.walk(std::slice::from_ref(&head)).unwrap()[0]
+        .id
+        .clone();
+    assert_eq!(
+        lineage_in(&repo, &store, &head, "a.py", "f"),
+        LineageId::derive(&boundary.0, "a.py", "f")
+    );
+}
+
+#[test]
+fn a_file_over_budget_fails_naming_it_and_writes_nothing() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let c1 = h.r.commit("c1");
+    let options = Options {
+        file_budget_seconds: 0.0,
+        ..Options::default()
+    };
+    let tip = h.id(&c1);
+    let got = index_history(&h.repo, &mut h.store, &[tip], &options);
+    assert!(
+        matches!(&got, Err(Error::OverBudget { path, .. }) if path == "a.py"),
+        "{got:?}"
+    );
+    assert!(!h.store.has_commit(&h.oid(&c1)).unwrap());
+    let _ = &h.dir;
+}

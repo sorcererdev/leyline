@@ -1,0 +1,105 @@
+//! Walking history into lineages: every commit reachable from some tips, parents
+//! first, matched against its first parent and written to the store as one record
+//! (design 5.5, 6.2).
+//!
+//! A commit's record holds a state (the lineage of each definition) for each language
+//! file whose blob differs from the first parent's, and the events the commit caused.
+//! [`file_lineages`] finds a file's state at any commit from those records.
+
+mod commit;
+mod lookup;
+
+use std::cell::Cell;
+
+use montjoie_store::{LineageId, LineageStore, Store};
+
+use crate::{CommitId, DefAt, Error, Options, Repo, params};
+
+pub use lookup::{file_lineages, lineages_at};
+
+#[derive(Default, PartialEq, Eq, Debug)]
+pub struct HistorySummary {
+    /// Commits reachable from the tips.
+    pub commits: u32,
+    /// Of those, the commits written by this run.
+    pub processed: u32,
+    /// Of those, the commits the store already had.
+    pub already_done: u32,
+    /// Events written by this run.
+    pub events: u32,
+    /// Some commit has a parent absent from the object store (a shallow clone).
+    pub shallow: bool,
+}
+
+/// A definition at a commit and its lineage.
+pub struct Tracked {
+    pub def: DefAt,
+    pub lineage: LineageId,
+}
+
+thread_local! {
+    static PARSES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many blobs `index_history` has parsed for calls made on this thread, for tests
+/// that check a commit is skipped without parsing.
+#[doc(hidden)]
+pub fn history_parses_on_this_thread() -> u64 {
+    PARSES.with(Cell::get)
+}
+
+fn count_parses(n: u64) {
+    PARSES.with(|c| c.set(c.get() + n));
+}
+
+/// The parameters lineages are computed under: BLAKE3 of the constants of
+/// [`params`], the ignore set's fingerprint, and each language's name and
+/// normalisation version.
+fn lineage_params(options: &Options) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(&params::fingerprint());
+    h.update(&options.ignore.fingerprint());
+    for lang in montjoie_lang::all() {
+        h.update(lang.name.as_bytes());
+        h.update(&[0]);
+        h.update(&lang.config.normalization_version.to_le_bytes());
+    }
+    h.finalize().into()
+}
+
+/// Makes sure every commit reachable from `tips` has its lineage record in the store.
+///
+/// Commits are processed one at a time in walk order, each written in one transaction,
+/// so a run that fails or is interrupted keeps the commits it finished and the next run
+/// resumes after them. A file that takes longer than the budget to analyse fails the
+/// run with `Error::OverBudget`, and the commit it is in is not written.
+pub fn index_history<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &mut S,
+    tips: &[CommitId],
+    options: &Options,
+) -> Result<HistorySummary, Error> {
+    store.begin_lineages(&lineage_params(options))?;
+    let walk = repo.walk(tips)?;
+    let mut summary = HistorySummary {
+        commits: walk.len() as u32,
+        shallow: walk.iter().any(|c| c.missing_parents),
+        ..HistorySummary::default()
+    };
+    let mut graph = lookup::Graph::default();
+    for info in &walk {
+        if store.has_commit(&info.id.0)? {
+            summary.already_done += 1;
+            continue;
+        }
+        let done = commit::process(repo, &*store, &mut graph, info, options)?;
+        count_parses(done.parses);
+        if !done.cache.is_empty() {
+            store.put_blob_defs(&done.cache)?;
+        }
+        store.put_commit(&done.record)?;
+        summary.processed += 1;
+        summary.events += done.record.events.len() as u32;
+    }
+    Ok(summary)
+}

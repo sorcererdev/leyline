@@ -127,6 +127,9 @@ pub trait LineageStore {
     /// Writes the record in one transaction. Writing a commit that is present is a no-op.
     fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError>;
     fn commit_parents(&self, commit: &Oid) -> Result<Option<(Vec<Oid>, i64)>, StoreError>;
+    /// The commit's position in processing order, from 1: every commit comes after the
+    /// commits written before it, so after each of its parents.
+    fn commit_ord(&self, commit: &Oid) -> Result<Option<u64>, StoreError>;
     /// The state recorded at exactly this commit for this path.
     fn file_state(&self, commit: &Oid, path: &str) -> Result<Option<FileState>, StoreError>;
     /// The commits that recorded a state for this path with this blob, in the order written.
