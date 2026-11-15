@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use montjoie_history::{
-    CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, file_lineages,
+    CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, events_at, file_lineages,
     history_parses_on_this_thread, index_history, lineages_at,
 };
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
@@ -85,10 +85,9 @@ impl H {
     }
 
     /// The events recorded at one commit, over every lineage present at any commit.
-    fn events_at(&self, tips: &[&str], commit: &str) -> Vec<Event> {
-        let tips: Vec<CommitId> = tips.iter().map(|t| self.id(t)).collect();
+    fn events_at(&self, tip: &str, commit: &str) -> Vec<Event> {
         let at = self.oid(commit);
-        all_events(&self.repo, &self.store, &tips)
+        all_events(&self.repo, &self.store, &self.id(tip))
             .into_values()
             .flatten()
             .filter(|e| e.commit == at)
@@ -111,24 +110,42 @@ fn lineage_in(
         .lineage
 }
 
-/// Every lineage present at any commit reachable from `tips`, with its events sorted by
-/// (commit, seq) so that the comparison does not depend on processing order.
-fn all_events(
-    repo: &Repo,
-    store: &SqliteStore,
-    tips: &[CommitId],
-) -> BTreeMap<LineageId, Vec<Event>> {
+/// Every lineage present at `at` or any of its ancestors, with its events as seen from
+/// `at`.
+fn all_events(repo: &Repo, store: &SqliteStore, at: &CommitId) -> BTreeMap<LineageId, Vec<Event>> {
     let mut out = BTreeMap::new();
-    for c in repo.walk(tips).unwrap() {
+    for c in repo.walk(std::slice::from_ref(at)).unwrap() {
         for t in lineages_at(repo, store, &c.id, &Options::default()).unwrap() {
-            out.entry(t.lineage).or_insert_with(|| {
-                let mut events = store.events(t.lineage).unwrap();
-                events.sort_by(|a, b| (&a.commit.0, a.seq).cmp(&(&b.commit.0, b.seq)));
-                events
-            });
+            out.entry(t.lineage)
+                .or_insert_with(|| events_at(repo, store, t.lineage, at).unwrap());
         }
     }
     out
+}
+
+/// Stores for `repo` indexed three ways: `a` then `b`, both at once, `b` then `a`.
+fn three_orders(
+    repo: &Repo,
+    dir: &tempfile::TempDir,
+    a: &CommitId,
+    b: &CommitId,
+    then: &[CommitId],
+) -> Vec<SqliteStore> {
+    let orders: [Vec<Vec<CommitId>>; 3] = [
+        vec![vec![a.clone()], vec![b.clone()]],
+        vec![vec![a.clone(), b.clone()]],
+        vec![vec![b.clone()], vec![a.clone()]],
+    ];
+    let mut stores = Vec::new();
+    for (n, order) in orders.iter().enumerate() {
+        let mut store = open_store(dir, &format!("s{n}.db"));
+        for tips in order {
+            index_history(repo, &mut store, tips, &Options::default()).unwrap();
+        }
+        index_history(repo, &mut store, then, &Options::default()).unwrap();
+        stores.push(store);
+    }
+    stores
 }
 
 fn summary(commits: u32, processed: u32, events: u32) -> HistorySummary {
@@ -284,20 +301,12 @@ fn lineage_ids_do_not_depend_on_indexing_order() {
     let repo = Repo::discover(r.path()).unwrap();
     let (ta, tb) = (repo.resolve(&a).unwrap(), repo.resolve(&b).unwrap());
     let dir = tempfile::tempdir().unwrap();
-    let orders: [Vec<Vec<CommitId>>; 3] = [
-        vec![vec![ta.clone()], vec![tb.clone()]],
-        vec![vec![ta.clone(), tb.clone()]],
-        vec![vec![tb.clone()], vec![ta.clone()]],
-    ];
-    let mut results = Vec::new();
-    for (n, order) in orders.iter().enumerate() {
-        let mut store = open_store(&dir, &format!("s{n}.db"));
-        for tips in order {
-            index_history(&repo, &mut store, tips, &Options::default()).unwrap();
-        }
-        results.push(all_events(&repo, &store, &[ta.clone(), tb.clone()]));
-    }
-    assert!(results[0].len() > 6, "{}", results[0].len());
+    // Compared as seen from each tip, in the order given: not sorted.
+    let results: Vec<_> = three_orders(&repo, &dir, &ta, &tb, &[])
+        .iter()
+        .map(|store| (all_events(&repo, store, &ta), all_events(&repo, store, &tb)))
+        .collect();
+    assert!(results[0].0.len() > 6, "{}", results[0].0.len());
     assert_eq!(results[0], results[1]);
     assert_eq!(results[0], results[2]);
 }
@@ -358,10 +367,9 @@ fn an_interrupted_index_resumes() {
     )
     .unwrap();
     assert_eq!(once.events, first.events + second.events);
-    let tips = std::slice::from_ref(&tip);
     // Linear history: the stored order is the same, so compare it unsorted too.
     let unsorted = |store: &SqliteStore| -> BTreeMap<LineageId, Vec<Event>> {
-        all_events(&repo, store, tips)
+        all_events(&repo, store, &tip)
             .into_keys()
             .map(|l| (l, store.events(l).unwrap()))
             .collect()
@@ -401,7 +409,7 @@ fn a_clean_merge_produces_no_events() {
     assert_eq!(h.r.git(&["show", &format!("{m}:a.py")]) + "\n", BOTH_EDITED);
     h.index(&[&main, &feat]);
     assert_eq!(h.index(&[&m]), summary(5, 1, 0));
-    assert!(h.events_at(&[&m], &m).is_empty());
+    assert!(h.events_at(&m, &m).is_empty());
     let (f, g, k) = (
         h.lineage(&m, "a.py", "f"),
         h.lineage(&m, "a.py", "g"),
@@ -451,14 +459,8 @@ fn a_definition_created_on_a_branch_keeps_its_id_after_the_merge() {
     let k = h.lineage(&m, "a.py", "k");
     assert_eq!(k, LineageId::derive(&h.oid(&fc), "a.py", "k"));
     assert_eq!(h.kinds(k), [(h.oid(&fc), Created)]);
-    // Nothing the branch brought has an event at the merge. (The module of `a.py`, a
-    // container equal by `tree` to neither parent, may.)
-    let brought: Vec<LineageId> = at_merge.lineages.iter().copied().chain([k]).collect();
-    let at_m = h.events_at(&[&m], &m);
-    assert!(
-        at_m.iter().all(|e| !brought.contains(&e.lineage)),
-        "{at_m:#?}"
-    );
+    let at_m = h.events_at(&m, &m);
+    assert!(at_m.is_empty(), "{at_m:#?}");
 }
 
 #[test]
@@ -489,7 +491,7 @@ fn a_merge_that_writes_new_code_has_events_at_the_merge() {
         [(h.oid(&base), Created), (h.oid(&fc), BodyChanged)]
     );
     let at_merge: Vec<(LineageId, EventKind)> = h
-        .events_at(&[&m], &m)
+        .events_at(&m, &m)
         .into_iter()
         .map(|e| (e.lineage, e.kind))
         .collect();
@@ -541,7 +543,7 @@ fn an_octopus_merge_takes_states_from_each_parent() {
         h.kinds(f),
         [(h.oid(&base), Created), (h.oid(&c0), BodyChanged)]
     );
-    assert!(h.events_at(&[&m], &m).is_empty());
+    assert!(h.events_at(&m, &m).is_empty());
 }
 
 #[test]
@@ -562,7 +564,7 @@ fn merging_unrelated_histories_keeps_both_sets_of_lineages() {
             LineageId::derive(&h.oid(root), path, name)
         );
     }
-    assert!(h.events_at(&[&m], &m).is_empty());
+    assert!(h.events_at(&m, &m).is_empty());
 }
 
 #[test]
@@ -785,4 +787,152 @@ fn a_file_over_budget_fails_naming_it_and_writes_nothing() {
     );
     assert!(!h.store.has_commit(&h.oid(&c1)).unwrap());
     let _ = &h.dir;
+}
+
+#[test]
+fn a_merged_module_whose_shell_equals_a_branch_has_no_event() {
+    let mut h = H::new();
+    h.r.write("a.py", "def f():\n    return 1\n");
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", TWO_FNS);
+    let fc = h.r.commit("feat adds g");
+    h.r.switch("main");
+    h.r.write("a.py", "def f():\n    print(1)\n    return 1\n");
+    let mc = h.r.commit("main edits f");
+    let m = h.r.merge("feat", "merge");
+    assert_eq!(h.r.git(&["show", &format!("{m}:a.py")]) + "\n", F_EDITED);
+    h.index(&[&m]);
+    let at_m = h.events_at(&m, &m);
+    assert!(at_m.is_empty(), "{at_m:#?}");
+    let module = h.lineage(&m, "a.py", "");
+    assert_eq!(module, h.lineage(&mc, "a.py", ""));
+    assert_eq!(h.lineage(&m, "a.py", "g"), h.lineage(&fc, "a.py", "g"));
+}
+
+#[test]
+fn file_lineages_follows_first_parents_whatever_the_indexing_order() {
+    let r = TestRepo::new();
+    let same = "def x():\n    return 1\n";
+    r.write("base.py", "def b():\n    return 0\n");
+    r.commit("base");
+    r.branch("A");
+    r.write("x.py", same);
+    let a = r.commit("A adds x");
+    r.switch("main");
+    r.branch("B");
+    r.write("x.py", same);
+    let b = r.commit("B adds x");
+    r.switch("A");
+    let m = r.merge("B", "merge");
+    r.write("base.py", "def b():\n    return 9\n");
+    let later = r.commit("later");
+    let repo = Repo::discover(r.path()).unwrap();
+    let id = |hex: &str| repo.resolve(hex).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for store in three_orders(&repo, &dir, &id(&a), &id(&b), &[id(&later)]) {
+        let at = |c: &str| {
+            file_lineages(&repo, &store, &id(c), "x.py")
+                .unwrap()
+                .unwrap()
+                .lineages
+        };
+        assert_ne!(at(&a), at(&b));
+        assert_eq!(at(&m), at(&a));
+        assert_eq!(at(&later), at(&a));
+    }
+}
+
+#[test]
+fn events_at_leaves_out_unmerged_branches() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", F_EDITED);
+    let fc = h.r.commit("feat edits f");
+    h.r.switch("main");
+    h.r.write("b.py", "def k():\n    return 4\n");
+    let main = h.r.commit("main");
+    h.index(&[&main, &fc]);
+    let f = h.lineage(&base, "a.py", "f");
+    let kinds = |at: &str| -> Vec<(Oid, EventKind)> {
+        events_at(&h.repo, &h.store, f, &h.id(at))
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.commit, e.kind))
+            .collect()
+    };
+    assert_eq!(kinds(&main), [(h.oid(&base), Created)]);
+    assert_eq!(
+        kinds(&fc),
+        [(h.oid(&base), Created), (h.oid(&fc), BodyChanged)]
+    );
+}
+
+#[test]
+fn events_at_a_merge_do_not_depend_on_indexing_order() {
+    let r = TestRepo::new();
+    let body = |a: &str, d: &str| {
+        format!("def f(items):\n    a = 1\n{a}    b = 2\n    c = 3\n    d = 4\n{d}    return a\n")
+    };
+    r.write("a.py", body("", ""));
+    r.commit("base");
+    r.branch("A");
+    r.write("a.py", body("    print(a)\n", ""));
+    let a = r.commit("A edits f");
+    r.switch("main");
+    r.branch("B");
+    r.write("a.py", body("", "    print(d)\n"));
+    let b = r.commit("B edits f");
+    r.switch("A");
+    let m = r.merge("B", "merge");
+    let repo = Repo::discover(r.path()).unwrap();
+    let id = |hex: &str| repo.resolve(hex).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let results: Vec<Vec<Event>> = three_orders(&repo, &dir, &id(&a), &id(&b), &[id(&m)])
+        .iter()
+        .map(|store| {
+            let f = lineage_in(&repo, store, &id(&m), "a.py", "f");
+            events_at(&repo, store, f, &id(&m)).unwrap()
+        })
+        .collect();
+    // Created, an edit on each branch, and the merge's own.
+    assert_eq!(results[0].len(), 4, "{:#?}", results[0]);
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[0], results[2]);
+}
+
+#[test]
+fn a_deletion_on_an_unmerged_branch_does_not_hide_one_at_a_merge() {
+    let r = TestRepo::new();
+    r.write("a.py", TWO_FNS);
+    r.write("b.py", "def k():\n    return 4\n");
+    r.commit("base");
+    r.branch("X");
+    r.write("a.py", "def f():\n    return 1\n");
+    let x = r.commit("X drops g");
+    r.switch("main");
+    r.branch("Y");
+    r.write("b.py", "def k():\n    print(4)\n    return 4\n");
+    r.commit("Y edits k");
+    r.switch("main");
+    r.write("a.py", F_EDITED);
+    let main = r.commit("main edits f");
+    // The resolution drops g, which neither parent dropped.
+    let m = r.merge_resolved(&["Y"], "merge", |r| {
+        r.write("a.py", "def f():\n    print(1)\n    return 1\n");
+    });
+    let repo = Repo::discover(r.path()).unwrap();
+    let id = |hex: &str| repo.resolve(hex).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for store in three_orders(&repo, &dir, &id(&x), &id(&main), &[id(&m)]) {
+        let g = lineage_in(&repo, &store, &id(&main), "a.py", "g");
+        let kinds: Vec<(Oid, EventKind)> = events_at(&repo, &store, g, &id(&m))
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.commit, e.kind))
+            .collect();
+        assert_eq!(kinds.last(), Some(&(id(&m).0, Deleted)), "{kinds:?}");
+    }
 }

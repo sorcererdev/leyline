@@ -1,11 +1,11 @@
-//! Finding a file's state at any commit. A state is recorded only where a file's blob
-//! differs from the first parent's, so the state at a commit is the one recorded for
-//! that path and blob at the commit itself or at its latest ancestor that recorded it.
+//! Reading lineages back: a file's state at any commit, and a lineage's events as seen
+//! from a commit. A state is recorded only where a file's blob differs from the first
+//! parent's, so the state at a commit is found along its first parents.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use montjoie_store::{FileState, LineageStore, Oid, Store, StoreError};
+use montjoie_store::{Event, FileState, LineageId, LineageStore, Oid, Store, StoreError};
 
 use crate::lineage::Tracked;
 use crate::syntactic::language_files;
@@ -42,10 +42,11 @@ fn not_indexed(commit: &Oid) -> Error {
     Error::HistoryNotIndexed(commit.to_hex())
 }
 
-/// The state of `path`, whose blob at `commit` is `blob`: the one recorded at `commit`
-/// or an ancestor of it, the one written last if several are. `commit` must be in the
-/// store. Ancestors are visited latest first, and only back to the earliest commit
-/// that recorded this path and blob.
+/// The state of `path`, whose blob at `commit` is `blob`: the one recorded at `commit`,
+/// else at its first parent, and so on. A commit records a state wherever the file
+/// differs from its first parent's, so the first commit on the first-parent chain that
+/// recorded this path and blob holds the state. `commit` must be in the store. The walk
+/// stops once past the earliest commit that recorded this path and blob.
 pub(crate) fn state_at<S: LineageStore>(
     store: &S,
     graph: &mut Graph,
@@ -62,18 +63,41 @@ pub(crate) fn state_at<S: LineageStore>(
     for c in &candidates {
         earliest = earliest.min(graph.node(store, c)?.1);
     }
-    // Every ancestor comes before its descendants in processing order, so taking the
-    // latest commit first reaches the latest ancestor that recorded the state first.
+    let mut at = commit.clone();
+    loop {
+        if candidates.contains(&at) {
+            return Ok(store.file_state(&at, path)?);
+        }
+        let (parents, ord) = graph.node(store, &at)?;
+        if *ord <= earliest {
+            return Ok(None);
+        }
+        match parents.first() {
+            Some(p) => at = p.clone(),
+            None => return Ok(None),
+        }
+    }
+}
+
+/// Whether `ancestor` is `commit` or one of its ancestors, from the stored parents.
+/// Commits are visited latest first, and only back to `ancestor`'s position.
+pub(crate) fn is_ancestor<S: LineageStore>(
+    store: &S,
+    graph: &mut Graph,
+    ancestor: &Oid,
+    commit: &Oid,
+) -> Result<bool, Error> {
+    let floor = graph.node(store, ancestor)?.1;
     let mut heap: BinaryHeap<(u64, Oid)> = BinaryHeap::new();
     let mut seen: BTreeSet<Oid> = BTreeSet::new();
     heap.push((graph.node(store, commit)?.1, commit.clone()));
     seen.insert(commit.clone());
     while let Some((ord, c)) = heap.pop() {
-        if ord < earliest {
+        if ord < floor {
             break;
         }
-        if candidates.contains(&c) {
-            return Ok(store.file_state(&c, path)?);
+        if &c == ancestor {
+            return Ok(true);
         }
         let parents = graph.node(store, &c)?.0.clone();
         for p in parents {
@@ -83,7 +107,7 @@ pub(crate) fn state_at<S: LineageStore>(
             }
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 /// The lineages of one file's definitions at a commit: `None` when the path holds no
@@ -150,4 +174,36 @@ pub fn lineages_at<S: Store + LineageStore>(
         }
     }
     Ok(out)
+}
+
+/// The events of `lineage` at `at` and its ancestors, oldest first: ordered by the
+/// commit's position in `repo.walk(&[at])`, then by `seq`. Requires `index_history`.
+///
+/// The order is taken from git's walk itself, so it depends only on the history of
+/// `at`, never on the order commits were indexed in.
+pub fn events_at<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &S,
+    lineage: LineageId,
+    at: &CommitId,
+) -> Result<Vec<Event>, Error> {
+    if !store.has_commit(&at.0)? {
+        return Err(not_indexed(&at.0));
+    }
+    let events = store.events(lineage)?;
+    if events.is_empty() {
+        return Ok(events);
+    }
+    let position: BTreeMap<Oid, usize> = repo
+        .walk(std::slice::from_ref(at))?
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.0, i))
+        .collect();
+    let mut seen: Vec<(usize, Event)> = events
+        .into_iter()
+        .filter_map(|e| position.get(&e.commit).map(|&i| (i, e)))
+        .collect();
+    seen.sort_by_key(|(i, e)| (*i, e.seq));
+    Ok(seen.into_iter().map(|(_, e)| e).collect())
 }

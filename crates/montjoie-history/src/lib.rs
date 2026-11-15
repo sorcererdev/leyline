@@ -11,8 +11,8 @@ mod walk;
 
 pub use ignore::IgnoreSet;
 pub use lineage::{
-    HistorySummary, Tracked, file_lineages, history_parses_on_this_thread, index_history,
-    lineages_at,
+    HistorySummary, Tracked, events_at, file_lineages, history_parses_on_this_thread,
+    index_history, lineages_at,
 };
 pub use matching::{
     EventDraft, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile, match_commit,

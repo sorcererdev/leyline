@@ -9,15 +9,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{
-    Budget, Definition, FileDefs, Language, OverBudget, ParsedFile, analyze_within, for_path,
-    parse_file,
+    Budget, FileDefs, Language, OverBudget, ParsedFile, analyze_within, for_path, parse_file,
 };
 use montjoie_store::{
     CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, Store, StoreError,
 };
 use rayon::prelude::*;
 
-use crate::lineage::lookup::{Graph, state_at};
+use crate::lineage::lookup::{Graph, is_ancestor, state_at};
 use crate::repo::read_blob;
 use crate::syntactic::language_files;
 use crate::{
@@ -232,25 +231,24 @@ fn required_state<S: LineageStore>(
         .ok_or_else(|| Error::HistoryNotIndexed(format!("{path} at {}", commit.0.to_hex())))
 }
 
-/// Which definitions have members: a container is compared by `tree`, the rest by
-/// `shape`.
-fn members(defs: &FileDefs) -> Vec<bool> {
-    let mut has = vec![false; defs.defs.len()];
-    for d in &defs.defs {
-        if let Some(p) = d.parent {
-            has[p as usize] = true;
+/// Whether `lineage` has a `deleted` event at one of `parents` or an ancestor of one.
+fn deleted_in_history<S: LineageStore>(
+    store: &S,
+    graph: &mut Graph,
+    lineage: LineageId,
+    parents: &[CommitId],
+) -> Result<bool, Error> {
+    for e in store.events(lineage)? {
+        if e.kind != EventKind::Deleted {
+            continue;
+        }
+        for p in parents {
+            if is_ancestor(store, graph, &e.commit, &p.0)? {
+                return Ok(true);
+            }
         }
     }
-    has
-}
-
-/// Equal in content: by `tree` for a definition with members, else by `shape`.
-fn same_content(new: &Definition, has_members: bool, other: &Definition) -> bool {
-    if has_members {
-        new.tree == other.tree
-    } else {
-        new.shape == other.shape
-    }
+    Ok(false)
 }
 
 /// A version of one file in a parent other than the first, with its lineages.
@@ -431,19 +429,20 @@ fn descendant<S: Store + LineageStore>(
         .iter()
         .map(|f| Vec::with_capacity(f.parsed.defs().defs.len()))
         .collect();
-    let new_members: Vec<Vec<bool>> = new.files.iter().map(|f| members(f.parsed.defs())).collect();
     for o in &matching.outcomes {
         let file = &new.files[o.file];
         let def = &file.parsed.defs().defs[o.index];
         let (path, name) = (file.path.as_str(), def.name.as_str());
-        let has_members = new_members[o.file][o.index];
         // Outcomes come in (file, index) order, so each lineage lands at its index.
         debug_assert_eq!(lineages[o.file].len(), o.index);
         if merge {
+            // Equal address and `shape`, containers included: at one address a
+            // container's shell is its own content, and its members are judged on
+            // their own.
             let explained_by = |defs: &FileDefs| {
                 defs.defs
                     .iter()
-                    .position(|d| d.name == def.name && same_content(def, has_members, d))
+                    .position(|d| d.name == def.name && d.shape == def.shape)
             };
             // The first parent comes first: there the matcher keeps the address.
             let in_first = old_by_path
@@ -452,6 +451,9 @@ fn descendant<S: Store + LineageStore>(
             let elsewhere = versions[o.file]
                 .iter()
                 .find_map(|v| explained_by(&v.defs).map(|i| v.lineages[i]));
+            // Known limit: when this takes another parent's lineage, the first parent's
+            // lineage the matcher linked here (if it differs) ends with no event; the
+            // design calls it an alias, which the store does not record.
             if !in_first && let Some(lineage) = elsewhere {
                 lineages[o.file].push(lineage);
                 continue;
@@ -490,8 +492,11 @@ fn descendant<S: Store + LineageStore>(
         }
     }
 
-    // In a merge, a lineage that lives on in the merge, or whose deletion another
-    // parent's side recorded, is not deleted again.
+    // In a merge, no `deleted` for a definition whose file is gone from the merge and
+    // absent from another parent, for a lineage that lives on in the merge, or for one
+    // whose deletion is recorded in another parent's history. Known gap: a lineage
+    // deleted on a branch, kept by an earlier merge, then dropped by a later merge's
+    // resolution gets no event at that later merge.
     let alive: BTreeSet<LineageId> = if merge {
         inherited
             .iter()
@@ -507,10 +512,7 @@ fn descendant<S: Store + LineageStore>(
         if merge
             && (old_files[f].1
                 || alive.contains(&lineage)
-                || store
-                    .events(lineage)?
-                    .iter()
-                    .any(|e| e.kind == EventKind::Deleted))
+                || deleted_in_history(store, graph, lineage, others)?)
         {
             continue;
         }
