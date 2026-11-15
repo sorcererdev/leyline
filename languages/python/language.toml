@@ -10,6 +10,11 @@ widen_to = ["decorated_definition"]
 merge_adjacent = []
 keep_name = []
 verbatim = ["string_content", "format_specifier"]
+# A dotted module name, `pkg.sub` in `import pkg.sub` and `from pkg.sub import x`: a
+# module rename rewrites it whole. A use such as `pkg.sub.f` is an attribute chain,
+# not a dotted_name, and only `names` renames apply to its identifiers.
+qualified = ["dotted_name"]
+module_path = { separator = ".", drop_stems = ["__init__"] }
 
 # Normalisation rules. Node kinds are those of tree-sitter-python 0.25.0. A rule must
 # never make two definitions that could behave differently hash the same: each is

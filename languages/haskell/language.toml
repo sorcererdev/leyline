@@ -21,6 +21,12 @@ widen_to = []
 merge_adjacent = ["function"]
 keep_name = ["instance"]
 name_trim = "()"
+# A module name, `Data.List`, is a `module` node of `module_id`s and `.` tokens, both
+# where it is imported (or declared, or an import's alias) and where it qualifies a
+# use: `Data.List.sort` is a `qualified` node whose `module` child is `Data.List.`,
+# with the `.` before `sort` as its last token. Listing `module` rewrites both forms.
+qualified = ["module"]
+module_path = { separator = "." }
 
 # A pragma that names a definition is part of it: `{-# INLINE f #-}` changes what `f`
 # compiles to, and between `f`'s signature and its equations it must not split `f`.

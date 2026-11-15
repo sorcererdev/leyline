@@ -135,6 +135,26 @@ pub struct LanguageConfig {
     /// to no definition of its name stays where it is.
     #[serde(default)]
     pub attach: Vec<Attach>,
+    /// Node kinds that hold a dotted name made of identifier-kind children, such as a
+    /// module name: a module rename rewrites such a node as a whole. Needs `module_path`,
+    /// whose separator is the token between the components.
+    #[serde(default)]
+    pub qualified: Vec<String>,
+    /// How a path becomes a module name: the separator, and file stems that are dropped.
+    #[serde(default)]
+    pub module_path: Option<ModulePath>,
+}
+
+/// How a path becomes a module name; see [`LanguageConfig::module_path`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModulePath {
+    /// What joins the components of a module name, in a path's name and in a `qualified`
+    /// node, where it is also the kind of the token between two components.
+    pub separator: String,
+    /// File stems that name no module of their own: the directory is the module.
+    #[serde(default)]
+    pub drop_stems: Vec<String>,
 }
 
 /// One kind of node that can join the definition it names; see [`LanguageConfig::attach`].
@@ -212,6 +232,46 @@ mod tests {
     #[should_panic(expected = "verbatim: the grammar has no node kind \"string_contents\"")]
     fn verbatim_is_checked() {
         with("verbatim", r#"["string_contents"]"#);
+    }
+
+    /// The language of `with`'s defaults plus these lines.
+    fn plus(lines: &str) -> Language {
+        let config = format!(
+            "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n\
+             identifiers = [\"identifier\"]\ncomments = []\ncontainers = []\n\
+             transparent = []\nwiden_to = []\nmerge_adjacent = []\nkeep_name = []\n{lines}\n"
+        );
+        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+    }
+
+    #[test]
+    fn qualified_with_a_module_path_builds() {
+        plus("qualified = [\"dotted_name\"]\nmodule_path = { separator = \".\" }");
+        plus("module_path = { separator = \"::\", drop_stems = [\"mod\"] }");
+    }
+
+    #[test]
+    #[should_panic(expected = "qualified: the grammar has no node kind \"doted_name\"")]
+    fn qualified_is_checked() {
+        plus("qualified = [\"doted_name\"]\nmodule_path = { separator = \".\" }");
+    }
+
+    #[test]
+    #[should_panic(expected = "qualified: needs module_path")]
+    fn qualified_needs_a_module_path() {
+        plus("qualified = [\"dotted_name\"]");
+    }
+
+    #[test]
+    #[should_panic(expected = "module_path: the grammar has no node kind \"::\"")]
+    fn the_separator_of_a_qualified_name_is_a_token() {
+        plus("qualified = [\"dotted_name\"]\nmodule_path = { separator = \"::\" }");
+    }
+
+    #[test]
+    #[should_panic(expected = "module_path: the separator is empty")]
+    fn the_separator_is_not_empty() {
+        plus("module_path = { separator = \"\" }");
     }
 
     #[test]

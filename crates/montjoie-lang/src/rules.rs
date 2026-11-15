@@ -112,13 +112,23 @@ impl<'r> Rules<'r> {
     /// Whether `DropToken` skips an anonymous token of this kind, a child of `parent`
     /// when the caller knows it.
     pub(crate) fn drops_token(&self, token: Node, parent: Option<Node>) -> bool {
+        self.drops_token_kind(token.kind(), || {
+            parent.or_else(|| token.parent()).map(|p| p.kind())
+        })
+    }
+
+    /// Whether `DropToken` skips an anonymous token of kind `token` whose parent's kind
+    /// `parent_kind` gives, when it is needed.
+    pub(crate) fn drops_token_kind<'k>(
+        &self,
+        token: &str,
+        parent_kind: impl Fn() -> Option<&'k str>,
+    ) -> bool {
         self.rules().iter().any(|rule| match rule {
             Rule::DropToken { tokens, parents } => {
-                tokens.iter().any(|t| t == token.kind())
+                tokens.iter().any(|t| t == token)
                     && (parents.is_empty()
-                        || parent
-                            .or_else(|| token.parent())
-                            .is_some_and(|p| parents.iter().any(|k| k == p.kind())))
+                        || parent_kind().is_some_and(|p| parents.iter().any(|k| k == p)))
             }
             _ => false,
         })
@@ -273,6 +283,7 @@ pub(crate) fn check_config(
         ("transparent", &config.transparent),
         ("widen_to", &config.widen_to),
         ("verbatim", &config.verbatim),
+        ("qualified", &config.qualified),
     ] {
         for kind in kinds {
             check_node_kind(name, field, grammar, kind);
@@ -295,7 +306,29 @@ pub(crate) fn check_config(
             );
         }
     }
+    check_module_path(name, grammar, config);
     check_rules(name, grammar, &config.rules);
+}
+
+/// Panics if `qualified` is given without `module_path`, whose separator is the token
+/// between a qualified name's components, or if the separator is empty or, when
+/// `qualified` is given, not a token of the grammar.
+fn check_module_path(name: &str, grammar: &tree_sitter::Language, config: &LanguageConfig) {
+    let Some(module_path) = &config.module_path else {
+        assert!(
+            config.qualified.is_empty(),
+            "languages/{name}/language.toml: qualified: needs module_path, whose separator \
+             joins the components"
+        );
+        return;
+    };
+    assert!(
+        !module_path.separator.is_empty(),
+        "languages/{name}/language.toml: module_path: the separator is empty"
+    );
+    if !config.qualified.is_empty() {
+        check_node_kind(name, "module_path", grammar, &module_path.separator);
+    }
 }
 
 /// Panics unless the grammar has a node kind, named or anonymous, of this name.

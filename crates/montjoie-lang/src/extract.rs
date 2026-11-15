@@ -16,7 +16,7 @@ use crate::budget::{Budget, Meter, OverBudget};
 
 use crate::config::LanguageConfig;
 use crate::hash::{Flavor, Hash, hasher};
-use crate::normalize;
+use crate::parsed::{ParsedFile, parse_file};
 use crate::registry::Language;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -68,29 +68,12 @@ pub fn analyze_within(
     source: &[u8],
     budget: Budget,
 ) -> Result<FileDefs, OverBudget> {
-    let meter = Meter::new(budget);
-    meter.check()?;
-    let tree = parse(lang, source, budget)?;
-    meter.check()?;
-    let extraction = extract(lang, source, &tree, &meter)?;
-    let mut hashes: Vec<(Hash, Hash, u32)> = Vec::with_capacity(extraction.defs.defs.len());
-    for i in 0..extraction.defs.defs.len() {
-        meter.check()?;
-        hashes.push(normalize::hashes(lang, source, &extraction, i, &meter)?);
-    }
-    let mut defs = extraction.defs;
-    for (def, (shape, skeleton, size)) in defs.defs.iter_mut().zip(hashes) {
-        def.shape = shape;
-        def.skeleton = skeleton;
-        def.size = size;
-    }
-    fill_trees(lang, &mut defs);
-    Ok(defs)
+    parse_file(lang, source, budget).map(ParsedFile::into_defs)
 }
 
 /// Fills in every `tree`. A child's index is always greater than its parent's, so going
 /// through `defs` in reverse has every child done before its parent, with no recursion.
-fn fill_trees(lang: &Language, defs: &mut FileDefs) {
+pub(crate) fn fill_trees(lang: &Language, defs: &mut FileDefs) {
     let config = &lang.config;
     let mut hashers: Vec<blake3::Hasher> = defs
         .defs

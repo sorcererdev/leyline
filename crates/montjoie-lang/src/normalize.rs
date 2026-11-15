@@ -52,6 +52,13 @@
 //! placeholder = "$self" | "$hole" | "$missing" | "$" digits
 //! ```
 //!
+//! Under a set of [`Renames`](crate::Renames), which only the `shape` text takes (see
+//! `renames`), an identifier leaf is written with its replacement text, and a node of a
+//! `qualified` kind whose name a module rename applies to is written `(` kind, then one
+//! leaf per component of the new name, each of the first component's kind, with the
+//! separator token between two (and any separator tokens the node had before its first
+//! component or after its last), then `)`.
+//!
 //! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
 
 use std::cell::{Cell, RefCell};
@@ -62,9 +69,11 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use crate::budget::{Budget, Meter, OverBudget};
-use crate::extract::{DefNodes, Extraction, extract, parse};
+use crate::extract::FileDefs;
 use crate::hash::{Flavor, Hash, hasher};
+use crate::parsed::{DefIds, parse_file};
 use crate::registry::Language;
+use crate::renames::Renamer;
 use crate::rules::{Decision, Rules};
 
 /// How identifiers other than the definition's own name are written.
@@ -83,48 +92,10 @@ pub fn normalized_text(
     index: usize,
     idents: Idents,
 ) -> Option<String> {
-    const UNLIMITED: &str = "an unlimited budget is never exceeded";
-    let meter = Meter::new(Budget::unlimited());
-    let Ok(tree) = parse(lang, source, Budget::unlimited()) else {
-        unreachable!("{UNLIMITED}");
-    };
-    let Ok(extraction) = extract(lang, source, &tree, &meter) else {
-        unreachable!("{UNLIMITED}");
-    };
-    let mut text = String::new();
-    Walker::new(lang, source, &extraction, index, &meter)?.walk(idents, &mut text);
-    Some(text)
-}
-
-/// The `shape` and `skeleton` hashes of definition `index`, which must be in range, and
-/// the number of items in its `shape` text.
-pub(crate) fn hashes(
-    lang: &Language,
-    source: &[u8],
-    extraction: &Extraction,
-    index: usize,
-    meter: &Meter,
-) -> Result<(Hash, Hash, u32), OverBudget> {
-    let Some(walker) = Walker::new(lang, source, extraction, index, meter) else {
-        unreachable!("definition index {index} out of range");
-    };
-    let config = &lang.config;
-    let mut shape = Counter {
-        inner: hasher(&config.name, config.normalization_version, Flavor::Shape),
-        items: 0,
-    };
-    walker.walk(Idents::Keep, &mut shape);
-    let mut skeleton = hasher(&config.name, config.normalization_version, Flavor::Skeleton);
-    walker.walk(Idents::Indexed, &mut skeleton);
-    if walker.over_budget.get() {
-        return Err(OverBudget);
+    match parse_file(lang, source, Budget::unlimited()) {
+        Ok(parsed) => parsed.normalized_text(index, idents),
+        Err(OverBudget) => unreachable!("an unlimited budget is never exceeded"),
     }
-    let size = u32::try_from(shape.items).unwrap_or(u32::MAX);
-    Ok((
-        shape.inner.finalize().into(),
-        skeleton.finalize().into(),
-        size,
-    ))
 }
 
 /// Where the normalised form goes: a `String` to read, or a hasher.
@@ -134,8 +105,14 @@ trait Sink {
     /// The body of a leaf's JSON string, from its source bytes with line endings
     /// already normalised.
     fn put_leaf(&mut self, bytes: &[u8]);
-    /// One item has been written: a token, a leaf, a placeholder or uncovered text.
+    /// One item begins: a token, a leaf, a placeholder, a source node or uncovered
+    /// text. What is put until [`Sink::item_end`] is the item, with any spaces before it.
     fn item(&mut self) {}
+    /// The item begun has been written.
+    fn item_end(&mut self) {}
+    /// Under [`Idents::Indexed`], an identifier with this source text has been given
+    /// the next number.
+    fn identifier(&mut self, _text: &[u8]) {}
     /// Whether the sink wants no more: the walk then stops early.
     fn is_full(&self) -> bool {
         false
@@ -159,10 +136,62 @@ impl<S: Sink> Sink for Counter<S> {
 
     fn item(&mut self) {
         self.items += 1;
+        self.inner.item();
+    }
+
+    fn item_end(&mut self) {
+        self.inner.item_end();
     }
 
     fn is_full(&self) -> bool {
         self.inner.is_full()
+    }
+}
+
+/// A sink that keeps each item's text, as the `String` sink writes it, without the
+/// space before it, and nothing else.
+#[derive(Default)]
+struct Items {
+    items: Vec<String>,
+    current: Option<String>,
+}
+
+impl Sink for Items {
+    fn put(&mut self, s: &str) {
+        if let Some(current) = &mut self.current {
+            current.put(s);
+        }
+    }
+
+    fn put_leaf(&mut self, bytes: &[u8]) {
+        if let Some(current) = &mut self.current {
+            current.put_leaf(bytes);
+        }
+    }
+
+    fn item(&mut self) {
+        self.current = Some(String::new());
+    }
+
+    fn item_end(&mut self) {
+        if let Some(current) = self.current.take() {
+            self.items.push(current.trim_start_matches(' ').to_string());
+        }
+    }
+}
+
+/// A sink that keeps the source text of each identifier as it is numbered, and
+/// nothing else.
+#[derive(Default)]
+struct Numbered(Vec<Vec<u8>>);
+
+impl Sink for Numbered {
+    fn put(&mut self, _: &str) {}
+
+    fn put_leaf(&mut self, _: &[u8]) {}
+
+    fn identifier(&mut self, text: &[u8]) {
+        self.0.push(text.to_vec());
     }
 }
 
@@ -282,12 +311,26 @@ struct Frame<'t> {
     keep: Vec<usize>,
 }
 
-/// The walk over one definition's nodes.
-struct Walker<'a, 't> {
+/// A file's definitions, as a walker needs them.
+#[derive(Clone, Copy)]
+pub(crate) struct File<'a> {
+    pub lang: &'a Language,
+    pub source: &'a [u8],
+    pub defs: &'a FileDefs,
+    /// The node ids of each definition, index for index with `defs.defs`.
+    pub ids: &'a [DefIds],
+}
+
+/// The walk over one definition's nodes. Each walk it makes is metered against the
+/// file's budget; once that is exceeded, every walk stops and no result is given.
+pub(crate) struct Walker<'a, 't: 'a> {
     lang: &'a Language,
     rules: Rules<'a>,
     source: &'a [u8],
-    def: &'a DefNodes<'t>,
+    /// The definition's nodes.
+    tops: Vec<Node<'t>>,
+    /// The renames the `shape` text, and so every sort key, is written under.
+    renamer: Option<Renamer<'a>>,
     /// Node ids of the definition's own name, when they become `$self`.
     own_names: BTreeSet<usize>,
     /// The definition's attached nodes, by id, with the byte range of the name each
@@ -308,45 +351,51 @@ struct Walker<'a, 't> {
 }
 
 impl<'a, 't> Walker<'a, 't> {
-    fn new(
-        lang: &'a Language,
-        source: &'a [u8],
-        extraction: &'a Extraction<'t>,
+    /// The walker of definition `index` of `file`, whose nodes are `tops`, under
+    /// `renamer` if given; None if `index` is out of range.
+    pub(crate) fn new(
+        file: File<'a>,
         index: usize,
+        tops: Vec<Node<'t>>,
+        renamer: Option<Renamer<'a>>,
         meter: &'a Meter,
     ) -> Option<Self> {
-        let kind = &extraction.defs.defs.get(index)?.kind;
-        let def = extraction.nodes.get(index)?;
+        let File {
+            lang,
+            source,
+            defs,
+            ids,
+        } = file;
+        let kind = &defs.defs.get(index)?.kind;
+        let def = ids.get(index)?;
         let (own_names, own_spans) = if lang.config.keep_name.contains(kind) {
             (BTreeSet::new(), BTreeMap::new())
         } else {
-            (
-                def.names.iter().map(Node::id).collect(),
-                def.attached.clone(),
-            )
+            (def.names.iter().copied().collect(), def.attached.clone())
         };
         let holes = def
             .holes
             .iter()
             .flat_map(|&h| {
-                let nested = &extraction.nodes[h as usize];
+                let nested = &ids[h as usize];
                 nested
                     .nodes
                     .iter()
-                    .filter(|n| !nested.attached.contains_key(&n.id()))
-                    .map(move |n| (n.id(), h))
+                    .filter(|n| !nested.attached.contains_key(&n.id))
+                    .map(move |n| (n.id, h))
             })
             .collect();
         let attached = def
             .holes
             .iter()
-            .flat_map(|&h| extraction.nodes[h as usize].attached.keys().copied())
+            .flat_map(|&h| ids[h as usize].attached.keys().copied())
             .collect();
         Some(Walker {
             lang,
             rules: Rules::new(&lang.config),
             source,
-            def,
+            tops,
+            renamer,
             own_names,
             own_spans,
             holes,
@@ -424,7 +473,64 @@ impl<'a, 't> Walker<'a, 't> {
 
     /// Writes the normalised form to `sink`.
     fn walk(&self, idents: Idents, sink: &mut impl Sink) {
-        self.walk_nodes(&self.def.nodes, None, &[], idents, 0, sink);
+        self.walk_nodes(&self.tops, None, &[], idents, 0, sink);
+    }
+
+    /// Whether the budget was exceeded in some walk of this walker.
+    fn spent(&self) -> Result<(), OverBudget> {
+        if self.over_budget.get() {
+            Err(OverBudget)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The normalised text.
+    pub(crate) fn text(&self, idents: Idents) -> Result<String, OverBudget> {
+        let mut text = String::new();
+        self.walk(idents, &mut text);
+        self.spent().map(|()| text)
+    }
+
+    /// The `shape` and `skeleton` hashes, and the number of items in the `shape` text.
+    pub(crate) fn hashes(&self) -> Result<(Hash, Hash, u32), OverBudget> {
+        let config = &self.lang.config;
+        let mut shape = Counter {
+            inner: hasher(&config.name, config.normalization_version, Flavor::Shape),
+            items: 0,
+        };
+        self.walk(Idents::Keep, &mut shape);
+        let mut skeleton = hasher(&config.name, config.normalization_version, Flavor::Skeleton);
+        self.walk(Idents::Indexed, &mut skeleton);
+        self.spent()?;
+        let size = u32::try_from(shape.items).unwrap_or(u32::MAX);
+        Ok((
+            shape.inner.finalize().into(),
+            skeleton.finalize().into(),
+            size,
+        ))
+    }
+
+    /// The `shape` hash, under the walker's renames.
+    pub(crate) fn shape(&self) -> Result<Hash, OverBudget> {
+        let config = &self.lang.config;
+        let mut shape = hasher(&config.name, config.normalization_version, Flavor::Shape);
+        self.walk(Idents::Keep, &mut shape);
+        self.spent().map(|()| shape.finalize().into())
+    }
+
+    /// The source text of each identifier the `skeleton` text numbers, in number order.
+    pub(crate) fn identifiers(&self) -> Result<Vec<Vec<u8>>, OverBudget> {
+        let mut numbered = Numbered::default();
+        self.walk(Idents::Indexed, &mut numbered);
+        self.spent().map(|()| numbered.0)
+    }
+
+    /// The items of the `shape` text, in order, each as the text writes it.
+    pub(crate) fn items(&self) -> Result<Vec<String>, OverBudget> {
+        let mut items = Items::default();
+        self.walk(Idents::Keep, &mut items);
+        self.spent().map(|()| items.items)
     }
 
     /// Writes `tops` joined by spaces, iteratively so that depth costs no stack.
@@ -575,6 +681,7 @@ impl<'a, 't> Walker<'a, 't> {
         sink.put(" ~\"");
         sink.put_leaf(&normalize_line_endings(gap));
         sink.put("\"");
+        sink.item_end();
     }
 
     /// Writes `node`, preceded by a space if `spaced` and anything is written. When
@@ -598,27 +705,32 @@ impl<'a, 't> Walker<'a, 't> {
                     sink.item();
                     sink.put(space);
                     sink.put("$hole");
+                    sink.item_end();
                 }
             }
             Step::OwnName => {
                 sink.item();
                 sink.put(space);
                 sink.put("$self");
+                sink.item_end();
             }
             Step::Missing => {
                 sink.item();
                 sink.put(space);
                 sink.put("$missing");
+                sink.item_end();
             }
             Step::Identifier if state.idents == Idents::Indexed => {
+                let text = &self.source[node.byte_range()];
                 let next = state.identifiers.len() + 1;
-                let n = *state
-                    .identifiers
-                    .entry(&self.source[node.byte_range()])
-                    .or_insert(next);
+                let n = *state.identifiers.entry(text).or_insert(next);
+                if n == next {
+                    sink.identifier(text);
+                }
                 sink.item();
                 sink.put(space);
                 sink.put(&format!("${n}"));
+                sink.item_end();
             }
             Step::Source => {
                 sink.item();
@@ -628,10 +740,19 @@ impl<'a, 't> Walker<'a, 't> {
                 sink.put(" ~\"");
                 sink.put_leaf(&normalize_line_endings(&self.source[node.byte_range()]));
                 sink.put("\")");
+                sink.item_end();
             }
             Step::Identifier => {
                 sink.put(space);
-                self.write_node(node, node.kind(), sink);
+                let text = &self.source[node.byte_range()];
+                match self.renamer.as_ref().and_then(|r| r.name(text)) {
+                    Some(new) if node.is_named() => {
+                        self.write_leaf(node.kind(), node.kind(), new.as_bytes(), sink);
+                    }
+                    _ => {
+                        self.write_node(node, node.kind(), sink);
+                    }
+                }
             }
             Step::Node(kind) => {
                 sink.put(space);
@@ -640,12 +761,122 @@ impl<'a, 't> Walker<'a, 't> {
                     && node.is_named()
                 {
                     self.write_named_leaf(node, kind, span, sink);
+                } else if let Some(name) = self.renamed_module(node, state.idents) {
+                    self.write_renamed_module(node, kind, &name, sink);
                 } else if self.write_node(node, kind, sink) {
                     return Some((node, parent));
                 }
             }
         }
         None
+    }
+
+    /// When `node` is of a `qualified` kind and a module rename applies to its name,
+    /// that name renamed; only for the `shape` text. Its children, comments aside, must
+    /// be identifier leaves with one separator token between two (any number before the
+    /// first or after the last), and no text but whitespace outside them; otherwise it
+    /// is written as usual, where `names` renames apply to its leaves.
+    fn renamed_module(&self, node: Node<'t>, idents: Idents) -> Option<QualifiedName<'a>> {
+        let renamer = self.renamer.as_ref()?;
+        let config = &self.lang.config;
+        if idents != Idents::Keep
+            || node.child_count() == 0
+            || !config.qualified.iter().any(|k| k == node.kind())
+        {
+            return None;
+        }
+        let sep = renamer.separator()?;
+        let mut components: Vec<&[u8]> = Vec::new();
+        let mut kind = None;
+        let (mut before, mut after) = (0, 0);
+        let mut from = node.start_byte();
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            let gap = self
+                .source
+                .get(from..child.start_byte())
+                .unwrap_or_default();
+            if !gap.iter().all(u8::is_ascii_whitespace) {
+                return None;
+            }
+            from = child.end_byte().max(from);
+            let id = child.id();
+            if self.holes.contains_key(&id)
+                || self.attached.contains(&id)
+                || self.own_names.contains(&id)
+                || child.is_missing()
+            {
+                return None;
+            }
+            if self.rules.is_comment(child) {
+                continue;
+            }
+            if child.child_count() == 0 && !child.is_named() && child.kind() == sep {
+                if components.is_empty() {
+                    before += 1;
+                } else {
+                    after += 1;
+                }
+                continue;
+            }
+            let identifier = child.child_count() == 0
+                && child.is_named()
+                && config.identifiers.iter().any(|k| k == child.kind())
+                && matches!(self.rules.decide(child, Some(node)), Decision::Keep(_));
+            // Exactly one separator between two components.
+            if !identifier || (!components.is_empty() && after != 1) {
+                return None;
+            }
+            after = 0;
+            kind.get_or_insert(child.kind());
+            components.push(&self.source[child.byte_range()]);
+        }
+        let gap = self.source.get(from..node.end_byte()).unwrap_or_default();
+        if !gap.iter().all(u8::is_ascii_whitespace) {
+            return None;
+        }
+        let components = renamer.module(&components)?;
+        Some(QualifiedName {
+            kind: kind?,
+            components,
+            sep,
+            before,
+            after,
+        })
+    }
+
+    /// Writes a qualified node whose name a module rename applied to, under `kind`.
+    fn write_renamed_module<S: Sink>(
+        &self,
+        node: Node,
+        kind: &str,
+        name: &QualifiedName,
+        sink: &mut S,
+    ) {
+        let write_sep = |sink: &mut S| {
+            if !self.rules.drops_token_kind(name.sep, || Some(node.kind())) {
+                sink.put(" ");
+                sink.item();
+                sink.put(&json_string(name.sep));
+                sink.item_end();
+            }
+        };
+        sink.put("(");
+        put_kind(node, kind, sink);
+        for _ in 0..name.before {
+            write_sep(sink);
+        }
+        for (i, component) in name.components.iter().enumerate() {
+            if i > 0 {
+                write_sep(sink);
+            }
+            sink.put(" ");
+            self.write_leaf(name.kind, name.kind, component, sink);
+        }
+        for _ in 0..name.after {
+            write_sep(sink);
+        }
+        sink.put(")");
     }
 
     /// Writes an attached leaf whose text holds the definition's own name at `span`:
@@ -665,6 +896,7 @@ impl<'a, 't> Walker<'a, 't> {
         let after = normalize_line_endings(&self.source[end..range.end]);
         sink.put_leaf(&self.rules.leaf_text(node.kind(), after));
         sink.put("\")");
+        sink.item_end();
     }
 
     /// Writes a node under `kind` by the plain rules and `LeafText`; returns whether
@@ -675,24 +907,44 @@ impl<'a, 't> Walker<'a, 't> {
             put_kind(node, kind, sink);
             true
         } else if node.is_named() {
-            sink.item();
-            sink.put("(");
-            sink.put(kind);
-            let text = normalize_line_endings(&self.source[node.byte_range()]);
-            let text = self.rules.leaf_text(node.kind(), text);
-            if !text.is_empty() {
-                sink.put(" =\"");
-                sink.put_leaf(&text);
-                sink.put("\"");
-            }
-            sink.put(")");
+            self.write_leaf(kind, node.kind(), &self.source[node.byte_range()], sink);
             false
         } else {
             sink.item();
             sink.put(&json_string(kind));
+            sink.item_end();
             false
         }
     }
+
+    /// Writes a named leaf of the grammar's kind `raw_kind` under `kind`, with `text`
+    /// through `LeafText`.
+    fn write_leaf(&self, kind: &str, raw_kind: &str, text: &[u8], sink: &mut impl Sink) {
+        sink.item();
+        sink.put("(");
+        sink.put(kind);
+        let text = self.rules.leaf_text(raw_kind, normalize_line_endings(text));
+        if !text.is_empty() {
+            sink.put(" =\"");
+            sink.put_leaf(&text);
+            sink.put("\"");
+        }
+        sink.put(")");
+        sink.item_end();
+    }
+}
+
+/// A qualified name a module rename applied to.
+struct QualifiedName<'a> {
+    /// The kind of its first component, which every component is written as.
+    kind: &'a str,
+    components: Vec<Vec<u8>>,
+    /// The separator token.
+    sep: &'a str,
+    /// How many separator tokens the node had before its first component, and after
+    /// its last.
+    before: usize,
+    after: usize,
 }
 
 /// A named node's kind bare; an anonymous one's as a JSON string.
