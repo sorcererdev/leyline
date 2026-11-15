@@ -13,6 +13,8 @@ fn def(name: &str, parent: Option<u32>, partial: bool, seed: u8) -> Definition {
         partial,
         shape: Hash([seed; 32]),
         skeleton: Hash([seed.wrapping_add(100); 32]),
+        tree: Hash([seed.wrapping_add(200); 32]),
+        size: 7 + seed as u32,
     }
 }
 
@@ -319,4 +321,16 @@ fn an_invalid_stored_row_is_an_error_that_names_the_cure() {
         let err = store.blob_defs(b"b", "python").expect_err(sql).to_string();
         assert!(err.ends_with(CURE), "{sql}: {err}");
     }
+}
+
+#[test]
+fn the_store_round_trips_tree_and_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteStore::open(&dir.path().join("s.db"), PY).unwrap();
+    let fd = file_defs("python");
+    store.put_blob_defs(&[(b"b".to_vec(), fd.clone())]).unwrap();
+    let back = store.blob_defs(b"b", "python").unwrap().unwrap();
+    assert_eq!(back.defs[1].tree, Hash([202; 32]));
+    assert_eq!(back.defs[1].size, 9);
+    assert_eq!(back, fd);
 }

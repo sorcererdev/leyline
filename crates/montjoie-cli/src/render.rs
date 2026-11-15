@@ -18,6 +18,8 @@ pub struct DefJson {
     pub shape: String,
     pub skeleton: String,
     pub partial: bool,
+    pub tree: String,
+    pub size: u32,
 }
 
 impl DefJson {
@@ -35,6 +37,8 @@ impl DefJson {
             shape: d.def.shape.to_hex(),
             skeleton: d.def.skeleton.to_hex(),
             partial: d.def.partial,
+            tree: d.def.tree.to_hex(),
+            size: d.def.size,
         }
     }
 }
@@ -116,6 +120,8 @@ pub fn show_human(d: &DefJson, normalized: &str) -> String {
     field("lines", &format!("{}-{}", d.start_line, d.end_line));
     field("shape", &d.shape);
     field("skeleton", &d.skeleton);
+    field("tree", &d.tree);
+    field("size", &d.size.to_string());
     field("flags", if d.partial { "partial" } else { "none" });
     out.push_str("normalised\n");
     for line in normalized.lines() {

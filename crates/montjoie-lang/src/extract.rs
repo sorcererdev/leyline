@@ -15,7 +15,7 @@ use crate::attach::Attachables;
 use crate::budget::{Budget, Meter, OverBudget};
 
 use crate::config::LanguageConfig;
-use crate::hash::Hash;
+use crate::hash::{Flavor, Hash, hasher};
 use crate::normalize;
 use crate::registry::Language;
 
@@ -37,6 +37,11 @@ pub struct Definition {
     pub partial: bool,
     pub shape: Hash,
     pub skeleton: Hash,
+    /// BLAKE3 over this definition's `shape` and, in source order, the `tree` of each
+    /// definition directly inside it. Equal `tree` means equal code all the way down.
+    pub tree: Hash,
+    /// The number of items in the `shape` text: tokens, leaves and placeholders.
+    pub size: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -68,17 +73,48 @@ pub fn analyze_within(
     let tree = parse(lang, source, budget)?;
     meter.check()?;
     let extraction = extract(lang, source, &tree, &meter)?;
-    let mut hashes: Vec<(Hash, Hash)> = Vec::with_capacity(extraction.defs.defs.len());
+    let mut hashes: Vec<(Hash, Hash, u32)> = Vec::with_capacity(extraction.defs.defs.len());
     for i in 0..extraction.defs.defs.len() {
         meter.check()?;
         hashes.push(normalize::hashes(lang, source, &extraction, i, &meter)?);
     }
     let mut defs = extraction.defs;
-    for (def, (shape, skeleton)) in defs.defs.iter_mut().zip(hashes) {
+    for (def, (shape, skeleton, size)) in defs.defs.iter_mut().zip(hashes) {
         def.shape = shape;
         def.skeleton = skeleton;
+        def.size = size;
     }
+    fill_trees(lang, &mut defs);
     Ok(defs)
+}
+
+/// Fills in every `tree`. A child's index is always greater than its parent's, so going
+/// through `defs` in reverse has every child done before its parent, with no recursion.
+fn fill_trees(lang: &Language, defs: &mut FileDefs) {
+    let config = &lang.config;
+    let mut hashers: Vec<blake3::Hasher> = defs
+        .defs
+        .iter()
+        .map(|d| {
+            let mut h = hasher(&config.name, config.normalization_version, Flavor::Tree);
+            h.update(&d.shape.0);
+            h
+        })
+        .collect();
+    // `defs` is in source order, so each list of children is too.
+    let mut children: Vec<Vec<u32>> = vec![Vec::new(); defs.defs.len()];
+    for (i, d) in defs.defs.iter().enumerate() {
+        if let Some(p) = d.parent {
+            children[p as usize].push(i as u32);
+        }
+    }
+    for i in (0..defs.defs.len()).rev() {
+        for &c in &children[i] {
+            let child_tree = defs.defs[c as usize].tree;
+            hashers[i].update(&child_tree.0);
+        }
+        defs.defs[i].tree = hashers[i].finalize().into();
+    }
 }
 
 /// The tree-sitter nodes behind one [`Definition`].
@@ -158,6 +194,8 @@ pub(crate) fn extract<'t>(
         partial: root.has_error(),
         shape: Hash([0; 32]),
         skeleton: Hash([0; 32]),
+        tree: Hash([0; 32]),
+        size: 0,
     }];
     let mut nodes = vec![DefNodes {
         nodes: vec![root],
@@ -240,6 +278,8 @@ pub(crate) fn extract<'t>(
             partial: c.node.has_error(),
             shape: Hash([0; 32]),
             skeleton: Hash([0; 32]),
+            tree: Hash([0; 32]),
+            size: 0,
         });
         nodes.push(DefNodes {
             nodes: vec![c.node],

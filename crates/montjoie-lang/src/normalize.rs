@@ -96,26 +96,35 @@ pub fn normalized_text(
     Some(text)
 }
 
-/// The `shape` and `skeleton` hashes of definition `index`, which must be in range.
+/// The `shape` and `skeleton` hashes of definition `index`, which must be in range, and
+/// the number of items in its `shape` text.
 pub(crate) fn hashes(
     lang: &Language,
     source: &[u8],
     extraction: &Extraction,
     index: usize,
     meter: &Meter,
-) -> Result<(Hash, Hash), OverBudget> {
+) -> Result<(Hash, Hash, u32), OverBudget> {
     let Some(walker) = Walker::new(lang, source, extraction, index, meter) else {
         unreachable!("definition index {index} out of range");
     };
     let config = &lang.config;
-    let mut shape = hasher(&config.name, config.normalization_version, Flavor::Shape);
+    let mut shape = Counter {
+        inner: hasher(&config.name, config.normalization_version, Flavor::Shape),
+        items: 0,
+    };
     walker.walk(Idents::Keep, &mut shape);
     let mut skeleton = hasher(&config.name, config.normalization_version, Flavor::Skeleton);
     walker.walk(Idents::Indexed, &mut skeleton);
     if walker.over_budget.get() {
         return Err(OverBudget);
     }
-    Ok((shape.finalize().into(), skeleton.finalize().into()))
+    let size = u32::try_from(shape.items).unwrap_or(u32::MAX);
+    Ok((
+        shape.inner.finalize().into(),
+        skeleton.finalize().into(),
+        size,
+    ))
 }
 
 /// Where the normalised form goes: a `String` to read, or a hasher.
@@ -125,9 +134,35 @@ trait Sink {
     /// The body of a leaf's JSON string, from its source bytes with line endings
     /// already normalised.
     fn put_leaf(&mut self, bytes: &[u8]);
+    /// One item has been written: a token, a leaf, a placeholder or uncovered text.
+    fn item(&mut self) {}
     /// Whether the sink wants no more: the walk then stops early.
     fn is_full(&self) -> bool {
         false
+    }
+}
+
+/// A sink that forwards to `inner` and counts the items written.
+struct Counter<S> {
+    inner: S,
+    items: u64,
+}
+
+impl<S: Sink> Sink for Counter<S> {
+    fn put(&mut self, s: &str) {
+        self.inner.put(s);
+    }
+
+    fn put_leaf(&mut self, bytes: &[u8]) {
+        self.inner.put_leaf(bytes);
+    }
+
+    fn item(&mut self) {
+        self.items += 1;
+    }
+
+    fn is_full(&self) -> bool {
+        self.inner.is_full()
     }
 }
 
@@ -536,6 +571,7 @@ impl<'a, 't> Walker<'a, 't> {
         if gap.is_empty() || (!verbatim && gap.iter().all(u8::is_ascii_whitespace)) {
             return;
         }
+        sink.item();
         sink.put(" ~\"");
         sink.put_leaf(&normalize_line_endings(gap));
         sink.put("\"");
@@ -559,15 +595,18 @@ impl<'a, 't> Walker<'a, 't> {
             Step::Skip => {}
             Step::Hole(h) => {
                 if state.holes_written.insert(h) {
+                    sink.item();
                     sink.put(space);
                     sink.put("$hole");
                 }
             }
             Step::OwnName => {
+                sink.item();
                 sink.put(space);
                 sink.put("$self");
             }
             Step::Missing => {
+                sink.item();
                 sink.put(space);
                 sink.put("$missing");
             }
@@ -577,10 +616,12 @@ impl<'a, 't> Walker<'a, 't> {
                     .identifiers
                     .entry(&self.source[node.byte_range()])
                     .or_insert(next);
+                sink.item();
                 sink.put(space);
                 sink.put(&format!("${n}"));
             }
             Step::Source => {
+                sink.item();
                 sink.put(space);
                 sink.put("(");
                 put_kind(node, node.kind(), sink);
@@ -614,6 +655,7 @@ impl<'a, 't> Walker<'a, 't> {
         let range = node.byte_range();
         let start = span.start.clamp(range.start, range.end);
         let end = span.end.clamp(start, range.end);
+        sink.item();
         sink.put("(");
         sink.put(kind);
         sink.put(" =\"");
@@ -633,6 +675,7 @@ impl<'a, 't> Walker<'a, 't> {
             put_kind(node, kind, sink);
             true
         } else if node.is_named() {
+            sink.item();
             sink.put("(");
             sink.put(kind);
             let text = normalize_line_endings(&self.source[node.byte_range()]);
@@ -645,6 +688,7 @@ impl<'a, 't> Walker<'a, 't> {
             sink.put(")");
             false
         } else {
+            sink.item();
             sink.put(&json_string(kind));
             false
         }

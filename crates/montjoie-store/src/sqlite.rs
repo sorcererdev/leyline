@@ -36,6 +36,8 @@ CREATE TABLE defs (
     partial INTEGER NOT NULL,
     shape BLOB NOT NULL,
     skeleton BLOB NOT NULL,
+    tree BLOB NOT NULL,
+    size INTEGER NOT NULL,
     PRIMARY KEY (blob, language, idx)
 ) WITHOUT ROWID;
 CREATE INDEX defs_by_shape ON defs (shape);
@@ -220,7 +222,7 @@ impl Store for SqliteStore {
             return Ok(None);
         };
         let mut stmt = self.conn.prepare(
-            "SELECT name, kind, parent, start_byte, end_byte, start_line, end_line, partial, shape, skeleton
+            "SELECT name, kind, parent, start_byte, end_byte, start_line, end_line, partial, shape, skeleton, tree, size
              FROM defs WHERE blob = ?1 AND language = ?2 ORDER BY idx",
         )?;
         let rows = stmt.query_map(params![blob, language], |r| {
@@ -236,16 +238,20 @@ impl Store for SqliteStore {
                     partial: r.get::<_, i64>(7)? != 0,
                     shape: Hash([0; 32]),
                     skeleton: Hash([0; 32]),
+                    tree: Hash([0; 32]),
+                    size: r.get(11)?,
                 },
                 r.get::<_, Vec<u8>>(8)?,
                 r.get::<_, Vec<u8>>(9)?,
+                r.get::<_, Vec<u8>>(10)?,
             ))
         })?;
         let mut defs = Vec::new();
         for row in rows {
-            let (mut def, shape, skeleton) = row.map_err(read_err)?;
+            let (mut def, shape, skeleton, tree) = row.map_err(read_err)?;
             def.shape = to_hash(&shape)?;
             def.skeleton = to_hash(&skeleton)?;
+            def.tree = to_hash(&tree)?;
             defs.push(def);
         }
         Ok(Some(FileDefs {
@@ -263,8 +269,8 @@ impl Store for SqliteStore {
             )?;
             let mut def_stmt = tx.prepare(
                 "INSERT INTO defs (blob, language, idx, name, kind, parent, start_byte, end_byte,
-                                   start_line, end_line, partial, shape, skeleton)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                   start_line, end_line, partial, shape, skeleton, tree, size)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             )?;
             for (blob, fd) in entries {
                 let inserted = blob_stmt.execute(params![blob, fd.language, fd.norm_version])?;
@@ -286,6 +292,8 @@ impl Store for SqliteStore {
                         d.partial,
                         d.shape.0.as_slice(),
                         d.skeleton.0.as_slice(),
+                        d.tree.0.as_slice(),
+                        d.size,
                     ])?;
                 }
             }

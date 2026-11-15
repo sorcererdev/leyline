@@ -7,7 +7,7 @@ use montjoie_lang::FileDefs;
 pub use sqlite::SqliteStore;
 
 /// The on-disk schema version. A file with any other version is rebuilt.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 pub trait Store {
     /// The cached definitions of a blob under a language, if present.

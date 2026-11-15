@@ -167,3 +167,85 @@ fn crlf_and_lf_hash_the_same_in_string_content_with_children() {
     let lf = "def f():\n    return '''a\\tb\nc'''\n";
     assert_eq!(shape(lf, "f"), shape(&lf.replace('\n', "\r\n"), "f"));
 }
+
+fn tree(src: &str, name: &str) -> Hash {
+    definition(src.as_bytes(), name).tree
+}
+
+#[test]
+fn tree_changes_when_a_member_changes() {
+    let edited = SHOP.replace("return 1", "return 2");
+    assert_ne!(tree(SHOP, "Shop"), tree(&edited, "Shop"));
+    assert_eq!(shape(SHOP, "Shop"), shape(&edited, "Shop"));
+}
+
+#[test]
+fn tree_is_equal_for_identical_classes() {
+    let src = "class A:\n    def f(self):\n        return 1\n\nclass B:\n    def f(self):\n        return 1\n";
+    assert_eq!(tree(src, "A"), tree(src, "B"));
+}
+
+#[test]
+fn two_one_method_test_classes_differ_in_tree() {
+    let src = "class A(T):\n    def test_a(self):\n        x()\n\nclass B(T):\n    def test_b(self):\n        y()\n";
+    assert_eq!(shape(src, "A"), shape(src, "B"));
+    assert_ne!(tree(src, "A"), tree(src, "B"));
+}
+
+#[test]
+fn tree_sees_member_order() {
+    let ab = "class C:\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n";
+    let ba = "class C:\n    def b(self):\n        return 2\n\n    def a(self):\n        return 1\n";
+    assert_eq!(shape(ab, "C"), shape(ba, "C"));
+    assert_ne!(tree(ab, "C"), tree(ba, "C"));
+}
+
+#[test]
+fn a_leaf_definitions_tree_is_not_its_shape() {
+    let d = definition(ADD.as_bytes(), "add");
+    assert_ne!(d.tree, d.shape);
+}
+
+#[test]
+fn size_counts_items() {
+    let src = "def add(a, b):\n    return a + b\n";
+    let t = text(src, "add", Idents::Keep);
+    // Count the items in the text: every leaf `(kind =\"...\")` or `(kind ~\"...\")`, every
+    // quoted anonymous token and every `$` placeholder, skipping what is inside strings.
+    let mut items = 0;
+    let mut chars = t.chars().peekable();
+    let mut in_string = false;
+    let mut prev = ' ';
+    while let Some(c) = chars.next() {
+        if in_string {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' if prev == '=' || prev == '~' => in_string = true,
+            '"' => {
+                // An anonymous token: a quoted kind.
+                items += 1;
+                in_string = true;
+            }
+            '$' => items += 1,
+            _ => {}
+        }
+        prev = c;
+    }
+    // A leaf `(kind =\"text\")` has one quoted body, counted by its `=` or `~` prefix above.
+    let leaves = t.matches(" =\"").count() + t.matches(" ~\"").count();
+    let items = items + leaves;
+    assert_eq!(
+        definition(src.as_bytes(), "add").size as usize,
+        items,
+        "{t}"
+    );
+    assert!(items > 5);
+}

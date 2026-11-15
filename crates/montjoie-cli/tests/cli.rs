@@ -145,6 +145,8 @@ fn defs_json_matches_the_contract() {
             "shape",
             "skeleton",
             "partial",
+            "tree",
+            "size",
             "skipped",
             "large",
             "non_utf8_paths",
@@ -291,7 +293,8 @@ fn show_json_carries_the_normalised_text() {
     let raw = stdout_of(&r, &["show", "src/shop.py:Shop.open", "--json"]);
     let v: Value = serde_json::from_str(&raw).unwrap();
     assert_in_order(&raw, &["address", "partial", "normalized"]);
-    assert_eq!(v.as_object().unwrap().len(), 13);
+    assert_eq!(v.as_object().unwrap().len(), 15);
+    assert_in_order(&raw, &["partial", "tree", "size", "normalized"]);
     assert_eq!(v["address"], "src/shop.py:Shop.open");
     assert!(v["normalized"].as_str().unwrap().contains("$self"));
 }
@@ -819,4 +822,18 @@ fn file_budget_failure_message() {
         "montjoie: src/shop.py took longer than 0.000000001 s to analyse; \
          add it to .montjoie/ignore, or raise --file-budget\n"
     );
+}
+
+#[test]
+fn defs_json_ends_with_tree_and_size() {
+    let (r, _) = shop_repo();
+    let raw = stdout_of(&r, &["defs", "--json"]);
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    let d = &v["definitions"][4];
+    assert_in_order(
+        &raw,
+        &["shape", "skeleton", "partial", "tree", "size", "skipped"],
+    );
+    assert_eq!(d["tree"].as_str().unwrap().len(), 64);
+    assert!(d["size"].as_u64().unwrap() > 0);
 }

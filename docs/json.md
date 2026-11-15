@@ -34,7 +34,9 @@ nothing is written to stdout.
       "end_byte": 196,
       "shape": "<64 hex>",
       "skeleton": "<64 hex>",
-      "partial": false
+      "partial": false,
+      "tree": "<64 hex>",
+      "size": 42
     }
   ],
   "skipped": {
@@ -61,6 +63,13 @@ nothing is written to stdout.
     text with identifiers kept; see [Hash input](#hash-input).
   - `skeleton`: the same with identifiers renamed `$1`, `$2`, ... by first occurrence.
   - `partial`: some of the definition's source failed to parse.
+  - `tree`: BLAKE3-256 hex over the definition and everything inside it: its `shape` and,
+    in source order, the `tree` of each definition directly inside it; see
+    [Hash input](#hash-input). Equal `tree` means equal code all the way down, where equal
+    `shape` of a container covers only its own shell.
+  - `size`: the number of items in the `shape` text: every anonymous token, every leaf
+    and every placeholder (`$self`, `$hole`, `$missing`), and each piece of text between
+    child nodes that the grammar hides. Nested definitions count as one `$hole`.
 - `skipped.large`: language files over the size limit, not indexed.
 - `skipped.non_utf8_paths`: files whose paths are not UTF-8, not indexed.
 - `skipped.symlinks`: symbolic links in the commit's tree, whatever their names; never
@@ -76,7 +85,8 @@ them to stderr in one line:
 
 ## `montjoie show TARGET --json`
 
-One object: the fields of a `defs` entry in the same order, then:
+One object: the fields of a `defs` entry in the same order (so `tree` and `size` come
+before `normalized`), then:
 
 - `normalized`: the definition's normalised text with identifiers kept: the text `shape`
   hashes, except that bytes of the source that are not valid UTF-8 are shown as U+FFFD
@@ -98,6 +108,11 @@ definitions exits with code 2 and writes nothing to stdout.
    `languages/<name>/language.toml`) in decimal ASCII, then `0x00`;
 4. `shape` or `skeleton`, then `0x00`;
 5. the normalised text, as UTF-8.
+
+`tree` is the BLAKE3 hash of the same header with `tree` as the flavour, then the 32 raw
+bytes of the definition's `shape`, then the 32 raw bytes of the `tree` of each definition
+directly inside it, in source order. A definition with nothing inside it still has a
+`tree`, which is not its `shape`.
 
 The normalised text is the `normalized` field of `show --json` (for `skeleton`, with identifiers written `$1`,
 `$2`, ... in order of first occurrence instead of as their text). Source
