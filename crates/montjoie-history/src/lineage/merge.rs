@@ -5,6 +5,9 @@
 //! - A changed file equal to another parent's takes that parent's state ([`inherited`]).
 //! - A new definition equal in address and `shape` to one in another parent takes that
 //!   parent's lineage, with no event ([`Versions::lineage_elsewhere`]).
+//! - A new definition the match against the first parent leaves created takes the
+//!   lineage another parent holds at its address, with `body_changed` when its `shape`
+//!   differs ([`Versions::lineage_at_address`]).
 //! - A continuing definition's address events are dropped when some parent holds its
 //!   lineage at its address, and its content event when some parent holds its lineage
 //!   with its `shape` ([`Holders`]).
@@ -135,6 +138,31 @@ impl<'a> Versions<'a> {
         Ok(self
             .of(path)
             .find_map(|v| v.defs.defs.iter().position(same).map(|i| v.lineages[i])))
+    }
+}
+
+impl Versions<'_> {
+    /// For a definition the match against the first parent left created: the lineage
+    /// another parent holds at the same address (path and full name), the first such
+    /// parent in parent order, and whether that parent's `shape` there is the same. Same
+    /// address is the same definition, at every parent: this is not a guess, and it
+    /// applies whatever the definition's size.
+    pub fn lineage_at_address<S: Store + LineageStore>(
+        &mut self,
+        repo: &Repo,
+        store: &S,
+        graph: &mut Graph,
+        (path, lang): (&str, &Language),
+        def: &Definition,
+    ) -> Result<Option<(LineageId, bool)>, Error> {
+        self.load(repo, store, graph, path, lang)?;
+        Ok(self.of(path).find_map(|v| {
+            v.defs
+                .defs
+                .iter()
+                .position(|d| d.name == def.name)
+                .map(|i| (v.lineages[i], v.defs.defs[i].shape == def.shape))
+        }))
     }
 }
 

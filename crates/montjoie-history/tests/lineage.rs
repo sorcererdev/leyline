@@ -995,36 +995,26 @@ fn a_file_deleted_on_a_branch_is_not_deleted_again_at_the_merge() {
     }
 }
 
-/// `f` large enough for similarity to follow it when it moves and changes at once,
-/// with `extra` added before its `return`; and a small `g`.
-fn summing(extra: &str) -> String {
-    format!(
-        "def f(items):\n    total = 0\n    for i in items:\n        total += i\n{extra}    return total\n\n\ndef g():\n    return 2\n"
-    )
-}
-
 /// base: a.py (f, g); feat moves a.py to b.py; main edits f.
+/// Returns (base, feat).
 fn moved_on_a_branch_edited_on_main(h: &H) -> (String, String) {
-    h.r.write("a.py", summing(""));
-    h.r.commit("base");
+    h.r.write("a.py", TWO_FNS);
+    let base = h.r.commit("base");
     h.r.branch("feat");
     h.r.mv("a.py", "b.py");
     let fc = h.r.commit("feat moves a.py");
     h.r.switch("main");
-    h.r.write("a.py", summing("    print(total)\n"));
-    let main = h.r.commit("main edits f");
-    (fc, main)
+    h.r.write("a.py", F_EDITED);
+    h.r.commit("main edits f");
+    (base, fc)
 }
 
 #[test]
 fn a_merge_repeats_no_move_a_parent_already_recorded() {
     let mut h = H::new();
-    let (fc, _) = moved_on_a_branch_edited_on_main(&h);
+    let (_, fc) = moved_on_a_branch_edited_on_main(&h);
     let m = h.r.merge("feat", "merge");
-    assert_eq!(
-        h.r.git(&["show", &format!("{m}:b.py")]) + "\n",
-        summing("    print(total)\n")
-    );
+    assert_eq!(h.r.git(&["show", &format!("{m}:b.py")]) + "\n", F_EDITED);
     h.index(&[&m]);
     let at_m = h.events_at(&m, &m);
     assert!(at_m.is_empty(), "{at_m:#?}");
@@ -1041,16 +1031,82 @@ fn a_merge_repeats_no_move_a_parent_already_recorded() {
 #[test]
 fn a_merge_that_rewrites_a_moved_definition_records_only_the_new_content() {
     let mut h = H::new();
-    moved_on_a_branch_edited_on_main(&h);
+    // `f` is tiny: moved and changed at once, the match alone would create it anew.
+    let (base, _) = moved_on_a_branch_edited_on_main(&h);
     let m = h.r.merge_resolved(&["feat"], "merge", |r| {
-        r.write("b.py", summing("    print(total)\n    print(len(items))\n"));
+        r.write(
+            "b.py",
+            "def f():\n    print(1)\n    print(1)\n    return 1\n\n\ndef g():\n    return 2\n",
+        );
     });
     h.index(&[&m]);
     let f = h.lineage(&m, "b.py", "f");
+    assert_eq!(f, LineageId::derive(&h.oid(&base), "a.py", "f"));
     let at_m: Vec<(LineageId, EventKind)> = h
         .events_at(&m, &m)
         .into_iter()
         .map(|e| (e.lineage, e.kind))
         .collect();
     assert_eq!(at_m, [(f, BodyChanged)]);
+}
+
+/// base: a.py (f, g); feat adds h; main edits f; the resolution rewrites h.
+fn branch_definition_rewritten_at_merge(r: &TestRepo) -> (String, String, String) {
+    r.write("a.py", TWO_FNS);
+    r.commit("base");
+    r.branch("feat");
+    r.write("a.py", format!("{TWO_FNS}\n\ndef h():\n    return 3\n"));
+    let fc = r.commit("feat adds h");
+    r.switch("main");
+    r.write("a.py", F_EDITED);
+    let main = r.commit("main edits f");
+    let m = r.merge_resolved(&["feat"], "merge", |r| {
+        r.write(
+            "a.py",
+            format!(
+                "{F_EDITED}\n\ndef h():\n    xs = [1, 2]\n    for x in xs:\n        print(x)\n"
+            ),
+        );
+    });
+    (fc, main, m)
+}
+
+#[test]
+fn a_definition_from_a_branch_rewritten_by_the_merge_keeps_its_lineage() {
+    let mut h = H::new();
+    let (fc, _, m) = branch_definition_rewritten_at_merge(&h.r);
+    h.index(&[&m]);
+    let l = h.lineage(&m, "a.py", "h");
+    assert_eq!(l, LineageId::derive(&h.oid(&fc), "a.py", "h"));
+    let at_m: Vec<(LineageId, EventKind)> = h
+        .events_at(&m, &m)
+        .into_iter()
+        .map(|e| (e.lineage, e.kind))
+        .collect();
+    assert_eq!(at_m, [(l, BodyChanged)]);
+    let created = h
+        .events(l)
+        .into_iter()
+        .filter(|e| e.kind == Created)
+        .count();
+    assert_eq!(created, 1);
+}
+
+#[test]
+fn a_rewritten_branch_definition_does_not_depend_on_indexing_order() {
+    let r = TestRepo::new();
+    let (fc, main, m) = branch_definition_rewritten_at_merge(&r);
+    let repo = Repo::discover(r.path()).unwrap();
+    let id = |hex: &str| repo.resolve(hex).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let results: Vec<Vec<Event>> = three_orders(&repo, &dir, &id(&fc), &id(&main), &[id(&m)])
+        .iter()
+        .map(|store| {
+            let l = lineage_in(&repo, store, &id(&m), "a.py", "h");
+            events_at(&repo, store, l, &id(&m)).unwrap()
+        })
+        .collect();
+    assert_eq!(results[0].len(), 2, "{:#?}", results[0]);
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[0], results[2]);
 }

@@ -472,6 +472,17 @@ fn descendant<S: Store + LineageStore>(
                 lineages[o.file].push(lineage);
             }
             Origin::Created { copied_from } => {
+                if is_merge
+                    && let Some((lineage, same_shape)) =
+                        versions.lineage_at_address(repo, store, graph, (path, lang), def)?
+                {
+                    // Any `copied_from` is dropped: it continues that parent's lineage.
+                    if !same_shape {
+                        events.add(lineage, EventKind::BodyChanged, path, name, |_| {});
+                    }
+                    lineages[o.file].push(lineage);
+                    continue;
+                }
                 let lineage = LineageId::derive(commit, path, name);
                 events.add(lineage, EventKind::Created, path, name, |e| {
                     e.copied_from = copied_from.map(|(f, i)| old.files[f].lineages[i]);
