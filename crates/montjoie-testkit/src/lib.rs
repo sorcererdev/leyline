@@ -1,15 +1,28 @@
 //! Builds small git repositories for tests, isolated from the machine's git configuration.
 
 use std::cell::Cell;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
+
+/// 2026-01-01T00:00:00Z in seconds since the epoch: the date of a first commit.
+const START: u64 = 1_767_225_600;
 
 /// A throwaway git repository with reproducible commit ids.
 pub struct TestRepo {
     dir: TempDir,
     commits: Cell<u32>,
+}
+
+/// One commit of a history written by [`TestRepo::import`]: its parents, as positions
+/// of earlier commits in the same call, and every file of its tree as (path, contents).
+/// No parent makes a root commit; two or more make a merge, the first being the first
+/// parent.
+pub struct Snapshot {
+    pub parents: Vec<usize>,
+    pub files: Vec<(String, String)>,
 }
 
 impl Default for TestRepo {
@@ -201,13 +214,115 @@ impl TestRepo {
         id
     }
 
+    /// Writes a whole history in one `git fast-import` run, which is far faster than a
+    /// commit at a time: each commit has exactly the given tree and parents, so a merge
+    /// is whatever resolution the caller chose. Returns the full commit ids, index for
+    /// index.
+    ///
+    /// Commit `n` is dated 2026-01-01T00:00:00Z plus `n` hours whatever the repository
+    /// already holds, so the ids depend on the history alone. No branch is checked out
+    /// and the working tree is left alone; the branch `imported` is the last commit.
+    /// Paths must be plain (no newline, no leading double quote).
+    pub fn import(&self, commits: &[Snapshot]) -> Vec<String> {
+        self.import_all(&[commits]).remove(0)
+    }
+
+    /// [`TestRepo::import`] for several histories in one run: each has the ids it would
+    /// have alone, and its parents are positions within it.
+    pub fn import_all(&self, histories: &[&[Snapshot]]) -> Vec<Vec<String>> {
+        const BRANCH: &str = "refs/heads/imported";
+        let mut stream: Vec<u8> = Vec::new();
+        // A commit's mark is its position over all the histories, from 1.
+        let mut firsts = Vec::with_capacity(histories.len());
+        let mut mark = 0;
+        for commits in histories {
+            let first = mark + 1;
+            firsts.push(first);
+            for (n, c) in commits.iter().enumerate() {
+                mark += 1;
+                let who = format!(
+                    "Test <test@example.invalid> {} +0000",
+                    START + n as u64 * 3600
+                );
+                let message = format!("c{n}");
+                if c.parents.is_empty() {
+                    // Without this the commit would follow the branch's last one.
+                    writeln!(stream, "reset {BRANCH}").unwrap();
+                }
+                writeln!(stream, "commit {BRANCH}").unwrap();
+                writeln!(stream, "mark :{mark}").unwrap();
+                writeln!(stream, "author {who}").unwrap();
+                writeln!(stream, "committer {who}").unwrap();
+                writeln!(stream, "data {}\n{message}", message.len()).unwrap();
+                for (k, p) in c.parents.iter().enumerate() {
+                    assert!(*p < n, "commit {n} names parent {p}, which is not earlier");
+                    let word = if k == 0 { "from" } else { "merge" };
+                    writeln!(stream, "{word} :{}", first + p).unwrap();
+                }
+                writeln!(stream, "deleteall").unwrap();
+                for (path, contents) in &c.files {
+                    assert!(
+                        !path.contains('\n') && !path.starts_with('"'),
+                        "path {path:?} needs quoting"
+                    );
+                    writeln!(stream, "M 100644 inline {path}").unwrap();
+                    writeln!(stream, "data {}", contents.len()).unwrap();
+                    stream.extend_from_slice(contents.as_bytes());
+                    stream.push(b'\n');
+                }
+                stream.push(b'\n');
+            }
+        }
+        let marks = self.path().join(".git").join("import-marks");
+        // `--force`: a second import moves the branch to an unrelated commit.
+        let mut child = self
+            .command(&["fast-import", "--quiet", "--force"])
+            .arg(format!("--export-marks={}", marks.display()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run git fast-import");
+        // With `--quiet` git prints nothing while it reads, so no pipe fills up.
+        child
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(&stream)
+            .expect("write the fast-import stream");
+        let out = child.wait_with_output().expect("wait for git fast-import");
+        assert!(
+            out.status.success(),
+            "git fast-import failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut by_mark = vec![String::new(); mark];
+        for line in std::fs::read_to_string(&marks)
+            .expect("read the marks file")
+            .lines()
+        {
+            let (m, id) = line.split_once(' ').expect("a mark and an id");
+            let m: usize = m[1..].parse().expect("a numbered mark");
+            by_mark[m - 1] = id.to_string();
+        }
+        assert!(
+            by_mark.iter().all(|id| !id.is_empty()),
+            "a commit has no mark"
+        );
+        histories
+            .iter()
+            .zip(firsts)
+            .map(|(commits, first)| by_mark[first - 1..first - 1 + commits.len()].to_vec())
+            .collect()
+    }
+
     /// The next fixed date: 2026-01-01T00:00:00Z, then one hour later each time.
     fn next_date(&self) -> String {
         let n = self.commits.get();
         self.commits.set(n + 1);
         // Raw epoch seconds (2026-01-01T00:00:00Z plus n hours), so long histories
         // never produce an invalid calendar date.
-        format!("@{} +0000", 1_767_225_600u64 + u64::from(n) * 3600)
+        format!("@{} +0000", START + u64::from(n) * 3600)
     }
 
     /// Runs git in the repository and returns trimmed stdout; panics on failure.
