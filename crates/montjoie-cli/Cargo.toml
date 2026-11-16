@@ -8,6 +8,10 @@ publish.workspace = true
 name = "montjoie"
 path = "src/main.rs"
 
+[features]
+# Lets environment variables replace some matcher constants, for tuning runs only.
+tuning = ["montjoie-history/tuning"]
+
 [dependencies]
 montjoie-lang = { path = "../montjoie-lang" }
 montjoie-store = { path = "../montjoie-store" }

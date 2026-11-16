@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Lets environment variables replace some constants, for tuning runs only.
+tuning = []
+
 [dependencies]
 montjoie-lang = { path = "../montjoie-lang" }
 montjoie-store = { path = "../montjoie-store" }
