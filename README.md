@@ -149,13 +149,15 @@ Not reported yet: changes through a dependency (part 3).
 
 `montjoie dupes [PATH]` (`--at REV`) lists exact copies at a revision: definitions with
 the same `tree` (the same code all the way down, members included), of the same kind, at
-least 20 items long, not modules. It indexes the history first. A definition inside a
-container that is itself copied is not listed again, so an identical class is one group,
-not one per method. Groups come largest first (items repeated: size times copies less
-one); the number after `size` is the length of one copy, then the first 12 hex digits of
-the `tree`. `PATH` keeps the groups with a copy under it, read as `defs` reads it. The
-last line is always printed. For a repository with a function copied into three files
-and another copied into two:
+least 20 items long, not modules. A definition's size here is its whole size: its own
+items and everything inside it. It indexes the history first. A group whose copies all lie
+inside copied containers is not listed, so an identical class is one group, not one per
+method; a group that also has a copy outside such containers lists them all. Groups come
+largest first (items repeated: size times copies less one, copies inside copied containers
+counting as one); the number after `size` is the length of one copy, then the first 12 hex
+digits of the `tree`. `PATH` keeps the groups with a copy under it, read as `defs` reads
+it. The last line is always printed. For a repository with a function copied into three
+files and another copied into two:
 
 ```console
 $ montjoie dupes

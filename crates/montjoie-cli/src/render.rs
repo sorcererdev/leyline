@@ -139,7 +139,7 @@ pub struct DiffJson {
 #[derive(Serialize)]
 pub struct DupeGroupJson {
     pub tree: String,
-    pub size: u32,
+    pub size: u64,
     pub definitions: Vec<String>,
 }
 

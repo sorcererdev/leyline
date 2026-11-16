@@ -268,9 +268,11 @@ by `to`, the others by the address at `B` (`address` for objects).
 
 Indexes the history reachable from `REV` (default `HEAD`), then lists the groups of
 exact copies at it. A group is two or more definitions with the same `tree`, of the same
-kind, none of them a module, each of at least 20 items (`size`). A definition inside a
-container that is itself in a group, at any depth, is not listed again. `PATH` is read as
-for `defs` and keeps the groups with at least one definition under it; a `PATH` that
+kind, none of them a module, each of at least 20 items. `size` is a definition's whole
+size: its own `size` (as in `defs`) plus the whole size of every definition inside it, at
+any depth. A group whose every definition is inside a container that is itself in a group
+is not listed; otherwise all its definitions are. `PATH` is read as for `defs` and keeps
+the groups with at least one definition under it; a `PATH` that
 matches no indexed file writes the same line to stderr and gives an empty `groups`.
 
 ```json
@@ -290,9 +292,10 @@ matches no indexed file writes the same line to stderr and gives an empty `group
 }
 ```
 
-`groups` are ordered by `size * (definitions - 1)`, largest first, then by the first
-address; `definitions` are in address order. `items_duplicated` is the sum of
-`size * (definitions - 1)` over `groups`.
+`groups` are ordered by `size * (copies - 1)`, largest first, then by the first address;
+`definitions` are in address order. `copies` is the number of definitions, with those
+inside a grouped container counted as one in all (their container's group already counts
+them). `items_duplicated` is the sum of `size * (copies - 1)` over `groups`.
 
 ## Hash input
 

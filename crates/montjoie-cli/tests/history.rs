@@ -948,10 +948,7 @@ fn func(name: &str, lines: usize) -> String {
 
 /// A class with the given methods, each of `lines` statements.
 fn class_of(methods: &[(&str, usize)]) -> String {
-    // Attributes make the shell itself big enough to be reported (members are not in it).
-    let mut s = "class Importer:\n    columns = [\"id\", \"name\", \"total\", \"currency\", \"date\"]\n    \
-                 limits = {\"rows\": 100, \"width\": 80, \"depth\": 3}\n"
-        .to_string();
+    let mut s = "class Importer:\n".to_string();
     for (name, lines) in methods {
         s.push_str(&format!("    def {name}(self, row):\n"));
         for i in 0..*lines {
@@ -975,6 +972,16 @@ fn size_and_tree(r: &TestRepo, address: &str) -> (u64, String) {
         d["size"].as_u64().unwrap(),
         d["tree"].as_str().unwrap()[..12].to_string(),
     )
+}
+
+/// The size of a class with its methods: the sum of the stored sizes of each.
+fn whole_size(r: &TestRepo, class: &str, methods: &[&str]) -> u64 {
+    let (own, _) = size_and_tree(r, class);
+    methods
+        .iter()
+        .map(|m| size_and_tree(r, &format!("{class}.{m}")).0)
+        .sum::<u64>()
+        + own
 }
 
 fn copies_repo() -> TestRepo {
@@ -1043,12 +1050,41 @@ fn an_identical_class_is_one_group_not_one_per_method() {
     r.write("a.py", class_of(&[("load", 3), ("save", 4)]));
     r.write("b.py", class_of(&[("load", 3), ("save", 4)]));
     r.commit("twins");
-    let (size, tree) = size_and_tree(&r, "a.py:Importer");
+    let (own, tree) = size_and_tree(&r, "a.py:Importer");
+    assert!(own < 20);
+    let size = whole_size(&r, "a.py:Importer", &["load", "save"]);
+    assert!(size >= 20);
     assert_eq!(
         run(&r, &["dupes"]).stdout,
         format!(
             "2 copies, size {size}  {tree}\n  a.py:Importer\n  b.py:Importer\n\
              1 group, 2 definitions, {size} items duplicated\n"
+        )
+    );
+}
+
+#[test]
+fn a_group_with_a_free_member_lists_the_nested_ones_and_counts_them_once() {
+    let r = TestRepo::new();
+    r.write("a.py", class_of(&[("load", 3), ("save", 4)]));
+    r.write("a2.py", class_of(&[("load", 3), ("save", 4)]));
+    r.write(
+        "b.py",
+        "class Other:\n".to_string() + &class_of(&[("load", 3), ("zap", 6)])[17..],
+    );
+    r.commit("one free copy");
+    let class = whole_size(&r, "a.py:Importer", &["load", "save"]);
+    let (load, load_tree) = size_and_tree(&r, "a.py:Importer.load");
+    let (_, class_tree) = size_and_tree(&r, "a.py:Importer");
+    assert!(class > load);
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        format!(
+            "2 copies, size {class}  {class_tree}\n  a.py:Importer\n  a2.py:Importer\n\
+             3 copies, size {load}  {load_tree}\n  a.py:Importer.load\n  a2.py:Importer.load\n  \
+             b.py:Other.load\n\
+             2 groups, 5 definitions, {} items duplicated\n",
+            class + load
         )
     );
 }
