@@ -32,40 +32,38 @@ fn names(name: &str, target: &str) -> bool {
 
 /// The definitions the first matching tier selects: an exact address; a name or its last
 /// `.` segment, ordinals aside; a hex prefix of a shape or skeleton.
-fn resolve<'a>(defs: &'a [DefAt], target: &str) -> Vec<&'a DefAt> {
-    let by_address: Vec<_> = defs
-        .iter()
-        .filter(|d| address(&d.path, &d.def.name) == target)
-        .collect();
+fn resolve(defs: &[DefAt], target: &str) -> Vec<usize> {
+    let pick = |keep: &dyn Fn(&DefAt) -> bool| -> Vec<usize> {
+        (0..defs.len()).filter(|&i| keep(&defs[i])).collect()
+    };
+    let by_address = pick(&|d| address(&d.path, &d.def.name) == target);
     if !by_address.is_empty() {
         return by_address;
     }
-    let by_name: Vec<_> = defs.iter().filter(|d| names(&d.def.name, target)).collect();
+    let by_name = pick(&|d| names(&d.def.name, target));
     if !by_name.is_empty() || !is_hex_prefix(target) {
         return by_name;
     }
     let prefix = target.to_ascii_lowercase();
-    defs.iter()
-        .filter(|d| {
-            d.def.shape.to_hex().starts_with(&prefix)
-                || d.def.skeleton.to_hex().starts_with(&prefix)
-        })
-        .collect()
+    pick(&|d| {
+        d.def.shape.to_hex().starts_with(&prefix) || d.def.skeleton.to_hex().starts_with(&prefix)
+    })
 }
 
 /// The one definition `target` names; exit code 2 with the candidates when it names none
 /// or several.
-pub fn pick<'a>(defs: &'a [DefAt], target: &str) -> Result<&'a DefAt, Failure> {
+pub fn pick(defs: &[DefAt], target: &str) -> Result<usize, Failure> {
     let found = resolve(defs, target);
     match found.as_slice() {
         [] => Err(Failure {
             code: 2,
             message: format!("no definition matches {}", clean(target)),
         }),
-        [one] => Ok(one),
+        [one] => Ok(*one),
         many => {
             let mut message = format!("{} matches {} definitions:", clean(target), many.len());
-            for m in many {
+            for &m in many {
+                let m = &defs[m];
                 message.push_str("\n  ");
                 message.push_str(&clean(&address(&m.path, &m.def.name)));
             }
@@ -75,7 +73,7 @@ pub fn pick<'a>(defs: &'a [DefAt], target: &str) -> Result<&'a DefAt, Failure> {
 }
 
 pub fn run(ix: Indexed, target: &str, as_json: bool) -> Result<String, Failure> {
-    let d = pick(&ix.defs, target)?;
+    let d = &ix.defs[pick(&ix.defs, target)?];
     let lineage = ix
         .lineages
         .as_ref()

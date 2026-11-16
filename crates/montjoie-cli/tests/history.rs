@@ -482,3 +482,151 @@ fn an_absolute_path_through_a_symlink_to_a_deleted_file_resolves() {
     assert!(out.stdout.contains("src/gone.py:f"), "{}", out.stdout);
     assert!(!out.stdout.contains("kept"), "{}", out.stdout);
 }
+
+const TWO: &str =
+    "def f(x):\n    y = x + 1\n    return y * 2\n\ndef g(x):\n    z = x - 1\n    return z * 3\n";
+
+#[test]
+fn copied_from_names_the_address_at_the_copy_not_a_later_one() {
+    let r = TestRepo::new();
+    let body = "(x):\n    y = x + 1\n    for i in range(y):\n        y += i\n    return y * 2\n";
+    let keep = "def keep(a, b):\n    return a - b\n";
+    r.write("a.py", format!("{keep}\ndef f{body}"));
+    r.commit("create f");
+    // The copy's source is found among the files the commit touches.
+    r.write("a.py", format!("{keep}\n# touched\ndef f{body}"));
+    r.write("b.py", format!("def f{body}"));
+    let c2 = r.commit("copy f to b.py");
+    r.write("a.py", format!("{keep}\n# touched\ndef renamed{body}"));
+    r.commit("rename the original");
+    let out = run(&r, &["lineage", "b.py:f"]).stdout;
+    let id = lineage_id(&c2, "b.py", "f");
+    assert_eq!(
+        out,
+        format!(
+            "lineage {}  b.py:f\n2026-01-01  {}  created as b.py:f, copied from a.py:f\n",
+            id.short(),
+            &c2[..7]
+        )
+    );
+}
+
+#[test]
+fn a_deletion_a_merge_did_not_keep_is_said_so() {
+    let r = TestRepo::new();
+    r.write("a.py", TWO);
+    let c1 = r.commit("base");
+    r.branch("feat");
+    r.switch("feat");
+    r.write("a.py", "def f(x):\n    y = x + 1\n    return y * 2\n");
+    r.commit("feat deletes g");
+    r.switch("main");
+    let edited = TWO.replace("z * 3", "z * 4");
+    r.write("a.py", &edited);
+    let c3 = r.commit("main edits g");
+    r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("a.py", &edited);
+    });
+    let out = run(&r, &["lineage", "g"]).stdout;
+    let id = lineage_id(&c1, "a.py", "g");
+    assert!(
+        out.starts_with(&format!(
+            "lineage {}  a.py:g\n2026-01-01  {}  created as a.py:g\n",
+            id.short(),
+            &c1[..7]
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("{}  body changed\n", &c3[..7])),
+        "{out}"
+    );
+    assert!(
+        out.contains("  deleted on a branch; a merge kept it\n"),
+        "{out}"
+    );
+    assert!(!out.contains("  deleted\n"), "{out}");
+    let json = run(&r, &["lineage", "g", "--json"]).stdout;
+    assert!(json.contains("\"kind\": \"deleted\""), "{json}");
+}
+
+#[test]
+fn an_edit_on_an_unmerged_branch_is_not_shown() {
+    let r = TestRepo::new();
+    r.write("a.py", TWO);
+    let c1 = r.commit("base");
+    r.branch("feat");
+    r.switch("feat");
+    r.write("a.py", TWO.replace("y * 2", "y * 5"));
+    r.commit("feat edits f");
+    r.switch("main");
+    r.write("b.py", "def h():\n    return 1\n");
+    r.commit("main moves on");
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    run_in(&store, &r, &["index", "main", "feat"], 0);
+    let out = run_in(&store, &r, &["lineage", "f", "--at", "main"], 0).stdout;
+    let id = lineage_id(&c1, "a.py", "f");
+    assert_eq!(
+        out,
+        format!(
+            "lineage {}  a.py:f\n2026-01-01  {}  created as a.py:f\n",
+            id.short(),
+            &c1[..7]
+        )
+    );
+}
+
+#[test]
+fn all_shows_moved_with_its_container() {
+    let a = "class A:\n    def m(self):\n        return self.x + 1\n";
+    let r = TestRepo::new();
+    r.write("a.py", a);
+    let c1 = r.commit("create");
+    r.write("a.py", a.replace("class A", "class B"));
+    let c2 = r.commit("rename the class");
+    let id = lineage_id(&c1, "a.py", "A.m");
+    let head = format!("lineage {}  a.py:B.m\n", id.short());
+    let created = format!("2026-01-01  {}  created as a.py:A.m\n", &c1[..7]);
+    assert_eq!(
+        run(&r, &["lineage", "B.m"]).stdout,
+        format!("{head}{created}")
+    );
+    assert_eq!(
+        run(&r, &["lineage", "B.m", "--all"]).stdout,
+        format!(
+            "{head}{created}2026-01-01  {}  moved with its container to a.py:B.m\n",
+            &c2[..7]
+        )
+    );
+}
+
+#[test]
+fn a_hostile_file_name_is_escaped_in_human_output_and_exact_in_json() {
+    let r = TestRepo::new();
+    r.write("we\nird.py", "def f():\n    return 1\n");
+    r.commit("odd name");
+    let out = run(&r, &["lineage", "f"]).stdout;
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(out.contains("  we\\nird.py:f\n"), "{out}");
+    assert!(out.contains("created as we\\nird.py:f\n"), "{out}");
+    let v: Value = serde_json::from_str(&run(&r, &["lineage", "f", "--json"]).stdout).unwrap();
+    assert_eq!(v["address"], "we\nird.py:f");
+    assert_eq!(v["events"][0]["address"], "we\nird.py:f");
+}
+
+#[test]
+fn the_readme_lineage_example_is_real_output() {
+    let (r, _) = invoice_history();
+    let out = run(&r, &["lineage", "cancel_invoice"]);
+    let readme =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+    let block = format!(
+        "$ montjoie lineage cancel_invoice\n{}{}```",
+        out.stderr, out.stdout
+    );
+    assert!(
+        readme.contains(&block),
+        "README is stale; real output:\n{block}"
+    );
+}

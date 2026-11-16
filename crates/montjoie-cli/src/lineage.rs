@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use montjoie_history::{Error, events_at};
+use montjoie_history::{CommitId, Error, events_at};
 use montjoie_lang::address;
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
 
@@ -61,19 +61,19 @@ fn container(name: &str) -> &str {
 }
 
 /// Where `source` lived when `e` copied it: its address after its last event before the
-/// commit of `e`.
+/// commit of `e`, among that commit and its ancestors. The source existed in a parent, so
+/// it has such an event; `None` if it somehow has none.
 fn copy_source(
     env: &Env,
     store: &SqliteStore,
     e: &Event,
     source: LineageId,
-    at: &montjoie_history::CommitId,
-) -> Result<String, Failure> {
-    let events = events_at(&env.repo, store, source, at)?;
+) -> Result<Option<String>, Failure> {
+    let events = events_at(&env.repo, store, source, &CommitId(e.commit.clone()))?;
     Ok(events
         .iter()
         .rfind(|o| o.commit != e.commit)
-        .map_or_else(|| source.short(), event_address))
+        .map(event_address))
 }
 
 /// What happened, as one line of text.
@@ -109,7 +109,9 @@ fn describe(e: &Event, copied: Option<&str>) -> String {
             format!("moved with its container to {}", event_address(e))
         }
         EventKind::Reordered => "members reordered".to_string(),
-        EventKind::Deleted => "deleted".to_string(),
+        // The definition exists at REV, so a deletion in its list was made on a branch
+        // that a merge did not follow.
+        EventKind::Deleted => "deleted on a branch; a merge kept it".to_string(),
     };
     if let Some(score) = e.guess {
         text.push_str(&format!("  (guess {score:.2})"));
@@ -126,12 +128,9 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
             .into_iter()
             .map(|t| (t.def, t.lineage))
             .unzip();
-    let chosen = pick(&defs, target)?;
-    let lineage = defs
-        .iter()
-        .position(|d| std::ptr::eq(d, chosen))
-        .map(|i| lineages[i])
-        .ok_or_else(|| Failure::error("definition is out of range"))?;
+    let at_index = pick(&defs, target)?;
+    let chosen = &defs[at_index];
+    let lineage = lineages[at_index];
     let here = address(&chosen.path, &chosen.def.name);
     let events = events_at(&env.repo, &store, lineage, &commit)?;
 
@@ -147,7 +146,7 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
     let mut copies: Vec<Option<String>> = Vec::new();
     for e in &events {
         copies.push(match e.copied_from {
-            Some(source) => Some(copy_source(env, &store, e, source, &commit)?),
+            Some(source) => copy_source(env, &store, e, source)?,
             None => None,
         });
     }

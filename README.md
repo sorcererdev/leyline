@@ -97,11 +97,12 @@ lineage cc4708d26927  src/billing/commands.py:cancel_invoice
 2026-01-01  a30de69  identifiers changed: total -> amount
 ```
 
-All four take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to find the
-repository from another directory. `defs` and `show` first index the commit and report it on
-stderr; `index` and `lineage` report the history they indexed. In human output and in messages, control characters in paths, names and source
-text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send
-an escape sequence to the terminal; JSON carries every string exactly.
+All four take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
+find the repository from another directory. `defs` and `show` first index the commit
+and report it on stderr; `index` and `lineage` report the history they indexed. In
+human output and in messages, control characters in paths, names and source text are
+shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send an
+escape sequence to the terminal; JSON carries every string exactly.
 
 The store is a cache, safe to delete. It lives at `montjoie/store.db` inside the git
 common directory (`.git/montjoie/store.db`, shared by linked worktrees); `--store PATH`

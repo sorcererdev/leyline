@@ -164,8 +164,12 @@ JSON, which always carries every event.
 - `renaming`: `[old, new]` pairs of identifiers, for `identifiers_changed`; otherwise `[]`.
 - `copied_from`: for `created`, the 32-hex lineage id of the definition it was copied
   from, or `null`.
-- `guess`: the similarity score (a number below 1) when a similarity guess linked the
-  definition to its earlier self, else `null`.
+- `guess`: the similarity score (greater than 0 and at most 1) when a similarity guess
+  linked the definition to its earlier self, else `null`.
+
+A `deleted` event in the list of a definition that exists at `REV` was made on a branch
+whose deletion a later merge did not keep; the human output says so (`deleted on a
+branch; a merge kept it`).
 
 Events of one commit come in the order they were recorded. The human output shows the
 same events, leaving out `references_updated` and `moved_with_parent` unless `--all`.
