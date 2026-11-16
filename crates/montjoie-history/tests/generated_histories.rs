@@ -35,8 +35,9 @@
 //! two definitions of one name in a file (`f` and `f#2`); a method that moves from
 //! one class to another, or is renamed (a class's methods are fixed by its body);
 //! files in subdirectories; a language other than Python; a merge that names the same
-//! parent twice; and a definition that refers to another (so no rename leaves
-//! `references_updated` behind). The members whose order a merge changes are the
+//! parent twice; and a definition that refers to another in any way but a call by
+//! name that nothing checks (`Body::Calls`; the plain rename leaves such calls as
+//! they are, the rename with users renames them). The members whose order a merge changes are the
 //! definitions of a file (its module is their container), never a class's methods.
 
 mod common;
@@ -102,16 +103,41 @@ enum Body {
     Loop(u8, u8),
     /// A class with methods, so that some definitions have members.
     Class(u8, u8),
+    /// A function that calls the function of another name (one of [`NAMES`], defined
+    /// or not), so that a rename can be followed by its users.
+    Calls(&'static str, u8),
 }
 
 impl Body {
     fn random(rng: &mut Rng) -> Body {
         let variant = 1 + rng.below(4) as u8;
         match rng.below(20) {
-            0..7 => Body::Tiny(variant),
-            7..14 => Body::Three(rng.below(3) as u8, variant),
-            14..17 => Body::Loop(rng.below(2) as u8, variant),
-            _ => Body::Class(rng.below(2) as u8, variant),
+            0..5 => Body::Tiny(variant),
+            5..10 => Body::Three(rng.below(3) as u8, variant),
+            10..13 => Body::Loop(rng.below(2) as u8, variant),
+            13..15 => Body::Class(rng.below(2) as u8, variant),
+            _ => Body::Calls(rng.pick(&NAMES), variant),
+        }
+    }
+
+    /// What makes two bodies different code: the structure, not the literal in it.
+    fn structure(self) -> (u8, u8) {
+        match self {
+            Body::Tiny(_) => (0, 0),
+            Body::Three(kind, _) => (1, kind),
+            Body::Loop(kind, _) => (2, kind),
+            Body::Class(kind, _) => (3, kind),
+            Body::Calls(..) => (4, 0),
+        }
+    }
+
+    /// A body of another structure, that calls nothing: a rewrite.
+    fn rewritten(self, rng: &mut Rng) -> Body {
+        loop {
+            let new = Body::random(rng);
+            if new.structure() != self.structure() && !matches!(new, Body::Calls(..)) {
+                return new;
+            }
         }
     }
 
@@ -127,6 +153,7 @@ impl Body {
                     Body::Three(kind, _) => Body::Three(kind, variant),
                     Body::Loop(kind, _) => Body::Loop(kind, variant),
                     Body::Class(kind, _) => Body::Class(kind, variant),
+                    Body::Calls(name, _) => Body::Calls(name, variant),
                 }
             };
             if new != self {
@@ -159,6 +186,9 @@ impl Body {
             Body::Class(_, v) => format!(
                 "class {name}:\n    def check(self, n):\n        over = n > {v}\n        return over\n"
             ),
+            Body::Calls(callee, v) => {
+                function(format!("    extra = {v}\n    return {callee}() + extra\n"))
+            }
         }
     }
 }
@@ -232,13 +262,15 @@ fn merge_bases(anc: &[BTreeSet<usize>], a: usize, b: usize) -> usize {
 
 /// What a sweep generated and what the index recorded for it, counted by these names,
 /// to show the sweep is not vacuous.
-const COUNTED: [&str; 33] = [
+const COUNTED: [&str; 35] = [
     "histories",
     "commits",
     "roots",
     // Steps, on a branch or (some, see below) at a merge.
     "edits",
     "renames",
+    // A function renamed and rewritten, its users renamed with it, in one commit.
+    "renames with users",
     "function moves",
     "function deletions",
     "function additions",
@@ -275,6 +307,9 @@ const COUNTED: [&str; 33] = [
     "other events at a merge",
     // Pairs of commits whose semantic diff was checked.
     "diffs checked",
+    // Stored links with a guess under 0.5, which only the last pass makes (pass 3
+    // links at 0.55 or more, containers at 0.5 or more).
+    "low guesses",
 ];
 
 struct Shape([u32; COUNTED.len()]);
@@ -289,6 +324,11 @@ impl Shape {
     fn count(&mut self, name: &str) -> &mut u32 {
         let i = COUNTED.iter().position(|n| *n == name);
         &mut self.0[i.unwrap_or_else(|| panic!("nothing is counted as {name}"))]
+    }
+
+    fn get(&self, name: &str) -> u32 {
+        let i = COUNTED.iter().position(|n| *n == name);
+        self.0[i.unwrap_or_else(|| panic!("nothing is counted as {name}"))]
     }
 
     fn add(&mut self, other: &Shape) {
@@ -406,14 +446,60 @@ impl Generator {
     /// One step on a branch; `None` when the step chosen does not apply to this tree.
     fn step(&mut self, tree: &mut Tree) -> Option<String> {
         match self.rng.below(100) {
-            0..22 => {
+            0..16 => {
                 let (path, i) = self.some_function(tree)?;
                 let f = &mut tree.get_mut(path)?[i];
                 f.body = f.body.edited(&mut self.rng);
                 *self.shape.count("edits") += 1;
                 Some(format!("edit {path}:{}", f.name))
             }
-            22..32 => {
+            16..25 => {
+                // A function gets another name and another structure, and every
+                // definition that calls it calls the new name: only a name nothing
+                // in the tree has, and a name no other definition has, so that the
+                // old name is gone and the new one is new.
+                let all = || tree.values().flatten();
+                // The functions some other definition calls, whose name is theirs alone.
+                let called: Vec<(&'static str, usize)> = tree
+                    .iter()
+                    .flat_map(|(path, file)| (0..file.len()).map(|i| (*path, i)))
+                    .filter(|(path, i)| {
+                        let f = tree[path][*i];
+                        !matches!(f.body, Body::Calls(..))
+                            && all().filter(|g| g.name == f.name).count() == 1
+                            && all().any(|g| matches!(g.body, Body::Calls(c, _) if c == f.name))
+                    })
+                    .collect();
+                if called.is_empty() {
+                    return None;
+                }
+                let (path, i) = self.rng.pick(&called);
+                let old = tree[path][i];
+                let free: Vec<&'static str> = NAMES
+                    .iter()
+                    .copied()
+                    .filter(|n| all().all(|f| f.name != *n))
+                    .collect();
+                if free.is_empty() {
+                    return None;
+                }
+                let name = self.rng.pick(&free);
+                for file in tree.values_mut() {
+                    for f in file.iter_mut() {
+                        if let Body::Calls(c, v) = f.body
+                            && c == old.name
+                        {
+                            f.body = Body::Calls(name, v);
+                        }
+                    }
+                }
+                let f = &mut tree.get_mut(path)?[i];
+                f.name = name;
+                f.body = old.body.rewritten(&mut self.rng);
+                *self.shape.count("renames with users") += 1;
+                Some(format!("rewrite and rename {path}:{} to {name}", old.name))
+            }
+            25..32 => {
                 let (path, i) = self.some_function(tree)?;
                 let name = self.free_name(&tree[path])?;
                 let f = &mut tree.get_mut(path)?[i];
@@ -1105,6 +1191,14 @@ fn verify(
             }
         }
         let found = answers(repo, &store, seen, deep).map_err(|e| fail(ENGINE, e))?;
+        if n == 0 {
+            let low = found
+                .stored
+                .iter()
+                .filter(|e| e.guess.is_some_and(|g| g < 0.5))
+                .count();
+            *shape.count("low guesses") += low as u32;
+        }
         // Invariant 3 looked at the lineages some commit holds: no event is on another.
         if found.stored.len() != written as usize {
             return Err(fail(
@@ -1489,7 +1583,13 @@ fn generated_histories_keep_the_four_invariants() {
     }
     // In this process, on this thread: a fixed amount of work, whatever the machine.
     match run(&quick_seeds(), false) {
-        Ok(shape) => print_and_check(&shape, true),
+        Ok(shape) => {
+            assert!(
+                shape.get("low guesses") > 0,
+                "no generated commit exercised the last pass"
+            );
+            print_and_check(&shape, true);
+        }
         Err((_, failure)) => panic!("{failure}"),
     }
 }

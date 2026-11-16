@@ -1422,3 +1422,147 @@ fn the_readme_dupes_example_is_real_output() {
         "README is stale; real output:\n{block}"
     );
 }
+
+/// A function and its rewrite under another name: they keep their parameters and their
+/// last lines, too little for the similarity pass to link them on its own.
+const FETCH_ROWS: &str = "def fetch_rows(conn, table, limit):\n    cursor = conn.cursor()\n    \
+                          cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    \
+                          cursor.close()\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
+const LOAD_TABLE: &str = "def load_table(conn, table, limit):\n    rows = []\n    for line in open(table):\n        \
+                          if line.strip():\n            rows.append(line.split(\",\"))\n    \
+                          if limit:\n        rows = rows[:limit]\n    return rows\n";
+
+/// A caller of `callee`, named `name`.
+fn caller(name: &str, callee: &str) -> String {
+    format!(
+        "def {name}(conn):\n    rows = {callee}(conn, \"orders\", 10)\n    print(len(rows), \"rows\")\n    return rows\n"
+    )
+}
+
+/// A file of the function and its two callers.
+fn rows_file(function: &str, callee: &str) -> String {
+    [
+        function,
+        &caller("report", callee),
+        &caller("summary", callee),
+    ]
+    .join("\n\n")
+}
+
+/// The events of `target` at `at`, parsed.
+fn events_json(r: &TestRepo, store: &std::path::Path, target: &str, at: &str) -> Vec<Value> {
+    let out = run_in(store, r, &["lineage", target, "--at", at, "--json"], 0).stdout;
+    let v: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    v["events"].as_array().unwrap().clone()
+}
+
+/// The guess of the pass that follows what the users of a name did: set, and under
+/// the 0.55 that the similarity pass links at (so that no other pass made the link).
+fn low_guess(event: &Value) -> f64 {
+    let g = event["guess"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("no guess on {event}"));
+    assert!(
+        g < 0.55,
+        "a guess of {g} is a link some other pass makes: {event}"
+    );
+    g
+}
+
+#[test]
+fn a_rename_its_users_followed_is_a_guess_in_lineage_and_diff() {
+    let r = TestRepo::new();
+    r.write("a.py", rows_file(FETCH_ROWS, "fetch_rows"));
+    let c1 = r.commit("create");
+    r.write("a.py", rows_file(LOAD_TABLE, "load_table"));
+    let c2 = r.commit("rename, rewrite and update the callers");
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+
+    let events = events_json(&r, &store, "a.py:load_table", "HEAD");
+    let kinds: Vec<(&str, &str)> = events
+        .iter()
+        .map(|e| (e["commit"].as_str().unwrap(), e["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (c1.as_str(), "created"),
+            (c2.as_str(), "renamed"),
+            (c2.as_str(), "body_changed")
+        ]
+    );
+    assert_eq!(events[0]["address"], "a.py:fetch_rows");
+    assert_eq!(events[1]["from"], "a.py:fetch_rows");
+    assert_eq!(events[1]["address"], "a.py:load_table");
+    let guess = low_guess(&events[1]);
+    assert_eq!(events[2]["guess"].as_f64(), Some(guess));
+
+    // The callers only swapped a name, and are linked without a guess.
+    for caller in ["report", "summary"] {
+        let events = events_json(&r, &store, &format!("a.py:{caller}"), "HEAD");
+        assert_eq!(events.last().unwrap()["commit"], c2.as_str());
+        assert!(events.iter().all(|e| e["guess"].is_null()), "{events:?}");
+    }
+
+    let out = run_in(&store, &r, &["diff", &c1, &c2, "--json"], 0).stdout;
+    let v: Value = serde_json::from_str(&out).unwrap();
+    // Its content is not identical, so the pair is a `changed` entry that says where
+    // it was, not a `moved` one.
+    assert_eq!(v["moved"], serde_json::json!([]), "{out}");
+    let pair = &v["changed"][0];
+    assert_eq!(pair["address"], "a.py:load_table");
+    assert_eq!(pair["from"], "a.py:fetch_rows");
+    assert_eq!(pair["guess"].as_f64(), Some(guess));
+    let changed: Vec<(&str, &str)> = v["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["address"].as_str().unwrap(), e["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            ("a.py:load_table", "body_changed"),
+            ("a.py:report", "identifiers_changed"),
+            ("a.py:summary", "identifiers_changed"),
+        ],
+        "{out}"
+    );
+    assert_eq!(v["references_updated"], serde_json::json!([]), "{out}");
+}
+
+#[test]
+fn a_guessed_rename_on_a_branch_survives_the_merge() {
+    let r = TestRepo::new();
+    r.write("a.py", rows_file(FETCH_ROWS, "fetch_rows"));
+    r.write("b.py", "def lookup(key):\n    return key.strip().lower()\n");
+    let c1 = r.commit("create");
+    r.branch("feat");
+    r.switch("feat");
+    r.write("a.py", rows_file(LOAD_TABLE, "load_table"));
+    let c2 = r.commit("rename, rewrite and update the callers");
+    r.switch("main");
+    r.write("b.py", "def lookup(key):\n    return key.strip().upper()\n");
+    r.commit("an unrelated change");
+    let merge = r.merge("feat", "merge");
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+
+    let events = events_json(&r, &store, "a.py:load_table", &merge);
+    let kinds: Vec<(&str, &str)> = events
+        .iter()
+        .map(|e| (e["commit"].as_str().unwrap(), e["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (c1.as_str(), "created"),
+            (c2.as_str(), "renamed"),
+            (c2.as_str(), "body_changed")
+        ]
+    );
+    let guess = low_guess(&events[1]);
+    assert_eq!(events[2]["guess"].as_f64(), Some(guess));
+    assert!(events.iter().all(|e| e["commit"] != merge.as_str()));
+}
