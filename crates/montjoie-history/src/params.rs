@@ -10,7 +10,7 @@ pub const MIN_SIZE: u32 = 8;
 
 /// The similarity at or above which two definitions renamed or moved and edited are
 /// linked, as a guess.
-pub const SIMILARITY_THRESHOLD: f64 = 0.6;
+pub const SIMILARITY_THRESHOLD: f64 = 0.55;
 
 /// The score of two definitions with equal skeletons, when their similarity is lower.
 pub const SKELETON_FLOOR: f64 = 0.8;
@@ -73,6 +73,6 @@ mod tests {
                 "EVENTS_VERSION"
             ]
         );
-        assert!(text.starts_with("MIN_SIZE=8\nSIMILARITY_THRESHOLD=0x3fe3333333333333\n"));
+        assert!(text.starts_with("MIN_SIZE=8\nSIMILARITY_THRESHOLD=0x3fe199999999999a\n"));
     }
 }

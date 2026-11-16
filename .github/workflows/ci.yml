@@ -48,6 +48,11 @@ jobs:
           path: target/corpora
           key: corpora-ea15e113f825e8219918bd155ea30e1372ee0e2f-26d48e0634e6ee9cdc0533996db289ce4b430177
       - run: scripts/fetch-corpora.sh
+      # Includes the full-history tests: determinism, the labelled lineage facts (held-out
+      # half), the named Olifant facts, and the history timings (a report only).
       - run: cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture
         env:
           MONTJOIE_REQUIRE_TOOLS: "1"
+      # The one corpus-dependent property test, by exact name: the other ignored tests in
+      # that file are not swept in.
+      - run: cargo test --release -p montjoie-cli --test properties -- --ignored --exact mechanical_rename_property

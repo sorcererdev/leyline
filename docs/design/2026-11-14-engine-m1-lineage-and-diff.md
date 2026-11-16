@@ -300,7 +300,9 @@ Rules that keep matching honest and deterministic:
 - When a container is renamed or moved, its members follow as `moved with parent`.
 
 The similarity measure, the threshold and the minimum size are the builder's calls, under
-the acceptance bar in section 11.
+the acceptance bar in section 11. Their final values, after tuning on the tuning half of
+the labelled facts (part 2): minimum size 8 items, similarity threshold 0.55, skeleton
+floor 0.8, container member overlap 0.5.
 
 **Renames come only from certain links** (part 2). A link made as a guess never supplies a
 rename, in indexing or in the diff: otherwise a change elsewhere could be explained away as
@@ -533,17 +535,34 @@ The corpora:
 
 1. On the held-out half of both labelled sets, at least 90 percent of facts are reported
    correctly, and no incorrect link is reported without the guess label.
+
+   MEASURED (part 2, `labelled_facts_hold`, similarity threshold 0.55): held-out httpx
+   13/15 (0.867), Olifant 14/16 (0.875); tuning half httpx 14/15 (0.933), Olifant 16/16.
+   No incorrect link without the guess label: met (0). 90 percent on the held-out half:
+   **not met**. The four held-out facts missed, each a link the engine did not make:
+   - httpx a7092af `percent_encode` -> `PERCENT`: similarity 0.512, under the threshold;
+   - httpx 910aa90 `RedirectBodyUnavailable` -> `RequestBodyUnavailable`: both size 4,
+     under the minimum size, so never scored (similarity 0.0);
+   - Olifant 64ddfb2 `nameIs` -> `nameMatcher`: similarity 0.218, body rewritten;
+   - Olifant 4d4869f `unitHeader` -> `ownerHeader`: similarity 0.541, under the threshold.
 2. All property tests pass.
-3. Olifant's full history indexes syntactically in under two minutes on a laptop
-   (ESTIMATE), an index with nothing new takes under a second, and `lineage` answers in
-   under 200 ms once indexed.
+3. Olifant's full history indexes syntactically in under two minutes on a laptop, an
+   index with nothing new takes under a second, and `lineage` answers in under 200 ms once
+   indexed.
+
+   MEASURED for the full history (release build, Apple silicon laptop, M1 Max, 8 threads;
+   the binary end to end including process start; cold is `index` into an empty store,
+   warm a second `index` on the same store; `lineage --json` at the pinned commit for 50
+   fixed definitions; part 2, `report_history_timings`): Olifant, 1,038 commits, 11,513
+   events, cold 47.8 s, warm 0.044 s, `lineage` median 75 ms (max 84 ms); httpx at tag
+   0.28.1, 1,499 commits, 15,646 events, cold 17.9 s, warm 0.049 s, `lineage` median 76 ms
+   (max 83 ms). All three targets are met.
 
    MEASURED for one tree, not full history (release build, Apple silicon laptop, M1 Max,
    8 threads; `defs --json` end to end including process start; cold is an empty store,
    warm a second run on the same store; Task 10, `report_timings`): httpx at tag 0.28.1,
    1,304 definitions, cold 0.30 s, warm 0.045 s; Olifant at the pinned commit, 4,092
-   definitions (2,995 Haskell, 1 partial), cold 0.4 to 0.5 s, warm 0.07 s. The full-history
-   figures above stay ESTIMATE until Part 2.
+   definitions (2,995 Haskell, 1 partial), cold 0.4 to 0.5 s, warm 0.07 s.
 4. `montjoie diff` between two httpx releases shows "changed through a dependency"
    grouped by cause, with the dependency half run on bare checkouts.
 5. Haskell support landed with no test of the language's name in the core, and with
