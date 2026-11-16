@@ -477,12 +477,10 @@ struct Fact {
     edited: String,
 }
 
-/// The value of a `key = "value"` line, with `\"` and `\\` unescaped.
-fn toml_string(line: &str, value: &str) -> String {
-    let inner = value
-        .strip_prefix('"')
-        .and_then(|v| v.strip_suffix('"'))
-        .unwrap_or_else(|| panic!("not a string value: {line}"));
+/// The value of a `key = "value"` line, with `\"` and `\\` unescaped. A refusal says
+/// only which rule broke, never the value: the file may hold facts held out.
+fn toml_string(value: &str) -> Option<String> {
+    let inner = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'))?;
     let mut out = String::new();
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
@@ -490,13 +488,13 @@ fn toml_string(line: &str, value: &str) -> String {
             match chars.next() {
                 Some('"') => out.push('"'),
                 Some('\\') => out.push('\\'),
-                other => panic!("unknown escape \\{other:?} in {line}"),
+                _ => return None,
             }
         } else {
             out.push(c);
         }
     }
-    out
+    Some(out)
 }
 
 /// The facts of `<corpus>-lineage-facts.toml`, in file order, followed by those of
@@ -550,10 +548,21 @@ fn read_fact_file(path: &Path) -> Vec<Fact> {
             facts.push(Fact::default());
             continue;
         }
-        let (key, value) = line
-            .split_once(" = ")
-            .unwrap_or_else(|| panic!("unexpected line in {}: {line}", path.display()));
-        let value = toml_string(line, value);
+        // Refusals name the fact's number in its file and the rule, never a value: the
+        // file may be the held-out one.
+        let number = facts.len();
+        let (key, value) = line.split_once(" = ").unwrap_or_else(|| {
+            panic!(
+                "fact {number} in {}: a line that is not `key = value`",
+                path.display()
+            )
+        });
+        let value = toml_string(value).unwrap_or_else(|| {
+            panic!(
+                "fact {number} in {}: a value that is not a string",
+                path.display()
+            )
+        });
         let fact = facts.last_mut().expect("a key before the first [[fact]]");
         match key {
             "set" => fact.set = value,
@@ -563,26 +572,28 @@ fn read_fact_file(path: &Path) -> Vec<Fact> {
             "to" => fact.to = value,
             "edited" => fact.edited = value,
             "note" => {}
-            _ => panic!("unknown key {key} in {}", path.display()),
+            _ => panic!("fact {number} in {}: an unknown key", path.display()),
         }
     }
-    for f in &facts {
+    let file = path.display();
+    for (i, f) in facts.iter().enumerate() {
+        let n = i + 1;
         assert!(
             ["tune", "held-out"].contains(&f.set.as_str()),
-            "bad set in {f:?}"
+            "fact {n} in {file}: bad set"
         );
-        assert_eq!(f.commit.len(), 40, "bad commit in {f:?}");
+        assert_eq!(f.commit.len(), 40, "fact {n} in {file}: bad commit");
         let (needs_from, needs_to) = match f.kind.as_str() {
             "continues" => (true, true),
             "created" => (false, true),
             "deleted" => (true, false),
-            _ => panic!("bad kind in {f:?}"),
+            _ => panic!("fact {n} in {file}: bad kind"),
         };
-        assert_eq!(!f.from.is_empty(), needs_from, "from in {f:?}");
-        assert_eq!(!f.to.is_empty(), needs_to, "to in {f:?}");
+        assert_eq!(!f.from.is_empty(), needs_from, "fact {n} in {file}: from");
+        assert_eq!(!f.to.is_empty(), needs_to, "fact {n} in {file}: to");
         assert!(
             ["", "yes", "no"].contains(&f.edited.as_str()),
-            "bad edited in {f:?}"
+            "fact {n} in {file}: bad edited"
         );
     }
     facts
@@ -1120,6 +1131,40 @@ fn a_held_out_fact_in_the_first_file_is_refused() {
     read_facts_from(&first, None);
 }
 
+/// A malformed fact in the held-out file is refused with its number and the rule,
+/// and with nothing the file says about the fact.
+#[test]
+fn a_refusal_names_the_fact_number_and_the_rule_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.toml");
+    let heldout = dir.path().join("heldout.toml");
+    std::fs::write(&first, fact_text("tune", "created")).unwrap();
+    let commit = "b".repeat(40);
+    let broken = [
+        // No `to`; a bad commit; a bad kind; a bad set; a bad `edited`; a bad line.
+        format!("[[fact]]\nset = \"held-out\"\nkind = \"created\"\ncommit = \"{commit}\"\nfrom = \"secret.py:g\"\n"),
+        "[[fact]]\nset = \"held-out\"\nkind = \"created\"\ncommit = \"secret\"\nto = \"secret.py:g\"\n".to_string(),
+        format!("[[fact]]\nset = \"held-out\"\nkind = \"secret\"\ncommit = \"{commit}\"\nto = \"secret.py:g\"\n"),
+        format!("[[fact]]\nset = \"secret\"\nkind = \"created\"\ncommit = \"{commit}\"\nto = \"secret.py:g\"\n"),
+        format!("[[fact]]\nset = \"held-out\"\nkind = \"created\"\ncommit = \"{commit}\"\nto = \"secret.py:g\"\nedited = \"secret\"\n"),
+        "[[fact]]\nset = \"held-out\"\nsecret.py:g\n".to_string(),
+        "[[fact]]\nset = \"held-out\"\nto = secret.py:g\n".to_string(),
+    ];
+    for text in broken {
+        std::fs::write(&heldout, &text).unwrap();
+        let caught = std::panic::catch_unwind(|| read_facts_from(&first, Some(&heldout)));
+        let payload = caught.expect_err("a malformed fact is refused");
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap();
+        assert!(message.contains("fact 1"), "no number: {message}");
+        assert!(!message.contains("secret"), "a value leaked: {message}");
+        assert!(!message.contains(&commit), "the commit leaked: {message}");
+    }
+}
+
 #[test]
 fn facts_are_read_from_both_files_in_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -1348,18 +1393,36 @@ fn fresh_facts_are_well_formed() {
         let mut per_commit: BTreeMap<&str, usize> = BTreeMap::new();
         let tmp = tempfile::tempdir().unwrap();
         let store = tmp.path().join("s.db");
-        let addresses = |rev: &str| -> BTreeSet<String> {
-            definitions(&defs_json(&repo, &store, rev, 8))
+        // Neither of these may panic or print: a failure carries the commit.
+        let addresses = |rev: &str| -> Option<BTreeSet<String>> {
+            let args = ["defs", "--json", "--at", rev];
+            let (ok, stdout, _) = mj_status(&repo, &store, 8, &args);
+            let v: Value = ok.then(|| serde_json::from_slice(&stdout).ok()).flatten()?;
+            v["definitions"]
+                .as_array()?
                 .iter()
-                .map(|d| d["address"].as_str().unwrap().to_string())
+                .map(|d| d["address"].as_str().map(str::to_string))
                 .collect()
+        };
+        let parent_count = |commit: &str| -> Option<usize> {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["rev-list", "--parents", "-n", "1", commit])
+                .output()
+                .ok()?;
+            let text = String::from_utf8(out.stdout).ok()?;
+            out.status
+                .success()
+                .then(|| text.split_whitespace().count() - 1)
         };
         for (i, f) in fresh.iter().enumerate() {
             let mut fail = |rule: &str| broken.push(format!("fact {}: {rule}", i + 1));
             *per_commit.entry(f.commit.as_str()).or_default() += 1;
-            let parents = git_out(&repo, &["rev-list", "--parents", "-n", "1", &f.commit]);
-            if parents.split_whitespace().count() != 2 {
-                fail("the commit does not have exactly one parent");
+            match parent_count(&f.commit) {
+                None => fail("the commit cannot be read from the clone"),
+                Some(1) => {}
+                Some(_) => fail("the commit does not have exactly one parent"),
             }
             if !f
                 .commit
@@ -1367,10 +1430,11 @@ fn fresh_facts_are_well_formed() {
             {
                 fail("the commit hash does not start with 8 to f");
             }
-            if !f.to.is_empty() && !addresses(&f.commit).contains(&f.to) {
+            if !f.to.is_empty() && !addresses(&f.commit).is_some_and(|a| a.contains(&f.to)) {
                 fail("`to` is not a definition at the commit");
             }
-            if !f.from.is_empty() && !addresses(&format!("{}^1", f.commit)).contains(&f.from) {
+            let parent = format!("{}^1", f.commit);
+            if !f.from.is_empty() && !addresses(&parent).is_some_and(|a| a.contains(&f.from)) {
                 fail("`from` is not a definition at the commit's parent");
             }
             if tune.iter().any(|t| {
