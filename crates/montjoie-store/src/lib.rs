@@ -11,8 +11,11 @@ pub use lineage::{CommitRecord, Event, EventKind, FileState, LineageId, LineageS
 pub use oid::Oid;
 pub use sqlite::SqliteStore;
 
-/// The on-disk schema version. A file with any other version is rebuilt.
-pub const SCHEMA_VERSION: u32 = 4;
+/// The on-disk schema version. A file with any other version is rebuilt. It moves with
+/// any change to the tables or indexes of `sqlite.rs`.
+/// 5: `commits.missing_parents`; the index on `tree` also covers `kind` and `name`; the
+/// indexes on `shape` and `skeleton`, which no query used, are gone.
+pub const SCHEMA_VERSION: u32 = 5;
 
 pub trait Store {
     /// The cached definitions of a blob under a language, if present.

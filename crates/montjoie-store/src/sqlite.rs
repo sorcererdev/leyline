@@ -40,9 +40,7 @@ CREATE TABLE defs (
     size INTEGER NOT NULL,
     PRIMARY KEY (blob, language, idx)
 ) WITHOUT ROWID;
-CREATE INDEX defs_by_shape ON defs (shape);
-CREATE INDEX defs_by_skeleton ON defs (skeleton);
-CREATE INDEX defs_by_tree ON defs (tree);
+CREATE INDEX defs_by_tree ON defs (tree, kind, name);
 CREATE TABLE meta (
     key TEXT PRIMARY KEY,
     value BLOB NOT NULL
@@ -50,7 +48,8 @@ CREATE TABLE meta (
 CREATE TABLE commits (
     commit_id BLOB PRIMARY KEY,
     ord INTEGER NOT NULL UNIQUE,
-    author_time INTEGER NOT NULL
+    author_time INTEGER NOT NULL,
+    missing_parents INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE commit_parents (
     commit_id BLOB NOT NULL,

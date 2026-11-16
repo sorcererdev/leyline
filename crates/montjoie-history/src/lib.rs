@@ -28,7 +28,8 @@ use std::path::PathBuf;
 
 use montjoie_store::StoreError;
 
-/// Files larger than this are not read or indexed.
+/// Files larger than this are not read or indexed. Part of the lineage parameters
+/// ([`params::fingerprint`]): a file over the limit counts as absent from history.
 pub const MAX_FILE_BYTES: u64 = 1_048_576;
 
 #[derive(thiserror::Error, Debug)]

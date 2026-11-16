@@ -7,7 +7,11 @@ use montjoie_history::{
     CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, events_at, file_lineages,
     history_parses_on_this_thread, index_history, lineages_at, tree_listings_on_this_thread,
 };
-use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
+use montjoie_lang::{FileDefs, Hash};
+use montjoie_store::{
+    CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, SqliteStore, Store,
+    StoreError,
+};
 use montjoie_testkit::TestRepo;
 
 mod common;
@@ -155,6 +159,7 @@ fn summary(commits: u32, processed: u32, events: u32) -> HistorySummary {
         already_done: commits - processed,
         events,
         shallow: false,
+        rebuilt: false,
     }
 }
 
@@ -235,8 +240,8 @@ fn a_file_gaining_a_function_records_members_changed() {
 }
 
 /// The parameters `index_history` records, as `lineage_params` computes them, from the
-/// constants' fingerprint text: then the default ignore set, then each language's name
-/// and normalisation version.
+/// constants' fingerprint text: then the default ignore set, then each language's
+/// name, normalisation version and the fingerprint of its data files.
 fn recorded_params(fingerprint: &[u8]) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(fingerprint);
@@ -245,6 +250,7 @@ fn recorded_params(fingerprint: &[u8]) -> [u8; 32] {
         h.update(lang.name.as_bytes());
         h.update(&[0]);
         h.update(&lang.config.normalization_version.to_le_bytes());
+        h.update(&lang.data_fingerprint());
     }
     h.finalize().into()
 }
@@ -264,14 +270,14 @@ fn changing_the_events_version_recomputes() {
     let before = events(&h);
     let current = montjoie_history::params::fingerprint();
     let text = String::from_utf8(current.clone()).unwrap();
-    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=2"));
+    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=3"));
     // Recording the current parameters again changes nothing: this is the formula.
     h.store.begin_lineages(&recorded_params(&current)).unwrap();
     let s = h.index(&[&c2]);
     assert_eq!((s.processed, s.already_done), (0, 2));
     // A store built before EVENTS_VERSION, whose fingerprint lacked that line, is
     // recomputed in full.
-    let old = text.strip_suffix("EVENTS_VERSION=2\n").unwrap();
+    let old = text.strip_suffix("EVENTS_VERSION=3\n").unwrap();
     h.store
         .begin_lineages(&recorded_params(old.as_bytes()))
         .unwrap();
@@ -492,6 +498,116 @@ fn a_clean_merge_produces_no_events() {
         h.kinds(k),
         [(h.oid(&base), Created), (h.oid(&feat), BodyChanged)]
     );
+}
+
+const SHOP_ALPHA: &str =
+    "    def alpha(self, x):\n        total = x * 2 + 1\n        return total + self.helper(x)\n";
+const SHOP_BETA: &str =
+    "    def beta(self, y):\n        value = y - 3\n        return value // 2\n";
+const SHOP_GAMMA: &str =
+    "    def gamma(self, z):\n        items = [z, z + 1]\n        return len(items) * 3\n";
+const TAIL: &str = "def tail(z):\n    items = [z, z + 1, z + 2]\n    return len(items)\n";
+
+/// `Shop` with these methods in this order, then `tail`, far enough apart that git
+/// merges an edit of one with an edit of the other.
+fn shop(methods: &[&str], tail: &str) -> String {
+    format!("class Shop:\n{}\n\n\n\n{tail}", methods.join("\n"))
+}
+
+/// base: `Shop` (alpha, beta, gamma) and `tail`; feat swaps alpha and beta; main edits
+/// `tail`.
+fn reordered_on_a_branch(h: &H) -> (String, String, String) {
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL));
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("s.py", shop(&[SHOP_BETA, SHOP_ALPHA, SHOP_GAMMA], TAIL));
+    let feat = h.r.commit("swap alpha and beta");
+    h.r.switch("main");
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], &edited));
+    let main = h.r.commit("edit tail");
+    (base, feat, main)
+}
+
+/// A reorder made on a branch is recorded on the branch, and a merge that only takes
+/// it records nothing.
+#[test]
+fn a_clean_merge_does_not_repeat_a_reorder() {
+    let mut h = H::new();
+    let (base, feat, main) = reordered_on_a_branch(&h);
+    let m = h.r.merge("feat", "merge");
+    h.index(&[&m]);
+    let shop = h.lineage(&m, "s.py", "Shop");
+    assert_eq!(
+        h.kinds(shop),
+        [(h.oid(&base), Created), (h.oid(&feat), Reordered)]
+    );
+    assert!(h.events_at(&m, &m).is_empty(), "{:#?}", h.events_at(&m, &m));
+    let _ = main;
+}
+
+/// The same, merged the other way round: the reorder is the first parent's, so the
+/// match against it shows none.
+#[test]
+fn a_reorder_on_the_first_parent_is_not_repeated_either() {
+    let mut h = H::new();
+    let (base, feat, _) = reordered_on_a_branch(&h);
+    h.r.switch("feat");
+    let m = h.r.merge("main", "merge");
+    h.index(&[&m]);
+    let shop = h.lineage(&m, "s.py", "Shop");
+    assert_eq!(
+        h.kinds(shop),
+        [(h.oid(&base), Created), (h.oid(&feat), Reordered)]
+    );
+}
+
+/// A merge that puts the members in an order no parent has did reorder them: the
+/// event stays.
+#[test]
+fn a_merge_that_reorders_in_its_own_way_records_it() {
+    let mut h = H::new();
+    let (base, feat, _) = reordered_on_a_branch(&h);
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("s.py", shop(&[SHOP_GAMMA, SHOP_BETA, SHOP_ALPHA], &edited));
+    });
+    h.index(&[&m]);
+    let shop = h.lineage(&m, "s.py", "Shop");
+    assert_eq!(
+        h.kinds(shop),
+        [
+            (h.oid(&base), Created),
+            (h.oid(&feat), Reordered),
+            (h.oid(&m), Reordered)
+        ]
+    );
+}
+
+/// The other parent has the merge's order for the members it holds, but lacks one the
+/// merge reordered: it does not explain the merge's order, so the event stays.
+#[test]
+fn a_merge_reorder_is_kept_when_the_other_parent_lacks_a_member() {
+    let mut h = H::new();
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL));
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("s.py", shop(&[SHOP_BETA, SHOP_ALPHA], TAIL));
+    let feat = h.r.commit("swap alpha and beta, delete gamma");
+    h.r.switch("main");
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], &edited));
+    h.r.commit("edit tail");
+    // The merge keeps gamma, and puts it first.
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("s.py", shop(&[SHOP_GAMMA, SHOP_BETA, SHOP_ALPHA], &edited));
+    });
+    h.index(&[&m]);
+    let shop = h.lineage(&m, "s.py", "Shop");
+    let kinds = h.kinds(shop);
+    assert_eq!(kinds.first(), Some(&(h.oid(&base), Created)));
+    assert!(kinds.contains(&(h.oid(&feat), Reordered)), "{kinds:?}");
+    assert!(kinds.contains(&(h.oid(&m), Reordered)), "{kinds:?}");
 }
 
 #[test]
@@ -832,6 +948,126 @@ fn a_shallow_history_sets_shallow() {
         lineage_in(&repo, &store, &head, "a.py", "f"),
         LineageId::derive(&boundary.0, "a.py", "f")
     );
+}
+
+/// A shallow clone of a four-commit history whose second commit edits `compute`,
+/// indexed while shallow, then deepened: the store held `compute` as created at the old
+/// boundary. The next index run clears it and computes it again, and the store answers
+/// as one that never saw the shallow clone.
+#[test]
+fn a_deepened_shallow_clone_is_rebuilt() {
+    let r = TestRepo::new();
+    r.write("a.py", big("compute"));
+    r.commit("c0");
+    r.write("a.py", big("compute").replace("y * 2", "y * 3"));
+    r.commit("c1 edits compute");
+    r.write("b.py", other("spare"));
+    r.commit("c2");
+    r.write("b.py", other("spare").replace("a * 3", "a * 5"));
+    r.commit("c3");
+    let dest = tempfile::tempdir().unwrap();
+    let clone = dest.path().join("clone");
+    let url = format!("file://{}", r.path().display());
+    r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &url,
+        clone.to_str().unwrap(),
+    ]);
+    let in_clone = |args: &[&str]| {
+        let mut all = vec!["-C", clone.to_str().unwrap()];
+        all.extend_from_slice(args);
+        r.git(&all)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_store(&dir, "store.db");
+    let index = |store: &mut SqliteStore| {
+        let repo = Repo::discover(&clone).unwrap();
+        let head = repo.resolve("HEAD").unwrap();
+        let s = index_history(
+            &repo,
+            store,
+            std::slice::from_ref(&head),
+            &Options::default(),
+        )
+        .unwrap();
+        (repo, head, s)
+    };
+    let (repo, head, s) = index(&mut store);
+    assert!(s.shallow && !s.rebuilt);
+    assert_eq!((s.commits, s.processed), (2, 2));
+    let boundary = repo.walk(std::slice::from_ref(&head)).unwrap()[0]
+        .id
+        .clone();
+    assert_eq!(
+        lineage_in(&repo, &store, &head, "a.py", "compute"),
+        LineageId::derive(&boundary.0, "a.py", "compute")
+    );
+    // Still shallow: nothing is stale, nothing is redone.
+    let (_, _, s) = index(&mut store);
+    assert!(s.shallow && !s.rebuilt);
+    assert_eq!((s.processed, s.already_done), (0, 2));
+
+    // One commit deeper: the old boundary now has its parent, a new boundary.
+    in_clone(&["fetch", "--quiet", "--deepen", "1"]);
+    let (repo, head, s) = index(&mut store);
+    assert!(s.shallow && s.rebuilt);
+    assert_eq!((s.commits, s.processed, s.already_done), (3, 3, 0));
+    let boundary = repo.walk(std::slice::from_ref(&head)).unwrap()[0]
+        .id
+        .clone();
+    assert_eq!(
+        lineage_in(&repo, &store, &head, "a.py", "compute"),
+        LineageId::derive(&boundary.0, "a.py", "compute")
+    );
+
+    // The whole history: the same answers as a store that never saw the shallow clone.
+    in_clone(&["fetch", "--quiet", "--unshallow"]);
+    let (repo, head, s) = index(&mut store);
+    assert!(!s.shallow && s.rebuilt);
+    assert_eq!((s.commits, s.processed, s.already_done), (4, 4, 0));
+    let mut fresh = open_store(&dir, "fresh.db");
+    index_history(
+        &repo,
+        &mut fresh,
+        std::slice::from_ref(&head),
+        &Options::default(),
+    )
+    .unwrap();
+    let root = repo.walk(std::slice::from_ref(&head)).unwrap()[0]
+        .id
+        .clone();
+    let compute = lineage_in(&repo, &store, &head, "a.py", "compute");
+    assert_eq!(compute, LineageId::derive(&root.0, "a.py", "compute"));
+    assert_eq!(
+        store
+            .events(compute)
+            .unwrap()
+            .iter()
+            .map(|e| e.kind)
+            .collect::<Vec<_>>(),
+        [Created, BodyChanged]
+    );
+    assert_eq!(
+        all_events(&repo, &store, &head),
+        all_events(&repo, &fresh, &head)
+    );
+    for c in repo.walk(std::slice::from_ref(&head)).unwrap() {
+        let held = |s: &SqliteStore| -> Vec<(String, String, LineageId)> {
+            lineages_at(&repo, s, &c.id, &Options::default())
+                .unwrap()
+                .into_iter()
+                .map(|t| (t.def.path, t.def.def.name, t.lineage))
+                .collect()
+        };
+        assert_eq!(held(&store), held(&fresh));
+    }
+    // And once more: nothing is stale now.
+    let (_, _, s) = index(&mut store);
+    assert!(!s.rebuilt);
+    assert_eq!((s.processed, s.already_done), (0, 4));
 }
 
 #[test]
@@ -1540,9 +1776,61 @@ fn a_copy_into_a_new_file_names_its_untouched_source() {
     h.index(&[&c2]);
     let f = h.lineage(&c1, "a.py", "f");
     assert_eq!(h.copied_from(&c2, "b.py", "f"), Some(f));
-    // The original has no event, and the new module is no copy.
+    // The original has no event.
     assert_eq!(h.kinds(f), [(h.oid(&c1), Created)]);
+}
+
+/// `cp a.py b.py`: the new file is a copy of the old one, and so is each definition
+/// in it, whether or not the commit touches the source.
+#[test]
+fn a_copied_file_names_its_source() {
+    let mut h = H::new();
+    let text = format!("{}\n\n{}", big("f"), other("g"));
+    h.r.write("a.py", &text);
+    h.r.write("z.py", "LIMIT = 3\n");
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", &text);
+    let c2 = h.r.commit("cp a.py b.py");
+    // The same copy in a commit that also edits the source, where the matcher sees
+    // both files.
+    h.r.write("c.py", &text);
+    h.r.write("a.py", format!("{text}\n\n{}", other("extra")));
+    let c3 = h.r.commit("cp a.py c.py, and add a function to a.py");
+    // A file that holds the same function and other code is not a copy of it.
+    let mine = "def mine(rows):\n    return [r.strip() for r in rows if r]\n";
+    h.r.write("d.py", format!("{}\n\n{mine}", big("f")));
+    let c4 = h.r.commit("another file with f");
+    h.index(&[&c4]);
+    let module = h.lineage(&c1, "a.py", "");
+    for (commit, path) in [(&c2, "b.py"), (&c3, "c.py")] {
+        assert_eq!(h.copied_from(commit, path, ""), Some(module), "{path}");
+        assert_eq!(
+            h.copied_from(commit, path, "f"),
+            Some(h.lineage(&c1, "a.py", "f")),
+            "{path}"
+        );
+    }
+    assert_eq!(h.copied_from(&c4, "d.py", ""), None);
+    assert!(h.copied_from(&c4, "d.py", "f").is_some());
+}
+
+/// A file too small to tell apart from any other (an empty one, or one constant) is
+/// not a copy of another file: for a module the tiny rule asks for the same name, and
+/// a module's name is its path.
+#[test]
+fn a_tiny_file_is_not_a_copy_of_another() {
+    let mut h = H::new();
+    h.r.write("a.py", "");
+    h.r.write("x.py", "X = 0\n");
+    h.r.commit("c1");
+    h.r.write("b.py", "");
+    h.r.write("y.py", "X = 0\n");
+    let c2 = h.r.commit("an empty file and a one-line file again");
+    h.index(&[&c2]);
     assert_eq!(h.copied_from(&c2, "b.py", ""), None);
+    assert_eq!(h.copied_from(&c2, "y.py", ""), None);
+    // The constant itself has the same name: it is a copy.
+    assert!(h.copied_from(&c2, "y.py", "X").is_some());
 }
 
 #[test]
@@ -1757,4 +2045,111 @@ fn a_commit_with_nothing_created_reads_no_tree() {
         h.copied_from(&copy, "c.py", "k"),
         Some(h.lineage(&c1, "a.py", "k"))
     );
+}
+
+// A store whose rows do not fit each other.
+
+/// A store that answers as `inner` does, except that the state recorded at one commit
+/// for one path comes back without its last lineage: a row that holds too few.
+struct Short {
+    inner: SqliteStore,
+    at: Option<(Oid, String)>,
+}
+
+impl Store for Short {
+    fn blob_defs(&self, blob: &[u8], language: &str) -> Result<Option<FileDefs>, StoreError> {
+        self.inner.blob_defs(blob, language)
+    }
+    fn put_blob_defs(&mut self, entries: &[(Vec<u8>, FileDefs)]) -> Result<(), StoreError> {
+        self.inner.put_blob_defs(entries)
+    }
+    fn defs_with_tree(&self, tree: &Hash) -> Result<Vec<(Vec<u8>, String, u32)>, StoreError> {
+        self.inner.defs_with_tree(tree)
+    }
+}
+
+impl LineageStore for Short {
+    fn begin_lineages(&mut self, params: &[u8; 32]) -> Result<(), StoreError> {
+        self.inner.begin_lineages(params)
+    }
+    fn has_commit(&self, commit: &Oid) -> Result<bool, StoreError> {
+        self.inner.has_commit(commit)
+    }
+    fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError> {
+        self.inner.put_commit(record)
+    }
+    fn commit_parents(&self, commit: &Oid) -> Result<Option<(Vec<Oid>, i64)>, StoreError> {
+        self.inner.commit_parents(commit)
+    }
+    fn commit_ord(&self, commit: &Oid) -> Result<Option<u64>, StoreError> {
+        self.inner.commit_ord(commit)
+    }
+    fn file_state(&self, commit: &Oid, path: &str) -> Result<Option<FileState>, StoreError> {
+        let mut state = self.inner.file_state(commit, path)?;
+        if let (Some(s), Some((c, p))) = (&mut state, &self.at)
+            && c == commit
+            && p == path
+        {
+            s.lineages.pop();
+        }
+        Ok(state)
+    }
+    fn states_of(&self, path: &str, blob: &Oid) -> Result<Vec<Oid>, StoreError> {
+        self.inner.states_of(path, blob)
+    }
+    fn events(&self, lineage: LineageId) -> Result<Vec<Event>, StoreError> {
+        self.inner.events(lineage)
+    }
+    fn commits_missing_parents(&self) -> Result<Vec<Oid>, StoreError> {
+        self.inner.commits_missing_parents()
+    }
+    fn clear_lineages(&mut self) -> Result<(), StoreError> {
+        self.inner.clear_lineages()
+    }
+}
+
+/// A merge reads the other parent's states. One that holds too few lineages for its
+/// file's definitions is reported as a corrupt store, whether the merge mixes the file
+/// with the first parent's or takes it whole; it never panics.
+#[test]
+fn a_state_with_too_few_lineages_is_a_corrupt_store_at_a_merge() {
+    for whole in [false, true] {
+        let h = H::new();
+        let (_, feat, main) = edits_on_both_sides(&h);
+        let m = if whole {
+            // `a.py` as the other parent has it.
+            h.r.merge_resolved(&["feat"], "merge", |r| {
+                r.write("a.py", G_EDITED);
+            })
+        } else {
+            h.r.merge("feat", "merge")
+        };
+        let H {
+            repo, store, dir, ..
+        } = h;
+        let mut store = Short {
+            inner: store,
+            at: None,
+        };
+        let tips = |revs: &[&str]| -> Vec<CommitId> {
+            revs.iter().map(|r| repo.resolve(r).unwrap()).collect()
+        };
+        index_history(
+            &repo,
+            &mut store,
+            &tips(&[&main, &feat]),
+            &Options::default(),
+        )
+        .unwrap();
+        // The state `feat~1` recorded for a.py, where it edited `g`.
+        let edited = repo.resolve(&format!("{feat}~1")).unwrap();
+        store.at = Some((edited.0, "a.py".to_string()));
+        let result = index_history(&repo, &mut store, &tips(&[&m]), &Options::default());
+        assert!(
+            matches!(result, Err(Error::Store(StoreError::Corrupt(_)))),
+            "whole {whole}: {:?}",
+            result.map(|s| s.processed)
+        );
+        drop(dir);
+    }
 }

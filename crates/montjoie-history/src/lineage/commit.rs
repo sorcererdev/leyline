@@ -9,15 +9,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{
-    Budget, FileDefs, Language, OverBudget, ParsedFile, analyze_within, for_path, parse_file,
+    Budget, FileDefs, Language, OverBudget, ParsedFile, analyze_within, container, for_path,
+    parse_file,
 };
 use montjoie_store::{
-    CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, Store, StoreError,
+    CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, Store,
 };
 use rayon::prelude::*;
 
 use crate::lineage::copies;
-use crate::lineage::lookup::{Graph, state_at};
+use crate::lineage::lookup::{Graph, check_state, state_at};
 use crate::lineage::merge;
 use crate::repo::read_blob;
 use crate::syntactic::language_files;
@@ -106,6 +107,7 @@ fn record(info: &CommitInfo, states: Vec<FileState>, events: Vec<Event>) -> Comm
     CommitRecord {
         commit: info.id.0.clone(),
         parents: info.parents.iter().map(|p| p.0.clone()).collect(),
+        missing_parents: info.missing_parents,
         author_time: info.author_time,
         states,
         events,
@@ -314,15 +316,7 @@ fn sides<'s, S: LineageStore>(
     for p in &changed.old {
         let parsed = parsed.next().expect("one parse per file")?;
         let lineages = required_state(store, graph, first, &p.path, &p.blob)?.lineages;
-        if lineages.len() != parsed.defs().defs.len() {
-            return Err(StoreError::Corrupt(format!(
-                "{} lineages for {} definitions in {}",
-                lineages.len(),
-                parsed.defs().defs.len(),
-                p.path
-            ))
-            .into());
-        }
+        check_state(&p.path, &lineages, parsed.defs())?;
         old.files.push(SideFile {
             path: p.path.clone(),
             parsed,
@@ -570,6 +564,7 @@ fn merge_deletions<S: Store + LineageStore>(
             Error::HistoryNotIndexed(format!("{path} at {}", parents[0].0.to_hex()))
         })?;
         let state = required_state(store, graph, &parents[0], path, blob)?;
+        check_state(path, &state.lineages, &defs)?;
         for (d, l) in defs.defs.iter().zip(state.lineages) {
             held.push(merge::Held {
                 parent: 0,
@@ -604,6 +599,14 @@ fn merge_deletions<S: Store + LineageStore>(
         events.add(h.lineage, EventKind::Deleted, &h.path, &h.name, |_| {});
     }
     Ok(())
+}
+
+/// A `reordered` event added at a merge: its place in the commit's events, and the
+/// container's (file, index) on the new side and on the old.
+struct Reorder {
+    at: usize,
+    new: (usize, usize),
+    old: (usize, usize),
 }
 
 /// A commit with parents: matched against the first; at a merge, the rules of
@@ -671,6 +674,9 @@ fn descendant<S: Store + LineageStore>(
         .iter()
         .map(|f| Vec::with_capacity(f.parsed.defs().defs.len()))
         .collect();
+    // At a merge: each `reordered` added below, judged once every member has its
+    // lineage.
+    let mut reorders: Vec<Reorder> = Vec::new();
     for o in &matching.outcomes {
         let file = &new.files[o.file];
         let lang = changed.new[o.file].lang;
@@ -730,6 +736,14 @@ fn descendant<S: Store + LineageStore>(
                     if holders.as_ref().is_some_and(|h| !h.keeps(draft.kind)) {
                         continue;
                     }
+                    if is_merge && draft.kind == EventKind::Reordered {
+                        let at = events.list.len();
+                        reorders.push(Reorder {
+                            at,
+                            new: (o.file, o.index),
+                            old: (old_file, old_index),
+                        });
+                    }
                     events.add(lineage, draft.kind, path, name, |e| {
                         if matches!(
                             draft.kind,
@@ -750,6 +764,47 @@ fn descendant<S: Store + LineageStore>(
                 });
                 lineages[o.file].push(lineage);
             }
+        }
+    }
+
+    // A `reordered` at a merge says something only when no other parent has the
+    // members in that order already. It is the last event of its lineage here, so
+    // dropping it leaves the others numbered as they are.
+    for &Reorder {
+        at,
+        new: (file, index),
+        old: (old_file, old_index),
+    } in reorders.iter().rev()
+    {
+        let direct = |defs: &FileDefs, lineages: &[LineageId], of: usize| -> Vec<LineageId> {
+            (0..defs.defs.len())
+                .filter(|&i| container(&defs.defs, i) == Some(of))
+                .map(|i| lineages[i])
+                .collect()
+        };
+        let from = &old.files[old_file];
+        let before: BTreeSet<LineageId> = direct(from.parsed.defs(), &from.lineages, old_index)
+            .into_iter()
+            .collect();
+        // The members that continue from members of the container's old self.
+        let here = &new.files[file];
+        let members: Vec<LineageId> = direct(here.parsed.defs(), &lineages[file], index)
+            .into_iter()
+            .filter(|l| before.contains(l))
+            .collect();
+        let explained = versions.holds_in_order(
+            repo,
+            store,
+            graph,
+            from.lineages[old_index],
+            &members,
+            [
+                (here.path.as_str(), changed.new[file].lang),
+                (from.path.as_str(), changed.old[old_file].lang),
+            ],
+        )?;
+        if explained {
+            events.list.remove(at);
         }
     }
 

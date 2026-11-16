@@ -1,7 +1,7 @@
 //! The constants lineages are computed under, each defined once.
 //!
-//! A store records a hash of [`fingerprint`]: lineages computed under other values are
-//! recomputed.
+//! A store records a hash of [`fingerprint`] (with the ignore set and each language's
+//! data, see `lineage_params`): lineages computed under other values are recomputed.
 
 /// Items of `shape` text below which a definition is tiny: equal content alone does not
 /// link two tiny definitions across both a rename and a move, and similarity never
@@ -23,14 +23,23 @@ pub const MODULE_OVERLAP: f64 = 0.5;
 pub const SHINGLE: usize = montjoie_lang::SHINGLE;
 const _: () = assert!(SHINGLE == 3);
 
-/// The size at or above which identical definitions are listed as duplicates.
+/// The size at or above which identical definitions are listed as duplicates. It
+/// changes no lineage, so it is not in the [`fingerprint`].
 pub const DUPES_MIN_SIZE: u32 = 20;
 
-/// The version of the rules that derive a commit's events from its matching. Raised
-/// when they change, so that a store built under older rules recomputes its lineages.
+/// The version of everything that decides what a store holds for a history and that no
+/// other part of the lineage parameters covers. The rule: it is raised by any change,
+/// in any crate, that can alter a stored event, a guess, a `copied_from` or a file's
+/// state for some history: the matcher's passes and their order, the events derived
+/// from a matching, the merge rules, the copy lookup, which files are read. (A constant
+/// above, the ignore set, a language's normalisation version and a language's data
+/// files are covered on their own.) A store built under another version recomputes its
+/// lineages.
 /// 2: `members_changed`; a guess supplies no rename; `references_updated` judged
 /// identifier by identifier.
-pub const EVENTS_VERSION: u32 = 2;
+/// 3: a container that follows its members scores no higher than their links; a merge
+/// does not repeat a `reordered` another parent has; a file can be a copy of a file.
+pub const EVENTS_VERSION: u32 = 3;
 
 /// The constants' names and values in a fixed order, as bytes: each line
 /// `name=value\n`, floats by their exact bits.
@@ -44,7 +53,7 @@ pub fn fingerprint() -> Vec<u8> {
         format!("SKELETON_FLOOR={:#018x}", SKELETON_FLOOR.to_bits()),
         format!("MODULE_OVERLAP={:#018x}", MODULE_OVERLAP.to_bits()),
         format!("SHINGLE={SHINGLE}"),
-        format!("DUPES_MIN_SIZE={DUPES_MIN_SIZE}"),
+        format!("MAX_FILE_BYTES={}", crate::MAX_FILE_BYTES),
         format!("EVENTS_VERSION={EVENTS_VERSION}"),
     ];
     let mut bytes = Vec::new();
@@ -61,6 +70,7 @@ mod tests {
     fn the_fingerprint_names_every_constant_in_order() {
         let text = String::from_utf8(super::fingerprint()).unwrap();
         let names: Vec<&str> = text.lines().map(|l| l.split('=').next().unwrap()).collect();
+        // `DUPES_MIN_SIZE` is not among them: it changes no lineage.
         assert_eq!(
             names,
             [
@@ -69,10 +79,11 @@ mod tests {
                 "SKELETON_FLOOR",
                 "MODULE_OVERLAP",
                 "SHINGLE",
-                "DUPES_MIN_SIZE",
+                "MAX_FILE_BYTES",
                 "EVENTS_VERSION"
             ]
         );
         assert!(text.starts_with("MIN_SIZE=8\nSIMILARITY_THRESHOLD=0x3fe199999999999a\n"));
+        assert!(text.ends_with("MAX_FILE_BYTES=1048576\nEVENTS_VERSION=3\n"));
     }
 }

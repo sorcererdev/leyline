@@ -123,7 +123,10 @@ already done), E events`, followed by `; the history is shallow` when it is. Wit
   already had.
 - `events`: the events written by this run, so `0` on a second run.
 - `shallow`: some commit has a parent that is not in the repository (a shallow clone); the
-  oldest commits then count as creating what they hold.
+  oldest commits then count as creating what they hold. Once the clone is deepened, the
+  next run that indexes history clears what the store held and computes it again, and
+  says so in one more line on stderr ([`store.md`](store.md)); `processed` then counts
+  every commit.
 
 ## `montjoie lineage TARGET [--at REV] [--all] --json`
 

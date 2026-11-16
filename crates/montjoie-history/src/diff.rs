@@ -13,9 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use montjoie_lang::{
     Budget, Language, OverBudget, ParsedFile, Renames, address, for_path, own_name, parse_file,
 };
-use montjoie_store::{EventKind, LineageId, LineageStore, Oid, Store, StoreError};
+use montjoie_store::{EventKind, LineageId, LineageStore, Oid, Store};
 use rayon::prelude::*;
 
+use crate::lineage::check_state;
 use crate::{
     BlobId, CommitId, Error, GivenPair, MAX_FILE_BYTES, MatchError, Options, Origin, Repo, Side,
     SideFile, index_history, lineages_at, match_with,
@@ -172,15 +173,7 @@ fn side<'s, S: Store + LineageStore>(
     for (p, parsed) in files.iter().zip(parsed) {
         let parsed = parsed?;
         let lineages = lineages.remove(&p.path).unwrap_or_default();
-        if lineages.len() != parsed.defs().defs.len() {
-            return Err(StoreError::Corrupt(format!(
-                "{} lineages for {} definitions in {}",
-                lineages.len(),
-                parsed.defs().defs.len(),
-                p.path
-            ))
-            .into());
-        }
+        check_state(&p.path, &lineages, parsed.defs())?;
         side.files.push(SideFile {
             path: p.path.clone(),
             parsed,

@@ -4,7 +4,8 @@
 //! when that source is in one of them. For a definition the commit creates with no
 //! source, this looks among the rest of the first parent's tree: candidates are the
 //! definitions with the same `tree` and kind, in a language file the commit leaves
-//! unchanged from its first parent. The store's definition cache is asked first, and the
+//! unchanged from its first parent. A file can be a copy of a file (`cp a.py b.py`), as
+//! in the matcher. The store's definition cache is asked first, and the
 //! first parent's tree is listed only when it holds such a definition somewhere; a
 //! holder counts only if its blob is at a path of that tree, so the answer depends on
 //! the commit's history alone, not on what else has been indexed.
@@ -12,12 +13,12 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use montjoie_lang::{Definition, FileDefs, Language};
+use montjoie_lang::{Definition, FileDefs, Language, whole_sizes};
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, Store, StoreError};
 
 use crate::lineage::commit::required_state;
 use crate::lineage::count_listing;
-use crate::lineage::lookup::Graph;
+use crate::lineage::lookup::{Graph, check_state};
 use crate::params::MIN_SIZE;
 use crate::syntactic::language_files;
 use crate::{BlobId, CommitId, Error, Options, Repo};
@@ -45,11 +46,13 @@ struct Wanted {
 }
 
 /// Sets `copied_from` on each `created` event in `events` that has none, for a
-/// definition (not a module) the commit created with a lineage of its own, from the
-/// definitions with its `tree` in the first parent's files that `changed` (every path
-/// that differs from the first parent's) leaves out: those of the same kind, a tiny one
-/// only of the same full name, the first by same full name, then longest common
-/// leading path, then (path, index).
+/// definition the commit created with a lineage of its own, from the definitions with
+/// its `tree` in the first parent's files that `changed` (every path that differs from
+/// the first parent's) leaves out: those of the same kind (a module of a module only),
+/// a tiny one (measured with everything inside it) only of the same full name, the
+/// first by same full name, then longest common leading path, then (path, index). A
+/// module's full name is its path, so a tiny file is no copy of another, and among the
+/// sources of a copied file the nearest path wins.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fill<S: Store + LineageStore>(
     repo: &Repo,
@@ -97,15 +100,15 @@ pub(super) fn fill<S: Store + LineageStore>(
                 &read[file.path]
             }
         };
+        // A file taken whole has the other parent's state, read from the store.
+        check_state(file.path, file.lineages, defs)?;
         let def = &defs.defs[index];
-        if def.parent.is_none() {
-            continue; // a module is never a copy
-        }
+        let module = index == 0;
         let holders = store.defs_with_tree(&def.tree)?;
         if holders.is_empty() {
             continue;
         }
-        let tiny = whole_size(defs, index) < u64::from(MIN_SIZE);
+        let tiny = whole_sizes(&defs.defs)[index] < u64::from(MIN_SIZE);
         let mut rows = Vec::new();
         for row in holders {
             // The copy's own blob is cached when the same content was indexed
@@ -115,9 +118,12 @@ pub(super) fn fill<S: Store + LineageStore>(
             let Some(holder) = cached.def(store, blob, lang, *idx)? else {
                 continue;
             };
-            if holder.parent.is_some()
+            // A module is a copy of a module only. A tiny one needs the same full
+            // name: a module's is its path, and no file the commit leaves unchanged is
+            // at the path of one it creates.
+            if (*idx == 0) == module
                 && holder.kind == def.kind
-                && (!tiny || holder.name == def.name)
+                && (!tiny || (!module && holder.name == def.name))
             {
                 rows.push(row);
             }
@@ -186,18 +192,6 @@ fn candidate(w: &Wanted, name: &str, path: &str, idx: u32) -> Candidate {
         .take_while(|(x, y)| x == y)
         .count();
     (name != w.name, Reverse(common), path.to_string(), idx)
-}
-
-/// `size` summed over the definition and everything inside it.
-fn whole_size(defs: &FileDefs, index: usize) -> u64 {
-    let mut sizes: Vec<u64> = defs.defs.iter().map(|d| u64::from(d.size)).collect();
-    // Members come after their containers: sum from the end.
-    for i in (0..defs.defs.len()).rev() {
-        if let Some(p) = defs.defs[i].parent {
-            sizes[p as usize] += sizes[i];
-        }
-    }
-    sizes[index]
 }
 
 /// Cached blobs' definitions, each read once per commit.

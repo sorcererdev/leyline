@@ -783,8 +783,10 @@ fn a_moved_file_whose_only_class_was_renamed_and_edited_continues_as_a_guess() {
     let r = run(&[("x/dispatch.py", &old)], &[("y/transport.py", &new)]);
     let class = r.guess("y/transport.py:Transport", "x/dispatch.py:Dispatcher");
     assert_eq!(class, 2.0 / 3.0);
+    // The file follows its one member, all of them: an overlap of 1. But that member's
+    // own link is a guess at 2/3, and the file's link is no surer than it.
     let file = r.guess("y/transport.py:", "x/dispatch.py:");
-    assert_eq!(file, 1.0);
+    assert_eq!(file, class);
     assert_eq!(r.events("y/transport.py:"), [Moved]);
 }
 
@@ -808,11 +810,16 @@ fn a_moved_file_whose_classes_were_each_edited_continues_as_a_guess() {
         .collect::<Vec<_>>()
         .join("\n");
     let r = run(&[("a.py", &old)], &[("b.py", &new)]);
+    let mut lowest = 1.0f64;
     for c in ["P", "Q", "R"] {
         let s = r.guess(&format!("b.py:{c}"), &format!("a.py:{c}"));
         assert!(s >= 0.5, "{c}: {s}");
+        lowest = lowest.min(s);
     }
-    assert_eq!(r.guess("b.py:", "a.py:"), 1.0);
+    // Every class went along (an overlap of 1), each by a guess: the file's score is
+    // the lowest of theirs.
+    assert!(lowest < 1.0);
+    assert_eq!(r.guess("b.py:", "a.py:"), lowest);
 }
 
 #[test]

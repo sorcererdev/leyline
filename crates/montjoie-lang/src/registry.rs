@@ -15,9 +15,18 @@ pub struct Language {
     tags: tree_sitter::Query,
     files: GlobSet,
     attach: Vec<AttachRule>,
+    data: [u8; 32],
 }
 
 impl Language {
+    /// BLAKE3 of the language's data files as they were read: `language.toml`, then
+    /// `tags.scm`, each after its length in bytes. Whatever the data decides (hashes,
+    /// which files are the language's, what is a definition) can change only when
+    /// this does.
+    pub fn data_fingerprint(&self) -> [u8; 32] {
+        self.data
+    }
+
     /// The tree-sitter grammar.
     pub(crate) fn grammar(&self) -> &tree_sitter::Language {
         &self.grammar
@@ -84,6 +93,11 @@ fn build(
     let files = files
         .build()
         .unwrap_or_else(|e| panic!("languages/{name}/language.toml: files: {e}"));
+    let mut data = blake3::Hasher::new();
+    for file in [config_toml, tags_scm] {
+        data.update(&(file.len() as u64).to_le_bytes());
+        data.update(file.as_bytes());
+    }
     Language {
         name,
         config,
@@ -91,6 +105,7 @@ fn build(
         tags,
         files,
         attach,
+        data: data.finalize().into(),
     }
 }
 
@@ -140,4 +155,53 @@ pub fn for_path(path: &str) -> Option<&'static Language> {
                 .split('/')
                 .any(|c| l.config.ignore.iter().any(|i| i == c))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TEST_GRAMMAR, all, for_test};
+
+    const TAGS: &str = "(function_definition name: (identifier) @name) @definition.function";
+
+    fn config(ignore: &str) -> String {
+        format!(
+            "name = \"synthetic\"\nfiles = [\"*.syn\"]\nignore = {ignore}\n\
+             normalization_version = 1\nidentifiers = [\"identifier\"]\n\
+             comments = [\"comment\"]\ncontainers = []\ntransparent = [\"module\"]\n\
+             widen_to = []\nmerge_adjacent = []\nkeep_name = []\n"
+        )
+    }
+
+    /// The data fingerprint moves with any byte of either data file, also where no
+    /// hash of a definition could: here a directory to leave out, and a comment in the
+    /// tags query.
+    #[test]
+    fn the_data_fingerprint_covers_both_files() {
+        let lang =
+            |ignore: &str, tags: &str| for_test("synthetic", TEST_GRAMMAR, &config(ignore), tags);
+        let base = lang("[]", TAGS).data_fingerprint();
+        assert_eq!(base, lang("[]", TAGS).data_fingerprint());
+        assert_ne!(base, lang("[\"vendor\"]", TAGS).data_fingerprint());
+        let commented = format!("; a comment\n{TAGS}");
+        assert_ne!(base, lang("[]", &commented).data_fingerprint());
+        // A byte moved from one file's end to the other's start is another fingerprint.
+        let (a, b) = (
+            for_test(
+                "synthetic",
+                TEST_GRAMMAR,
+                &format!("{}\n", config("[]")),
+                TAGS,
+            ),
+            for_test(
+                "synthetic",
+                TEST_GRAMMAR,
+                &config("[]"),
+                &format!("\n{TAGS}"),
+            ),
+        );
+        assert_ne!(a.data_fingerprint(), b.data_fingerprint());
+        // The registered languages differ from each other.
+        let registered: Vec<[u8; 32]> = all().iter().map(|l| l.data_fingerprint()).collect();
+        assert_ne!(registered[0], registered[1]);
+    }
 }

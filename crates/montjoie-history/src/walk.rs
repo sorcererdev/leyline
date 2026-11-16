@@ -19,6 +19,21 @@ pub struct CommitInfo {
 }
 
 impl Repo {
+    /// Whether the commit is in the object store with every one of its parents.
+    pub(crate) fn has_all_parents(&self, commit: &CommitId) -> Result<bool, Error> {
+        let repo = self.local();
+        let id = to_gix(&commit.0)?;
+        if !repo.has_object(id) {
+            return Ok(false);
+        }
+        let commit = repo
+            .find_object(id)
+            .map_err(git_err)?
+            .try_into_commit()
+            .map_err(git_err)?;
+        Ok(commit.parent_ids().all(|p| repo.has_object(p.detach())))
+    }
+
     /// Every commit reachable from `tips`, parents before children. Among commits that are
     /// ready at the same time, the one with the smaller id comes first. A commit whose
     /// author line cannot be parsed makes the walk return an error.

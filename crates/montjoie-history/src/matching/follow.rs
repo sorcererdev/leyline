@@ -9,8 +9,9 @@
 //! same union as step 6). At or above [`MODULE_OVERLAP`], with the linked members'
 //! sizes summing to at least [`MIN_SIZE`], the pairs are linked in descending score
 //! (then candidate order), each new container taking at most one old one. Always a
-//! guess with that score; same-named members are carried as in step 6; no rename is
-//! recorded.
+//! guess: its score is that overlap, capped by the lowest score among the guesses
+//! that linked the members it counted (a file is no surer of where it went than its
+//! one class is). Same-named members are carried as in step 6; no rename is recorded.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,8 +33,9 @@ impl State<'_, '_> {
                 if self.old.info(g).depth != depth || self.old_link(g).is_some() {
                     continue;
                 }
-                // Per new container: members linked into it, and their sizes.
-                let mut into: BTreeMap<At, (usize, u64)> = BTreeMap::new();
+                // Per new container: members linked into it, their sizes, and the
+                // lowest score among the guesses that linked them.
+                let mut into: BTreeMap<At, (usize, u64, Option<f64>)> = BTreeMap::new();
                 for &c in &self.old.info(g).children {
                     let Some(link) = self.old_link((g.0, c)) else {
                         continue;
@@ -46,10 +48,14 @@ impl State<'_, '_> {
                         let e = into.entry(target).or_default();
                         e.0 += 1;
                         e.1 = e.1.saturating_add(self.old.files[g.0].info[c].whole_size);
+                        e.2 = match (e.2, link.guess) {
+                            (Some(x), Some(y)) => Some(x.min(y)),
+                            (x, y) => x.or(y),
+                        };
                     }
                 }
                 let ours = self.old.info(g).children.len();
-                for (target, (linked, size)) in into {
+                for (target, (linked, size, lowest)) in into {
                     super::count(|w| w.scored += 1);
                     if !self.same_kind(g, target) || size < u64::from(MIN_SIZE) {
                         continue;
@@ -58,14 +64,17 @@ impl State<'_, '_> {
                     let union = (ours + theirs).saturating_sub(linked).max(1);
                     let score = linked as f64 / union as f64;
                     if score >= MODULE_OVERLAP {
-                        scored.push((score, self.order_key(g, target), g, target));
+                        let shown = lowest.map_or(score, |l| l.min(score));
+                        scored.push((score, self.order_key(g, target), g, target, shown));
                     }
                 }
             }
+            // The order is by overlap, as it was before the cap: which containers
+            // link is the same, only the score they carry is lower.
             scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-            for (score, _, g, target) in scored {
+            for (_, _, g, target, shown) in scored {
                 if self.free(g, target) {
-                    self.link(g, target, Some(score));
+                    self.link(g, target, Some(shown));
                 }
             }
         }

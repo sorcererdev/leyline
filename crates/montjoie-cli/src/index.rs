@@ -17,6 +17,12 @@ pub fn index_revs(
         .map(|r| env.repo.resolve(r))
         .collect::<Result<Vec<_>, _>>()?;
     let s = index_history(&env.repo, store, &tips, &env.options)?;
+    if s.rebuilt {
+        eprintln!(
+            "montjoie: the history is deeper than when it was indexed (a shallow clone was \
+             deepened); the stored lineages were cleared and computed again"
+        );
+    }
     eprintln!(
         "indexed history: {} commits ({} processed, {} already done), {} events{}",
         s.commits,

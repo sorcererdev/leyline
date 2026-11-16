@@ -5,6 +5,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
+use montjoie_lang::FileDefs;
 use montjoie_store::{Event, FileState, LineageId, LineageStore, Oid, Store, StoreError};
 
 use crate::lineage::Tracked;
@@ -36,6 +37,24 @@ impl Graph {
             }
         }
     }
+}
+
+/// A stored state must hold one lineage for each definition of its file: anything
+/// else is a corrupt store, said so rather than indexed out of range.
+pub(crate) fn check_state(
+    path: &str,
+    lineages: &[LineageId],
+    defs: &FileDefs,
+) -> Result<(), Error> {
+    if lineages.len() == defs.defs.len() {
+        return Ok(());
+    }
+    Err(StoreError::Corrupt(format!(
+        "{} lineages for {} definitions in {path}",
+        lineages.len(),
+        defs.defs.len()
+    ))
+    .into())
 }
 
 fn not_indexed(commit: &Oid) -> Error {
@@ -151,15 +170,7 @@ pub fn lineages_at<S: Store + LineageStore>(
         let Some(state) = state_at(store, &mut graph, &commit.0, &file.path, &file.blob.0)? else {
             return Err(missing());
         };
-        if state.lineages.len() != defs.defs.len() {
-            return Err(StoreError::Corrupt(format!(
-                "{} lineages for {} definitions in {}",
-                state.lineages.len(),
-                defs.defs.len(),
-                file.path
-            ))
-            .into());
-        }
+        check_state(&file.path, &state.lineages, &defs)?;
         for (i, (def, lineage)) in defs.defs.into_iter().zip(state.lineages).enumerate() {
             out.push(Tracked {
                 def: DefAt {

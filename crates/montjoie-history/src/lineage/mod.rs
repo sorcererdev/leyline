@@ -17,6 +17,7 @@ use montjoie_store::{LineageId, LineageStore, Store};
 
 use crate::{CommitId, DefAt, Error, Options, Repo, params};
 
+pub(crate) use lookup::check_state;
 pub use lookup::{events_at, file_lineages, lineages_at};
 
 #[derive(Default, PartialEq, Eq, Debug)]
@@ -31,6 +32,10 @@ pub struct HistorySummary {
     pub events: u32,
     /// Some commit has a parent absent from the object store (a shallow clone).
     pub shallow: bool,
+    /// The store held lineages computed while a parent now present was missing (a
+    /// shallow clone, since deepened): this run cleared them all and computed the
+    /// history of the tips again.
+    pub rebuilt: bool,
 }
 
 /// A definition at a commit and its lineage.
@@ -68,8 +73,12 @@ fn count_listing() {
 }
 
 /// The parameters lineages are computed under: BLAKE3 of the constants of
-/// [`params`], the ignore set's fingerprint, and each language's name and
-/// normalisation version.
+/// [`params`] (the size limit and the version of the rules among them), the ignore
+/// set's fingerprint, and each language's name, normalisation version and the
+/// fingerprint of its data files. The data files decide more than the hashes: which
+/// files are a language's, which directories are left out, what is a definition and
+/// what its module names are; a change to any of them changes the parameters, whether
+/// or not it comes with a new normalisation version.
 fn lineage_params(options: &Options) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(&params::fingerprint());
@@ -78,11 +87,16 @@ fn lineage_params(options: &Options) -> [u8; 32] {
         h.update(lang.name.as_bytes());
         h.update(&[0]);
         h.update(&lang.config.normalization_version.to_le_bytes());
+        h.update(&lang.data_fingerprint());
     }
     h.finalize().into()
 }
 
 /// Makes sure every commit reachable from `tips` has its lineage record in the store.
+///
+/// A store that holds a commit processed while one of its parents was missing, when
+/// that parent is now present (a shallow clone, since deepened), has all its lineages
+/// cleared first: [`HistorySummary::rebuilt`] says so.
 ///
 /// Commits are processed one at a time in walk order, each written in one transaction,
 /// so a run that fails or is interrupted keeps the commits it finished and the next run
@@ -95,10 +109,25 @@ pub fn index_history<S: Store + LineageStore>(
     options: &Options,
 ) -> Result<HistorySummary, Error> {
     store.begin_lineages(&lineage_params(options))?;
+    // A commit processed while a parent was missing counted as creating all it holds.
+    // Once its parents are all present, what the store holds for it, and for every
+    // commit after it, is stale: the store is a cache, so all of it goes, whichever
+    // tips are asked for, and this run computes their history again.
+    let mut rebuilt = false;
+    for commit in store.commits_missing_parents()? {
+        if repo.has_all_parents(&CommitId(commit))? {
+            rebuilt = true;
+            break;
+        }
+    }
+    if rebuilt {
+        store.clear_lineages()?;
+    }
     let walk = repo.walk(tips)?;
     let mut summary = HistorySummary {
         commits: walk.len() as u32,
         shallow: walk.iter().any(|c| c.missing_parents),
+        rebuilt,
         ..HistorySummary::default()
     };
     let mut graph = lookup::Graph::default();

@@ -37,6 +37,7 @@ fn record(commit: &Oid) -> CommitRecord {
     CommitRecord {
         commit: commit.clone(),
         parents: vec![oid(50, 20), oid(60, 20)],
+        missing_parents: false,
         author_time: -1_234_567,
         states: vec![],
         events: vec![],
@@ -439,7 +440,7 @@ fn unreadable_rows_are_corrupt_not_a_panic() {
 }
 
 #[test]
-fn a_version_three_store_is_rebuilt() {
+fn a_store_of_an_older_schema_is_rebuilt() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s.db");
     let c = oid(1, 20);
@@ -461,7 +462,7 @@ fn a_version_three_store_is_rebuilt() {
             .unwrap();
     }
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 3).unwrap();
+    conn.pragma_update(None, "user_version", 4).unwrap();
     drop(conn);
     let mut store = SqliteStore::open(&path, LANGS).unwrap();
     store.begin_lineages(&[1; 32]).unwrap();
@@ -473,7 +474,53 @@ fn a_version_three_store_is_rebuilt() {
     let v: u32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 4);
+    assert_eq!(v, 5);
+    // The two indexes no query used are gone, and the one on `tree` is the only one
+    // on the definitions.
+    let indexes: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'defs' AND sql IS NOT NULL")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(indexes, ["defs_by_tree"]);
+}
+
+#[test]
+fn commits_processed_with_missing_parents_are_listed_and_lineages_can_be_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir);
+    store.begin_lineages(&[1; 32]).unwrap();
+    let (a, b, c) = (oid(1, 20), oid(2, 20), oid(3, 20));
+    for (commit, missing) in [(&a, false), (&b, true), (&c, true)] {
+        let mut rec = record(commit);
+        rec.missing_parents = missing;
+        rec.events = vec![event(1, commit, 0, EventKind::BodyChanged)];
+        store.put_commit(&rec).unwrap();
+    }
+    store
+        .put_blob_defs(&[(
+            vec![9; 20],
+            FileDefs {
+                language: "lang".into(),
+                norm_version: 1,
+                defs: vec![],
+            },
+        )])
+        .unwrap();
+    assert_eq!(store.commits_missing_parents().unwrap(), [b.clone(), c]);
+    store.clear_lineages().unwrap();
+    assert_eq!(store.commits_missing_parents().unwrap(), []);
+    assert!(!store.has_commit(&a).unwrap());
+    assert!(!store.has_commit(&b).unwrap());
+    assert_eq!(store.events(lid(1)).unwrap(), vec![]);
+    // The parameters and the blob cache stay: recording the same parameters clears
+    // nothing more, and a commit can be written again.
+    assert!(store.blob_defs(&[9; 20], "lang").unwrap().is_some());
+    store.begin_lineages(&[1; 32]).unwrap();
+    store.put_commit(&record(&a)).unwrap();
+    assert!(store.has_commit(&a).unwrap());
 }
 
 fn stored_state(dir: &tempfile::TempDir) -> (Oid, rusqlite::Connection) {

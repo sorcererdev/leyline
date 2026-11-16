@@ -141,7 +141,7 @@ Changed (3)
 Reordered (1)
   src/billing/commands.py  members reordered
 Moved or renamed, content identical (3)
-  src/invoices/totals.py -> src/billing/totals.py  (guess 1.00)
+  src/invoices/totals.py -> src/billing/totals.py  (guess 0.88)
   src/billing/util.py:fmt -> src/billing/util.py:format_amount
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
@@ -183,7 +183,7 @@ escape sequence to the terminal; JSON carries every string exactly.
 
 The store is a cache, safe to delete. It lives at `montjoie/store.db` inside the git
 common directory (`.git/montjoie/store.db`, shared by linked worktrees); `--store PATH`
-moves it.
+moves it. [`docs/store.md`](docs/store.md) says what it holds and what makes it rebuild.
 
 ### Known limits
 

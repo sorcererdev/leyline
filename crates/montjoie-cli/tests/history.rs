@@ -459,6 +459,56 @@ fn a_shallow_clone_says_so() {
         .clone();
     let v: Value = serde_json::from_slice(&idx.stdout).unwrap();
     assert_eq!(v["shallow"], true);
+
+    // Deepened: the next command says the stored lineages were rebuilt, in one line,
+    // and answers as a fresh store does.
+    r.git(&[
+        "-C",
+        clone.to_str().unwrap(),
+        "fetch",
+        "--quiet",
+        "--unshallow",
+    ]);
+    let lineage = |store: &std::path::Path| {
+        let out = Command::cargo_bin("montjoie")
+            .unwrap()
+            .arg("-C")
+            .arg(&clone)
+            .arg("--store")
+            .arg(store)
+            .args(["lineage", "f"])
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (stdout, stderr) = lineage(&store);
+    assert_eq!(
+        stderr,
+        "montjoie: the history is deeper than when it was indexed (a shallow clone was \
+         deepened); the stored lineages were cleared and computed again\n\
+         indexed history: 4 commits (4 processed, 0 already done), 5 events\n"
+    );
+    let (fresh, fresh_stderr) = lineage(&dest.path().join("fresh.db"));
+    assert_eq!(
+        fresh_stderr,
+        "indexed history: 4 commits (4 processed, 0 already done), 5 events\n"
+    );
+    assert_eq!(stdout, fresh);
+    assert!(
+        stdout.contains(&format!("{}  created as a.py:f\n", &ids[0][..7])),
+        "{stdout}"
+    );
+    // Nothing is stale any more.
+    let (_, stderr) = lineage(&store);
+    assert_eq!(
+        stderr,
+        "indexed history: 4 commits (0 processed, 4 already done), 0 events\n"
+    );
 }
 
 #[cfg(unix)]
@@ -765,7 +815,7 @@ Changed (3)
 Reordered (1)
   src/billing/commands.py  members reordered
 Moved or renamed, content identical (3)
-  src/invoices/totals.py -> src/billing/totals.py  (guess 1.00)
+  src/invoices/totals.py -> src/billing/totals.py  (guess 0.88)
   src/billing/util.py:fmt -> src/billing/util.py:format_amount
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
@@ -808,7 +858,7 @@ fn diff_lists_a_guessed_reference_update_with_its_score() {
 Changed (1)
   lib/b.py:Beta.one  body changed, was pkg/a.py:Alpha.one  (guess 0.80)
 Moved or renamed, content identical (3)
-  pkg/a.py -> lib/b.py  (guess 1.00)
+  pkg/a.py -> lib/b.py  (guess 0.80)
   pkg/a.py:Alpha -> lib/b.py:Beta  (guess 0.80)
   pkg/util.py:fmt -> pkg/util.py:format_thing
 References updated only: 2
@@ -840,7 +890,8 @@ fn diff_json_matches_the_contract() {
     let v: Value = serde_json::from_str(&raw).unwrap();
     // The scores of the guesses, as the matcher gives them.
     assert_eq!(v["changed"][2]["guess"].as_f64(), Some(0.875));
-    assert_eq!(v["moved"][0]["guess"].as_f64(), Some(1.0));
+    // The file followed its one function, whose own link is that guess.
+    assert_eq!(v["moved"][0]["guess"].as_f64(), Some(0.875));
     let expected = format!(
         r#"{{
   "from": "{c1}",
@@ -895,7 +946,7 @@ fn diff_json_matches_the_contract() {
       "from": "src/invoices/totals.py",
       "to": "src/billing/totals.py",
       "references_updated": false,
-      "guess": 1.0
+      "guess": 0.875
     }},
     {{
       "from": "src/billing/util.py:fmt",

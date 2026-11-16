@@ -119,8 +119,16 @@ fn insert_commit(tx: &Transaction, record: &CommitRecord) -> Result<(), StoreErr
     let ord: i64 = tx
         .prepare_cached("SELECT COALESCE(MAX(ord), 0) + 1 FROM commits")?
         .query_row([], |r| r.get(0))?;
-    tx.prepare_cached("INSERT INTO commits (commit_id, ord, author_time) VALUES (?1, ?2, ?3)")?
-        .execute(params![record.commit.0, ord, record.author_time])?;
+    tx.prepare_cached(
+        "INSERT INTO commits (commit_id, ord, author_time, missing_parents)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![
+        record.commit.0,
+        ord,
+        record.author_time,
+        record.missing_parents
+    ])?;
     {
         let mut stmt = tx.prepare_cached(
             "INSERT INTO commit_parents (commit_id, idx, parent) VALUES (?1, ?2, ?3)",
@@ -169,6 +177,13 @@ fn insert_commit(tx: &Transaction, record: &CommitRecord) -> Result<(), StoreErr
     Ok(())
 }
 
+fn delete_lineages(tx: &Transaction) -> Result<(), StoreError> {
+    for table in ["events", "file_states", "commit_parents", "commits"] {
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    Ok(())
+}
+
 impl LineageStore for SqliteStore {
     fn begin_lineages(&mut self, params: &[u8; 32]) -> Result<(), StoreError> {
         let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
@@ -179,9 +194,7 @@ impl LineageStore for SqliteStore {
             .optional()
             .map_err(read_err)?;
         if recorded.as_deref() != Some(params.as_slice()) {
-            for table in ["events", "file_states", "commit_parents", "commits"] {
-                tx.execute(&format!("DELETE FROM {table}"), [])?;
-            }
+            delete_lineages(&tx)?;
             tx.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
                 params![PARAMS_KEY, params.as_slice()],
@@ -297,5 +310,21 @@ impl LineageStore for SqliteStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(read_err)?;
         rows.into_iter().map(RawEvent::into_event).collect()
+    }
+
+    fn commits_missing_parents(&self) -> Result<Vec<Oid>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT commit_id FROM commits WHERE missing_parents != 0 ORDER BY ord",
+        )?;
+        stmt.query_map([], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(read_err)
+    }
+
+    fn clear_lineages(&mut self) -> Result<(), StoreError> {
+        let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
+        delete_lineages(&tx)?;
+        tx.commit()?;
+        Ok(())
     }
 }

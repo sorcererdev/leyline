@@ -118,7 +118,11 @@ pub struct FileState {
 #[derive(Clone, PartialEq, Debug)]
 pub struct CommitRecord {
     pub commit: Oid,
+    /// The parents present in the repository when the commit was processed.
     pub parents: Vec<Oid>,
+    /// Some parent was absent then (the boundary of a shallow clone): the commit's
+    /// lineages were computed without it, and are stale once it is present.
+    pub missing_parents: bool,
     pub author_time: i64,
     /// One per language file whose blob differs from the first parent's at that path (all of them, for a root).
     pub states: Vec<FileState>,
@@ -142,4 +146,10 @@ pub trait LineageStore {
     fn states_of(&self, path: &str, blob: &Oid) -> Result<Vec<Oid>, StoreError>;
     /// A lineage's events, in commit processing order then `seq`.
     fn events(&self, lineage: LineageId) -> Result<Vec<Event>, StoreError>;
+    /// The stored commits that were processed while a parent was missing, in the order
+    /// written.
+    fn commits_missing_parents(&self) -> Result<Vec<Oid>, StoreError>;
+    /// Removes every stored commit with its states and events. The parameters and the
+    /// blob cache are kept.
+    fn clear_lineages(&mut self) -> Result<(), StoreError>;
 }

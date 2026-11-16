@@ -14,6 +14,8 @@
 //! - A lineage lives at one address in a commit: none of the three rules above gives a
 //!   definition a lineage the merge already places elsewhere ([`Placed`]); the first
 //!   parent's holder keeps it, then the earliest taker in (path, index) order.
+//! - A continuing container's `reordered` is dropped when another parent holds its
+//!   lineage with the same members in the merge's order ([`Versions::holds_in_order`]).
 //! - A `deleted` is dropped for a lineage that lives on in the merge, or whose deletion
 //!   is recorded in another parent's history ([`deletion_explained`]).
 
@@ -24,7 +26,8 @@ use montjoie_store::{EventKind, FileState, LineageId, LineageStore, Store};
 
 use crate::lineage::commit::{blob_within_limit, required_state};
 use crate::lineage::lookup::{
-    Graph, first_parent as graph_first_parent, is_ancestor, only_ancestors_of, state_at,
+    Graph, check_state, first_parent as graph_first_parent, is_ancestor, only_ancestors_of,
+    state_at,
 };
 use crate::{BlobId, CommitId, Error, Repo};
 
@@ -98,6 +101,7 @@ impl<'a> Versions<'a> {
                         Error::HistoryNotIndexed(format!("{path} at {}", parent.0.to_hex()))
                     })?;
                     let state = required_state(store, graph, parent, path, &blob)?;
+                    check_state(path, &state.lineages, &defs)?;
                     Some(Version {
                         defs,
                         lineages: state.lineages,
@@ -177,6 +181,43 @@ impl Versions<'_> {
                 .position(|d| d.name == def.name)
                 .map(|i| (v.lineages[i], v.defs.defs[i].shape == def.shape))
         }))
+    }
+}
+
+impl Versions<'_> {
+    /// Whether another parent holds the lineage `container`, in its version of one of
+    /// `places` (the path the container is at now and the path it came from), with
+    /// every lineage of `members` directly inside it, in that order: the order the
+    /// merge has is that parent's, so a `reordered` at the merge would repeat what
+    /// that parent's history says. A parent that lacks one of the members does not
+    /// explain the merge's order, and the event stays.
+    pub fn holds_in_order<S: Store + LineageStore>(
+        &mut self,
+        repo: &Repo,
+        store: &S,
+        graph: &mut Graph,
+        container: LineageId,
+        members: &[LineageId],
+        places: [(&str, &Language); 2],
+    ) -> Result<bool, Error> {
+        let wanted: BTreeSet<LineageId> = members.iter().copied().collect();
+        for (path, lang) in places {
+            self.load(repo, store, graph, path, lang)?;
+            for v in self.of(path) {
+                let Some(at) = v.lineages.iter().position(|l| *l == container) else {
+                    continue;
+                };
+                let theirs: Vec<LineageId> = (0..v.defs.defs.len())
+                    .filter(|&i| montjoie_lang::container(&v.defs.defs, i) == Some(at))
+                    .map(|i| v.lineages[i])
+                    .filter(|l| wanted.contains(l))
+                    .collect();
+                if theirs == members {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -353,6 +394,7 @@ impl<'a> Placed<'a> {
             let defs = store.blob_defs(&blob.0.0, lang.name)?.ok_or_else(|| {
                 Error::HistoryNotIndexed(format!("{p} at {}", self.first.0.to_hex()))
             })?;
+            check_state(&p, &state.lineages, &defs)?;
             let d = &defs.defs[i];
             self.place(lineage, &p, &d.name, d.shape);
             return Ok(Some(d.shape));
@@ -442,6 +484,7 @@ pub(super) fn place_held_by_first<S: Store + LineageStore>(
     let defs = store
         .blob_defs(&file.state.blob.0, file.lang.name)?
         .ok_or_else(|| not_indexed(commit))?;
+    check_state(path, &file.state.lineages, &defs)?;
     // The first parent's version of this path: what it holds at each name here.
     let mut first_here: BTreeMap<String, LineageId> = BTreeMap::new();
     if let Some(blob) = &file.first_blob {
@@ -449,6 +492,7 @@ pub(super) fn place_held_by_first<S: Store + LineageStore>(
             .blob_defs(&blob.0.0, file.lang.name)?
             .ok_or_else(|| not_indexed(placed.first))?;
         let state = required_state(store, graph, placed.first, path, blob)?;
+        check_state(path, &state.lineages, &first_defs)?;
         for (d, l) in first_defs.defs.iter().zip(state.lineages) {
             first_here.insert(d.name.clone(), l);
         }
@@ -617,6 +661,7 @@ pub(super) fn other_sides<S: Store + LineageStore>(
                 Error::HistoryNotIndexed(format!("{path} at {}", parent.0.to_hex()))
             })?;
             let state = required_state(store, graph, parent, &path, &blob)?;
+            check_state(&path, &state.lineages, &defs)?;
             for (d, l) in defs.defs.iter().zip(state.lineages) {
                 out.push(Held {
                     parent: k,
