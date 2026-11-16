@@ -3,12 +3,12 @@
 //!
 //! Run: `cargo test --release -p montjoie-history --test history_corpora -- --ignored --nocapture`
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
-use montjoie_history::{Options, Repo, events_at, index_history, lineages_at};
-use montjoie_store::{LineageStore, SqliteStore};
+use montjoie_history::{CommitId, Options, Repo, events_at, index_history, lineages_at};
+use montjoie_store::{EventKind, LineageId, LineageStore, SqliteStore};
 
 fn measure(name: &str) {
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
@@ -42,6 +42,7 @@ fn measure(name: &str) {
     let mut lineages = BTreeSet::new();
     let mut duplicates = 0usize;
     let checking = Instant::now();
+    let mut held: BTreeMap<CommitId, BTreeSet<LineageId>> = BTreeMap::new();
     for c in &walk {
         let mut here = BTreeSet::new();
         for t in lineages_at(&repo, &store, &c.id, &Options::default()).unwrap() {
@@ -50,6 +51,7 @@ fn measure(name: &str) {
             }
             lineages.insert(t.lineage);
         }
+        held.insert(c.id.clone(), here);
     }
     println!(
         "{name}: lineages_at over all {} commits: {:.2} s; definitions sharing a lineage: {duplicates}",
@@ -60,6 +62,28 @@ fn measure(name: &str) {
         duplicates, 0,
         "{name}: a lineage on two definitions at one commit"
     );
+    // Lost: a lineage a parent holds that the commit neither holds nor has a `deleted`
+    // for, seen from the commit.
+    let losing = Instant::now();
+    let mut lost = 0usize;
+    for c in &walk {
+        let here = &held[&c.id];
+        let mut gone: BTreeSet<LineageId> = BTreeSet::new();
+        for p in &c.parents {
+            gone.extend(held[p].difference(here).copied());
+        }
+        for l in gone {
+            let events = events_at(&repo, &store, l, &c.id).unwrap();
+            if !events.iter().any(|e| e.kind == EventKind::Deleted) {
+                lost += 1;
+            }
+        }
+    }
+    println!(
+        "{name}: lineages lost over all commits: {lost} (checked in {:.2} s)",
+        losing.elapsed().as_secs_f64()
+    );
+    assert_eq!(lost, 0, "{name}: a lineage ends without a `deleted`");
     let (mut events, mut guesses) = (0usize, 0usize);
     for l in &lineages {
         let list = store.events(*l).unwrap();

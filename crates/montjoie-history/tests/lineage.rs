@@ -1,7 +1,7 @@
 //! Walking history into lineages: each test scripts a history with `TestRepo`, indexes
 //! it, and asserts lineage ids and events.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_history::{
     CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, events_at, file_lineages,
@@ -62,6 +62,7 @@ impl H {
         let tips: Vec<CommitId> = tips.iter().map(|t| self.id(t)).collect();
         let summary = index_history(&self.repo, &mut self.store, &tips, options).unwrap();
         one_address_per_lineage(&self.repo, &self.store, &tips, options);
+        no_lineage_lost(&self.repo, &self.store, &tips, options);
         summary
     }
 
@@ -150,12 +151,43 @@ fn three_orders(
             .chain(then.iter().cloned())
             .collect();
         one_address_per_lineage(repo, &store, &all, &Options::default());
+        no_lineage_lost(repo, &store, &all, &Options::default());
         stores.push(store);
     }
     stores
 }
 
 /// Asserts that at every commit reachable from `tips`, no lineage is on two definitions.
+/// Asserts that at every commit reachable from `tips`, each lineage a parent holds is
+/// held at the commit, or has a `deleted` among its events seen from the commit.
+fn no_lineage_lost(repo: &Repo, store: &SqliteStore, tips: &[CommitId], options: &Options) {
+    for c in repo.walk(tips).unwrap() {
+        let held: BTreeSet<LineageId> = lineages_at(repo, store, &c.id, options)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.lineage)
+            .collect();
+        for p in &c.parents {
+            for t in lineages_at(repo, store, p, options).unwrap() {
+                if held.contains(&t.lineage) {
+                    continue;
+                }
+                let events = events_at(repo, store, t.lineage, &c.id).unwrap();
+                assert!(
+                    events.iter().any(|e| e.kind == Deleted),
+                    "lineage {} ({}:{} at parent {}) is lost at {}: {:?}",
+                    t.lineage.short(),
+                    t.def.path,
+                    t.def.def.name,
+                    p.0.to_hex(),
+                    c.id.0.to_hex(),
+                    events.iter().map(|e| e.kind).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
 fn one_address_per_lineage(repo: &Repo, store: &SqliteStore, tips: &[CommitId], options: &Options) {
     for c in repo.walk(tips).unwrap() {
         let mut at: BTreeMap<LineageId, String> = BTreeMap::new();
@@ -1296,5 +1328,82 @@ fn a_lineage_the_first_parent_deleted_lives_on_where_the_merge_kept_it() {
             (h.oid(&m), BodyChanged),
             (h.oid(&later), Deleted)
         ]
+    );
+}
+
+/// The reviewer's script: feat moves g to b.py and adds a new g to a.py; main edits g;
+/// the merge takes feat's new g in a.py and feat's b.py whole.
+fn new_g_on_feat_old_g_moved(r: &TestRepo) -> (String, String, String, String) {
+    r.write("a.py", "def g():\n    return 2\n");
+    let base = r.commit("base");
+    r.branch("feat");
+    r.write("a.py", "def k0():\n    return 0\n");
+    r.write("b.py", "def g():\n    return 2\n");
+    r.commit("feat moves g");
+    let new_g = "def g():\n    x = 9\n    y = x * 7\n    return y\n";
+    r.write("a.py", format!("def k0():\n    return 0\n\n\n{new_g}"));
+    let fc = r.commit("feat adds a new g");
+    r.switch("main");
+    r.write(
+        "a.py",
+        "def g():\n    print(2)\n    return 2\n\n\ndef k():\n    return 5\n",
+    );
+    let main = r.commit("main edits g");
+    let m = r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("a.py", format!("{new_g}\n\ndef k():\n    return 5\n"));
+        r.write("b.py", "def g():\n    return 2\n");
+    });
+    (base, fc, main, m)
+}
+
+#[test]
+fn a_continued_definition_that_takes_another_lineage_releases_its_own() {
+    let r = TestRepo::new();
+    let (base, fc, main, m) = new_g_on_feat_old_g_moved(&r);
+    let repo = Repo::discover(r.path()).unwrap();
+    let id = |hex: &str| repo.resolve(hex).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let lg = LineageId::derive(&id(&base).0, "a.py", "g");
+    let l2 = LineageId::derive(&id(&fc).0, "a.py", "g");
+    for store in three_orders(&repo, &dir, &id(&fc), &id(&main), &[id(&m)]) {
+        assert_eq!(lineage_in(&repo, &store, &id(&m), "a.py", "g"), l2);
+        assert_eq!(lineage_in(&repo, &store, &id(&m), "b.py", "g"), lg);
+        let created: Vec<String> = lineages_at(&repo, &store, &id(&m), &Options::default())
+            .unwrap()
+            .into_iter()
+            .flat_map(|t| events_at(&repo, &store, t.lineage, &id(&m)).unwrap())
+            .filter(|e| e.commit == id(&m).0 && e.kind == Created)
+            .map(|e| format!("{}:{}", e.path, e.name))
+            .collect();
+        assert!(created.is_empty(), "{created:?}");
+    }
+}
+
+#[test]
+fn the_lineage_that_loses_an_address_is_deleted_at_the_merge() {
+    let mut h = H::new();
+    let with_h = format!("{TWO_FNS}\n\ndef h():\n    return 3\n");
+    h.r.write("a.py", TWO_FNS);
+    h.r.commit("base");
+    h.r.branch("A");
+    h.r.write("a.py", &with_h);
+    h.r.write("c.py", "def c():\n    return 1\n");
+    let a = h.r.commit("A adds h");
+    h.r.switch("main");
+    h.r.branch("B");
+    h.r.write("a.py", &with_h);
+    h.r.write("d.py", "def d():\n    return 1\n");
+    let b = h.r.commit("B adds the same h");
+    h.r.switch("A");
+    let m = h.r.merge("B", "merge");
+    h.index(&[&m]);
+    let (ha, hb) = (
+        LineageId::derive(&h.oid(&a), "a.py", "h"),
+        LineageId::derive(&h.oid(&b), "a.py", "h"),
+    );
+    assert_eq!(h.lineage(&m, "a.py", "h"), ha);
+    assert_eq!(
+        kinds_at(&h, hb, &m),
+        [(h.oid(&b), Created), (h.oid(&m), Deleted)]
     );
 }

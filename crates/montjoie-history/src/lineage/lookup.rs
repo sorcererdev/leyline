@@ -207,3 +207,70 @@ pub fn events_at<S: Store + LineageStore>(
     seen.sort_by_key(|(i, e)| (*i, e.seq));
     Ok(seen.into_iter().map(|(_, e)| e).collect())
 }
+
+/// The commits that are `other` or its ancestors but not ancestors of `first`, from the
+/// stored parents, in descending processing position. Commits are taken latest first,
+/// each marked with which of the two reaches it, and the walk stops once every commit
+/// still to visit is reached from `first`.
+pub(crate) fn only_ancestors_of<S: LineageStore>(
+    store: &S,
+    graph: &mut Graph,
+    other: &Oid,
+    first: &Oid,
+) -> Result<Vec<Oid>, Error> {
+    const FIRST: u8 = 1;
+    const OTHER: u8 = 2;
+    let mut marks: BTreeMap<Oid, u8> = BTreeMap::new();
+    let mut heap: BinaryHeap<(u64, Oid)> = BinaryHeap::new();
+    // How many commits in the heap are reached from `other` alone.
+    let mut other_only = 0usize;
+    for (c, mark) in [(first, FIRST), (other, OTHER)] {
+        let entry = marks.entry(c.clone()).or_insert(0);
+        if *entry == 0 {
+            heap.push((graph.node(store, c)?.1, c.clone()));
+        }
+        *entry |= mark;
+    }
+    if marks[other] == OTHER {
+        other_only += 1;
+    }
+    let mut out = Vec::new();
+    while other_only > 0 {
+        let Some((_, c)) = heap.pop() else {
+            break;
+        };
+        let mark = marks[&c];
+        if mark == OTHER {
+            other_only -= 1;
+            out.push(c.clone());
+        }
+        let parents = graph.node(store, &c)?.0.clone();
+        for p in parents {
+            let before = marks.get(&p).copied().unwrap_or(0);
+            let after = before | mark;
+            if before == after {
+                continue;
+            }
+            if before == 0 {
+                heap.push((graph.node(store, &p)?.1, p.clone()));
+            } else if before == OTHER {
+                // It was waiting as reached from `other` alone; now `first` reaches it.
+                other_only -= 1;
+            }
+            if after == OTHER {
+                other_only += 1;
+            }
+            marks.insert(p, after);
+        }
+    }
+    Ok(out)
+}
+
+/// The first stored parent of a processed commit.
+pub(crate) fn first_parent<S: LineageStore>(
+    store: &S,
+    graph: &mut Graph,
+    commit: &Oid,
+) -> Result<Option<CommitId>, Error> {
+    Ok(graph.node(store, commit)?.0.first().cloned().map(CommitId))
+}

@@ -370,9 +370,11 @@ fn written<S: Store>(
 
 /// At a merge, under the one-address rule: the states of the files taken whole from
 /// other parents, and for each definition of the match the lineage another parent
-/// would give it, taken or refused. The first parent's holders are placed first, then
-/// the files and definitions in (path, index) order. `created` events for the entries
-/// of a taken file that are refused go into `events`.
+/// would give it, taken or refused. The first parent's holders are placed first. Then
+/// the continued definitions' takes are decided, a successful one releasing its
+/// first-parent lineage, repeated until nothing changes; then the created definitions'
+/// takes and the files taken whole, in (path, index) order. `created` events for the
+/// entries of a taken file that are refused go into `events`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn merge_takes<S: Store + LineageStore>(
     repo: &Repo,
@@ -411,8 +413,68 @@ fn merge_takes<S: Store + LineageStore>(
         .enumerate()
         .map(|(i, f)| (f.path.as_str(), i))
         .collect();
+    let first_defs = |n: usize| {
+        old_by_path
+            .get(new.files[n].path.as_str())
+            .map(|&f| old.files[f].parsed.defs())
+    };
+    let mut takes: Vec<Vec<Option<merge::Take>>> =
+        by_file.iter().map(|os| vec![None; os.len()]).collect();
+
+    // Continued definitions first, until a pass changes nothing.
+    loop {
+        let mut progress = false;
+        for (n, outcomes) in by_file.iter().enumerate() {
+            let file = &new.files[n];
+            let lang = changed.new[n].lang;
+            for o in outcomes {
+                let Origin::Continues {
+                    old_file,
+                    old_index,
+                    ..
+                } = o.origin
+                else {
+                    continue;
+                };
+                if matches!(takes[n][o.index], Some(merge::Take::Taken(..))) {
+                    continue;
+                }
+                let def = &file.parsed.defs().defs[o.index];
+                let Some(lineage) = versions.lineage_elsewhere(
+                    repo,
+                    store,
+                    graph,
+                    (&file.path, lang),
+                    def,
+                    first_defs(n),
+                )?
+                else {
+                    continue;
+                };
+                let decided = merge::decide(
+                    repo,
+                    store,
+                    graph,
+                    &mut placed,
+                    &file.path,
+                    def,
+                    (lineage, None),
+                )?;
+                if let merge::Take::Taken(..) = decided {
+                    let own = old.files[old_file].lineages[old_index];
+                    placed.release(own, &file.path, &def.name);
+                    progress = true;
+                }
+                takes[n][o.index] = Some(decided);
+            }
+        }
+        if !progress {
+            break;
+        }
+    }
+
+    // Then created definitions and files taken whole, in (path, index) order.
     let mut states = Vec::with_capacity(changed.inherited.len());
-    let mut takes: Vec<Vec<Option<merge::Take>>> = Vec::with_capacity(new.files.len());
     let (mut i, mut n) = (0, 0);
     while i < changed.inherited.len() || n < new.files.len() {
         let inherited_next = n == new.files.len()
@@ -431,14 +493,12 @@ fn merge_takes<S: Store + LineageStore>(
         } else {
             let file = &new.files[n];
             let lang = changed.new[n].lang;
-            let first = old_by_path
-                .get(file.path.as_str())
-                .map(|&f| old.files[f].parsed.defs());
-            let mut file_takes = Vec::with_capacity(by_file[n].len());
             for o in &by_file[n] {
+                if !matches!(o.origin, Origin::Created { .. }) {
+                    continue;
+                }
                 let def = &file.parsed.defs().defs[o.index];
-                let created = matches!(o.origin, Origin::Created { .. });
-                file_takes.push(merge::take(
+                takes[n][o.index] = merge::take(
                     repo,
                     store,
                     graph,
@@ -446,15 +506,87 @@ fn merge_takes<S: Store + LineageStore>(
                     &mut placed,
                     (&file.path, lang),
                     def,
-                    created,
-                    first,
-                )?);
+                    true,
+                    first_defs(n),
+                )?;
             }
-            takes.push(file_takes);
             n += 1;
         }
     }
     Ok((states, takes))
+}
+
+/// At a merge, no lineage a parent holds ends without a `deleted`: each one the merge
+/// does not carry gets `deleted` at its address in that parent, unless another
+/// parent's history deleted it. The first parent's are those of the files the merge
+/// changes; the other parents' those of the files their side changed.
+#[allow(clippy::too_many_arguments)]
+fn merge_deletions<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &S,
+    graph: &mut Graph,
+    info: &CommitInfo,
+    options: &Options,
+    changed: &Changed,
+    old: &Side,
+    alive: &BTreeSet<LineageId>,
+    events: &mut Events,
+) -> Result<(), Error> {
+    let parents = &info.parents;
+    let mut held: Vec<merge::Held> = Vec::new();
+    for f in &old.files {
+        for (d, l) in f.parsed.defs().defs.iter().zip(&f.lineages) {
+            held.push(merge::Held {
+                parent: 0,
+                path: f.path.clone(),
+                name: d.name.clone(),
+                lineage: *l,
+            });
+        }
+    }
+    for file in &changed.inherited {
+        let Some(blob) = &file.first_blob else {
+            continue;
+        };
+        let path = &file.state.path;
+        let defs = store.blob_defs(&blob.0.0, file.lang.name)?.ok_or_else(|| {
+            Error::HistoryNotIndexed(format!("{path} at {}", parents[0].0.to_hex()))
+        })?;
+        let state = required_state(store, graph, &parents[0], path, blob)?;
+        for (d, l) in defs.defs.iter().zip(state.lineages) {
+            held.push(merge::Held {
+                parent: 0,
+                path: path.clone(),
+                name: d.name.clone(),
+                lineage: l,
+            });
+        }
+    }
+    held.extend(merge::other_sides(repo, store, graph, parents, |p| {
+        readable(p, options)
+    })?);
+    let mut unchanged = merge::Unchanged::new(&parents[0], &changed.paths);
+    let mut ended: BTreeSet<LineageId> = BTreeSet::new();
+    for h in held {
+        if alive.contains(&h.lineage) || ended.contains(&h.lineage) {
+            continue;
+        }
+        if unchanged.carries(repo, store, graph, h.lineage, &h.path)? {
+            continue;
+        }
+        let elsewhere: Vec<CommitId> = parents
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != h.parent)
+            .map(|(_, p)| p.clone())
+            .collect();
+        ended.insert(h.lineage);
+        if merge::deletion_explained(store, graph, h.lineage, alive, &elsewhere)? {
+            continue;
+        }
+        events.add(h.lineage, EventKind::Deleted, &h.path, &h.name, |_| {});
+    }
+    Ok(())
 }
 
 /// A commit with parents: matched against the first; at a merge, the rules of
@@ -471,7 +603,9 @@ fn descendant<S: Store + LineageStore>(
     let others = &info.parents[1..];
     let is_merge = !others.is_empty();
     let changed = classify(repo, store, graph, info, options)?;
-    if changed.old.is_empty() && changed.new.is_empty() && changed.inherited.is_empty() {
+    // A merge goes on even when it equals its first parent: another parent may hold
+    // lineages it does not carry.
+    if !is_merge && changed.old.is_empty() && changed.new.is_empty() {
         return Ok(Processed {
             record: record(info, Vec::new(), Vec::new()),
             cache: Vec::new(),
@@ -611,14 +745,30 @@ fn descendant<S: Store + LineageStore>(
     } else {
         BTreeSet::new()
     };
-    for &(f, i) in &matching.deleted {
-        let from = &old.files[f];
-        let lineage = from.lineages[i];
-        if is_merge && merge::deletion_explained(store, graph, lineage, &alive, others)? {
-            continue;
+    if is_merge {
+        merge_deletions(
+            repo,
+            store,
+            graph,
+            info,
+            options,
+            &changed,
+            &old,
+            &alive,
+            &mut events,
+        )?;
+    } else {
+        for &(f, i) in &matching.deleted {
+            let from = &old.files[f];
+            let name = &from.parsed.defs().defs[i].name;
+            events.add(
+                from.lineages[i],
+                EventKind::Deleted,
+                &from.path,
+                name,
+                |_| {},
+            );
         }
-        let name = &from.parsed.defs().defs[i].name;
-        events.add(lineage, EventKind::Deleted, &from.path, name, |_| {});
     }
 
     let (states, cache) = written(store, inherited, &changed.new, &new, lineages)?;
