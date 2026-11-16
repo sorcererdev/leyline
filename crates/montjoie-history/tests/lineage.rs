@@ -60,7 +60,9 @@ impl H {
 
     fn index_with(&mut self, tips: &[&str], options: &Options) -> HistorySummary {
         let tips: Vec<CommitId> = tips.iter().map(|t| self.id(t)).collect();
-        index_history(&self.repo, &mut self.store, &tips, options).unwrap()
+        let summary = index_history(&self.repo, &mut self.store, &tips, options).unwrap();
+        one_address_per_lineage(&self.repo, &self.store, &tips, options);
+        summary
     }
 
     /// The lineage of `path:name` at a commit.
@@ -143,9 +145,31 @@ fn three_orders(
             index_history(repo, &mut store, tips, &Options::default()).unwrap();
         }
         index_history(repo, &mut store, then, &Options::default()).unwrap();
+        let all: Vec<CommitId> = [a.clone(), b.clone()]
+            .into_iter()
+            .chain(then.iter().cloned())
+            .collect();
+        one_address_per_lineage(repo, &store, &all, &Options::default());
         stores.push(store);
     }
     stores
+}
+
+/// Asserts that at every commit reachable from `tips`, no lineage is on two definitions.
+fn one_address_per_lineage(repo: &Repo, store: &SqliteStore, tips: &[CommitId], options: &Options) {
+    for c in repo.walk(tips).unwrap() {
+        let mut at: BTreeMap<LineageId, String> = BTreeMap::new();
+        for t in lineages_at(repo, store, &c.id, options).unwrap() {
+            let here = format!("{}:{}", t.def.path, t.def.def.name);
+            if let Some(there) = at.insert(t.lineage, here.clone()) {
+                panic!(
+                    "lineage {} at both {there} and {here} in commit {}",
+                    t.lineage.short(),
+                    c.id.0.to_hex()
+                );
+            }
+        }
+    }
 }
 
 fn summary(commits: u32, processed: u32, events: u32) -> HistorySummary {
@@ -1109,4 +1133,168 @@ fn a_rewritten_branch_definition_does_not_depend_on_indexing_order() {
     assert_eq!(results[0].len(), 2, "{:#?}", results[0]);
     assert_eq!(results[0], results[1]);
     assert_eq!(results[0], results[2]);
+}
+
+/// The reviewer's script: main moves g to b.py; feat edits f; the resolution adds a
+/// different g back to a.py and keeps main's b.py.
+fn g_moved_on_main_and_re_added_by_the_merge(r: &TestRepo) -> (String, String, String, String) {
+    r.write("a.py", TWO_FNS);
+    let base = r.commit("base");
+    r.branch("feat");
+    r.write("a.py", F_EDITED);
+    let fc = r.commit("feat edits f");
+    r.switch("main");
+    r.write("a.py", "def f():\n    return 1\n");
+    r.write("b.py", "def g():\n    return 2\n");
+    let main = r.commit("main moves g");
+    let m = r.merge_resolved(&["feat"], "merge", |r| {
+        r.write(
+            "a.py",
+            "def f():\n    print(1)\n    return 1\n\n\ndef g():\n    return 22\n",
+        );
+        r.write("b.py", "def g():\n    return 2\n");
+    });
+    (base, fc, main, m)
+}
+
+#[test]
+fn a_lineage_held_elsewhere_in_the_merge_is_not_taken_by_address() {
+    let mut h = H::new();
+    let (base, _, _, m) = g_moved_on_main_and_re_added_by_the_merge(&h.r);
+    h.index(&[&m]);
+    let g = LineageId::derive(&h.oid(&base), "a.py", "g");
+    assert_eq!(h.lineage(&m, "b.py", "g"), g);
+    let again = h.lineage(&m, "a.py", "g");
+    assert_eq!(again, LineageId::derive(&h.oid(&m), "a.py", "g"));
+    let events = h.events(again);
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0].kind, events[0].copied_from), (Created, None));
+}
+
+/// feat moves g to b.py; main edits g in a.py; the resolution keeps both files as their
+/// branches left them.
+fn g_moved_on_feat_and_edited_on_main(r: &TestRepo) -> (String, String, String, String) {
+    r.write("a.py", TWO_FNS);
+    let base = r.commit("base");
+    r.branch("feat");
+    r.write("a.py", "def f():\n    return 1\n");
+    r.write("b.py", "def g():\n    return 2\n");
+    let fc = r.commit("feat moves g");
+    r.switch("main");
+    r.write("a.py", G_EDITED);
+    let main = r.commit("main edits g");
+    let m = r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("a.py", G_EDITED);
+        r.write("b.py", "def g():\n    return 2\n");
+    });
+    (base, fc, main, m)
+}
+
+#[test]
+fn a_file_taken_from_another_parent_does_not_duplicate_a_lineage() {
+    let mut h = H::new();
+    let (base, fc, _, m) = g_moved_on_feat_and_edited_on_main(&h.r);
+    h.index(&[&m]);
+    let g = LineageId::derive(&h.oid(&base), "a.py", "g");
+    assert_eq!(h.lineage(&m, "a.py", "g"), g);
+    let copy = h.lineage(&m, "b.py", "g");
+    assert_eq!(copy, LineageId::derive(&h.oid(&m), "b.py", "g"));
+    let events = h.events(copy);
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0].kind, events[0].copied_from), (Created, None));
+    // b.py's module is the branch's, held nowhere else, so it keeps its lineage.
+    assert_eq!(h.lineage(&m, "b.py", ""), h.lineage(&fc, "b.py", ""));
+}
+
+#[test]
+fn the_one_address_rule_does_not_depend_on_indexing_order() {
+    type Script = fn(&TestRepo) -> (String, String, String, String);
+    let scripts: [Script; 2] = [
+        g_moved_on_main_and_re_added_by_the_merge,
+        g_moved_on_feat_and_edited_on_main,
+    ];
+    for script in scripts {
+        let r = TestRepo::new();
+        let (_, fc, main, m) = script(&r);
+        let repo = Repo::discover(r.path()).unwrap();
+        let id = |hex: &str| repo.resolve(hex).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let results: Vec<Vec<(String, LineageId, Vec<Event>)>> =
+            three_orders(&repo, &dir, &id(&fc), &id(&main), &[id(&m)])
+                .iter()
+                .map(|store| {
+                    lineages_at(&repo, store, &id(&m), &Options::default())
+                        .unwrap()
+                        .into_iter()
+                        .map(|t| {
+                            let events = events_at(&repo, store, t.lineage, &id(&m)).unwrap();
+                            (
+                                format!("{}:{}", t.def.path, t.def.def.name),
+                                t.lineage,
+                                events,
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0], results[2]);
+    }
+}
+
+#[test]
+fn a_criss_cross_merge_keeps_one_address_per_lineage() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", G_EDITED);
+    h.r.commit("feat edits g");
+    h.r.switch("main");
+    h.r.write("a.py", F_EDITED);
+    h.r.commit("main edits f");
+    h.r.branch("m1");
+    let m1 = h.r.merge("feat", "m1");
+    h.r.switch("feat");
+    let m2 = h.r.merge("main", "m2");
+    h.r.switch("m1");
+    let m3 = h.r.merge("feat", "criss-cross");
+    // The helper inside `index` checks every commit.
+    h.index(&[&m3]);
+    for c in [&m1, &m2, &m3] {
+        assert!(h.events_at(c, c).is_empty(), "events at {c}");
+    }
+}
+
+#[test]
+fn a_lineage_the_first_parent_deleted_lives_on_where_the_merge_kept_it() {
+    let mut h = H::new();
+    let three = format!("{TWO_FNS}\n\ndef h():\n    return 3\n");
+    h.r.write("a.py", &three);
+    let base = h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("a.py", three.replace("return 1", "print(1)\n    return 1"));
+    h.r.commit("feat edits f");
+    h.r.switch("main");
+    h.r.write("a.py", TWO_FNS);
+    let main = h.r.commit("main deletes h");
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write(
+            "a.py",
+            format!("{F_EDITED}\n\ndef h():\n    print(3)\n    return 3\n"),
+        );
+    });
+    h.r.write("a.py", F_EDITED);
+    let later = h.r.commit("main deletes h again");
+    h.index(&[&later]);
+    let l = LineageId::derive(&h.oid(&base), "a.py", "h");
+    assert_eq!(
+        kinds_at(&h, l, &later),
+        [
+            (h.oid(&base), Created),
+            (h.oid(&main), Deleted),
+            (h.oid(&m), BodyChanged),
+            (h.oid(&later), Deleted)
+        ]
+    );
 }

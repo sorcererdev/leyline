@@ -36,14 +36,30 @@ fn measure(name: &str) {
     )
     .unwrap();
     let elapsed = start.elapsed();
-    // Guesses: over every lineage present at some commit.
+    // Guesses: over every lineage present at some commit. Duplicates: definitions that
+    // share a lineage with another at the same commit, over every commit.
     let walk = repo.walk(std::slice::from_ref(&head)).unwrap();
     let mut lineages = BTreeSet::new();
+    let mut duplicates = 0usize;
+    let checking = Instant::now();
     for c in &walk {
+        let mut here = BTreeSet::new();
         for t in lineages_at(&repo, &store, &c.id, &Options::default()).unwrap() {
+            if !here.insert(t.lineage) {
+                duplicates += 1;
+            }
             lineages.insert(t.lineage);
         }
     }
+    println!(
+        "{name}: lineages_at over all {} commits: {:.2} s; definitions sharing a lineage: {duplicates}",
+        walk.len(),
+        checking.elapsed().as_secs_f64()
+    );
+    assert_eq!(
+        duplicates, 0,
+        "{name}: a lineage on two definitions at one commit"
+    );
     let (mut events, mut guesses) = (0usize, 0usize);
     for l in &lineages {
         let list = store.events(*l).unwrap();

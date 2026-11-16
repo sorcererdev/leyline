@@ -21,8 +21,8 @@ use crate::lineage::merge;
 use crate::repo::read_blob;
 use crate::syntactic::language_files;
 use crate::{
-    BlobId, CommitId, CommitInfo, Error, MAX_FILE_BYTES, MatchError, Options, Origin, Repo, Side,
-    SideFile, TreeFile, match_commit,
+    BlobId, CommitId, CommitInfo, Error, MAX_FILE_BYTES, MatchError, Matching, Options, Origin,
+    Outcome, Repo, Side, SideFile, TreeFile, match_commit,
 };
 
 /// A blob's definitions, as the cache takes them.
@@ -239,9 +239,11 @@ pub(super) fn required_state<S: LineageStore>(
 /// The language files of a commit that differ from its first parent's, sorted by
 /// path: those a merge explains by another parent, and the two sides to match.
 struct Changed {
-    inherited: Vec<FileState>,
+    inherited: Vec<merge::InheritedFile>,
     old: Vec<Present>,
     new: Vec<Present>,
+    /// Every path that differs from the first parent's, language file or not.
+    paths: BTreeSet<String>,
 }
 
 fn classify<S: LineageStore>(
@@ -256,8 +258,10 @@ fn classify<S: LineageStore>(
         inherited: Vec::new(),
         old: Vec::new(),
         new: Vec::new(),
+        paths: BTreeSet::new(),
     };
     for change in repo.changed_paths(Some(&info.parents[0]), &info.id)? {
+        changed.paths.insert(change.path.clone());
         let Some(lang) = readable(&change.path, options) else {
             continue;
         };
@@ -266,7 +270,11 @@ fn classify<S: LineageStore>(
         if let Some(new) = &new
             && let Some(state) = merge::inherited(repo, store, graph, others, &change.path, new)?
         {
-            changed.inherited.push(state);
+            changed.inherited.push(merge::InheritedFile {
+                state,
+                lang,
+                first_blob: old,
+            });
             continue;
         }
         let present = |blob: BlobId| Present {
@@ -360,6 +368,95 @@ fn written<S: Store>(
     Ok((states, cache))
 }
 
+/// At a merge, under the one-address rule: the states of the files taken whole from
+/// other parents, and for each definition of the match the lineage another parent
+/// would give it, taken or refused. The first parent's holders are placed first, then
+/// the files and definitions in (path, index) order. `created` events for the entries
+/// of a taken file that are refused go into `events`.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn merge_takes<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &S,
+    graph: &mut Graph,
+    info: &CommitInfo,
+    changed: &Changed,
+    (old, new): (&Side, &Side),
+    matching: &Matching,
+    versions: &mut merge::Versions,
+    events: &mut Events,
+) -> Result<(Vec<FileState>, Vec<Vec<Option<merge::Take>>>), Error> {
+    let mut placed = merge::Placed::new(&info.parents[0], &changed.paths);
+    let mut by_file: Vec<Vec<&Outcome>> = vec![Vec::new(); new.files.len()];
+    for o in &matching.outcomes {
+        by_file[o.file].push(o);
+        if let Origin::Continues {
+            old_file,
+            old_index,
+            ..
+        } = o.origin
+        {
+            let def = &new.files[o.file].parsed.defs().defs[o.index];
+            let path = &new.files[o.file].path;
+            placed.place(
+                old.files[old_file].lineages[old_index],
+                path,
+                &def.name,
+                def.shape,
+            );
+        }
+    }
+    let old_by_path: BTreeMap<&str, usize> = old
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.path.as_str(), i))
+        .collect();
+    let mut states = Vec::with_capacity(changed.inherited.len());
+    let mut takes: Vec<Vec<Option<merge::Take>>> = Vec::with_capacity(new.files.len());
+    let (mut i, mut n) = (0, 0);
+    while i < changed.inherited.len() || n < new.files.len() {
+        let inherited_next = n == new.files.len()
+            || (i < changed.inherited.len() && changed.inherited[i].state.path < new.files[n].path);
+        if inherited_next {
+            let file = &changed.inherited[i];
+            let (state, created) =
+                merge::inherited_once(repo, store, graph, &mut placed, &info.id, file)?;
+            for (name, lineage, copied) in created {
+                events.add(lineage, EventKind::Created, &state.path, &name, |e| {
+                    e.copied_from = copied;
+                });
+            }
+            states.push(state);
+            i += 1;
+        } else {
+            let file = &new.files[n];
+            let lang = changed.new[n].lang;
+            let first = old_by_path
+                .get(file.path.as_str())
+                .map(|&f| old.files[f].parsed.defs());
+            let mut file_takes = Vec::with_capacity(by_file[n].len());
+            for o in &by_file[n] {
+                let def = &file.parsed.defs().defs[o.index];
+                let created = matches!(o.origin, Origin::Created { .. });
+                file_takes.push(merge::take(
+                    repo,
+                    store,
+                    graph,
+                    versions,
+                    &mut placed,
+                    (&file.path, lang),
+                    def,
+                    created,
+                    first,
+                )?);
+            }
+            takes.push(file_takes);
+            n += 1;
+        }
+    }
+    Ok((states, takes))
+}
+
 /// A commit with parents: matched against the first; at a merge, the rules of
 /// [`merge`] apply on top.
 fn descendant<S: Store + LineageStore>(
@@ -374,11 +471,9 @@ fn descendant<S: Store + LineageStore>(
     let others = &info.parents[1..];
     let is_merge = !others.is_empty();
     let changed = classify(repo, store, graph, info, options)?;
-    if changed.old.is_empty() && changed.new.is_empty() {
-        let mut states = changed.inherited;
-        states.sort_by(|a, b| a.path.cmp(&b.path));
+    if changed.old.is_empty() && changed.new.is_empty() && changed.inherited.is_empty() {
         return Ok(Processed {
-            record: record(info, states, Vec::new()),
+            record: record(info, Vec::new(), Vec::new()),
             cache: Vec::new(),
             parses: 0,
         });
@@ -405,6 +500,21 @@ fn descendant<S: Store + LineageStore>(
     let mut versions = merge::Versions::new(others);
     let commit = &info.id.0;
     let mut events = Events::new(commit);
+    let (inherited, takes) = if is_merge {
+        merge_takes(
+            repo,
+            store,
+            graph,
+            info,
+            &changed,
+            (&old, &new),
+            &matching,
+            &mut versions,
+            &mut events,
+        )?
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let mut lineages: Vec<Vec<LineageId>> = new
         .files
         .iter()
@@ -418,16 +528,27 @@ fn descendant<S: Store + LineageStore>(
         let in_first = old_by_path.get(path).copied();
         // Outcomes come in (file, index) order, so each lineage lands at its index.
         debug_assert_eq!(lineages[o.file].len(), o.index);
-        if is_merge
-            && let Some(lineage) = versions.lineage_elsewhere(
-                repo,
-                store,
-                graph,
-                (path, lang),
-                def,
-                in_first.map(|f| old.files[f].parsed.defs()),
-            )?
+        let take = takes.get(o.file).and_then(|t| t[o.index].as_ref());
+        if let Some(merge::Take::Taken(lineage, event)) = take {
+            if let Some(kind) = event {
+                events.add(*lineage, *kind, path, name, |_| {});
+            }
+            lineages[o.file].push(*lineage);
+            continue;
+        }
+        if let (Some(merge::Take::Refused(held, shape)), Origin::Created { copied_from }) =
+            (take, &o.origin)
         {
+            // Another parent's lineage is placed elsewhere in the merge: created here.
+            let lineage = LineageId::derive(commit, path, name);
+            let copied = if def.shape == *shape {
+                Some(*held)
+            } else {
+                copied_from.map(|(f, i)| old.files[f].lineages[i])
+            };
+            events.add(lineage, EventKind::Created, path, name, |e| {
+                e.copied_from = copied;
+            });
             lineages[o.file].push(lineage);
             continue;
         }
@@ -472,17 +593,6 @@ fn descendant<S: Store + LineageStore>(
                 lineages[o.file].push(lineage);
             }
             Origin::Created { copied_from } => {
-                if is_merge
-                    && let Some((lineage, same_shape)) =
-                        versions.lineage_at_address(repo, store, graph, (path, lang), def)?
-                {
-                    // Any `copied_from` is dropped: it continues that parent's lineage.
-                    if !same_shape {
-                        events.add(lineage, EventKind::BodyChanged, path, name, |_| {});
-                    }
-                    lineages[o.file].push(lineage);
-                    continue;
-                }
                 let lineage = LineageId::derive(commit, path, name);
                 events.add(lineage, EventKind::Created, path, name, |e| {
                     e.copied_from = copied_from.map(|(f, i)| old.files[f].lineages[i]);
@@ -493,8 +603,7 @@ fn descendant<S: Store + LineageStore>(
     }
 
     let alive: BTreeSet<LineageId> = if is_merge {
-        changed
-            .inherited
+        inherited
             .iter()
             .flat_map(|s| s.lineages.iter().copied())
             .chain(lineages.iter().flatten().copied())
@@ -512,7 +621,7 @@ fn descendant<S: Store + LineageStore>(
         events.add(lineage, EventKind::Deleted, &from.path, name, |_| {});
     }
 
-    let (states, cache) = written(store, changed.inherited, &changed.new, &new, lineages)?;
+    let (states, cache) = written(store, inherited, &changed.new, &new, lineages)?;
     Ok(Processed {
         record: record(info, states, events.list),
         cache,

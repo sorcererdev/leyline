@@ -11,16 +11,19 @@
 //! - A continuing definition's address events are dropped when some parent holds its
 //!   lineage at its address, and its content event when some parent holds its lineage
 //!   with its `shape` ([`Holders`]).
+//! - A lineage lives at one address in a commit: none of the three rules above gives a
+//!   definition a lineage the merge already places elsewhere ([`Placed`]); the first
+//!   parent's holder keeps it, then the earliest taker in (path, index) order.
 //! - A `deleted` is dropped for a lineage that lives on in the merge, or whose deletion
 //!   is recorded in another parent's history ([`deletion_explained`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use montjoie_lang::{Definition, FileDefs, Language};
+use montjoie_lang::{Definition, FileDefs, Hash, Language, for_path};
 use montjoie_store::{EventKind, FileState, LineageId, LineageStore, Store};
 
 use crate::lineage::commit::{blob_within_limit, required_state};
-use crate::lineage::lookup::{Graph, is_ancestor};
+use crate::lineage::lookup::{Graph, is_ancestor, state_at};
 use crate::{BlobId, CommitId, Error, Repo};
 
 /// The state of a changed file whose blob equals the one at the same path in another
@@ -121,6 +124,9 @@ impl<'a> Versions<'a> {
     /// Known limit: when this takes another parent's lineage, the first parent's lineage
     /// the matcher linked here (if it differs) ends with no event; the design calls it
     /// an alias, which the store does not record.
+    ///
+    /// Full names are unique within a file (`f`, `f#2`), so the first definition with
+    /// the name is the only one.
     pub fn lineage_elsewhere<S: Store + LineageStore>(
         &mut self,
         repo: &Repo,
@@ -146,7 +152,13 @@ impl Versions<'_> {
     /// another parent holds at the same address (path and full name), the first such
     /// parent in parent order, and whether that parent's `shape` there is the same. Same
     /// address is the same definition, at every parent: this is not a guess, and it
-    /// applies whatever the definition's size.
+    /// applies whatever the definition's size. Full names are unique within a file, so
+    /// the first definition with the name is the only one.
+    ///
+    /// A merge that sides with one parent is silent: a definition the first parent
+    /// moved and the merge puts back where another parent holds it takes no address
+    /// event, so its last address event can name where the first parent had it. Events
+    /// are facts about what each branch did, as for a file equal to another parent's.
     pub fn lineage_at_address<S: Store + LineageStore>(
         &mut self,
         repo: &Repo,
@@ -232,8 +244,10 @@ impl Holders {
 /// lives on in the merge (`alive`), or it has a `deleted` event at one of the other
 /// parents or an ancestor of one.
 ///
-/// Known gap: a lineage deleted on a branch, kept by an earlier merge, then dropped by a
-/// later merge's resolution gets no event at that later merge.
+/// Known shape: a lineage deleted on either side of a merge and kept by the merge lives
+/// on, so its events can show `deleted` before later ones. Known gap: a lineage deleted
+/// on a branch, kept by an earlier merge, then dropped by a later merge's resolution
+/// gets no event at that later merge.
 pub(super) fn deletion_explained<S: LineageStore>(
     store: &S,
     graph: &mut Graph,
@@ -255,4 +269,175 @@ pub(super) fn deletion_explained<S: LineageStore>(
         }
     }
     Ok(false)
+}
+
+/// Where this merge already places each lineage, for the one-address rule: the first
+/// parent's holders first (the lineages its match continued, and those in files the
+/// merge leaves equal to the first parent's), then each lineage taken from another
+/// parent, in (path, index) order.
+pub(super) struct Placed<'a> {
+    first: &'a CommitId,
+    /// Every path the merge changes against the first parent.
+    changed: &'a BTreeSet<String>,
+    at: BTreeMap<LineageId, (String, String, Hash)>,
+}
+
+impl<'a> Placed<'a> {
+    pub fn new(first: &'a CommitId, changed: &'a BTreeSet<String>) -> Placed<'a> {
+        Placed {
+            first,
+            changed,
+            at: BTreeMap::new(),
+        }
+    }
+
+    /// Records that `lineage` is at `path`:`name`, unless it is placed already.
+    pub fn place(&mut self, lineage: LineageId, path: &str, name: &str, shape: Hash) {
+        self.at
+            .entry(lineage)
+            .or_insert_with(|| (path.to_string(), name.to_string(), shape));
+    }
+
+    /// The `shape` of the definition that holds `lineage` at another address than
+    /// `path`:`name` in this merge, if one does. Files the merge leaves equal to the
+    /// first parent's are looked up only at the paths in the lineage's own events.
+    pub fn elsewhere<S: Store + LineageStore>(
+        &mut self,
+        repo: &Repo,
+        store: &S,
+        graph: &mut Graph,
+        lineage: LineageId,
+        (path, name): (&str, &str),
+    ) -> Result<Option<Hash>, Error> {
+        if let Some((p, n, shape)) = self.at.get(&lineage) {
+            return Ok((p != path || n != name).then_some(*shape));
+        }
+        let mut paths: BTreeSet<String> = BTreeSet::new();
+        for e in store.events(lineage)? {
+            paths.insert(e.path);
+            if let Some((p, _)) = e.from {
+                paths.insert(p);
+            }
+        }
+        for p in paths {
+            if self.changed.contains(&p) {
+                continue;
+            }
+            let Some(lang) = for_path(&p) else {
+                continue;
+            };
+            let Some(blob) = blob_within_limit(repo, self.first, &p)? else {
+                continue;
+            };
+            let Some(state) = state_at(store, graph, &self.first.0, &p, &blob.0)? else {
+                continue;
+            };
+            let Some(i) = state.lineages.iter().position(|l| *l == lineage) else {
+                continue;
+            };
+            let defs = store.blob_defs(&blob.0.0, lang.name)?.ok_or_else(|| {
+                Error::HistoryNotIndexed(format!("{p} at {}", self.first.0.to_hex()))
+            })?;
+            let d = &defs.defs[i];
+            self.place(lineage, &p, &d.name, d.shape);
+            return Ok(Some(d.shape));
+        }
+        Ok(None)
+    }
+}
+
+/// A lineage another parent would give a definition of the merge's match.
+pub(super) enum Take {
+    /// It takes the lineage; with an event when its `shape` differs from that parent's.
+    Taken(LineageId, Option<EventKind>),
+    /// The lineage is placed elsewhere in the merge, by a definition with this `shape`.
+    Refused(LineageId, Hash),
+}
+
+/// Decides, for one definition of the merge's match, whether another parent's lineage
+/// applies (`lineage_elsewhere`, then for a created one `lineage_at_address`) and
+/// whether the one-address rule lets it take it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn take<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &S,
+    graph: &mut Graph,
+    versions: &mut Versions,
+    placed: &mut Placed,
+    (path, lang): (&str, &Language),
+    def: &Definition,
+    created: bool,
+    first: Option<&FileDefs>,
+) -> Result<Option<Take>, Error> {
+    let candidate =
+        match versions.lineage_elsewhere(repo, store, graph, (path, lang), def, first)? {
+            Some(l) => Some((l, None)),
+            None if created => versions
+                .lineage_at_address(repo, store, graph, (path, lang), def)?
+                .map(|(l, same)| (l, (!same).then_some(EventKind::BodyChanged))),
+            None => None,
+        };
+    let Some((lineage, event)) = candidate else {
+        return Ok(None);
+    };
+    if let Some(shape) = placed.elsewhere(repo, store, graph, lineage, (path, &def.name))? {
+        return Ok(Some(Take::Refused(lineage, shape)));
+    }
+    placed.place(lineage, path, &def.name, def.shape);
+    Ok(Some(Take::Taken(lineage, event)))
+}
+
+/// A file the merge takes whole from another parent, under the one-address rule: each
+/// lineage the merge places elsewhere is replaced by one created at the merge, with
+/// `copied_from` the lineage when the shapes are equal. Returns the state to write and
+/// the `created` events as (name, lineage, copied_from).
+#[allow(clippy::type_complexity)]
+pub(super) fn inherited_once<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &S,
+    graph: &mut Graph,
+    placed: &mut Placed,
+    commit: &CommitId,
+    file: &InheritedFile,
+) -> Result<(FileState, Vec<(String, LineageId, Option<LineageId>)>), Error> {
+    let path = file.state.path.as_str();
+    let not_indexed =
+        |c: &CommitId| Error::HistoryNotIndexed(format!("{path} at {}", c.0.to_hex()));
+    let defs = store
+        .blob_defs(&file.state.blob.0, file.lang.name)?
+        .ok_or_else(|| not_indexed(commit))?;
+    // The first parent's version of this path: what it holds at each name here.
+    let mut first_here: BTreeMap<String, LineageId> = BTreeMap::new();
+    if let Some(blob) = &file.first_blob {
+        let first_defs = store
+            .blob_defs(&blob.0.0, file.lang.name)?
+            .ok_or_else(|| not_indexed(placed.first))?;
+        let state = required_state(store, graph, placed.first, path, blob)?;
+        for (d, l) in first_defs.defs.iter().zip(state.lineages) {
+            first_here.insert(d.name.clone(), l);
+        }
+    }
+    let mut state = file.state.clone();
+    let mut created = Vec::new();
+    for (i, d) in defs.defs.iter().enumerate() {
+        let lineage = state.lineages[i];
+        if first_here.get(&d.name) != Some(&lineage)
+            && let Some(shape) = placed.elsewhere(repo, store, graph, lineage, (path, &d.name))?
+        {
+            let fresh = LineageId::derive(&commit.0, path, &d.name);
+            created.push((d.name.clone(), fresh, (shape == d.shape).then_some(lineage)));
+            state.lineages[i] = fresh;
+            continue;
+        }
+        placed.place(lineage, path, &d.name, d.shape);
+    }
+    Ok((state, created))
+}
+
+/// A changed file whose blob equals another parent's: that parent's state, the file's
+/// language, and the first parent's blob at the path, if it had the file.
+pub(super) struct InheritedFile {
+    pub state: FileState,
+    pub lang: &'static Language,
+    pub first_blob: Option<BlobId>,
 }
