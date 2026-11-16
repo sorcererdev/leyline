@@ -4,7 +4,7 @@ use montjoie_store::{
     StoreError,
 };
 
-const LANGS: &[(&str, u32)] = &[("lang", 1)];
+const LANGS: &[(&str, u32, [u8; 32])] = &[("lang", 1, [0; 32])];
 
 fn open(dir: &tempfile::TempDir) -> SqliteStore {
     SqliteStore::open(&dir.path().join("s.db"), LANGS).unwrap()
@@ -439,6 +439,42 @@ fn unreadable_rows_are_corrupt_not_a_panic() {
     assert!(matches!(store.events(lid(1)), Err(StoreError::Corrupt(_))));
 }
 
+/// Lineages are computed from the definitions: when a language's definitions go
+/// because its data files changed, every commit, state and event goes with them,
+/// whatever lineage parameters are recorded.
+#[test]
+fn a_changed_data_fingerprint_clears_the_lineages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let c = oid(1, 20);
+    let langs = |data: u8| [("lang", 1, [data; 32]), ("other", 1, [0; 32])];
+    {
+        let mut store = SqliteStore::open(&path, &langs(1)).unwrap();
+        store.begin_lineages(&[1; 32]).unwrap();
+        let mut rec = record(&c);
+        rec.states = vec![FileState {
+            path: "a".into(),
+            blob: oid(9, 20),
+            lineages: vec![lid(1)],
+        }];
+        rec.events = vec![event(1, &c, 0, EventKind::Created)];
+        store.put_commit(&rec).unwrap();
+    }
+    // The same files: everything is there.
+    {
+        let mut store = SqliteStore::open(&path, &langs(1)).unwrap();
+        store.begin_lineages(&[1; 32]).unwrap();
+        assert!(store.has_commit(&c).unwrap());
+        assert_eq!(store.events(lid(1)).unwrap().len(), 1);
+    }
+    let mut store = SqliteStore::open(&path, &langs(2)).unwrap();
+    store.begin_lineages(&[1; 32]).unwrap();
+    assert!(!store.has_commit(&c).unwrap());
+    assert_eq!(store.commit_parents(&c).unwrap(), None);
+    assert_eq!(store.file_state(&c, "a").unwrap(), None);
+    assert_eq!(store.events(lid(1)).unwrap(), vec![]);
+}
+
 #[test]
 fn a_store_of_an_older_schema_is_rebuilt() {
     let dir = tempfile::tempdir().unwrap();
@@ -462,7 +498,7 @@ fn a_store_of_an_older_schema_is_rebuilt() {
             .unwrap();
     }
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 4).unwrap();
+    conn.pragma_update(None, "user_version", 5).unwrap();
     drop(conn);
     let mut store = SqliteStore::open(&path, LANGS).unwrap();
     store.begin_lineages(&[1; 32]).unwrap();
@@ -474,7 +510,7 @@ fn a_store_of_an_older_schema_is_rebuilt() {
     let v: u32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 5);
+    assert_eq!(v, 6);
     // The two indexes no query used are gone, and the one on `tree` is the only one
     // on the definitions.
     let indexes: Vec<String> = conn

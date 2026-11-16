@@ -17,16 +17,25 @@ next command computes again what it needs.
 
 ## What makes it rebuild
 
-There are three checks, from the coarsest. With one exception, stated under check 2, old
-and new results are never mixed.
+There are three checks, from the coarsest. Old and new results are never mixed.
 
-1. **The file as a whole.** It is deleted and created again when its schema version
-   (`PRAGMA user_version`, now 5) is not the engine's, or when a language's
+1. **The file as a whole, and each language's definitions.** Every command makes this
+   check when it opens the store. The file is deleted and created again when its schema
+   version (`PRAGMA user_version`, now 6) is not the engine's, or when a language's
    normalisation version is not the one recorded for it. A database that is not a
    Montjoie store (by its `application_id`) is never touched: the command fails.
+
+   A language's data files (`language.toml` and `tags.scm`) decide what a definition
+   is, so the store records, for each language, the fingerprint of the files its
+   definitions were extracted under. When a language's files are not those, with or
+   without a new normalisation version, that language's definitions are deleted, and
+   every commit, state and event with them (lineages are computed from definitions).
+   The other languages' definitions are kept. The command then extracts what it needs
+   again, as on a fresh store.
 2. **The lineage parameters.** Before indexing history the engine computes one hash and
    compares it with the one recorded under `lineage_params` in `meta`. When they differ
-   every commit, state and event is cleared; the definitions of the blobs are kept. The
+   every commit, state and event is cleared; the definitions of the blobs are kept (a
+   change to a language's data files has dropped that language's under check 1). The
    hash covers:
    - the constants of `crates/montjoie-history/src/params.rs`: `MIN_SIZE`,
      `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR`, `MODULE_OVERLAP`, `SHINGLE`,
@@ -44,13 +53,6 @@ and new results are never mixed.
    either fails or gives the result any other budget gives). A grammar is a compiled
    dependency: a change to one that changes a hash comes with a new normalisation
    version.
-
-   **Known gap.** The definitions of the blobs are kept through this check. A change to
-   a language's `language.toml` or `tags.scm` that changes what a file's definitions are
-   (their kinds, say) without a new normalisation version therefore recomputes the
-   lineages from definitions extracted under the old files, and the answers can differ
-   from a fresh store's. Until this is closed, such a change must come with a new
-   normalisation version, or the store must be deleted.
 3. **A shallow clone that was deepened.** A commit whose parent is missing from the
    repository is indexed as if it had none, and is marked. When a later run finds a
    marked commit whose parents are now all present, every commit, state and event is
@@ -61,7 +63,8 @@ and new results are never mixed.
 ## Tables
 
 `languages` records the normalisation version each language had when the file was
-created (check 1).
+created, and the fingerprint of the data files its cached definitions were extracted
+under (check 1).
 
 `blobs` has one row per (blob, language) whose definitions are cached, with the
 normalisation version they were computed under.

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use montjoie_lang::{Definition, FileDefs, Hash};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::{Holder, SCHEMA_VERSION, Store, StoreError};
+use crate::sqlite_lineage::delete_lineages;
+use crate::{Holder, Language, SCHEMA_VERSION, Store, StoreError};
 
 /// Stamped into every store (`PRAGMA application_id`, "MJOY") so an old store is
 /// recognised whatever its tables or schema version.
@@ -14,7 +15,8 @@ const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const SCHEMA: &str = "
 CREATE TABLE languages (
     name TEXT PRIMARY KEY,
-    norm_version INTEGER NOT NULL
+    norm_version INTEGER NOT NULL,
+    data BLOB NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE blobs (
     blob BLOB NOT NULL,
@@ -94,15 +96,21 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     /// Opens or creates the store, creating parent directories.
-    /// `languages` is every registered (name, normalization_version).
+    /// `languages` is every registered language: its name, its normalisation version,
+    /// and the fingerprint of its data files.
     /// If the file's schema version differs, or a language's recorded version differs
     /// from the one given, the file is deleted and recreated. A language with no
     /// recorded version is recorded. A database that is not recognisably a Montjoie
     /// store (by `application_id`) is never deleted: it is an error.
     ///
+    /// A language whose data fingerprint is not the one recorded had its definitions
+    /// extracted under other data files: they are dropped, with every lineage (the
+    /// lineages were computed from them), and the new fingerprint is recorded. The
+    /// other languages' definitions stay.
+    ///
     /// A rebuild deletes the file while another process may still hold it open; this is
     /// a cache, so that process's writes are lost and redone.
-    pub fn open(path: &Path, languages: &[(&str, u32)]) -> Result<SqliteStore, StoreError> {
+    pub fn open(path: &Path, languages: &[Language]) -> Result<SqliteStore, StoreError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -143,11 +151,7 @@ fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
 
 /// Whether the existing file can be used as is. `Ok(false)` means it is a stale
 /// Montjoie store (or empty) and may be rebuilt; a foreign database is an error.
-fn is_current(
-    conn: &Connection,
-    path: &Path,
-    languages: &[(&str, u32)],
-) -> Result<bool, StoreError> {
+fn is_current(conn: &Connection, path: &Path, languages: &[Language]) -> Result<bool, StoreError> {
     let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
     let app_id: u32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     if app_id != APPLICATION_ID {
@@ -161,18 +165,20 @@ fn is_current(
         return Ok(false);
     }
     // The bookkeeping of a store that is ours: if it cannot be read, rebuild.
-    let mut stmt = match conn.prepare("SELECT norm_version FROM languages WHERE name = ?1") {
+    let mut stmt = match conn.prepare("SELECT norm_version, data FROM languages WHERE name = ?1") {
         Ok(stmt) => stmt,
         Err(e) if is_unreadable(&e) => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    for (name, norm) in languages {
-        let recorded: Option<i64> = match stmt.query_row([name], |r| r.get(0)).optional() {
+    for (name, norm, _) in languages {
+        // The data fingerprint is compared in `init`; here it only has to be readable.
+        let row = |r: &rusqlite::Row| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?));
+        let recorded = match stmt.query_row([name], row).optional() {
             Ok(recorded) => recorded,
             Err(e) if is_unreadable(&e) => return Ok(false),
             Err(e) => return Err(e.into()),
         };
-        if recorded.is_some_and(|v| u32::try_from(v) != Ok(*norm)) {
+        if recorded.is_some_and(|(v, _)| u32::try_from(v) != Ok(*norm)) {
             return Ok(false);
         }
     }
@@ -219,7 +225,7 @@ fn remove_store_files(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn init(conn: &mut Connection, languages: &[(&str, u32)]) -> Result<(), StoreError> {
+fn init(conn: &mut Connection, languages: &[Language]) -> Result<(), StoreError> {
     // Immediate: take the write lock up front so a concurrent open cannot invalidate
     // our read snapshot (which SQLite reports as an unretryable busy error).
     let tx = Transaction::new(conn, TransactionBehavior::Immediate)?;
@@ -229,17 +235,34 @@ fn init(conn: &mut Connection, languages: &[(&str, u32)]) -> Result<(), StoreErr
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
-    for (name, norm) in languages {
-        let known: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM languages WHERE name = ?1)",
-            [name],
-            |r| r.get(0),
-        )?;
-        if !known {
-            tx.execute(
-                "INSERT INTO languages (name, norm_version) VALUES (?1, ?2)",
-                params![name, norm],
-            )?;
+    for (name, norm, data) in languages {
+        let recorded: Option<Vec<u8>> = tx
+            .query_row("SELECT data FROM languages WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(read_err)?;
+        match recorded {
+            None => {
+                tx.execute(
+                    "INSERT INTO languages (name, norm_version, data) VALUES (?1, ?2, ?3)",
+                    params![name, norm, data.as_slice()],
+                )?;
+            }
+            Some(recorded) if recorded == data => {}
+            // The language's data files are not the ones its definitions were extracted
+            // under: what a definition is may have changed. Its definitions go, and the
+            // lineages with them, since they were computed from definitions and name
+            // them by their place in a file; the next command extracts them again.
+            Some(_) => {
+                tx.execute("DELETE FROM defs WHERE language = ?1", [name])?;
+                tx.execute("DELETE FROM blobs WHERE language = ?1", [name])?;
+                delete_lineages(&tx)?;
+                tx.execute(
+                    "UPDATE languages SET data = ?2 WHERE name = ?1",
+                    params![name, data.as_slice()],
+                )?;
+            }
         }
     }
     tx.commit()?;

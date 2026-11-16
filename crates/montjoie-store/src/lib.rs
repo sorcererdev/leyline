@@ -15,7 +15,13 @@ pub use sqlite::SqliteStore;
 /// any change to the tables or indexes of `sqlite.rs`.
 /// 5: `commits.missing_parents`; the index on `tree` also covers `kind` and `name`; the
 /// indexes on `shape` and `skeleton`, which no query used, are gone.
-pub const SCHEMA_VERSION: u32 = 5;
+/// 6: `languages.data`, the fingerprint of the data files each language's cached
+/// definitions were extracted under.
+pub const SCHEMA_VERSION: u32 = 6;
+
+/// A language as a store is opened with it: its name, its normalisation version, and
+/// the fingerprint of its data files (the files that decide what a definition is).
+pub type Language<'a> = (&'a str, u32, [u8; 32]);
 
 pub trait Store {
     /// The cached definitions of a blob under a language, if present.

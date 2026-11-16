@@ -30,7 +30,7 @@ fn file_defs(language: &str) -> FileDefs {
     }
 }
 
-const PY: &[(&str, u32)] = &[("python", 1)];
+const PY: &[(&str, u32, [u8; 32])] = &[("python", 1, [0; 32])];
 
 #[test]
 fn round_trips_a_blob() {
@@ -53,8 +53,11 @@ fn a_missing_blob_is_none() {
 #[test]
 fn the_same_blob_under_two_languages_is_two_entries() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store =
-        SqliteStore::open(&dir.path().join("s.db"), &[("haskell", 1), ("python", 1)]).unwrap();
+    let mut store = SqliteStore::open(
+        &dir.path().join("s.db"),
+        &[("haskell", 1, [0; 32]), ("python", 1, [0; 32])],
+    )
+    .unwrap();
     let (py, hs) = (file_defs("python"), file_defs("haskell"));
     store
         .put_blob_defs(&[(b"b".to_vec(), py.clone()), (b"b".to_vec(), hs.clone())])
@@ -123,13 +126,68 @@ fn a_schema_mismatch_rebuilds() {
 fn a_normalization_version_change_rebuilds() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s.db");
-    let mut store = SqliteStore::open(&path, &[("python", 1)]).unwrap();
+    let mut store = SqliteStore::open(&path, &[("python", 1, [0; 32])]).unwrap();
     store
         .put_blob_defs(&[(b"b".to_vec(), file_defs("python"))])
         .unwrap();
     drop(store);
-    let store = SqliteStore::open(&path, &[("python", 2)]).unwrap();
+    let store = SqliteStore::open(&path, &[("python", 2, [0; 32])]).unwrap();
     assert_eq!(store.blob_defs(b"b", "python").unwrap(), None);
+}
+
+/// A language's data files changed, with no new normalisation version: the definitions
+/// extracted under the old files go, the other languages' stay, and the definitions
+/// extracted next are kept.
+#[test]
+fn a_changed_data_fingerprint_drops_that_languages_definitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let (py, hs) = (file_defs("python"), file_defs("haskell"));
+    let before: &[(&str, u32, [u8; 32])] = &[("haskell", 1, [7; 32]), ("python", 1, [1; 32])];
+    let after: &[(&str, u32, [u8; 32])] = &[("haskell", 1, [7; 32]), ("python", 1, [2; 32])];
+    let mut store = SqliteStore::open(&path, before).unwrap();
+    store
+        .put_blob_defs(&[(b"b".to_vec(), py.clone()), (b"b".to_vec(), hs.clone())])
+        .unwrap();
+    drop(store);
+    let mut store = SqliteStore::open(&path, after).unwrap();
+    assert_eq!(store.blob_defs(b"b", "python").unwrap(), None);
+    assert_eq!(store.blob_defs(b"b", "haskell").unwrap(), Some(hs.clone()));
+    assert_eq!(
+        store
+            .defs_like(&py.defs[1].tree, "function", false, None)
+            .unwrap()
+            .iter()
+            .map(|h| h.language.as_str())
+            .collect::<Vec<_>>(),
+        ["haskell"]
+    );
+    // What is extracted now is extracted under the new files, and stays.
+    store.put_blob_defs(&[(b"b".to_vec(), py.clone())]).unwrap();
+    drop(store);
+    let store = SqliteStore::open(&path, after).unwrap();
+    assert_eq!(store.blob_defs(b"b", "python").unwrap(), Some(py));
+    // And going back to the old files drops it again: the store records one fingerprint.
+    drop(store);
+    let store = SqliteStore::open(&path, before).unwrap();
+    assert_eq!(store.blob_defs(b"b", "python").unwrap(), None);
+    assert_eq!(store.blob_defs(b"b", "haskell").unwrap(), Some(hs));
+}
+
+/// The same data files: nothing goes, however often the store is opened.
+#[test]
+fn an_unchanged_data_fingerprint_keeps_the_definitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let fd = file_defs("python");
+    let langs: &[(&str, u32, [u8; 32])] = &[("python", 1, [9; 32])];
+    let mut store = SqliteStore::open(&path, langs).unwrap();
+    store.put_blob_defs(&[(b"b".to_vec(), fd.clone())]).unwrap();
+    drop(store);
+    for _ in 0..2 {
+        let store = SqliteStore::open(&path, langs).unwrap();
+        assert_eq!(store.blob_defs(b"b", "python").unwrap(), Some(fd.clone()));
+    }
 }
 
 #[test]
@@ -137,10 +195,11 @@ fn a_new_language_does_not_rebuild() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s.db");
     let fd = file_defs("python");
-    let mut store = SqliteStore::open(&path, &[("python", 1)]).unwrap();
+    let mut store = SqliteStore::open(&path, &[("python", 1, [0; 32])]).unwrap();
     store.put_blob_defs(&[(b"b".to_vec(), fd.clone())]).unwrap();
     drop(store);
-    let store = SqliteStore::open(&path, &[("haskell", 1), ("python", 1)]).unwrap();
+    let store =
+        SqliteStore::open(&path, &[("haskell", 1, [0; 32]), ("python", 1, [0; 32])]).unwrap();
     assert_eq!(store.blob_defs(b"b", "python").unwrap(), Some(fd));
 }
 
@@ -237,7 +296,7 @@ fn an_old_store_with_no_tables_is_rebuilt() {
 fn a_store_is_usable_after_a_rebuild_and_old_wal_files_are_gone() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s.db");
-    let mut store = SqliteStore::open(&path, &[("python", 1)]).unwrap();
+    let mut store = SqliteStore::open(&path, &[("python", 1, [0; 32])]).unwrap();
     store
         .put_blob_defs(&[(b"old".to_vec(), file_defs("python"))])
         .unwrap();
@@ -247,7 +306,7 @@ fn a_store_is_usable_after_a_rebuild_and_old_wal_files_are_gone() {
     let shm = dir.path().join("s.db-shm");
     std::fs::write(&wal, b"stale").unwrap();
     std::fs::write(&shm, b"stale").unwrap();
-    let mut store = SqliteStore::open(&path, &[("python", 2)]).unwrap();
+    let mut store = SqliteStore::open(&path, &[("python", 2, [0; 32])]).unwrap();
     assert_eq!(store.blob_defs(b"old", "python").unwrap(), None);
     let mut fd = file_defs("python");
     fd.norm_version = 2;
@@ -263,7 +322,7 @@ fn a_store_is_usable_after_a_rebuild_and_old_wal_files_are_gone() {
 #[test]
 fn extreme_offsets_and_norm_versions_round_trip() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store = SqliteStore::open(&dir.path().join("s.db"), &[("python", 7)]).unwrap();
+    let mut store = SqliteStore::open(&dir.path().join("s.db"), &[("python", 7, [0; 32])]).unwrap();
     let mut fd = file_defs("python");
     fd.norm_version = 7;
     fd.defs[1].start_byte = u32::MAX;
@@ -296,6 +355,10 @@ fn unreadable_bookkeeping_in_our_store_rebuilds_it() {
         "UPDATE languages SET norm_version = 'one'",
         "UPDATE languages SET norm_version = -1",
         "UPDATE languages SET norm_version = 1.5",
+        "UPDATE languages SET data = 5",
+        "UPDATE languages SET data = 'text'",
+        // A fingerprint of another length is another fingerprint.
+        "UPDATE languages SET data = x'01'",
         "DROP TABLE languages",
     ] {
         let (_dir, path) = tampered(sql);
@@ -338,8 +401,11 @@ fn the_store_round_trips_tree_and_size() {
 #[test]
 fn defs_like_finds_the_holders_asked_for_in_a_fixed_order() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store =
-        SqliteStore::open(&dir.path().join("s.db"), &[("python", 1), ("haskell", 1)]).unwrap();
+    let mut store = SqliteStore::open(
+        &dir.path().join("s.db"),
+        &[("python", 1, [0; 32]), ("haskell", 1, [0; 32])],
+    )
+    .unwrap();
     // `g` (seed 3) has tree [203; 32]; a second `g` in the same blob is a later index,
     // and one of another kind and a module with the same tree are other answers.
     let mut twice = file_defs("python");

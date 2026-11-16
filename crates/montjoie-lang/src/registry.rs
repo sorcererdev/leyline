@@ -114,10 +114,12 @@ fn build(
 #[cfg(test)]
 pub(crate) const TEST_GRAMMAR: &str = "python";
 
-/// A language that is not registered, for tests of the generic machinery: the
-/// grammar of the registered language `grammar_of` with its own config and tags query.
-#[cfg(test)]
-pub(crate) fn for_test(
+/// A language that is not registered, for tests of the generic machinery, in this
+/// crate and in the others: the grammar of the registered language `grammar_of` with
+/// its own config and tags query. Nothing finds it by name or by path; a test hands it
+/// to the functions that take a language.
+#[doc(hidden)]
+pub fn for_test(
     name: &'static str,
     grammar_of: &str,
     config_toml: &str,

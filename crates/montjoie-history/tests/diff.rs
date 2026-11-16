@@ -14,9 +14,9 @@ use montjoie_store::{EventKind, LineageId, SqliteStore};
 use montjoie_testkit::TestRepo;
 
 fn open_store(dir: &tempfile::TempDir) -> SqliteStore {
-    let langs: Vec<(&str, u32)> = montjoie_lang::all()
+    let langs: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
         .iter()
-        .map(|l| (l.name, l.config.normalization_version))
+        .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
         .collect();
     SqliteStore::open(&dir.path().join("store.db"), &langs).unwrap()
 }

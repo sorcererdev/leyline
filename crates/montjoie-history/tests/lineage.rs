@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use montjoie_history::{
     CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, copy_work_on_this_thread, events_at,
-    file_lineages, history_parses_on_this_thread, index_history, lineages_at,
+    file_lineages, history_parses_on_this_thread, index_history, index_tree, lineages_at,
     tree_listings_on_this_thread,
 };
 use montjoie_lang::{FileDefs, Hash};
@@ -393,6 +393,52 @@ fn indexing_twice_does_nothing() {
     );
     assert!(first.events > 0);
     assert_eq!(h.index(&[&a, &b]), summary(5, 0, 0));
+}
+
+/// A store opened again under the same language data keeps what it has: the second run
+/// parses no blob and processes no commit. Opened under other data for one language
+/// (its data files changed, with no new normalisation version), it has neither that
+/// language's definitions nor any lineage, and the run computes them again, the same.
+#[test]
+fn a_store_is_kept_under_the_same_language_data_and_extracted_again_under_other() {
+    let mut h = H::new();
+    let (a, b) = two_branches(&h.r);
+    let first = h.index(&[&a, &b]);
+    let tip = h.id(&a);
+    let tree = index_tree(&h.repo, &mut h.store, &tip, &Options::default()).unwrap();
+    let events = all_events(&h.repo, &h.store, &tip);
+    let path = h.dir.path().join("store.db");
+
+    // The same data files.
+    h.store = open_store(&h.dir, "store.db");
+    let parses = history_parses_on_this_thread();
+    assert_eq!(h.index(&[&a, &b]), summary(5, 0, 0));
+    assert_eq!(history_parses_on_this_thread(), parses);
+    let warm = index_tree(&h.repo, &mut h.store, &tip, &Options::default()).unwrap();
+    assert_eq!((warm.parsed, warm.cached), (0, tree.files));
+
+    // Other data files for the language of these files.
+    let other: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
+        .iter()
+        .map(|l| {
+            let mut data = l.data_fingerprint();
+            if montjoie_lang::for_path("a.py").is_some_and(|p| p.name == l.name) {
+                data[0] ^= 1;
+            }
+            (l.name, l.config.normalization_version, data)
+        })
+        .collect();
+    h.store = SqliteStore::open(&path, &other).unwrap();
+    assert!(matches!(
+        lineages_at(&h.repo, &h.store, &tip, &Options::default()),
+        Err(Error::NotIndexed(_) | Error::HistoryNotIndexed(_))
+    ));
+    let cold = index_tree(&h.repo, &mut h.store, &tip, &Options::default()).unwrap();
+    assert_eq!((cold.parsed, cold.cached), (tree.files, 0));
+    let parses = history_parses_on_this_thread();
+    assert_eq!(h.index(&[&a, &b]), first);
+    assert!(history_parses_on_this_thread() > parses);
+    assert_eq!(all_events(&h.repo, &h.store, &tip), events);
 }
 
 #[test]

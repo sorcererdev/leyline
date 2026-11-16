@@ -177,7 +177,8 @@ fn insert_commit(tx: &Transaction, record: &CommitRecord) -> Result<(), StoreErr
     Ok(())
 }
 
-fn delete_lineages(tx: &Transaction) -> Result<(), StoreError> {
+/// Deletes every commit, state and event.
+pub(crate) fn delete_lineages(tx: &Transaction) -> Result<(), StoreError> {
     for table in ["events", "file_states", "commit_parents", "commits"] {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }

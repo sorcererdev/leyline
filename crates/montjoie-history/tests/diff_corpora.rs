@@ -51,9 +51,9 @@ fn measure(name: &str, from: &str, to: &str) {
     let (a, b) = (repo.resolve(from).unwrap(), repo.resolve(to).unwrap());
     // The store goes under target/, never inside the corpus.
     let dir = tempfile::tempdir_in(&target).unwrap();
-    let langs: Vec<(&str, u32)> = montjoie_lang::all()
+    let langs: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
         .iter()
-        .map(|l| (l.name, l.config.normalization_version))
+        .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
         .collect();
     let mut store = SqliteStore::open(&dir.path().join("store.db"), &langs).unwrap();
     let options = Options::default();

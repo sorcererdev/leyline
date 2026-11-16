@@ -527,16 +527,18 @@ It holds, logically:
   and flags;
 - per lineage: its events;
 - per indexed tree: `references` edges and `meaning` hashes;
-- bookkeeping: schema version, normalisation versions, which commits are processed.
+- bookkeeping: schema version, each language's normalisation version and the
+  fingerprint of its data files, which commits are processed.
 
 The physical schema is the builder's. It is documented, with no promise of stability yet.
 `docs/store.md` (part 2) says what the store holds and the three things that make it
 rebuild: a schema or normalisation version; the lineage parameters (the matcher's
 constants, the file-size limit, the ignore set, each language's data files, and an
 events version raised by any change that can alter a stored event); and a shallow clone
-that was deepened. Known gap, open: the second of these keeps the cached
-definitions, so a change to a language's data files without a new normalisation version
-recomputes lineages from definitions extracted under the old files.
+that was deepened. A change to a language's data files, with or without a new
+normalisation version, also drops that language's cached definitions (and with them
+every lineage) when the store is opened, so no command reads definitions extracted
+under the old files (final review, second round).
 
 ### 10.3 Repository layout and tooling
 

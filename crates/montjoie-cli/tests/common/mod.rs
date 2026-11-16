@@ -174,9 +174,9 @@ impl History {
     /// [`History::events`]: the way to see a lineage that no longer exists at any
     /// revision `lineage` can name (one that was deleted). Run after indexing.
     pub fn stored_events(&self, lineage: LineageId) -> Vec<String> {
-        let languages: Vec<(&str, u32)> = montjoie_lang::all()
+        let languages: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
             .iter()
-            .map(|l| (l.name, l.config.normalization_version))
+            .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
             .collect();
         let store = SqliteStore::open(&self.store(), &languages).unwrap();
         store

@@ -667,9 +667,9 @@ impl Indexed {
     /// shows only a definition that exists at the revision asked, so this is the way to
     /// see a lineage that ended there.
     fn events_of_lineage(&self, lineage: &str, rev: &str) -> Vec<Ev> {
-        let languages: Vec<(&str, u32)> = montjoie_lang::all()
+        let languages: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
             .iter()
-            .map(|l| (l.name, l.config.normalization_version))
+            .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
             .collect();
         let store = montjoie_store::SqliteStore::open(&self.store, &languages).unwrap();
         let repo = montjoie_history::Repo::discover(&self.repo).unwrap();
@@ -694,9 +694,9 @@ impl Indexed {
     /// The address of the definition that holds `lineage` at `rev`, if one does, read
     /// through the library as [`Indexed::events_of_lineage`] is.
     fn holder_of(&self, lineage: &str, rev: &str) -> Option<String> {
-        let languages: Vec<(&str, u32)> = montjoie_lang::all()
+        let languages: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
             .iter()
-            .map(|l| (l.name, l.config.normalization_version))
+            .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
             .collect();
         let store = montjoie_store::SqliteStore::open(&self.store, &languages).unwrap();
         let repo = montjoie_history::Repo::discover(&self.repo).unwrap();
