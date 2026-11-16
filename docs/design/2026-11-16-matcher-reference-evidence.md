@@ -1,6 +1,7 @@
 # Matcher: links from what the users of a name did
 
-Date: 16 November 2026. Status: **waiting for the owner's approval**. Nothing is built.
+Date: 16 November 2026. Status: **approved by the owner on 16 November 2026**. The plan is
+`docs/plans/2026-11-16-matcher-reference-evidence.md`.
 
 This is a change to the engine described in
 `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (the main design). Section numbers
