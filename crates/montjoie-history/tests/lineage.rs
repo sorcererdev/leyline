@@ -217,6 +217,33 @@ fn an_edit_continues_the_lineage() {
 }
 
 #[test]
+fn a_file_gaining_a_function_records_members_changed() {
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    let c1 = h.r.commit("c1");
+    h.r.write("a.py", format!("{TWO_FNS}\n\ndef h():\n    return 3\n"));
+    let c2 = h.r.commit("c2");
+    h.index(&[&c2]);
+    let module = h.lineage(&c1, "a.py", "");
+    assert_eq!(h.lineage(&c2, "a.py", ""), module);
+    assert_eq!(
+        h.kinds(module),
+        [(h.oid(&c1), Created), (h.oid(&c2), MembersChanged)]
+    );
+    let f = h.lineage(&c2, "a.py", "f");
+    assert_eq!(h.kinds(f), [(h.oid(&c1), Created)]);
+}
+
+#[test]
+fn changing_the_events_version_recomputes() {
+    // The store recomputes its lineages when the fingerprint changes (as the ignore set
+    // does, tested below); EVENTS_VERSION is its last line.
+    let text = String::from_utf8(montjoie_history::params::fingerprint()).unwrap();
+    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=2"));
+    assert_eq!(montjoie_history::params::EVENTS_VERSION, 2);
+}
+
+#[test]
 fn a_rename_keeps_the_lineage_id() {
     let mut h = H::new();
     let body = "    total = 0\n    for i in items:\n        total += i\n    return total\n";

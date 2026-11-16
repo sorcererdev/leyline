@@ -236,7 +236,8 @@ impl Holders {
             EventKind::Moved | EventKind::MovedWithParent | EventKind::Renamed => !self.at_address,
             EventKind::BodyChanged
             | EventKind::IdentifiersChanged
-            | EventKind::ReferencesUpdated => !self.with_shape,
+            | EventKind::ReferencesUpdated
+            | EventKind::MembersChanged => !self.with_shape,
             EventKind::Reordered | EventKind::Created | EventKind::Deleted => true,
         }
     }

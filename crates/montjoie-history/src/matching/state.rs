@@ -172,6 +172,17 @@ impl<'s, 'a> Table<'s, 'a> {
             .map_err(|OverBudget| self.budget(at))
     }
 
+    /// Its `shell` under `renames`: its `shape` text with each run of consecutive holes
+    /// written as one. Not cached: the content event asks it at most twice per
+    /// definition.
+    pub fn shell_under(&self, at: At, renames: &Renames) -> Result<Option<Hash>, MatchError> {
+        let parsed = self.files[at.0].parsed;
+        super::count(|w| w.walks += 1);
+        parsed
+            .shell_under(at.1, renames)
+            .map_err(|OverBudget| self.budget(at))
+    }
+
     /// A container with members: some definition's container is it.
     pub fn has_members(&self, at: At) -> bool {
         !self.info(at).children.is_empty()

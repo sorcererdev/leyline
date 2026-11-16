@@ -39,12 +39,13 @@ impl From<blake3::Hash> for Hash {
     }
 }
 
-/// Which of a definition's three syntactic hashes.
+/// Which of a definition's three syntactic hashes, or the `shell`, which is not stored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Flavor {
     Shape,
     Skeleton,
     Tree,
+    Shell,
 }
 
 /// A hasher already fed the hash input's header: `montjoie`, the language name, the
@@ -54,6 +55,7 @@ pub(crate) fn hasher(language: &str, norm_version: u32, flavor: Flavor) -> blake
         Flavor::Shape => "shape",
         Flavor::Skeleton => "skeleton",
         Flavor::Tree => "tree",
+        Flavor::Shell => "shell",
     };
     let mut h = blake3::Hasher::new();
     for part in ["montjoie", language, &norm_version.to_string(), flavor] {

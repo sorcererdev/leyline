@@ -125,17 +125,29 @@ pub fn match_commit(old: &Side, new: &Side) -> Result<Matching, MatchError> {
     match_with(old, new, &[], Renames::default())
 }
 
-/// The same, starting from pairs already known (each an old (file, index) and a new one)
-/// and renames already known. `match_commit` is this with neither.
+/// A pair already known before matching.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct GivenPair {
+    /// An old (file, index), in the caller's order.
+    pub old: (usize, usize),
+    /// A new (file, index), likewise.
+    pub new: (usize, usize),
+    /// Some when the link is a guess. A guessed pair records no rename, and its Outcome
+    /// carries this score (the lower, if the matcher has its own).
+    pub guess: Option<f64>,
+}
+
+/// The same, starting from pairs already known and renames already known.
+/// `match_commit` is this with neither.
 ///
 /// A pair naming a definition that does not exist, or one already named by an earlier
-/// pair, is ignored. The renames given take precedence over any found.
-// The signature the plan gives, verbatim.
-#[allow(clippy::type_complexity)]
+/// pair, is ignored. The renames given take precedence over any found. A guessed pair
+/// shows no rename: neither its own name nor, for a module, its module names explain
+/// any other definition's change.
 pub fn match_with(
     old: &Side,
     new: &Side,
-    paired: &[((usize, usize), (usize, usize))],
+    paired: &[GivenPair],
     renames: Renames,
 ) -> Result<Matching, MatchError> {
     let mut st = State::new(old, new, renames);

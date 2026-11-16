@@ -157,7 +157,12 @@ JSON, which always carries every event.
 - `events[].commit`: the commit that caused the event; `time`: its author time in UTC,
   `YYYY-MM-DDTHH:MM:SSZ`.
 - `kind`: one of `created`, `body_changed`, `identifiers_changed`, `references_updated`,
-  `renamed`, `moved`, `moved_with_parent`, `reordered`, `deleted`.
+  `members_changed`, `renamed`, `moved`, `moved_with_parent`, `reordered`, `deleted`.
+  `members_changed`: a definition with members (a class, a module) whose own text
+  changed only in how many members stand together where members stood: it gained or
+  lost members beside others. A member added where none stood, between two statements,
+  is `body_changed`. `references_updated`: the text differs only by names renamed in the
+  same commit; a rename the engine only guessed explains nothing.
 - `address`: the definition's address after the event (before it, for `deleted`).
 - `from`: its address before the event, for `renamed`, `moved` and `moved_with_parent`;
   otherwise `null`.
@@ -172,7 +177,8 @@ whose deletion a later merge did not keep; the human output says so (`deleted on
 branch; a merge kept it`).
 
 Events of one commit come in the order they were recorded. The human output shows the
-same events, leaving out `references_updated` and `moved_with_parent` unless `--all`.
+same events, leaving out `references_updated`, `members_changed` and `moved_with_parent`
+unless `--all`.
 
 ## `montjoie diff A [B] [--all] --json`
 
@@ -238,18 +244,26 @@ end is in at most one list, chosen by the first rule that applies:
   `address` is at `B`; `from` is the address at `A` when it differs, else `null`.
 - `moved`: definitions whose address changed, not with their container, and whose
   content is identical or differs only by names renamed between the two commits; `from`
-  at `A`, `to` at `B`. `references_updated` is `false` when the two `shape` hashes are
-  equal, and `true` when they differ only by such names: renames are matched by name, so
-  whether a renamed name still means the same thing is not something the syntax shows.
+  at `A`, `to` at `B`. `references_updated` is `true` when the text differs only by
+  renamed names, the definition's own rename included (a recursive call that follows
+  it): renames are matched by name, so whether a renamed name still means the same
+  thing is not something the syntax shows. It is `false` when the two `shape` hashes are
+  equal, and for a container that only gained or lost members.
 - `references_updated`: addresses at `B` of definitions whose address is the same, or
   that moved with their container, and that differ only by names renamed between the
   two commits.
 
 A definition that moved or was renamed with its container, a class or a module, is never
 in `moved`, the container is; it is in `changed` or `reordered` (with `from`) or
-`references_updated` when those apply, and in no list otherwise. A module's own text
-holds a placeholder for each definition in it, so a module that gains or loses a
-definition is in `changed` with `body_changed`.
+`references_updated` when those apply, and in no list otherwise. A container (a class,
+a module) that only gained or lost members beside others (`members_changed` in its
+lineage) has no change of content: it is in no list, or in `moved` when its address
+changed; the members are listed themselves. One whose other text changed too, or that
+gained a member where none stood, is in `changed` with `body_changed`.
+
+A rename explains a change only when the engine is sure of it: a pair of definitions
+whose lineage was carried across by a guess supplies no rename, so a caller that follows
+a guessed rename is in `changed` with `identifiers_changed`.
 
 `guess`, in `changed`, `reordered` and `moved`: when some link between the two versions
 is a similarity guess, the lowest score among those guesses (greater than 0 and at most

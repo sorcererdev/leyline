@@ -17,8 +17,8 @@ pub use lineage::{
     index_history, lineages_at,
 };
 pub use matching::{
-    EventDraft, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile, match_commit,
-    match_with, match_work_on_this_thread,
+    EventDraft, GivenPair, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile,
+    match_commit, match_with, match_work_on_this_thread,
 };
 pub use repo::{BlobId, Change, CommitId, Repo, TreeFile, TreeListing, tree_reads_on_this_thread};
 pub use syntactic::{DefAt, IndexSummary, defs_at, index_tree};

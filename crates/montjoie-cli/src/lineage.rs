@@ -93,6 +93,7 @@ fn describe(e: &Event, copied: Option<&str>) -> String {
             format!("identifiers changed: {}", pairs.join(", "))
         }
         EventKind::ReferencesUpdated => "references updated".to_string(),
+        EventKind::MembersChanged => "members changed".to_string(),
         EventKind::Renamed => {
             let old = e.from.as_ref().map_or("", |(_, n)| last_segment(n));
             format!("renamed {old} -> {}", last_segment(&e.name))
@@ -181,7 +182,7 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
     for (e, copied) in events.iter().zip(&copies) {
         let quiet = matches!(
             e.kind,
-            EventKind::ReferencesUpdated | EventKind::MovedWithParent
+            EventKind::ReferencesUpdated | EventKind::MembersChanged | EventKind::MovedWithParent
         );
         if quiet && !all {
             continue;

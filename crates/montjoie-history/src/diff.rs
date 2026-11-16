@@ -5,7 +5,8 @@
 //! Pairing has two steps, so the answer depends only on the history. Definitions at the
 //! two ends that share a lineage are paired; then the matcher runs between the two
 //! trees over what is left, starting from those pairs, and gives the events of every
-//! pair. Only the language files that differ between the two ends take part.
+//! pair. A pair whose lineage a guess carried across is given as a guess: it supplies
+//! no rename. Only the language files that differ between the two ends take part.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,8 +17,8 @@ use montjoie_store::{EventKind, LineageId, LineageStore, Oid, Store, StoreError}
 use rayon::prelude::*;
 
 use crate::{
-    BlobId, CommitId, Error, MAX_FILE_BYTES, MatchError, Options, Origin, Repo, Side, SideFile,
-    index_history, lineages_at, match_with,
+    BlobId, CommitId, Error, GivenPair, MAX_FILE_BYTES, MatchError, Options, Origin, Repo, Side,
+    SideFile, index_history, lineages_at, match_with,
 };
 
 /// What differs between two commits. Every list is sorted by address; each definition
@@ -74,8 +75,10 @@ pub struct MovedDef {
     pub from: String,
     /// At the second commit.
     pub to: String,
-    /// The two `shape` hashes differ: only by names renamed elsewhere, which the syntax
-    /// alone cannot show to be the same things.
+    /// Its text differs only by renamed names, its own rename included: the content
+    /// event is `references_updated`, or there is none and the two `shape` hashes
+    /// differ. False for a container that only gained or lost members. The syntax alone
+    /// cannot show that a renamed name still means the same thing.
     pub references_updated: bool,
     /// As for [`ChangedDef::guess`].
     pub guess: Option<f64>,
@@ -247,14 +250,6 @@ pub fn semantic_diff<S: Store + LineageStore>(
     let (old_sources, new_sources) = (read(&old_files)?, read(&new_files)?);
     let old = side(repo, store, a, &old_files, &old_sources, options)?;
     let new = side(repo, store, b, &new_files, &new_sources, options)?;
-    let pairs = lineage_pairs(&old, &new);
-    let by_lineage: BTreeMap<(usize, usize), (usize, usize)> =
-        pairs.iter().map(|&(o, n)| (n, o)).collect();
-    let seconds = options.file_budget_seconds;
-    let matching = match_with(&old, &new, &pairs, Renames::default()).map_err(|e| match e {
-        MatchError::OverBudget { path } => over_budget(&path, seconds),
-    })?;
-
     let history = |c: &CommitId| -> Result<BTreeSet<Oid>, Error> {
         Ok(repo
             .walk(std::slice::from_ref(c))?
@@ -267,6 +262,20 @@ pub fn semantic_diff<S: Store + LineageStore>(
         store,
         between: in_a.symmetric_difference(&in_b).cloned().collect(),
     };
+    // Each lineage pair with the guess that carried its lineage across, if any: a
+    // guessed pair supplies no rename to the matcher.
+    let mut given = Vec::new();
+    for (o, n) in lineage_pairs(&old, &new) {
+        given.push(GivenPair {
+            old: o,
+            new: n,
+            guess: carriers.lowest_guess(old.files[o.0].lineages[o.1])?,
+        });
+    }
+    let seconds = options.file_budget_seconds;
+    let matching = match_with(&old, &new, &given, Renames::default()).map_err(|e| match e {
+        MatchError::OverBudget { path } => over_budget(&path, seconds),
+    })?;
 
     let addr = |side: &Side, f: usize, i: usize| {
         let file = &side.files[f];
@@ -289,23 +298,18 @@ pub fn semantic_diff<S: Store + LineageStore>(
         };
         let from = addr(&old, old_file, old_index);
         let has = |kind: EventKind| o.events.iter().any(|e| e.kind == kind);
-        let content = o.events.iter().find(|e| {
+        // The content event; `members_changed` is not a change of content: the members
+        // gained or lost are listed themselves.
+        let event = o.events.iter().find(|e| {
             matches!(
                 e.kind,
                 EventKind::BodyChanged
                     | EventKind::IdentifiersChanged
                     | EventKind::ReferencesUpdated
+                    | EventKind::MembersChanged
             )
         });
-        let pair_guess = || -> Result<Option<f64>, Error> {
-            let shared = by_lineage.get(&(o.file, o.index)) == Some(&(old_file, old_index));
-            let carried = if shared {
-                carriers.lowest_guess(old.files[old_file].lineages[old_index])?
-            } else {
-                None
-            };
-            Ok(lowest(guess, carried))
-        };
+        let content = event.filter(|e| e.kind != EventKind::MembersChanged);
         let carried = has(EventKind::MovedWithParent);
         let refs_only = content.is_some_and(|c| c.kind == EventKind::ReferencesUpdated);
         let reported = match content {
@@ -315,7 +319,7 @@ pub fn semantic_diff<S: Store + LineageStore>(
                     from: (from != to).then(|| from.clone()),
                     kind: c.kind,
                     renaming: c.renaming.clone(),
-                    guess: pair_guess()?,
+                    guess,
                 });
                 true
             }
@@ -323,7 +327,7 @@ pub fn semantic_diff<S: Store + LineageStore>(
                 diff.reordered.push(ReorderedDef {
                     address: to.clone(),
                     from: (from != to).then(|| from.clone()),
-                    guess: pair_guess()?,
+                    guess,
                 });
                 true
             }
@@ -332,12 +336,15 @@ pub fn semantic_diff<S: Store + LineageStore>(
             _ if from != to && !carried => {
                 let shape =
                     |side: &Side, f: usize, i: usize| side.files[f].parsed.defs().defs[i].shape;
+                let references_updated = match event {
+                    Some(e) => e.kind == EventKind::ReferencesUpdated,
+                    None => shape(&old, old_file, old_index) != shape(&new, o.file, o.index),
+                };
                 diff.moved.push(MovedDef {
-                    references_updated: shape(&old, old_file, old_index)
-                        != shape(&new, o.file, o.index),
+                    references_updated,
                     from,
                     to,
-                    guess: pair_guess()?,
+                    guess,
                 });
                 true
             }

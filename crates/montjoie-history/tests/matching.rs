@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use montjoie_history::{
-    MatchError, MatchWork, Matching, Origin, Side, SideFile, match_commit, match_with,
+    GivenPair, MatchError, MatchWork, Matching, Origin, Side, SideFile, match_commit, match_with,
     match_work_on_this_thread,
 };
 use montjoie_lang::{Budget, Renames, for_path, parse_file};
@@ -1141,6 +1141,57 @@ fn a_haskell_module_move_updates_qualified_imports() {
 
 // ---- match_with ----
 
+fn given(old: (usize, usize), new: (usize, usize), guess: Option<f64>) -> GivenPair {
+    GivenPair { old, new, guess }
+}
+
+fn run_with(old: &[(&str, &str)], new: &[(&str, &str)], paired: &[GivenPair]) -> Run {
+    let (old, new) = (Files::of(old), Files::of(new));
+    let (os, ns) = (old.side(true), new.side(false));
+    let m = match_with(&os, &ns, paired, Renames::default()).unwrap();
+    summarise(&old, &new, &os, &ns, &m)
+}
+
+/// `total` renamed `net_total` and edited in one commit, and a caller that reads
+/// `obj.total`, now `obj.net_total`: definitions 1 and 2 of `a.py`.
+const TOTAL_OLD: &str =
+    "def total(obj):\n    return obj.a + obj.b\n\n\ndef show(obj):\n    print(obj.total)\n";
+const TOTAL_NEW: &str = "def net_total(obj):\n    return obj.a + obj.b - obj.c\n\n\ndef show(obj):\n    print(obj.net_total)\n";
+
+#[test]
+fn a_guessed_given_pair_records_no_rename() {
+    let r = run_with(
+        &[("a.py", TOTAL_OLD)],
+        &[("a.py", TOTAL_NEW)],
+        &[given((0, 1), (0, 1), Some(0.7))],
+    );
+    assert_eq!(r.guess("a.py:net_total", "a.py:total"), 0.7);
+    assert_eq!(r.events("a.py:net_total"), [Renamed, BodyChanged]);
+    assert!(r.names.is_empty(), "{:?}", r.names);
+    assert_eq!(r.events("a.py:show"), [IdentifiersChanged]);
+    assert_eq!(
+        r.renaming("a.py:show", IdentifiersChanged),
+        [("total".to_string(), "net_total".to_string())]
+    );
+}
+
+#[test]
+fn a_certain_given_pair_still_records_its_rename() {
+    let r = run_with(
+        &[("a.py", TOTAL_OLD)],
+        &[("a.py", TOTAL_NEW)],
+        &[given((0, 1), (0, 1), None)],
+    );
+    r.continues("a.py:net_total", "a.py:total");
+    assert_eq!(
+        r.names,
+        [("total".to_string(), "net_total".to_string())]
+            .into_iter()
+            .collect()
+    );
+    assert_eq!(r.events("a.py:show"), [ReferencesUpdated]);
+}
+
 #[test]
 fn match_with_starts_from_the_given_pairs_and_renames() {
     let old = Files::of(&[("a.py", &format!("{F}\ndef main():\n    return f(1)\n"))]);
@@ -1154,7 +1205,7 @@ fn match_with_starts_from_the_given_pairs_and_renames() {
         names: [("f".to_string(), "zz".to_string())].into_iter().collect(),
         modules: Vec::new(),
     };
-    let m = match_with(&os, &ns, &[((0, 1), (0, 1))], renames).unwrap();
+    let m = match_with(&os, &ns, &[given((0, 1), (0, 1), None)], renames).unwrap();
     let r = summarise(&old, &new, &os, &ns, &m);
     r.continues("a.py:render", "a.py:f");
     assert_eq!(r.events("a.py:render"), [Renamed, BodyChanged]);
@@ -1164,10 +1215,10 @@ fn match_with_starts_from_the_given_pairs_and_renames() {
         &os,
         &ns,
         &[
-            ((0, 1), (0, 1)),
-            ((0, 1), (0, 2)),
-            ((9, 9), (0, 0)),
-            ((0, 0), (5, 0)),
+            given((0, 1), (0, 1), None),
+            given((0, 1), (0, 2), None),
+            given((9, 9), (0, 0), None),
+            given((0, 0), (5, 0), None),
         ],
         Renames::default(),
     )
@@ -1631,4 +1682,105 @@ fn reorganisation_timings() {
         let (seconds, _) = time(getters(n));
         println!("{n} getters of one skeleton: {seconds:.3} s");
     }
+}
+
+// ---- references updated, identifier by identifier ----
+
+/// `total` renamed `net_total` and `fmt` renamed `format_amount`, both unchanged
+/// otherwise: two renames this commit records.
+const RENAMED_TWO_OLD: &str = "def total(items):\n    s = 0\n    for i in items:\n        s += i.price\n    return s\n\n\ndef fmt(value):\n    text = str(value)\n    return text.rjust(12)\n";
+
+fn renamed_two_new() -> String {
+    RENAMED_TWO_OLD
+        .replace("def total", "def net_total")
+        .replace("def fmt", "def format_amount")
+}
+
+#[test]
+fn an_unrelated_identifier_of_the_same_name_does_not_defeat_references_updated() {
+    let caller = "def show(invoice):\n    print(fmt(invoice.total))\n";
+    let r = run(
+        &[("a.py", RENAMED_TWO_OLD), ("b.py", caller)],
+        &[
+            ("a.py", &renamed_two_new()),
+            ("b.py", &caller.replace("fmt", "format_amount")),
+        ],
+    );
+    r.continues("a.py:net_total", "a.py:total");
+    r.continues("a.py:format_amount", "a.py:fmt");
+    assert_eq!(r.names.get("total").map(String::as_str), Some("net_total"));
+    assert_eq!(r.events("b.py:show"), [ReferencesUpdated]);
+}
+
+#[test]
+fn a_renamed_reference_beside_a_real_identifier_change_is_identifiers_changed() {
+    let caller = "def show(invoice):\n    print(fmt(invoice.amount))\n";
+    let r = run(
+        &[("a.py", RENAMED_TWO_OLD), ("b.py", caller)],
+        &[
+            ("a.py", &renamed_two_new()),
+            (
+                "b.py",
+                &caller
+                    .replace("fmt", "format_amount")
+                    .replace("amount)", "price)"),
+            ),
+        ],
+    );
+    assert_eq!(r.events("b.py:show"), [IdentifiersChanged]);
+    assert_eq!(
+        r.renaming("b.py:show", IdentifiersChanged),
+        [("amount".to_string(), "price".to_string())]
+    );
+}
+
+// ---- members changed ----
+
+const CLASS_ONE: &str = "class Ledger:\n    \"\"\"Entries.\"\"\"\n\n    def add(self, x):\n        self.items.append(x)\n        return len(self.items)\n";
+const METHOD_TWO: &str =
+    "\n    def total(self):\n        return sum(i.amount for i in self.items)\n";
+
+#[test]
+fn adding_a_method_is_members_changed_on_the_class() {
+    let r = run(
+        &[("a.py", CLASS_ONE)],
+        &[("a.py", &format!("{CLASS_ONE}{METHOD_TWO}"))],
+    );
+    r.continues("a.py:Ledger", "a.py:Ledger");
+    assert_eq!(r.events("a.py:Ledger"), [MembersChanged]);
+    assert_eq!(r.events("a.py:Ledger.add"), []);
+    r.created("a.py:Ledger.total");
+    assert_eq!(r.events("a.py:"), []);
+}
+
+#[test]
+fn removing_a_member_is_members_changed() {
+    let r = run(
+        &[("a.py", &format!("{CLASS_ONE}{METHOD_TWO}"))],
+        &[("a.py", CLASS_ONE)],
+    );
+    assert_eq!(r.events("a.py:Ledger"), [MembersChanged]);
+    assert!(r.is_deleted("a.py:Ledger.total"));
+}
+
+const MODULE_ONE: &str = "import os\n\n\ndef home():\n    return os.environ.get(\"HOME\", \"/\")\n";
+const FUNCTION_TWO: &str = "\n\ndef user():\n    return os.environ.get(\"USER\", \"nobody\")\n";
+
+#[test]
+fn adding_a_function_is_members_changed_on_the_module() {
+    let r = run(
+        &[("a.py", MODULE_ONE)],
+        &[("a.py", &format!("{MODULE_ONE}{FUNCTION_TWO}"))],
+    );
+    assert_eq!(r.events("a.py:"), [MembersChanged]);
+    r.created("a.py:user");
+}
+
+#[test]
+fn adding_a_function_and_an_import_is_body_changed_on_the_module() {
+    let r = run(
+        &[("a.py", MODULE_ONE)],
+        &[("a.py", &format!("import sys\n{MODULE_ONE}{FUNCTION_TWO}"))],
+    );
+    assert_eq!(r.events("a.py:"), [BodyChanged]);
 }

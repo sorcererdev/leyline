@@ -219,8 +219,8 @@ fn every_category_expected() -> SemanticDiff {
     SemanticDiff {
         added: s(&["a.py:fresh", "d.py"]),
         removed: s(&["a.py:gone"]),
-        // `c.py` lost a member: its module's own text changed.
-        changed: vec![body_changed("a.py:edit"), body_changed("c.py")],
+        // `c.py` only lost a member: `members_changed`, which is no change of content.
+        changed: vec![body_changed("a.py:edit")],
         reordered: vec![reordered("b.py", None)],
         moved: vec![
             moved("a.py:helper", "a.py:assist", None),
@@ -361,7 +361,6 @@ fn a_moved_class_reports_the_class_not_its_methods() {
         diff(&r, &c1, &c2),
         SemanticDiff {
             added: s(&["b.py"]),
-            changed: vec![body_changed("a.py")],
             moved: vec![moved("a.py:Ledger", "b.py:Ledger", None)],
             ..SemanticDiff::default()
         }
@@ -396,16 +395,13 @@ fn a_moved_class_with_one_edited_method_reports_both() {
         d,
         SemanticDiff {
             added: s(&["b.py"]),
-            changed: vec![
-                body_changed("a.py"),
-                ChangedDef {
-                    address: "b.py:Ledger.add".to_string(),
-                    from: Some("a.py:Ledger.add".to_string()),
-                    kind: EventKind::BodyChanged,
-                    renaming: Vec::new(),
-                    guess: method_guess,
-                },
-            ],
+            changed: vec![ChangedDef {
+                address: "b.py:Ledger.add".to_string(),
+                from: Some("a.py:Ledger.add".to_string()),
+                kind: EventKind::BodyChanged,
+                renaming: Vec::new(),
+                guess: method_guess,
+            }],
             moved: vec![moved("a.py:Ledger", "b.py:Ledger", class_guess)],
             ..SemanticDiff::default()
         }
@@ -484,8 +480,8 @@ fn b_before_a_is_the_mirror_image() {
         SemanticDiff {
             added: forward.removed.clone(),
             removed: forward.added.clone(),
-            // Body changes read the same both ways, as does `c.py` gaining its member
-            // back; no address changed.
+            // Body changes read the same both ways; `c.py` gaining its member back is
+            // no change of content either way; no address changed.
             changed: forward.changed.clone(),
             reordered: forward.reordered.clone(),
             moved: reversed,
@@ -636,7 +632,6 @@ fn a_moved_reordered_class_shows_where_it_was() {
         d,
         SemanticDiff {
             added: s(&["b.py"]),
-            changed: vec![body_changed("a.py")],
             reordered: vec![ReorderedDef {
                 guess,
                 ..reordered("b.py:Foo", Some("a.py:Foo"))
@@ -662,7 +657,6 @@ fn a_moved_caller_of_a_renamed_function_is_moved_with_references_updated() {
         diff(&r, &c1, &c2),
         SemanticDiff {
             added: s(&["z.py"]),
-            changed: vec![body_changed("a.py")],
             moved: vec![
                 moved("a.py:helper", "a.py:assist", None),
                 moved_updated("a.py:user", "z.py:user"),
@@ -730,7 +724,6 @@ fn a_carried_container_with_reordered_members_is_reported() {
         d,
         SemanticDiff {
             added: s(&["b.py"]),
-            changed: vec![body_changed("a.py")],
             reordered: vec![ReorderedDef {
                 guess: scores["b.py:Outer.Inner"],
                 ..reordered("b.py:Outer.Inner", Some("a.py:Outer.Inner"))
@@ -760,12 +753,91 @@ fn a_carried_definition_with_updated_references_is_counted() {
         d,
         SemanticDiff {
             added: s(&["b.py"]),
-            changed: vec![body_changed("a.py")],
             moved: vec![
                 moved("a.py:helper", "a.py:assist", None),
                 moved("a.py:Svc", "b.py:Svc", scores["b.py:Svc"]),
             ],
             references_updated: s(&["b.py:Svc.run"]),
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+// ---- event precision ----
+
+#[test]
+fn a_file_that_gains_a_function_is_not_listed_as_changed() {
+    let r = TestRepo::new();
+    r.write("a.py", STAYS);
+    let c1 = r.commit("first");
+    r.write(
+        "a.py",
+        format!("{STAYS}\n\ndef extra(n):\n    return n * 7\n"),
+    );
+    let c2 = r.commit("add a function");
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            added: s(&["a.py:extra"]),
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+#[test]
+fn a_guessed_rename_does_not_hide_a_reference_change() {
+    let old = "def total(obj):\n    s = obj.a + obj.b\n    s += obj.tax\n    return s * 2\n\n\n\
+               def show(obj):\n    print(obj.total)\n";
+    let new = "def net_total(obj):\n    s = obj.a + obj.b\n    s += obj.tax\n    return s * 2 - obj.c\n\n\n\
+               def show(obj):\n    print(obj.net_total)\n";
+    let r = TestRepo::new();
+    r.write("a.py", old);
+    let c1 = r.commit("first");
+    r.write("a.py", new);
+    let c2 = r.commit("rename and edit total");
+    let guess = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py"]))["a.py:net_total"];
+    assert!(guess.is_some(), "the rename must be a guess");
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            changed: vec![
+                ChangedDef {
+                    address: "a.py:net_total".to_string(),
+                    from: Some("a.py:total".to_string()),
+                    kind: EventKind::BodyChanged,
+                    renaming: Vec::new(),
+                    guess,
+                },
+                ChangedDef {
+                    address: "a.py:show".to_string(),
+                    from: None,
+                    kind: EventKind::IdentifiersChanged,
+                    renaming: vec![("total".to_string(), "net_total".to_string())],
+                    guess: None,
+                },
+            ],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+#[test]
+fn a_moved_class_that_gained_a_method_is_moved_and_not_flagged() {
+    let r = TestRepo::new();
+    r.write("a.py", format!("{STAYS}\n\n{LEDGER}"));
+    let c1 = r.commit("first");
+    r.write("a.py", STAYS);
+    r.write(
+        "b.py",
+        format!("{LEDGER}\n    def clear(self):\n        self.entries = []\n"),
+    );
+    let c2 = r.commit("move the class, add a method");
+    let guess = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py", "b.py"]))["b.py:Ledger"];
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            added: s(&["b.py", "b.py:Ledger.clear"]),
+            moved: vec![moved("a.py:Ledger", "b.py:Ledger", guess)],
             ..SemanticDiff::default()
         }
     );

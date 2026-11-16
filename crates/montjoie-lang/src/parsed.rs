@@ -173,6 +173,16 @@ impl<'s> ParsedFile<'s> {
         self.with_walker(index, renames, |w| w.shape())
     }
 
+    /// The hash of its `shape` text under the renames with every run of `$hole`s
+    /// consecutive in the text (only spaces between them) written as one: what is left
+    /// of it when only how many members stand together is set aside. A member added
+    /// beside others leaves it equal; one added where none stood, between two
+    /// statements, changes it. Its hash flavour is its own, so it never equals a
+    /// `shape`. It is not stored.
+    pub fn shell_under(&self, index: usize, renames: &Renames) -> Result<Option<Hash>, OverBudget> {
+        self.with_walker(index, renames, |w| w.shell())
+    }
+
     /// Its distinct identifiers in the order the skeleton numbers them ($1, $2, …).
     /// Text that is not UTF-8 is decoded lossily.
     pub fn identifiers(&self, index: usize) -> Result<Option<Vec<String>>, OverBudget> {
@@ -283,6 +293,7 @@ mod tests {
             p.budget = budget;
             assert_eq!(p.normalized_text(1, Idents::Keep), Err(OverBudget));
             assert_eq!(p.shape_under(1, &Renames::default()), Err(OverBudget));
+            assert_eq!(p.shell_under(1, &Renames::default()), Err(OverBudget));
             assert_eq!(p.identifiers(1), Err(OverBudget));
             assert_eq!(p.shingles(1), Err(OverBudget));
             // No such definition is still Ok(None), whatever the budget.

@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{Definition, Hash, Renames};
 
-use super::MatchError;
 use super::classes::Node;
 use super::renames::{for_definition, sort_modules};
 use super::state::{At, Link, State};
+use super::{GivenPair, MatchError};
 
 /// What a definition is indexed by: module or not, kind, and a hash.
 type Key = (bool, String, Hash);
@@ -34,11 +34,15 @@ impl State<'_, '_> {
         (table.is_module(at), table.def(at).kind.clone(), hash)
     }
 
-    /// The pairs given by the caller, in caller indices; invalid or repeated ones are
-    /// skipped.
-    #[allow(clippy::type_complexity)]
-    pub fn pair_given(&mut self, paired: &[((usize, usize), (usize, usize))]) {
-        for &((of, oi), (nf, ni)) in paired {
+    /// The pairs given by the caller, in caller indices, each linked with its guess;
+    /// invalid or repeated ones are skipped.
+    pub fn pair_given(&mut self, paired: &[GivenPair]) {
+        for &GivenPair {
+            old: (of, oi),
+            new: (nf, ni),
+            guess,
+        } in paired
+        {
             let (Some(&of), Some(&nf)) = (self.old.canon.get(of), self.new.canon.get(nf)) else {
                 continue;
             };
@@ -48,20 +52,14 @@ impl State<'_, '_> {
             let (o, n) = ((of, oi), (nf, ni));
             if self.free(o, n) {
                 // Only the pair itself: what it holds is matched by the passes.
-                self.link_one(o, n);
+                self.link_one(o, n, guess);
             }
         }
     }
 
-    fn link_one(&mut self, o: At, n: At) {
-        self.links_old[o.0][o.1] = Some(Link {
-            other: n,
-            guess: None,
-        });
-        self.links_new[n.0][n.1] = Some(Link {
-            other: o,
-            guess: None,
-        });
+    fn link_one(&mut self, o: At, n: At, guess: Option<f64>) {
+        self.links_old[o.0][o.1] = Some(Link { other: n, guess });
+        self.links_new[n.0][n.1] = Some(Link { other: o, guess });
     }
 
     /// Step 1: a definition whose path and name exist on both sides continues, whatever
@@ -88,7 +86,7 @@ impl State<'_, '_> {
         }
         for (o, n) in pairs {
             if self.free(o, n) {
-                self.link_one(o, n);
+                self.link_one(o, n, None);
             }
         }
     }

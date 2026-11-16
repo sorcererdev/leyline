@@ -151,6 +151,76 @@ impl<S: Sink> Sink for Counter<S> {
     }
 }
 
+/// A sink that forwards to `inner` all but a `$hole` item that directly follows
+/// another: each run of holes consecutive in the text, with only spaces between them,
+/// is written as one.
+struct OneHolePerRun<S> {
+    inner: S,
+    /// What has been put since the current item began.
+    item: Option<String>,
+    /// Spaces put outside an item since the last thing forwarded.
+    spaces: String,
+    /// The last thing forwarded was a `$hole`.
+    after_hole: bool,
+}
+
+impl<S: Sink> OneHolePerRun<S> {
+    fn forward_spaces(&mut self) {
+        if !self.spaces.is_empty() {
+            self.inner.put(&std::mem::take(&mut self.spaces));
+        }
+    }
+}
+
+impl<S: Sink> Sink for OneHolePerRun<S> {
+    fn put(&mut self, s: &str) {
+        if let Some(item) = &mut self.item {
+            item.push_str(s);
+        } else if s.bytes().all(|b| b == b' ') {
+            self.spaces.push_str(s);
+        } else {
+            self.forward_spaces();
+            self.inner.put(s);
+            self.after_hole = false;
+        }
+    }
+
+    fn put_leaf(&mut self, bytes: &[u8]) {
+        // A leaf's text is always within an item or a node: never a hole.
+        if let Some(item) = self.item.take() {
+            self.forward_spaces();
+            self.inner.put(&item);
+            self.item = Some(String::new());
+        } else {
+            self.forward_spaces();
+        }
+        self.inner.put_leaf(bytes);
+        self.after_hole = false;
+    }
+
+    fn item(&mut self) {
+        self.item = Some(String::new());
+    }
+
+    fn item_end(&mut self) {
+        let Some(item) = self.item.take() else {
+            return;
+        };
+        let hole = item.trim_start_matches(' ') == "$hole";
+        if hole && self.after_hole {
+            self.spaces.clear();
+            return;
+        }
+        self.forward_spaces();
+        self.inner.put(&item);
+        self.after_hole = hole;
+    }
+
+    fn is_full(&self) -> bool {
+        self.inner.is_full()
+    }
+}
+
 /// A sink that keeps each item's text, as the `String` sink writes it, without the
 /// space before it, and nothing else.
 #[derive(Default)]
@@ -520,6 +590,20 @@ impl<'a, 't> Walker<'a, 't> {
         let mut shape = hasher(&config.name, config.normalization_version, Flavor::Shape);
         self.walk(Idents::Keep, &mut shape);
         self.spent().map(|()| shape.finalize().into())
+    }
+
+    /// The `shell` hash, under the walker's renames: the `shape` text with each run of
+    /// consecutive `$hole`s written as one, under its own flavour.
+    pub(crate) fn shell(&self) -> Result<Hash, OverBudget> {
+        let config = &self.lang.config;
+        let mut shell = OneHolePerRun {
+            inner: hasher(&config.name, config.normalization_version, Flavor::Shell),
+            item: None,
+            spaces: String::new(),
+            after_hole: false,
+        };
+        self.walk(Idents::Keep, &mut shell);
+        self.spent().map(|()| shell.inner.finalize().into())
     }
 
     /// The source text of each identifier the `skeleton` text numbers, in number order.

@@ -80,7 +80,8 @@ never index history themselves, because that means walking every commit.
 TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the events in
 the life of one definition, oldest first: the author date in UTC, the commit, and what
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
-`references updated` and `moved with its container` events are left out unless `--all`
+`references updated`, `members changed` (a class or file that only gained or lost
+members beside others) and `moved with its container` events are left out unless `--all`
 asks for them. For a repository where `void_invoice` was created in
 `src/invoices/service.py`, edited, moved to `src/billing/commands.py` and renamed in one
 commit, then had a local variable renamed (the fixture of the history tests, whose clock
@@ -111,9 +112,9 @@ not listed as moved, the container is. Definitions that stayed where they were (
 with their container) and whose only change is a reference to something renamed are
 counted, and listed with `--all`; files in which no definition is in any section are
 counted as formatting, comments and docs. A guessed link is marked
-with its score, as in `lineage`. A module counts as a definition whose own text holds a
-placeholder for each definition in it, so a file that gains or loses a definition shows
-as `body changed`. Changes that reach a definition through what it depends on are not
+with its score, as in `lineage`. A class or file that only gained or lost definitions
+beside others is not listed as changed: the definitions themselves are; one whose other
+text changed too, or that gained a definition where none stood before, is. Changes that reach a definition through what it depends on are not
 reported yet; the last line says so. For a repository whose second commit adds a refunds
 module, removes a function, edits three, swaps two, moves a file, renames a helper and
 updates its caller, moves a function to a new file, and reformats a file (the fixture
@@ -130,12 +131,10 @@ Added (5)
   src/billing/voids.py
 Removed (1)
   src/billing/legacy.py:old_total
-Changed (5)
+Changed (3)
   src/billing/commands.py:cancel_invoice       body changed
-  src/billing/legacy.py                        body changed
   src/billing/ports.py:InvoiceRepository.save  identifiers changed: row -> record
   src/billing/totals.py:net_total              body changed, was src/invoices/totals.py:total  (guess 0.88)
-  src/invoices/service.py                      body changed
 Reordered (1)
   src/billing/commands.py  members reordered
 Moved or renamed, content identical (3)

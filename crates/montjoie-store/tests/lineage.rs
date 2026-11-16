@@ -365,6 +365,7 @@ fn event_kinds_round_trip_as_strings() {
         (EventKind::BodyChanged, "body_changed"),
         (EventKind::IdentifiersChanged, "identifiers_changed"),
         (EventKind::ReferencesUpdated, "references_updated"),
+        (EventKind::MembersChanged, "members_changed"),
         (EventKind::Renamed, "renamed"),
         (EventKind::Moved, "moved"),
         (EventKind::MovedWithParent, "moved_with_parent"),

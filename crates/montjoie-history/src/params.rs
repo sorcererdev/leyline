@@ -26,6 +26,12 @@ const _: () = assert!(SHINGLE == 3);
 /// The size at or above which identical definitions are listed as duplicates.
 pub const DUPES_MIN_SIZE: u32 = 20;
 
+/// The version of the rules that derive a commit's events from its matching. Raised
+/// when they change, so that a store built under older rules recomputes its lineages.
+/// 2: `members_changed`; a guess supplies no rename; `references_updated` judged
+/// identifier by identifier.
+pub const EVENTS_VERSION: u32 = 2;
+
 /// The constants' names and values in a fixed order, as bytes: each line
 /// `name=value\n`, floats by their exact bits.
 pub fn fingerprint() -> Vec<u8> {
@@ -39,6 +45,7 @@ pub fn fingerprint() -> Vec<u8> {
         format!("MODULE_OVERLAP={:#018x}", MODULE_OVERLAP.to_bits()),
         format!("SHINGLE={SHINGLE}"),
         format!("DUPES_MIN_SIZE={DUPES_MIN_SIZE}"),
+        format!("EVENTS_VERSION={EVENTS_VERSION}"),
     ];
     let mut bytes = Vec::new();
     for line in lines {
@@ -62,7 +69,8 @@ mod tests {
                 "SKELETON_FLOOR",
                 "MODULE_OVERLAP",
                 "SHINGLE",
-                "DUPES_MIN_SIZE"
+                "DUPES_MIN_SIZE",
+                "EVENTS_VERSION"
             ]
         );
         assert!(text.starts_with("MIN_SIZE=8\nSIMILARITY_THRESHOLD=0x3fe3333333333333\n"));

@@ -122,6 +122,34 @@ fn lineage_hides_references_updated_without_all() {
     );
 }
 
+const LEDGER: &str = "class Ledger:\n    def add(self, x):\n        self.items.append(x)\n        return len(self.items)\n";
+const LEDGER_TOTAL: &str =
+    "\n    def total(self):\n        return sum(i.amount for i in self.items)\n";
+
+#[test]
+fn lineage_hides_members_changed_without_all() {
+    let r = TestRepo::new();
+    r.write("a.py", LEDGER);
+    let c1 = r.commit("create");
+    r.write("a.py", format!("{LEDGER}{LEDGER_TOTAL}"));
+    let c2 = r.commit("add a method");
+    let id = lineage_id(&c1, "a.py", "Ledger");
+    let head = format!("lineage {}  a.py:Ledger\n", id.short());
+    let created = format!("2026-01-01  {}  created as a.py:Ledger\n", &c1[..7]);
+    let members = format!("2026-01-01  {}  members changed\n", &c2[..7]);
+    assert_eq!(
+        run(&r, &["lineage", "Ledger"]).stdout,
+        format!("{head}{created}")
+    );
+    assert_eq!(
+        run(&r, &["lineage", "Ledger", "--all"]).stdout,
+        format!("{head}{created}{members}")
+    );
+    // JSON carries it, whatever `--all`.
+    let v: Value = serde_json::from_str(&run(&r, &["lineage", "Ledger", "--json"]).stdout).unwrap();
+    assert_eq!(v["events"][1]["kind"], "members_changed");
+}
+
 #[test]
 fn lineage_json_matches_the_contract() {
     let (r, c) = invoice_history();
@@ -699,12 +727,10 @@ Added (5)
   src/billing/voids.py
 Removed (1)
   src/billing/legacy.py:old_total
-Changed (5)
+Changed (3)
   src/billing/commands.py:cancel_invoice       body changed
-  src/billing/legacy.py                        body changed
   src/billing/ports.py:InvoiceRepository.save  identifiers changed: row -> record
   src/billing/totals.py:net_total              body changed, was src/invoices/totals.py:total  (guess 0.88)
-  src/invoices/service.py                      body changed
 Reordered (1)
   src/billing/commands.py  members reordered
 Moved or renamed, content identical (3)
@@ -748,7 +774,7 @@ fn diff_json_matches_the_contract() {
     let raw = run(&r, &["diff", &c1, &c2, "--json"]).stdout;
     let v: Value = serde_json::from_str(&raw).unwrap();
     // The scores of the guesses, as the matcher gives them.
-    assert_eq!(v["changed"][3]["guess"].as_f64(), Some(0.875));
+    assert_eq!(v["changed"][2]["guess"].as_f64(), Some(0.875));
     assert_eq!(v["moved"][0]["guess"].as_f64(), Some(1.0));
     let expected = format!(
         r#"{{
@@ -773,13 +799,6 @@ fn diff_json_matches_the_contract() {
       "guess": null
     }},
     {{
-      "address": "src/billing/legacy.py",
-      "from": null,
-      "kind": "body_changed",
-      "renaming": [],
-      "guess": null
-    }},
-    {{
       "address": "src/billing/ports.py:InvoiceRepository.save",
       "from": null,
       "kind": "identifiers_changed",
@@ -797,13 +816,6 @@ fn diff_json_matches_the_contract() {
       "kind": "body_changed",
       "renaming": [],
       "guess": 0.875
-    }},
-    {{
-      "address": "src/invoices/service.py",
-      "from": null,
-      "kind": "body_changed",
-      "renaming": [],
-      "guess": null
     }}
   ],
   "reordered": [
@@ -919,8 +931,7 @@ fn diff_shows_where_a_reordered_container_was_and_flags_an_updated_move() {
     let expected = "\
 Added (1)
   z.py
-Changed (2)
-  a.py          body changed
+Changed (1)
   a.py:Bar.one  body changed, was a.py:Foo.one  (guess 0.78)
 Reordered (1)
   a.py:Bar  members reordered, was a.py:Foo  (guess 0.50)

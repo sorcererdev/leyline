@@ -85,11 +85,16 @@ fn measure(name: &str) {
     );
     assert_eq!(lost, 0, "{name}: a lineage ends without a `deleted`");
     let (mut events, mut guesses) = (0usize, 0usize);
+    let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
     for l in &lineages {
         let list = store.events(*l).unwrap();
         events += list.len();
         guesses += list.iter().filter(|e| e.guess.is_some()).count();
+        for e in &list {
+            *by_kind.entry(e.kind.as_str()).or_default() += 1;
+        }
     }
+    println!("{name}: events by kind: {by_kind:?}");
     // One `events_at` call per lineage present at HEAD, each timed on its own.
     let at_head = lineages_at(&repo, &store, &head, &Options::default()).unwrap();
     let mut slowest = 0.0f64;

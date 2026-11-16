@@ -43,6 +43,9 @@ pub enum EventKind {
     BodyChanged,
     IdentifiersChanged,
     ReferencesUpdated,
+    /// A container whose text changed only in how many members stand together where
+    /// members stood: one gained or lost a member, and nothing else of its own changed.
+    MembersChanged,
     Renamed,
     Moved,
     MovedWithParent,
@@ -57,6 +60,7 @@ impl EventKind {
             EventKind::BodyChanged => "body_changed",
             EventKind::IdentifiersChanged => "identifiers_changed",
             EventKind::ReferencesUpdated => "references_updated",
+            EventKind::MembersChanged => "members_changed",
             EventKind::Renamed => "renamed",
             EventKind::Moved => "moved",
             EventKind::MovedWithParent => "moved_with_parent",
@@ -71,6 +75,7 @@ impl EventKind {
             "body_changed" => EventKind::BodyChanged,
             "identifiers_changed" => EventKind::IdentifiersChanged,
             "references_updated" => EventKind::ReferencesUpdated,
+            "members_changed" => EventKind::MembersChanged,
             "renamed" => EventKind::Renamed,
             "moved" => EventKind::Moved,
             "moved_with_parent" => EventKind::MovedWithParent,

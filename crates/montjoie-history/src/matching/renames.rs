@@ -100,12 +100,15 @@ pub(super) fn for_definition(
 }
 
 impl State<'_, '_> {
-    /// Step 4: the renames the links so far show.
+    /// Step 4: the renames the links so far show. A guessed link (a given pair the
+    /// caller marked as a guess) shows none.
     pub fn derive_renames(&mut self) {
         let pairs: Vec<(At, At)> = self
             .new
             .all()
-            .filter_map(|n| self.new_link(n).map(|l| (l.other, n)))
+            .filter_map(|n| self.new_link(n).map(|l| (l, n)))
+            .filter(|(l, _)| l.guess.is_none())
+            .map(|(l, n)| (l.other, n))
             .collect();
         self.record_renames(&pairs);
     }

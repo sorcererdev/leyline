@@ -268,3 +268,73 @@ fn asking_about_every_definition_of_a_large_file_scales() {
         "{n} definitions took {elapsed:?}"
     );
 }
+
+// ---- shell_under ----
+
+fn shell(src: &str, name: &str, renames: &Renames) -> Hash {
+    let p = parsed(src);
+    p.shell_under(index_of(&p, name), renames).unwrap().unwrap()
+}
+
+#[test]
+fn shell_ignores_how_many_members_stand_together() {
+    let one = "class A:\n    X = 1\n\n    def a(self):\n        return 1\n";
+    let three = "class A:\n    X = 1\n\n    def a(self):\n        return 1\n\n    # a comment between members\n    def b(self):\n        return 2\n\n    def c(self):\n        return 3\n";
+    assert_ne!(shape(one, "A"), shape(three, "A"));
+    assert_eq!(
+        shell(one, "A", &Renames::default()),
+        shell(three, "A", &Renames::default())
+    );
+    // Its own flavour: never a shape.
+    assert_ne!(shell(one, "A", &Renames::default()), shape(one, "A"));
+    let p = parsed(one);
+    assert_eq!(p.shell_under(99, &Renames::default()), Ok(None));
+}
+
+#[test]
+fn shell_sees_a_member_added_where_none_stood() {
+    let before = "print(1)\nprint(2)\n";
+    let after = "print(1)\n\ndef f():\n    return 0\n\nprint(2)\n";
+    assert_ne!(
+        shell(before, "", &Renames::default()),
+        shell(after, "", &Renames::default())
+    );
+}
+
+#[test]
+fn shell_sees_a_statement_moved_across_a_member() {
+    let before = "print(1)\n\ndef f():\n    return 0\n\nprint(2)\n";
+    let after = "print(1)\nprint(2)\n\ndef f():\n    return 0\n";
+    assert_ne!(
+        shell(before, "", &Renames::default()),
+        shell(after, "", &Renames::default())
+    );
+}
+
+#[test]
+fn shell_under_renames_follows_a_renamed_name() {
+    let before = "import json\n\nprint(total(1))\n\ndef f():\n    return 0\n";
+    let after =
+        "import json\n\nprint(net_total(1))\n\ndef f():\n    return 0\n\ndef g():\n    return 1\n";
+    let r = names(&[("total", "net_total")]);
+    assert_ne!(
+        shell(before, "", &Renames::default()),
+        shell(after, "", &Renames::default())
+    );
+    assert_eq!(shell(before, "", &r), shell(after, "", &Renames::default()));
+}
+
+#[test]
+fn shell_of_a_definition_without_members_changes_with_its_body() {
+    let before = "def f(x):\n    return x + 1\n";
+    let after = "def f(x):\n    return x + 2\n";
+    assert_ne!(
+        shell(before, "f", &Renames::default()),
+        shell(after, "f", &Renames::default())
+    );
+    // And it is the same for the same text.
+    assert_eq!(
+        shell(before, "f", &Renames::default()),
+        shell(before, "f", &Renames::default())
+    );
+}

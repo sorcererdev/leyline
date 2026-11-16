@@ -1,5 +1,6 @@
 //! The events of a definition that continues, in order: `moved` or
-//! `moved_with_parent`, `renamed`, one content event, `reordered`.
+//! `moved_with_parent`, `renamed`, one content event (`body_changed`,
+//! `identifiers_changed`, `references_updated` or `members_changed`), `reordered`.
 
 use montjoie_lang::Renames;
 use montjoie_store::EventKind;
@@ -71,20 +72,36 @@ impl State<'_, '_> {
         })
     }
 
-    /// None when the shapes are equal, or differ only by the definition's own rename
-    /// (a recursive call). Otherwise `references_updated` when this commit's renames
-    /// explain the change; `identifiers_changed`, with the pairs no rename explains,
-    /// when the skeletons are equal; `body_changed` otherwise.
+    /// The content event, by the first rule that holds:
+    /// 1. the shapes are equal: none;
+    /// 2. they differ only by the definition's own rename (a recursive call): none;
+    ///
+    /// then, for a definition with members on either side, `members` when it answers;
+    ///
+    /// 3. the old shape under this commit's renames is the new one: `references_updated`;
+    /// 4. the skeletons are equal and each identifier that differs, position by
+    ///    position, is renamed by this commit: `references_updated`;
+    /// 5. the skeletons are equal: `identifiers_changed`, with the pairs no rename
+    ///    explains;
+    /// 6. otherwise `body_changed`.
     fn content(
         &mut self,
         o: At,
         n: At,
         renames: &Renames,
     ) -> Result<Option<EventDraft>, MatchError> {
+        let draft = |kind| {
+            Some(EventDraft {
+                kind,
+                renaming: Vec::new(),
+            })
+        };
+        // Rule 1.
         let new_shape = self.new.def(n).shape;
         if self.old.def(o).shape == new_shape {
             return Ok(None);
         }
+        // Rule 2.
         let ids = self.old.identifiers(o)?.to_vec();
         let sep = self.old.separator(o.0);
         let own = self.with_pair(&Renames::default(), o, n);
@@ -93,33 +110,68 @@ impl State<'_, '_> {
             return Ok(None);
         }
         let all = for_definition(&self.with_pair(renames, o, n), &ids, sep);
+        // Members gained or lost.
+        if (self.old.has_members(o) || self.new.has_members(n))
+            && let Some(kind) = self.members(o, n, &all)?
+        {
+            return Ok(draft(kind));
+        }
+        // Rule 3.
         if !all.is_empty() && self.old.shape_under(o, &all)? == Some(new_shape) {
-            return Ok(Some(EventDraft {
-                kind: EventKind::ReferencesUpdated,
-                renaming: Vec::new(),
-            }));
+            return Ok(draft(EventKind::ReferencesUpdated));
         }
-        if self.old.def(o).skeleton == self.new.def(n).skeleton {
-            let new_ids = self.new.identifiers(n)?.to_vec();
-            let explained = |a: &String, b: &String| {
-                renames.names.get(a) == Some(b)
-                    || self.pair_renames(o, n).contains(&(a.clone(), b.clone()))
-            };
-            let renaming = ids
-                .iter()
-                .zip(&new_ids)
-                .filter(|(a, b)| a != b && !explained(a, b))
-                .map(|(a, b)| (a.clone(), b.clone()))
-                .collect();
-            return Ok(Some(EventDraft {
-                kind: EventKind::IdentifiersChanged,
-                renaming,
-            }));
+        if self.old.def(o).skeleton != self.new.def(n).skeleton {
+            // Rule 6.
+            return Ok(draft(EventKind::BodyChanged));
         }
+        let new_ids = self.new.identifiers(n)?.to_vec();
+        let pair = self.pair_renames(o, n);
+        let renamed = |a: &String, b: &String| {
+            renames.names.get(a) == Some(b) || pair.iter().any(|(x, y)| x == a && y == b)
+        };
+        let differing: Vec<(&String, &String)> =
+            ids.iter().zip(&new_ids).filter(|(a, b)| a != b).collect();
+        // Rule 4.
+        if !differing.is_empty()
+            && ids.len() == new_ids.len()
+            && differing.iter().all(|(a, b)| renamed(a, b))
+        {
+            return Ok(draft(EventKind::ReferencesUpdated));
+        }
+        // Rule 5.
+        let renaming = differing
+            .into_iter()
+            .filter(|(a, b)| !renamed(a, b))
+            .map(|(a, b)| (a.clone(), b.clone()))
+            .collect();
         Ok(Some(EventDraft {
-            kind: EventKind::BodyChanged,
-            renaming: Vec::new(),
+            kind: EventKind::IdentifiersChanged,
+            renaming,
         }))
+    }
+
+    /// For a definition with members on either side whose shapes differ: when its
+    /// shells (its `shape` text with each run of consecutive holes written as one) are
+    /// equal, it only gained or lost members beside others, `members_changed`; when
+    /// the old shell under `renames` is the new one, `references_updated`. None
+    /// otherwise: rules 3 to 6 decide. A member added where none stood changes the
+    /// shell.
+    fn members(
+        &mut self,
+        o: At,
+        n: At,
+        renames: &Renames,
+    ) -> Result<Option<EventKind>, MatchError> {
+        let Some(new_shell) = self.new.shell_under(n, &Renames::default())? else {
+            return Ok(None);
+        };
+        if self.old.shell_under(o, &Renames::default())? == Some(new_shell) {
+            return Ok(Some(EventKind::MembersChanged));
+        }
+        if !renames.is_empty() && self.old.shell_under(o, renames)? == Some(new_shell) {
+            return Ok(Some(EventKind::ReferencesUpdated));
+        }
+        Ok(None)
     }
 
     /// The definitions directly inside it that continue from definitions directly
