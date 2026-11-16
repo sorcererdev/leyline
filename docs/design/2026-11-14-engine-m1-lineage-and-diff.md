@@ -221,7 +221,11 @@ A renamed function that calls itself has no content event: its own name is writt
 Three properties hold at every commit, and are tested on generated histories (added in
 part 2): a lineage is at one address; a lineage a parent holds is either still held or has
 a `deleted` in the commit's history; and the lineages and events seen from a commit depend
-only on that commit's history, not on the order anything was indexed in.
+only on that commit's history, not on the order anything was indexed in. A fourth is
+tested at every merge of those histories, some of which put a file together by hand from
+all their parents (final review, second round): a container whose members' order differs
+from some parent's has a `reordered` at the merge, unless one parent has that order
+whole (section 6.3, "Merges").
 
 ## 6. Building lineages
 
