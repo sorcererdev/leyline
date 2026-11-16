@@ -1636,8 +1636,10 @@ fn container_of(address: &str) -> Option<&str> {
     Some(&address[..dot])
 }
 
-/// The rows with those whose container's link is also in the list left out: a member
-/// moves with its container, and one line says it.
+/// The rows with those carried by a container's link left out: a member keeps its own
+/// name when its container is linked, and one line says it. A member that was itself
+/// renamed inside a linked container (`Old.fetch -> New.load`) is a separate decision
+/// of the matcher with its own score, so it stays listed.
 fn without_carried(rows: Vec<LinkRow>) -> Vec<LinkRow> {
     let keys: BTreeSet<(String, String, String)> = rows
         .iter()
@@ -1646,6 +1648,9 @@ fn without_carried(rows: Vec<LinkRow>) -> Vec<LinkRow> {
     let carried = |r: &LinkRow| {
         let (mut from, mut to) = (r.from.as_str(), r.to.as_str());
         while let (Some(f), Some(t)) = (container_of(from), container_of(to)) {
+            if from[f.len()..] != to[t.len()..] {
+                return false;
+            }
             if keys.contains(&(r.commit.clone(), f.to_string(), t.to_string())) {
                 return true;
             }
@@ -1831,6 +1836,22 @@ fn a_member_carried_by_its_container_is_not_listed() {
         vec![
             row("c1", "a.py:Old", "a.py:New", Some(0.3)),
             row("c2", "a.py:Old.run", "a.py:New.run", Some(0.3)),
+        ]
+    );
+}
+
+#[test]
+fn a_member_renamed_inside_a_linked_container_is_listed() {
+    let rows = vec![
+        row("c1", "a.py:Old", "a.py:New", Some(0.3)),
+        row("c1", "a.py:Old.run", "a.py:New.run", Some(0.3)),
+        row("c1", "a.py:Old.fetch", "a.py:New.load", Some(0.4)),
+    ];
+    assert_eq!(
+        without_carried(rows),
+        vec![
+            row("c1", "a.py:Old", "a.py:New", Some(0.3)),
+            row("c1", "a.py:Old.fetch", "a.py:New.load", Some(0.4)),
         ]
     );
 }
