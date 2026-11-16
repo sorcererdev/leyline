@@ -1,7 +1,9 @@
 //! Scripted histories through `montjoie index` and `montjoie lineage`, with golden output.
 
+mod common;
+
 use assert_cmd::Command;
-use montjoie_store::{LineageId, Oid};
+use common::{lineage_id, run, run_in};
 use montjoie_testkit::TestRepo;
 use serde_json::Value;
 
@@ -16,35 +18,6 @@ const V4: &str = "def cancel_invoice(invoice):\n    amount = invoice.balance\n  
 
 const OTHER: &str = "def lookup(key):\n    return key.strip().lower()\n";
 const OTHER2: &str = "def charge(card, cents):\n    return card.send(cents * 100)\n";
-
-struct Out {
-    stdout: String,
-    stderr: String,
-}
-
-/// `montjoie -C <repo> --store <fresh> <args>`, expecting `code`.
-fn run_in(store: &std::path::Path, r: &TestRepo, args: &[&str], code: i32) -> Out {
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
-    cmd.arg("-C")
-        .arg(r.path())
-        .arg("--store")
-        .arg(store)
-        .args(args);
-    let out = cmd.assert().code(code).get_output().clone();
-    Out {
-        stdout: String::from_utf8(out.stdout).unwrap(),
-        stderr: String::from_utf8(out.stderr).unwrap(),
-    }
-}
-
-fn run(r: &TestRepo, args: &[&str]) -> Out {
-    let dir = tempfile::tempdir().unwrap();
-    run_in(&dir.path().join("s.db"), r, args, 0)
-}
-
-fn lineage_id(commit: &str, path: &str, name: &str) -> LineageId {
-    LineageId::derive(&Oid::from_hex(commit).unwrap(), path, name)
-}
 
 /// A function that is created, edited, moved to another file with a new name, and then
 /// has a local renamed; the files hold other definitions, so no module moves with it.

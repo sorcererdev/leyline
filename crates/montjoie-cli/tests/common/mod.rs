@@ -1,0 +1,272 @@
+//! Helpers shared by the test files that run the binary on scripted histories.
+//!
+//! Each test file uses some of these and not others.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use montjoie_store::{LineageId, LineageStore, Oid, SqliteStore};
+use montjoie_testkit::TestRepo;
+use serde_json::Value;
+
+pub struct Out {
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// `montjoie -C <repo> --store <store> <args>`, expecting `code`.
+pub fn run_in(store: &Path, r: &TestRepo, args: &[&str], code: i32) -> Out {
+    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    cmd.arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(store)
+        .args(args);
+    let out = cmd.assert().code(code).get_output().clone();
+    Out {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    }
+}
+
+/// [`run_in`] with a fresh store, expecting success.
+pub fn run(r: &TestRepo, args: &[&str]) -> Out {
+    let dir = tempfile::tempdir().unwrap();
+    run_in(&dir.path().join("s.db"), r, args, 0)
+}
+
+pub fn lineage_id(commit: &str, path: &str, name: &str) -> LineageId {
+    LineageId::derive(&Oid::from_hex(commit).unwrap(), path, name)
+}
+
+/// Checks that a `guess` is a number in (0, 1] and returns it.
+fn checked_guess(v: &Value, context: &str) -> f64 {
+    let g = v
+        .as_f64()
+        .unwrap_or_else(|| panic!("guess is not a number: {v} in {context}"));
+    assert!(g > 0.0 && g <= 1.0, "guess {g} out of (0, 1] in {context}");
+    g
+}
+
+/// A scripted history: a repository, its commits in the order made, and one store that
+/// every run of the binary on it shares.
+pub struct History {
+    pub r: TestRepo,
+    pub c: Vec<String>,
+    store_dir: tempfile::TempDir,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl History {
+    pub fn new() -> History {
+        History {
+            r: TestRepo::new(),
+            c: Vec::new(),
+            store_dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    pub fn write(&self, rel: &str, contents: impl AsRef<[u8]>) -> &Self {
+        self.r.write(rel, contents);
+        self
+    }
+
+    pub fn remove(&self, rel: &str) -> &Self {
+        self.r.remove(rel);
+        self
+    }
+
+    /// Commits everything and records the commit; returns its index in `c`.
+    pub fn commit(&mut self, message: &str) -> usize {
+        let id = self.r.commit(message);
+        self.c.push(id);
+        self.c.len() - 1
+    }
+
+    /// Records a commit made directly on `r` (a merge, say); returns its index.
+    pub fn record(&mut self, id: String) -> usize {
+        self.c.push(id);
+        self.c.len() - 1
+    }
+
+    pub fn store(&self) -> PathBuf {
+        self.store_dir.path().join("s.db")
+    }
+
+    /// Runs the binary on the shared store, expecting success.
+    pub fn run(&self, args: &[&str]) -> Out {
+        run_in(&self.store(), &self.r, args, 0)
+    }
+
+    /// `cN` for a commit recorded here, else the full id.
+    pub fn name(&self, id: &str) -> String {
+        match self.c.iter().position(|c| c == id) {
+            Some(n) => format!("c{n}"),
+            None => id.to_string(),
+        }
+    }
+
+    /// `lineage TARGET --at AT --json`, parsed.
+    pub fn lineage_json(&self, target: &str, at: &str) -> Value {
+        let out = self.run(&["lineage", target, "--at", at, "--json"]);
+        serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+    }
+
+    /// The events of `target`'s lineage at `at`, one line each:
+    /// `cN kind address [from X] [renaming a->b, ...] [copied_from <hex>] [guess]`.
+    /// A guess is checked to be in (0, 1]; [`History::guesses`] gives the values.
+    pub fn events(&self, target: &str, at: &str) -> Vec<String> {
+        let v = self.lineage_json(target, at);
+        v["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| self.event_line(e))
+            .collect()
+    }
+
+    fn event_line(&self, e: &Value) -> String {
+        let mut s = format!(
+            "{} {} {}",
+            self.name(e["commit"].as_str().unwrap()),
+            e["kind"].as_str().unwrap(),
+            e["address"].as_str().unwrap()
+        );
+        if let Some(from) = e["from"].as_str() {
+            s.push_str(&format!(" from {from}"));
+        }
+        let renaming = e["renaming"].as_array().unwrap();
+        if !renaming.is_empty() {
+            let pairs: Vec<String> = renaming
+                .iter()
+                .map(|p| format!("{}->{}", p[0].as_str().unwrap(), p[1].as_str().unwrap()))
+                .collect();
+            s.push_str(&format!(" renaming {}", pairs.join(",")));
+        }
+        if let Some(src) = e["copied_from"].as_str() {
+            s.push_str(&format!(" copied_from {src}"));
+        }
+        if !e["guess"].is_null() {
+            checked_guess(&e["guess"], &s);
+            s.push_str(" guess");
+        }
+        s
+    }
+
+    /// The guess scores of `target`'s events at `at`, `None` where there is none.
+    pub fn guesses(&self, target: &str, at: &str) -> Vec<Option<f64>> {
+        let v = self.lineage_json(target, at);
+        v["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["guess"].as_f64())
+            .collect()
+    }
+
+    /// The events the store holds for a lineage, in the same form as
+    /// [`History::events`]: the way to see a lineage that no longer exists at any
+    /// revision `lineage` can name (one that was deleted). Run after indexing.
+    pub fn stored_events(&self, lineage: LineageId) -> Vec<String> {
+        let languages: Vec<(&str, u32)> = montjoie_lang::all()
+            .iter()
+            .map(|l| (l.name, l.config.normalization_version))
+            .collect();
+        let store = SqliteStore::open(&self.store(), &languages).unwrap();
+        store
+            .events(lineage)
+            .unwrap()
+            .iter()
+            .map(|e| {
+                let address = |p: &str, n: &str| {
+                    if n.is_empty() {
+                        p.to_string()
+                    } else {
+                        format!("{p}:{n}")
+                    }
+                };
+                let mut s = format!(
+                    "{} {} {}",
+                    self.name(&e.commit.to_hex()),
+                    e.kind.as_str(),
+                    address(&e.path, &e.name)
+                );
+                if let Some((p, n)) = &e.from {
+                    s.push_str(&format!(" from {}", address(p, n)));
+                }
+                if !e.renaming.is_empty() {
+                    let pairs: Vec<String> = e
+                        .renaming
+                        .iter()
+                        .map(|(a, b)| format!("{a}->{b}"))
+                        .collect();
+                    s.push_str(&format!(" renaming {}", pairs.join(",")));
+                }
+                if let Some(src) = e.copied_from {
+                    s.push_str(&format!(" copied_from {}", src.to_hex()));
+                }
+                if let Some(g) = e.guess {
+                    checked_guess(&Value::from(g), &s);
+                    s.push_str(" guess");
+                }
+                s
+            })
+            .collect()
+    }
+
+    /// `diff A B --json`, parsed, with `from` and `to` checked against the two commits
+    /// and removed, and every `guess` that is a number checked to be in (0, 1] and
+    /// replaced by the string `"guess"`.
+    pub fn diff(&self, a: &str, b: &str) -> Value {
+        let out = self.run(&["diff", a, b, "--json"]);
+        let mut v: Value =
+            serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout));
+        let resolve = |rev: &str| self.r.git(&["rev-parse", &format!("{rev}^{{commit}}")]);
+        assert_eq!(v["from"], resolve(a).as_str());
+        assert_eq!(v["to"], resolve(b).as_str());
+        let o = v.as_object_mut().unwrap();
+        o.remove("from");
+        o.remove("to");
+        mark_guesses(&mut v);
+        v
+    }
+}
+
+/// Replaces each numeric `guess` with `"guess"`, after checking its range.
+pub fn mark_guesses(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                if k == "guess" && x.is_number() {
+                    checked_guess(x, "diff");
+                    *x = Value::from("guess");
+                } else {
+                    mark_guesses(x);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(mark_guesses),
+        _ => {}
+    }
+}
+
+/// The diff JSON (as [`History::diff`] gives it) of a diff that reports nothing, with
+/// `formatting_only_files` files changed only in formatting.
+pub fn empty_diff(formatting_only_files: u64) -> Value {
+    serde_json::json!({
+        "added": [],
+        "removed": [],
+        "changed": [],
+        "reordered": [],
+        "moved": [],
+        "references_updated": [],
+        "formatting_only_files": formatting_only_files,
+        "dependency_half": false
+    })
+}
