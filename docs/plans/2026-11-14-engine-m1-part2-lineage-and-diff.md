@@ -1487,3 +1487,40 @@ git add -A && git commit -m "test: lineage acceptance on Olifant and httpx; meas
 ## When this plan is done
 
 `montjoie index`, `lineage`, `diff` and `dupes` work on any Python or Haskell repository. Hand over with: the acceptance results on the held-out facts, the timings, and a request that the owner review the two labelled-fact files (Task 5), since they were drafted by the builder. Then part 3.
+
+---
+
+## Amended after the final review
+
+The whole-branch review found places where this plan was wrong or silent. The code
+follows the corrections below; the task text above is left as it was written.
+
+- **Task 11, `references_updated`.** The plan made it a list of addresses and said it
+  carries no guess. A pairing made as a guess could then sit in a bare count. It is
+  `Vec<UpdatedDef { address, guess }>`; in JSON, objects with `address` and `guess`; in
+  human output an entry with a guess is always listed under the count, with its score.
+- **Task 11, carried definitions.** "Carried suppresses only the moved category" hid a
+  method renamed inside a file or class that moved. A definition is carried only when
+  it has `moved_with_parent` and its own name is the same at both ends.
+- **Task 10, hidden lines.** `references updated`, `members changed` and `moved with its
+  container` lines are left out of `lineage` without `--all` only when they carry no
+  guess.
+- **Task 9, shallow clones.** A commit indexed while a parent was missing is marked; when
+  its parents are present the stored lineages are cleared and computed again.
+- **Task 9, merges.** `reordered` is not repeated at a merge when another parent holds
+  the container with every continuing member in the merge's order.
+- **Task 12b, copies.** "A module is never a copy" is withdrawn: a file can be a copy of
+  a file. A tiny file never is.
+- **Task 8, the follow pass.** Its score is the overlap capped by the lowest guess among
+  the member links counted.
+- **Task 8, similarity.** Each definition keeps its 64 best candidates
+  (`SIMILAR_CANDIDATES`), so memory does not grow with the square of a commit's size.
+- **Lineage parameters.** They also cover each language's `language.toml` and `tags.scm`
+  and `MAX_FILE_BYTES`; `DUPES_MIN_SIZE` is not among them. `EVENTS_VERSION` is 3 and
+  the rule for raising it is written at the constant and in `docs/store.md`. The store's
+  schema version is 5.
+- **The ignore file.** `.montjoie/ignore` is read only when it is a regular file, and no
+  ignore file over 1 MB is read.
+- **The acceptance test.** It also inspects a failing `continues` fact for a link made
+  without a guess, and a `deleted` fact requires that no definition of the commit holds
+  the lineage.

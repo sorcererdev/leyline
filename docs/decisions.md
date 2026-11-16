@@ -44,6 +44,13 @@ disagrees with it, this file wins. See also
 
 See `docs/plans/2026-11-14-engine-m1-part1-outcome.md` for everything part 1 decided.
 
+## After part 2 of the engine, 16 November 2026
+
+Nothing is decided yet. `docs/plans/2026-11-14-engine-m1-part2-outcome.md` lists what
+part 2 built, the rulings made while building it, two open defects, and the decisions
+waiting for the owner: whether to fix those two before merging, and whether 87 percent
+on the held-out facts with no wrong links is enough for this milestone.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational

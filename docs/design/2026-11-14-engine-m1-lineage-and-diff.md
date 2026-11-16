@@ -211,7 +211,12 @@ list of **events**, each tied to the commit that caused it:
 | deleted | no continuation found |
 
 One commit can produce several events for a lineage (moved, renamed and body changed).
-Any event may carry `guess` with a score (section 6, pass 3).
+Any event may carry `guess` with a score (section 6, pass 3). An event that carries a
+guess is never hidden, whatever its kind (part 2, final review).
+
+A renamed function that calls itself has no content event: its own name is written as
+`$self` in its `shape`, so the rename changes no hash. The diff marks such a pair
+`references updated` only when other text follows the rename.
 
 Three properties hold at every commit, and are tested on generated histories (added in
 part 2): a lineage is at one address; a lineage a parent holds is either still held or has
@@ -238,11 +243,16 @@ indexed refs (Olifant has 131 merge commits in 1,038, so first-parent history is
 enough). For each commit and its first parent the engine takes the changed paths from the
 two trees and compares the definitions of the old and new blobs.
 
-For a merge commit, a definition that is identical in address and `shape` to one in any
-parent continues that parent's lineage with no event. Only what no parent explains is
-compared against the first parent and produces events at the merge. If two parents bring
-different lineages to the same address, the first parent's lineage continues and the
-other is recorded as an alias of it.
+A merge commit is matched against its first parent, and its events say only what no
+parent already says. The rules are in section 6.3, "Merges" (settled in part 2; they
+replace the first draft of this paragraph, which recorded one lineage as an alias of
+another when two parents brought different lineages to one address. There are no
+aliases: the first parent's lineage continues, and the other gets `deleted` if the
+merge carries it nowhere).
+
+A commit whose parent is missing from the repository (a shallow clone) is indexed as if
+it had none, and is marked. When its parents are later present, the stored lineages are
+cleared and computed again (part 2, final review).
 
 ### 6.3 Matching passes
 
@@ -264,6 +274,13 @@ considers what earlier passes left unmatched, and only pairs of the same kind.
    name, or which node declares it; a project's source roots are discovered from its
    imports, not configured. How this is done is the builder's call, under the rename
    property test in section 11.
+
+   As built (part 2): `references updated` is judged identifier by identifier, so an
+   unrelated identifier that happens to share a renamed name does not defeat it. A
+   module rename also gives plain identifier pairs, for code that reaches the module
+   through a chain of names: when the old and new module names have the same number of
+   components, each position where they differ is a pair (`pkg.util -> pkg.tools` gives
+   `util -> tools`). A rename that changes the number of components gives none.
 3. **Similarity.** For a definition renamed or moved and also edited in one commit. Equal
    `skeleton` is a strong signal; otherwise a token-level similarity score, with a
    threshold. Every pass 3 link is recorded as a guess with its score, and shown as such.
@@ -283,7 +300,9 @@ any other container that has members:
   that received at least half of its members in the earlier passes, as a guess. This is
   what follows a file whose only class was renamed and edited in the same commit.
 
-Members of a container matched as a guess are carried as guesses with its score.
+Members of a container matched as a guess are carried as guesses with its score. A
+container that follows its members scores no higher than the lowest guess among the
+member links it counted (final review).
 
 Rules that keep matching honest and deterministic:
 
@@ -292,7 +311,8 @@ Rules that keep matching honest and deterministic:
 - A definition that still exists is never the source of a move. If a new definition
   equals a surviving one, the new one is `created` with `copied from`. The surviving one
   is looked for in the files the commit touched and, through the store, in the files it
-  did not (part 2), since a copy's original is usually in an untouched file.
+  did not (part 2), since a copy's original is usually in an untouched file. A file can
+  be a copy of a file (`cp a.py b.py`); a tiny file never is.
 - Equal `shape` alone does not link two tiny definitions across both a rename and a
   move. Below a minimum size (the builder tunes it on the labelled set) such a pair
   needs the same name or the same file. The name is the full name within the file,
@@ -303,6 +323,14 @@ The similarity measure, the threshold and the minimum size are the builder's cal
 the acceptance bar in section 11. Their final values, after tuning on the tuning half of
 the labelled facts (part 2): minimum size 8 items, similarity threshold 0.55, skeleton
 floor 0.8, container member overlap 0.5.
+
+The similarity pass keeps the 64 best candidates of each definition, old or new, so its
+memory grows with the number of definitions and not with its square (final review). A
+pair is kept when either end keeps it. The links are the same as without the bound
+unless more than 64 definitions on each side of a commit all resemble one another at or
+above the threshold; there, a definition may take another guess (possibly at a lower
+score than its likeness deserves) or be left created and deleted, and the file that held
+them may lose its own link. The result depends only on scores and candidate order.
 
 **Renames come only from certain links** (part 2). A link made as a guess never supplies a
 rename, in indexing or in the diff: otherwise a change elsewhere could be explained away as
@@ -318,7 +346,11 @@ rename, in indexing or in the diff: otherwise a change elsewhere could be explai
 - the first parent's holder keeps a lineage; anything else that would take the same
   lineage is `created`;
 - a lineage a parent holds and the merge does not carry gets `deleted`, unless that
-  parent's side already recorded it.
+  parent's side already recorded it;
+- `reordered` is not repeated when another parent holds the container with every
+  continuing member, in the merge's order (final review). Known defect, open: at a merge of
+  three or more parents a member taken from a third parent is not counted, so a
+  hand-built octopus merge can go without its own `reordered`.
 
 ## 7. Semantic diff
 
@@ -337,7 +369,7 @@ category:
 | reordered | a container whose continuing members are in a different order; says where it was when its address differs | yes |
 | changed through a dependency | `shape` equal or references updated, `meaning` differs | yes, grouped by cause |
 | moved or renamed | address differs and it is not merely carried by its container; content identical, or marked `references updated` when it differs only by renamed names | yes |
-| references updated only | address unchanged (or carried); differs only by renamed names | count only |
+| references updated only | address unchanged (or carried); differs only by renamed names | count; an entry whose pairing rests on a guess is always listed, with its score |
 | formatting, comments and docs only | blob differs, nothing above applies | count of files only |
 
 An address change and a content change are separate facts, and no entry hides either
@@ -345,6 +377,16 @@ An address change and a content change are separate facts, and no entry hides ei
 behind "reordered"). A container that only gained or lost members is not "changed"; its
 new or removed members are listed themselves. Any entry that rests on a guess carries its
 score.
+
+Two corrections from the final review of part 2. A definition is carried by its
+container only when its own name is the same at both ends: a method renamed inside a
+file that moved is listed itself. And "references updated only" is a list of entries,
+each with its `guess`, not a list of addresses: a pairing made as a guess is never
+folded into a bare count.
+
+Only the files that differ between the two commits take part. A definition whose
+lineage went between a file that changed and one that is byte-identical at both ends is
+therefore reported as removed (or added), not moved.
 
 "Changed through a dependency" needs the dependency half at both commits. Its entries are
 grouped by root cause: the nearest directly changed definitions they depend on, each with
@@ -482,6 +524,13 @@ It holds, logically:
 - bookkeeping: schema version, normalisation versions, which commits are processed.
 
 The physical schema is the builder's. It is documented, with no promise of stability yet.
+`docs/store.md` (part 2) says what the store holds and the three things that make it
+rebuild: a schema or normalisation version; the lineage parameters (the matcher's
+constants, the file-size limit, the ignore set, each language's data files, and an
+events version raised by any change that can alter a stored event); and a shallow clone
+that was deepened. Known gap, open: the second of these keeps the cached
+definitions, so a change to a language's data files without a new normalisation version
+recomputes lineages from definitions extracted under the old files.
 
 ### 10.3 Repository layout and tooling
 
@@ -536,7 +585,8 @@ The corpora:
 1. On the held-out half of both labelled sets, at least 90 percent of facts are reported
    correctly, and no incorrect link is reported without the guess label.
 
-   MEASURED (part 2, `labelled_facts_hold`, similarity threshold 0.55): held-out httpx
+   MEASURED (part 2, `labelled_facts_hold`, similarity threshold 0.55, engine commit
+   `8a4f604`; the same at `26c39b2`, before the final fix wave): held-out httpx
    13/15 (0.867), Olifant 14/16 (0.875); tuning half httpx 14/15 (0.933), Olifant 16/16.
    No incorrect link without the guess label: met (0). 90 percent on the held-out half:
    **not met**. The four held-out facts missed, each a link the engine did not make:
@@ -553,10 +603,12 @@ The corpora:
    MEASURED for the full history (release build, Apple silicon laptop, M1 Max, 8 threads;
    the binary end to end including process start; cold is `index` into an empty store,
    warm a second `index` on the same store; `lineage --json` at the pinned commit for 50
-   fixed definitions; part 2, `report_history_timings`): Olifant, 1,038 commits, 11,513
-   events, cold 47.8 s, warm 0.044 s, `lineage` median 75 ms (max 84 ms); httpx at tag
-   0.28.1, 1,499 commits, 15,646 events, cold 17.9 s, warm 0.049 s, `lineage` median 76 ms
-   (max 83 ms). All three targets are met.
+   fixed definitions; part 2, `report_history_timings` run alone, engine commit
+   `8a4f604`): Olifant, 1,038 commits, 11,513 events, cold 44.5 s, warm 0.044 s, `lineage`
+   median 74 ms (max 78 ms); httpx at tag 0.28.1, 1,499 commits, 15,645 events, cold
+   14.1 s, warm 0.048 s, `lineage` median 74 ms (max 81 ms). All three targets are met.
+   (Before the final fix wave, at `26c39b2`: 47.8 s and 17.9 s cold, 15,646 events on
+   httpx; the one event fewer is a `reordered` that a merge repeated.)
 
    MEASURED for one tree, not full history (release build, Apple silicon laptop, M1 Max,
    8 threads; `defs --json` end to end including process start; cold is an empty store,
@@ -675,8 +727,8 @@ What part 4 must settle:
 
 ### 15.2 Duplication
 
-Part 2's `dupes` already lists exact copies: definitions with equal `shape` in different
-lineages. Part 4 adds what that does not cover:
+Part 2's `dupes` already lists exact copies: definitions with equal `tree` (the same
+code all the way down, members included) and the same kind. Part 4 adds what that does not cover:
 
 - **Near copies.** Definitions with equal `skeleton` and different `shape` are the same
   code under different names. A further fingerprint with literals abstracted as well

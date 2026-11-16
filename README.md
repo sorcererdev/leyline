@@ -204,7 +204,13 @@ whose source failed to parse; `defs` and `show` do.
 The pass that links renamed and edited definitions by similarity keeps the 64 best
 candidates of each definition. Where more than 64 definitions on each side of a commit
 all resemble one another (generated code, say), some of them are left as created and
-deleted where a longer search would have guessed a link.
+deleted where a longer search would have guessed a link, some are linked with a lower
+score than their likeness deserves, and a file that held them may itself read as deleted
+and created. Every link made is still marked as a guess.
+
+A merge of three or more parents built by hand (`git commit-tree`, or an amended octopus
+merge) that puts a class's or file's members in an order none of its parents has can go
+without its `reordered` event. Merges that git makes are not affected.
 
 Within the size limit, some
 hostile inputs are slow, because time grows faster than linearly inside the parser

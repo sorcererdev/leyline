@@ -17,7 +17,8 @@ next command computes again what it needs.
 
 ## What makes it rebuild
 
-Old and new results are never mixed. There are three checks, from the coarsest.
+There are three checks, from the coarsest. With one exception, stated under check 2, old
+and new results are never mixed.
 
 1. **The file as a whole.** It is deleted and created again when its schema version
    (`PRAGMA user_version`, now 5) is not the engine's, or when a language's
@@ -43,6 +44,13 @@ Old and new results are never mixed. There are three checks, from the coarsest.
    either fails or gives the result any other budget gives). A grammar is a compiled
    dependency: a change to one that changes a hash comes with a new normalisation
    version.
+
+   **Known gap.** The definitions of the blobs are kept through this check. A change to
+   a language's `language.toml` or `tags.scm` that changes what a file's definitions are
+   (their kinds, say) without a new normalisation version therefore recomputes the
+   lineages from definitions extracted under the old files, and the answers can differ
+   from a fresh store's. Until this is closed, such a change must come with a new
+   normalisation version, or the store must be deleted.
 3. **A shallow clone that was deepened.** A commit whose parent is missing from the
    repository is indexed as if it had none, and is marked. When a later run finds a
    marked commit whose parents are now all present, every commit, state and event is
