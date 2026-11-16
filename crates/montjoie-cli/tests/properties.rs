@@ -6,6 +6,8 @@
 //! `corpus.rs`. Run it with:
 //! `scripts/fetch-corpora.sh && cargo test --release -p montjoie-cli --test properties mechanical_rename_property -- --ignored`
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -126,7 +128,10 @@ fn mechanical_diff(
         "changed": [],
         "reordered": [],
         "moved": moved.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
-        "references_updated": updated,
+        "references_updated": updated
+            .iter()
+            .map(|a| json!({ "address": a, "guess": null }))
+            .collect::<Vec<_>>(),
         "formatting_only_files": formatting,
         "dependency_half": false
     })
@@ -735,4 +740,61 @@ fn an_interrupted_index_matches_an_uninterrupted_one_through_the_binary() {
         "an_interrupted_index_matches_an_uninterrupted_one_through_the_binary: {:.1} s",
         started.elapsed().as_secs_f64()
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Guesses are shown
+
+/// Every event that carries a guess is in `lineage`'s default human output, with its
+/// score: for each definition at HEAD, the lines of each commit that end with a score
+/// are as many as that commit's events with a guess in `lineage --json` (which carries
+/// every event), and the scores are the same. Returns how many guessed events were of
+/// the kinds the default output otherwise leaves out.
+fn guesses_are_shown(repo: &Path, store: &Path) -> usize {
+    let mut quiet = 0;
+    for address in addresses_at_head(repo, store, 8) {
+        let v: Value =
+            serde_json::from_str(&montjoie(repo, store, &["lineage", &address, "--json"], 8))
+                .unwrap();
+        let human = montjoie(repo, store, &["lineage", &address], 8);
+        // (short commit, score as printed), sorted.
+        let mut expected: Vec<(String, String)> = Vec::new();
+        for e in v["events"].as_array().unwrap() {
+            let Some(guess) = e["guess"].as_f64() else {
+                continue;
+            };
+            let kind = e["kind"].as_str().unwrap();
+            if ["references_updated", "members_changed", "moved_with_parent"].contains(&kind) {
+                quiet += 1;
+            }
+            expected.push((
+                e["commit"].as_str().unwrap()[..7].to_string(),
+                format!("{guess:.2}"),
+            ));
+        }
+        let mut shown: Vec<(String, String)> = human
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let (_, score) = line.rsplit_once("  (guess ")?;
+                let commit = line.split("  ").nth(1)?;
+                Some((commit.to_string(), score.strip_suffix(')')?.to_string()))
+            })
+            .collect();
+        expected.sort();
+        shown.sort();
+        assert_eq!(shown, expected, "{address}:\n{human}");
+    }
+    quiet
+}
+
+#[test]
+fn every_guess_is_shown_in_the_default_lineage() {
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = generated_history();
+    guesses_are_shown(r.path(), &fresh_store(&dir, "generated"));
+    // A history made to have guessed events of the kinds otherwise left out.
+    let (r, _, _) = common::guessed_class();
+    let quiet = guesses_are_shown(r.path(), &fresh_store(&dir, "scripted"));
+    assert!(quiet >= 2, "only {quiet} guessed events of the quiet kinds");
 }

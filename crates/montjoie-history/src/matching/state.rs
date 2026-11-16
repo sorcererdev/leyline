@@ -5,7 +5,10 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use montjoie_lang::{Definition, Hash, Language, OverBudget, ParsedFile, Renames, by_name};
+use montjoie_lang::{
+    Definition, Hash, Language, OverBudget, ParsedFile, Renames, by_name, container, own_name,
+    whole_sizes,
+};
 
 use super::classes::{self, Node};
 use super::renames::{RenameBook, for_definition};
@@ -281,21 +284,11 @@ impl<'s, 'a> Table<'s, 'a> {
 
 /// The [`Info`] of each definition.
 fn infos(defs: &[Definition]) -> Vec<Info> {
+    let whole = whole_sizes(defs);
     let mut info: Vec<Info> = Vec::with_capacity(defs.len());
-    for (i, d) in defs.iter().enumerate() {
-        let parent = d
-            .parent
-            .and_then(|p| usize::try_from(p).ok())
-            .filter(|&p| p < i);
-        let own = match parent {
-            Some(p) if !defs[p].name.is_empty() => d
-                .name
-                .strip_prefix(defs[p].name.as_str())
-                .and_then(|rest| rest.strip_prefix('.'))
-                .filter(|rest| !rest.is_empty())
-                .unwrap_or(&d.name),
-            _ => &d.name,
-        };
+    for (i, whole_size) in whole.into_iter().enumerate() {
+        let parent = container(defs, i);
+        let own = own_name(defs, i);
         let depth = match parent {
             Some(p) => info[p].depth.saturating_add(1),
             None if i == 0 => 0,
@@ -307,16 +300,10 @@ fn infos(defs: &[Definition]) -> Vec<Info> {
             parent,
             depth,
             children: Vec::new(),
-            whole_size: u64::from(d.size),
+            whole_size,
         });
         if let Some(p) = parent {
             info[p].children.push(i);
-        }
-    }
-    // Children come after their containers: sum from the end.
-    for i in (0..defs.len()).rev() {
-        if let Some(p) = info[i].parent {
-            info[p].whole_size = info[p].whole_size.saturating_add(info[i].whole_size);
         }
     }
     info

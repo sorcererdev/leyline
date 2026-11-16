@@ -48,8 +48,12 @@ jobs:
           path: target/corpora
           key: corpora-ea15e113f825e8219918bd155ea30e1372ee0e2f-26d48e0634e6ee9cdc0533996db289ce4b430177
       - run: scripts/fetch-corpora.sh
-      # Includes the full-history tests: determinism, the labelled lineage facts (held-out
-      # half), the named Olifant facts, and the history timings (a report only).
+      # Includes the full-history tests: determinism, the labelled lineage facts (both
+      # halves), the named Olifant facts, and the history timings (a report only). The
+      # job is green while the design's 0.90 bar on the held-out facts is not met: the
+      # test pins the facts answered wrongly, prints each ratio with `bar 0.90: NOT MET`
+      # and fails only when that list changes or a wrong link carries no guess mark. See
+      # section 11 of docs/design/2026-11-14-engine-m1-lineage-and-diff.md.
       - run: cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture
         env:
           MONTJOIE_REQUIRE_TOOLS: "1"

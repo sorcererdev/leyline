@@ -691,6 +691,24 @@ impl Indexed {
             .collect()
     }
 
+    /// The address of the definition that holds `lineage` at `rev`, if one does, read
+    /// through the library as [`Indexed::events_of_lineage`] is.
+    fn holder_of(&self, lineage: &str, rev: &str) -> Option<String> {
+        let languages: Vec<(&str, u32)> = montjoie_lang::all()
+            .iter()
+            .map(|l| (l.name, l.config.normalization_version))
+            .collect();
+        let store = montjoie_store::SqliteStore::open(&self.store, &languages).unwrap();
+        let repo = montjoie_history::Repo::discover(&self.repo).unwrap();
+        let at = repo.resolve(rev).unwrap();
+        let options = montjoie_history::Options::default();
+        montjoie_history::lineages_at(&repo, &store, &at, &options)
+            .unwrap_or_else(|e| panic!("lineages at {rev}: {e}"))
+            .into_iter()
+            .find(|t| t.lineage.to_hex() == lineage)
+            .map(|t| address_of(&t.def.path, &t.def.def.name))
+    }
+
     /// The commits a fact at `commit` covers: those `commit` brings over its first
     /// parent (`git rev-list commit ^commit^1`). For an ordinary commit that is the
     /// commit alone. At a merge an event says only what no parent already says, so a
@@ -745,7 +763,15 @@ impl Indexed {
                             from.as_deref().unwrap_or("(no such definition)"),
                             to.as_deref().unwrap_or("(no such definition)")
                         );
+                        // `to` exists and is another lineage than `from`'s. Unless the
+                        // commit created it, the engine continued something else into it:
+                        // a wrong link, which must carry the guess mark.
+                        let mut wrong_link = false;
                         if let Some(events) = self.events_of_address(&f.to, &f.commit) {
+                            let created_here = events.first().is_some_and(|e| {
+                                e.kind == "created" && brought.contains(&e.commit)
+                            });
+                            wrong_link = !created_here && unmarked(&events);
                             detail.push_str(&format!("\n    events of to:\n{}", lines(&events)));
                         }
                         if let Some(a) = from {
@@ -755,7 +781,7 @@ impl Indexed {
                                 lines(&events)
                             ));
                         }
-                        incorrect(false, detail)
+                        incorrect(wrong_link, detail)
                     }
                 }
             }
@@ -787,6 +813,18 @@ impl Indexed {
                 let deleted_here = events
                     .iter()
                     .any(|e| e.kind == "deleted" && brought.contains(&e.commit));
+                // And it is really gone: a deletion on a branch that the merge did not
+                // keep leaves the lineage on a definition of the commit.
+                let holder = self.holder_of(&lineage, &f.commit);
+                if let Some(address) = &holder {
+                    return incorrect(
+                        false,
+                        format!(
+                            "    from's lineage {lineage} is at {address} in the commit:\n{}",
+                            lines(&events)
+                        ),
+                    );
+                }
                 if deleted_here {
                     Verdict {
                         correct: true,
@@ -863,7 +901,10 @@ const PINNED_FAILURES: &[(&str, &str, &str)] = &[
 /// The design's bar for the held-out half is 0.90 of the facts correct on each corpus,
 /// and no incorrect link without the guess mark. The first half is NOT met: httpx 13/15
 /// and Olifant 14/16. The second is met, and asserted here on both halves of both
-/// corpora. This test pins the measured state rather than the bar: it asserts that the
+/// corpora: for a `continues` fact answered wrongly, `to` continuing something other
+/// than `from` with no guess among the events the commit brings is such a link, and so
+/// is a `created` or `deleted` fact's definition linked on without one. A `deleted` fact
+/// holds only when the lineage is on no definition of the commit. This test pins the measured state rather than the bar: it asserts that the
 /// facts answered wrongly are exactly `PINNED_FAILURES`, and prints each ratio with
 /// `bar 0.90: MET` or `NOT MET` without asserting it. Changing the bar, or accepting
 /// this result, is the owner's decision. The held-out facts have now been seen, so a

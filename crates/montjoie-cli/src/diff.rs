@@ -4,7 +4,7 @@ use montjoie_history::{ChangedDef, SemanticDiff, semantic_diff};
 use montjoie_store::EventKind;
 
 use crate::index::index_revs;
-use crate::render::{ChangedJson, DiffJson, MovedJson, ReorderedJson, clean, json};
+use crate::render::{ChangedJson, DiffJson, MovedJson, ReorderedJson, UpdatedJson, clean, json};
 use crate::{Env, Failure};
 
 /// `  (guess 0.74)` for a guess, else nothing.
@@ -98,9 +98,11 @@ fn human(d: &SemanticDiff, all: bool) -> String {
         "References updated only: {}\n",
         d.references_updated.len()
     ));
-    if all {
-        for a in &d.references_updated {
-            out.push_str(&format!("  {}\n", clean(a)));
+    // One that rests on a guess is always listed, with its score.
+    for u in &d.references_updated {
+        if all || u.guess.is_some() {
+            let line = format!("{}{}", u.address, guess_suffix(u.guess));
+            out.push_str(&format!("  {}\n", clean(&line)));
         }
     }
     let files = match d.formatting_only_files {
@@ -159,7 +161,14 @@ pub fn run(env: &Env, a: &str, b: &str, all: bool, as_json: bool) -> Result<Stri
                 guess: m.guess,
             })
             .collect(),
-        references_updated: d.references_updated,
+        references_updated: d
+            .references_updated
+            .into_iter()
+            .map(|u| UpdatedJson {
+                address: u.address,
+                guess: u.guess,
+            })
+            .collect(),
         formatting_only_files: d.formatting_only_files,
         dependency_half: false,
     })?)

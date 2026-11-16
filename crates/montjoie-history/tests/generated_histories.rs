@@ -8,6 +8,12 @@
 //! 4. order independence: `lineages_at` and `events_at` answer the same for every commit
 //!    however the tips were indexed.
 //!
+//! And, between pairs of commits of each history (every tip against the first commit,
+//! and a few pairs the seed picks), the two properties of the semantic diff
+//! (`common::diff_is_complete`): a definition whose address or own name differs between
+//! the two ends is in some list, and an entry whose pairing rests on a guess carries a
+//! score.
+//!
 //! A history is data (each commit's parents and whole tree), written with
 //! `git fast-import`. The generator is seeded: the same seeds give the same histories
 //! on every run. A failing history is shrunk and printed as a script, to become a named
@@ -24,7 +30,9 @@ use montjoie_history::{CommitId, Options, Repo, events_at};
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, SqliteStore};
 use montjoie_testkit::{Snapshot, TestRepo};
 
-use common::{Holder, Seen, indexed, no_false_death, no_loss, observe, one_address};
+use common::{
+    Holder, Seen, diff_is_complete, indexed, no_false_death, no_loss, observe, one_address,
+};
 
 /// xorshift64*, seeded through splitmix64 so that neighbouring seeds differ.
 struct Rng(u64);
@@ -203,7 +211,7 @@ fn merge_bases(anc: &[BTreeSet<usize>], a: usize, b: usize) -> usize {
 
 /// What a sweep generated and what the index recorded for it, counted by these names,
 /// to show the sweep is not vacuous.
-const COUNTED: [&str; 29] = [
+const COUNTED: [&str; 30] = [
     "histories",
     "commits",
     "roots",
@@ -239,6 +247,8 @@ const COUNTED: [&str; 29] = [
     "created as a copy at a merge",
     "deleted at a merge",
     "other events at a merge",
+    // Pairs of commits whose semantic diff was checked.
+    "diffs checked",
 ];
 
 #[derive(Default)]
@@ -775,9 +785,35 @@ fn script(history: &History) -> String {
 /// An invariant that does not hold for a history.
 struct Failure {
     /// 1 to 4, as in the module's description; 0 for an event on a lineage no commit
-    /// holds (which invariant 3 could not see).
+    /// holds (which invariant 3 could not see); [`DIFF`] for the diff's properties;
+    /// [`ENGINE`] for an error the engine returned.
     invariant: u8,
     message: String,
+}
+
+/// The semantic diff's properties (see `common::diff_is_complete`).
+const DIFF: u8 = 5;
+/// The engine returned an error: no generated history should make it.
+const ENGINE: u8 = 9;
+
+/// The pairs of commits whose diff is checked: each tip against the first commit, and
+/// three pairs the seed picks, in either direction.
+fn diff_pairs(history: &History, seed: u64) -> Vec<(usize, usize)> {
+    let n = history.commits.len();
+    let mut pairs: Vec<(usize, usize)> = history
+        .tips
+        .iter()
+        .filter(|t| **t != 0)
+        .map(|t| (0, *t))
+        .collect();
+    let mut rng = Rng::new(seed ^ 0xD1FF);
+    for _ in 0..3 {
+        let (a, b) = (rng.below(n), rng.below(n));
+        if a != b && !pairs.contains(&(a, b)) {
+            pairs.push((a, b));
+        }
+    }
+    pairs
 }
 
 /// What a store answers for a history, to compare between indexing orders.
@@ -795,14 +831,21 @@ struct Answers {
     seen_from: Vec<(CommitId, LineageId, Vec<Event>)>,
 }
 
-fn answers(repo: &Repo, store: &SqliteStore, commits: Vec<Seen>, deep: bool) -> Answers {
+fn answers(
+    repo: &Repo,
+    store: &SqliteStore,
+    commits: Vec<Seen>,
+    deep: bool,
+) -> Result<Answers, String> {
     let all: BTreeSet<LineageId> = commits
         .iter()
         .flat_map(|c| c.held.iter().map(|(_, _, l)| *l))
         .collect();
     let mut stored = Vec::new();
     for l in &all {
-        let mut events = store.events(*l).unwrap();
+        let mut events = store
+            .events(*l)
+            .map_err(|e| format!("events({}): {e}", l.short()))?;
         events.sort_by_key(|e| (e.commit.to_hex(), e.seq));
         stored.extend(events);
     }
@@ -810,16 +853,17 @@ fn answers(repo: &Repo, store: &SqliteStore, commits: Vec<Seen>, deep: bool) -> 
     if deep {
         for c in &commits {
             for l in &all {
-                let events = events_at(repo, store, *l, &c.id).unwrap();
+                let events = events_at(repo, store, *l, &c.id)
+                    .map_err(|e| format!("events_at({}): {e}", c.id.0.to_hex()))?;
                 seen_from.push((c.id.clone(), *l, events));
             }
         }
     }
-    Answers {
+    Ok(Answers {
         held: commits.into_iter().map(|c| (c.id, c.held)).collect(),
         stored,
         seen_from,
-    }
+    })
 }
 
 /// The first thing two stores answer differently, with commits named as in the script.
@@ -931,13 +975,15 @@ fn verify(
             .iter()
             .map(|run| run.iter().map(|c| ids[*c].clone()).collect())
             .collect();
-        let (store, written) = indexed(repo, &dir, &format!("s{n}.db"), &runs);
-        let seen = observe(repo, &store, &tips, &Options::default());
-        assert_eq!(seen.len(), ids.len(), "the tips reach every commit");
         let fail = |invariant: u8, message: String| Failure {
             invariant,
             message: format!("{message} (indexed: {name})"),
         };
+        let (mut store, written) =
+            indexed(repo, &dir, &format!("s{n}.db"), &runs).map_err(|e| fail(ENGINE, e))?;
+        let seen =
+            observe(repo, &store, &tips, &Options::default()).map_err(|e| fail(ENGINE, e))?;
+        assert_eq!(seen.len(), ids.len(), "the tips reach every commit");
         // Invariants 1 to 3 are decided by the answers compared below: the first
         // order's hold for the others too, which the deep sweep checks all the same.
         if deep || n == 0 {
@@ -945,7 +991,16 @@ fn verify(
             no_loss(repo, &store, &seen).map_err(|e| fail(2, e))?;
             no_false_death(&store, &seen).map_err(|e| fail(3, e))?;
         }
-        let found = answers(repo, &store, seen, deep);
+        // The diff's two properties, between pairs of commits: each tip against the
+        // first commit, and a few pairs the seed picks.
+        if n == 0 {
+            for (a, b) in diff_pairs(history, seed) {
+                diff_is_complete(repo, &mut store, &ids[a], &ids[b], &Options::default())
+                    .map_err(|e| fail(DIFF, format!("diff c{a}..c{b}: {e}")))?;
+                *shape.count("diffs checked") += 1;
+            }
+        }
+        let found = answers(repo, &store, seen, deep).map_err(|e| fail(ENGINE, e))?;
         // Invariant 3 looked at the lineages some commit holds: no event is on another.
         if found.stored.len() != written as usize {
             return Err(fail(

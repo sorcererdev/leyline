@@ -82,7 +82,8 @@ the life of one definition, oldest first: the author date in UTC, the commit, an
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
 `references updated`, `members changed` (a class or file that only gained or lost
 members: equal once those members are left out) and `moved with its container` events
-are left out unless `--all` asks for them. For a repository where `void_invoice` was
+are left out unless `--all` asks for them; one that rests on a guess is always shown.
+For a repository where `void_invoice` was
 created in `src/invoices/service.py`, edited, moved to `src/billing/commands.py` and
 renamed in one commit, then had a local variable renamed (the fixture of the history
 tests, whose clock puts every commit on the same day):
@@ -107,12 +108,13 @@ reordered (a container whose members changed order), or moved or renamed with it
 identical. A changed or reordered definition that was somewhere else says where (`, was
 ADDRESS`). A moved definition whose text differs only by names renamed elsewhere is
 marked `(references updated)`, since the syntax alone cannot show that a name such as
-`x.run` still means the same thing. A definition that moved with its class or file is
-not listed as moved, the container is. Definitions that stayed where they were (or moved
-with their container) and whose only change is a reference to something renamed are
-counted, and listed with `--all`; files in which no definition is in any section are
-counted as formatting, comments and docs. A guessed link is marked
-with its score, as in `lineage`. A class or file that only gained or lost definitions
+`x.run` still means the same thing. A definition that went with its class or file and
+kept its own name is not listed as moved, the container is; a method renamed in a file
+that moved is listed itself. Definitions that stayed where they were (or went with
+their container) and whose only change is a reference to something renamed are counted,
+and listed with `--all`; one whose pairing rests on a guess is always listed, with its
+score. Files in which no definition is in any section are counted as formatting,
+comments and docs. A guessed link is marked with its score, as in `lineage`. A class or file that only gained or lost definitions
 (equal once those are left out) is not listed as changed: the definitions themselves
 are; one whose other text changed too, a statement moved across a definition for
 instance, is. Changes that reach a definition through what it depends on are not

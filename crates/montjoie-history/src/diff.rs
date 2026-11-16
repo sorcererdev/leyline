@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{
-    Budget, Language, OverBudget, ParsedFile, Renames, address, for_path, parse_file,
+    Budget, Language, OverBudget, ParsedFile, Renames, address, for_path, own_name, parse_file,
 };
 use montjoie_store::{EventKind, LineageId, LineageStore, Oid, Store, StoreError};
 use rayon::prelude::*;
@@ -33,9 +33,9 @@ pub struct SemanticDiff {
     pub reordered: Vec<ReorderedDef>,
     /// Sorted by `to`.
     pub moved: Vec<MovedDef>,
-    /// Definitions whose address is the same, or that moved with their container, and
-    /// that differ only by names renamed elsewhere: addresses at the second commit.
-    pub references_updated: Vec<String>,
+    /// Definitions whose address is the same, or that moved with their container under
+    /// their own name, and that differ only by names renamed elsewhere.
+    pub references_updated: Vec<UpdatedDef>,
     /// Changed language files in which no definition is in any list above.
     pub formatting_only_files: u32,
 }
@@ -67,8 +67,17 @@ pub struct ReorderedDef {
     pub guess: Option<f64>,
 }
 
-/// A definition whose address changed, not with its container, and whose content did
-/// not change beyond names renamed elsewhere.
+/// A definition whose references alone were updated.
+#[derive(Clone, PartialEq, Debug)]
+pub struct UpdatedDef {
+    /// At the second commit.
+    pub address: String,
+    /// As for [`ChangedDef::guess`].
+    pub guess: Option<f64>,
+}
+
+/// A definition whose address changed by more than its container's (it moved, or its
+/// own name changed), and whose content did not change beyond names renamed elsewhere.
 #[derive(Clone, PartialEq, Debug)]
 pub struct MovedDef {
     /// At the first commit.
@@ -310,7 +319,15 @@ pub fn semantic_diff<S: Store + LineageStore>(
             )
         });
         let content = event.filter(|e| e.kind != EventKind::MembersChanged);
-        let carried = has(EventKind::MovedWithParent);
+        // Carried: it went with its container and kept its own name, so its address
+        // changed only as its container's did. A member renamed inside a container that
+        // moved (or one whose ordinal changed) is listed itself.
+        let own = |side: &Side, f: usize, i: usize| {
+            let defs = &side.files[f].parsed.defs().defs;
+            own_name(defs, i).to_string()
+        };
+        let carried = has(EventKind::MovedWithParent)
+            && own(&old, old_file, old_index) == own(&new, o.file, o.index);
         let refs_only = content.is_some_and(|c| c.kind == EventKind::ReferencesUpdated);
         let reported = match content {
             Some(c) if !refs_only => {
@@ -331,8 +348,8 @@ pub fn semantic_diff<S: Store + LineageStore>(
                 });
                 true
             }
-            // A definition carried by its container is not a move of its own: the
-            // container is the one listed.
+            // A definition carried by its container under its own name is not a move
+            // of its own: the container is the one listed.
             _ if from != to && !carried => {
                 let shape =
                     |side: &Side, f: usize, i: usize| side.files[f].parsed.defs().defs[i].shape;
@@ -349,7 +366,8 @@ pub fn semantic_diff<S: Store + LineageStore>(
                 true
             }
             Some(_) => {
-                diff.references_updated.push(to);
+                diff.references_updated
+                    .push(UpdatedDef { address: to, guess });
                 true
             }
             None => false,
@@ -376,6 +394,7 @@ pub fn semantic_diff<S: Store + LineageStore>(
     diff.reordered.sort_by(|x, y| x.address.cmp(&y.address));
     diff.moved
         .sort_by(|x, y| (&x.to, &x.from).cmp(&(&y.to, &y.from)));
-    diff.references_updated.sort();
+    diff.references_updated
+        .sort_by(|x, y| x.address.cmp(&y.address));
     Ok(diff)
 }

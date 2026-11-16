@@ -184,7 +184,8 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
             e.kind,
             EventKind::ReferencesUpdated | EventKind::MembersChanged | EventKind::MovedWithParent
         );
-        if quiet && !all {
+        // An event that rests on a guess is never left out.
+        if quiet && !all && e.guess.is_none() {
             continue;
         }
         out.push_str(&format!(

@@ -180,14 +180,14 @@ branch; a merge kept it`).
 
 Events of one commit come in the order they were recorded. The human output shows the
 same events, leaving out `references_updated`, `members_changed` and `moved_with_parent`
-unless `--all`.
+unless `--all`; one of those that carries a `guess` is always shown.
 
 ## `montjoie diff A [B] [--all] --json`
 
 Compares revision `A` with revision `B` (default `HEAD`) after indexing the history
 reachable from both. A revision that does not exist, or that names something other than
 a commit, exits with code 1 (`montjoie: unknown revision: REV`). `--all` has no effect on
-JSON, which always lists every address.
+JSON, which always lists every definition.
 
 ```json
 {
@@ -224,7 +224,10 @@ JSON, which always lists every address.
     }
   ],
   "references_updated": [
-    "src/billing/util.py:describe"
+    {
+      "address": "src/billing/util.py:describe",
+      "guess": null
+    }
   ],
   "formatting_only_files": 1,
   "dependency_half": false
@@ -244,20 +247,23 @@ end is in at most one list, chosen by the first rule that applies:
   pairs that no rename explains (otherwise `[]`).
 - `reordered`: containers whose continuing members are in a different order.
   `address` is at `B`; `from` is the address at `A` when it differs, else `null`.
-- `moved`: definitions whose address changed, not with their container, and whose
-  content is identical or differs only by names renamed between the two commits; `from`
-  at `A`, `to` at `B`. `references_updated` is `true` when the text differs only by
+- `moved`: definitions whose address changed by more than their container's (they
+  moved, or their own name changed), and whose content is identical or differs only by
+  names renamed between the two commits; `from` at `A`, `to` at `B`. `references_updated` is `true` when the text differs only by
   renamed names, the definition's own rename included (a recursive call that follows
   it): renames are matched by name, so whether a renamed name still means the same
   thing is not something the syntax shows. It is `false` when the two `shape` hashes are
   equal, and for a container that only gained or lost members.
-- `references_updated`: addresses at `B` of definitions whose address is the same, or
-  that moved with their container, and that differ only by names renamed between the
-  two commits.
+- `references_updated`: definitions whose address is the same, or that went with their
+  container under their own name, and that differ only by names renamed between the two
+  commits. `address` is at `B`.
 
-A definition that moved or was renamed with its container, a class or a module, is never
-in `moved`, the container is; it is in `changed` or `reordered` (with `from`) or
-`references_updated` when those apply, and in no list otherwise. A container (a class,
+A definition that went with its container (a class or a module that moved or was
+renamed) and kept its own name is not in `moved`, the container is; it is in `changed`
+or `reordered` (with `from`) or `references_updated` when those apply, and in no list
+otherwise. One whose own name changed as well (a method renamed in a file that moved, or
+a second `f`, `f#2`, that is now the only `f`) is in `moved` itself, or in `changed` or
+`reordered` with `from`. A container (a class,
 a module) whose two versions are equal once the members that were added or removed are
 left out (`members_changed` in its lineage) has no change of content: it is in no list,
 or in `moved` when its address changed; the members are listed themselves. One whose
@@ -268,11 +274,13 @@ A rename explains a change only when the engine is sure of it: a pair of definit
 whose lineage was carried across by a guess supplies no rename, so a caller that follows
 a guessed rename is in `changed` with `identifiers_changed`.
 
-`guess`, in `changed`, `reordered` and `moved`: when some link between the two versions
-is a similarity guess, the lowest score among those guesses (greater than 0 and at most
-1); otherwise `null`. The links are those the history recorded between the two commits
-(in the history of one and not the other) and, for definitions matched between the two
-trees, that match. `references_updated` carries no guess.
+`guess`, in `changed`, `reordered`, `moved` and `references_updated`: when some link
+between the two versions is a similarity guess, the lowest score among those guesses
+(greater than 0 and at most 1); otherwise `null`. The links are those the history
+recorded between the two commits (in the history of one and not the other) and, for
+definitions matched between the two trees, that match. The human output lists the
+definitions under `references_updated` only with `--all`, except those with a `guess`,
+which it always lists, with the score.
 
 `formatting_only_files` counts the language files that differ between `A` and `B` and in
 which no definition is in any list. `dependency_half` is `false`: changes that reach a

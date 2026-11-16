@@ -20,7 +20,7 @@ fn each_address_once(d: &SemanticDiff) {
         .chain(d.changed.iter().map(|c| &c.address))
         .chain(d.reordered.iter().map(|r| &r.address))
         .chain(d.moved.iter().map(|m| &m.to))
-        .chain(&d.references_updated);
+        .chain(d.references_updated.iter().map(|u| &u.address));
     for a in b_side {
         assert!(at_b.insert(a), "{a} is in two lists");
     }
@@ -118,8 +118,8 @@ fn measure(name: &str, from: &str, to: &str) {
         };
         println!("  moved {} -> {}{flag}{}", m.from, m.to, suffix(m.guess));
     }
-    for a in &d.references_updated {
-        println!("  references updated {a}");
+    for u in &d.references_updated {
+        println!("  references updated {}{}", u.address, suffix(u.guess));
     }
 }
 

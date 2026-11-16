@@ -122,6 +122,12 @@ pub struct MovedJson {
 }
 
 #[derive(Serialize)]
+pub struct UpdatedJson {
+    pub address: String,
+    pub guess: Option<f64>,
+}
+
+#[derive(Serialize)]
 pub struct DiffJson {
     pub from: String,
     pub to: String,
@@ -130,7 +136,7 @@ pub struct DiffJson {
     pub changed: Vec<ChangedJson>,
     pub reordered: Vec<ReorderedJson>,
     pub moved: Vec<MovedJson>,
-    pub references_updated: Vec<String>,
+    pub references_updated: Vec<UpdatedJson>,
     pub formatting_only_files: u32,
     /// Whether changes through a dependency were looked for; always false until part 3.
     pub dependency_half: bool,

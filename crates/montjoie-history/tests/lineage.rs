@@ -141,7 +141,7 @@ fn three_orders(
     let mut stores = Vec::new();
     for (n, mut runs) in orders.into_iter().enumerate() {
         runs.push(then.to_vec());
-        let (store, _) = indexed(repo, dir, &format!("s{n}.db"), &runs);
+        let (store, _) = indexed(repo, dir, &format!("s{n}.db"), &runs).unwrap();
         assert_invariants(repo, &store, &all, &Options::default());
         stores.push(store);
     }

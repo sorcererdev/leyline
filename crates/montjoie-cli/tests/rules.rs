@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{History, empty_diff, lineage_id};
+use common::{History, empty_diff, lineage_id, updated};
 use serde_json::{Value, json};
 
 /// A function big enough for every rule that has a minimum size: `name(arg)` doing a
@@ -114,7 +114,7 @@ fn pass_2_recursive_rename() {
     expected["moved"] = json!([{
         "from": "a.py:walk", "to": "a.py:descend", "references_updated": true, "guess": null
     }]);
-    expected["references_updated"] = json!(["a.py:tally", "b.py", "b.py:run"]);
+    expected["references_updated"] = updated(&["a.py:tally", "b.py", "b.py:run"]);
     assert_eq!(h.diff("HEAD~1", "HEAD"), expected);
 }
 
@@ -216,12 +216,12 @@ fn pass_2_module_move() {
     expected["moved"] = json!([{
         "from": "pkg/util.py", "to": "pkg/tools.py", "references_updated": false, "guess": null
     }]);
-    expected["references_updated"] = json!([
+    expected["references_updated"] = updated(&[
         "pkg/a.py",
         "pkg/a.py:load",
         "pkg/b.py",
         "pkg/c.py",
-        "pkg/c.py:scan"
+        "pkg/c.py:scan",
     ]);
     assert_eq!(h.diff("HEAD~1", "HEAD"), expected);
 }
@@ -265,7 +265,7 @@ fn pass_2_module_move_from_imports() {
     expected["moved"] = json!([{
         "from": "pkg/util.py", "to": "pkg/tools.py", "references_updated": false, "guess": null
     }]);
-    expected["references_updated"] = json!(["pkg/a.py", "pkg/b.py", "pkg/c.py"]);
+    expected["references_updated"] = updated(&["pkg/a.py", "pkg/b.py", "pkg/c.py"]);
     assert_eq!(h.diff("HEAD~1", "HEAD"), expected);
 }
 
@@ -642,7 +642,7 @@ fn haskell_draft_to_conjure() {
         "from": "src/Server/Draft.hs", "to": "src/Server/Conjure.hs",
         "references_updated": true, "guess": null
     }]);
-    expected["references_updated"] = json!(["src/App.hs", "src/Cli.hs"]);
+    expected["references_updated"] = updated(&["src/App.hs", "src/Cli.hs"]);
     assert_eq!(h.diff("HEAD~1", "HEAD"), expected);
 }
 

@@ -3,9 +3,11 @@
 
 use std::collections::BTreeMap;
 
+mod common;
+
 use montjoie_history::{
     ChangedDef, CommitId, MovedDef, Options, Origin, ReorderedDef, Repo, SemanticDiff, Side,
-    SideFile, index_history, lineages_at, match_commit, semantic_diff,
+    SideFile, UpdatedDef, index_history, lineages_at, match_commit, semantic_diff,
 };
 use montjoie_lang::{Budget, address, for_path, parse_file};
 use montjoie_store::{EventKind, LineageId, SqliteStore};
@@ -58,6 +60,16 @@ fn moved_updated(from: &str, to: &str) -> MovedDef {
         references_updated: true,
         ..moved(from, to, None)
     }
+}
+
+/// Definitions whose references alone were updated, none of them paired by a guess.
+fn updated(v: &[&str]) -> Vec<UpdatedDef> {
+    v.iter()
+        .map(|x| UpdatedDef {
+            address: x.to_string(),
+            guess: None,
+        })
+        .collect()
 }
 
 fn reordered(address: &str, from: Option<&str>) -> ReorderedDef {
@@ -226,7 +238,7 @@ fn every_category_expected() -> SemanticDiff {
             moved("a.py:helper", "a.py:assist", None),
             moved("c.py:mover", "d.py:mover", None),
         ],
-        references_updated: s(&["a.py:user"]),
+        references_updated: updated(&["a.py:user"]),
         formatting_only_files: 0,
     }
 }
@@ -362,6 +374,138 @@ fn a_moved_class_reports_the_class_not_its_methods() {
         SemanticDiff {
             added: s(&["b.py"]),
             moved: vec![moved("a.py:Ledger", "b.py:Ledger", None)],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+const SHOP: &str = "\
+class Shop:
+    def compute(self, x):
+        total = x * 2 + 1
+        if total > 10:
+            return total + self.helper(x)
+        return total
+
+    def other(self, y):
+        value = y - 3
+        while value > 0:
+            value = value // 2
+        return value
+";
+
+/// A method renamed in the commit that moves its file: the class and the method that
+/// kept its name went with the file, which is the one listed; the renamed method is
+/// listed itself, since its address changed by more than its container's.
+#[test]
+fn a_method_renamed_in_a_moved_file_is_listed() {
+    let r = TestRepo::new();
+    r.write("pkg/shop.py", SHOP);
+    let c1 = r.commit("first");
+    r.mv("pkg/shop.py", "pkg/store.py");
+    r.write("pkg/store.py", SHOP.replace("compute", "calculate"));
+    let c2 = r.commit("move the file, rename a method");
+    let scores = commit_guesses(&r, (&c1, &["pkg/shop.py"]), (&c2, &["pkg/store.py"]));
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            moved: vec![
+                moved("pkg/shop.py", "pkg/store.py", scores["pkg/store.py"]),
+                moved(
+                    "pkg/shop.py:Shop.compute",
+                    "pkg/store.py:Shop.calculate",
+                    scores["pkg/store.py:Shop.calculate"],
+                ),
+            ],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// The same two edits in two commits, compared across both.
+#[test]
+fn a_method_renamed_after_its_file_moved_is_listed() {
+    let r = TestRepo::new();
+    r.write("pkg/shop.py", SHOP);
+    let c1 = r.commit("first");
+    r.mv("pkg/shop.py", "pkg/store.py");
+    r.commit("move the file");
+    r.write("pkg/store.py", SHOP.replace("compute", "calculate"));
+    let c3 = r.commit("rename a method");
+    assert_eq!(
+        diff(&r, &c1, &c3),
+        SemanticDiff {
+            moved: vec![
+                moved("pkg/shop.py", "pkg/store.py", None),
+                moved(
+                    "pkg/shop.py:Shop.compute",
+                    "pkg/store.py:Shop.calculate",
+                    None
+                ),
+            ],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// A class and one of its methods renamed in one commit: both renames are listed; the
+/// method that kept its name is not.
+#[test]
+fn a_method_renamed_with_its_class_is_listed() {
+    let r = TestRepo::new();
+    r.write("shop.py", SHOP);
+    let c1 = r.commit("first");
+    r.write(
+        "shop.py",
+        SHOP.replace("Shop", "Store")
+            .replace("compute", "calculate"),
+    );
+    let c2 = r.commit("rename the class and a method");
+    let scores = commit_guesses(&r, (&c1, &["shop.py"]), (&c2, &["shop.py"]));
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            moved: vec![
+                moved("shop.py:Shop", "shop.py:Store", scores["shop.py:Store"]),
+                moved(
+                    "shop.py:Shop.compute",
+                    "shop.py:Store.calculate",
+                    scores["shop.py:Store.calculate"],
+                ),
+            ],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// A second definition of a name, carried by its class to another file where it is the
+/// only one: its address changed by more than its container's (`f#2` is now `f`), so
+/// it is listed.
+#[test]
+fn a_carried_definition_whose_ordinal_changed_is_listed() {
+    let first =
+        "    def f(self, x):\n        total = x * 2 + 1\n        return total - self.base\n";
+    let second = "    def f(self, y):\n        value = [y, y + 1, y + 2]\n        return len(value) * self.scale\n";
+    let last = "    def g(self):\n        self.count += 1\n        return self.count\n";
+    let r = TestRepo::new();
+    r.write(
+        "a.py",
+        format!("{STAYS}\n\nclass C:\n{first}\n{second}\n{last}"),
+    );
+    let c1 = r.commit("first");
+    r.write("a.py", STAYS);
+    r.write("b.py", format!("class C:\n{second}\n{last}"));
+    let c2 = r.commit("move the class without its first f");
+    let scores = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py", "b.py"]));
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            added: s(&["b.py"]),
+            removed: s(&["a.py:C.f"]),
+            moved: vec![
+                moved("a.py:C", "b.py:C", scores["b.py:C"]),
+                moved("a.py:C.f#2", "b.py:C.f", scores["b.py:C.f"]),
+            ],
             ..SemanticDiff::default()
         }
     );
@@ -757,10 +901,153 @@ fn a_carried_definition_with_updated_references_is_counted() {
                 moved("a.py:helper", "a.py:assist", None),
                 moved("a.py:Svc", "b.py:Svc", scores["b.py:Svc"]),
             ],
-            references_updated: s(&["b.py:Svc.run"]),
+            references_updated: updated(&["b.py:Svc.run"]),
             ..SemanticDiff::default()
         }
     );
+}
+
+const ALPHA: &str = "\
+class Alpha:
+    def one(self, x):
+        total = x * 2 + 1
+        if total > 10:
+            return total + helper(x)
+        return total
+
+    def two(self, y):
+        value = y - 3
+        while value > 0:
+            value = value // 2
+        return value
+
+    def three(self, z):
+        items = [z, z + 1, z + 2]
+        for item in items:
+            record(item)
+        return len(items)
+
+    def flag(self):
+        return True
+
+    def label(self):
+        return fmt(self)
+";
+
+const FMT: &str = "\
+def fmt(thing):
+    text = str(thing)
+    if len(text) > 20:
+        text = text[:20] + \"...\"
+    return text.strip()
+";
+
+/// A class renamed, moved to another file and edited in one method, in a commit that
+/// also renames a function one of its other methods calls: the class is linked by its
+/// members, as a guess, and so is every member that link carries.
+fn guessed_class() -> (TestRepo, String, String) {
+    let r = TestRepo::new();
+    r.write("pkg/a.py", ALPHA);
+    r.write("pkg/util.py", FMT);
+    let c1 = r.commit("first");
+    r.mv("pkg/a.py", "lib/b.py");
+    r.write(
+        "lib/b.py",
+        ALPHA
+            .replace("Alpha", "Beta")
+            .replace("x * 2 + 1", "x * 5 - 7")
+            .replace("total + helper(x)", "total - other(x, x)")
+            .replace("fmt", "format_thing"),
+    );
+    r.write("pkg/util.py", FMT.replace("fmt", "format_thing"));
+    let c2 = r.commit("rename, move and edit the class; rename fmt");
+    (r, c1, c2)
+}
+
+/// A method whose only change is a reference to something renamed is under
+/// `references_updated` with the score of the guess its pairing rests on.
+#[test]
+fn a_guessed_pair_under_references_updated_carries_its_score() {
+    let (r, c1, c2) = guessed_class();
+    let scores = commit_guesses(
+        &r,
+        (&c1, &["pkg/a.py", "pkg/util.py"]),
+        (&c2, &["lib/b.py", "pkg/util.py"]),
+    );
+    let label = scores["lib/b.py:Beta.label"];
+    assert!(label.is_some_and(|g| g > 0.0 && g < 1.0), "{scores:?}");
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            changed: vec![ChangedDef {
+                address: "lib/b.py:Beta.one".to_string(),
+                from: Some("pkg/a.py:Alpha.one".to_string()),
+                kind: EventKind::BodyChanged,
+                renaming: Vec::new(),
+                guess: scores["lib/b.py:Beta.one"],
+            }],
+            moved: vec![
+                moved("pkg/a.py", "lib/b.py", scores["lib/b.py"]),
+                moved("pkg/a.py:Alpha", "lib/b.py:Beta", scores["lib/b.py:Beta"]),
+                moved("pkg/util.py:fmt", "pkg/util.py:format_thing", None),
+            ],
+            references_updated: vec![UpdatedDef {
+                address: "lib/b.py:Beta.label".to_string(),
+                guess: label,
+            }],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// The two properties of the diff (see `common::diff_is_complete`), on the scripted
+/// histories of this file, in both directions.
+#[test]
+fn the_scripted_histories_keep_the_diff_properties() {
+    let method_renamed = |two_commits: bool, class_too: bool| {
+        let r = TestRepo::new();
+        r.write("pkg/shop.py", SHOP);
+        let c1 = r.commit("first");
+        r.mv("pkg/shop.py", "pkg/store.py");
+        if two_commits {
+            r.commit("move the file");
+        }
+        let mut text = SHOP.replace("compute", "calculate");
+        if class_too {
+            text = text.replace("Shop", "Store");
+        }
+        r.write("pkg/store.py", text);
+        let c2 = r.commit("rename");
+        (r, c1, c2)
+    };
+    let histories = [
+        every_category(),
+        branches(),
+        guessed_class(),
+        method_renamed(false, false),
+        method_renamed(true, false),
+        method_renamed(false, true),
+    ];
+    for (n, (r, a, b)) in histories.iter().enumerate() {
+        let repo = Repo::discover(r.path()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open_store(&dir);
+        let (a, b) = (id(&repo, a), id(&repo, b));
+        for (from, to) in [(&a, &b), (&b, &a)] {
+            index_history(
+                &repo,
+                &mut store,
+                &[from.clone(), to.clone()],
+                &Options::default(),
+            )
+            .unwrap();
+            if let Err(e) =
+                common::diff_is_complete(&repo, &mut store, from, to, &Options::default())
+            {
+                panic!("history {n}: {e}");
+            }
+        }
+    }
 }
 
 // ---- event precision ----

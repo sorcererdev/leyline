@@ -3,7 +3,7 @@
 mod common;
 
 use assert_cmd::Command;
-use common::{lineage_id, run, run_in};
+use common::{guessed_class, lineage_id, run, run_in};
 use montjoie_testkit::TestRepo;
 use serde_json::Value;
 
@@ -622,6 +622,44 @@ fn all_shows_moved_with_its_container() {
     );
 }
 
+/// An event that rests on a guess is shown without `--all`, whatever its kind.
+#[test]
+fn a_guessed_event_is_never_hidden() {
+    let (r, c1, c2) = guessed_class();
+    let (c1, c2) = (&c1[..7], &c2[..7]);
+    let flag = lineage_id(&r.git(&["rev-parse", c1]), "pkg/a.py", "Alpha.flag");
+    assert_eq!(
+        run(&r, &["lineage", "Beta.flag"]).stdout,
+        format!(
+            "lineage {}  lib/b.py:Beta.flag\n\
+             2026-01-01  {c1}  created as pkg/a.py:Alpha.flag\n\
+             2026-01-01  {c2}  moved with its container to lib/b.py:Beta.flag  (guess 0.80)\n",
+            flag.short()
+        )
+    );
+    let label = lineage_id(&r.git(&["rev-parse", c1]), "pkg/a.py", "Alpha.label");
+    assert_eq!(
+        run(&r, &["lineage", "Beta.label"]).stdout,
+        format!(
+            "lineage {}  lib/b.py:Beta.label\n\
+             2026-01-01  {c1}  created as pkg/a.py:Alpha.label\n\
+             2026-01-01  {c2}  moved with its container to lib/b.py:Beta.label  (guess 0.80)\n\
+             2026-01-01  {c2}  references updated  (guess 0.80)\n",
+            label.short()
+        )
+    );
+    // One that does not is still left out: `two` is linked by its equal content.
+    let two = lineage_id(&r.git(&["rev-parse", c1]), "pkg/a.py", "Alpha.two");
+    assert_eq!(
+        run(&r, &["lineage", "Beta.two"]).stdout,
+        format!(
+            "lineage {}  lib/b.py:Beta.two\n\
+             2026-01-01  {c1}  created as pkg/a.py:Alpha.two\n",
+            two.short()
+        )
+    );
+}
+
 #[test]
 fn a_hostile_file_name_is_escaped_in_human_output_and_exact_in_json() {
     let r = TestRepo::new();
@@ -761,6 +799,40 @@ fn diff_all_lists_reference_updates() {
     assert_eq!(out, expected);
 }
 
+/// A definition under "References updated only" whose pairing rests on a guess is
+/// listed with its score without `--all`; the others only with it.
+#[test]
+fn diff_lists_a_guessed_reference_update_with_its_score() {
+    let (r, c1, _) = guessed_class();
+    let head = "\
+Changed (1)
+  lib/b.py:Beta.one  body changed, was pkg/a.py:Alpha.one  (guess 0.80)
+Moved or renamed, content identical (3)
+  pkg/a.py -> lib/b.py  (guess 1.00)
+  pkg/a.py:Alpha -> lib/b.py:Beta  (guess 0.80)
+  pkg/util.py:fmt -> pkg/util.py:format_thing
+References updated only: 2
+  lib/b.py:Beta.label  (guess 0.80)
+";
+    let tail = "\
+Formatting, comments and docs only: 0 files
+Not reported yet: changes through a dependency (part 3).
+";
+    assert_eq!(run(&r, &["diff", &c1]).stdout, format!("{head}{tail}"));
+    assert_eq!(
+        run(&r, &["diff", &c1, "--all"]).stdout,
+        format!("{head}  pkg/util.py:show\n{tail}")
+    );
+    let v: Value = serde_json::from_str(&run(&r, &["diff", &c1, "--json"]).stdout).unwrap();
+    assert_eq!(
+        v["references_updated"],
+        serde_json::json!([
+            { "address": "lib/b.py:Beta.label", "guess": 0.8 },
+            { "address": "pkg/util.py:show", "guess": null }
+        ])
+    );
+}
+
 #[test]
 fn diff_json_matches_the_contract() {
     let (r, c1, c2) = billing_history();
@@ -839,7 +911,10 @@ fn diff_json_matches_the_contract() {
     }}
   ],
   "references_updated": [
-    "src/billing/util.py:describe"
+    {{
+      "address": "src/billing/util.py:describe",
+      "guess": null
+    }}
   ],
   "formatting_only_files": 1,
   "dependency_half": false

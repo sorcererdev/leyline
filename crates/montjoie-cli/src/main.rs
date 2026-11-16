@@ -86,7 +86,8 @@ enum Command {
         /// The revision to read.
         #[arg(long, default_value = "HEAD")]
         at: String,
-        /// Also show `references updated` and `moved with its container` events.
+        /// Also show the `references updated`, `members changed` and `moved with its
+        /// container` events that rest on no guess (those that do are always shown).
         #[arg(long)]
         all: bool,
         /// Write JSON.
@@ -100,7 +101,8 @@ enum Command {
         /// The revision to compare to.
         #[arg(default_value = "HEAD")]
         b: String,
-        /// Also list the definitions whose references alone were updated.
+        /// Also list the definitions whose references alone were updated and whose
+        /// pairing rests on no guess (those that rest on one are always listed).
         #[arg(long)]
         all: bool,
         /// Write JSON.
