@@ -47,6 +47,7 @@ pub struct Tracked {
 thread_local! {
     static PARSES: Cell<u64> = const { Cell::new(0) };
     static LISTINGS: Cell<u64> = const { Cell::new(0) };
+    static COPY_WORK: Cell<u64> = const { Cell::new(0) };
 }
 
 /// How many blobs `index_history` has parsed for calls made on this thread, for tests
@@ -70,6 +71,19 @@ pub fn tree_listings_on_this_thread() -> u64 {
 
 fn count_listing() {
     LISTINGS.with(|c| c.set(c.get() + 1));
+}
+
+/// How much work `index_history` has done to find copies' sources among the files
+/// commits left unchanged, for calls made on this thread: the rows read from the
+/// store, the definitions whose sizes were summed, and the index entries written and
+/// looked at. For tests that check it grows linearly.
+#[doc(hidden)]
+pub fn copy_work_on_this_thread() -> u64 {
+    COPY_WORK.with(Cell::get)
+}
+
+fn count_copy_work(n: u64) {
+    COPY_WORK.with(|c| c.set(c.get() + n));
 }
 
 /// The parameters lineages are computed under: BLAKE3 of the constants of

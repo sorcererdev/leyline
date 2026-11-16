@@ -208,6 +208,8 @@ stops about half a second after the budget runs out (a release build, on 1 MB).
 
 `.montjoie/ignore` at the root of the working tree, or the file `--ignore-file PATH`
 names, lists paths to leave out, in gitignore syntax; they are counted as `ignored`.
+`.montjoie/ignore` is read only when it is a regular file (a symbolic link there fails
+the command; it is never followed), and no ignore file larger than 1 MB is read.
 
 Memory grows with nesting as well: a 1 MB file of nested brackets, `x = [[[[...`, needed
 about 1.2 GB before the extractor's per-node records were made smaller, and about 0.9 GB

@@ -1,5 +1,5 @@
 use montjoie_lang::{Definition, FileDefs, Hash};
-use montjoie_store::{SqliteStore, Store};
+use montjoie_store::{Holder, SqliteStore, Store};
 
 fn def(name: &str, parent: Option<u32>, partial: bool, seed: u8) -> Definition {
     Definition {
@@ -336,31 +336,69 @@ fn the_store_round_trips_tree_and_size() {
 }
 
 #[test]
-fn defs_with_tree_finds_every_holder_in_a_fixed_order() {
+fn defs_like_finds_the_holders_asked_for_in_a_fixed_order() {
     let dir = tempfile::tempdir().unwrap();
     let mut store =
         SqliteStore::open(&dir.path().join("s.db"), &[("python", 1), ("haskell", 1)]).unwrap();
-    // `g` (seed 3) has tree [203; 32]; a second `g` in the same blob is a later index.
+    // `g` (seed 3) has tree [203; 32]; a second `g` in the same blob is a later index,
+    // and one of another kind and a module with the same tree are other answers.
     let mut twice = file_defs("python");
     twice.defs.push(def("g#2", Some(0), false, 3));
+    let mut class = def("G", Some(0), false, 3);
+    class.kind = "class".to_string();
+    twice.defs.push(class);
+    let mut same_as_module = file_defs("python");
+    same_as_module.defs[0].tree = Hash([203; 32]);
+    same_as_module.defs[0].kind = "function".to_string();
     store
         .put_blob_defs(&[
             (b"z".to_vec(), file_defs("python")),
             (b"a".to_vec(), twice),
             (b"m".to_vec(), file_defs("haskell")),
             (b"m".to_vec(), file_defs("python")),
+            (b"q".to_vec(), same_as_module),
         ])
         .unwrap();
     let tree = Hash([203; 32]);
+    let holder = |blob: &[u8], language: &str, index: u32, name: &str| Holder {
+        blob: blob.to_vec(),
+        language: language.to_string(),
+        index,
+        name: name.to_string(),
+    };
     assert_eq!(
-        store.defs_with_tree(&tree).unwrap(),
+        store.defs_like(&tree, "function", false, None).unwrap(),
         [
-            (b"a".to_vec(), "python".to_string(), 2),
-            (b"a".to_vec(), "python".to_string(), 3),
-            (b"m".to_vec(), "haskell".to_string(), 2),
-            (b"m".to_vec(), "python".to_string(), 2),
-            (b"z".to_vec(), "python".to_string(), 2),
+            holder(b"a", "python", 2, "g"),
+            holder(b"a", "python", 3, "g#2"),
+            holder(b"m", "haskell", 2, "g"),
+            holder(b"m", "python", 2, "g"),
+            holder(b"q", "python", 2, "g"),
+            holder(b"z", "python", 2, "g"),
         ]
     );
-    assert_eq!(store.defs_with_tree(&Hash([9; 32])).unwrap(), []);
+    assert_eq!(
+        store
+            .defs_like(&tree, "function", false, Some("g#2"))
+            .unwrap(),
+        [holder(b"a", "python", 3, "g#2")]
+    );
+    assert_eq!(
+        store.defs_like(&tree, "class", false, None).unwrap(),
+        [holder(b"a", "python", 4, "G")]
+    );
+    assert_eq!(
+        store.defs_like(&tree, "function", true, None).unwrap(),
+        [holder(b"q", "python", 0, "")]
+    );
+    assert_eq!(
+        store.defs_like(&tree, "function", true, Some("g")).unwrap(),
+        []
+    );
+    assert_eq!(
+        store
+            .defs_like(&Hash([9; 32]), "function", false, None)
+            .unwrap(),
+        []
+    );
 }

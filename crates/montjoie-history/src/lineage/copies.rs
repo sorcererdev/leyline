@@ -9,16 +9,24 @@
 //! first parent's tree is listed only when it holds such a definition somewhere; a
 //! holder counts only if its blob is at a path of that tree, so the answer depends on
 //! the commit's history alone, not on what else has been indexed.
+//!
+//! The work is a little for each created definition, however many definitions hold
+//! the same code: the store filters by kind and, for a tiny definition, by name; each
+//! distinct question is asked of it once per commit; a file's sizes are summed once;
+//! and the candidates of a question are indexed by leading path, so that the first in
+//! candidate order is looked up, not searched for.
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use montjoie_lang::{Definition, FileDefs, Language, whole_sizes};
-use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, Store, StoreError};
+use montjoie_lang::{FileDefs, Hash, Language, whole_sizes};
+use montjoie_store::{
+    Event, EventKind, FileState, Holder, LineageId, LineageStore, Oid, Store, StoreError,
+};
 
 use crate::lineage::commit::required_state;
-use crate::lineage::count_listing;
 use crate::lineage::lookup::{Graph, check_state};
+use crate::lineage::{count_copy_work, count_listing};
+use crate::matching::prefixes;
 use crate::params::MIN_SIZE;
 use crate::syntactic::language_files;
 use crate::{BlobId, CommitId, Error, Options, Repo};
@@ -34,15 +42,62 @@ pub(super) struct Made<'a> {
     pub lineages: &'a [LineageId],
 }
 
-/// A cached definition: (blob, language, index).
-type Row = (Vec<u8>, String, u32);
+/// What the store is asked: the definitions with this `tree` and kind, modules or not;
+/// for a tiny definition, only those of its name.
+type Question = (Hash, String, bool, Option<String>);
 
-/// A definition the commit created that has holders of its `tree` in the cache.
+/// A definition the commit created whose question has an answer in the cache.
 struct Wanted {
     event: usize,
     path: String,
     name: String,
-    rows: Vec<Row>,
+    question: Question,
+}
+
+/// A candidate: a cached definition at a path of the first parent's tree that the
+/// commit leaves unchanged. Ordered by (path, index).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Source {
+    path: String,
+    index: u32,
+    blob: Oid,
+}
+
+/// Candidates by leading path: under each, the smallest by (path, index).
+#[derive(Default)]
+struct Nearest(BTreeMap<String, Source>);
+
+impl Nearest {
+    fn add(&mut self, source: &Source) {
+        for prefix in prefixes(&source.path) {
+            count_copy_work(1);
+            match self.0.get_mut(&prefix) {
+                Some(held) if *held <= *source => {}
+                Some(held) => *held = source.clone(),
+                None => {
+                    self.0.insert(prefix, source.clone());
+                }
+            }
+        }
+    }
+
+    /// The candidate with the longest leading path in common with `path`, then the
+    /// smallest (path, index). The deepest leading path of `path` that some candidate
+    /// has is the longest any shares, and every candidate under it shares exactly it.
+    fn nearest(&self, path: &str) -> Option<&Source> {
+        prefixes(path).iter().rev().find_map(|prefix| {
+            count_copy_work(1);
+            self.0.get(prefix)
+        })
+    }
+}
+
+/// The candidates of one question, placed in the tree: all of them, and those of each
+/// name.
+#[derive(Default)]
+struct Sources {
+    any: Nearest,
+    named: BTreeMap<String, Nearest>,
 }
 
 /// Sets `copied_from` on each `created` event in `events` that has none, for a
@@ -66,8 +121,10 @@ pub(super) fn fill<S: Store + LineageStore>(
     events: &mut [Event],
 ) -> Result<(), Error> {
     let by_path: BTreeMap<&str, &Made> = made.iter().map(|m| (m.path, m)).collect();
-    let mut cached = Cache::default();
     let mut read: BTreeMap<&str, FileDefs> = BTreeMap::new();
+    // Each file's whole sizes, and each question's answer from the store, once.
+    let mut sizes: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    let mut answers: BTreeMap<Question, Vec<Holder>> = BTreeMap::new();
     let mut wanted = Vec::new();
     for (n, e) in events.iter().enumerate() {
         if e.kind != EventKind::Created
@@ -102,38 +159,40 @@ pub(super) fn fill<S: Store + LineageStore>(
         };
         // A file taken whole has the other parent's state, read from the store.
         check_state(file.path, file.lineages, defs)?;
+        if !sizes.contains_key(file.path) {
+            count_copy_work(defs.defs.len() as u64);
+            sizes.insert(file.path, whole_sizes(&defs.defs));
+        }
         let def = &defs.defs[index];
         let module = index == 0;
-        let holders = store.defs_with_tree(&def.tree)?;
-        if holders.is_empty() {
+        let tiny = sizes[file.path][index] < u64::from(MIN_SIZE);
+        // A tiny definition is a copy only of one with the same full name. A module's
+        // is its path, and no file the commit leaves unchanged is at the path of one
+        // it creates.
+        if tiny && module {
             continue;
         }
-        let tiny = whole_sizes(&defs.defs)[index] < u64::from(MIN_SIZE);
-        let mut rows = Vec::new();
-        for row in holders {
+        let question: Question = (
+            def.tree,
+            def.kind.clone(),
+            module,
+            tiny.then(|| def.name.clone()),
+        );
+        if !answers.contains_key(&question) {
             // The copy's own blob is cached when the same content was indexed
             // before; it is no exception: the same blob at an unchanged path holds a
             // source.
-            let (blob, lang, idx) = &row;
-            let Some(holder) = cached.def(store, blob, lang, *idx)? else {
-                continue;
-            };
-            // A module is a copy of a module only. A tiny one needs the same full
-            // name: a module's is its path, and no file the commit leaves unchanged is
-            // at the path of one it creates.
-            if (*idx == 0) == module
-                && holder.kind == def.kind
-                && (!tiny || (!module && holder.name == def.name))
-            {
-                rows.push(row);
-            }
+            let (tree, kind, module, name) = &question;
+            let holders = store.defs_like(tree, kind, *module, name.as_deref())?;
+            count_copy_work(1 + holders.len() as u64);
+            answers.insert(question.clone(), holders);
         }
-        if !rows.is_empty() {
+        if !answers[&question].is_empty() {
             wanted.push(Wanted {
                 event: n,
                 path: e.path.clone(),
                 name: e.name.clone(),
-                rows,
+                question,
             });
         }
     }
@@ -151,70 +210,126 @@ pub(super) fn fill<S: Store + LineageStore>(
                 .push(file.path);
         }
     }
-    for w in wanted {
-        let mut best: Option<(Candidate, &str, u32, Oid)> = None;
-        for (blob, lang, idx) in &w.rows {
-            let blob = Oid(blob.clone());
-            let Some(paths) = at.get(&(blob.clone(), lang.as_str())) else {
+    // Each question's holders that are in those files, indexed once.
+    let mut placed: BTreeMap<&Question, Sources> = BTreeMap::new();
+    for (question, holders) in &answers {
+        let mut sources = Sources::default();
+        for h in holders {
+            let blob = Oid(h.blob.clone());
+            let Some(paths) = at.get(&(blob.clone(), h.language.as_str())) else {
                 continue;
             };
-            let name = &cached
-                .def(store, &blob.0, lang, *idx)?
-                .expect("read above")
-                .name;
             for path in paths {
-                let key = candidate(&w, name, path, *idx);
-                if best.as_ref().is_none_or(|(k, ..)| key < *k) {
-                    best = Some((key, path, *idx, blob.clone()));
-                }
+                let source = Source {
+                    path: path.clone(),
+                    index: h.index,
+                    blob: blob.clone(),
+                };
+                sources.any.add(&source);
+                sources
+                    .named
+                    .entry(h.name.clone())
+                    .or_default()
+                    .add(&source);
             }
         }
-        if let Some((_, path, idx, blob)) = best {
-            let state = required_state(store, graph, first, path, &BlobId(blob))?;
-            let lineage = state.lineages.get(idx as usize).copied().ok_or_else(|| {
-                StoreError::Corrupt(format!("no lineage for definition {idx} of {path}"))
-            })?;
-            events[w.event].copied_from = Some(lineage);
+        placed.insert(question, sources);
+    }
+    // The states of the files that hold a source, each read once.
+    let mut states: BTreeMap<(String, Oid), FileState> = BTreeMap::new();
+    for w in wanted {
+        let sources = &placed[&w.question];
+        // The candidate order: the same full name first, then the longest common
+        // leading path, then the smaller (path, index). Total: no two candidates share
+        // a path and index.
+        let named = sources.named.get(&w.name);
+        let best = named
+            .and_then(|n| n.nearest(&w.path))
+            .or_else(|| sources.any.nearest(&w.path));
+        let Some(source) = best else {
+            continue;
+        };
+        let key = (source.path.clone(), source.blob.clone());
+        if !states.contains_key(&key) {
+            let blob = BlobId(source.blob.clone());
+            let state = required_state(store, graph, first, &source.path, &blob)?;
+            count_copy_work(state.lineages.len() as u64);
+            states.insert(key.clone(), state);
         }
+        let lineage = states[&key]
+            .lineages
+            .get(source.index as usize)
+            .copied()
+            .ok_or_else(|| {
+                StoreError::Corrupt(format!(
+                    "no lineage for definition {} of {}",
+                    source.index, source.path
+                ))
+            })?;
+        events[w.event].copied_from = Some(lineage);
     }
     Ok(())
 }
 
-/// The candidate order: the same full name first, then the longest common leading
-/// path, then the smaller (path, index). Total: no two candidates share a path and
-/// index.
-type Candidate = (bool, Reverse<usize>, String, u32);
+#[cfg(test)]
+mod tests {
+    use std::cmp::Reverse;
 
-fn candidate(w: &Wanted, name: &str, path: &str, idx: u32) -> Candidate {
-    let common = path
-        .split('/')
-        .zip(w.path.split('/'))
-        .take_while(|(x, y)| x == y)
-        .count();
-    (name != w.name, Reverse(common), path.to_string(), idx)
-}
+    use montjoie_store::Oid;
 
-/// Cached blobs' definitions, each read once per commit.
-#[derive(Default)]
-struct Cache {
-    blobs: BTreeMap<(Vec<u8>, String), Option<FileDefs>>,
-}
+    use super::{Nearest, Source};
 
-impl Cache {
-    fn def<S: Store>(
-        &mut self,
-        store: &S,
-        blob: &[u8],
-        lang: &str,
-        idx: u32,
-    ) -> Result<Option<&Definition>, Error> {
-        let key = (blob.to_vec(), lang.to_string());
-        if !self.blobs.contains_key(&key) {
-            let defs = store.blob_defs(blob, lang)?;
-            self.blobs.insert(key.clone(), defs);
+    /// The leading path components two paths share.
+    fn common(a: &str, b: &str) -> usize {
+        a.split('/')
+            .zip(b.split('/'))
+            .take_while(|(x, y)| x == y)
+            .count()
+    }
+
+    /// The index by leading path answers as a scan of every candidate does: the
+    /// longest common leading path, then the smallest (path, index).
+    #[test]
+    fn the_nearest_candidate_is_the_first_in_candidate_order() {
+        let paths = [
+            "a.py",
+            "a/x.py",
+            "a/y.py",
+            "a/b/x.py",
+            "a/b/c/z.py",
+            "b/x.py",
+            "c.py",
+            "a/b",
+        ];
+        let mut state = 9u64;
+        let mut below = |m: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) as usize) % m
+        };
+        for round in 0..200 {
+            let mut all = Vec::new();
+            let mut nearest = Nearest::default();
+            for _ in 0..1 + below(6) {
+                let source = Source {
+                    path: paths[below(paths.len())].to_string(),
+                    index: below(4) as u32,
+                    blob: Oid(vec![0; 20]),
+                };
+                nearest.add(&source);
+                all.push(source);
+            }
+            for wanted in ["a/b/c/new.py", "a/new.py", "new.py", "a/b", "d/e/new.py"] {
+                let expected = all
+                    .iter()
+                    .min_by_key(|s| (Reverse(common(&s.path, wanted)), &s.path, s.index));
+                assert_eq!(
+                    nearest.nearest(wanted).map(|s| (&s.path, s.index)),
+                    expected.map(|s| (&s.path, s.index)),
+                    "round {round}, {wanted}"
+                );
+            }
         }
-        Ok(self.blobs[&key]
-            .as_ref()
-            .and_then(|d| d.defs.get(idx as usize)))
     }
 }

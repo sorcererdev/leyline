@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use montjoie_lang::{Definition, FileDefs, Hash};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::{SCHEMA_VERSION, Store, StoreError};
+use crate::{Holder, SCHEMA_VERSION, Store, StoreError};
 
 /// Stamped into every store (`PRAGMA application_id`, "MJOY") so an old store is
 /// recognised whatever its tables or schema version.
@@ -341,18 +341,44 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    fn defs_with_tree(&self, tree: &Hash) -> Result<Vec<(Vec<u8>, String, u32)>, StoreError> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT blob, language, idx FROM defs WHERE tree = ?1 ORDER BY blob, language, idx",
-        )?;
-        let rows = stmt.query_map([tree.0.as_slice()], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(read_err)?);
-        }
-        Ok(out)
+    fn defs_like(
+        &self,
+        tree: &Hash,
+        kind: &str,
+        module: bool,
+        name: Option<&str>,
+    ) -> Result<Vec<Holder>, StoreError> {
+        // Two statements, so that a name is looked up in the index on (tree, kind,
+        // name) and not filtered out of every row of the tree.
+        let holder = |r: &rusqlite::Row| {
+            Ok(Holder {
+                blob: r.get(0)?,
+                language: r.get(1)?,
+                index: r.get(2)?,
+                name: r.get(3)?,
+            })
+        };
+        let rows = match name {
+            Some(name) => self
+                .conn
+                .prepare_cached(
+                    "SELECT blob, language, idx, name FROM defs
+                     WHERE tree = ?1 AND kind = ?2 AND name = ?3 AND (idx = 0) = ?4
+                     ORDER BY blob, language, idx",
+                )?
+                .query_map(params![tree.0.as_slice(), kind, name, module], holder)?
+                .collect::<Result<Vec<_>, _>>(),
+            None => self
+                .conn
+                .prepare_cached(
+                    "SELECT blob, language, idx, name FROM defs
+                     WHERE tree = ?1 AND kind = ?2 AND (idx = 0) = ?3
+                     ORDER BY blob, language, idx",
+                )?
+                .query_map(params![tree.0.as_slice(), kind, module], holder)?
+                .collect::<Result<Vec<_>, _>>(),
+        };
+        rows.map_err(read_err)
     }
 }
 

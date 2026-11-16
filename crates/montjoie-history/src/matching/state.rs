@@ -392,11 +392,6 @@ impl<'s, 'a> State<'s, 'a> {
         self.old.path(o) == self.new.path(n)
     }
 
-    /// A tiny definition pairs only with one of the same name or the same path.
-    pub fn tiny_allows(&self, o: At, n: At, whole: bool) -> bool {
-        classes::allowed(&self.old_node(o, whole), &self.new_node(n, whole))
-    }
-
     /// What the candidate order and the tiny rule look at, on the old side; tiny is
     /// measured with everything inside when `whole`.
     pub fn old_node(&self, at: At, whole: bool) -> Node {

@@ -4,13 +4,14 @@
 use std::collections::BTreeMap;
 
 use montjoie_history::{
-    CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, events_at, file_lineages,
-    history_parses_on_this_thread, index_history, lineages_at, tree_listings_on_this_thread,
+    CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, copy_work_on_this_thread, events_at,
+    file_lineages, history_parses_on_this_thread, index_history, lineages_at,
+    tree_listings_on_this_thread,
 };
 use montjoie_lang::{FileDefs, Hash};
 use montjoie_store::{
-    CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, SqliteStore, Store,
-    StoreError,
+    CommitRecord, Event, EventKind, FileState, Holder, LineageId, LineageStore, Oid, SqliteStore,
+    Store, StoreError,
 };
 use montjoie_testkit::TestRepo;
 
@@ -2047,6 +2048,79 @@ fn a_commit_with_nothing_created_reads_no_tree() {
     );
 }
 
+/// The work the copy lookup does for a commit that adds `b.py` with `n` definitions
+/// while an untouched `a.py` holds `2 * n` with the same code: `tiny` ones (`a = 1`,
+/// named `a`, `a#2`, ...) or functions under `2 * n` names.
+fn copy_lookup_work(n: usize, tiny: bool) -> u64 {
+    let text = |count: usize, prefix: &str| -> String {
+        if tiny {
+            "a = 1\n".repeat(count)
+        } else {
+            (0..count)
+                .map(|i| format!("{}\n", big(&format!("{prefix}_{i}"))))
+                .collect()
+        }
+    };
+    let h = H::new();
+    h.r.write("a.py", text(2 * n, "held"));
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", text(n, "copy"));
+    let c2 = h.r.commit("add b.py");
+    let H {
+        repo,
+        mut store,
+        dir,
+        ..
+    } = h;
+    let tip = |rev: &str| vec![repo.resolve(rev).unwrap()];
+    index_history(&repo, &mut store, &tip(&c1), &Options::default()).unwrap();
+    let before = copy_work_on_this_thread();
+    index_history(&repo, &mut store, &tip(&c2), &Options::default()).unwrap();
+    let work = copy_work_on_this_thread() - before;
+    // Every definition of b.py found its source in a.py: the first in candidate order.
+    let c2 = repo.resolve(&c2).unwrap();
+    let c1 = repo.resolve(&c1).unwrap();
+    let held = lineages_at(&repo, &store, &c1, &Options::default()).unwrap();
+    let source = |name: &str| {
+        held.iter()
+            .find(|t| t.def.path == "a.py" && t.def.def.name == name)
+            .unwrap()
+            .lineage
+    };
+    let created = lineages_at(&repo, &store, &c2, &Options::default()).unwrap();
+    let mut copies = 0;
+    for t in created
+        .iter()
+        .filter(|t| t.def.path == "b.py" && t.def.index > 0)
+    {
+        let events = store.events(t.lineage).unwrap();
+        let expected = if tiny {
+            source(&t.def.def.name)
+        } else {
+            source("held_0")
+        };
+        assert_eq!(events[0].copied_from, Some(expected), "{}", t.def.def.name);
+        copies += 1;
+    }
+    assert_eq!(copies, n);
+    drop(dir);
+    work
+}
+
+#[test]
+fn a_copy_lookup_among_thousands_of_holders_does_a_little_work_for_each() {
+    for (tiny, n) in [(true, 400), (false, 200)] {
+        let (a, b) = (copy_lookup_work(n, tiny), copy_lookup_work(2 * n, tiny));
+        eprintln!("copy lookup, tiny {tiny}: {a} at {n}, {b} at {}", 2 * n);
+        assert!(a <= 40 * n as u64, "tiny {tiny}: {a} at {n}");
+        assert!(
+            b * 10 <= a * 22,
+            "tiny {tiny}: {a} at {n}, {b} at {}",
+            2 * n
+        );
+    }
+}
+
 // A store whose rows do not fit each other.
 
 /// A store that answers as `inner` does, except that the state recorded at one commit
@@ -2063,8 +2137,14 @@ impl Store for Short {
     fn put_blob_defs(&mut self, entries: &[(Vec<u8>, FileDefs)]) -> Result<(), StoreError> {
         self.inner.put_blob_defs(entries)
     }
-    fn defs_with_tree(&self, tree: &Hash) -> Result<Vec<(Vec<u8>, String, u32)>, StoreError> {
-        self.inner.defs_with_tree(tree)
+    fn defs_like(
+        &self,
+        tree: &Hash,
+        kind: &str,
+        module: bool,
+        name: Option<&str>,
+    ) -> Result<Vec<Holder>, StoreError> {
+        self.inner.defs_like(tree, kind, module, name)
     }
 }
 

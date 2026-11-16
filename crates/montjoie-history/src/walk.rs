@@ -12,10 +12,36 @@ pub struct CommitInfo {
     pub id: CommitId,
     /// Parents present in the object store, in the commit's own order.
     pub parents: Vec<CommitId>,
-    /// Seconds since the epoch, UTC.
+    /// Seconds since the epoch, UTC. Only displayed: the committer's time when the
+    /// author line cannot be read, and 0 when neither can.
     pub author_time: i64,
     /// Some parent is absent from the object store (a shallow clone's boundary).
     pub missing_parents: bool,
+}
+
+/// The commit's author time in seconds since the epoch; its committer's when the
+/// author line, or the time on it, cannot be read; 0 when neither can. Read from the
+/// header lines themselves (`author Name <email> seconds zone`), so that a line no
+/// parser accepts costs only its own time.
+fn author_time(commit: &gix::Commit) -> i64 {
+    let header = |name: &[u8]| -> Option<i64> {
+        for line in commit.data.split(|b| *b == b'\n') {
+            if line.is_empty() {
+                // The headers end at the first empty line.
+                return None;
+            }
+            let Some(rest) = line.strip_prefix(name) else {
+                continue;
+            };
+            let after_email = rest.iter().rposition(|b| *b == b'>')? + 1;
+            let time = std::str::from_utf8(&rest[after_email..]).ok()?;
+            return time.split_whitespace().next()?.parse().ok();
+        }
+        None
+    };
+    header(b"author ")
+        .or_else(|| header(b"committer "))
+        .unwrap_or(0)
 }
 
 impl Repo {
@@ -36,7 +62,8 @@ impl Repo {
 
     /// Every commit reachable from `tips`, parents before children. Among commits that are
     /// ready at the same time, the one with the smaller id comes first. A commit whose
-    /// author line cannot be parsed makes the walk return an error.
+    /// author line cannot be parsed is walked all the same (see
+    /// [`CommitInfo::author_time`]).
     pub fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
         let repo = self.local();
         let mut index: HashMap<gix::ObjectId, usize> = HashMap::new();
@@ -57,12 +84,7 @@ impl Repo {
                 .map_err(git_err)?
                 .try_into_commit()
                 .map_err(git_err)?;
-            let author_time = commit
-                .decode()
-                .map_err(git_err)?
-                .author()
-                .map_err(git_err)?
-                .seconds();
+            let author_time = author_time(&commit);
             let mut present = Vec::new();
             let mut missing = false;
             for p in commit.parent_ids() {

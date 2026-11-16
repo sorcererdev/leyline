@@ -20,6 +20,7 @@ mod state;
 use montjoie_lang::{ParsedFile, Renames};
 use montjoie_store::{EventKind, LineageId};
 
+pub(crate) use classes::prefixes;
 use state::State;
 
 use std::cell::Cell;
@@ -36,10 +37,12 @@ pub struct MatchWork {
     pub probes: u64,
     /// Pairs scored for similarity or member overlap.
     pub scored: u64,
+    /// Scored pairs kept, to be sorted and linked.
+    pub kept: u64,
 }
 
 thread_local! {
-    static WORK: Cell<MatchWork> = const { Cell::new(MatchWork { walks: 0, shape_walks: 0, probes: 0, scored: 0 }) };
+    static WORK: Cell<MatchWork> = const { Cell::new(MatchWork { walks: 0, shape_walks: 0, probes: 0, scored: 0, kept: 0 }) };
 }
 
 /// The work counted on this thread so far.

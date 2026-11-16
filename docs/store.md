@@ -28,7 +28,8 @@ Old and new results are never mixed. There are three checks, from the coarsest.
    every commit, state and event is cleared; the definitions of the blobs are kept. The
    hash covers:
    - the constants of `crates/montjoie-history/src/params.rs`: `MIN_SIZE`,
-     `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR`, `MODULE_OVERLAP`, `SHINGLE`;
+     `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR`, `MODULE_OVERLAP`, `SHINGLE`,
+     `SIMILAR_CANDIDATES`;
    - `MAX_FILE_BYTES`, the size over which a file is not read;
    - `EVENTS_VERSION`, which is raised by any change, in any crate, that can alter a
      stored event, guess, `copied_from` or file state for some history;

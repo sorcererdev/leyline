@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_history::params::DUPES_MIN_SIZE;
 use montjoie_history::{DefAt, lineages_at};
-use montjoie_lang::address;
+use montjoie_lang::{address, whole_sizes};
 
 use crate::defs::{repo_path, within};
 use crate::index::index_revs;
@@ -56,18 +56,16 @@ fn count(n: usize, word: &str) -> String {
 /// whose every member is inside a grouped container is left out: that container's group
 /// says it.
 fn groups(defs: &[DefAt]) -> Vec<Group<'_>> {
-    // Whole sizes: a definition comes after its container, so go from the end.
-    let mut whole: BTreeMap<(&str, u32), u64> = defs
-        .iter()
-        .map(|d| ((d.path.as_str(), d.index), u64::from(d.def.size)))
-        .collect();
-    for d in defs.iter().rev() {
-        if let Some(p) = d.def.parent {
-            let mine = whole[&(d.path.as_str(), d.index)];
-            if let Some(total) = whole.get_mut(&(d.path.as_str(), p)) {
-                *total += mine;
-            }
-        }
+    // Whole sizes, a file at a time: `defs` holds each file's definitions together, in
+    // index order.
+    let mut whole: BTreeMap<(&str, u32), u64> = BTreeMap::new();
+    for file in defs.chunk_by(|a, b| a.path == b.path) {
+        let sizes = whole_sizes(file.iter().map(|d| &d.def));
+        whole.extend(
+            file.iter()
+                .zip(sizes)
+                .map(|(d, size)| ((d.path.as_str(), d.index), size)),
+        );
     }
     let mut by_tree: BTreeMap<(String, &str), Vec<&DefAt>> = BTreeMap::new();
     for d in defs {

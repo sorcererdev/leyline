@@ -9,7 +9,7 @@ mod render;
 mod show;
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -153,12 +153,42 @@ fn parse_budget(s: &str) -> Result<f64, String> {
     }
 }
 
-/// The ignore set at `path`, which is named as given in an error.
-fn read_ignore(path: &Path) -> Result<IgnoreSet, Error> {
+/// The most an ignore file may hold: more is refused, not read.
+const MAX_IGNORE_BYTES: u64 = 1_048_576;
+
+/// The ignore set at `path`, which is named as given in an error. At most
+/// [`MAX_IGNORE_BYTES`] are read, whatever the file is. The file a repository carries
+/// (`in_tree`) is read only when it is a regular file: a repository can commit a
+/// symbolic link to anything on the machine, and it is not followed. `Ok(None)` when
+/// `in_tree` and nothing is there.
+fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, Error> {
     let shown = path.display().to_string();
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| Error::IgnoreFile(shown.clone(), e.to_string()))?;
-    IgnoreSet::parse(&text).map_err(|e| match e {
+    let refuse = |why: String| Error::IgnoreFile(shown.clone(), why);
+    if in_tree {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(refuse(e.to_string())),
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(refuse(
+                    "it is a symbolic link, which is not followed".to_string(),
+                ));
+            }
+            Ok(m) if !m.is_file() => return Err(refuse("it is not a regular file".to_string())),
+            Ok(_) => {}
+        }
+    }
+    let file = std::fs::File::open(path).map_err(|e| refuse(e.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IGNORE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| refuse(e.to_string()))?;
+    if bytes.len() as u64 > MAX_IGNORE_BYTES {
+        return Err(refuse(format!(
+            "it is larger than {MAX_IGNORE_BYTES} bytes"
+        )));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| refuse("it is not UTF-8".to_string()))?;
+    IgnoreSet::parse(&text).map(Some).map_err(|e| match e {
         Error::IgnoreFile(_, why) => Error::IgnoreFile(shown, why),
         e => e,
     })
@@ -168,12 +198,13 @@ fn read_ignore(path: &Path) -> Result<IgnoreSet, Error> {
 /// working tree when there is one; and `--file-budget`, where 0 is no limit.
 fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<Options, Error> {
     let ignore = match ignore_file {
-        Some(path) => read_ignore(path)?,
+        Some(path) => read_ignore(path, false)?,
         None => match repo.work_dir().map(|w| w.join(".montjoie").join("ignore")) {
-            Some(path) if path.exists() => read_ignore(&path)?,
-            _ => IgnoreSet::empty(),
+            Some(path) => read_ignore(&path, true)?,
+            None => None,
         },
-    };
+    }
+    .unwrap_or_else(IgnoreSet::empty);
     let file_budget_seconds = if file_budget == 0.0 {
         f64::INFINITY
     } else {

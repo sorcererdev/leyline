@@ -1461,6 +1461,7 @@ fn measure(sources: (Sources, Sources)) -> (f64, MatchWork, Run) {
         shape_walks: after.shape_walks - before.shape_walks,
         probes: after.probes - before.probes,
         scored: after.scored - before.scored,
+        kept: after.kept - before.kept,
     };
     (seconds, work, summarise(&old, &new, &os, &ns, &m))
 }
@@ -1581,6 +1582,104 @@ fn twenty_thousand_constants_renamed_look_at_few_candidates_each() {
     r.continues("a.py:B19999", "a.py:A19999");
     let (_, _, r) = measure(constants(2_000, true));
     r.created("b.py:B0");
+}
+
+/// A file of `n` lines `a = 1` that gains `n` more: the new ones are created, and each
+/// has every old one as a possible source of a copy.
+fn appended_constants(n: usize) -> (Sources, Sources) {
+    let lines = |k: usize| "a = 1\n".repeat(k);
+    (
+        vec![("a.py".to_string(), lines(n))],
+        vec![("a.py".to_string(), lines(2 * n))],
+    )
+}
+
+/// `n` identical functions under `n` names that stay, and `n` more copies under other
+/// names in a new file: each copy has every old one as a possible source.
+fn copied_functions(n: usize) -> (Sources, Sources) {
+    let f = |name: String| {
+        format!("def {name}(items, limit):\n    return [x for x in items if x < limit]\n\n")
+    };
+    let old: String = (0..n).map(|i| f(format!("keep_{i}"))).collect();
+    let new: String = (0..n).map(|i| f(format!("copy_{i}"))).collect();
+    (
+        vec![("lib/a.py".to_string(), old.clone())],
+        vec![
+            ("lib/a.py".to_string(), format!("{old}\nEXTRA = 1\n")),
+            ("lib/b.py".to_string(), new),
+        ],
+    )
+}
+
+/// `n` near-identical functions, moved to another file, renamed, and each edited by
+/// one line: every old one resembles every new one, and each new one resembles its
+/// own old self a little more (its own string).
+fn near_identical(n: usize) -> (Sources, Sources) {
+    let body = "    total = 0\n    count = 0\n    for item in items:\n        if item.weight > limit:\n            raise ValueError(item)\n        total += item.weight\n        count += 1\n    if count == 0:\n        return None\n    report = {'total': total, 'count': count}\n";
+    let old: String = (0..n)
+        .map(|i| format!("def f_{i}(items, limit):\n{body}    return report, \"k_{i}\"\n\n"))
+        .collect();
+    let new: String = (0..n)
+        .map(|i| {
+            format!(
+                "def g_{i}(items, limit):\n{body}    log.info(\"done\")\n    return report, \"k_{i}\"\n\n"
+            )
+        })
+        .collect();
+    (
+        vec![("a.py".to_string(), old)],
+        vec![("b.py".to_string(), new)],
+    )
+}
+
+#[test]
+fn near_identical_definitions_keep_a_bounded_number_of_candidates_each() {
+    let n = 250;
+    let (_, small, r) = measure(near_identical(n));
+    let (_, large, _) = measure(near_identical(2 * n));
+    let (a, b) = (small.kept, large.kept);
+    eprintln!("similar pairs kept: {a} at {n}, {b} at {}", 2 * n);
+    // Of the `n * n` pairs, all at or above the threshold, twice 64 a definition at
+    // most are kept: its own best, and those that keep it.
+    assert!(a <= 128 * n as u64 && b <= 128 * 2 * n as u64, "{a}, {b}");
+    assert!(b * 10 <= a * 22, "{a} at {n}, {b} at {}", 2 * n);
+    // Each is still linked to its own old self, which is its best candidate.
+    let first = r.guess("b.py:g_0", "a.py:f_0");
+    assert!((0.55..1.0).contains(&first), "{first}");
+    for i in 0..n {
+        assert_eq!(
+            r.guess(&format!("b.py:g_{i}"), &format!("a.py:f_{i}")),
+            first
+        );
+    }
+}
+
+#[test]
+fn a_copy_among_thousands_of_possible_sources_looks_at_few_of_them() {
+    grows_linearly("appended constants", appended_constants, 2_000, 40, |w| {
+        w.probes
+    });
+    grows_linearly("copied functions", copied_functions, 1_000, 40, |w| {
+        w.probes
+    });
+    // The source is the first in candidate order: the same name if there is one, then
+    // the same path, then the earliest.
+    let (old, new) = appended_constants(50);
+    let old: Vec<(&str, &str)> = old.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let new: Vec<(&str, &str)> = new.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let r = run(&old, &new);
+    assert_eq!(
+        r.origin("a.py:a#51"),
+        &From::Created(Some("a.py:a".to_string()))
+    );
+    let (old, new) = copied_functions(50);
+    let old: Vec<(&str, &str)> = old.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let new: Vec<(&str, &str)> = new.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let r = run(&old, &new);
+    assert_eq!(
+        r.origin("lib/b.py:copy_7"),
+        &From::Created(Some("lib/a.py:keep_0".to_string()))
+    );
 }
 
 #[test]

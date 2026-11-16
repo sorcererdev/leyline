@@ -424,3 +424,75 @@ fn a_file_beside_a_directory_of_the_same_prefix_sorts_by_path() {
     let ch = repo.changed_paths(Some(&a), &b).unwrap();
     assert_eq!(paths(&ch), vec![("a.b", true, true), ("a/c", true, true)]);
 }
+
+/// A commit object written by hand, with these author and committer lines as given;
+/// returns its id. The index must hold the tree to commit.
+fn raw_commit(r: &TestRepo, parent: &str, author: &str, committer: &str) -> String {
+    let tree = r.git(&["write-tree"]);
+    let text = format!("tree {tree}\nparent {parent}\n{author}\n{committer}\n\nwritten by hand\n");
+    // Inside `.git`, so that it is no file of the working tree.
+    r.write(".git/raw-commit", text);
+    r.git(&[
+        "hash-object",
+        "-t",
+        "commit",
+        "-w",
+        "--literally",
+        ".git/raw-commit",
+    ])
+}
+
+/// The author time is only displayed. A commit whose author line cannot be read is
+/// walked with its committer's time, and with 0 when that cannot be read either: one
+/// such commit does not fail every command that walks history.
+#[test]
+fn a_malformed_author_line_does_not_fail_the_walk() {
+    let good = "Test <test@example.invalid> 1767232800 +0000";
+    let r = TestRepo::new();
+    r.write("a.py", "def f():\n    return 1\n");
+    let c1 = r.commit("c1");
+    r.write("a.py", "def f():\n    return 2\n");
+    r.git(&["add", "-A"]);
+    let c2 = raw_commit(
+        &r,
+        &c1,
+        "author Broken Author",
+        &format!("committer {good}"),
+    );
+    r.write("a.py", "def f():\n    return 3\n");
+    r.git(&["add", "-A"]);
+    let c3 = raw_commit(&r, &c2, "author Broken Author", "committer Nobody");
+    r.write("a.py", "def f():\n    return 4\n");
+    r.git(&["add", "-A"]);
+    // A time that is not a number, on a line that is otherwise well formed.
+    let c4 = raw_commit(
+        &r,
+        &c3,
+        "author Test <test@example.invalid> soon +0000",
+        &format!("committer {good}"),
+    );
+    r.write("a.py", "def f():\n    return 5\n");
+    r.git(&["add", "-A"]);
+    let c5 = raw_commit(
+        &r,
+        &c4,
+        &format!("author {good}"),
+        &format!("committer {good}"),
+    );
+    let repo = Repo::discover(r.path()).unwrap();
+    let order = repo.walk(&[id(&repo, &c5)]).unwrap();
+    let times: Vec<i64> = order.iter().map(|c| c.author_time).collect();
+    assert_eq!(
+        times,
+        [
+            1_767_225_600,
+            1_767_232_800,
+            0,
+            1_767_232_800,
+            1_767_232_800
+        ]
+    );
+    assert_eq!(order.len(), 5);
+    assert!(order.iter().all(|c| !c.missing_parents));
+    assert_eq!(order[4].parents, [id(&repo, &c4)]);
+}

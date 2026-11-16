@@ -19,6 +19,11 @@ pub const SKELETON_FLOOR: f64 = 0.8;
 /// class) continues another.
 pub const MODULE_OVERLAP: f64 = 0.5;
 
+/// How many of its best candidates each definition keeps in the similarity pass: a
+/// pair that neither of its ends keeps is never linked (see `matching/similar.rs` for
+/// exactly when that changes an answer).
+pub const SIMILAR_CANDIDATES: usize = 64;
+
 /// How many consecutive items of a `shape` text make one shingle.
 pub const SHINGLE: usize = montjoie_lang::SHINGLE;
 const _: () = assert!(SHINGLE == 3);
@@ -38,7 +43,8 @@ pub const DUPES_MIN_SIZE: u32 = 20;
 /// 2: `members_changed`; a guess supplies no rename; `references_updated` judged
 /// identifier by identifier.
 /// 3: a container that follows its members scores no higher than their links; a merge
-/// does not repeat a `reordered` another parent has; a file can be a copy of a file.
+/// does not repeat a `reordered` another parent has; a file can be a copy of a file;
+/// the similarity pass keeps a bounded number of candidates.
 pub const EVENTS_VERSION: u32 = 3;
 
 /// The constants' names and values in a fixed order, as bytes: each line
@@ -53,6 +59,7 @@ pub fn fingerprint() -> Vec<u8> {
         format!("SKELETON_FLOOR={:#018x}", SKELETON_FLOOR.to_bits()),
         format!("MODULE_OVERLAP={:#018x}", MODULE_OVERLAP.to_bits()),
         format!("SHINGLE={SHINGLE}"),
+        format!("SIMILAR_CANDIDATES={SIMILAR_CANDIDATES}"),
         format!("MAX_FILE_BYTES={}", crate::MAX_FILE_BYTES),
         format!("EVENTS_VERSION={EVENTS_VERSION}"),
     ];
@@ -79,6 +86,7 @@ mod tests {
                 "SKELETON_FLOOR",
                 "MODULE_OVERLAP",
                 "SHINGLE",
+                "SIMILAR_CANDIDATES",
                 "MAX_FILE_BYTES",
                 "EVENTS_VERSION"
             ]

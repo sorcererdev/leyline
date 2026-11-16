@@ -14,7 +14,22 @@
 //! filter like any other, and the pairs at exactly the floor are linked in candidate
 //! order straight from indexes of each group of equal skeletons, with the same result
 //! as listing and sorting them.
+//!
+//! Nor is every scored pair kept: a thousand near-identical functions renamed and
+//! edited are a million pairs at or above the threshold. Each definition, old or new,
+//! keeps its best [`SIMILAR_CANDIDATES`] (by score, then candidate order), and a pair
+//! is kept when either of its ends keeps it. The kept pairs are linked in descending
+//! score, as every pair would be, and the links are the same up to the first pair, in
+//! that order, that every pair would link and neither end keeps. For such a pair to
+//! exist, both its ends must have had all their kept candidates, each at least as
+//! good, taken by other definitions first: more than [`SIMILAR_CANDIDATES`]
+//! definitions on each side that resemble one another at or above the threshold. From
+//! there on the bound can change the answer: that pair is not linked, and its two
+//! definitions stay free, to take a later pair that the other end keeps (another
+//! guess, with its score) or to be left created and deleted. What is kept depends on
+//! the scores and the candidate order alone.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use montjoie_lang::{Hash, Renames, similarity};
@@ -23,7 +38,9 @@ use super::MatchError;
 use super::classes::Node;
 use super::renames::for_definition;
 use super::state::{At, OrderKey, State};
-use crate::params::{MIN_SIZE, MODULE_OVERLAP, SIMILARITY_THRESHOLD, SKELETON_FLOOR};
+use crate::params::{
+    MIN_SIZE, MODULE_OVERLAP, SIMILAR_CANDIDATES, SIMILARITY_THRESHOLD, SKELETON_FLOOR,
+};
 
 /// A shingle and which occurrence of it in its list.
 type Token = (u64, u32);
@@ -36,6 +53,7 @@ struct Group {
 }
 
 /// A scored pair, with what sorts it: score descending, then the candidate order.
+#[derive(Clone, Copy)]
 struct Scored {
     score: f64,
     key: OrderKey,
@@ -43,13 +61,68 @@ struct Scored {
     n: At,
 }
 
+impl Scored {
+    /// The order pairs are linked in: the better first.
+    fn order(&self, other: &Scored) -> Ordering {
+        other
+            .score
+            .total_cmp(&self.score)
+            .then_with(|| self.key.cmp(&other.key))
+    }
+}
+
+/// The scored pairs worth keeping: for each definition of either side, its best
+/// [`SIMILAR_CANDIDATES`].
+#[derive(Default)]
+struct Best {
+    of_old: BTreeMap<At, Vec<Scored>>,
+    of_new: BTreeMap<At, Vec<Scored>>,
+}
+
+impl Best {
+    fn push(&mut self, s: Scored) {
+        for list in [
+            self.of_old.entry(s.o).or_default(),
+            self.of_new.entry(s.n).or_default(),
+        ] {
+            list.push(s);
+            // Pruned at half as many again as the bound, so that a list costs a sort
+            // only now and then.
+            if list.len() >= SIMILAR_CANDIDATES + SIMILAR_CANDIDATES / 2 {
+                prune(list);
+            }
+        }
+    }
+
+    /// The kept pairs, each once, in the order they are linked in.
+    fn finish(self) -> Vec<Scored> {
+        let mut kept: Vec<Scored> = Vec::new();
+        for mut list in self.of_old.into_values().chain(self.of_new.into_values()) {
+            prune(&mut list);
+            kept.extend(list);
+        }
+        kept.sort_by(Scored::order);
+        // A pair both of whose ends keep it is there twice, side by side.
+        kept.dedup_by(|a, b| (a.o, a.n) == (b.o, b.n));
+        kept
+    }
+}
+
+/// Cuts a definition's candidates down to its best [`SIMILAR_CANDIDATES`].
+fn prune(list: &mut Vec<Scored>) {
+    list.sort_by(Scored::order);
+    list.truncate(SIMILAR_CANDIDATES);
+}
+
 impl State<'_, '_> {
     /// Scores every pair that can reach its threshold and links them in descending
     /// score, each when both ends are still free, as a guess carrying its score.
     pub fn similar(&mut self) -> Result<(), MatchError> {
-        let (mut scored, groups) = self.score_definitions()?;
-        scored.extend(self.score_containers()?);
-        scored.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.key.cmp(&b.key)));
+        let mut best = Best::default();
+        let groups = self.score_definitions(&mut best)?;
+        self.score_containers(&mut best)?;
+        let scored = best.finish();
+        super::count(|w| w.kept += scored.len() as u64);
         let above = scored.partition_point(|s| s.score > SKELETON_FLOOR);
         let at = scored.partition_point(|s| s.score >= SKELETON_FLOOR);
         for s in &scored[..above] {
@@ -110,7 +183,9 @@ impl State<'_, '_> {
         self.link_classes(&sources, &targets, &extras, false, Some(SKELETON_FLOOR));
     }
 
-    fn score_definitions(&mut self) -> Result<(Vec<Scored>, Vec<Group>), MatchError> {
+    /// Scores the definitions without members into `best`; returns the groups of equal
+    /// skeletons, whose pairs at the floor are not listed.
+    fn score_definitions(&mut self, best: &mut Best) -> Result<Vec<Group>, MatchError> {
         let gone: Vec<At> = self
             .gone()
             .into_iter()
@@ -122,7 +197,7 @@ impl State<'_, '_> {
             .filter(|&n| !self.new.has_members(n) && !self.new.tiny(n, false))
             .collect();
         if gone.is_empty() || came.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Vec::new());
         }
         let gone_kinds: BTreeMap<&str, ()> = gone
             .iter()
@@ -194,7 +269,6 @@ impl State<'_, '_> {
             .filter(|g| !g.came.is_empty())
             .collect();
 
-        let mut scored = Vec::new();
         for (c, &n) in came.iter().enumerate() {
             let nd = self.new.def(n);
             let mut partners: Vec<usize> = prefix(&new_tokens[c])
@@ -222,7 +296,7 @@ impl State<'_, '_> {
                     continue;
                 }
                 if score >= SIMILARITY_THRESHOLD {
-                    scored.push(Scored {
+                    best.push(Scored {
                         score,
                         key: self.order_key(o, n),
                         o,
@@ -231,7 +305,7 @@ impl State<'_, '_> {
                 }
             }
         }
-        Ok((scored, groups))
+        Ok(groups)
     }
 
     /// Containers with members, by their direct members, not their own text: the
@@ -244,7 +318,7 @@ impl State<'_, '_> {
     /// only with one equal all the way down (under those renames, or plainly), never on
     /// its own text. Each member pairs once. A container that is tiny with everything
     /// inside it is not scored.
-    fn score_containers(&mut self) -> Result<Vec<Scored>, MatchError> {
+    fn score_containers(&mut self, best: &mut Best) -> Result<(), MatchError> {
         let base = self.book.current();
         let gone: Vec<At> = self
             .gone()
@@ -257,7 +331,7 @@ impl State<'_, '_> {
             .filter(|&n| self.new.has_members(n) && !self.new.tiny(n, true))
             .collect();
         if gone.is_empty() || came.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let mut theirs: BTreeMap<At, Vec<Member>> = BTreeMap::new();
         let mut by_tree: BTreeMap<Hash, Vec<At>> = BTreeMap::new();
@@ -294,7 +368,6 @@ impl State<'_, '_> {
             }
             theirs.insert(n, members);
         }
-        let mut scored = Vec::new();
         for &o in &gone {
             let sep = self.old.separator(o.0);
             let mut ours = Vec::new();
@@ -342,7 +415,7 @@ impl State<'_, '_> {
                 }
                 let (score, size) = overlap(&ours, members);
                 if score >= MODULE_OVERLAP && size >= u64::from(MIN_SIZE) {
-                    scored.push(Scored {
+                    best.push(Scored {
                         score,
                         key: self.order_key(o, n),
                         o,
@@ -351,7 +424,7 @@ impl State<'_, '_> {
                 }
             }
         }
-        Ok(scored)
+        Ok(())
     }
 }
 
@@ -465,5 +538,126 @@ fn bound(a: usize, b: usize) -> f64 {
     match a.max(b) {
         0 => 1.0,
         m => a.min(b) as f64 / m as f64,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cmp::Reverse;
+    use std::collections::BTreeSet;
+
+    use super::{Best, Scored};
+    use crate::matching::classes::tests::Rng;
+    use crate::matching::state::At;
+    use crate::params::SIMILAR_CANDIDATES;
+
+    fn pair(o: usize, n: usize, score: f64) -> Scored {
+        let (o, n): (At, At) = ((0, o), (0, n));
+        Scored {
+            score,
+            key: (false, false, Reverse(0), o, n),
+            o,
+            n,
+        }
+    }
+
+    /// Linking in descending score, each pair when both ends are free.
+    fn linked(mut pairs: Vec<Scored>) -> BTreeSet<(At, At)> {
+        pairs.sort_by(Scored::order);
+        let (mut old, mut new) = (BTreeSet::new(), BTreeSet::new());
+        let mut out = BTreeSet::new();
+        for p in pairs {
+            if !old.contains(&p.o) && !new.contains(&p.n) {
+                old.insert(p.o);
+                new.insert(p.n);
+                out.insert((p.o, p.n));
+            }
+        }
+        out
+    }
+
+    /// The pairs in linking order, with whether each is linked.
+    fn run(mut pairs: Vec<Scored>) -> Vec<((At, At), bool)> {
+        pairs.sort_by(Scored::order);
+        let (mut old, mut new) = (BTreeSet::new(), BTreeSet::new());
+        let mut out = Vec::new();
+        for p in pairs {
+            let links = !old.contains(&p.o) && !new.contains(&p.n);
+            if links {
+                old.insert(p.o);
+                new.insert(p.n);
+            }
+            out.push(((p.o, p.n), links));
+        }
+        out
+    }
+
+    /// When the bound can change an answer, exactly: the kept pairs link as every pair
+    /// does up to the first pair that every pair would link and neither end keeps; and
+    /// when there is no such pair, to the end.
+    #[test]
+    fn the_kept_pairs_link_as_every_pair_does_until_one_neither_end_keeps() {
+        let mut rng = Rng(5);
+        let side = 2 * SIMILAR_CANDIDATES + 20;
+        let (mut same, mut differ) = (0, 0);
+        for round in 0..12 {
+            // Few distinct scores, so that many pairs tie; in the later rounds every
+            // definition also has one partner that beats the rest.
+            let levels = 1 + rng.below(4);
+            let mut all = Vec::new();
+            for o in 0..side {
+                for n in 0..side {
+                    let mut score = 0.6 + 0.05 * rng.below(levels) as f64;
+                    if round >= 6 && (o + round) % side == n {
+                        score = 0.95;
+                    }
+                    all.push(pair(o, n, score));
+                }
+            }
+            let mut best = Best::default();
+            for p in &all {
+                best.push(*p);
+            }
+            let kept = best.finish();
+            assert!(
+                kept.len() <= 2 * SIMILAR_CANDIDATES * side,
+                "{}",
+                kept.len()
+            );
+            let kept_pairs: BTreeSet<(At, At)> = kept.iter().map(|p| (p.o, p.n)).collect();
+            assert_eq!(kept_pairs.len(), kept.len(), "a pair is kept once");
+            // Each definition's best candidates are all kept.
+            for at in 0..side {
+                let mut mine: Vec<Scored> =
+                    all.iter().filter(|p| p.o == (0, at)).copied().collect();
+                mine.sort_by(Scored::order);
+                for p in &mine[..SIMILAR_CANDIDATES] {
+                    assert!(kept_pairs.contains(&(p.o, p.n)), "round {round}");
+                }
+            }
+            let full = run(all);
+            // The pairs every pair links, up to the first that is not kept.
+            let agreed: BTreeSet<(At, At)> = full
+                .iter()
+                .filter(|(_, links)| *links)
+                .map(|(p, _)| *p)
+                .take_while(|p| kept_pairs.contains(p))
+                .collect();
+            let every: BTreeSet<(At, At)> = (full.iter())
+                .filter(|(_, links)| *links)
+                .map(|(p, _)| *p)
+                .collect();
+            let bounded = linked(kept);
+            assert!(bounded.is_superset(&agreed), "round {round}");
+            if agreed == every {
+                assert_eq!(bounded, every, "round {round}");
+                same += 1;
+            } else {
+                differ += 1;
+            }
+        }
+        // Both happen: with a best partner each, nothing changes; among ties, some
+        // definition past the bound runs out of kept candidates.
+        assert!(same >= 6 && differ >= 1, "same {same}, differ {differ}");
     }
 }

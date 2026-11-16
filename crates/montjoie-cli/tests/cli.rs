@@ -811,6 +811,100 @@ fn a_missing_ignore_file_flag_is_an_error() {
     assert_eq!(err.lines().count(), 1, "{err}");
 }
 
+/// Runs `defs` expecting the one-line failure about the ignore file, and returns the
+/// reason: the text after `cannot read the ignore file PATH: `.
+fn ignore_refusal(r: &TestRepo, args: &[&str], path: &std::path::Path) -> String {
+    let (mut cmd, _d) = run(r, args);
+    let out = cmd.assert().code(1);
+    let o = out.get_output();
+    assert_eq!(text(&o.stdout), "");
+    let err = text(&o.stderr);
+    assert_eq!(err.lines().count(), 1, "{err}");
+    let prefix = format!("montjoie: cannot read the ignore file {}: ", path.display());
+    err.strip_prefix(&prefix)
+        .unwrap_or_else(|| panic!("{err}"))
+        .trim_end()
+        .to_string()
+}
+
+/// The ignore file of the working tree, as the binary names it: under the canonical
+/// root.
+fn default_ignore(r: &TestRepo) -> std::path::PathBuf {
+    r.path()
+        .canonicalize()
+        .unwrap()
+        .join(".montjoie")
+        .join("ignore")
+}
+
+/// A repository can commit `.montjoie/ignore` as a symbolic link to anything on the
+/// machine (`/dev/zero`, say): it is never followed, whatever it points to.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_ignore_file_is_refused() {
+    let (r, _) = shop_repo();
+    r.write(".montjoie/patterns", "src/util.py\n");
+    std::os::unix::fs::symlink("patterns", r.path().join(".montjoie/ignore")).unwrap();
+    assert_eq!(
+        ignore_refusal(&r, &["defs"], &default_ignore(&r)),
+        "it is a symbolic link, which is not followed"
+    );
+    // One that points nowhere is refused all the same, not taken for no file.
+    std::fs::remove_file(r.path().join(".montjoie/ignore")).unwrap();
+    std::os::unix::fs::symlink("nowhere", r.path().join(".montjoie/ignore")).unwrap();
+    assert_eq!(
+        ignore_refusal(&r, &["defs"], &default_ignore(&r)),
+        "it is a symbolic link, which is not followed"
+    );
+    // The file the user names may be a link; it is read.
+    std::fs::remove_file(r.path().join(".montjoie/ignore")).unwrap();
+    std::os::unix::fs::symlink("patterns", r.path().join(".montjoie/ignore")).unwrap();
+    let link = r.path().join(".montjoie/ignore");
+    let (mut cmd, _d) = run(&r, &["--ignore-file", link.to_str().unwrap(), "defs"]);
+    let out = cmd.assert().success();
+    assert!(
+        text(&out.get_output().stderr).ends_with(", 1 ignored\n"),
+        "{}",
+        text(&out.get_output().stderr)
+    );
+}
+
+#[test]
+fn an_ignore_file_that_is_not_a_regular_file_is_refused() {
+    let (r, _) = shop_repo();
+    std::fs::create_dir_all(r.path().join(".montjoie/ignore")).unwrap();
+    assert_eq!(
+        ignore_refusal(&r, &["defs"], &default_ignore(&r)),
+        "it is not a regular file"
+    );
+}
+
+#[test]
+fn an_oversized_ignore_file_is_refused() {
+    let (r, _) = shop_repo();
+    // One byte over the limit, all of it a comment.
+    let mut big = vec![b'#'; 1_048_576];
+    big.push(b'\n');
+    r.write(".montjoie/ignore", &big);
+    let reason = "it is larger than 1048576 bytes";
+    assert_eq!(ignore_refusal(&r, &["defs"], &default_ignore(&r)), reason);
+    // The same limit for the file the user names.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let flag_file = elsewhere.path().join("ignore");
+    std::fs::write(&flag_file, &big).unwrap();
+    let flag = flag_file.to_str().unwrap();
+    assert_eq!(
+        ignore_refusal(&r, &["--ignore-file", flag, "defs"], &flag_file),
+        reason
+    );
+    // Exactly the limit is read.
+    big.truncate(1_048_575);
+    big.push(b'\n');
+    r.write(".montjoie/ignore", &big);
+    let (mut cmd, _d) = run(&r, &["defs"]);
+    cmd.assert().success();
+}
+
 #[test]
 fn file_budget_failure_message() {
     let (r, _) = shop_repo();

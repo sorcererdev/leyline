@@ -96,7 +96,7 @@ impl Interner {
 }
 
 /// The leading paths of a path: none, the first component, ..., the whole path.
-fn prefixes(path: &str) -> Vec<String> {
+pub(crate) fn prefixes(path: &str) -> Vec<String> {
     let parts: Vec<&str> = path.split('/').collect();
     (0..=parts.len()).map(|c| parts[..c].join("/")).collect()
 }
@@ -404,6 +404,58 @@ pub(super) mod tests {
             path: paths[rng.below(paths.len())].to_string(),
             tiny: rng.below(3) == 0,
         }
+    }
+
+    /// Asking without using up, as the copy search does: the second side stays free.
+    #[derive(Default)]
+    struct Asking {
+        answer: std::collections::BTreeMap<At, At>,
+    }
+
+    impl Linker for Asking {
+        fn old_free(&self, at: At) -> bool {
+            !self.answer.contains_key(&at)
+        }
+        fn new_free(&self, _: At) -> bool {
+            true
+        }
+        fn link(&mut self, o: At, n: At) {
+            self.answer.insert(o, n);
+        }
+    }
+
+    #[test]
+    fn asking_without_using_up_is_scanning_every_candidate() {
+        let mut rng = Rng(23);
+        let mut answered = 0;
+        for round in 0..300 {
+            let (ns, nt) = (1 + rng.below(14), 1 + rng.below(14));
+            let sources: Vec<(Node, Vec<u8>)> = (0..ns)
+                .map(|i| (node(&mut rng, i % 4, i), vec![rng.below(3) as u8]))
+                .collect();
+            let targets: Vec<(Node, Vec<u8>)> = (0..nt)
+                .map(|i| (node(&mut rng, i % 3, 100 + i), vec![rng.below(3) as u8]))
+                .collect();
+            // The reference: for each source, the allowed target of its bucket that
+            // is first by (class, address).
+            let mut expected = std::collections::BTreeMap::new();
+            for (o, ob) in &sources {
+                let best = targets
+                    .iter()
+                    .filter(|(n, nb)| ob == nb && allowed(o, n))
+                    .map(|(n, _)| (class(o, n), n.at))
+                    .min();
+                if let Some((_, at)) = best {
+                    expected.insert(o.at, at);
+                }
+            }
+            let mut asking = Asking::default();
+            let mut work = 0;
+            link_by_class(&sources, &targets, &[], false, &mut asking, &mut work);
+            assert_eq!(asking.answer, expected, "round {round}");
+            answered += expected.len();
+        }
+        assert!(answered > 500, "{answered}");
     }
 
     #[test]

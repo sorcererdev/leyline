@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{Definition, Hash, Renames};
 
-use super::classes::Node;
+use super::classes::{self, Node};
 use super::renames::{for_definition, sort_modules};
 use super::state::{At, Link, State};
 use super::{GivenPair, MatchError};
@@ -393,7 +393,14 @@ impl State<'_, '_> {
 
     /// Step 7: for each new definition nothing continues, an old one that survives with
     /// the same kind and `shape` (for a container with members, the same `tree`; a tiny
-    /// one only of the same name or path), the first in candidate order.
+    /// one, measured with everything inside it, only of the same name or path), the
+    /// first in candidate order.
+    ///
+    /// The sources that survive are indexed once and each created definition asks the
+    /// index, as the linking passes do ([`classes::link_by_class`]), with the two
+    /// sides' roles exchanged: a created definition takes the first source of its best
+    /// class, and a source is never used up, so every created definition gets the one
+    /// that scanning all of them would give it.
     pub fn copies(&self) -> BTreeMap<At, At> {
         let content = |table: &super::state::Table, at: At| {
             let d = table.def(at);
@@ -403,30 +410,48 @@ impl State<'_, '_> {
                 d.shape
             }
         };
-        let mut surviving: BTreeMap<(bool, Key), Vec<At>> = BTreeMap::new();
+        let mut survivors = Vec::new();
         for o in self.old.all() {
             if self.old_link(o).is_some() {
                 let shell = self.old.has_members(o);
-                surviving
-                    .entry((shell, self.key(true, o, content(&self.old, o))))
-                    .or_default()
-                    .push(o);
+                let key = (shell, self.key(true, o, content(&self.old, o)));
+                survivors.push((self.old_node(o, true), vec![key]));
             }
         }
-        let mut copies = BTreeMap::new();
+        let mut created = Vec::new();
         for n in self.came() {
             let shell = self.new.has_members(n);
-            let best = surviving
-                .get(&(shell, self.key(false, n, content(&self.new, n))))
-                .into_iter()
-                .flatten()
-                .filter(|&&o| self.tiny_allows(o, n, shell))
-                .min_by_key(|&&o| self.order_key(o, n));
-            if let Some(&o) = best {
-                copies.insert(n, o);
-            }
+            let key = (shell, self.key(false, n, content(&self.new, n)));
+            created.push((self.new_node(n, true), vec![key]));
         }
-        copies
+        let mut copying = Copying::default();
+        let mut work = 0;
+        classes::link_by_class(&created, &survivors, &[], false, &mut copying, &mut work);
+        super::count(|w| w.probes += work);
+        copying.source
+    }
+}
+
+/// Finding copies' sources with [`classes::link_by_class`]: the created definitions
+/// are its first side, each done once it has a source; the survivors are its second,
+/// and stay free however many copies name them.
+#[derive(Default)]
+struct Copying {
+    /// Each created definition's source.
+    source: BTreeMap<At, At>,
+}
+
+impl classes::Linker for Copying {
+    fn old_free(&self, created: At) -> bool {
+        !self.source.contains_key(&created)
+    }
+
+    fn new_free(&self, _survivor: At) -> bool {
+        true
+    }
+
+    fn link(&mut self, created: At, survivor: At) {
+        self.source.insert(created, survivor);
     }
 }
 

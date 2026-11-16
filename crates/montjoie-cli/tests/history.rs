@@ -710,6 +710,49 @@ fn a_guessed_event_is_never_hidden() {
     );
 }
 
+/// A commit whose author line no parser accepts does not fail the history commands:
+/// its events are dated by its committer, or 1970-01-01 when that line is no better.
+#[test]
+fn a_commit_with_a_malformed_author_line_is_indexed_and_dated() {
+    let good = "Test <test@example.invalid> 1767232800 +0000";
+    let r = TestRepo::new();
+    r.write("a.py", "def f():\n    return 1\n");
+    let c1 = r.commit("c1");
+    let raw = |parent: &str, n: u32, author: &str, committer: &str| -> String {
+        r.write("a.py", format!("def f():\n    return {n}\n"));
+        r.git(&["add", "-A"]);
+        let tree = r.git(&["write-tree"]);
+        r.write(
+            ".git/raw-commit",
+            format!("tree {tree}\nparent {parent}\n{author}\n{committer}\n\nby hand\n"),
+        );
+        r.git(&[
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            "--literally",
+            ".git/raw-commit",
+        ])
+    };
+    let c2 = raw(&c1, 2, "author Broken Author", &format!("committer {good}"));
+    let c3 = raw(&c2, 3, "author Broken Author", "committer Nobody");
+    let id = lineage_id(&c1, "a.py", "f");
+    assert_eq!(
+        run(&r, &["lineage", "f", "--at", &c3]).stdout,
+        format!(
+            "lineage {}  a.py:f\n\
+             2026-01-01  {}  created as a.py:f\n\
+             2026-01-01  {}  body changed\n\
+             1970-01-01  {}  body changed\n",
+            id.short(),
+            &c1[..7],
+            &c2[..7],
+            &c3[..7]
+        )
+    );
+}
+
 #[test]
 fn a_hostile_file_name_is_escaped_in_human_output_and_exact_in_json() {
     let r = TestRepo::new();
