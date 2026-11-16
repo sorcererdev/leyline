@@ -28,9 +28,10 @@ jobs:
           MONTJOIE_REQUIRE_TOOLS: "1"
   corpus:
     runs-on: ubuntu-latest
-    # About 25 minutes on a hosted runner when the release build is not cached (the
-    # build is most of it; the tests take about 6 minutes on a 12-core machine): a
-    # run that takes three times that is stuck.
+    # An estimate, not a measurement on a hosted runner: the tests of this job take
+    # about 7 minutes on a 12-core machine (corpus 4, the invariants on the real
+    # histories 3), so about 25 minutes on 2 to 4 cores with the release build. A run
+    # that takes three times that is stuck.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4

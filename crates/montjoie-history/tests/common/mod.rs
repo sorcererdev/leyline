@@ -238,7 +238,10 @@ fn lists_pair(d: &SemanticDiff, from: &str, to: &str) -> bool {
 ///   that differ take part in a diff, so it never saw one end of the pair).
 /// - **guesses are marked**: when a guess carried the lineage from one end to the other
 ///   (an event with a score at a commit in the history of exactly one end), the entry
-///   that lists the definition, in whatever list, carries a score.
+///   that lists the definition, in whatever list, carries a score. This too is asked
+///   only where the diff saw both ends: when one of the two files is the same at both
+///   ends, the entry at the definition's address pairs it with another definition (the
+///   one that was at that address), and that pairing rests on no guess.
 pub fn diff_is_complete(
     repo: &Repo,
     store: &mut SqliteStore,
@@ -313,7 +316,10 @@ pub fn diff_is_complete(
             .map_err(|e| format!("events({}): {e}", lineage.short()))?
             .iter()
             .any(|e| e.guess.is_some() && in_a.contains(&e.commit) != in_b.contains(&e.commit));
-        if !guessed {
+        if !guessed
+            || untouched(parse_address(&from.address).0)?
+            || untouched(parse_address(&to.address).0)?
+        {
             continue;
         }
         let at = &to.address;
