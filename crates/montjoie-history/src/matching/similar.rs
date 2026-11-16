@@ -338,61 +338,22 @@ impl State<'_, '_> {
         let mut by_name: BTreeMap<(String, Hash), Vec<At>> = BTreeMap::new();
         let mut by_deep: BTreeMap<Hash, Vec<At>> = BTreeMap::new();
         for &n in &came {
-            let mut members = Vec::new();
-            for d in self.new.info(n).children.clone() {
-                let at = (n.0, d);
-                let def = self.new.def(at);
-                let (own, tree, shape) = (self.new.info(at).own.clone(), def.tree, def.shape);
-                by_tree.entry(tree).or_default().push(n);
-                let (shape, deep) = if self.new.has_members(at) {
-                    let deep: Vec<Hash> = self
-                        .new
-                        .deep(at, &Renames::default())?
-                        .into_iter()
-                        .collect();
-                    for &h in &deep {
-                        by_deep.entry(h).or_default().push(n);
+            let members = self.container_members(false, n, &base)?;
+            for m in &members {
+                by_tree.entry(m.tree).or_default().push(n);
+                match m.shape {
+                    Some(shape) => by_name.entry((m.own.clone(), shape)).or_default().push(n),
+                    None => {
+                        for &h in &m.deep {
+                            by_deep.entry(h).or_default().push(n);
+                        }
                     }
-                    (None, deep)
-                } else {
-                    by_name.entry((own.clone(), shape)).or_default().push(n);
-                    (Some(shape), Vec::new())
-                };
-                members.push(Member {
-                    own,
-                    tree,
-                    shape,
-                    deep,
-                    size: self.new.info(at).whole_size,
-                });
+                }
             }
             theirs.insert(n, members);
         }
         for &o in &gone {
-            let sep = self.old.separator(o.0);
-            let mut ours = Vec::new();
-            for c in self.old.info(o).children.clone() {
-                let at = (o.0, c);
-                let (shape, deep) = if self.old.has_members(at) {
-                    let mut deep: Vec<Hash> = Vec::new();
-                    deep.extend(self.old.deep(at, &base)?);
-                    deep.extend(self.old.deep(at, &Renames::default())?);
-                    deep.sort();
-                    deep.dedup();
-                    (None, deep)
-                } else {
-                    let ids = self.old.identifiers(at)?.to_vec();
-                    let r = for_definition(&base, &ids, sep);
-                    (self.old.shape_under(at, &r)?, Vec::new())
-                };
-                ours.push(Member {
-                    own: self.old.info(at).own.clone(),
-                    tree: self.old.def(at).tree,
-                    shape,
-                    deep,
-                    size: self.old.info(at).whole_size,
-                });
-            }
+            let ours = self.container_members(true, o, &base)?;
             let mut partners: Vec<At> = Vec::new();
             for m in &ours {
                 partners.extend(by_tree.get(&m.tree).into_iter().flatten());
@@ -425,6 +386,83 @@ impl State<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The direct members of the container `at` on one side as container scoring sees
+    /// them. On the old side a member's `shape` is taken under `base` and its hashes
+    /// all the way down under `base` and plainly; on the new side plainly.
+    fn container_members(
+        &mut self,
+        old: bool,
+        at: At,
+        base: &Renames,
+    ) -> Result<Vec<Member>, MatchError> {
+        let side = if old { &mut self.old } else { &mut self.new };
+        let sep = side.separator(at.0);
+        let mut out = Vec::new();
+        for c in side.info(at).children.clone() {
+            let m = (at.0, c);
+            let (shape, deep) = if side.has_members(m) {
+                let mut deep: Vec<Hash> = Vec::new();
+                if old {
+                    deep.extend(side.deep(m, base)?);
+                }
+                deep.extend(side.deep(m, &Renames::default())?);
+                deep.sort();
+                deep.dedup();
+                (None, deep)
+            } else if old {
+                let ids = side.identifiers(m)?.to_vec();
+                let r = for_definition(base, &ids, sep);
+                (side.shape_under(m, &r)?, Vec::new())
+            } else {
+                (Some(side.def(m).shape), Vec::new())
+            };
+            out.push(Member {
+                own: side.info(m).own.clone(),
+                tree: side.def(m).tree,
+                shape,
+                deep,
+                size: side.info(m).whole_size,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The score pass 3 would give the pair `o`, `n`, or `None` where it does not score
+    /// one: a definition without members needs both ends not tiny; a container needs
+    /// both ends with members and not tiny with everything inside, and shared members'
+    /// sizes summing to at least [`MIN_SIZE`]. It checks no kinds, thresholds or
+    /// whether the ends are free.
+    #[allow(dead_code)] // asked for by the pass that follows this one
+    pub(super) fn pair_score(&mut self, o: At, n: At) -> Result<Option<f64>, MatchError> {
+        match (self.old.has_members(o), self.new.has_members(n)) {
+            (false, false) => {
+                if self.old.tiny(o, false) || self.new.tiny(n, false) {
+                    return Ok(None);
+                }
+                let floor = self.old.def(o).skeleton == self.new.def(n).skeleton;
+                let a = self.old.shingles(o)?.to_vec();
+                let b = self.new.shingles(n)?;
+                let score = similarity(&a, b);
+                Ok(Some(if floor {
+                    score.max(SKELETON_FLOOR)
+                } else {
+                    score
+                }))
+            }
+            (true, true) => {
+                if self.old.tiny(o, true) || self.new.tiny(n, true) {
+                    return Ok(None);
+                }
+                let base = self.book.current();
+                let ours = self.container_members(true, o, &base)?;
+                let theirs = self.container_members(false, n, &base)?;
+                let (score, size) = overlap(&ours, &theirs);
+                Ok((size >= u64::from(MIN_SIZE)).then_some(score))
+            }
+            _ => Ok(None),
+        }
     }
 }
 
@@ -546,10 +584,44 @@ mod tests {
     use std::cmp::Reverse;
     use std::collections::BTreeSet;
 
+    use montjoie_lang::{Budget, Renames, for_path, parse_file};
+
     use super::{Best, Scored};
     use crate::matching::classes::tests::Rng;
-    use crate::matching::state::At;
-    use crate::params::SIMILAR_CANDIDATES;
+    use crate::matching::state::{At, State};
+    use crate::matching::{Side, SideFile};
+    use crate::params::{SIMILAR_CANDIDATES, SKELETON_FLOOR};
+
+    fn side<'a>(files: &[(&str, &'a str)]) -> Side<'a> {
+        Side {
+            files: files
+                .iter()
+                .map(|(path, source)| SideFile {
+                    path: path.to_string(),
+                    parsed: parse_file(
+                        for_path(path).unwrap(),
+                        source.as_bytes(),
+                        Budget::unlimited(),
+                    )
+                    .unwrap(),
+                    lineages: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The definition called `name` (not a module) on one side.
+    fn find(st: &State, old: bool, name: &str) -> At {
+        let table = if old { &st.old } else { &st.new };
+        table
+            .all()
+            .find(|&at| !table.is_module(at) && table.def(at).name == name)
+            .unwrap_or_else(|| panic!("no definition {name}"))
+    }
+
+    const TOTAL: &str = "def total(items, rate):\n    result = 0\n    for item in items:\n        result = result + item.price * rate\n    return result\n";
+    const SUMMED: &str = "def summed(items, rate):\n    result = 0\n    for item in items:\n        result = result + item.price * rate\n        log(result)\n    return result\n";
+    const TOTAL_RENAMED: &str = "def total_again(items, rate):\n    result = 0\n    for item in items:\n        result = result + item.price * rate\n    return result\n";
 
     fn pair(o: usize, n: usize, score: f64) -> Scored {
         let (o, n): (At, At) = ((0, o), (0, n));
@@ -659,5 +731,89 @@ mod tests {
         // Both happen: with a best partner each, nothing changes; among ties, some
         // definition past the bound runs out of kept candidates.
         assert!(same >= 6 && differ >= 1, "same {same}, differ {differ}");
+    }
+
+    #[test]
+    fn pair_score_is_what_the_pass_links_at() {
+        let (old, new) = (side(&[("a.py", TOTAL)]), side(&[("a.py", SUMMED)]));
+        let mut asked = State::new(&old, &new, Renames::default());
+        let (o, n) = (find(&asked, true, "total"), find(&asked, false, "summed"));
+        let score = asked.pair_score(o, n).unwrap().expect("scored");
+        let mut ran = State::new(&old, &new, Renames::default());
+        ran.similar().unwrap();
+        let link = ran.old_link(o).expect("pass 3 links the pair");
+        assert_eq!(link.other, n);
+        assert_eq!(link.guess, Some(score));
+        assert!((0.55..1.0).contains(&score), "{score}");
+    }
+
+    #[test]
+    fn pair_score_of_equal_skeletons_is_at_least_the_floor() {
+        // Same skeleton (every identifier renamed alike), but the shingles share too little for
+        // the plain score to reach the floor.
+        let other = "def tally(xs, k):\n    acc = 0\n    for e in xs:\n        acc = acc + e.cost * k\n    return acc\n";
+        let (old, new) = (side(&[("a.py", TOTAL)]), side(&[("a.py", other)]));
+        let mut st = State::new(&old, &new, Renames::default());
+        let (o, n) = (find(&st, true, "total"), find(&st, false, "tally"));
+        assert_eq!(st.old.def(o).skeleton, st.new.def(n).skeleton);
+        let (a, b) = (
+            st.old.shingles(o).unwrap().to_vec(),
+            st.new.shingles(n).unwrap(),
+        );
+        let plain = montjoie_lang::similarity(&a, b);
+        assert!(plain < SKELETON_FLOOR, "{plain}");
+        assert_eq!(st.pair_score(o, n).unwrap(), Some(SKELETON_FLOOR));
+        // An identical body scores above the floor, unlifted.
+        let same = side(&[("a.py", TOTAL_RENAMED)]);
+        let mut st = State::new(&old, &same, Renames::default());
+        let (o, n) = (find(&st, true, "total"), find(&st, false, "total_again"));
+        assert_eq!(st.pair_score(o, n).unwrap(), Some(1.0));
+    }
+
+    #[test]
+    fn a_tiny_end_is_unscored() {
+        let (old, new) = (side(&[("a.py", "x = 1\n")]), side(&[("a.py", TOTAL)]));
+        let mut st = State::new(&old, &new, Renames::default());
+        let (o, n) = (find(&st, true, "x"), find(&st, false, "total"));
+        assert!(st.old.tiny(o, false));
+        assert_eq!(st.pair_score(o, n).unwrap(), None);
+        // And a tiny new end against a long old one.
+        let mut st = State::new(&new, &old, Renames::default());
+        let (o, n) = (find(&st, true, "total"), find(&st, false, "x"));
+        assert_eq!(st.pair_score(o, n).unwrap(), None);
+    }
+
+    const THREE: &str = "class Shop:\n    def first(self, items):\n        return [i.price * 2 for i in items if i.ok]\n    def second(self, items):\n        return sum(i.price for i in items if i.ok)\n    def third(self, items):\n        return max(i.price for i in items)\n";
+
+    #[test]
+    fn a_container_against_a_definition_without_members_is_unscored() {
+        let (old, new) = (side(&[("a.py", THREE)]), side(&[("a.py", TOTAL)]));
+        let mut st = State::new(&old, &new, Renames::default());
+        let (o, n) = (find(&st, true, "Shop"), find(&st, false, "total"));
+        assert!(st.old.has_members(o) && !st.new.has_members(n));
+        assert_eq!(st.pair_score(o, n).unwrap(), None);
+    }
+
+    #[test]
+    fn containers_score_by_shared_members() {
+        let kept = "class Store:\n    def first(self, items):\n        return [i.price * 2 for i in items if i.ok]\n    def second(self, items):\n        return sum(i.price for i in items if i.ok)\n    def third(self, items):\n        return min(i.cost for i in items)\n";
+        let (old, new) = (side(&[("a.py", THREE)]), side(&[("a.py", kept)]));
+        let mut st = State::new(&old, &new, Renames::default());
+        let (o, n) = (find(&st, true, "Shop"), find(&st, false, "Store"));
+        assert_eq!(st.pair_score(o, n).unwrap(), Some(2.0 / 3.0));
+        // Sharing only a small member, though neither class is small, is unscored.
+        let big = "    def {}(self, items):\n        return [i.price * 2 for i in items if i.ok and i.cost > 3]\n";
+        let other =
+            "    def {}(self, items):\n        return {i.name: i for i in items if i.ready}\n";
+        let small = "class {}:\n    def f(self):\n        return 1\n";
+        let (src_old, src_new) = (
+            small.replace("{}", "A") + &big.replace("{}", "g"),
+            small.replace("{}", "B") + &other.replace("{}", "h"),
+        );
+        let (few_old, few_new) = (side(&[("a.py", &src_old)]), side(&[("a.py", &src_new)]));
+        let mut st = State::new(&few_old, &few_new, Renames::default());
+        let (o, n) = (find(&st, true, "A"), find(&st, false, "B"));
+        assert!(!st.old.tiny(o, true) && !st.new.tiny(n, true));
+        assert_eq!(st.pair_score(o, n).unwrap(), None);
     }
 }
