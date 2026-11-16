@@ -988,6 +988,27 @@ pub struct ChangedDef {
 pub fn semantic_diff<S: Store + LineageStore>(repo: &Repo, store: &mut S, a: &CommitId, b: &CommitId, options: &Options) -> Result<SemanticDiff, Error>;
 ```
 
+**Amended during the build.** The interface and the category table below were changed after the first review, which showed the table could hide a rename or a move behind another category. Where this block differs from the text below it, this block wins.
+
+```rust
+pub struct SemanticDiff {
+    pub added: Vec<String>, pub removed: Vec<String>,
+    pub changed: Vec<ChangedDef>,
+    pub reordered: Vec<ReorderedDef>,
+    pub moved: Vec<MovedDef>,
+    pub references_updated: Vec<String>,        // address unchanged, or carried by its container
+    pub formatting_only_files: u32,
+}
+pub struct ReorderedDef { pub address: String, pub from: Option<String>, pub guess: Option<f64> }
+pub struct MovedDef { pub from: String, pub to: String, pub references_updated: bool, pub guess: Option<f64> }
+```
+
+- *Moved* takes a pair whose address differs, that is not carried by its container, and whose content event is none or `references_updated`; the flag is true when the event is `references_updated`, or when there is no event and the two `shape` hashes differ.
+- *Carried* (`moved_with_parent`) suppresses only the moved category: a carried definition is still reported under changed or reordered, with `from`, and counted under references updated.
+- A pair's `guess` is the matcher's score, or for a pair that shares a lineage the lowest guess among that lineage's events in the history of exactly one end. Guessed pairs are given to `match_with` as guesses and supply no rename (Task 11b).
+- `members_changed` (Task 11b) is not a content change.
+- JSON: `reordered` objects have `address`, `from`, `guess`; `moved` objects have `from`, `to`, `references_updated`, `guess`. Human: `members reordered, was ADDRESS`; `A -> B  (references updated)`; `1 file` in the singular.
+
 **Pairing** (design 7). Index the history reachable from both commits. Take `changed_paths(a, b)` restricted to language files not ignored. Definitions at `a` and `b` in those files that share a lineage are paired. What is left unpaired on each side goes through `match_commit`'s steps 1 to 7 between the two trees (step 1 pairs a definition whose address exists at both ends but whose lineages differ, such as one deleted and later restored), with the renames implied by the lineage pairs as the starting `Renames`. (This second step is what pairs a function deleted and later restored.) This is `match_with` from Task 8, given the lineage pairs.
 
 **Categories.** Each pair, and each unpaired definition, lands in exactly one, tested in this order:
@@ -1065,6 +1086,154 @@ git add -A && git commit -m "feat: montjoie diff, the semantic diff between two 
 
 ---
 
+### Task 11b: Event precision
+
+Added during the build, from two concerns the diff's implementer raised and its reviewer
+confirmed. Three changes to what a content event says, then their consequences in the
+`lineage` and `diff` commands.
+
+**Files:**
+- Modify: `crates/montjoie-lang/src/parsed.rs` (and `normalize.rs` if the walker needs a flag)
+- Modify: `crates/montjoie-store/src/lineage.rs` (`EventKind`), `sqlite_lineage.rs` if a schema version must move
+- Modify: `crates/montjoie-history/src/matching/{mod,events,state}.rs`, `src/params.rs`, `src/diff.rs`, `src/lineage/merge.rs` (the set of content events only), `src/lineage/commit.rs` only where it calls the matcher
+- Modify: `crates/montjoie-cli/src/{lineage,diff,render}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/montjoie-lang/tests/` (or the unit tests beside `parsed.rs`), `crates/montjoie-history/tests/{matching,lineage,diff}.rs`, `crates/montjoie-cli/tests/history.rs`
+
+#### Part A. A guessed link never supplies a rename
+
+Today `match_with` treats every given pair as certain and records the rename it shows.
+The diff gives it pairs that share a lineage, including pairs whose lineage was carried
+across by a guess. So a rename the engine is not sure of (`total -> net_total`, a function
+renamed and edited in one commit) is used to explain other definitions, and a definition
+whose `obj.total` became `obj.net_total` lands under "references updated only", which is
+a count. A real change is hidden on the strength of a guess. `match_commit` already has
+the right rule for its own guesses: step-6 links record no rename.
+
+```rust
+/// A pair already known before matching.
+pub struct GivenPair {
+    pub old: (usize, usize),
+    pub new: (usize, usize),
+    /// Some when the link is a guess. A guessed pair records no rename, and its Outcome
+    /// carries this score (the lower, if the matcher has its own).
+    pub guess: Option<f64>,
+}
+pub fn match_with(old: &Side, new: &Side, paired: &[GivenPair], renames: Renames) -> Result<Matching, MatchError>;
+```
+
+`semantic_diff` passes each lineage pair with the guess it already computes for it (the
+lowest guess among the lineage's events in the history of exactly one end), and takes the
+pair's guess from the `Outcome`.
+
+#### Part B. "References updated" is judged identifier by identifier
+
+Today the event is `references_updated` only when substituting the renames everywhere in
+the old text gives the new text. Renames are by name, so one unrelated identifier with the
+same name defeats it: with `total -> net_total` recorded and a caller that still reads
+`invoice.total` while its call to `fmt` became `format_amount`, the substitution turns
+`invoice.total` into `invoice.net_total`, the texts differ, and the caller comes out
+`identifiers_changed` with an empty list.
+
+Rule, in `events.rs`'s content event, in this order:
+1. shapes equal: no content event;
+2. the existing own-rename check: no content event;
+3. the old `shape_under(renames)` equals the new shape: `references_updated`;
+4. **new:** the skeletons are equal, and every pair of `identifiers()` that differs
+   position by position is a recorded name rename (`renames.names` holds old -> new):
+   `references_updated`;
+5. the skeletons are equal: `identifiers_changed`, with the differing pairs less those in
+   `renames`, as now;
+6. otherwise `body_changed`.
+
+#### Part C. `members_changed`
+
+A container's `shape` holds a `$hole` for each member, so a file or class that gains or
+loses a member has a different `shape` and today gets `body_changed`. In `lineage` every
+file reads "body changed" each time a function is added; in `diff` every such file is
+listed under Changed, beside the added function itself.
+
+- `montjoie-lang`: a new question on `ParsedFile`,
+  `pub fn shell_under(&self, index: usize, renames: &Renames) -> Result<Option<Hash>, OverBudget>`:
+  the hash of the definition's `shape` text under the renames with every run of adjacent
+  `$hole` siblings written as one. (Adjacent means consecutive in the normalised text; a
+  comment between two members is already dropped, so they are adjacent.) It has its own
+  hash flavour, so it never equals a `shape`. It is not stored.
+- `montjoie-store`: `EventKind::MembersChanged`, string `members_changed`.
+- `events.rs`: for a definition that has members on either side and whose shapes differ,
+  before rules 3 to 6 above: if the old `shell_under(no renames)` equals the new one, the
+  content event is `members_changed`; if the old `shell_under(renames)` equals the new
+  `shell_under(no renames)`, it is `references_updated`. Otherwise rules 3 to 6 as they
+  are. A member added between two statements where no member stood changes the shell and
+  stays `body_changed`: the interleaving of code and definitions did change.
+- `lineage/merge.rs`: `members_changed` joins the content events that a merge drops when a
+  parent already holds the lineage with that `shape`.
+- `params.rs`: a new constant `EVENTS_VERSION: u32 = 2`, added at the end of
+  `fingerprint()`, so stores built before this recompute their lineages.
+- `montjoie lineage`: prints `members changed`; like `references updated`, the line is
+  shown only with `--all`. JSON carries every event as before.
+- `montjoie diff`: `members_changed` is not a content change. A pair whose only content
+  event is `members_changed` is unchanged, or moved when its address differs and it is
+  not carried. The moved entry's `references_updated` flag becomes: true when the content
+  event is `references_updated`, or when there is no content event and the two `shape`
+  hashes differ; false otherwise (so a moved container that only gained a member is not
+  flagged).
+
+#### Tests
+
+```rust
+// lang
+#[test] fn shell_ignores_how_many_members_stand_together()     // class with 1 method vs 3 methods: equal shell, different shape
+#[test] fn shell_sees_a_member_added_where_none_stood()        // stmt; stmt  ->  stmt; def; stmt : different shell
+#[test] fn shell_sees_a_statement_moved_across_a_member()
+#[test] fn shell_under_renames_follows_a_renamed_name()
+#[test] fn shell_of_a_definition_without_members_changes_with_its_body()
+// matching
+#[test] fn adding_a_method_is_members_changed_on_the_class()
+#[test] fn adding_a_function_is_members_changed_on_the_module()
+#[test] fn adding_a_function_and_an_import_is_body_changed_on_the_module()
+#[test] fn removing_a_member_is_members_changed()
+#[test] fn a_guessed_given_pair_records_no_rename()             // Part A, through match_with
+#[test] fn a_certain_given_pair_still_records_its_rename()
+#[test] fn an_unrelated_identifier_of_the_same_name_does_not_defeat_references_updated()   // Part B: the invoice.total case
+#[test] fn a_renamed_reference_beside_a_real_identifier_change_is_identifiers_changed()   // Part B must not swallow a real change: one pair is a rename, another is not -> identifiers_changed listing only the other
+// lineage
+#[test] fn a_file_gaining_a_function_records_members_changed()
+#[test] fn changing_the_events_version_recomputes()             // or assert the fingerprint lists EVENTS_VERSION last
+// diff
+#[test] fn a_file_that_gains_a_function_is_not_listed_as_changed()      // only the function, under Added
+#[test] fn a_guessed_rename_does_not_hide_a_reference_change()          // Part A end to end: obj.total -> obj.net_total is under changed
+#[test] fn a_moved_class_that_gained_a_method_is_moved_and_not_flagged()
+// cli
+#[test] fn lineage_hides_members_changed_without_all()
+```
+
+Update every existing expected output these changes move (matching tests, lineage tests,
+the CLI goldens, the README examples and the tests that assert them), and say in the
+report which moved and why. An existing expectation that moves for a reason not in this
+brief is a finding: stop and report it.
+
+#### Measure and report (no assertions)
+
+Release build, both corpora (`target/corpora/httpx`, `target/corpora/olifant`, read-only,
+store under `target/`): full-history index time and event counts by kind before and after
+(how many `body_changed` became `members_changed`; any other kind that moved, and why);
+the httpx `0.23.0..0.28.1` diff's category counts before and after (Changed was 553).
+Zero lost and zero shared lineages must still hold.
+
+- [ ] Step 1: write the failing tests
+- [ ] Step 2: run them; expect failures
+- [ ] Step 3: implement, part by part (A, B, C), running the focused tests as you go
+- [ ] Step 4: run the whole suite; expect PASS
+- [ ] Step 5: document (`docs/json.md`: the new kind, the `lineage --all` rule, the moved flag's wording, which the last review found narrower than the rule: it is set when the text differs only by renamed names, the definition's own rename included; `README.md` examples regenerated) and commit
+
+```bash
+git add crates docs/json.md README.md && git commit -m "feat: members changed, and guesses never supply a rename"
+```
+
+**Amended after its review.** Part C's first rule (a "shell" hash with each run of adjacent holes written as one) let a statement move across a member unseen. It was replaced: `members_changed` means the two `shape` texts are equal once the holes of the members that came and went are left out (`ParsedFile::shape_without(index, without, renames)`, equal to `shape_under` when `without` is empty; a node left with no content is left out too). Under it, a member added between two statements is `members_changed`, and a statement moved across a member is `body_changed`.
+
+---
+
 ### Task 12: `montjoie dupes`
 
 **Files:**
@@ -1108,6 +1277,97 @@ The last line is always printed (`0 groups, 0 definitions, 0 items duplicated`);
 
 ```bash
 git add -A && git commit -m "feat(cli): montjoie dupes"
+```
+
+---
+
+**Task 12, amended during the build.** In `dupes` a definition's size is its whole size (its own plus everything inside it): the minimum, the ordering, the total and the display all use it, because a class's stored `size` covers only its header. A group is left out only when every member is inside a container that is itself in a group; otherwise all members are listed and the nested ones count as one in the weight. The summary line uses the singular for a count of one.
+
+---
+
+### Task 12b: A copy's source, wherever it is
+
+Added during the build. Design 6.3: "A definition that still exists is never the source of
+a move. If a new definition equals a surviving one, the new one is `created` with
+`copied from`." The matcher only sees the files a commit touches, so today a copy is
+recognised only when the commit also touches the file it was copied from. The usual copy
+(a function pasted into a new file, the original's file untouched) is `created` with no
+`copied_from`. This task finds the source among the files the commit did not touch.
+
+**Files:**
+- Modify: `crates/montjoie-store/src/lib.rs` (the `Store` trait), `sqlite.rs` (an index on `tree`; the schema version moves, the store is a cache), `tests/`
+- Create: `crates/montjoie-history/src/lineage/copies.rs`
+- Modify: `crates/montjoie-history/src/lineage/{mod,commit}.rs`
+- Test: `crates/montjoie-history/tests/lineage.rs`, `crates/montjoie-cli/tests/history.rs` (one test through the binary)
+
+**Interfaces:**
+- Produces, on `Store`:
+
+```rust
+/// Every cached definition with this `tree` hash, as (blob, language, index), in a fixed
+/// order (blob bytes, then language, then index).
+fn defs_with_tree(&self, tree: &Hash) -> Result<Vec<(Vec<u8>, String, u32)>, StoreError>;
+```
+
+(Use the crate's own id types where it has them; the shape above is the content.)
+
+**The rule.** After a commit's definitions are matched (and, at a merge, after the merge
+rules have run), for each definition that is `created` with no `copied_from` and that did
+not take a lineage from another parent:
+
+1. Candidates are the definitions whose `tree` equals its `tree`, of the same kind, that
+   are **in the first parent's tree in a file this commit leaves unchanged**, not ignored,
+   of a language the engine reads. (Files the commit changed were already seen by the
+   matcher; their answer stands.) A module is never a candidate and never a copy.
+2. A tiny definition (`size < MIN_SIZE`) is a copy only of a candidate with the same full
+   name. This is the matcher's tiny rule; without it every `X = 0` would be a copy.
+3. Among several candidates choose: the same full name; then the longest common leading
+   path with the copy's path; then the smaller (path, index).
+4. `copied_from` is the chosen candidate's lineage, read from the first parent's state of
+   its file.
+
+`tree` is used for every definition, with or without members: for a container it covers
+the members (two classes are copies only if their members are); for a definition without
+members equal `tree` means equal `shape`.
+
+**Finding candidates without scanning the tree for nothing.** Ask the store for
+`defs_with_tree` first. Only when it returns something other than the definition itself
+does the commit need the first parent's path-to-blob listing (`files_at`, or whatever the
+root commit already uses), read once per commit and only then. The store holds blobs from
+every indexed commit, including branches that are not ancestors of this one; a candidate
+counts only if its blob is at some path in the first parent's tree, so the answer does not
+depend on what else has been indexed.
+
+**The event.** The `created` event carries `copied_from` as it does today when the matcher
+finds the source. Nothing else changes: the original has no event.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+// store
+#[test] fn defs_with_tree_finds_every_holder_in_a_fixed_order()
+// lineage.rs
+#[test] fn a_copy_into_a_new_file_names_its_untouched_source()        // a.py untouched, b.py new with the same function: created, copied_from a.py's lineage
+#[test] fn a_copied_class_needs_the_same_members_to_be_a_copy()       // same header, one method differs: no copied_from
+#[test] fn a_tiny_copy_needs_the_same_name()                          // X = 0 in a.py; Y = 0 added in b.py: none. X = 0 added in b.py: copied
+#[test] fn a_source_in_an_ignored_file_is_not_a_source()
+#[test] fn among_several_sources_the_same_name_then_the_nearest_path_wins()
+#[test] fn a_source_on_an_unmerged_branch_is_not_a_source()           // the same function exists only on branch B; main adds it: no copied_from, whether B was indexed first or not
+#[test] fn a_copy_made_at_a_merge_names_a_source_in_the_first_parents_tree()
+#[test] fn a_moved_function_is_not_a_copy()                           // the source is gone in this commit: moved, as before
+#[test] fn a_commit_with_nothing_created_reads_no_tree()              // a test-only counter of tree listings stays put
+// cli
+#[test] fn lineage_says_copied_from_an_untouched_file()               // exact output: created as b.py:f, copied from a.py:f
+```
+
+- [ ] **Step 2: Run them; expect failures**
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run the whole suite, the generated histories included; expect PASS.** If the generated-history sweep fails, that is a finding: report the seed and script.
+- [ ] **Step 5: Measure and report (no assertions).** Release build, both corpora, store under `target/`: full-history index time before and after, how many `created` events carry `copied_from` before and after, and how many commits needed the tree listing. If indexing slows by more than about a tenth, say where the time goes.
+- [ ] **Step 6: Commit**
+
+```bash
+git add crates/montjoie-store crates/montjoie-history crates/montjoie-cli && git commit -m "feat(history): a copy names its source in files the commit did not touch"
 ```
 
 ---

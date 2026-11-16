@@ -203,6 +203,8 @@ list of **events**, each tied to the commit that caused it:
 | body changed | `shape` changed and `skeleton` changed |
 | identifiers changed | `shape` changed, `skeleton` did not; carries the renaming, for example `total -> amount` |
 | references updated | `shape` changed only by names that were themselves renamed in this commit |
+| members changed | a container whose two versions are equal once the members it gained or lost are left out; hidden by default (added in part 2) |
+| reordered | a container whose continuing members are in a different order (decision 7) |
 | renamed | the definition's own name changed |
 | moved | its file or its container changed |
 | moved with parent | its container was renamed or moved; hidden by default |
@@ -210,6 +212,11 @@ list of **events**, each tied to the commit that caused it:
 
 One commit can produce several events for a lineage (moved, renamed and body changed).
 Any event may carry `guess` with a score (section 6, pass 3).
+
+Three properties hold at every commit, and are tested on generated histories (added in
+part 2): a lineage is at one address; a lineage a parent holds is either still held or has
+a `deleted` in the commit's history; and the lineages and events seen from a commit depend
+only on that commit's history, not on the order anything was indexed in.
 
 ## 6. Building lineages
 
@@ -283,7 +290,9 @@ Rules that keep matching honest and deterministic:
 - When several candidates tie, prefer the same name, then the same file, then the
   lexically nearest path. Remaining ties break on address order.
 - A definition that still exists is never the source of a move. If a new definition
-  equals a surviving one, the new one is `created` with `copied from`.
+  equals a surviving one, the new one is `created` with `copied from`. The surviving one
+  is looked for in the files the commit touched and, through the store, in the files it
+  did not (part 2), since a copy's original is usually in an untouched file.
 - Equal `shape` alone does not link two tiny definitions across both a rename and a
   move. Below a minimum size (the builder tunes it on the labelled set) such a pair
   needs the same name or the same file. The name is the full name within the file,
@@ -292,6 +301,22 @@ Rules that keep matching honest and deterministic:
 
 The similarity measure, the threshold and the minimum size are the builder's calls, under
 the acceptance bar in section 11.
+
+**Renames come only from certain links** (part 2). A link made as a guess never supplies a
+rename, in indexing or in the diff: otherwise a change elsewhere could be explained away as
+"references updated" on the strength of a guess.
+
+**Merges** (settled in part 2). A commit is matched against its first parent. At a merge:
+
+- a file equal to another parent's takes that parent's state, and a definition whose
+  address a parent already holds continues that parent's lineage;
+- an event says only what no parent already says: a move is not repeated when a parent
+  holds the lineage at that address, nor a content change when a parent holds it with that
+  content. A merge that takes one side's version therefore records nothing;
+- the first parent's holder keeps a lineage; anything else that would take the same
+  lineage is `created`;
+- a lineage a parent holds and the merge does not carry gets `deleted`, unless that
+  parent's side already recorded it.
 
 ## 7. Semantic diff
 
@@ -306,11 +331,18 @@ category:
 | Category | Rule | Shown by default |
 |---|---|---|
 | added, removed | unpaired | yes |
-| changed in meaning | `shape` differs after the rename map is applied; sub-labelled `body changed` or `identifiers changed: a -> b` | yes |
+| changed in meaning | `shape` differs after the rename map is applied; sub-labelled `body changed` or `identifiers changed: a -> b`; says where it was when its address differs | yes |
+| reordered | a container whose continuing members are in a different order; says where it was when its address differs | yes |
 | changed through a dependency | `shape` equal or references updated, `meaning` differs | yes, grouped by cause |
-| moved or renamed, content identical | address differs, `shape` equal | yes |
-| references updated only | differs only by renamed names | count only |
-| formatting, comments and docs only | blob differs, no `shape` differs | count of files only |
+| moved or renamed | address differs and it is not merely carried by its container; content identical, or marked `references updated` when it differs only by renamed names | yes |
+| references updated only | address unchanged (or carried); differs only by renamed names | count only |
+| formatting, comments and docs only | blob differs, nothing above applies | count of files only |
+
+An address change and a content change are separate facts, and no entry hides either
+(amended in part 2: the first table gave each pair one category, which could hide a rename
+behind "reordered"). A container that only gained or lost members is not "changed"; its
+new or removed members are listed themselves. Any entry that rests on a guess carries its
+score.
 
 "Changed through a dependency" needs the dependency half at both commits. Its entries are
 grouped by root cause: the nearest directly changed definitions they depend on, each with
@@ -420,7 +452,7 @@ fix.
 | `montjoie diff A [B] [--all] [--no-deps]` | Semantic diff. `B` defaults to `HEAD` |
 | `montjoie defs [PATH] [--at REV]` | List definitions with their kinds and hashes |
 | `montjoie show ADDRESS-OR-HASH [--at REV]` | One definition: hashes, lineage id, flags, its normalised form, and its references when known |
-| `montjoie dupes [--at REV]` | Definitions with equal `shape` in different lineages, above the minimum size |
+| `montjoie dupes [PATH] [--at REV]` | Groups of definitions with equal `tree` (so a class is a copy only if its members are), above the minimum size, counting a definition's size with everything inside it |
 | `montjoie doctor` | The repository, the store's state and schema version, and each language's indexer |
 
 `lineage`, `diff`, `defs`, `show` and `dupes` index whatever history they need first,
