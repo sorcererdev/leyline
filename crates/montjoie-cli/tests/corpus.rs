@@ -1615,3 +1615,336 @@ fn report_history_timings() {
         );
     }
 }
+
+// ---- Listing the links one engine makes and another does not ----
+
+/// A link: an event that continues a definition from another address.
+#[derive(Clone, Debug, PartialEq)]
+struct LinkRow {
+    commit: String,
+    from: String,
+    to: String,
+    /// The similarity score when the link was a guess; `None` when it was certain.
+    guess: Option<f64>,
+}
+
+/// The address of the definition that holds `address`, when it is a member (the part
+/// before the last `.` of the name).
+fn container_of(address: &str) -> Option<&str> {
+    let colon = address.find(':')?;
+    let dot = address[colon..].rfind('.')? + colon;
+    Some(&address[..dot])
+}
+
+/// The rows with those whose container's link is also in the list left out: a member
+/// moves with its container, and one line says it.
+fn without_carried(rows: Vec<LinkRow>) -> Vec<LinkRow> {
+    let keys: BTreeSet<(String, String, String)> = rows
+        .iter()
+        .map(|r| (r.commit.clone(), r.from.clone(), r.to.clone()))
+        .collect();
+    let carried = |r: &LinkRow| {
+        let (mut from, mut to) = (r.from.as_str(), r.to.as_str());
+        while let (Some(f), Some(t)) = (container_of(from), container_of(to)) {
+            if keys.contains(&(r.commit.clone(), f.to_string(), t.to_string())) {
+                return true;
+            }
+            (from, to) = (f, t);
+        }
+        false
+    };
+    rows.iter().filter(|r| !carried(r)).cloned().collect()
+}
+
+/// The links in `current` that `base` lacks, and the links in `base` that `current`
+/// lacks, by commit, from and to (a different score alone is neither). Each is sorted
+/// by commit, then `to`, then `from`.
+fn new_and_lost(base: &[LinkRow], current: &[LinkRow]) -> (Vec<LinkRow>, Vec<LinkRow>) {
+    let key = |r: &LinkRow| (r.commit.clone(), r.from.clone(), r.to.clone());
+    let only = |a: &[LinkRow], b: &[LinkRow]| {
+        let in_b: BTreeSet<_> = b.iter().map(key).collect();
+        let mut seen = BTreeSet::new();
+        let mut out: Vec<LinkRow> = a
+            .iter()
+            .filter(|r| !in_b.contains(&key(r)) && seen.insert(key(r)))
+            .cloned()
+            .collect();
+        out.sort_by(|x, y| (&x.commit, &x.to, &x.from).cmp(&(&y.commit, &y.to, &y.from)));
+        out
+    };
+    (only(current, base), only(base, current))
+}
+
+/// Whether a commit is in the tuning half: its hash starts with `0` to `7`.
+fn in_tuning_half(commit: &str) -> bool {
+    matches!(commit.as_bytes().first(), Some(b'0'..=b'7'))
+}
+
+/// `path` made absolute, with `.` and `..` resolved, checked to lie under the
+/// workspace's `target/`; panics otherwise. Symbolic links are resolved for the part
+/// that exists.
+fn under_target(what: &str, path: &Path) -> PathBuf {
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    let target = target
+        .canonicalize()
+        .expect("the workspace target/ directory");
+    let mut abs = std::env::current_dir().unwrap();
+    for part in path.components() {
+        use std::path::Component::*;
+        match part {
+            Prefix(_) | RootDir => abs = PathBuf::from(part.as_os_str()),
+            CurDir => {}
+            ParentDir => {
+                abs.pop();
+            }
+            Normal(p) => abs.push(p),
+        }
+    }
+    let mut tail = Vec::new();
+    let mut head = abs.clone();
+    while !head.exists() {
+        tail.push(head.file_name().expect("a path with a name").to_owned());
+        head.pop();
+    }
+    let mut resolved = head.canonicalize().unwrap();
+    resolved.extend(tail.iter().rev());
+    assert!(
+        resolved.starts_with(&target),
+        "{what} must be under {}, but is {}",
+        target.display(),
+        resolved.display()
+    );
+    resolved
+}
+
+/// A directory named by an environment variable, under `target/`, created if missing.
+fn target_dir_from_env(var: &str) -> Option<PathBuf> {
+    let value = std::env::var_os(var)?;
+    let dir = under_target(var, Path::new(&value));
+    std::fs::create_dir_all(&dir).unwrap();
+    Some(dir)
+}
+
+/// Indexes the history of `commit` into `store` with `bin`, which keeps the whole
+/// environment of this process.
+fn index_with(bin: &Path, repo: &Path, store: &Path, commit: &str) {
+    let out = Command::new(bin)
+        .arg("-C")
+        .arg(repo)
+        .arg("--store")
+        .arg(store)
+        .args(["index", commit])
+        .env("RAYON_NUM_THREADS", "8")
+        .output()
+        .expect("run montjoie");
+    assert!(
+        out.status.success(),
+        "{} index failed: {}",
+        bin.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The links and the guessed events in a store, over the whole history, read with the
+/// `sqlite3` tool (the test crate has no SQLite library of its own). Only a `SELECT`
+/// runs; opening a store that uses a write-ahead log needs it opened for writing.
+fn links_in_store(store: &Path) -> (Vec<LinkRow>, usize) {
+    let out = Command::new("sqlite3")
+        .arg("-json")
+        .arg(store)
+        .arg(
+            "SELECT lower(hex(commit_id)) AS commit_id, path, name, from_path, from_name, guess \
+             FROM events WHERE from_path IS NOT NULL",
+        )
+        .output()
+        .expect("run sqlite3 (needed to read the stores)");
+    assert!(
+        out.status.success(),
+        "sqlite3 failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events: Vec<Value> = if out.stdout.iter().all(u8::is_ascii_whitespace) {
+        Vec::new()
+    } else {
+        serde_json::from_slice(&out.stdout).expect("sqlite3 JSON")
+    };
+    let text = |e: &Value, k: &str| e[k].as_str().unwrap().to_string();
+    let mut rows = Vec::new();
+    for e in &events {
+        let to = address_of(&text(e, "path"), &text(e, "name"));
+        let from = address_of(&text(e, "from_path"), &text(e, "from_name"));
+        if from == to {
+            continue;
+        }
+        rows.push(LinkRow {
+            commit: text(e, "commit_id"),
+            from,
+            to,
+            guess: e["guess"].as_i64().map(|b| f64::from_bits(b as u64)),
+        });
+    }
+    let guessed = rows.iter().filter(|r| r.guess.is_some()).count();
+    (rows, guessed)
+}
+
+fn link_lines(rows: &[LinkRow], with_guess: bool) -> String {
+    let mut text = String::new();
+    for r in rows {
+        text.push_str(&format!("{}\t{}\t{}", r.commit, r.from, r.to));
+        if with_guess {
+            match r.guess {
+                Some(g) => text.push_str(&format!("\t{g:.4}")),
+                None => text.push_str("\tcertain"),
+            }
+        }
+        text.push('\n');
+    }
+    text
+}
+
+fn remove_store(store: &Path) {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut name = store.as_os_str().to_owned();
+        name.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(name));
+    }
+}
+
+fn row(commit: &str, from: &str, to: &str, guess: Option<f64>) -> LinkRow {
+    LinkRow {
+        commit: commit.to_string(),
+        from: from.to_string(),
+        to: to.to_string(),
+        guess,
+    }
+}
+
+#[test]
+fn a_member_carried_by_its_container_is_not_listed() {
+    let rows = vec![
+        row("c1", "a.py:Old", "a.py:New", Some(0.3)),
+        row("c1", "a.py:Old.run", "a.py:New.run", Some(0.3)),
+        row("c2", "a.py:Old.run", "a.py:New.run", Some(0.3)),
+    ];
+    assert_eq!(
+        without_carried(rows),
+        vec![
+            row("c1", "a.py:Old", "a.py:New", Some(0.3)),
+            row("c2", "a.py:Old.run", "a.py:New.run", Some(0.3)),
+        ]
+    );
+}
+
+#[test]
+fn a_member_of_a_member_is_carried_by_any_container_listed() {
+    let rows = vec![
+        row("c1", "a.py:A", "b.py:A", None),
+        row("c1", "a.py:A.B.f", "b.py:A.B.f", None),
+    ];
+    assert_eq!(
+        without_carried(rows),
+        vec![row("c1", "a.py:A", "b.py:A", None)]
+    );
+}
+
+#[test]
+fn new_and_lost_are_the_two_differences() {
+    let shared = row("c1", "a.py:x", "a.py:y", Some(0.5));
+    let base = vec![
+        shared.clone(),
+        row("c2", "a.py:p", "a.py:q", Some(0.4)),
+        row("c3", "a.py:m", "a.py:n", None),
+    ];
+    let current = vec![
+        row("c1", "a.py:x", "a.py:y", Some(0.9)),
+        row("c3", "a.py:m", "a.py:n", None),
+        row("c4", "a.py:s", "a.py:z", Some(0.2)),
+        row("c4", "a.py:r", "a.py:a", Some(0.2)),
+    ];
+    let (new, lost) = new_and_lost(&base, &current);
+    assert_eq!(
+        new,
+        vec![
+            row("c4", "a.py:r", "a.py:a", Some(0.2)),
+            row("c4", "a.py:s", "a.py:z", Some(0.2)),
+        ]
+    );
+    assert_eq!(lost, vec![row("c2", "a.py:p", "a.py:q", Some(0.4))]);
+}
+
+#[test]
+fn the_halves_split_on_the_first_hex_digit() {
+    assert!(in_tuning_half("0abc") && in_tuning_half("7fff"));
+    assert!(!in_tuning_half("8000") && !in_tuning_half("fabc"));
+}
+
+#[test]
+fn an_output_directory_under_target_is_accepted() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tuning/new-dir");
+    assert!(under_target("x", &dir).ends_with("target/tuning/new-dir"));
+}
+
+#[test]
+#[should_panic(expected = "must be under")]
+fn an_output_directory_outside_target_is_refused() {
+    under_target("x", Path::new("/tmp/elsewhere"));
+}
+
+#[test]
+#[ignore]
+fn list_new_links() {
+    let base_bin = PathBuf::from(
+        std::env::var_os("MONTJOIE_BASE_BIN").expect("MONTJOIE_BASE_BIN: the base montjoie binary"),
+    );
+    assert!(base_bin.is_file(), "{} is not a file", base_bin.display());
+    let half = match std::env::var("MONTJOIE_HALF").as_deref() {
+        Ok("tune") => "tune",
+        Ok("held-out") => "held-out",
+        _ => panic!("MONTJOIE_HALF is `tune` or `held-out`"),
+    };
+    let out_dir = target_dir_from_env("MONTJOIE_LINKS_OUT")
+        .expect("MONTJOIE_LINKS_OUT: a directory under target/");
+    let base_dir =
+        target_dir_from_env("MONTJOIE_BASE_STORE_DIR").unwrap_or_else(|| out_dir.clone());
+    let current_bin = Path::new(env!("CARGO_BIN_EXE_montjoie"));
+    for (name, commit) in CORPORA {
+        let repo = corpus(name);
+        // The base engine's store is reused when present: `index` is incremental.
+        let base_store = base_dir.join(format!("{name}-base.db"));
+        index_with(&base_bin, &repo, &base_store, commit);
+        // The current engine's constants may differ from run to run: always start afresh.
+        let current_store = out_dir.join(format!("{name}-current.db"));
+        remove_store(&current_store);
+        index_with(current_bin, &repo, &current_store, commit);
+
+        let (base, base_guessed) = links_in_store(&base_store);
+        let (current, current_guessed) = links_in_store(&current_store);
+        let (new, lost) = new_and_lost(&base, &current);
+
+        let one_parent: BTreeSet<String> = git_out(&repo, &["rev-list", "--parents", commit])
+            .lines()
+            .filter_map(|l| {
+                let mut ids = l.split(' ');
+                let id = ids.next()?;
+                (ids.count() == 1).then(|| id.to_string())
+            })
+            .collect();
+        let in_half = |c: &str| one_parent.contains(c) && (in_tuning_half(c) == (half == "tune"));
+        let new: Vec<LinkRow> = new.into_iter().filter(|r| in_half(&r.commit)).collect();
+        let new = without_carried(new);
+
+        let write = |file: String, text: String| {
+            std::fs::write(out_dir.join(file), text).unwrap();
+        };
+        write(format!("{name}-{half}-pairs.tsv"), link_lines(&new, false));
+        write(format!("{name}-{half}-scores.tsv"), link_lines(&new, true));
+        write(format!("{name}-lost.tsv"), link_lines(&lost, false));
+        let certain = new.iter().filter(|r| r.guess.is_none()).count();
+        println!(
+            "{name}: pairs {n}, scores {n}, certain {certain}, lost {l}; guessed links in the \
+             stores: base {base_guessed}, current {current_guessed}",
+            n = new.len(),
+            l = lost.len()
+        );
+    }
+}
