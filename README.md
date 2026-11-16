@@ -104,25 +104,25 @@ from both revisions and says what differs between them, definition by definition
 Definitions that share a lineage are paired; what is left is matched between the two
 trees, so a function deleted and later restored counts as unchanged. Each definition
 lands in one section: added, removed, changed (its body, or only its identifiers),
-reordered (a container whose members changed order), or moved or renamed with its content
-identical. A changed or reordered definition that was somewhere else says where (`, was
-ADDRESS`). A moved or renamed definition whose text differs only by renamed names, its
-own rename included (a call to itself, or to anything else of that name, that follows
-it), is marked `(references updated)`, since the syntax alone cannot show that a name
-such as `x.run` still means the same thing. A definition that went with its class or file and
-kept its own name is not listed as moved, the container is; a method renamed in a file
-that moved is listed itself. Definitions that stayed where they were (or went with
-their container) and whose only change is a reference to something renamed are counted,
-and listed with `--all`; one whose pairing rests on a guess is always listed, with its
-score. Files in which no definition is in any section are counted as formatting,
-comments and docs. A guessed link is marked with its score, as in `lineage`. A class or file that only gained or lost definitions
-(equal once those are left out) is not listed as changed: the definitions themselves
-are; one whose other text changed too, a statement moved across a definition for
-instance, is. Changes that reach a definition through what it depends on are not
-reported yet; the last line says so. For a repository whose second commit adds a refunds
-module, removes a function, edits three, swaps two, moves a file, renames a helper and
-updates its caller, moves a function to a new file, and reformats a file (the fixture
-of the history tests):
+reordered (a container whose members changed order), or moved or renamed with its
+content identical. A changed or reordered definition that was somewhere else says where
+(`, was ADDRESS`). A moved or renamed definition whose text differs only by renamed
+names, its own rename included (a call to itself, or to anything else of that name, that
+follows it), is marked `(references updated)`, since the syntax alone cannot show that a
+name such as `x.run` still means the same thing. A definition that went with its class
+or file and kept its own name is not listed as moved, the container is; a method renamed
+in a file that moved is listed itself. Definitions that stayed where they were (or went
+with their container) and whose only change is a reference to something renamed are
+counted, and listed with `--all`; one whose pairing rests on a guess is always listed,
+with its score. Files in which no definition is in any section are counted as
+formatting, comments and docs. A guessed link is marked with its score, as in `lineage`.
+A class or file that only gained or lost definitions (equal once those are left out) is
+not listed as changed: the definitions themselves are; one whose other text changed too,
+a statement moved across a definition for instance, is. Changes that reach a definition
+through what it depends on are not reported yet; the last line says so. For a repository
+whose second commit adds a refunds module, removes a function, edits three, swaps two,
+moves a file, renames a helper and updates its caller, moves a function to a new file,
+and reformats a file (the fixture of the history tests):
 
 ```console
 $ montjoie diff HEAD~1
@@ -177,11 +177,12 @@ indexed history: 1 commits (1 processed, 0 already done), 10 events
 
 All six take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
 find the repository from another directory. `--store PATH` and `--ignore-file PATH` are
-relative to the current directory, not to `-C DIR`. `defs` and `show` first index the commit
-and report it on stderr; `index`, `lineage`, `diff` and `dupes` report the history they
-indexed. In human output and in messages, control characters in paths, names and source
-text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send an
-escape sequence to the terminal; JSON carries every string exactly.
+relative to the current directory, not to `-C DIR`. `defs` and `show` first index the
+commit and report it on stderr; `index`, `lineage`, `diff` and `dupes` report the
+history they indexed. In human output and in messages, control characters in paths,
+names and source text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot
+add a line or send an escape sequence to the terminal; JSON carries every string
+exactly.
 
 The store is a cache, safe to delete. It lives at `montjoie/store.db` inside the git
 common directory (`.git/montjoie/store.db`, shared by linked worktrees); `--store PATH`

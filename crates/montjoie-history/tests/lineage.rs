@@ -611,6 +611,64 @@ fn a_merge_reorder_is_kept_when_the_other_parent_lacks_a_member() {
     assert!(kinds.contains(&(h.oid(&m), Reordered)), "{kinds:?}");
 }
 
+const SHOP_BETA_AGAIN: &str = "    def beta(self, rows):\n        kept = [r for r in rows if r.ok]\n        return sorted(kept)\n";
+
+/// base: `Shop` (alpha, beta, gamma); feat deletes `beta`, then writes another `beta`
+/// (a lineage of its own) at `at` among (alpha, gamma); main edits `tail`. The merge
+/// takes feat's `beta`, and puts it first.
+fn beta_again_on_a_branch(h: &H, at: usize) -> (String, String) {
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL));
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_GAMMA], TAIL));
+    h.r.commit("delete beta");
+    let mut methods = vec![SHOP_ALPHA, SHOP_GAMMA];
+    methods.insert(at, SHOP_BETA_AGAIN);
+    h.r.write("s.py", shop(&methods, TAIL));
+    let feat = h.r.commit("another beta");
+    h.r.switch("main");
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], &edited));
+    h.r.commit("edit tail");
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write(
+            "s.py",
+            shop(&[SHOP_BETA_AGAIN, SHOP_ALPHA, SHOP_GAMMA], &edited),
+        );
+    });
+    (feat, m)
+}
+
+/// The merge puts first a member it takes from the other parent, which has it in the
+/// middle: the members the first parent's container keeps (alpha, gamma) are in the
+/// other parent's order, but the merge's order is its own, and the event stays.
+#[test]
+fn a_merge_that_moves_a_member_it_took_from_the_other_parent_records_the_reorder() {
+    let mut h = H::new();
+    let (feat, m) = beta_again_on_a_branch(&h, 1);
+    h.index(&[&m]);
+    // The merge's `beta` is feat's, another lineage than main's.
+    assert_eq!(
+        h.lineage(&m, "s.py", "Shop.beta"),
+        h.lineage(&feat, "s.py", "Shop.beta")
+    );
+    let shop = h.lineage(&m, "s.py", "Shop");
+    let kinds = h.kinds(shop);
+    assert!(kinds.contains(&(h.oid(&m), Reordered)), "{kinds:?}");
+}
+
+/// The same, where the other parent already has it first: the merge's order is that
+/// parent's, and the merge records no reorder.
+#[test]
+fn a_merge_that_keeps_the_other_parents_order_of_a_member_it_took_records_none() {
+    let mut h = H::new();
+    let (_, m) = beta_again_on_a_branch(&h, 0);
+    h.index(&[&m]);
+    let shop = h.lineage(&m, "s.py", "Shop");
+    let kinds = h.kinds(shop);
+    assert!(!kinds.contains(&(h.oid(&m), Reordered)), "{kinds:?}");
+}
+
 #[test]
 fn a_definition_created_on_a_branch_keeps_its_id_after_the_merge() {
     let mut h = H::new();

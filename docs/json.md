@@ -263,13 +263,14 @@ content changed and whose members were reordered is listed once, under `changed`
   pairs that no rename explains (otherwise `[]`).
 - `reordered`: containers whose continuing members are in a different order.
   `address` is at `B`; `from` is the address at `A` when it differs, else `null`.
-- `moved`: definitions whose address changed by more than their container's (they
-  moved, or their own name changed), and whose content is identical or differs only by
-  names renamed between the two commits; `from` at `A`, `to` at `B`. `references_updated` is `true` when the text differs only by
-  renamed names, the definition's own rename included (a recursive call that follows
-  it): renames are matched by name, so whether a renamed name still means the same
-  thing is not something the syntax shows. It is `false` when the two `shape` hashes are
-  equal, and for a container that only gained or lost members.
+- `moved`: definitions whose address changed by more than their container's (they moved,
+  or their own name changed), and whose content is identical or differs only by names
+  renamed between the two commits; `from` at `A`, `to` at `B`. `references_updated` is
+  `true` when the text differs only by renamed names, the definition's own rename
+  included (a recursive call that follows it): renames are matched by name, so whether a
+  renamed name still means the same thing is not something the syntax shows. It is
+  `false` when the two `shape` hashes are equal, and for a container that only gained or
+  lost members.
 - `references_updated`: definitions whose address is the same, or that went with their
   container under their own name, and that differ only by names renamed between the two
   commits. `address` is at `B`.
@@ -368,16 +369,16 @@ engine decide the normalised text; any change to them that changes a hash comes 
 
 Every command takes these, before or after its name:
 
-- `--ignore-file PATH`: leave out the files whose paths, from the root of the repository,
-  match the patterns in `PATH` (relative to the current directory, not to `-C DIR`), in
-  gitignore syntax (`!` negates, a leading `/` anchors
-  to the root, a trailing `/` matches a directory and everything under it, `#` starts a
-  comment). Without it, `.montjoie/ignore` at the root of the working tree is read when it
-  exists; a bare repository has none. A file that cannot be read, or holds a pattern that
-  is not a valid glob, is an error: `montjoie: cannot read the ignore file PATH: REASON`.
-  So is an ignore file larger than 1 MB (1,048,576 bytes), and a `.montjoie/ignore` that
-  is not a regular file: a symbolic link there is never followed (the file `PATH` names
-  may be one).
+- `--ignore-file PATH`: leave out the files whose paths, from the root of the
+  repository, match the patterns in `PATH` (relative to the current directory, not to
+  `-C DIR`), in gitignore syntax (`!` negates, a leading `/` anchors to the root, a
+  trailing `/` matches a directory and everything under it, `#` starts a comment).
+  Without it, `.montjoie/ignore` at the root of the working tree is read when it exists;
+  a bare repository has none. A file that cannot be read, or holds a pattern that is not
+  a valid glob, is an error: `montjoie: cannot read the ignore file PATH: REASON`. So is
+  an ignore file larger than 1 MB (1,048,576 bytes), and a `.montjoie/ignore` that is
+  not a regular file: a symbolic link there is never followed (the file `PATH` names may
+  be one).
 - `--file-budget SECONDS`: how long one file may take to analyse; default `10`, and `0`
   is no limit. A file that takes longer fails the command (exit code 1) with
   `montjoie: PATH took longer than SECONDS s to analyse; add it to .montjoie/ignore, or raise --file-budget`,

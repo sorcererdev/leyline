@@ -403,9 +403,9 @@ impl<'s, 'a> State<'s, 'a> {
     }
 
     /// The one rule that orders candidates, for every pass. `classes::link_by_class`
-    /// (steps 2, 3 and 5, and pairs at the skeleton floor in step 6) re-encodes this
-    /// order without listing pairs, and is held to it by the brute-force comparison
-    /// tests in `classes.rs`.
+    /// (steps 2, 3 and 5, pairs at the skeleton floor in step 6, and the copies of
+    /// step 7) re-encodes this order without listing pairs, and is held to it by the
+    /// brute-force comparison tests in `classes.rs`.
     pub fn order_key(&self, o: At, n: At) -> OrderKey {
         let (a, b) = (self.old.path(o), self.new.path(n));
         let common = a

@@ -15,7 +15,8 @@
 //!   definition a lineage the merge already places elsewhere ([`Placed`]); the first
 //!   parent's holder keeps it, then the earliest taker in (path, index) order.
 //! - A continuing container's `reordered` is dropped when another parent holds its
-//!   lineage with the same members in the merge's order ([`Versions::holds_in_order`]).
+//!   lineage with the members the two share in the merge's order, none of those the
+//!   first parent's container keeps missing ([`Versions::holds_in_order`]).
 //! - A `deleted` is dropped for a lineage that lives on in the merge, or whose deletion
 //!   is recorded in another parent's history ([`deletion_explained`]).
 
@@ -186,11 +187,15 @@ impl Versions<'_> {
 
 impl Versions<'_> {
     /// Whether another parent holds the lineage `container`, in its version of one of
-    /// `places` (the path the container is at now and the path it came from), with
-    /// every lineage of `members` directly inside it, in that order: the order the
-    /// merge has is that parent's, so a `reordered` at the merge would repeat what
-    /// that parent's history says. A parent that lacks one of the members does not
-    /// explain the merge's order, and the event stays.
+    /// `places` (the path the container is at now and the path it came from), with the
+    /// merge's order of its members: every lineage of `continuing` (the merge's
+    /// members that continue from the first parent's container) is directly inside it
+    /// there, and the members it shares with the merge (`members`, every member the
+    /// merge has, in order) are in the same order. Then the order the merge has is
+    /// that parent's, and a `reordered` at the merge would repeat what that parent's
+    /// history says. A parent that lacks a continuing member, or has a shared member
+    /// elsewhere in the order, does not explain the merge's order: the event stays.
+    #[allow(clippy::too_many_arguments)]
     pub fn holds_in_order<S: Store + LineageStore>(
         &mut self,
         repo: &Repo,
@@ -198,9 +203,10 @@ impl Versions<'_> {
         graph: &mut Graph,
         container: LineageId,
         members: &[LineageId],
+        continuing: &[LineageId],
         places: [(&str, &Language); 2],
     ) -> Result<bool, Error> {
-        let wanted: BTreeSet<LineageId> = members.iter().copied().collect();
+        let ours: BTreeSet<LineageId> = members.iter().copied().collect();
         for (path, lang) in places {
             self.load(repo, store, graph, path, lang)?;
             for v in self.of(path) {
@@ -210,9 +216,17 @@ impl Versions<'_> {
                 let theirs: Vec<LineageId> = (0..v.defs.defs.len())
                     .filter(|&i| montjoie_lang::container(&v.defs.defs, i) == Some(at))
                     .map(|i| v.lineages[i])
-                    .filter(|l| wanted.contains(l))
                     .collect();
-                if theirs == members {
+                let held: BTreeSet<LineageId> = theirs.iter().copied().collect();
+                if !continuing.iter().all(|l| held.contains(l)) {
+                    continue;
+                }
+                let shared_there: Vec<&LineageId> =
+                    theirs.iter().filter(|l| ours.contains(l)).collect();
+                let shared_here: Vec<&LineageId> =
+                    members.iter().filter(|l| held.contains(l)).collect();
+                // An order takes two members.
+                if shared_here.len() >= 2 && shared_there == shared_here {
                     return Ok(true);
                 }
             }

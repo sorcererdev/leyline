@@ -778,10 +778,13 @@ fn descendant<S: Store + LineageStore>(
         let before: BTreeSet<LineageId> = direct(from.parsed.defs(), &from.lineages, old_index)
             .into_iter()
             .collect();
-        // The members that continue from members of the container's old self.
+        // The container's members in the merge, and of them those that continue
+        // from members of its old self.
         let here = &new.files[file];
-        let members: Vec<LineageId> = direct(here.parsed.defs(), &lineages[file], index)
-            .into_iter()
+        let members = direct(here.parsed.defs(), &lineages[file], index);
+        let continuing: Vec<LineageId> = members
+            .iter()
+            .copied()
             .filter(|l| before.contains(l))
             .collect();
         let explained = versions.holds_in_order(
@@ -790,6 +793,7 @@ fn descendant<S: Store + LineageStore>(
             graph,
             from.lineages[old_index],
             &members,
+            &continuing,
             [
                 (here.path.as_str(), changed.new[file].lang),
                 (from.path.as_str(), changed.old[old_file].lang),
