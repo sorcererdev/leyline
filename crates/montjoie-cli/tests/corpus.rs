@@ -472,6 +472,9 @@ struct Fact {
     commit: String,
     from: String,
     to: String,
+    /// For a `continues` fact: `"yes"` if the definition's body changed in the commit,
+    /// `"no"` if not. Empty for the other kinds and in the older fact files.
+    edited: String,
 }
 
 /// The value of a `key = "value"` line, with `\"` and `\\` unescaped.
@@ -496,13 +499,46 @@ fn toml_string(line: &str, value: &str) -> String {
     out
 }
 
-/// The facts of `<corpus>-lineage-facts.toml`, in file order. The files use only
-/// `[[fact]]` tables of one-line string values, and anything else is refused.
+/// The facts of `<corpus>-lineage-facts.toml`, in file order, followed by those of
+/// `<corpus>-lineage-facts-heldout.toml` when that file exists: in `tests/corpus-expected`,
+/// or in the directory `MONTJOIE_HELDOUT_DIR` names if that is set.
 fn read_facts(corpus: &str) -> Vec<Fact> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/corpus-expected")
-        .join(format!("{corpus}-lineage-facts.toml"));
-    let text = std::fs::read_to_string(&path)
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
+    let heldout_dir = std::env::var_os("MONTJOIE_HELDOUT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.clone());
+    let heldout = heldout_dir.join(format!("{corpus}-lineage-facts-heldout.toml"));
+    read_facts_from(
+        &dir.join(format!("{corpus}-lineage-facts.toml")),
+        heldout.exists().then_some(heldout.as_path()),
+    )
+}
+
+/// The facts of `first`, then those of `heldout`. Every fact of `heldout` has the set
+/// `held-out` and none of `first` does: a fact is never in the wrong file.
+fn read_facts_from(first: &Path, heldout: Option<&Path>) -> Vec<Fact> {
+    let mut facts = read_fact_file(first);
+    assert!(
+        facts.iter().all(|f| f.set != "held-out"),
+        "a held-out fact in the first file {}",
+        first.display()
+    );
+    if let Some(path) = heldout {
+        let held = read_fact_file(path);
+        assert!(
+            held.iter().all(|f| f.set == "held-out"),
+            "a fact that is not held-out in the held-out file {}",
+            path.display()
+        );
+        facts.extend(held);
+    }
+    facts
+}
+
+/// The facts of one file, in file order. The files use only `[[fact]]` tables of
+/// one-line string values, and anything else is refused.
+fn read_fact_file(path: &Path) -> Vec<Fact> {
+    let text = std::fs::read_to_string(path)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
     let mut facts: Vec<Fact> = Vec::new();
     for line in text.lines() {
@@ -525,6 +561,7 @@ fn read_facts(corpus: &str) -> Vec<Fact> {
             "commit" => fact.commit = value,
             "from" => fact.from = value,
             "to" => fact.to = value,
+            "edited" => fact.edited = value,
             "note" => {}
             _ => panic!("unknown key {key} in {}", path.display()),
         }
@@ -543,6 +580,10 @@ fn read_facts(corpus: &str) -> Vec<Fact> {
         };
         assert_eq!(!f.from.is_empty(), needs_from, "from in {f:?}");
         assert_eq!(!f.to.is_empty(), needs_to, "to in {f:?}");
+        assert!(
+            ["", "yes", "no"].contains(&f.edited.as_str()),
+            "bad edited in {f:?}"
+        );
     }
     facts
 }
@@ -578,11 +619,22 @@ fn address_of(path: &str, name: &str) -> String {
     }
 }
 
+/// How the engine's answer compares with a fact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Correct,
+    /// A `continues` fact the engine did not link: it made `to` new and left `from`'s
+    /// lineage on no definition.
+    Missed,
+    /// Wrong, by a link that carries the guess mark (or by no link of the engine's).
+    WrongGuess,
+    /// Wrong, by a link without the guess mark, which the design forbids.
+    WrongUnmarked,
+}
+
 /// What the engine answered for one fact.
 struct Verdict {
-    correct: bool,
-    /// The engine made a link, without the guess mark, that the fact says is wrong.
-    unmarked_wrong_link: bool,
+    outcome: Outcome,
     detail: String,
 }
 
@@ -728,66 +780,49 @@ impl Indexed {
         let unmarked = |events: &[Ev]| unmarked(events, &brought);
         match f.kind.as_str() {
             "continues" => {
-                let from = self.lineage_of(&f.from, &parent);
-                let to = self.lineage_of(&f.to, &f.commit);
-                match (from, to) {
-                    (Some(a), Some(b)) if a == b => Verdict {
-                        correct: true,
-                        unmarked_wrong_link: false,
-                        detail: String::new(),
-                    },
-                    (from, to) => {
-                        let mut detail = format!(
-                            "    from lineage {}, to lineage {}",
-                            from.as_deref().unwrap_or("(no such definition)"),
-                            to.as_deref().unwrap_or("(no such definition)")
-                        );
-                        // `to` exists and is another lineage than `from`'s. Unless the
-                        // commit created it, the engine continued something else into it:
-                        // a wrong link, which must carry the guess mark.
-                        let mut wrong_link = false;
-                        if let Some(events) = self.events_of_address(&f.to, &f.commit) {
-                            let created_here = events.first().is_some_and(|e| {
-                                e.kind == "created" && brought.contains(&e.commit)
-                            });
-                            wrong_link = !created_here && unmarked(&events);
-                            detail.push_str(&format!("\n    events of to:\n{}", lines(&events)));
-                        }
-                        if let Some(a) = from {
-                            let events = self.events_of_lineage(&a, &f.commit);
-                            detail.push_str(&format!(
-                                "\n    events of from's lineage seen from the commit:\n{}",
-                                lines(&events)
-                            ));
-                        }
-                        incorrect(wrong_link, detail)
-                    }
+                let from = self
+                    .lineage_of(&f.from, &parent)
+                    .unwrap_or_else(|| panic!("no such definition: {}", fact_line(f)));
+                let to = self
+                    .lineage_of(&f.to, &f.commit)
+                    .unwrap_or_else(|| panic!("no such definition: {}", fact_line(f)));
+                if from == to {
+                    return continues_verdict(true, None, &[], None, &f.to, &brought);
                 }
+                let to_events = self
+                    .events_of_address(&f.to, &f.commit)
+                    .unwrap_or_else(|| panic!("no such definition: {}", fact_line(f)));
+                let from_events = self.events_of_lineage(&from, &f.commit);
+                let holder = self.holder_of(&from, &f.commit);
+                continues_verdict(
+                    false,
+                    Some(&to_events),
+                    &from_events,
+                    holder.as_deref(),
+                    &f.to,
+                    &brought,
+                )
             }
             "created" => {
-                let Some(events) = self.events_of_address(&f.to, &f.commit) else {
-                    return incorrect(false, "    to: no such definition".to_string());
-                };
-                let created_here = events
-                    .first()
-                    .is_some_and(|e| e.kind == "created" && brought.contains(&e.commit));
-                if created_here {
+                let events = self
+                    .events_of_address(&f.to, &f.commit)
+                    .unwrap_or_else(|| panic!("no such definition: {}", fact_line(f)));
+                if created_here(&events, &brought) {
                     Verdict {
-                        correct: true,
-                        unmarked_wrong_link: false,
+                        outcome: Outcome::Correct,
                         detail: String::new(),
                     }
                 } else {
-                    incorrect(
+                    wrong(
                         unmarked(&events),
                         format!("    events of to:\n{}", lines(&events)),
                     )
                 }
             }
             "deleted" => {
-                let Some(lineage) = self.lineage_of(&f.from, &parent) else {
-                    return incorrect(false, "    from: no such definition".to_string());
-                };
+                let lineage = self
+                    .lineage_of(&f.from, &parent)
+                    .unwrap_or_else(|| panic!("no such definition: {}", fact_line(f)));
                 let events = self.events_of_lineage(&lineage, &f.commit);
                 let holder = self.holder_of(&lineage, &f.commit);
                 deleted_verdict(&lineage, &events, &brought, holder.as_deref())
@@ -797,12 +832,70 @@ impl Indexed {
     }
 }
 
-fn incorrect(unmarked: bool, detail: String) -> Verdict {
+/// A wrong answer: `WrongUnmarked` if the engine linked without the guess mark.
+fn wrong(unmarked: bool, detail: String) -> Verdict {
     Verdict {
-        correct: false,
-        unmarked_wrong_link: unmarked,
+        outcome: if unmarked {
+            Outcome::WrongUnmarked
+        } else {
+            Outcome::WrongGuess
+        },
         detail,
     }
+}
+
+/// Whether the first of a definition's `events` is its creation by a commit the fact
+/// covers.
+fn created_here(events: &[Ev], brought: &BTreeSet<String>) -> bool {
+    events
+        .first()
+        .is_some_and(|e| e.kind == "created" && brought.contains(&e.commit))
+}
+
+/// The verdict on a `continues` fact. `same`: `from`'s lineage in the commit's first
+/// parent is `to`'s in the commit. If not, `to_events` are the events of `to`'s
+/// lineage, `from_events` those of `from`'s lineage seen from the commit, `from_holder`
+/// the address that lineage is at in the commit if it is on a definition there, and
+/// `brought` the commits the fact covers. The engine missed the fact if it made `to`
+/// new and left `from`'s lineage on no definition; any other answer is wrong.
+fn continues_verdict(
+    same: bool,
+    to_events: Option<&[Ev]>,
+    from_events: &[Ev],
+    from_holder: Option<&str>,
+    to: &str,
+    brought: &BTreeSet<String>,
+) -> Verdict {
+    if same {
+        return Verdict {
+            outcome: Outcome::Correct,
+            detail: String::new(),
+        };
+    }
+    let to_events = to_events.unwrap_or_else(|| panic!("no events for {to}"));
+    let to_created = created_here(to_events, brought);
+    let mut detail = format!("    events of to:\n{}", lines(to_events));
+    detail.push_str(&format!(
+        "\n    events of from's lineage seen from the commit:\n{}",
+        lines(from_events)
+    ));
+    if let Some(address) = from_holder {
+        detail.push_str(&format!(
+            "\n    from's lineage is at {address} in the commit"
+        ));
+    }
+    if to_created && from_holder.is_none() {
+        return Verdict {
+            outcome: Outcome::Missed,
+            detail,
+        };
+    }
+    // Unless the commit created `to`, the engine continued something else into it: a
+    // wrong link, which must carry the guess mark. So must the link that carried
+    // `from`'s lineage on to another definition.
+    let unmarked_wrong_link = (!to_created && unmarked(to_events, brought))
+        || (from_holder.is_some() && unmarked(from_events, brought));
+    wrong(unmarked_wrong_link, detail)
 }
 
 fn lines(events: &[Ev]) -> String {
@@ -841,7 +934,7 @@ fn deleted_verdict(
     // on, which must carry the guess mark; unless a commit the fact covers deleted it,
     // for then a merge kept what a branch deleted, and no link of the engine's did it.
     if let Some(address) = holder {
-        return incorrect(
+        return wrong(
             !deleted_here && unmarked(events, brought),
             format!(
                 "    from's lineage {lineage} is at {address} in the commit:\n{}",
@@ -851,12 +944,11 @@ fn deleted_verdict(
     }
     if deleted_here {
         Verdict {
-            correct: true,
-            unmarked_wrong_link: false,
+            outcome: Outcome::Correct,
             detail: String::new(),
         }
     } else {
-        incorrect(
+        wrong(
             unmarked(events, brought),
             format!(
                 "    events of from's lineage {lineage} seen from the commit:\n{}",
@@ -866,38 +958,178 @@ fn deleted_verdict(
     }
 }
 
+/// An event on a commit named by its first letters, padded to a full hash.
+fn ev(commit: &str, kind: &str, address: &str, from: Option<&str>, guess: Option<f64>) -> Ev {
+    Ev {
+        commit: format!("{commit}{}", "0".repeat(40 - commit.len())),
+        kind: kind.to_string(),
+        address: address.to_string(),
+        from: from.map(str::to_string),
+        guess,
+    }
+}
+
+/// The commits a fact covers, named as `ev` names them.
+fn brought(commits: &[&str]) -> BTreeSet<String> {
+    commits
+        .iter()
+        .map(|c| ev(c, "", "", None, None).commit)
+        .collect()
+}
+
 /// The harness's own judgement of a `deleted` fact, on events written here: no corpus
 /// is needed. The commit brings `c1`; `c0` is before it.
 #[test]
 fn a_deleted_fact_whose_definition_was_linked_on_is_judged() {
-    let ev = |commit: &str, kind: &str, from: Option<&str>, guess: Option<f64>| Ev {
-        commit: format!("{commit}{}", "0".repeat(38)),
-        kind: kind.to_string(),
-        address: "a.py:f".to_string(),
-        from: from.map(str::to_string),
-        guess,
+    let brought = brought(&["c1"]);
+    let at = |commit: &str, kind: &str, from: Option<&str>, guess: Option<f64>| {
+        ev(commit, kind, "a.py:f", from, guess)
     };
-    let brought = BTreeSet::from([ev("c1", "", None, None).commit]);
-    let created = || ev("c0", "created", None, None);
+    let created = || at("c0", "created", None, None);
     let verdict = |events: &[Ev], holder: Option<&str>| {
-        let v = deleted_verdict("abc", events, &brought, holder);
-        (v.correct, v.unmarked_wrong_link)
+        deleted_verdict("abc", events, &brought, holder).outcome
     };
     // Deleted at the commit and on no definition of it: the fact holds.
-    let gone = [created(), ev("c1", "deleted", None, None)];
-    assert_eq!(verdict(&gone, None), (true, false));
+    let gone = [created(), at("c1", "deleted", None, None)];
+    assert_eq!(verdict(&gone, None), Outcome::Correct);
     // Linked on to another definition with no guess mark: wrong, and an unmarked link.
-    let renamed = [created(), ev("c1", "renamed", Some("a.py:f"), None)];
-    assert_eq!(verdict(&renamed, Some("a.py:g")), (false, true));
+    let renamed = [created(), at("c1", "renamed", Some("a.py:f"), None)];
+    assert_eq!(verdict(&renamed, Some("a.py:g")), Outcome::WrongUnmarked);
     // Still on a definition and no link at all brought by the commit: the same.
-    assert_eq!(verdict(&[created()], Some("a.py:f")), (false, true));
+    assert_eq!(
+        verdict(&[created()], Some("a.py:f")),
+        Outcome::WrongUnmarked
+    );
     // Linked on as a guess: wrong, but marked.
-    let guessed = [created(), ev("c1", "renamed", Some("a.py:f"), Some(0.7))];
-    assert_eq!(verdict(&guessed, Some("a.py:g")), (false, false));
+    let guessed = [created(), at("c1", "renamed", Some("a.py:f"), Some(0.7))];
+    assert_eq!(verdict(&guessed, Some("a.py:g")), Outcome::WrongGuess);
     // Deleted on a branch and kept by the merge: wrong, and no link of the engine's.
-    assert_eq!(verdict(&gone, Some("a.py:f")), (false, false));
+    assert_eq!(verdict(&gone, Some("a.py:f")), Outcome::WrongGuess);
     // On no definition and no `deleted` brought by the commit: wrong, and unexplained.
-    assert_eq!(verdict(&[created()], None), (false, true));
+    assert_eq!(verdict(&[created()], None), Outcome::WrongUnmarked);
+}
+
+#[test]
+fn a_continues_fact_the_engine_split_is_missed() {
+    // `to` created by c1, `from`'s lineage deleted by c1 and on no definition.
+    let v = continues_verdict(
+        false,
+        Some(&[ev("c1", "created", "a.py:new", None, None)]),
+        &[ev("c1", "deleted", "a.py:old", None, None)],
+        None,
+        "a.py:new",
+        &brought(&["c1"]),
+    );
+    assert_eq!(v.outcome, Outcome::Missed);
+}
+
+#[test]
+fn a_continues_fact_linked_elsewhere_by_a_guess_is_a_wrong_guess() {
+    let to = [ev(
+        "c1",
+        "renamed",
+        "a.py:new",
+        Some("a.py:other"),
+        Some(0.6),
+    )];
+    let v = continues_verdict(
+        false,
+        Some(&to),
+        &[ev("c1", "deleted", "a.py:old", None, None)],
+        None,
+        "a.py:new",
+        &brought(&["c1"]),
+    );
+    assert_eq!(v.outcome, Outcome::WrongGuess);
+}
+
+#[test]
+fn the_same_with_no_guess_mark_is_wrong_unmarked() {
+    let to = [ev("c1", "renamed", "a.py:new", Some("a.py:other"), None)];
+    let v = continues_verdict(
+        false,
+        Some(&to),
+        &[ev("c1", "deleted", "a.py:old", None, None)],
+        None,
+        "a.py:new",
+        &brought(&["c1"]),
+    );
+    assert_eq!(v.outcome, Outcome::WrongUnmarked);
+}
+
+#[test]
+fn from_carried_to_another_definition_is_wrong_not_missed() {
+    // `to` is created, but `from`'s lineage lives on at a third address, by a guess.
+    let from = [ev(
+        "c1",
+        "renamed",
+        "a.py:third",
+        Some("a.py:old"),
+        Some(0.7),
+    )];
+    let v = continues_verdict(
+        false,
+        Some(&[ev("c1", "created", "a.py:new", None, None)]),
+        &from,
+        Some("a.py:third"),
+        "a.py:new",
+        &brought(&["c1"]),
+    );
+    assert_eq!(v.outcome, Outcome::WrongGuess);
+}
+
+#[test]
+fn from_carried_to_another_definition_with_no_guess_mark_is_wrong_unmarked() {
+    let from = [ev("c1", "renamed", "a.py:third", Some("a.py:old"), None)];
+    let v = continues_verdict(
+        false,
+        Some(&[ev("c1", "created", "a.py:new", None, None)]),
+        &from,
+        Some("a.py:third"),
+        "a.py:new",
+        &brought(&["c1"]),
+    );
+    assert_eq!(v.outcome, Outcome::WrongUnmarked);
+}
+
+/// One fact as a file holds it.
+fn fact_text(set: &str, kind: &str) -> String {
+    format!(
+        "[[fact]]\nset = \"{set}\"\nkind = \"{kind}\"\ncommit = \"{}\"\nto = \"a.py:f\"\n",
+        "a".repeat(40)
+    )
+}
+
+#[test]
+#[should_panic(expected = "held-out file")]
+fn a_tune_fact_in_the_held_out_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.toml");
+    let heldout = dir.path().join("heldout.toml");
+    std::fs::write(&first, fact_text("tune", "created")).unwrap();
+    std::fs::write(&heldout, fact_text("tune", "created")).unwrap();
+    read_facts_from(&first, Some(&heldout));
+}
+
+#[test]
+#[should_panic(expected = "first file")]
+fn a_held_out_fact_in_the_first_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.toml");
+    std::fs::write(&first, fact_text("held-out", "created")).unwrap();
+    read_facts_from(&first, None);
+}
+
+#[test]
+fn facts_are_read_from_both_files_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.toml");
+    let heldout = dir.path().join("heldout.toml");
+    std::fs::write(&first, fact_text("tune", "created")).unwrap();
+    std::fs::write(&heldout, fact_text("held-out", "created")).unwrap();
+    let facts = read_facts_from(&first, Some(&heldout));
+    let sets: Vec<&str> = facts.iter().map(|f| f.set.as_str()).collect();
+    assert_eq!(sets, ["tune", "held-out"]);
 }
 
 fn fact_line(f: &Fact) -> String {
@@ -908,25 +1140,22 @@ fn fact_line(f: &Fact) -> String {
     }
 }
 
-/// The facts per corpus and set: (corpus, facts in the file, of them in each set).
-const FACT_COUNTS: [(&str, usize, usize); 2] = [("httpx", 30, 15), ("olifant", 32, 16)];
+/// The facts per corpus: (corpus, tune facts, held-out facts). A held-out count of 0
+/// means no held-out file is expected.
+const FACT_COUNTS: [(&str, usize, usize); 2] = [("httpx", 30, 0), ("olifant", 32, 0)];
 
-/// The design's bar (section 11, criterion 1): the fraction of the held-out facts the
-/// engine must answer correctly. Printed against, not asserted: see `labelled_facts_hold`.
-const BAR: f64 = 0.90;
-
-/// The facts the engine answers wrongly today, per corpus and set, as `fact_line` names
-/// them. Pinned so that a fact that starts passing, or one that starts failing, fails
-/// the test and is named: the list changes only on purpose.
+/// The facts the engine does not answer correctly today, per corpus and set, as
+/// `fact_line` names them. Pinned so that a fact that starts passing, or one that
+/// starts failing, fails the test and is named: the list changes only on purpose.
 const PINNED_FAILURES: &[(&str, &str, &str)] = &[
     (
         "httpx",
-        "held-out",
+        "tune",
         "a7092af continues httpx/_urlparse.py:percent_encode -> httpx/_urlparse.py:PERCENT",
     ),
     (
         "httpx",
-        "held-out",
+        "tune",
         "910aa90 continues httpx/exceptions.py:RedirectBodyUnavailable -> \
          httpx/exceptions.py:RequestBodyUnavailable",
     ),
@@ -938,39 +1167,54 @@ const PINNED_FAILURES: &[(&str, &str, &str)] = &[
     ),
     (
         "olifant",
-        "held-out",
+        "tune",
         "64ddfb2 continues src/Olifant/Language/Captures.hs:nameIs -> \
          src/Olifant/Language/Captures.hs:nameMatcher",
     ),
     (
         "olifant",
-        "held-out",
+        "tune",
         "4d4869f continues src/Olifant/Server/Unit.hs:unitHeader -> \
          src/Olifant/Server/Unit.hs:ownerHeader",
     ),
 ];
 
+/// `correct C, missed M, wrong guess G, wrong unmarked U of N` for some outcomes.
+fn tally(outcomes: &[Outcome]) -> String {
+    let count = |o: Outcome| outcomes.iter().filter(|&&x| x == o).count();
+    format!(
+        "correct {}, missed {}, wrong guess {}, wrong unmarked {} of {}",
+        count(Outcome::Correct),
+        count(Outcome::Missed),
+        count(Outcome::WrongGuess),
+        count(Outcome::WrongUnmarked),
+        outcomes.len()
+    )
+}
+
 /// The labelled lineage facts, against the engine.
 ///
-/// The design's bar for the held-out half is 0.90 of the facts correct on each corpus,
-/// and no incorrect link without the guess mark. The first half is NOT met: httpx 13/15
-/// and Olifant 14/16. The second is met, and asserted here on both halves of both
-/// corpora: for a `continues` fact answered wrongly, `to` continuing something other
-/// than `from` with no guess among the events the commit brings is such a link, and so
-/// is a `created` or `deleted` fact's definition linked on without one. For a `deleted`
-/// fact that is its lineage still on a definition of the commit, or on none with no
-/// `deleted` among the events the commit brings (`deleted_verdict`, which has a test of
-/// its own); a lineage that a commit the fact covers deleted and the merge kept is a
-/// wrong answer and no link. A `deleted` fact holds only when the lineage is on no
-/// definition of the commit.
+/// A fact is answered correctly, missed (a `continues` fact the engine made new), or
+/// wrong, by a link that carries the guess mark or by one that does not. The design
+/// forbids the last: this test asserts there are none, in every set of every corpus.
+/// For a `continues` fact answered wrongly, `to` continuing something other than
+/// `from` with no guess among the events the commit brings is such a link, and so is
+/// `from`'s lineage carried on to another definition by a link without one; a
+/// `created` or `deleted` fact's definition linked on without a guess is one too. For
+/// a `deleted` fact that is its lineage still on a definition of the commit, or on
+/// none with no `deleted` among the events the commit brings (`deleted_verdict`, which
+/// has a test of its own); a lineage that a commit the fact covers deleted and the
+/// merge kept is a wrong answer and no link. A `deleted` fact holds only when the
+/// lineage is on no definition of the commit.
 ///
-/// This test pins the measured state rather than the bar: it asserts that the facts
-/// answered wrongly are exactly `PINNED_FAILURES`, and prints each ratio with
-/// `bar 0.90: MET` or `NOT MET` without asserting it. Changing the bar, or accepting
-/// this result, is the owner's decision. The held-out facts have now been seen, so a
-/// fair re-measurement after more matcher work needs fresh held-out facts.
+/// It also asserts that the facts not answered correctly are exactly
+/// `PINNED_FAILURES`, and that each file holds the facts `FACT_COUNTS` says. It prints
+/// one line per corpus and set, and for the held-out set one per kind of fact. Changing
+/// what is pinned is the owner's decision.
 ///
-/// Both halves by default; `MONTJOIE_FACTS=tune` (or `held-out`) checks one half only.
+/// All sets by default; `MONTJOIE_FACTS=tune` (or `held-out`) checks one only.
+/// `MONTJOIE_FACTS_REPORT=1` prints every line and asserts nothing about pins or
+/// counts: it is for judging another engine against the same facts.
 #[test]
 #[ignore]
 fn labelled_facts_hold() {
@@ -980,68 +1224,204 @@ fn labelled_facts_hold() {
         Err(_) => &["held-out", "tune"],
         Ok(other) => panic!("MONTJOIE_FACTS is `tune` or `held-out`, not `{other}`"),
     };
+    let report = std::env::var_os("MONTJOIE_FACTS_REPORT").is_some_and(|v| v == "1");
     let mut failures = Vec::new();
     let mut summary = Vec::new();
-    for (name, in_file, in_set) in FACT_COUNTS {
+    for (name, in_tune, in_heldout) in FACT_COUNTS {
         let all = read_facts(name);
-        assert_eq!(all.len(), in_file, "{name}: facts in the file");
         let chosen: Vec<&Fact> = all
             .iter()
             .filter(|f| sets.contains(&f.set.as_str()))
             .collect();
+        if chosen.is_empty() {
+            continue;
+        }
         let commits: BTreeSet<&str> = chosen.iter().map(|f| f.commit.as_str()).collect();
         let revs: Vec<&str> = commits.into_iter().collect();
         let indexed = Indexed::new(name, &revs);
         for &set in sets {
             let facts: Vec<&Fact> = chosen.iter().copied().filter(|f| f.set == set).collect();
-            assert_eq!(facts.len(), in_set, "{name}: facts in the {set} set");
-            let (mut correct, mut unmarked) = (0usize, 0usize);
-            let mut wrong: BTreeSet<String> = BTreeSet::new();
+            if facts.is_empty() && !report {
+                assert_eq!(
+                    if set == "tune" { in_tune } else { in_heldout },
+                    0,
+                    "{name}: facts in the {set} set"
+                );
+            }
+            if facts.is_empty() {
+                continue;
+            }
+            if !report {
+                assert_eq!(
+                    facts.len(),
+                    if set == "tune" { in_tune } else { in_heldout },
+                    "{name}: facts in the {set} set"
+                );
+            }
+            let mut judged: Vec<(&Fact, Outcome)> = Vec::new();
+            let mut not_correct: BTreeSet<String> = BTreeSet::new();
             for f in &facts {
                 let v = indexed.judge(f);
-                let mark = match (v.correct, v.unmarked_wrong_link) {
-                    (true, _) => "ok",
-                    (false, false) => "WRONG",
-                    (false, true) => "WRONG, UNMARKED LINK",
+                let mark = match v.outcome {
+                    Outcome::Correct => "ok",
+                    Outcome::Missed => "MISSED",
+                    Outcome::WrongGuess => "WRONG",
+                    Outcome::WrongUnmarked => "WRONG, UNMARKED LINK",
                 };
                 eprintln!("{name} {set}: [{mark}] {}", fact_line(f));
-                if !v.correct {
+                if v.outcome != Outcome::Correct {
                     eprintln!("{}", v.detail);
-                    wrong.insert(fact_line(f));
+                    not_correct.insert(fact_line(f));
                 }
-                correct += usize::from(v.correct);
-                unmarked += usize::from(v.unmarked_wrong_link);
+                judged.push((f, v.outcome));
             }
-            let rate = correct as f64 / facts.len() as f64;
-            let met = if rate >= BAR { "MET" } else { "NOT MET" };
-            let line = format!(
-                "{name} {set}: {correct}/{} correct ({rate:.3}), bar {BAR:.2}: {met}; \
-                 {unmarked} unmarked wrong links",
-                facts.len()
-            );
+            let all_outcomes: Vec<Outcome> = judged.iter().map(|(_, o)| *o).collect();
+            let line = format!("{name} {set}: {}", tally(&all_outcomes));
             eprintln!("{line}");
             summary.push(line);
+            if set == "held-out" {
+                for (label, kind, edited) in [
+                    ("continues edited", "continues", "yes"),
+                    ("continues not edited", "continues", "no"),
+                    ("created", "created", ""),
+                    ("deleted", "deleted", ""),
+                ] {
+                    let outcomes: Vec<Outcome> = judged
+                        .iter()
+                        .filter(|(f, _)| f.kind == kind && f.edited == edited)
+                        .map(|(_, o)| *o)
+                        .collect();
+                    let line = format!("{name} {set} {label}: {}", tally(&outcomes));
+                    eprintln!("{line}");
+                    summary.push(line);
+                }
+            }
+            let unmarked = all_outcomes
+                .iter()
+                .filter(|&&o| o == Outcome::WrongUnmarked)
+                .count();
             if unmarked > 0 {
                 failures.push(format!(
                     "{name} {set}: {unmarked} links the facts say are wrong, made without \
                      the guess mark"
                 ));
             }
+            if report {
+                continue;
+            }
             let pinned: BTreeSet<String> = PINNED_FAILURES
                 .iter()
                 .filter(|(c, s, _)| *c == name && *s == set)
                 .map(|(_, _, f)| f.to_string())
                 .collect();
-            for f in wrong.difference(&pinned) {
-                failures.push(format!("{name} {set}: newly wrong, not pinned: {f}"));
+            for f in not_correct.difference(&pinned) {
+                failures.push(format!("{name} {set}: newly not correct, not pinned: {f}"));
             }
-            for f in pinned.difference(&wrong) {
-                failures.push(format!("{name} {set}: pinned as wrong, now correct: {f}"));
+            for f in pinned.difference(&not_correct) {
+                failures.push(format!(
+                    "{name} {set}: pinned as not correct, now correct: {f}"
+                ));
             }
         }
     }
     eprintln!("{}", summary.join("\n"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The held-out facts of each corpus, checked for form without looking at any answer:
+/// each commit has one parent and a hash that starts with `8` to `f`, `to` is a
+/// definition at the commit and `from` one at its parent, no tuning fact is about the
+/// same commit and the same `from` or `to`, only `continues` facts say whether the body
+/// was `edited`, and no commit carries more than two facts. It prints counts, and each
+/// broken rule as `fact N: <rule>` with no address; it fails if any rule is broken, and
+/// only prints a shortfall against the quota.
+#[test]
+#[ignore]
+fn fresh_facts_are_well_formed() {
+    const QUOTA: &str = "24 continues (12 edited, 12 not), 8 created, 8 deleted";
+    for (name, _) in CORPORA {
+        let all = read_facts(name);
+        let tune: Vec<&Fact> = all.iter().filter(|f| f.set == "tune").collect();
+        let fresh: Vec<&Fact> = all.iter().filter(|f| f.set == "held-out").collect();
+        let repo = corpus(name);
+        let mut broken: Vec<String> = Vec::new();
+        let mut per_commit: BTreeMap<&str, usize> = BTreeMap::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("s.db");
+        let addresses = |rev: &str| -> BTreeSet<String> {
+            definitions(&defs_json(&repo, &store, rev, 8))
+                .iter()
+                .map(|d| d["address"].as_str().unwrap().to_string())
+                .collect()
+        };
+        for (i, f) in fresh.iter().enumerate() {
+            let mut fail = |rule: &str| broken.push(format!("fact {}: {rule}", i + 1));
+            *per_commit.entry(f.commit.as_str()).or_default() += 1;
+            let parents = git_out(&repo, &["rev-list", "--parents", "-n", "1", &f.commit]);
+            if parents.split_whitespace().count() != 2 {
+                fail("the commit does not have exactly one parent");
+            }
+            if !f
+                .commit
+                .starts_with(['8', '9', 'a', 'b', 'c', 'd', 'e', 'f'])
+            {
+                fail("the commit hash does not start with 8 to f");
+            }
+            if !f.to.is_empty() && !addresses(&f.commit).contains(&f.to) {
+                fail("`to` is not a definition at the commit");
+            }
+            if !f.from.is_empty() && !addresses(&format!("{}^1", f.commit)).contains(&f.from) {
+                fail("`from` is not a definition at the commit's parent");
+            }
+            if tune.iter().any(|t| {
+                t.commit == f.commit
+                    && ((!f.from.is_empty() && t.from == f.from)
+                        || (!f.to.is_empty() && t.to == f.to))
+            }) {
+                fail("a tuning fact has the same commit and the same `from` or `to`");
+            }
+            let edited_ok = if f.kind == "continues" {
+                ["yes", "no"].contains(&f.edited.as_str())
+            } else {
+                f.edited.is_empty()
+            };
+            if !edited_ok {
+                fail("`edited` is wrong for the kind of fact");
+            }
+        }
+        for (i, f) in fresh.iter().enumerate() {
+            if per_commit[f.commit.as_str()] > 2 {
+                broken.push(format!(
+                    "fact {}: the commit carries more than two facts",
+                    i + 1
+                ));
+            }
+        }
+        let count = |kind: &str, edited: Option<&str>| {
+            fresh
+                .iter()
+                .filter(|f| f.kind == kind && edited.is_none_or(|e| f.edited == e))
+                .count()
+        };
+        let (edited, plain) = (
+            count("continues", Some("yes")),
+            count("continues", Some("no")),
+        );
+        let (created, deleted) = (count("created", None), count("deleted", None));
+        eprintln!(
+            "{name}: {} held-out facts: {} continues ({edited} edited, {plain} not), \
+             {created} created, {deleted} deleted",
+            fresh.len(),
+            count("continues", None)
+        );
+        if (count("continues", None), edited, plain, created, deleted) != (24, 12, 12, 8, 8) {
+            eprintln!("{name}: short of the quota of {QUOTA}");
+        }
+        for line in &broken {
+            eprintln!("{name}: {line}");
+        }
+        assert!(broken.is_empty(), "{name}: {} rules broken", broken.len());
+    }
 }
 
 #[test]
@@ -1057,6 +1437,7 @@ fn the_named_olifant_facts_hold() {
         commit: commit.to_string(),
         from: from.to_string(),
         to: to.to_string(),
+        edited: String::new(),
     };
     let mut named = vec![
         continues(
@@ -1096,10 +1477,14 @@ fn the_named_olifant_facts_hold() {
         let v = indexed.judge(f);
         eprintln!(
             "olifant named: [{}] {}",
-            if v.correct { "ok" } else { "WRONG" },
+            if v.outcome == Outcome::Correct {
+                "ok"
+            } else {
+                "WRONG"
+            },
             fact_line(f)
         );
-        if !v.correct {
+        if v.outcome != Outcome::Correct {
             eprintln!("{}", v.detail);
             wrong.push(fact_line(f));
         }
