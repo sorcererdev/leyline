@@ -1859,20 +1859,36 @@ fn a_member_that_moved_to_another_class_is_gone_from_this_one() {
 
 #[test]
 fn a_moved_statement_with_a_renamed_reference_is_not_references_updated() {
-    // `lookup` renamed `find` (its body unchanged), and the moved statement calls it.
+    // `lookup` renamed `find` (its body unchanged), the moved statement calls it, and a
+    // member is added, so the members that came and went are left out and compared.
     let lookup = "def lookup(key):\n    value = KEYS.get(key)\n    return value or key.lower()\n";
     let old = format!(
         "{lookup}def first(): return lookup(\"first\") + 1\ndef second(): return lookup(\"second\") + 2\nprint(lookup(second))\ndef third(): return 3\n"
     );
     let new = format!(
-        "{}def first(): return find(\"first\") + 1\nprint(find(second))\ndef second(): return find(\"second\") + 2\ndef third(): return 3\n",
+        "{}def first(): return find(\"first\") + 1\nprint(find(second))\ndef second(): return find(\"second\") + 2\ndef third(): return 3\ndef fourth(): return 4\n",
         lookup.replace("def lookup", "def find")
     );
     let r = run(&[("a.py", &old)], &[("a.py", &new)]);
     r.continues("a.py:find", "a.py:lookup");
+    r.created("a.py:fourth");
     assert_eq!(r.events("a.py:first"), [ReferencesUpdated]);
-    assert_ne!(r.events("a.py:"), [ReferencesUpdated]);
-    assert_ne!(r.events("a.py:"), [MembersChanged]);
+    assert_eq!(r.events("a.py:"), [BodyChanged]);
+}
+
+#[test]
+fn a_member_added_beside_a_renamed_reference_is_references_updated() {
+    // The statement stays in place; its only change is the renamed call.
+    let lookup = "def lookup(key):\n    value = KEYS.get(key)\n    return value or key.lower()\n";
+    let old = format!("{lookup}print(lookup(\"x\"))\ndef third(): return 3\n");
+    let new = format!(
+        "{}print(find(\"x\"))\ndef third(): return 3\ndef fourth(): return 4\n",
+        lookup.replace("def lookup", "def find")
+    );
+    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
+    r.continues("a.py:find", "a.py:lookup");
+    r.created("a.py:fourth");
+    assert_eq!(r.events("a.py:"), [ReferencesUpdated]);
 }
 
 #[test]
@@ -1901,4 +1917,71 @@ fn a_guessed_given_module_pair_supplies_no_module_rename() {
     let r = run_with(&old, &new, &[given((0, 0), (0, 0), None)]);
     assert!(!r.modules.is_empty());
     assert_eq!(r.events("b.py:"), [ReferencesUpdated]);
+}
+
+// ---- uses of a moved module through its name ----
+
+const UTIL: &str = "def helper(r):\n    value = r.strip()\n    return value.lower()\n";
+
+#[test]
+fn a_use_of_a_moved_module_through_its_dotted_name_is_references_updated() {
+    let user = "import pkg.util\n\n\ndef run(r):\n    return pkg.util.helper(r)\n";
+    let r = run(
+        &[("pkg/util.py", UTIL), ("app.py", user)],
+        &[
+            ("pkg/tools.py", UTIL),
+            ("app.py", &user.replace("pkg.util", "pkg.tools")),
+        ],
+    );
+    r.continues("pkg/tools.py:", "pkg/util.py:");
+    assert_eq!(r.events("app.py:"), [ReferencesUpdated]);
+    assert_eq!(r.events("app.py:run"), [ReferencesUpdated]);
+}
+
+#[test]
+fn a_use_of_a_moved_module_through_its_imported_name_is_references_updated() {
+    let user = "from pkg import util\n\n\ndef run(r):\n    return util.helper(r)\n";
+    let r = run(
+        &[("pkg/util.py", UTIL), ("app.py", user)],
+        &[
+            ("pkg/tools.py", UTIL),
+            ("app.py", &user.replace("util", "tools")),
+        ],
+    );
+    r.continues("pkg/tools.py:", "pkg/util.py:");
+    assert_eq!(r.events("app.py:run"), [ReferencesUpdated]);
+}
+
+#[test]
+fn a_use_of_a_moved_module_beside_another_change_is_identifiers_changed() {
+    let user = "from pkg import util\n\n\ndef run(r):\n    return util.helper(r)\n";
+    let r = run(
+        &[("pkg/util.py", UTIL), ("app.py", user)],
+        &[
+            ("pkg/tools.py", UTIL),
+            (
+                "app.py",
+                &user.replace("util", "tools").replace("(r)", "(rec)"),
+            ),
+        ],
+    );
+    assert_eq!(r.events("app.py:run"), [IdentifiersChanged]);
+    assert_eq!(
+        r.renaming("app.py:run", IdentifiersChanged),
+        [("r".to_string(), "rec".to_string())]
+    );
+}
+
+#[test]
+fn a_module_moved_between_packages_used_through_its_dotted_name_is_references_updated() {
+    let user = "import a.util\n\n\ndef run(r):\n    return a.util.helper(r)\n";
+    let r = run(
+        &[("a/util.py", UTIL), ("app.py", user)],
+        &[
+            ("b/util.py", UTIL),
+            ("app.py", &user.replace("a.util", "b.util")),
+        ],
+    );
+    r.continues("b/util.py:", "a/util.py:");
+    assert_eq!(r.events("app.py:run"), [ReferencesUpdated]);
 }

@@ -159,19 +159,39 @@ impl<S: Sink> Sink for Counter<S> {
 }
 
 /// A sink that forwards to `inner` all but the nodes left with no content once the
-/// holes of left-out members are dropped: a node is held back from its opening to its
-/// close, and dropped when it wrote no item and some hole in it was left out. A kept
-/// child node counts as content. The outermost nodes are always written.
+/// holes of left-out members are dropped: a node is dropped when it wrote no item, no
+/// child of it was kept, and some hole in it was left out. The outermost nodes are always
+/// written.
+///
+/// It streams: a node that has content, and so every node around it, is certain to be
+/// kept, so its output is written at once. Only the innermost open nodes that have no
+/// content yet are held back, each byte at most once, which keeps it linear in the size
+/// of the text.
 struct LeaveOut<S> {
     inner: S,
     /// The open nodes, outermost first.
     open: Vec<Held>,
+    /// How many of the outermost open nodes are certain to be kept: their output so far
+    /// has been written, and what they write next goes straight to `inner`.
+    kept: usize,
 }
 
+thread_local! {
+    static HELD_BYTES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// For tests that check `shape_without` stays linear: the bytes [`LeaveOut`] has held
+/// back (copied into a buffer) on this thread so far.
+#[doc(hidden)]
+pub fn held_bytes_on_this_thread() -> u64 {
+    HELD_BYTES.with(Cell::get)
+}
+
+/// An open node not yet known to be kept: what it has written, and whether a hole in it
+/// was left out.
 #[derive(Default)]
 struct Held {
     out: Vec<Out>,
-    content: bool,
     left_out: bool,
 }
 
@@ -185,16 +205,41 @@ impl<S: Sink> LeaveOut<S> {
         LeaveOut {
             inner,
             open: Vec::new(),
+            kept: 0,
+        }
+    }
+
+    fn write(inner: &mut S, out: Out) {
+        match out {
+            Out::Put(s) => inner.put(&s),
+            Out::Leaf(b) => inner.put_leaf(&b),
         }
     }
 
     fn emit(&mut self, out: Out) {
-        match self.open.last_mut() {
-            Some(held) => held.out.push(out),
-            None => match out {
-                Out::Put(s) => self.inner.put(&s),
-                Out::Leaf(b) => self.inner.put_leaf(&b),
-            },
+        if self.kept == self.open.len() {
+            Self::write(&mut self.inner, out);
+            return;
+        }
+        let n = match &out {
+            Out::Put(s) => s.len(),
+            Out::Leaf(b) => b.len(),
+        } as u64;
+        HELD_BYTES.with(|c| c.set(c.get() + n));
+        if let Some(held) = self.open.last_mut() {
+            held.out.push(out);
+        }
+    }
+
+    /// The open nodes up to and including the `upto`th (outermost is 0) are kept: what
+    /// they held is written, outermost first.
+    fn keep(&mut self, upto: usize) {
+        while self.kept <= upto && self.kept < self.open.len() {
+            let held = std::mem::take(&mut self.open[self.kept].out);
+            for out in held {
+                Self::write(&mut self.inner, out);
+            }
+            self.kept += 1;
         }
     }
 
@@ -217,30 +262,42 @@ impl<S: Sink> Sink for LeaveOut<S> {
     }
 
     fn item(&mut self) {
-        if let Some(held) = self.open.last_mut() {
-            held.content = true;
+        if let Some(top) = self.open.len().checked_sub(1) {
+            self.keep(top);
         }
     }
 
     fn open_node(&mut self) {
         self.open.push(Held::default());
+        if self.open.len() == 1 {
+            // The outermost nodes are always written.
+            self.keep(0);
+        }
     }
 
     fn close_node(&mut self) {
         let Some(held) = self.open.pop() else {
             return;
         };
-        match self.open.last_mut() {
-            Some(parent) if !held.content && held.left_out => parent.left_out = true,
-            Some(parent) => {
-                parent.content = true;
-                parent.out.extend(held.out);
+        let depth = self.open.len();
+        if self.kept > depth {
+            // It was kept, and so was everything around it: all written already.
+            self.kept = depth;
+            return;
+        }
+        // It wrote no item: dropped when a hole in it was left out; otherwise kept,
+        // which keeps its parent.
+        if held.left_out {
+            if let Some(parent) = self.open.last_mut() {
+                parent.left_out = true;
             }
-            None => {
-                for out in held.out {
-                    self.emit(out);
-                }
-            }
+            return;
+        }
+        if let Some(parent) = depth.checked_sub(1) {
+            self.keep(parent);
+        }
+        for out in held.out {
+            Self::write(&mut self.inner, out);
         }
     }
 

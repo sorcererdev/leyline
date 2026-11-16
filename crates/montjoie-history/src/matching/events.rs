@@ -5,6 +5,8 @@
 use montjoie_lang::Renames;
 use montjoie_store::EventKind;
 
+use std::collections::BTreeSet;
+
 use super::renames::for_definition;
 use super::state::{At, State};
 use super::{EventDraft, MatchError};
@@ -81,7 +83,9 @@ impl State<'_, '_> {
     ///
     /// 3. the old shape under this commit's renames is the new one: `references_updated`;
     /// 4. the skeletons are equal and each identifier that differs, position by
-    ///    position, is renamed by this commit: `references_updated`;
+    ///    position, is renamed by this commit (a name rename, the pair's own, or a
+    ///    component of a module rename; see [`module_components`]):
+    ///    `references_updated`;
     /// 5. the skeletons are equal: `identifiers_changed`, with the pairs no rename
     ///    explains;
     /// 6. otherwise `body_changed`.
@@ -127,8 +131,11 @@ impl State<'_, '_> {
         }
         let new_ids = self.new.identifiers(n)?.to_vec();
         let pair = self.pair_renames(o, n);
+        let components = module_components(renames, sep);
         let renamed = |a: &String, b: &String| {
-            renames.names.get(a) == Some(b) || pair.iter().any(|(x, y)| x == a && y == b)
+            renames.names.get(a) == Some(b)
+                || pair.iter().any(|(x, y)| x == a && y == b)
+                || components.contains(&(a.as_str(), b.as_str()))
         };
         let differing: Vec<(&String, &String)> =
             ids.iter().zip(&new_ids).filter(|(a, b)| a != b).collect();
@@ -224,4 +231,29 @@ impl State<'_, '_> {
         }
         false
     }
+}
+
+/// The identifier pairs a commit's module renames give, for code that reaches a moved
+/// module through its name (`pkg.util.helper`, or `util.helper` after `from pkg import
+/// util`), where the name is a chain of plain identifiers that no module rename
+/// rewrites: for each module rename whose old and new names have the same number of
+/// components (split at `separator`), each position where they differ. `pkg.util ->
+/// pkg.tools` gives `util -> tools`; `a.util -> b.util` gives `a -> b`. A rename that
+/// changes the number of components gives none, and so does a language without a
+/// separator.
+fn module_components<'r>(
+    renames: &'r Renames,
+    separator: Option<&str>,
+) -> BTreeSet<(&'r str, &'r str)> {
+    let mut pairs = BTreeSet::new();
+    let Some(sep) = separator.filter(|s| !s.is_empty()) else {
+        return pairs;
+    };
+    for (old, new) in &renames.modules {
+        let (a, b): (Vec<&str>, Vec<&str>) = (old.split(sep).collect(), new.split(sep).collect());
+        if a.len() == b.len() {
+            pairs.extend(a.into_iter().zip(b).filter(|(x, y)| x != y));
+        }
+    }
+    pairs
 }

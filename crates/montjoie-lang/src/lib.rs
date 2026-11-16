@@ -19,7 +19,7 @@ pub use budget::{Budget, OverBudget};
 pub use config::{Attach, LanguageConfig, ModulePath, Rule};
 pub use extract::{Definition, FileDefs, analyze, analyze_within};
 pub use hash::Hash;
-pub use normalize::{Idents, normalized_text};
+pub use normalize::{Idents, held_bytes_on_this_thread, normalized_text};
 pub use parsed::{ParsedFile, parse_file};
 pub use registry::{Language, all, by_name, for_path};
 pub use renames::{Renames, module_names};

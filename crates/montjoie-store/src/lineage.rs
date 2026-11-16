@@ -43,8 +43,9 @@ pub enum EventKind {
     BodyChanged,
     IdentifiersChanged,
     ReferencesUpdated,
-    /// A container whose text changed only in how many members stand together where
-    /// members stood: one gained or lost a member, and nothing else of its own changed.
+    /// A container whose two versions are equal once the members that were added or
+    /// removed are left out (and any statement that held nothing but such a member):
+    /// it gained or lost members, and nothing else of its own changed.
     MembersChanged,
     Renamed,
     Moved,

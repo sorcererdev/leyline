@@ -370,7 +370,6 @@ fn module_move_property(qualified: bool) {
 }
 
 #[test]
-#[ignore = "finding: a use of a moved module through its name (pkg.m.f(), m.f()) is identifiers_changed, so the diff lists it under changed"]
 fn mechanical_module_move_property() {
     module_move_property(true);
 }

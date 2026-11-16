@@ -342,4 +342,68 @@ fn shape_without_keeps_an_emptied_container_different_from_a_filled_one() {
     assert_ne!(without(methods, "A", &["A.a"], &none), shape(filled, "A"));
     let doc = "class A:\n    \"\"\"Doc.\"\"\"\n";
     assert_ne!(without(methods, "A", &["A.a"], &none), shape(doc, "A"));
+    // Against the same class with a real statement in its body.
+    let statement = "class A:\n    print(1)\n";
+    assert_ne!(
+        without(methods, "A", &["A.a"], &none),
+        shape(statement, "A")
+    );
+    // Against a different class header, emptied the same way.
+    let based = "class A(Base):\n    def a(self):\n        return 1\n";
+    assert_ne!(
+        without(methods, "A", &["A.a"], &none),
+        without(based, "A", &["A.a"], &none)
+    );
+}
+
+/// `def f(): return 1`, then `run(1 + 1 + ... + 1)` with `terms` terms (a left-deep
+/// chain), then `def g(): return 2`.
+fn deep_chain(terms: usize) -> String {
+    let chain = vec!["1"; terms].join(" + ");
+    format!("def f(): return 1\nrun({chain})\ndef g(): return 2\n")
+}
+
+#[test]
+fn shape_without_is_linear_in_nesting_depth() {
+    let held = |terms: usize| -> (u64, usize) {
+        let src = deep_chain(terms);
+        let p = parsed(&src);
+        let g = index_of(&p, "g");
+        let before = montjoie_lang::held_bytes_on_this_thread();
+        assert!(matches!(
+            p.shape_without(0, &[g], &Renames::default()),
+            Ok(Some(_))
+        ));
+        let text = p.normalized_text(0, Idents::Keep).unwrap().unwrap();
+        (
+            montjoie_lang::held_bytes_on_this_thread() - before,
+            text.len(),
+        )
+    };
+    let (small, small_len) = held(2_000);
+    let (large, large_len) = held(4_000);
+    // What is held back grows with the text, not with the text times its depth.
+    assert!(
+        small <= 4 * small_len as u64,
+        "{small} bytes held for {small_len}"
+    );
+    assert!(
+        large <= 4 * large_len as u64,
+        "{large} bytes held for {large_len}"
+    );
+    assert!(large <= 3 * small, "{small} then {large}");
+}
+
+/// The reviewer's case end to end at 40,000 terms, for timing: run with `--ignored`.
+#[test]
+#[ignore = "timing; run with --ignored --nocapture"]
+fn shape_without_of_a_deep_chain_timing() {
+    for terms in [5_000, 10_000, 20_000, 40_000] {
+        let src = deep_chain(terms);
+        let p = parse_file(py(), src.as_bytes(), Budget::seconds(10.0)).unwrap();
+        let g = index_of(&p, "g");
+        let start = std::time::Instant::now();
+        p.shape_without(0, &[g], &Renames::default()).unwrap();
+        println!("{terms} terms: {:.3} s", start.elapsed().as_secs_f64());
+    }
 }

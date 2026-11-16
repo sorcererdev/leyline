@@ -82,10 +82,10 @@ the life of one definition, oldest first: the author date in UTC, the commit, an
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
 `references updated`, `members changed` (a class or file that only gained or lost
 members: equal once those members are left out) and `moved with its container` events
-are left out unless `--all` asks for them. For a repository where `void_invoice` was created in
-`src/invoices/service.py`, edited, moved to `src/billing/commands.py` and renamed in one
-commit, then had a local variable renamed (the fixture of the history tests, whose clock
-puts every commit on the same day):
+are left out unless `--all` asks for them. For a repository where `void_invoice` was
+created in `src/invoices/service.py`, edited, moved to `src/billing/commands.py` and
+renamed in one commit, then had a local variable renamed (the fixture of the history
+tests, whose clock puts every commit on the same day):
 
 ```console
 $ montjoie lineage cancel_invoice

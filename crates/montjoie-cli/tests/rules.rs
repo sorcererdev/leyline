@@ -184,7 +184,6 @@ fn module_move_history(importers: &dyn Fn(&str) -> Importers) -> History {
 }
 
 #[test]
-#[ignore = "finding: a use of a moved module through its name (pkg.util.helper, util.helper) is identifiers_changed util->tools, not references_updated"]
 fn pass_2_module_move() {
     let h = module_move_history(&importers);
     // Every importer's import line names the moved module: references updated.
