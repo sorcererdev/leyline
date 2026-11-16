@@ -136,6 +136,20 @@ pub struct DiffJson {
     pub dependency_half: bool,
 }
 
+#[derive(Serialize)]
+pub struct DupeGroupJson {
+    pub tree: String,
+    pub size: u32,
+    pub definitions: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct DupesJson {
+    pub commit: String,
+    pub groups: Vec<DupeGroupJson>,
+    pub items_duplicated: u64,
+}
+
 /// `s` safe to write to a terminal: every control character (C0, including tab and
 /// newline, DEL and C1) is replaced by its `char::escape_default` form, such as `\n` or
 /// `\u{1b}`, so that no value can start a line of its own or send an escape sequence.

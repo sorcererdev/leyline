@@ -1,7 +1,8 @@
-//! The `montjoie` binary: `defs`, `show`, `index`, `lineage` and `diff`.
+//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff` and `dupes`.
 
 mod defs;
 mod diff;
+mod dupes;
 mod index;
 mod lineage;
 mod render;
@@ -102,6 +103,18 @@ enum Command {
         /// Also list the definitions whose references alone were updated.
         #[arg(long)]
         all: bool,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List exact copies of definitions at a revision.
+    Dupes {
+        /// Only groups with a member in this file or under this directory, relative to
+        /// the directory the command runs from (`-C DIR`, or the current directory).
+        path: Option<String>,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
         /// Write JSON.
         #[arg(long)]
         json: bool,
@@ -279,6 +292,9 @@ fn run(cli: Cli) -> Result<String, Failure> {
             json,
         } => lineage::run(&Env::new(&cli)?, target, at, *all, *json),
         Command::Diff { a, b, all, json } => diff::run(&Env::new(&cli)?, a, b, *all, *json),
+        Command::Dupes { path, at, json } => {
+            dupes::run(&Env::new(&cli)?, path.as_deref(), at, *json)
+        }
     }
 }
 

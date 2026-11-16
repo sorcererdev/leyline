@@ -264,6 +264,36 @@ definition through what it depends on are not computed yet.
 Every list is sorted by address in byte order: `removed` by the address at `A`, `moved`
 by `to`, the others by the address at `B` (`address` for objects).
 
+## `montjoie dupes [PATH] [--at REV] --json`
+
+Indexes the history reachable from `REV` (default `HEAD`), then lists the groups of
+exact copies at it. A group is two or more definitions with the same `tree`, of the same
+kind, none of them a module, each of at least 20 items (`size`). A definition inside a
+container that is itself in a group, at any depth, is not listed again. `PATH` is read as
+for `defs` and keeps the groups with at least one definition under it; a `PATH` that
+matches no indexed file writes the same line to stderr and gives an empty `groups`.
+
+```json
+{
+  "commit": "<full commit id>",
+  "groups": [
+    {
+      "tree": "<64 hex digits>",
+      "size": 41,
+      "definitions": [
+        "src/importers/north.py:parse_row",
+        "src/importers/south.py:parse_row"
+      ]
+    }
+  ],
+  "items_duplicated": 41
+}
+```
+
+`groups` are ordered by `size * (definitions - 1)`, largest first, then by the first
+address; `definitions` are in address order. `items_duplicated` is the sum of
+`size * (definitions - 1)` over `groups`.
+
 ## Hash input
 
 `shape` and `skeleton` are each the BLAKE3 hash (256 bits) of these bytes, in order:

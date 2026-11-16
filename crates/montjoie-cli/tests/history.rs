@@ -933,3 +933,246 @@ Not reported yet: changes through a dependency (part 3).
 ";
     assert_eq!(out, expected);
 }
+
+// ---- dupes ----
+
+/// A function of `lines` statements, named `name`.
+fn func(name: &str, lines: usize) -> String {
+    let mut s = format!("def {name}(row):\n");
+    for i in 0..lines {
+        s.push_str(&format!("    row.add(row.get({i}) + {i})\n"));
+    }
+    s.push_str("    return row\n");
+    s
+}
+
+/// A class with the given methods, each of `lines` statements.
+fn class_of(methods: &[(&str, usize)]) -> String {
+    // Attributes make the shell itself big enough to be reported (members are not in it).
+    let mut s = "class Importer:\n    columns = [\"id\", \"name\", \"total\", \"currency\", \"date\"]\n    \
+                 limits = {\"rows\": 100, \"width\": 80, \"depth\": 3}\n"
+        .to_string();
+    for (name, lines) in methods {
+        s.push_str(&format!("    def {name}(self, row):\n"));
+        for i in 0..*lines {
+            s.push_str(&format!("        row.add(row.get({i}) + {i})\n"));
+        }
+        s.push_str("        return row\n");
+    }
+    s
+}
+
+/// (size, first 12 hex of the tree) of the definition at `address`, from `defs --json`.
+fn size_and_tree(r: &TestRepo, address: &str) -> (u64, String) {
+    let v: Value = serde_json::from_str(&run(r, &["defs", "--json"]).stdout).unwrap();
+    let d = v["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["address"] == address)
+        .unwrap();
+    (
+        d["size"].as_u64().unwrap(),
+        d["tree"].as_str().unwrap()[..12].to_string(),
+    )
+}
+
+fn copies_repo() -> TestRepo {
+    let r = TestRepo::new();
+    for f in ["north", "south", "west"] {
+        r.write(&format!("src/{f}.py"), func("parse_row", 3));
+    }
+    for f in ["east", "far"] {
+        r.write(&format!("src/{f}.py"), func("merge_rows", 8));
+    }
+    r.commit("copies");
+    r
+}
+
+#[test]
+fn copies_are_grouped_and_ordered() {
+    let r = copies_repo();
+    let (small, small_tree) = size_and_tree(&r, "src/north.py:parse_row");
+    let (big, big_tree) = size_and_tree(&r, "src/east.py:merge_rows");
+    assert!(small >= 20 && big > 2 * small, "{small} {big}");
+    let out = run(&r, &["dupes"]);
+    let items = big + 2 * small;
+    assert_eq!(
+        out.stdout,
+        format!(
+            "2 copies, size {big}  {big_tree}\n  src/east.py:merge_rows\n  src/far.py:merge_rows\n\
+             3 copies, size {small}  {small_tree}\n  src/north.py:parse_row\n  \
+             src/south.py:parse_row\n  src/west.py:parse_row\n\
+             2 groups, 5 definitions, {items} items duplicated\n"
+        )
+    );
+    assert!(out.stderr.starts_with("indexed history:"), "{}", out.stderr);
+}
+
+#[test]
+fn small_definitions_are_not_reported() {
+    let r = TestRepo::new();
+    r.write("a.py", "def f(x):\n    return x + 1\n");
+    r.write("b.py", "def f(x):\n    return x + 1\n");
+    r.commit("small");
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        "0 groups, 0 definitions, 0 items duplicated\n"
+    );
+}
+
+#[test]
+fn classes_with_the_same_shell_and_different_methods_are_not_copies() {
+    let r = TestRepo::new();
+    r.write("a.py", class_of(&[("load", 3), ("save", 4)]));
+    r.write("b.py", class_of(&[("load", 3), ("save", 5)]));
+    r.commit("shells");
+    let (size, tree) = size_and_tree(&r, "a.py:Importer.load");
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        format!(
+            "2 copies, size {size}  {tree}\n  a.py:Importer.load\n  b.py:Importer.load\n\
+             1 group, 2 definitions, {size} items duplicated\n"
+        )
+    );
+}
+
+#[test]
+fn an_identical_class_is_one_group_not_one_per_method() {
+    let r = TestRepo::new();
+    r.write("a.py", class_of(&[("load", 3), ("save", 4)]));
+    r.write("b.py", class_of(&[("load", 3), ("save", 4)]));
+    r.commit("twins");
+    let (size, tree) = size_and_tree(&r, "a.py:Importer");
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        format!(
+            "2 copies, size {size}  {tree}\n  a.py:Importer\n  b.py:Importer\n\
+             1 group, 2 definitions, {size} items duplicated\n"
+        )
+    );
+}
+
+#[test]
+fn modules_are_not_reported() {
+    let r = TestRepo::new();
+    r.write("a.py", func("parse_row", 3));
+    r.write("b.py", func("parse_row", 3));
+    r.commit("twin files");
+    let (size, tree) = size_and_tree(&r, "a.py:parse_row");
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        format!(
+            "2 copies, size {size}  {tree}\n  a.py:parse_row\n  b.py:parse_row\n\
+             1 group, 2 definitions, {size} items duplicated\n"
+        )
+    );
+}
+
+#[test]
+fn the_path_filter_keeps_groups_touching_it() {
+    let r = copies_repo();
+    r.write("docs/x.py", func("merge_rows", 8));
+    r.commit("more");
+    let (small, small_tree) = size_and_tree(&r, "src/north.py:parse_row");
+    let (big, big_tree) = size_and_tree(&r, "src/east.py:merge_rows");
+    let small_group = format!(
+        "3 copies, size {small}  {small_tree}\n  src/north.py:parse_row\n  \
+         src/south.py:parse_row\n  src/west.py:parse_row\n"
+    );
+    let big_group = format!(
+        "3 copies, size {big}  {big_tree}\n  docs/x.py:merge_rows\n  src/east.py:merge_rows\n  \
+         src/far.py:merge_rows\n"
+    );
+    let line = |groups: u64, defs: u64, items: u64| {
+        let g = if groups == 1 { "group" } else { "groups" };
+        format!("{groups} {g}, {defs} definitions, {items} items duplicated\n")
+    };
+    // Group size is size * (members - 1): 2 * big against 2 * small.
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        format!(
+            "{big_group}{small_group}{}",
+            line(2, 6, 2 * big + 2 * small)
+        )
+    );
+    assert_eq!(
+        run(&r, &["dupes", "src/north.py"]).stdout,
+        format!("{small_group}{}", line(1, 3, 2 * small))
+    );
+    assert_eq!(
+        run(&r, &["dupes", "docs"]).stdout,
+        format!("{big_group}{}", line(1, 3, 2 * big))
+    );
+    let none = run(&r, &["dupes", "nowhere"]);
+    assert_eq!(none.stdout, "0 groups, 0 definitions, 0 items duplicated\n");
+    assert!(
+        none.stderr
+            .contains("montjoie: no indexed file matches nowhere\n"),
+        "{}",
+        none.stderr
+    );
+    let v: Value = serde_json::from_str(&run(&r, &["dupes", "nowhere", "--json"]).stdout).unwrap();
+    assert_eq!(v["groups"], serde_json::json!([]));
+}
+
+#[test]
+fn dupes_json_matches_the_contract() {
+    let r = copies_repo();
+    let out = run(&r, &["dupes", "--json"]).stdout;
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let at = |key: &str| out.find(&format!("\n  \"{key}\":")).unwrap();
+    assert!(
+        at("commit") < at("groups") && at("groups") < at("items_duplicated"),
+        "{out}"
+    );
+    assert_eq!(v["commit"], r.git(&["rev-parse", "HEAD"]).trim());
+    let g = v["groups"].as_array().unwrap();
+    assert_eq!(g.len(), 2);
+    let first = &out[out.find("\"groups\"").unwrap()..];
+    let in_group = |key: &str| first.find(&format!("\n      \"{key}\":")).unwrap();
+    assert!(
+        in_group("tree") < in_group("size") && in_group("size") < in_group("definitions"),
+        "{out}"
+    );
+    assert_eq!(g[0]["tree"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        g[0]["definitions"],
+        serde_json::json!(["src/east.py:merge_rows", "src/far.py:merge_rows"])
+    );
+    assert_eq!(g[1]["definitions"].as_array().unwrap().len(), 3);
+    let total: u64 = g
+        .iter()
+        .map(|g| {
+            g["size"].as_u64().unwrap() * (g["definitions"].as_array().unwrap().len() as u64 - 1)
+        })
+        .sum();
+    assert_eq!(v["items_duplicated"], total);
+    assert!(out.starts_with("{\n  \"commit\""), "{out}");
+}
+
+#[test]
+fn the_summary_line_is_always_printed() {
+    let r = TestRepo::new();
+    r.write("a.py", "x = 1\n");
+    r.commit("nothing");
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        "0 groups, 0 definitions, 0 items duplicated\n"
+    );
+    let v: Value = serde_json::from_str(&run(&r, &["dupes", "--json"]).stdout).unwrap();
+    assert_eq!(v["items_duplicated"], 0);
+}
+
+#[test]
+fn the_readme_dupes_example_is_real_output() {
+    let r = copies_repo();
+    let out = run(&r, &["dupes"]);
+    let readme =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+    let block = format!("$ montjoie dupes\n{}{}```", out.stderr, out.stdout);
+    assert!(
+        readme.contains(&block),
+        "README is stale; real output:\n{block}"
+    );
+}

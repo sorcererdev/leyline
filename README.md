@@ -13,8 +13,8 @@ calls, the sword acts, the cairn shows the way.
 ## Status
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Five commands exist
-so far (`defs`, `show`, `index`, `lineage`, `diff`); the plan below is the longer road.
+each source file, and gives each one an identity based on its content. Six commands exist
+so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`); the plan below is the longer road.
 
 Build:
 
@@ -147,9 +147,32 @@ Formatting, comments and docs only: 1 file
 Not reported yet: changes through a dependency (part 3).
 ```
 
-All five take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
+`montjoie dupes [PATH]` (`--at REV`) lists exact copies at a revision: definitions with
+the same `tree` (the same code all the way down, members included), of the same kind, at
+least 20 items long, not modules. It indexes the history first. A definition inside a
+container that is itself copied is not listed again, so an identical class is one group,
+not one per method. Groups come largest first (items repeated: size times copies less
+one); the number after `size` is the length of one copy, then the first 12 hex digits of
+the `tree`. `PATH` keeps the groups with a copy under it, read as `defs` reads it. The
+last line is always printed. For a repository with a function copied into three files
+and another copied into two:
+
+```console
+$ montjoie dupes
+indexed history: 1 commits (1 processed, 0 already done), 10 events
+2 copies, size 78  dece3be63ac9
+  src/east.py:merge_rows
+  src/far.py:merge_rows
+3 copies, size 33  d70db7a4edcb
+  src/north.py:parse_row
+  src/south.py:parse_row
+  src/west.py:parse_row
+2 groups, 5 definitions, 144 items duplicated
+```
+
+All six take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
 find the repository from another directory. `defs` and `show` first index the commit
-and report it on stderr; `index`, `lineage` and `diff` report the history they
+and report it on stderr; `index`, `lineage`, `diff` and `dupes` report the history they
 indexed. In human output and in messages, control characters in paths, names and source
 text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send an
 escape sequence to the terminal; JSON carries every string exactly.
