@@ -712,7 +712,7 @@ Moved or renamed, content identical (3)
   src/billing/util.py:fmt -> src/billing/util.py:format_amount
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
-Formatting, comments and docs only: 1 files
+Formatting, comments and docs only: 1 file
 Not reported yet: changes through a dependency (part 3).
 ";
 
@@ -807,22 +807,29 @@ fn diff_json_matches_the_contract() {
     }}
   ],
   "reordered": [
-    "src/billing/commands.py"
+    {{
+      "address": "src/billing/commands.py",
+      "from": null,
+      "guess": null
+    }}
   ],
   "moved": [
     {{
       "from": "src/invoices/totals.py",
       "to": "src/billing/totals.py",
+      "references_updated": false,
       "guess": 1.0
     }},
     {{
       "from": "src/billing/util.py:fmt",
       "to": "src/billing/util.py:format_amount",
+      "references_updated": false,
       "guess": null
     }},
     {{
       "from": "src/invoices/service.py:void_invoice",
       "to": "src/billing/voids.py:void_invoice",
+      "references_updated": false,
       "guess": null
     }}
   ],
@@ -888,4 +895,41 @@ fn the_readme_diff_example_is_real_output() {
         readme.contains(&block),
         "README is stale; real output:\n{block}"
     );
+}
+
+#[test]
+fn diff_shows_where_a_reordered_container_was_and_flags_an_updated_move() {
+    let foo = "class Foo:\n    def one(self):\n        return self.a + 1\n\n    \
+               def two(self):\n        return self.b * 2\n";
+    // Renamed, members swapped, and `one` edited, so the class's link is a guess.
+    let bar = "class Bar:\n    def two(self):\n        return self.b * 2\n\n    \
+               def one(self):\n        return self.a + 10\n";
+    let helper = "def helper(x):\n    y = x + 1\n    return y * 2\n";
+    let user = "def user():\n    return helper(3)\n";
+    let r = TestRepo::new();
+    r.write("a.py", format!("{helper}\n\n{user}\n\n{foo}"));
+    let c1 = r.commit("first");
+    r.write(
+        "a.py",
+        format!("{}\n\n{bar}", helper.replace("helper", "assist")),
+    );
+    r.write("z.py", user.replace("helper", "assist"));
+    r.commit("rename, move the caller, rename and swap the class");
+    let out = run(&r, &["diff", &c1]).stdout;
+    let expected = "\
+Added (1)
+  z.py
+Changed (2)
+  a.py          body changed
+  a.py:Bar.one  body changed, was a.py:Foo.one  (guess 0.78)
+Reordered (1)
+  a.py:Bar  members reordered, was a.py:Foo  (guess 0.50)
+Moved or renamed, content identical (2)
+  a.py:helper -> a.py:assist
+  a.py:user -> z.py:user  (references updated)
+References updated only: 0
+Formatting, comments and docs only: 0 files
+Not reported yet: changes through a dependency (part 3).
+";
+    assert_eq!(out, expected);
 }

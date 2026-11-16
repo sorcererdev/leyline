@@ -4,12 +4,19 @@ use montjoie_history::{ChangedDef, SemanticDiff, semantic_diff};
 use montjoie_store::EventKind;
 
 use crate::index::index_revs;
-use crate::render::{ChangedJson, DiffJson, MovedJson, clean, json};
+use crate::render::{ChangedJson, DiffJson, MovedJson, ReorderedJson, clean, json};
 use crate::{Env, Failure};
 
 /// `  (guess 0.74)` for a guess, else nothing.
 fn guess_suffix(guess: Option<f64>) -> String {
     guess.map_or(String::new(), |g| format!("  (guess {g:.2})"))
+}
+
+/// `, was ADDRESS` when the definition was somewhere else, then the guess.
+fn was(from: Option<&str>, guess: Option<f64>) -> String {
+    let mut text = from.map_or(String::new(), |f| format!(", was {f}"));
+    text.push_str(&guess_suffix(guess));
+    text
 }
 
 /// What changed in a definition, as the second column of its line.
@@ -26,10 +33,7 @@ fn describe(c: &ChangedDef) -> String {
         EventKind::IdentifiersChanged => "identifiers changed".to_string(),
         _ => "body changed".to_string(),
     };
-    if let Some(from) = &c.from {
-        text.push_str(&format!(", was {from}"));
-    }
-    text.push_str(&guess_suffix(c.guess));
+    text.push_str(&was(c.from.as_deref(), c.guess));
     text
 }
 
@@ -70,14 +74,22 @@ fn human(d: &SemanticDiff, all: bool) -> String {
     let reordered: Vec<_> = d
         .reordered
         .iter()
-        .map(|a| (a.clone(), Some("members reordered".to_string())))
+        .map(|r| {
+            let text = format!("members reordered{}", was(r.from.as_deref(), r.guess));
+            (r.address.clone(), Some(text))
+        })
         .collect();
     section(&mut out, "Reordered", &reordered);
     let moved: Vec<_> = d
         .moved
         .iter()
         .map(|m| {
-            let line = format!("{} -> {}{}", m.from, m.to, guess_suffix(m.guess));
+            let flag = if m.references_updated {
+                "  (references updated)"
+            } else {
+                ""
+            };
+            let line = format!("{} -> {}{flag}{}", m.from, m.to, guess_suffix(m.guess));
             (line, None)
         })
         .collect();
@@ -91,8 +103,12 @@ fn human(d: &SemanticDiff, all: bool) -> String {
             out.push_str(&format!("  {}\n", clean(a)));
         }
     }
+    let files = match d.formatting_only_files {
+        1 => "file",
+        _ => "files",
+    };
     out.push_str(&format!(
-        "Formatting, comments and docs only: {} files\n",
+        "Formatting, comments and docs only: {} {files}\n",
         d.formatting_only_files
     ));
     out.push_str("Not reported yet: changes through a dependency (part 3).\n");
@@ -124,13 +140,22 @@ pub fn run(env: &Env, a: &str, b: &str, all: bool, as_json: bool) -> Result<Stri
                 guess: c.guess,
             })
             .collect(),
-        reordered: d.reordered,
+        reordered: d
+            .reordered
+            .into_iter()
+            .map(|r| ReorderedJson {
+                address: r.address,
+                from: r.from,
+                guess: r.guess,
+            })
+            .collect(),
         moved: d
             .moved
             .into_iter()
             .map(|m| MovedJson {
                 from: m.from,
                 to: m.to,
+                references_updated: m.references_updated,
                 guess: m.guess,
             })
             .collect(),

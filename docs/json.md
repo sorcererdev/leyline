@@ -201,12 +201,17 @@ JSON, which always lists every address.
     }
   ],
   "reordered": [
-    "src/billing/commands.py"
+    {
+      "address": "src/billing/commands.py",
+      "from": null,
+      "guess": null
+    }
   ],
   "moved": [
     {
       "from": "src/billing/util.py:fmt",
       "to": "src/billing/util.py:format_amount",
+      "references_updated": false,
       "guess": null
     }
   ],
@@ -229,30 +234,35 @@ end is in at most one list, chosen by the first rule that applies:
   address at `A` when it differs, else `null`; `kind` is `body_changed`, or
   `identifiers_changed` when only identifiers differ, with `renaming` the `[old, new]`
   pairs that no rename explains (otherwise `[]`).
-- `reordered`: addresses at `B` of containers whose continuing members are in a
-  different order.
-- `moved`: definitions whose address changed and whose content did not; `from` at `A`,
-  `to` at `B`.
-- `references_updated`: addresses at `B` of definitions that differ only by names
-  renamed between the two commits.
+- `reordered`: containers whose continuing members are in a different order.
+  `address` is at `B`; `from` is the address at `A` when it differs, else `null`.
+- `moved`: definitions whose address changed, not with their container, and whose
+  content is identical or differs only by names renamed between the two commits; `from`
+  at `A`, `to` at `B`. `references_updated` is `false` when the two `shape` hashes are
+  equal, and `true` when they differ only by such names: renames are matched by name, so
+  whether a renamed name still means the same thing is not something the syntax shows.
+- `references_updated`: addresses at `B` of definitions whose address is the same, or
+  that moved with their container, and that differ only by names renamed between the
+  two commits.
 
-A definition that moved or was renamed with its container, a class or a module, is in
-`changed` if its content changed and in no list otherwise; the container is listed. A
-module's own text holds a placeholder for each definition in it, so a module that gains
-or loses a definition is in `changed` with `body_changed`.
+A definition that moved or was renamed with its container, a class or a module, is never
+in `moved`, the container is; it is in `changed` or `reordered` (with `from`) or
+`references_updated` when those apply, and in no list otherwise. A module's own text
+holds a placeholder for each definition in it, so a module that gains or loses a
+definition is in `changed` with `body_changed`.
 
-`guess`, in `changed` and in `moved`: when some link between the two versions is a
-similarity guess, the lowest score among those guesses (greater than 0 and at most 1);
-otherwise `null`. The links are those the history recorded between the two commits (in
-the history of one and not the other) and, for definitions matched between the two
-trees, that match. `reordered` and `references_updated` carry no guess.
+`guess`, in `changed`, `reordered` and `moved`: when some link between the two versions
+is a similarity guess, the lowest score among those guesses (greater than 0 and at most
+1); otherwise `null`. The links are those the history recorded between the two commits
+(in the history of one and not the other) and, for definitions matched between the two
+trees, that match. `references_updated` carries no guess.
 
 `formatting_only_files` counts the language files that differ between `A` and `B` and in
 which no definition is in any list. `dependency_half` is `false`: changes that reach a
 definition through what it depends on are not computed yet.
 
 Every list is sorted by address in byte order: `removed` by the address at `A`, `moved`
-by `to`, the others by the address at `B`.
+by `to`, the others by the address at `B` (`address` for objects).
 
 ## Hash input
 

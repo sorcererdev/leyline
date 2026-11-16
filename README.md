@@ -103,10 +103,14 @@ Definitions that share a lineage are paired; what is left is matched between the
 trees, so a function deleted and later restored counts as unchanged. Each definition
 lands in one section: added, removed, changed (its body, or only its identifiers),
 reordered (a container whose members changed order), or moved or renamed with its content
-identical. A definition that moved with its class or file is reported through the
-container, unless it also changed. Definitions whose only change is a reference to
-something renamed are counted, and listed with `--all`; files in which no definition is
-in any section are counted as formatting, comments and docs. A guessed link is marked
+identical. A changed or reordered definition that was somewhere else says where (`, was
+ADDRESS`). A moved definition whose text differs only by names renamed elsewhere is
+marked `(references updated)`, since the syntax alone cannot show that a name such as
+`x.run` still means the same thing. A definition that moved with its class or file is
+not listed as moved, the container is. Definitions that stayed where they were (or moved
+with their container) and whose only change is a reference to something renamed are
+counted, and listed with `--all`; files in which no definition is in any section are
+counted as formatting, comments and docs. A guessed link is marked
 with its score, as in `lineage`. A module counts as a definition whose own text holds a
 placeholder for each definition in it, so a file that gains or loses a definition shows
 as `body changed`. Changes that reach a definition through what it depends on are not
@@ -139,7 +143,7 @@ Moved or renamed, content identical (3)
   src/billing/util.py:fmt -> src/billing/util.py:format_amount
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
-Formatting, comments and docs only: 1 files
+Formatting, comments and docs only: 1 file
 Not reported yet: changes through a dependency (part 3).
 ```
 

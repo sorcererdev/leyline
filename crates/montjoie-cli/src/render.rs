@@ -107,9 +107,17 @@ pub struct ChangedJson {
 }
 
 #[derive(Serialize)]
+pub struct ReorderedJson {
+    pub address: String,
+    pub from: Option<String>,
+    pub guess: Option<f64>,
+}
+
+#[derive(Serialize)]
 pub struct MovedJson {
     pub from: String,
     pub to: String,
+    pub references_updated: bool,
     pub guess: Option<f64>,
 }
 
@@ -120,7 +128,7 @@ pub struct DiffJson {
     pub added: Vec<String>,
     pub removed: Vec<String>,
     pub changed: Vec<ChangedJson>,
-    pub reordered: Vec<String>,
+    pub reordered: Vec<ReorderedJson>,
     pub moved: Vec<MovedJson>,
     pub references_updated: Vec<String>,
     pub formatting_only_files: u32,

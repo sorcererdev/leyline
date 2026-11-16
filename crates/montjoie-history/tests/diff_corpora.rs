@@ -18,14 +18,20 @@ fn each_address_once(d: &SemanticDiff) {
         .added
         .iter()
         .chain(d.changed.iter().map(|c| &c.address))
-        .chain(&d.reordered)
+        .chain(d.reordered.iter().map(|r| &r.address))
         .chain(d.moved.iter().map(|m| &m.to))
         .chain(&d.references_updated);
     for a in b_side {
         assert!(at_b.insert(a), "{a} is in two lists");
     }
     let mut at_a: BTreeSet<&str> = BTreeSet::new();
-    for a in d.removed.iter().chain(d.moved.iter().map(|m| &m.from)) {
+    let a_side = d
+        .removed
+        .iter()
+        .chain(d.changed.iter().filter_map(|c| c.from.as_ref()))
+        .chain(d.reordered.iter().filter_map(|r| r.from.as_ref()))
+        .chain(d.moved.iter().map(|m| &m.from));
+    for a in a_side {
         assert!(at_a.insert(a), "{a} is in two lists");
     }
     for a in &d.removed {
@@ -64,11 +70,13 @@ fn measure(name: &str, from: &str, to: &str) {
     assert_eq!(d, again, "{name}: two runs differ");
     each_address_once(&d);
     let guesses = d.changed.iter().filter(|c| c.guess.is_some()).count()
+        + d.reordered.iter().filter(|r| r.guess.is_some()).count()
         + d.moved.iter().filter(|m| m.guess.is_some()).count();
+    let flagged = d.moved.iter().filter(|m| m.references_updated).count();
     println!(
         "{name}: diff {from}..{to}: {elapsed:.3} s; added {}, removed {}, changed {}, \
-         reordered {}, moved {}, references updated {}, formatting only {} files; \
-         guesses {guesses}",
+         reordered {}, moved {} (of which references updated {flagged}), \
+         references updated {}, formatting only {} files; guesses {guesses}",
         d.added.len(),
         d.removed.len(),
         d.changed.len(),
@@ -94,14 +102,24 @@ fn measure(name: &str, from: &str, to: &str) {
                 .map_or(String::new(), |g| format!(" (guess {g:.2})")),
         );
     }
+    let suffix = |g: Option<f64>| g.map_or(String::new(), |g| format!(" (guess {g:.2})"));
+    for r in &d.reordered {
+        let was = r
+            .from
+            .as_ref()
+            .map_or(String::new(), |f| format!(", was {f}"));
+        println!("  reordered {}{was}{}", r.address, suffix(r.guess));
+    }
     for m in &d.moved {
-        println!(
-            "  moved {} -> {}{}",
-            m.from,
-            m.to,
-            m.guess
-                .map_or(String::new(), |g| format!(" (guess {g:.2})"))
-        );
+        let flag = if m.references_updated {
+            " (references updated)"
+        } else {
+            ""
+        };
+        println!("  moved {} -> {}{flag}{}", m.from, m.to, suffix(m.guess));
+    }
+    for a in &d.references_updated {
+        println!("  references updated {a}");
     }
 }
 

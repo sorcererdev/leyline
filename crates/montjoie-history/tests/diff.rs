@@ -1,10 +1,13 @@
 //! The semantic diff between two commits: each test scripts a history with `TestRepo`
 //! and asserts every list of the diff exactly.
 
+use std::collections::BTreeMap;
+
 use montjoie_history::{
-    ChangedDef, CommitId, MovedDef, Options, Repo, SemanticDiff, index_history, lineages_at,
-    semantic_diff,
+    ChangedDef, CommitId, MovedDef, Options, Origin, ReorderedDef, Repo, SemanticDiff, Side,
+    SideFile, index_history, lineages_at, match_commit, semantic_diff,
 };
+use montjoie_lang::{Budget, address, for_path, parse_file};
 use montjoie_store::{EventKind, LineageId, SqliteStore};
 use montjoie_testkit::TestRepo;
 
@@ -39,12 +42,84 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
+/// A move whose content is identical: the two `shape` hashes are equal.
 fn moved(from: &str, to: &str, guess: Option<f64>) -> MovedDef {
     MovedDef {
         from: from.to_string(),
         to: to.to_string(),
+        references_updated: false,
         guess,
     }
+}
+
+/// A move whose content differs only by names renamed elsewhere.
+fn moved_updated(from: &str, to: &str) -> MovedDef {
+    MovedDef {
+        references_updated: true,
+        ..moved(from, to, None)
+    }
+}
+
+fn reordered(address: &str, from: Option<&str>) -> ReorderedDef {
+    ReorderedDef {
+        address: address.to_string(),
+        from: from.map(str::to_string),
+        guess: None,
+    }
+}
+
+/// The guess `match_commit` gives each definition of `new_rev`'s `new_paths`, matched
+/// against `old_rev`'s `old_paths` as one commit is matched against its parent: by
+/// address at the new side.
+fn commit_guesses(
+    r: &TestRepo,
+    (old_rev, old_paths): (&str, &[&str]),
+    (new_rev, new_paths): (&str, &[&str]),
+) -> BTreeMap<String, Option<f64>> {
+    let read = |rev: &str, paths: &[&str]| -> Vec<(String, String)> {
+        paths
+            .iter()
+            .map(|p| {
+                (
+                    p.to_string(),
+                    r.git(&["show", &format!("{rev}:{p}")]) + "\n",
+                )
+            })
+            .collect()
+    };
+    let (old_src, new_src) = (read(old_rev, old_paths), read(new_rev, new_paths));
+    fn side(sources: &[(String, String)]) -> Side<'_> {
+        Side {
+            files: sources
+                .iter()
+                .map(|(path, text)| SideFile {
+                    path: path.clone(),
+                    parsed: parse_file(
+                        for_path(path).unwrap(),
+                        text.as_bytes(),
+                        Budget::seconds(f64::INFINITY),
+                    )
+                    .unwrap(),
+                    lineages: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+    let (old, new) = (side(&old_src), side(&new_src));
+    let matching = match_commit(&old, &new).unwrap();
+    matching
+        .outcomes
+        .iter()
+        .map(|o| {
+            let file = &new.files[o.file];
+            let name = &file.parsed.defs().defs[o.index].name;
+            let guess = match o.origin {
+                Origin::Continues { guess, .. } => guess,
+                Origin::Created { .. } => None,
+            };
+            (address(&file.path, name), guess)
+        })
+        .collect()
 }
 
 fn body_changed(address: &str) -> ChangedDef {
@@ -146,7 +221,7 @@ fn every_category_expected() -> SemanticDiff {
         removed: s(&["a.py:gone"]),
         // `c.py` lost a member: its module's own text changed.
         changed: vec![body_changed("a.py:edit"), body_changed("c.py")],
-        reordered: s(&["b.py"]),
+        reordered: vec![reordered("b.py", None)],
         moved: vec![
             moved("a.py:helper", "a.py:assist", None),
             moved("c.py:mover", "d.py:mover", None),
@@ -304,15 +379,19 @@ fn a_moved_class_with_one_edited_method_reports_both() {
         LEDGER.replace("return len(self.entries)", "return amount"),
     );
     let c2 = r.commit("move the class, edit a method");
+    // The scores the commit's own matching gave, which its events recorded.
+    let scores = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py", "b.py"]));
+    let (class_guess, method_guess) = (scores["b.py:Ledger"], scores["b.py:Ledger.add"]);
+    // The class follows its members, so its link is a guess; so is the edited method's.
+    assert!(
+        class_guess.is_some_and(|g| g > 0.0 && g <= 1.0),
+        "{scores:?}"
+    );
+    assert!(
+        method_guess.is_some_and(|g| g > 0.0 && g < 1.0),
+        "{scores:?}"
+    );
     let d = diff(&r, &c1, &c2);
-    // The class follows its members, so its link is a guess.
-    let class_guess = d.moved.first().and_then(|m| m.guess);
-    assert!(class_guess.is_some_and(|g| g > 0.0 && g <= 1.0), "{d:?}");
-    let method_guess = d
-        .changed
-        .iter()
-        .find(|c| c.address == "b.py:Ledger.add")
-        .and_then(|c| c.guess);
     assert_eq!(
         d,
         SemanticDiff {
@@ -390,15 +469,37 @@ fn b_before_a_is_the_mirror_image() {
     let (r, c1, c2) = every_category();
     let forward = every_category_expected();
     let back = diff(&r, &c2, &c1);
-    assert_eq!(back.added, forward.removed);
-    assert_eq!(back.removed, forward.added);
     let mut reversed: Vec<MovedDef> = forward
         .moved
         .iter()
-        .map(|m| moved(&m.to, &m.from, m.guess))
+        .map(|m| MovedDef {
+            from: m.to.clone(),
+            to: m.from.clone(),
+            ..m.clone()
+        })
         .collect();
     reversed.sort_by(|x, y| x.to.cmp(&y.to));
-    assert_eq!(back.moved, reversed);
+    assert_eq!(
+        back,
+        SemanticDiff {
+            added: forward.removed.clone(),
+            removed: forward.added.clone(),
+            // Body changes read the same both ways, as does `c.py` gaining its member
+            // back; no address changed.
+            changed: forward.changed.clone(),
+            reordered: forward.reordered.clone(),
+            moved: reversed,
+            references_updated: forward.references_updated.clone(),
+            formatting_only_files: forward.formatting_only_files,
+        }
+    );
+    assert_eq!(
+        back.moved,
+        vec![
+            moved("a.py:assist", "a.py:helper", None),
+            moved("d.py:mover", "c.py:mover", None),
+        ]
+    );
 }
 
 /// Ruling on guesses: a pair the diff's own matching guesses carries the matcher's
@@ -423,9 +524,10 @@ fn a_pair_the_diff_matches_by_similarity_is_a_guess() {
         lineage_of(&r, &c1, "a.py", "process"),
         lineage_of(&r, &c3, "a.py", "handle")
     );
+    // The score the matcher gives the two trees, with nothing paired beforehand.
+    let guess = commit_guesses(&r, (&c1, &["a.py"]), (&c3, &["a.py"]))["a.py:handle"];
+    assert!(guess.is_some_and(|g| g > 0.0 && g < 1.0), "{guess:?}");
     let d = diff(&r, &c1, &c3);
-    let guess = d.changed.first().and_then(|c| c.guess);
-    assert!(guess.is_some_and(|g| g > 0.0 && g < 1.0), "{d:?}");
     assert_eq!(
         d,
         SemanticDiff {
@@ -457,6 +559,213 @@ fn a_guess_older_than_both_ends_is_not_shown() {
         diff(&r, &c2, &c3),
         SemanticDiff {
             changed: vec![body_changed("b.py:Ledger.add")],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+const FOO: &str = "class Foo:\n    def one(self):\n        return self.a + 1\n\n    \
+                   def two(self):\n        return self.b * 2\n";
+const FOO_SWAPPED: &str = "class Foo:\n    def two(self):\n        return self.b * 2\n\n    \
+                           def one(self):\n        return self.a + 1\n";
+const KEEP: &str = "def keep():\n    return 0\n";
+
+/// P1: a class renamed with its members swapped is reordered, and the rename is shown.
+#[test]
+fn a_renamed_reordered_class_shows_where_it_was() {
+    let r = TestRepo::new();
+    r.write("a.py", format!("{KEEP}\n\n{FOO}"));
+    let c1 = r.commit("first");
+    r.write(
+        "a.py",
+        format!("{KEEP}\n\n{}", FOO_SWAPPED.replace("Foo", "Bar")),
+    );
+    let c2 = r.commit("rename and swap");
+    let d = diff(&r, &c1, &c2);
+    let guess = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py"]))["a.py:Bar"];
+    assert_eq!(
+        d,
+        SemanticDiff {
+            reordered: vec![ReorderedDef {
+                guess,
+                ..reordered("a.py:Bar", Some("a.py:Foo"))
+            }],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// P2: a file moved with its definitions swapped: its module is reordered, and where it
+/// was is shown.
+#[test]
+fn a_moved_reordered_module_shows_where_it_was() {
+    let f = "def f(x):\n    return x + 1\n";
+    let g = "def g(y):\n    return y * 2\n";
+    let r = TestRepo::new();
+    r.write("a.py", format!("{f}\n\n{g}"));
+    let c1 = r.commit("first");
+    r.remove("a.py");
+    r.write("b.py", format!("{g}\n\n{f}"));
+    let c2 = r.commit("move and swap");
+    let d = diff(&r, &c1, &c2);
+    let guess = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["b.py"]))["b.py"];
+    assert_eq!(
+        d,
+        SemanticDiff {
+            reordered: vec![ReorderedDef {
+                guess,
+                ..reordered("b.py", Some("a.py"))
+            }],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// P8: a class moved to another file with its members swapped.
+#[test]
+fn a_moved_reordered_class_shows_where_it_was() {
+    let r = TestRepo::new();
+    r.write("a.py", format!("{KEEP}\n\n{FOO}"));
+    let c1 = r.commit("first");
+    r.write("a.py", KEEP);
+    r.write("b.py", FOO_SWAPPED);
+    let c2 = r.commit("move and swap");
+    let d = diff(&r, &c1, &c2);
+    let guess = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py", "b.py"]))["b.py:Foo"];
+    assert_eq!(
+        d,
+        SemanticDiff {
+            added: s(&["b.py"]),
+            changed: vec![body_changed("a.py")],
+            reordered: vec![ReorderedDef {
+                guess,
+                ..reordered("b.py:Foo", Some("a.py:Foo"))
+            }],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// P3: a caller moved to another file whose call follows a rename is moved, with the
+/// flag set.
+#[test]
+fn a_moved_caller_of_a_renamed_function_is_moved_with_references_updated() {
+    let helper = "def helper(x):\n    y = x + 1\n    return y * 2\n";
+    let user = "def user():\n    return helper(3)\n";
+    let r = TestRepo::new();
+    r.write("a.py", format!("{helper}\n\n{user}"));
+    let c1 = r.commit("first");
+    r.write("a.py", helper.replace("helper", "assist"));
+    r.write("z.py", user.replace("helper", "assist"));
+    let c2 = r.commit("rename helper, move its caller");
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            added: s(&["z.py"]),
+            changed: vec![body_changed("a.py")],
+            moved: vec![
+                moved("a.py:helper", "a.py:assist", None),
+                moved_updated("a.py:user", "z.py:user"),
+            ],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// P6: renaming `compute` to `run` also renames the method it calls; the syntax cannot
+/// tell whether that is the same method, so the move is flagged.
+#[test]
+fn a_rename_that_also_renames_a_call_is_flagged() {
+    let other = "def other():\n    return 5\n";
+    let r = TestRepo::new();
+    r.write(
+        "a.py",
+        format!("def compute(x):\n    y = x.compute()\n    return y + 1\n\n\n{other}"),
+    );
+    let c1 = r.commit("first");
+    r.write(
+        "a.py",
+        format!("def run(x):\n    y = x.run()\n    return y + 1\n\n\n{other}"),
+    );
+    let c2 = r.commit("rename");
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            moved: vec![moved_updated("a.py:compute", "a.py:run")],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// A nested class carried by its moved container, with its own members swapped, is
+/// reported as reordered.
+#[test]
+fn a_carried_container_with_reordered_members_is_reported() {
+    let outer = |inner: &str| {
+        format!(
+            "class Outer:\n    LIMIT = 3\n\n{}",
+            inner
+                .lines()
+                .map(|l| if l.is_empty() {
+                    String::new()
+                } else {
+                    format!("    {l}")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        )
+    };
+    let inner = FOO.replace("Foo", "Inner");
+    let swapped = FOO_SWAPPED.replace("Foo", "Inner");
+    let r = TestRepo::new();
+    r.write("a.py", format!("{KEEP}\n\n{}", outer(&inner)));
+    let c1 = r.commit("first");
+    r.write("a.py", KEEP);
+    r.write("b.py", outer(&swapped));
+    let c2 = r.commit("move the class, swap the inner class's members");
+    let d = diff(&r, &c1, &c2);
+    let scores = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py", "b.py"]));
+    assert_eq!(
+        d,
+        SemanticDiff {
+            added: s(&["b.py"]),
+            changed: vec![body_changed("a.py")],
+            reordered: vec![ReorderedDef {
+                guess: scores["b.py:Outer.Inner"],
+                ..reordered("b.py:Outer.Inner", Some("a.py:Outer.Inner"))
+            }],
+            moved: vec![moved("a.py:Outer", "b.py:Outer", scores["b.py:Outer"])],
+            ..SemanticDiff::default()
+        }
+    );
+}
+
+/// A method carried by its moved class, whose call follows a rename, is counted under
+/// references updated.
+#[test]
+fn a_carried_definition_with_updated_references_is_counted() {
+    let helper = "def helper(x):\n    y = x + 1\n    return y * 2\n";
+    let svc = "class Svc:\n    def run(self):\n        return helper(self.n)\n\n    \
+               def stop(self):\n        self.n = 0\n        return self.n\n";
+    let r = TestRepo::new();
+    r.write("a.py", format!("{helper}\n\n{svc}"));
+    let c1 = r.commit("first");
+    r.write("a.py", helper.replace("helper", "assist"));
+    r.write("b.py", svc.replace("helper", "assist"));
+    let c2 = r.commit("rename helper, move the class");
+    let d = diff(&r, &c1, &c2);
+    let scores = commit_guesses(&r, (&c1, &["a.py"]), (&c2, &["a.py", "b.py"]));
+    assert_eq!(
+        d,
+        SemanticDiff {
+            added: s(&["b.py"]),
+            changed: vec![body_changed("a.py")],
+            moved: vec![
+                moved("a.py:helper", "a.py:assist", None),
+                moved("a.py:Svc", "b.py:Svc", scores["b.py:Svc"]),
+            ],
+            references_updated: s(&["b.py:Svc.run"]),
             ..SemanticDiff::default()
         }
     );

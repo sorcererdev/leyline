@@ -29,13 +29,11 @@ pub struct SemanticDiff {
     /// Definitions nothing at the second commit continues: addresses at the first.
     pub removed: Vec<String>,
     pub changed: Vec<ChangedDef>,
-    /// Containers whose continuing members are in a different order: addresses at the
-    /// second commit.
-    pub reordered: Vec<String>,
-    /// Definitions whose address changed and whose content did not, sorted by `to`.
+    pub reordered: Vec<ReorderedDef>,
+    /// Sorted by `to`.
     pub moved: Vec<MovedDef>,
-    /// Definitions that differ only by names renamed elsewhere: addresses at the second
-    /// commit.
+    /// Definitions whose address is the same, or that moved with their container, and
+    /// that differ only by names renamed elsewhere: addresses at the second commit.
     pub references_updated: Vec<String>,
     /// Changed language files in which no definition is in any list above.
     pub formatting_only_files: u32,
@@ -57,13 +55,28 @@ pub struct ChangedDef {
     pub guess: Option<f64>,
 }
 
-/// A definition whose address changed and whose content did not.
+/// A container whose continuing members are in a different order.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ReorderedDef {
+    /// At the second commit.
+    pub address: String,
+    /// At the first commit, when it differs.
+    pub from: Option<String>,
+    /// As for [`ChangedDef::guess`].
+    pub guess: Option<f64>,
+}
+
+/// A definition whose address changed, not with its container, and whose content did
+/// not change beyond names renamed elsewhere.
 #[derive(Clone, PartialEq, Debug)]
 pub struct MovedDef {
     /// At the first commit.
     pub from: String,
     /// At the second commit.
     pub to: String,
+    /// The two `shape` hashes differ: only by names renamed elsewhere, which the syntax
+    /// alone cannot show to be the same things.
+    pub references_updated: bool,
     /// As for [`ChangedDef::guess`].
     pub guess: Option<f64>,
 }
@@ -293,8 +306,10 @@ pub fn semantic_diff<S: Store + LineageStore>(
             };
             Ok(lowest(guess, carried))
         };
+        let carried = has(EventKind::MovedWithParent);
+        let refs_only = content.is_some_and(|c| c.kind == EventKind::ReferencesUpdated);
         let reported = match content {
-            Some(c) if c.kind != EventKind::ReferencesUpdated => {
+            Some(c) if !refs_only => {
                 diff.changed.push(ChangedDef {
                     address: to.clone(),
                     from: (from != to).then(|| from.clone()),
@@ -304,14 +319,22 @@ pub fn semantic_diff<S: Store + LineageStore>(
                 });
                 true
             }
-            // A definition carried by its container is reported through the container.
-            _ if has(EventKind::MovedWithParent) => false,
             _ if has(EventKind::Reordered) => {
-                diff.reordered.push(to);
+                diff.reordered.push(ReorderedDef {
+                    address: to.clone(),
+                    from: (from != to).then(|| from.clone()),
+                    guess: pair_guess()?,
+                });
                 true
             }
-            None if from != to => {
+            // A definition carried by its container is not a move of its own: the
+            // container is the one listed.
+            _ if from != to && !carried => {
+                let shape =
+                    |side: &Side, f: usize, i: usize| side.files[f].parsed.defs().defs[i].shape;
                 diff.moved.push(MovedDef {
+                    references_updated: shape(&old, old_file, old_index)
+                        != shape(&new, o.file, o.index),
                     from,
                     to,
                     guess: pair_guess()?,
@@ -343,7 +366,7 @@ pub fn semantic_diff<S: Store + LineageStore>(
     diff.added.sort();
     diff.removed.sort();
     diff.changed.sort_by(|x, y| x.address.cmp(&y.address));
-    diff.reordered.sort();
+    diff.reordered.sort_by(|x, y| x.address.cmp(&y.address));
     diff.moved
         .sort_by(|x, y| (&x.to, &x.from).cmp(&(&y.to, &y.from)));
     diff.references_updated.sort();
