@@ -13,7 +13,7 @@ use montjoie_store::{
     CommitRecord, Event, EventKind, FileState, Holder, LineageId, LineageStore, Oid, SqliteStore,
     Store, StoreError,
 };
-use montjoie_testkit::TestRepo;
+use montjoie_testkit::{Snapshot, TestRepo};
 
 mod common;
 
@@ -271,14 +271,14 @@ fn changing_the_events_version_recomputes() {
     let before = events(&h);
     let current = montjoie_history::params::fingerprint();
     let text = String::from_utf8(current.clone()).unwrap();
-    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=3"));
+    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=4"));
     // Recording the current parameters again changes nothing: this is the formula.
     h.store.begin_lineages(&recorded_params(&current)).unwrap();
     let s = h.index(&[&c2]);
     assert_eq!((s.processed, s.already_done), (0, 2));
     // A store built before EVENTS_VERSION, whose fingerprint lacked that line, is
     // recomputed in full.
-    let old = text.strip_suffix("EVENTS_VERSION=3\n").unwrap();
+    let old = text.strip_suffix("EVENTS_VERSION=4\n").unwrap();
     h.store
         .begin_lineages(&recorded_params(old.as_bytes()))
         .unwrap();
@@ -667,6 +667,220 @@ fn a_merge_that_keeps_the_other_parents_order_of_a_member_it_took_records_none()
     let shop = h.lineage(&m, "s.py", "Shop");
     let kinds = h.kinds(shop);
     assert!(!kinds.contains(&(h.oid(&m), Reordered)), "{kinds:?}");
+}
+
+const SHOP_GAMMA_AGAIN: &str = "    def gamma(self, rows):\n        kept = [r for r in rows if r.ok]\n        return sorted(kept)\n";
+const SHOP_DELTA: &str = "    def delta(self, rows):\n        kept = [r for r in rows if r.ok]\n        return sorted(kept)\n";
+
+/// One commit of a history written as data: its parents and `s.py`.
+fn snapshot(parents: &[usize], s_py: String) -> Snapshot {
+    Snapshot {
+        parents: parents.to_vec(),
+        files: vec![("s.py".to_string(), s_py)],
+    }
+}
+
+/// base: `Shop` (alpha, beta, gamma); main edits `tail`; feat2 deletes `gamma`; feat3
+/// deletes it and writes another `gamma` (a lineage of its own) last. The same tree,
+/// `Shop` (gamma, alpha, beta) with feat3's `gamma` first, is committed as a merge of
+/// (main, feat2, feat3) and as a merge of (main, feat3): no strategy of git makes it.
+/// Returns (feat3, the octopus, the merge of two).
+fn gamma_again_put_first(h: &H) -> (String, String, String) {
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    let merged = shop(&[SHOP_GAMMA_AGAIN, SHOP_ALPHA, SHOP_BETA], &edited);
+    let ids = h.r.import(&[
+        snapshot(&[], shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL)),
+        snapshot(&[0], shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], &edited)),
+        snapshot(&[0], shop(&[SHOP_ALPHA, SHOP_BETA], TAIL)),
+        snapshot(&[0], shop(&[SHOP_ALPHA, SHOP_BETA], TAIL)),
+        snapshot(&[3], shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA_AGAIN], TAIL)),
+        snapshot(&[1, 2, 4], merged.clone()),
+        snapshot(&[1, 4], merged),
+    ]);
+    (ids[4].clone(), ids[5].clone(), ids[6].clone())
+}
+
+/// A merge of three parents puts first a member it takes from the third, which has it
+/// last. The second parent has the members the first parent's container keeps in the
+/// merge's order, but it does not hold the one that moved: no parent has the merge's
+/// order, and the event stays, as it does at the merge of two with the same tree.
+#[test]
+fn an_octopus_that_moves_a_member_it_took_from_a_third_parent_records_the_reorder() {
+    let mut h = H::new();
+    let (feat3, octopus, two) = gamma_again_put_first(&h);
+    h.index(&[&octopus, &two]);
+    for m in [&two, &octopus] {
+        assert_eq!(
+            h.lineage(m, "s.py", "Shop.gamma"),
+            h.lineage(&feat3, "s.py", "Shop.gamma")
+        );
+        let shop = h.lineage(m, "s.py", "Shop");
+        let kinds = h.kinds(shop);
+        assert!(kinds.contains(&(h.oid(m), Reordered)), "{kinds:?}");
+    }
+}
+
+/// The same three parents, merged into the order the third parent has: that parent
+/// alone has every member in the merge's order, and the merge records no reorder.
+#[test]
+fn an_octopus_that_keeps_one_parents_order_records_no_reorder() {
+    let mut h = H::new();
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    let ids = h.r.import(&[
+        snapshot(&[], shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL)),
+        snapshot(&[0], shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], &edited)),
+        snapshot(&[0], shop(&[SHOP_ALPHA, SHOP_BETA], TAIL)),
+        snapshot(&[0], shop(&[SHOP_ALPHA, SHOP_BETA], TAIL)),
+        snapshot(&[3], shop(&[SHOP_GAMMA_AGAIN, SHOP_BETA, SHOP_ALPHA], TAIL)),
+        snapshot(
+            &[1, 2, 4],
+            shop(&[SHOP_GAMMA_AGAIN, SHOP_BETA, SHOP_ALPHA], &edited),
+        ),
+    ]);
+    let (feat3, m) = (&ids[4], &ids[5]);
+    h.index(&[m]);
+    let shop = h.lineage(m, "s.py", "Shop");
+    assert_eq!(
+        h.kinds(shop).last(),
+        Some(&(h.oid(feat3), Reordered)),
+        "{:?}",
+        h.kinds(shop)
+    );
+}
+
+/// The other parent adds a member in the middle and the merge puts it first. The first
+/// parent has no member there, so the match against it sees one added and none moved;
+/// but the parent that has the member has it elsewhere, and no parent has the merge's
+/// order: the merge reordered.
+#[test]
+fn a_merge_that_moves_a_member_the_other_parent_added_records_the_reorder() {
+    let mut h = H::new();
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_GAMMA], TAIL));
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_DELTA, SHOP_GAMMA], TAIL));
+    let feat = h.r.commit("delta in the middle");
+    h.r.switch("main");
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_GAMMA], &edited));
+    h.r.commit("edit tail");
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("s.py", shop(&[SHOP_DELTA, SHOP_ALPHA, SHOP_GAMMA], &edited));
+    });
+    h.index(&[&m]);
+    assert_eq!(
+        h.lineage(&m, "s.py", "Shop.delta"),
+        h.lineage(&feat, "s.py", "Shop.delta")
+    );
+    let shop = h.lineage(&m, "s.py", "Shop");
+    let kinds = h.kinds(shop);
+    assert!(kinds.contains(&(h.oid(&m), Reordered)), "{kinds:?}");
+}
+
+/// The other parent changes the class's own line; the merge takes that line, so the
+/// class is the other parent's, address and content, and it reverses the members. No
+/// parent has that order: the merge reordered.
+#[test]
+fn a_merge_that_takes_the_other_parents_container_and_reorders_it_records_the_reorder() {
+    let mut h = H::new();
+    let based = |methods: &[&str], tail: &str| {
+        shop(methods, tail).replace("class Shop:", "class Shop(Base):")
+    };
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL));
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write("s.py", based(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL));
+    let feat = h.r.commit("a base class");
+    h.r.switch("main");
+    let edited = TAIL.replace("len(items)", "len(items) + 1");
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], &edited));
+    h.r.commit("edit tail");
+    let m = h.r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("s.py", based(&[SHOP_GAMMA, SHOP_BETA, SHOP_ALPHA], &edited));
+    });
+    h.index(&[&m]);
+    let shop = h.lineage(&m, "s.py", "Shop");
+    assert_eq!(shop, h.lineage(&feat, "s.py", "Shop"));
+    // The change of the class's own line is the other parent's; the order is the merge's.
+    assert_eq!(
+        h.kinds(shop)[1..],
+        [(h.oid(&feat), BodyChanged), (h.oid(&m), Reordered)]
+    );
+}
+
+/// Each side adds a member, at either end, and git merges them: the merge's order
+/// differs from no parent's order of the members they share, so nothing is reordered,
+/// though no parent has every member.
+#[test]
+fn a_clean_merge_of_members_added_on_both_sides_records_no_reorder() {
+    let mut h = H::new();
+    h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL));
+    h.r.commit("base");
+    h.r.branch("feat");
+    h.r.write(
+        "s.py",
+        shop(&[SHOP_DELTA, SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL),
+    );
+    h.r.commit("delta first");
+    h.r.switch("main");
+    let epsilon = SHOP_DELTA.replace("delta", "epsilon");
+    h.r.write(
+        "s.py",
+        shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA, &epsilon], TAIL),
+    );
+    h.r.commit("epsilon last");
+    let m = h.r.merge("feat", "merge");
+    assert_eq!(
+        h.r.git(&["show", &format!("{m}:s.py")]) + "\n",
+        shop(
+            &[SHOP_DELTA, SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA, &epsilon],
+            TAIL
+        )
+    );
+    h.index(&[&m]);
+    // The class has a member more than either parent's: that, and nothing else.
+    let at_m: Vec<EventKind> = h.events_at(&m, &m).iter().map(|e| e.kind).collect();
+    assert_eq!(at_m, [MembersChanged]);
+}
+
+/// One side swaps two members, the other adds one, and git merges them. Whichever side
+/// is the first parent, the merge's order differs from one parent's and no parent has
+/// every member in it: the merge repeats the `reordered` the branch recorded. A repeat
+/// is the price of never dropping the event on the strength of part of an order.
+#[test]
+fn a_clean_merge_repeats_a_reorder_when_no_parent_has_every_member() {
+    for swapped_first in [false, true] {
+        let mut h = H::new();
+        h.r.write("s.py", shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA], TAIL));
+        h.r.commit("base");
+        h.r.branch("feat");
+        h.r.write("s.py", shop(&[SHOP_BETA, SHOP_ALPHA, SHOP_GAMMA], TAIL));
+        let feat = h.r.commit("swap alpha and beta");
+        h.r.switch("main");
+        h.r.write(
+            "s.py",
+            shop(&[SHOP_ALPHA, SHOP_BETA, SHOP_GAMMA, SHOP_DELTA], TAIL),
+        );
+        h.r.commit("delta last");
+        let m = if swapped_first {
+            h.r.switch("feat");
+            h.r.merge("main", "merge")
+        } else {
+            h.r.merge("feat", "merge")
+        };
+        assert_eq!(
+            h.r.git(&["show", &format!("{m}:s.py")]) + "\n",
+            shop(&[SHOP_BETA, SHOP_ALPHA, SHOP_GAMMA, SHOP_DELTA], TAIL)
+        );
+        h.index(&[&m]);
+        let shop = h.lineage(&m, "s.py", "Shop");
+        let kinds = h.kinds(shop);
+        assert!(kinds.contains(&(h.oid(&feat), Reordered)), "{kinds:?}");
+        assert!(
+            kinds.contains(&(h.oid(&m), Reordered)),
+            "swapped side first: {swapped_first}; {kinds:?}"
+        );
+    }
 }
 
 #[test]

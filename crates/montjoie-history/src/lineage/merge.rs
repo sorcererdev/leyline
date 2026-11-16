@@ -14,12 +14,13 @@
 //! - A lineage lives at one address in a commit: none of the three rules above gives a
 //!   definition a lineage the merge already places elsewhere ([`Placed`]); the first
 //!   parent's holder keeps it, then the earliest taker in (path, index) order.
-//! - A continuing container's `reordered` is dropped when another parent holds its
-//!   lineage with the members the two share in the merge's order, none of those the
-//!   first parent's container keeps missing ([`Versions::holds_in_order`]).
+//! - `reordered` is decided from the parents' own orders, not from the match alone: a
+//!   container whose order differs from some parent's is `reordered` unless one parent
+//!   has every member the merge did not create, in the merge's order ([`reordered`]).
 //! - A `deleted` is dropped for a lineage that lives on in the merge, or whose deletion
 //!   is recorded in another parent's history ([`deletion_explained`]).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{Definition, FileDefs, Hash, Language, for_path};
@@ -54,6 +55,24 @@ pub(super) fn inherited<S: LineageStore>(
 struct Version {
     defs: FileDefs,
     lineages: Vec<LineageId>,
+    /// [`members`] of the file, made when first asked for.
+    members: OnceCell<Members>,
+}
+
+/// The members of each container of a file: the lineages of the definitions directly
+/// inside it, in source order, by the container's lineage. A definition with nothing
+/// inside it has no entry.
+pub(super) type Members = BTreeMap<LineageId, Vec<LineageId>>;
+
+/// The [`Members`] of a file, in one pass over its definitions.
+pub(super) fn members(defs: &FileDefs, lineages: &[LineageId]) -> Members {
+    let mut out = Members::new();
+    for (i, lineage) in lineages.iter().enumerate() {
+        if let Some(of) = montjoie_lang::container(&defs.defs, i) {
+            out.entry(lineages[of]).or_default().push(*lineage);
+        }
+    }
+    out
 }
 
 /// A version of a file, borrowed: its definitions and their lineages, index for index.
@@ -106,6 +125,7 @@ impl<'a> Versions<'a> {
                     Some(Version {
                         defs,
                         lineages: state.lineages,
+                        members: OnceCell::new(),
                     })
                 }
             };
@@ -186,53 +206,89 @@ impl Versions<'_> {
 }
 
 impl Versions<'_> {
-    /// Whether another parent holds the lineage `container`, in its version of one of
-    /// `places` (the path the container is at now and the path it came from), with the
-    /// merge's order of its members: every lineage of `continuing` (the merge's
-    /// members that continue from the first parent's container) is directly inside it
-    /// there, and the members it shares with the merge (`members`, every member the
-    /// merge has, in order) are in the same order. Then the order the merge has is
-    /// that parent's, and a `reordered` at the merge would repeat what that parent's
-    /// history says. A parent that lacks a continuing member, or has a shared member
-    /// elsewhere in the order, does not explain the merge's order: the event stays.
-    #[allow(clippy::too_many_arguments)]
-    pub fn holds_in_order<S: Store + LineageStore>(
+    /// The order each other parent has for the members of the container `lineage`: for
+    /// each parent's version of each of `paths` that holds the lineage with something
+    /// inside it, the lineages directly inside it, in source order. A lineage is at one
+    /// address in a commit, so a parent gives at most one order.
+    pub fn orders_of<S: Store + LineageStore>(
         &mut self,
         repo: &Repo,
         store: &S,
         graph: &mut Graph,
-        container: LineageId,
-        members: &[LineageId],
-        continuing: &[LineageId],
-        places: [(&str, &Language); 2],
-    ) -> Result<bool, Error> {
-        let ours: BTreeSet<LineageId> = members.iter().copied().collect();
-        for (path, lang) in places {
-            self.load(repo, store, graph, path, lang)?;
+        lineage: LineageId,
+        paths: &BTreeSet<String>,
+    ) -> Result<Vec<&[LineageId]>, Error> {
+        for path in paths {
+            if let Some(lang) = for_path(path) {
+                self.load(repo, store, graph, path, lang)?;
+            }
+        }
+        let mut orders: Vec<&[LineageId]> = Vec::new();
+        for path in paths {
             for v in self.of(path) {
-                let Some(at) = v.lineages.iter().position(|l| *l == container) else {
-                    continue;
-                };
-                let theirs: Vec<LineageId> = (0..v.defs.defs.len())
-                    .filter(|&i| montjoie_lang::container(&v.defs.defs, i) == Some(at))
-                    .map(|i| v.lineages[i])
-                    .collect();
-                let held: BTreeSet<LineageId> = theirs.iter().copied().collect();
-                if !continuing.iter().all(|l| held.contains(l)) {
-                    continue;
-                }
-                let shared_there: Vec<&LineageId> =
-                    theirs.iter().filter(|l| ours.contains(l)).collect();
-                let shared_here: Vec<&LineageId> =
-                    members.iter().filter(|l| held.contains(l)).collect();
-                // An order takes two members.
-                if shared_here.len() >= 2 && shared_there == shared_here {
-                    return Ok(true);
+                let members = v.members.get_or_init(|| members(&v.defs, &v.lineages));
+                if let Some(inside) = members.get(&lineage) {
+                    orders.push(inside);
                 }
             }
         }
-        Ok(false)
+        Ok(orders)
     }
+}
+
+/// Whether a container of a merge gets `reordered`. The rule, whole: **a merge's
+/// container is `reordered` when its members' order differs from some parent's order
+/// of the members the two share (or the match against the first parent found its
+/// members reordered), unless one parent, by itself, holds every member the merge did
+/// not create, directly inside the same container, in the merge's order.**
+///
+/// `required` are the merge's members of the container whose lineage was not created
+/// at the merge, in the merge's order; `first` is the first parent's order of the
+/// container's members, when it holds the container; `others` are the other parents'
+/// orders ([`Versions::orders_of`]); `matched_reordered` says the match against the
+/// first parent found the members it linked in another order.
+///
+/// Why this hides no reorder. An order is the relative order of pairs of members, and
+/// a member created at the merge was nowhere before it, so only the members in
+/// `required` can have been reordered. The event is left out in two cases only. One:
+/// the merge's order differs from no parent's, so no two members that any parent holds
+/// in this container are the other way round in the merge, and nothing changed place
+/// against anyone. Two: one parent has all of `required` in the merge's order, so
+/// every pair the merge has is in that parent, in that order: the merge's order is
+/// that parent's, and what made it is in the parents' histories. Every parent is
+/// judged alone and against every member, never against the members some other rule
+/// picked out: an order put together from two parents, or one that only part of the
+/// members agree with, is in neither case, however many parents the merge has and
+/// whichever parent each member came from. When the match found a reorder, the first
+/// parent does not count as the one parent of case two: its text has another order.
+///
+/// What it costs: a merge that takes a reorder from one side and a new member from
+/// another repeats the `reordered` the branch recorded, since no parent has both.
+pub(super) fn reordered(
+    required: &[LineageId],
+    first: Option<&[LineageId]>,
+    others: &[&[LineageId]],
+    matched_reordered: bool,
+) -> bool {
+    // An order takes two members.
+    if required.len() < 2 {
+        return false;
+    }
+    let place: BTreeMap<LineageId, usize> =
+        required.iter().enumerate().map(|(i, l)| (*l, i)).collect();
+    // Where the merge has each member a parent's order shares with it, in that parent's
+    // order: rising when the two agree, and 0, 1, 2... to the end when the parent has
+    // every one of them in the merge's order.
+    let shared = |order: &[LineageId]| -> Vec<usize> {
+        order.iter().filter_map(|l| place.get(l).copied()).collect()
+    };
+    let differs = |order: &[LineageId]| !shared(order).is_sorted();
+    let has_it_whole = |order: &[LineageId]| shared(order).into_iter().eq(0..required.len());
+    let differs_from_some_parent =
+        matched_reordered || first.is_some_and(differs) || others.iter().any(|o| differs(o));
+    let one_parent_has_it = first.is_some_and(|f| !matched_reordered && has_it_whole(f))
+        || others.iter().any(|o| has_it_whole(o));
+    differs_from_some_parent && !one_parent_has_it
 }
 
 /// What the parents already say about one continuing definition at a merge: whether
@@ -566,6 +622,26 @@ pub(super) struct InheritedFile {
     pub first_blob: Option<BlobId>,
 }
 
+/// The [`Members`] of the first parent's version of a file the merge takes whole from
+/// another parent; none when the first parent has no such file.
+pub(super) fn first_members<S: Store + LineageStore>(
+    store: &S,
+    graph: &mut Graph,
+    first: &CommitId,
+    file: &InheritedFile,
+) -> Result<Members, Error> {
+    let Some(blob) = &file.first_blob else {
+        return Ok(Members::new());
+    };
+    let path = file.state.path.as_str();
+    let defs = store
+        .blob_defs(&blob.0.0, file.lang.name)?
+        .ok_or_else(|| Error::HistoryNotIndexed(format!("{path} at {}", first.0.to_hex())))?;
+    let state = required_state(store, graph, first, path, blob)?;
+    check_state(path, &state.lineages, &defs)?;
+    Ok(members(&defs, &state.lineages))
+}
+
 /// The first parent's lineages in files the merge leaves equal to it: is `lineage` one
 /// of them? Each such file's state is read once.
 pub(super) struct Unchanged<'a> {
@@ -687,4 +763,75 @@ pub(super) fn other_sides<S: Store + LineageStore>(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use montjoie_store::LineageId;
+
+    use super::reordered;
+
+    /// The lineages named by these letters, in order.
+    fn order(letters: &str) -> Vec<LineageId> {
+        letters.bytes().map(|b| LineageId([b; 16])).collect()
+    }
+
+    /// `reordered` for a merge whose members (none created at it) are `merge`, with the
+    /// first parent's order and the other parents'.
+    fn judged(merge: &str, first: Option<&str>, others: &[&str], matched: bool) -> bool {
+        let first = first.map(order);
+        let others: Vec<Vec<LineageId>> = others.iter().map(|o| order(o)).collect();
+        let others: Vec<&[LineageId]> = others.iter().map(Vec::as_slice).collect();
+        reordered(&order(merge), first.as_deref(), &others, matched)
+    }
+
+    #[test]
+    fn an_order_no_parent_differs_from_is_not_a_reorder() {
+        // Each side added a member; no parent has them all.
+        assert!(!judged("dabce", Some("abce"), &["dabc"], false));
+        // A parent that lost a member still agrees on the rest.
+        assert!(!judged("abc", Some("abc"), &["ac", "b"], false));
+    }
+
+    #[test]
+    fn one_parent_with_every_member_in_the_merges_order_explains_it() {
+        // The other parent swapped; the merge takes its order.
+        assert!(!judged("bac", Some("abc"), &["bac"], true));
+        // The first parent swapped; the other parent still has the old order.
+        assert!(!judged("bac", Some("bac"), &["abc"], false));
+        // That parent may hold members the merge dropped.
+        assert!(!judged("bac", Some("abc"), &["bxacy"], true));
+    }
+
+    #[test]
+    fn part_of_an_order_explains_nothing() {
+        // The octopus: g is the third parent's, which has it last; the second parent
+        // has a and b as the merge does, and no g.
+        assert!(judged("gab", Some("abx"), &["ab", "abg"], true));
+        assert!(judged("gab", Some("abx"), &["abg"], true));
+        // The same when the match saw nothing: the first parent has no g at all.
+        assert!(judged("gab", Some("ab"), &["ab", "abg"], false));
+        // A reorder from one side and a member from the other: a repeat, not a loss.
+        assert!(judged("bacd", Some("abcd"), &["bac"], true));
+        assert!(judged("bacd", Some("bac"), &["abcd"], false));
+        // Every pair is in some parent, the whole order in none.
+        assert!(judged("bac", Some("abc"), &["cba"], true));
+        assert!(judged("dag", Some("ag"), &["adg", "da"], false));
+    }
+
+    #[test]
+    fn the_first_parent_does_not_explain_what_the_match_found_reordered() {
+        assert!(!judged("ab", Some("ab"), &[], false));
+        assert!(judged("ab", Some("ab"), &[], true));
+        assert!(!judged("ab", Some("ab"), &["ab"], true));
+    }
+
+    #[test]
+    fn a_member_created_at_the_merge_is_not_asked_of_any_parent() {
+        // `required` leaves it out: the other parent has all the rest, swapped.
+        let (a, b) = (LineageId([b'a'; 16]), LineageId([b'b'; 16]));
+        assert!(!reordered(&[b, a], Some(&[a, b]), &[&[b, a]], true));
+        // One member the merge did not create is no order at all.
+        assert!(!reordered(&[a], Some(&[a, b]), &[&[b, a]], true));
+    }
 }

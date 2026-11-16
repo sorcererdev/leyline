@@ -9,8 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_lang::{
-    Budget, FileDefs, Language, OverBudget, ParsedFile, analyze_within, container, for_path,
-    parse_file,
+    Budget, FileDefs, Language, OverBudget, ParsedFile, analyze_within, for_path, parse_file,
 };
 use montjoie_store::{
     CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, Store,
@@ -593,12 +592,115 @@ fn merge_deletions<S: Store + LineageStore>(
     Ok(())
 }
 
-/// A `reordered` event added at a merge: its place in the commit's events, and the
-/// container's (file, index) on the new side and on the old.
-struct Reorder {
-    at: usize,
-    new: (usize, usize),
-    old: (usize, usize),
+/// At a merge, `reordered` is decided here, for every container of the files matched,
+/// once every definition has its lineage: by [`merge::reordered`], from the order each
+/// parent has for the container's members. The match against the first parent is one
+/// witness among them (`matched` holds the containers whose members it found in
+/// another order); a container that took another parent's lineage, or whose moved
+/// member came from another parent, is judged like any other.
+///
+/// Every parent that holds the container is asked. The other parents are asked at the
+/// container's path and at every path its lineage's events name, which is everywhere a
+/// commit can hold it. The first parent holds it, if at all, in a file the merge
+/// changes (in a file the merge leaves alone it would be the merge's own holder, and
+/// the definition here would not have the lineage): a file that was matched, or one
+/// the merge takes whole from another parent, which is read when a container is not in
+/// a matched file.
+#[allow(clippy::too_many_arguments)]
+fn merge_reorders<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &S,
+    graph: &mut Graph,
+    first_parent: &CommitId,
+    changed: &Changed,
+    (old, new): (&Side, &Side),
+    matching: &Matching,
+    lineages: &[Vec<LineageId>],
+    created: &BTreeSet<LineageId>,
+    matched: &BTreeSet<(usize, usize)>,
+    versions: &mut merge::Versions,
+    events: &mut Events,
+) -> Result<(), Error> {
+    let mut first: merge::Members = BTreeMap::new();
+    for f in &old.files {
+        first.append(&mut merge::members(f.parsed.defs(), &f.lineages));
+    }
+    // The first parent's versions of the files taken whole, by path; each read once.
+    let taken_whole: BTreeMap<&str, &merge::InheritedFile> = changed
+        .inherited
+        .iter()
+        .map(|f| (f.state.path.as_str(), f))
+        .collect();
+    let mut first_of_whole: BTreeMap<&str, merge::Members> = BTreeMap::new();
+    let here: Vec<merge::Members> = new
+        .files
+        .iter()
+        .zip(lineages)
+        .map(|(f, lineages)| merge::members(f.parsed.defs(), lineages))
+        .collect();
+    for o in &matching.outcomes {
+        let container = lineages[o.file][o.index];
+        if created.contains(&container) {
+            continue;
+        }
+        let Some(inside) = here[o.file].get(&container) else {
+            continue;
+        };
+        let required: Vec<LineageId> = inside
+            .iter()
+            .copied()
+            .filter(|l| !created.contains(l))
+            .collect();
+        if required.len() < 2 {
+            continue;
+        }
+        let file = &new.files[o.file];
+        let mut paths = BTreeSet::from([file.path.clone()]);
+        for e in store.events(container)? {
+            paths.insert(e.path);
+            if let Some((p, _)) = e.from {
+                paths.insert(p);
+            }
+        }
+        if !first.contains_key(&container) {
+            for (path, whole) in &taken_whole {
+                if paths.contains(*path) && !first_of_whole.contains_key(path) {
+                    let members = merge::first_members(store, graph, first_parent, whole)?;
+                    first_of_whole.insert(path, members);
+                }
+            }
+        }
+        let first_order = first.get(&container).or_else(|| {
+            paths
+                .iter()
+                .find_map(|p| first_of_whole.get(p.as_str())?.get(&container))
+        });
+        let others = versions.orders_of(repo, store, graph, container, &paths)?;
+        let reordered = merge::reordered(
+            &required,
+            first_order.map(Vec::as_slice),
+            &others,
+            matched.contains(&(o.file, o.index)),
+        );
+        if !reordered {
+            continue;
+        }
+        // The link to the first parent, when the container's lineage is its own, may
+        // be a guess; a lineage taken from another parent is taken by its address.
+        let guess = match o.origin {
+            Origin::Continues {
+                old_file,
+                old_index,
+                guess,
+            } if old.files[old_file].lineages[old_index] == container => guess,
+            _ => None,
+        };
+        let name = &file.parsed.defs().defs[o.index].name;
+        events.add(container, EventKind::Reordered, &file.path, name, |e| {
+            e.guess = guess;
+        });
+    }
+    Ok(())
 }
 
 /// A commit with parents: matched against the first; at a merge, the rules of
@@ -666,9 +768,10 @@ fn descendant<S: Store + LineageStore>(
         .iter()
         .map(|f| Vec::with_capacity(f.parsed.defs().defs.len()))
         .collect();
-    // At a merge: each `reordered` added below, judged once every member has its
-    // lineage.
-    let mut reorders: Vec<Reorder> = Vec::new();
+    // At a merge, for `merge_reorders`: the lineages created here, and the containers
+    // whose members the match found in another order.
+    let mut created: BTreeSet<LineageId> = BTreeSet::new();
+    let mut matched_reordered: BTreeSet<(usize, usize)> = BTreeSet::new();
     for o in &matching.outcomes {
         let file = &new.files[o.file];
         let lang = changed.new[o.file].lang;
@@ -677,6 +780,9 @@ fn descendant<S: Store + LineageStore>(
         let in_first = old_by_path.get(path).copied();
         // Outcomes come in (file, index) order, so each lineage lands at its index.
         debug_assert_eq!(lineages[o.file].len(), o.index);
+        if is_merge && o.events.iter().any(|d| d.kind == EventKind::Reordered) {
+            matched_reordered.insert((o.file, o.index));
+        }
         let take = takes.get(o.file).and_then(|t| t[o.index].as_ref());
         if let Some(merge::Take::Taken(lineage, event)) = take {
             if let Some(kind) = event {
@@ -698,6 +804,9 @@ fn descendant<S: Store + LineageStore>(
             events.add(lineage, EventKind::Created, path, name, |e| {
                 e.copied_from = copied;
             });
+            if is_merge {
+                created.insert(lineage);
+            }
             lineages[o.file].push(lineage);
             continue;
         }
@@ -728,13 +837,9 @@ fn descendant<S: Store + LineageStore>(
                     if holders.as_ref().is_some_and(|h| !h.keeps(draft.kind)) {
                         continue;
                     }
+                    // At a merge the match is one witness of a reorder among several.
                     if is_merge && draft.kind == EventKind::Reordered {
-                        let at = events.list.len();
-                        reorders.push(Reorder {
-                            at,
-                            new: (o.file, o.index),
-                            old: (old_file, old_index),
-                        });
+                        continue;
                     }
                     events.add(lineage, draft.kind, path, name, |e| {
                         if matches!(
@@ -754,54 +859,30 @@ fn descendant<S: Store + LineageStore>(
                 events.add(lineage, EventKind::Created, path, name, |e| {
                     e.copied_from = copied_from.map(|(f, i)| old.files[f].lineages[i]);
                 });
+                if is_merge {
+                    created.insert(lineage);
+                }
                 lineages[o.file].push(lineage);
             }
         }
     }
 
-    // A `reordered` at a merge says something only when no other parent has the
-    // members in that order already. It is the last event of its lineage here, so
-    // dropping it leaves the others numbered as they are.
-    for &Reorder {
-        at,
-        new: (file, index),
-        old: (old_file, old_index),
-    } in reorders.iter().rev()
-    {
-        let direct = |defs: &FileDefs, lineages: &[LineageId], of: usize| -> Vec<LineageId> {
-            (0..defs.defs.len())
-                .filter(|&i| container(&defs.defs, i) == Some(of))
-                .map(|i| lineages[i])
-                .collect()
-        };
-        let from = &old.files[old_file];
-        let before: BTreeSet<LineageId> = direct(from.parsed.defs(), &from.lineages, old_index)
-            .into_iter()
-            .collect();
-        // The container's members in the merge, and of them those that continue
-        // from members of its old self.
-        let here = &new.files[file];
-        let members = direct(here.parsed.defs(), &lineages[file], index);
-        let continuing: Vec<LineageId> = members
-            .iter()
-            .copied()
-            .filter(|l| before.contains(l))
-            .collect();
-        let explained = versions.holds_in_order(
+    // Each container's `reordered` comes after the events of its lineage added above.
+    if is_merge {
+        merge_reorders(
             repo,
             store,
             graph,
-            from.lineages[old_index],
-            &members,
-            &continuing,
-            [
-                (here.path.as_str(), changed.new[file].lang),
-                (from.path.as_str(), changed.old[old_file].lang),
-            ],
+            first,
+            &changed,
+            (&old, &new),
+            &matching,
+            &lineages,
+            &created,
+            &matched_reordered,
+            &mut versions,
+            &mut events,
         )?;
-        if explained {
-            events.list.remove(at);
-        }
     }
 
     let alive: BTreeSet<LineageId> = if is_merge {

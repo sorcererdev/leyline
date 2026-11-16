@@ -8,6 +8,12 @@
 //! 4. order independence: `lineages_at` and `events_at` answer the same for every commit
 //!    however the tips were indexed.
 //!
+//! And at every merge, for every container it holds, that the merge's own order is
+//! recorded (`common::merge_orders_are_recorded`): a `reordered` is there when the
+//! members' order differs from some parent's and no parent has it whole. Some merges
+//! put a file together by hand from every parent that has it, in an order no strategy
+//! of git would give, so that this is asked of merges of two, three and four parents.
+//!
 //! And, between pairs of commits of each history (every tip against the first commit,
 //! and a few pairs the seed picks), the two properties of the semantic diff
 //! (`common::diff_is_complete`): a definition whose address or own name differs between
@@ -28,9 +34,10 @@
 //! What the generator never produces, so that no sweep says anything about it:
 //! two definitions of one name in a file (`f` and `f#2`); a method that moves from
 //! one class to another, or is renamed (a class's methods are fixed by its body);
-//! files in subdirectories; a language other than Python; a merged file that draws on
-//! more than two parents; a merge that names the same parent twice; and a definition
-//! that refers to another (so no rename leaves `references_updated` behind).
+//! files in subdirectories; a language other than Python; a merge that names the same
+//! parent twice; and a definition that refers to another (so no rename leaves
+//! `references_updated` behind). The members whose order a merge changes are the
+//! definitions of a file (its module is their container), never a class's methods.
 
 mod common;
 
@@ -44,7 +51,8 @@ use montjoie_store::{Event, EventKind, LineageId, LineageStore, SqliteStore};
 use montjoie_testkit::{Snapshot, TestRepo};
 
 use common::{
-    Holder, Seen, diff_is_complete, indexed, no_false_death, no_loss, observe, one_address,
+    Holder, Seen, diff_is_complete, indexed, merge_orders_are_recorded, no_false_death, no_loss,
+    observe, one_address,
 };
 
 /// xorshift64*, seeded through splitmix64 so that neighbouring seeds differ.
@@ -224,7 +232,7 @@ fn merge_bases(anc: &[BTreeSet<usize>], a: usize, b: usize) -> usize {
 
 /// What a sweep generated and what the index recorded for it, counted by these names,
 /// to show the sweep is not vacuous.
-const COUNTED: [&str; 30] = [
+const COUNTED: [&str; 33] = [
     "histories",
     "commits",
     "roots",
@@ -250,6 +258,10 @@ const COUNTED: [&str; 30] = [
     "files kept as the first parent",
     "files taken whole from another parent",
     "files mixed",
+    // Files put together from every parent that has them, in an order of the merge's
+    // own; and of those, the ones that draw on three parents or more.
+    "files rearranged",
+    "files rearranged from three parents or more",
     "files dropped",
     "definitions rewritten at a merge",
     "definitions added at a merge",
@@ -259,13 +271,19 @@ const COUNTED: [&str; 30] = [
     "created at a merge",
     "created as a copy at a merge",
     "deleted at a merge",
+    "reordered at a merge",
     "other events at a merge",
     // Pairs of commits whose semantic diff was checked.
     "diffs checked",
 ];
 
-#[derive(Default)]
 struct Shape([u32; COUNTED.len()]);
+
+impl Default for Shape {
+    fn default() -> Shape {
+        Shape([0; COUNTED.len()])
+    }
+}
 
 impl Shape {
     fn count(&mut self, name: &str) -> &mut u32 {
@@ -560,6 +578,20 @@ impl Generator {
                     tree.extend(first.map(|f| (path, f.clone())));
                     continue;
                 }
+                // More often at a merge of three parents or more: those are few.
+                if self.rng.chance(if parents.len() > 2 { 40 } else { 12 }) {
+                    let (file, drawn) = self.rearranged(&trees, path);
+                    *self.shape.count("files rearranged") += 1;
+                    *self
+                        .shape
+                        .count("files rearranged from three parents or more") +=
+                        u32::from(drawn > 2);
+                    what.push(format!("{path} rearranged from {drawn} parents"));
+                    if !file.is_empty() {
+                        tree.insert(path, file);
+                    }
+                    continue;
+                }
                 let k = self.rng.pick(&differing);
                 let other = trees[k].get(path);
                 match self.rng.below(100) {
@@ -651,6 +683,62 @@ impl Generator {
             *self.shape.count(name) += u32::from(counts);
         }
         self.commit(parents, tree, format!("(merge: {})", what.join("; ")))
+    }
+
+    /// A file put together by hand from every parent that has `path`: each name's
+    /// definition as one of the parents has it, from as many parents as can be (a few
+    /// are left out), in an order of the merge's own. Half the time the order is a shuffle; otherwise it follows one
+    /// parent's order, with the definitions that parent lacks put anywhere, so that
+    /// some merges have an order one parent has whole. Returns the file and how many
+    /// parents it draws on.
+    fn rearranged(&mut self, trees: &[Tree], path: &'static str) -> (File, usize) {
+        let versions: Vec<&File> = trees.iter().filter_map(|t| t.get(path)).collect();
+        let mut names: Vec<&'static str> = Vec::new();
+        for f in versions.iter().copied().flatten() {
+            if !names.contains(&f.name) {
+                names.push(f.name);
+            }
+        }
+        let mut file = File::new();
+        let mut drawn: BTreeSet<usize> = BTreeSet::new();
+        for name in names {
+            let having: Vec<(usize, Func)> = versions
+                .iter()
+                .enumerate()
+                .filter_map(|(k, v)| Some((k, *v.iter().find(|f| f.name == name)?)))
+                .collect();
+            // From a parent nothing was taken from yet, when one has the name: so that a
+            // file of few definitions still draws on every parent.
+            let unused: Vec<(usize, Func)> = having
+                .iter()
+                .copied()
+                .filter(|(k, _)| !drawn.contains(k))
+                .collect();
+            let (k, f) = self
+                .rng
+                .pick(if unused.is_empty() { &having } else { &unused });
+            if !self.rng.chance(12) {
+                file.push(f);
+                drawn.insert(k);
+            }
+        }
+        if self.rng.chance(50) {
+            for i in (1..file.len()).rev() {
+                file.swap(i, self.rng.below(i + 1));
+            }
+        } else {
+            let lead = self.rng.pick(&versions);
+            let (mut ordered, rest): (File, File) = file
+                .iter()
+                .partition(|f| lead.iter().any(|g| g.name == f.name));
+            ordered.sort_by_key(|f| lead.iter().position(|g| g.name == f.name));
+            for f in rest {
+                let at = self.rng.below(ordered.len() + 1);
+                ordered.insert(at, f);
+            }
+            file = ordered;
+        }
+        (file, drawn.len())
     }
 
     /// Whether `git merge --no-ff` on `first` would take `other` beside `picked`.
@@ -799,13 +887,15 @@ fn script(history: &History) -> String {
 struct Failure {
     /// 1 to 4, as in the module's description; 0 for an event on a lineage no commit
     /// holds (which invariant 3 could not see); [`DIFF`] for the diff's properties;
-    /// [`ENGINE`] for an error the engine returned.
+    /// [`ORDER`] for a merge's own order; [`ENGINE`] for an error the engine returned.
     invariant: u8,
     message: String,
 }
 
 /// The semantic diff's properties (see `common::diff_is_complete`).
 const DIFF: u8 = 5;
+/// A merge's own order is recorded (see `common::merge_orders_are_recorded`).
+const ORDER: u8 = 6;
 /// The engine returned an error: no generated history should make it.
 const ENGINE: u8 = 9;
 
@@ -970,8 +1060,8 @@ fn snapshots(history: &History) -> Vec<Snapshot> {
 }
 
 /// Indexes the history (whose commits are `ids` in `repo`) in every order and checks
-/// the four invariants at every commit. On success, counts the events at merge commits
-/// into `shape`.
+/// the four invariants at every commit, and at every merge that its own order is
+/// recorded. On success, counts the events at merge commits into `shape`.
 fn verify(
     repo: &Repo,
     ids: &[CommitId],
@@ -1003,6 +1093,7 @@ fn verify(
             one_address(&seen).map_err(|e| fail(1, e))?;
             no_loss(repo, &store, &seen).map_err(|e| fail(2, e))?;
             no_false_death(&store, &seen).map_err(|e| fail(3, e))?;
+            merge_orders_are_recorded(&store, &seen).map_err(|e| fail(ORDER, e))?;
         }
         // The diff's two properties, between pairs of commits: each tip against the
         // first commit, and a few pairs the seed picks.
@@ -1037,6 +1128,7 @@ fn verify(
                         }
                         EventKind::Created => "created at a merge",
                         EventKind::Deleted => "deleted at a merge",
+                        EventKind::Reordered => "reordered at a merge",
                         _ => "other events at a merge",
                     };
                     *shape.count(name) += 1;

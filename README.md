@@ -208,9 +208,10 @@ deleted where a longer search would have guessed a link, some are linked with a 
 score than their likeness deserves, and a file that held them may itself read as deleted
 and created. Every link made is still marked as a guess.
 
-A merge of three or more parents built by hand (`git commit-tree`, or an amended octopus
-merge) that puts a class's or file's members in an order none of its parents has can go
-without its `reordered` event. Merges that git makes are not affected.
+A merge can repeat a `reordered` event. When one side of a merge reordered a class's or
+file's members and another side added a member to it, no parent has the merge's order
+whole, so the merge records `reordered` again. The event is left out at a merge only
+when the order differs from no parent's, or one parent has it whole.
 
 Within the size limit, some
 hostile inputs are slow, because time grows faster than linearly inside the parser

@@ -45,7 +45,11 @@ pub const DUPES_MIN_SIZE: u32 = 20;
 /// 3: a container that follows its members scores no higher than their links; a merge
 /// does not repeat a `reordered` another parent has; a file can be a copy of a file;
 /// the similarity pass keeps a bounded number of candidates.
-pub const EVENTS_VERSION: u32 = 3;
+/// 4: `reordered` at a merge is decided from the order each parent has: it is recorded
+/// where a merge moved a member another parent gave it, or reordered a container it
+/// took from another parent, and left out only when the order differs from no parent's
+/// or one parent has it whole.
+pub const EVENTS_VERSION: u32 = 4;
 
 /// The constants' names and values in a fixed order, as bytes: each line
 /// `name=value\n`, floats by their exact bits.
@@ -92,6 +96,6 @@ mod tests {
             ]
         );
         assert!(text.starts_with("MIN_SIZE=8\nSIMILARITY_THRESHOLD=0x3fe199999999999a\n"));
-        assert!(text.ends_with("MAX_FILE_BYTES=1048576\nEVENTS_VERSION=3\n"));
+        assert!(text.ends_with("MAX_FILE_BYTES=1048576\nEVENTS_VERSION=4\n"));
     }
 }

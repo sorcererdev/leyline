@@ -347,10 +347,16 @@ rename, in indexing or in the diff: otherwise a change elsewhere could be explai
   lineage is `created`;
 - a lineage a parent holds and the merge does not carry gets `deleted`, unless that
   parent's side already recorded it;
-- `reordered` is not repeated when another parent holds the container with every
-  continuing member, in the merge's order (final review). Known defect, open: at a merge of
-  three or more parents a member taken from a third parent is not counted, so a
-  hand-built octopus merge can go without its own `reordered`.
+- `reordered` at a merge is decided from the order each parent has, not from the match
+  against the first parent alone (final review, second round). A container is `reordered`
+  when its members' order differs from some parent's order of the members the two share
+  (or the match against the first parent found its members reordered), unless one parent,
+  by itself, holds every member the merge did not create, directly inside the same
+  container, in the merge's order. Every parent that holds the container is asked, and
+  each is judged alone and against every such member, whichever parent a member came
+  from and however many parents the merge has. A merge that takes a reorder from one
+  side and a new member from another therefore repeats the branch's `reordered`: a
+  repeated event is accepted, a lost one is not.
 
 ## 7. Semantic diff
 
