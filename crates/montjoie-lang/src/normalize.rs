@@ -116,6 +116,13 @@ trait Sink {
     /// Under [`Idents::Indexed`], an identifier with this source text has been given
     /// the next number.
     fn identifier(&mut self, _text: &[u8]) {}
+    /// A node of the text begins: what is put until the matching
+    /// [`Sink::close_node`] is it, with any space before it.
+    fn open_node(&mut self) {}
+    /// The node begun last has been written.
+    fn close_node(&mut self) {}
+    /// The hole of a left-out member was met, and nothing was written for it.
+    fn left_out(&mut self) {}
     /// Whether the sink wants no more: the walk then stops early.
     fn is_full(&self) -> bool {
         false
@@ -151,69 +158,96 @@ impl<S: Sink> Sink for Counter<S> {
     }
 }
 
-/// A sink that forwards to `inner` all but a `$hole` item that directly follows
-/// another: each run of holes consecutive in the text, with only spaces between them,
-/// is written as one.
-struct OneHolePerRun<S> {
+/// A sink that forwards to `inner` all but the nodes left with no content once the
+/// holes of left-out members are dropped: a node is held back from its opening to its
+/// close, and dropped when it wrote no item and some hole in it was left out. A kept
+/// child node counts as content. The outermost nodes are always written.
+struct LeaveOut<S> {
     inner: S,
-    /// What has been put since the current item began.
-    item: Option<String>,
-    /// Spaces put outside an item since the last thing forwarded.
-    spaces: String,
-    /// The last thing forwarded was a `$hole`.
-    after_hole: bool,
+    /// The open nodes, outermost first.
+    open: Vec<Held>,
 }
 
-impl<S: Sink> OneHolePerRun<S> {
-    fn forward_spaces(&mut self) {
-        if !self.spaces.is_empty() {
-            self.inner.put(&std::mem::take(&mut self.spaces));
+#[derive(Default)]
+struct Held {
+    out: Vec<Out>,
+    content: bool,
+    left_out: bool,
+}
+
+enum Out {
+    Put(String),
+    Leaf(Vec<u8>),
+}
+
+impl<S: Sink> LeaveOut<S> {
+    fn new(inner: S) -> LeaveOut<S> {
+        LeaveOut {
+            inner,
+            open: Vec::new(),
         }
+    }
+
+    fn emit(&mut self, out: Out) {
+        match self.open.last_mut() {
+            Some(held) => held.out.push(out),
+            None => match out {
+                Out::Put(s) => self.inner.put(&s),
+                Out::Leaf(b) => self.inner.put_leaf(&b),
+            },
+        }
+    }
+
+    /// `inner`, with any node still open written.
+    fn finish(mut self) -> S {
+        while !self.open.is_empty() {
+            self.close_node();
+        }
+        self.inner
     }
 }
 
-impl<S: Sink> Sink for OneHolePerRun<S> {
+impl<S: Sink> Sink for LeaveOut<S> {
     fn put(&mut self, s: &str) {
-        if let Some(item) = &mut self.item {
-            item.push_str(s);
-        } else if s.bytes().all(|b| b == b' ') {
-            self.spaces.push_str(s);
-        } else {
-            self.forward_spaces();
-            self.inner.put(s);
-            self.after_hole = false;
-        }
+        self.emit(Out::Put(s.to_string()));
     }
 
     fn put_leaf(&mut self, bytes: &[u8]) {
-        // A leaf's text is always within an item or a node: never a hole.
-        if let Some(item) = self.item.take() {
-            self.forward_spaces();
-            self.inner.put(&item);
-            self.item = Some(String::new());
-        } else {
-            self.forward_spaces();
-        }
-        self.inner.put_leaf(bytes);
-        self.after_hole = false;
+        self.emit(Out::Leaf(bytes.to_vec()));
     }
 
     fn item(&mut self) {
-        self.item = Some(String::new());
+        if let Some(held) = self.open.last_mut() {
+            held.content = true;
+        }
     }
 
-    fn item_end(&mut self) {
-        let Some(item) = self.item.take() else {
+    fn open_node(&mut self) {
+        self.open.push(Held::default());
+    }
+
+    fn close_node(&mut self) {
+        let Some(held) = self.open.pop() else {
             return;
         };
-        let hole = item.trim_start_matches(' ') == "$hole";
-        if hole && self.after_hole {
-            self.spaces.clear();
-            return;
+        match self.open.last_mut() {
+            Some(parent) if !held.content && held.left_out => parent.left_out = true,
+            Some(parent) => {
+                parent.content = true;
+                parent.out.extend(held.out);
+            }
+            None => {
+                for out in held.out {
+                    self.emit(out);
+                }
+            }
         }
-        self.forward_spaces();
-        self.inner.put(&item);
-        self.after_hole = hole;
+    }
+
+    fn left_out(&mut self) {
+        if let Some(held) = self.open.last_mut() {
+            held.left_out = true;
+        }
     }
 
     fn is_full(&self) -> bool {
@@ -414,6 +448,9 @@ pub(crate) struct Walker<'a, 't: 'a> {
     /// Ids of the nodes attached to the nested definitions, which are written as
     /// nothing: each nested definition's hole is at its first node not attached.
     attached: BTreeSet<usize>,
+    /// The members whose holes are left out, by definition index: empty but for
+    /// [`Walker::shape_without`].
+    without: RefCell<BTreeSet<u32>>,
     /// Node ids to their sort keys, each computed once.
     keys: RefCell<BTreeMap<usize, Rc<str>>>,
     /// Counts the nodes walked against the file's budget.
@@ -473,6 +510,7 @@ impl<'a, 't> Walker<'a, 't> {
             own_spans,
             holes,
             attached,
+            without: RefCell::new(BTreeSet::new()),
             keys: RefCell::new(BTreeMap::new()),
             meter,
             over_budget: Cell::new(false),
@@ -592,18 +630,21 @@ impl<'a, 't> Walker<'a, 't> {
         self.spent().map(|()| shape.finalize().into())
     }
 
-    /// The `shell` hash, under the walker's renames: the `shape` text with each run of
-    /// consecutive `$hole`s written as one, under its own flavour.
-    pub(crate) fn shell(&self) -> Result<Hash, OverBudget> {
+    /// The `shape` hash under the walker's renames, with the holes of the members in
+    /// `without` (definition indexes) left out, and so every node left with no content.
+    /// With `without` empty it is [`Walker::shape`].
+    pub(crate) fn shape_without(&self, without: &BTreeSet<u32>) -> Result<Hash, OverBudget> {
         let config = &self.lang.config;
-        let mut shell = OneHolePerRun {
-            inner: hasher(&config.name, config.normalization_version, Flavor::Shell),
-            item: None,
-            spaces: String::new(),
-            after_hole: false,
-        };
-        self.walk(Idents::Keep, &mut shell);
-        self.spent().map(|()| shell.inner.finalize().into())
+        let mut sink = LeaveOut::new(hasher(
+            &config.name,
+            config.normalization_version,
+            Flavor::Shape,
+        ));
+        *self.without.borrow_mut() = without.clone();
+        self.walk(Idents::Keep, &mut sink);
+        self.without.borrow_mut().clear();
+        let shape = sink.finish();
+        self.spent().map(|()| shape.finalize().into())
     }
 
     /// The source text of each identifier the `skeleton` text numbers, in number order.
@@ -660,6 +701,7 @@ impl<'a, 't> Walker<'a, 't> {
                 let Some(&slot) = frame.children.get(frame.next) else {
                     self.write_gap(frame.from, frame.node.end_byte(), frame.verbatim, sink);
                     sink.put(")");
+                    sink.close_node();
                     frames.pop();
                     continue;
                 };
@@ -787,6 +829,7 @@ impl<'a, 't> Walker<'a, 't> {
         let (node, parent, step) = self.step(node, parent, keep);
         match step {
             Step::Skip => {}
+            Step::Hole(h) if self.without.borrow().contains(&h) => sink.left_out(),
             Step::Hole(h) => {
                 if state.holes_written.insert(h) {
                     sink.item();
@@ -842,6 +885,7 @@ impl<'a, 't> Walker<'a, 't> {
                 }
             }
             Step::Node(kind) => {
+                sink.open_node();
                 sink.put(space);
                 if let Some(span) = self.own_spans.get(&node.id())
                     && node.child_count() == 0
@@ -851,8 +895,10 @@ impl<'a, 't> Walker<'a, 't> {
                 } else if let Some(name) = self.renamed_module(node, state.idents) {
                     self.write_renamed_module(node, kind, &name, sink);
                 } else if self.write_node(node, kind, sink) {
+                    // Closed when its frame is.
                     return Some((node, parent));
                 }
+                sink.close_node();
             }
         }
         None

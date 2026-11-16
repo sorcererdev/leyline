@@ -234,13 +234,50 @@ fn a_file_gaining_a_function_records_members_changed() {
     assert_eq!(h.kinds(f), [(h.oid(&c1), Created)]);
 }
 
+/// The parameters `index_history` records, as `lineage_params` computes them, from the
+/// constants' fingerprint text: then the default ignore set, then each language's name
+/// and normalisation version.
+fn recorded_params(fingerprint: &[u8]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(fingerprint);
+    h.update(&IgnoreSet::empty().fingerprint());
+    for lang in montjoie_lang::all() {
+        h.update(lang.name.as_bytes());
+        h.update(&[0]);
+        h.update(&lang.config.normalization_version.to_le_bytes());
+    }
+    h.finalize().into()
+}
+
 #[test]
 fn changing_the_events_version_recomputes() {
-    // The store recomputes its lineages when the fingerprint changes (as the ignore set
-    // does, tested below); EVENTS_VERSION is its last line.
-    let text = String::from_utf8(montjoie_history::params::fingerprint()).unwrap();
+    let mut h = H::new();
+    h.r.write("a.py", TWO_FNS);
+    h.r.commit("c1");
+    h.r.write("a.py", format!("{TWO_FNS}\n\ndef h():\n    return 3\n"));
+    let c2 = h.r.commit("c2");
+    h.index(&[&c2]);
+    let events = |h: &H| -> Vec<Event> {
+        let module = h.lineage(&c2, "a.py", "");
+        h.events(module)
+    };
+    let before = events(&h);
+    let current = montjoie_history::params::fingerprint();
+    let text = String::from_utf8(current.clone()).unwrap();
     assert_eq!(text.lines().last(), Some("EVENTS_VERSION=2"));
-    assert_eq!(montjoie_history::params::EVENTS_VERSION, 2);
+    // Recording the current parameters again changes nothing: this is the formula.
+    h.store.begin_lineages(&recorded_params(&current)).unwrap();
+    let s = h.index(&[&c2]);
+    assert_eq!((s.processed, s.already_done), (0, 2));
+    // A store built before EVENTS_VERSION, whose fingerprint lacked that line, is
+    // recomputed in full.
+    let old = text.strip_suffix("EVENTS_VERSION=2\n").unwrap();
+    h.store
+        .begin_lineages(&recorded_params(old.as_bytes()))
+        .unwrap();
+    let s = h.index(&[&c2]);
+    assert_eq!((s.processed, s.already_done), (2, 0));
+    assert_eq!(events(&h), before);
 }
 
 #[test]

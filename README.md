@@ -81,8 +81,8 @@ TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the ev
 the life of one definition, oldest first: the author date in UTC, the commit, and what
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
 `references updated`, `members changed` (a class or file that only gained or lost
-members beside others) and `moved with its container` events are left out unless `--all`
-asks for them. For a repository where `void_invoice` was created in
+members: equal once those members are left out) and `moved with its container` events
+are left out unless `--all` asks for them. For a repository where `void_invoice` was created in
 `src/invoices/service.py`, edited, moved to `src/billing/commands.py` and renamed in one
 commit, then had a local variable renamed (the fixture of the history tests, whose clock
 puts every commit on the same day):
@@ -113,8 +113,9 @@ with their container) and whose only change is a reference to something renamed 
 counted, and listed with `--all`; files in which no definition is in any section are
 counted as formatting, comments and docs. A guessed link is marked
 with its score, as in `lineage`. A class or file that only gained or lost definitions
-beside others is not listed as changed: the definitions themselves are; one whose other
-text changed too, or that gained a definition where none stood before, is. Changes that reach a definition through what it depends on are not
+(equal once those are left out) is not listed as changed: the definitions themselves
+are; one whose other text changed too, a statement moved across a definition for
+instance, is. Changes that reach a definition through what it depends on are not
 reported yet; the last line says so. For a repository whose second commit adds a refunds
 module, removes a function, edits three, swaps two, moves a file, renames a helper and
 updates its caller, moves a function to a new file, and reformats a file (the fixture

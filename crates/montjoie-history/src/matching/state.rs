@@ -172,14 +172,22 @@ impl<'s, 'a> Table<'s, 'a> {
             .map_err(|OverBudget| self.budget(at))
     }
 
-    /// Its `shell` under `renames`: its `shape` text with each run of consecutive holes
-    /// written as one. Not cached: the content event asks it at most twice per
-    /// definition.
-    pub fn shell_under(&self, at: At, renames: &Renames) -> Result<Option<Hash>, MatchError> {
+    /// Its `shape` under `renames` with the holes of the direct members `without` left
+    /// out, and every node that leaves empty. Not cached: the content event asks it at
+    /// most three times per pair.
+    pub fn shape_without(
+        &self,
+        at: At,
+        without: &[usize],
+        renames: &Renames,
+    ) -> Result<Option<Hash>, MatchError> {
         let parsed = self.files[at.0].parsed;
-        super::count(|w| w.walks += 1);
+        super::count(|w| {
+            w.walks += 1;
+            w.shape_walks += 1;
+        });
         parsed
-            .shell_under(at.1, renames)
+            .shape_without(at.1, without, renames)
             .map_err(|OverBudget| self.budget(at))
     }
 

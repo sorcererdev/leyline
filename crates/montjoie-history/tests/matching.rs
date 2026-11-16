@@ -1784,3 +1784,121 @@ fn adding_a_function_and_an_import_is_body_changed_on_the_module() {
     );
     assert_eq!(r.events("a.py:"), [BodyChanged]);
 }
+
+// ---- members changed: the members that came and went left out ----
+
+const REGISTRY_OLD: &str = "import registry\ndef first(): return registry.lookup(\"first\") + 1\ndef second(): return registry.lookup(\"second\") + 2\nregistry.register(second)\ndef third(): return registry.lookup(\"third\") + 3\n";
+/// `registry.register(second)` moved above `def second`.
+const REGISTRY_NEW: &str = "import registry\ndef first(): return registry.lookup(\"first\") + 1\nregistry.register(second)\ndef second(): return registry.lookup(\"second\") + 2\ndef third(): return registry.lookup(\"third\") + 3\n";
+
+#[test]
+fn a_statement_moved_across_a_member_is_body_changed() {
+    let r = run(&[("a.py", REGISTRY_OLD)], &[("a.py", REGISTRY_NEW)]);
+    assert_eq!(r.events("a.py:"), [BodyChanged]);
+    assert_eq!(r.events("a.py:second"), []);
+}
+
+#[test]
+fn a_statement_moved_across_a_member_while_a_member_is_added_is_body_changed() {
+    let new = format!("{REGISTRY_NEW}def fourth(): return registry.lookup(\"fourth\") + 4\n");
+    let r = run(&[("a.py", REGISTRY_OLD)], &[("a.py", &new)]);
+    r.created("a.py:fourth");
+    assert_eq!(r.events("a.py:"), [BodyChanged]);
+}
+
+#[test]
+fn a_class_attribute_moved_across_a_method_is_body_changed() {
+    let get = "    def get(self, key):\n        return self.store[key]\n";
+    let post = "    def post(self, key, value):\n        self.store[key] = value\n";
+    let put = "    def put(self, key, value):\n        self.store.setdefault(key, value)\n";
+    let wrap = "    get = cache(get)\n";
+    // Moved from after `post` to before it; a member stands on each side either way.
+    let old = format!("class Handler:\n{get}\n{post}\n{wrap}\n{put}");
+    let new = format!("class Handler:\n{get}\n{wrap}\n{post}\n{put}");
+    let (old, new) = (old.as_str(), new.as_str());
+    let r = run(&[("a.py", old)], &[("a.py", new)]);
+    assert_eq!(r.events("a.py:Handler"), [BodyChanged]);
+    // With a method added as well.
+    let added = format!("{new}\n    def delete(self, key):\n        del self.store[key]\n");
+    let r = run(&[("a.py", old)], &[("a.py", &added)]);
+    assert_eq!(r.events("a.py:Handler"), [BodyChanged]);
+}
+
+#[test]
+fn adding_a_function_between_two_statements_is_members_changed() {
+    let old = "import os\nprint(os.sep)\nprint(os.name)\n";
+    let new = "import os\nprint(os.sep)\n\n\ndef home():\n    return os.environ.get(\"HOME\", \"/\")\n\n\nprint(os.name)\n";
+    let r = run(&[("a.py", old)], &[("a.py", new)]);
+    r.created("a.py:home");
+    assert_eq!(r.events("a.py:"), [MembersChanged]);
+}
+
+#[test]
+fn adding_a_constant_beside_others_is_members_changed() {
+    let old = "import os\n\nHOME = os.environ.get(\"HOME\", \"/\")\nUSER = os.environ.get(\"USER\", \"nobody\")\n";
+    let new = format!("{old}SHELL = os.environ.get(\"SHELL\", \"/bin/sh\")\n");
+    let r = run(&[("a.py", old)], &[("a.py", &new)]);
+    r.created("a.py:SHELL");
+    assert_eq!(r.events("a.py:"), [MembersChanged]);
+}
+
+#[test]
+fn a_member_that_moved_to_another_class_is_gone_from_this_one() {
+    let method = "    def total(self):\n        result = 0\n        for entry in self.entries:\n            result += entry.amount\n        return result\n";
+    let keep_a =
+        "    def add(self, x):\n        self.entries.append(x)\n        return len(self.entries)\n";
+    let keep_b = "    def clear(self):\n        self.entries = []\n        return None\n";
+    let old = format!("class A:\n{keep_a}\n{method}\n\nclass B:\n{keep_b}");
+    let new = format!("class A:\n{keep_a}\n\nclass B:\n{keep_b}\n{method}");
+    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
+    r.continues("a.py:B.total", "a.py:A.total");
+    assert_eq!(r.events("a.py:B.total"), [Moved]);
+    assert_eq!(r.events("a.py:A"), [MembersChanged]);
+    assert_eq!(r.events("a.py:B"), [MembersChanged]);
+}
+
+#[test]
+fn a_moved_statement_with_a_renamed_reference_is_not_references_updated() {
+    // `lookup` renamed `find` (its body unchanged), and the moved statement calls it.
+    let lookup = "def lookup(key):\n    value = KEYS.get(key)\n    return value or key.lower()\n";
+    let old = format!(
+        "{lookup}def first(): return lookup(\"first\") + 1\ndef second(): return lookup(\"second\") + 2\nprint(lookup(second))\ndef third(): return 3\n"
+    );
+    let new = format!(
+        "{}def first(): return find(\"first\") + 1\nprint(find(second))\ndef second(): return find(\"second\") + 2\ndef third(): return 3\n",
+        lookup.replace("def lookup", "def find")
+    );
+    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
+    r.continues("a.py:find", "a.py:lookup");
+    assert_eq!(r.events("a.py:first"), [ReferencesUpdated]);
+    assert_ne!(r.events("a.py:"), [ReferencesUpdated]);
+    assert_ne!(r.events("a.py:"), [MembersChanged]);
+}
+
+#[test]
+fn a_class_that_gained_a_member_and_changed_its_own_code_is_body_changed() {
+    let old = "class Ledger(Base):\n    def add(self, x):\n        self.items.append(x)\n        return len(self.items)\n";
+    let new = format!(
+        "{}\n    def total(self):\n        return sum(i.amount for i in self.items)\n",
+        old.replace("Ledger(Base)", "Ledger(Other)")
+    );
+    let r = run(&[("a.py", old)], &[("a.py", &new)]);
+    assert_eq!(r.events("a.py:Ledger"), [BodyChanged]);
+}
+
+#[test]
+fn a_guessed_given_module_pair_supplies_no_module_rename() {
+    let x = "def x(v):\n    w = v + 1\n    return w * 2\n";
+    let b = "from a.old import x\n\ndef use(v):\n    return x(v) * 2\n";
+    let old = [("a/old.py", x), ("b.py", b)];
+    let b2 = b.replace("a.old", "a.new");
+    let new = [("a/new.py", x), ("b.py", b2.as_str())];
+    let r = run_with(&old, &new, &[given((0, 0), (0, 0), Some(0.9))]);
+    assert_eq!(r.guess("a/new.py:", "a/old.py:"), 0.9);
+    assert!(r.modules.is_empty(), "{:?}", r.modules);
+    assert_eq!(r.events("b.py:"), [IdentifiersChanged]);
+    // The same pair, certain, supplies it.
+    let r = run_with(&old, &new, &[given((0, 0), (0, 0), None)]);
+    assert!(!r.modules.is_empty());
+    assert_eq!(r.events("b.py:"), [ReferencesUpdated]);
+}

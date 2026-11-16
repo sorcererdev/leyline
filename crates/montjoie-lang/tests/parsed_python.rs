@@ -269,72 +269,77 @@ fn asking_about_every_definition_of_a_large_file_scales() {
     );
 }
 
-// ---- shell_under ----
+// ---- shape_without ----
 
-fn shell(src: &str, name: &str, renames: &Renames) -> Hash {
+fn without(src: &str, name: &str, members: &[&str], renames: &Renames) -> Hash {
     let p = parsed(src);
-    p.shell_under(index_of(&p, name), renames).unwrap().unwrap()
+    let idx: Vec<usize> = members.iter().map(|m| index_of(&p, m)).collect();
+    p.shape_without(index_of(&p, name), &idx, renames)
+        .unwrap()
+        .unwrap()
 }
 
 #[test]
-fn shell_ignores_how_many_members_stand_together() {
-    let one = "class A:\n    X = 1\n\n    def a(self):\n        return 1\n";
-    let three = "class A:\n    X = 1\n\n    def a(self):\n        return 1\n\n    # a comment between members\n    def b(self):\n        return 2\n\n    def c(self):\n        return 3\n";
-    assert_ne!(shape(one, "A"), shape(three, "A"));
-    assert_eq!(
-        shell(one, "A", &Renames::default()),
-        shell(three, "A", &Renames::default())
-    );
-    // Its own flavour: never a shape.
-    assert_ne!(shell(one, "A", &Renames::default()), shape(one, "A"));
-    let p = parsed(one);
-    assert_eq!(p.shell_under(99, &Renames::default()), Ok(None));
+fn shape_without_nothing_is_the_shape() {
+    let src = "import os\n\nX = 1\n\n@wrap\ndef f(a):\n    return a + X\n\nclass C:\n    def m(self):\n        return f(1)\n";
+    let p = parsed(src);
+    for i in 0..p.defs().defs.len() {
+        for r in [Renames::default(), names(&[("f", "g"), ("os", "sys")])] {
+            assert_eq!(
+                p.shape_without(i, &[], &r).unwrap(),
+                p.shape_under(i, &r).unwrap(),
+                "definition {i}"
+            );
+        }
+    }
+    assert_eq!(p.shape_without(99, &[], &Renames::default()), Ok(None));
 }
 
 #[test]
-fn shell_sees_a_member_added_where_none_stood() {
+fn shape_without_a_member_equals_the_shape_before_it_was_added() {
+    let none = Renames::default();
+    // Beside others.
+    let before = "import os\n\n\ndef a():\n    return 1\n";
+    let after = "import os\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n";
+    assert_eq!(without(after, "", &["b"], &none), shape(before, ""));
+    // Between two statements, where none stood.
     let before = "print(1)\nprint(2)\n";
     let after = "print(1)\n\ndef f():\n    return 0\n\nprint(2)\n";
+    assert_eq!(without(after, "", &["f"], &none), shape(before, ""));
+    // In a class.
+    let before = "class A:\n    X = 1\n\n    def a(self):\n        return 1\n";
+    let after = "class A:\n    X = 1\n\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n";
+    assert_eq!(without(after, "A", &["A.b"], &none), shape(before, "A"));
+}
+
+#[test]
+fn shape_without_sees_a_statement_moved_across_a_member_when_both_runs_stay() {
+    let none = Renames::default();
+    let old = "import registry\ndef first(): return registry.lookup(\"first\") + 1\ndef second(): return registry.lookup(\"second\") + 2\nregistry.register(second)\ndef third(): return registry.lookup(\"third\") + 3\n";
+    let new = "import registry\ndef first(): return registry.lookup(\"first\") + 1\nregistry.register(second)\ndef second(): return registry.lookup(\"second\") + 2\ndef third(): return registry.lookup(\"third\") + 3\n";
+    assert_ne!(without(old, "", &[], &none), without(new, "", &[], &none));
+    // With a member added beside, left out on its side: still unequal.
+    let added = format!("{new}def fourth(): return 4\n");
     assert_ne!(
-        shell(before, "", &Renames::default()),
-        shell(after, "", &Renames::default())
+        without(old, "", &[], &none),
+        without(&added, "", &["fourth"], &none)
     );
 }
 
 #[test]
-fn shell_sees_a_statement_moved_across_a_member() {
-    let before = "print(1)\n\ndef f():\n    return 0\n\nprint(2)\n";
-    let after = "print(1)\nprint(2)\n\ndef f():\n    return 0\n";
-    assert_ne!(
-        shell(before, "", &Renames::default()),
-        shell(after, "", &Renames::default())
-    );
+fn shape_without_drops_a_statement_that_only_wrapped_the_member() {
+    let none = Renames::default();
+    let before = "A = 1\nB = 2\n";
+    let after = "A = 1\nB = 2\nC = 3\n";
+    assert_eq!(without(after, "", &["C"], &none), shape(before, ""));
 }
 
 #[test]
-fn shell_under_renames_follows_a_renamed_name() {
-    let before = "import json\n\nprint(total(1))\n\ndef f():\n    return 0\n";
-    let after =
-        "import json\n\nprint(net_total(1))\n\ndef f():\n    return 0\n\ndef g():\n    return 1\n";
-    let r = names(&[("total", "net_total")]);
-    assert_ne!(
-        shell(before, "", &Renames::default()),
-        shell(after, "", &Renames::default())
-    );
-    assert_eq!(shell(before, "", &r), shell(after, "", &Renames::default()));
-}
-
-#[test]
-fn shell_of_a_definition_without_members_changes_with_its_body() {
-    let before = "def f(x):\n    return x + 1\n";
-    let after = "def f(x):\n    return x + 2\n";
-    assert_ne!(
-        shell(before, "f", &Renames::default()),
-        shell(after, "f", &Renames::default())
-    );
-    // And it is the same for the same text.
-    assert_eq!(
-        shell(before, "f", &Renames::default()),
-        shell(before, "f", &Renames::default())
-    );
+fn shape_without_keeps_an_emptied_container_different_from_a_filled_one() {
+    let none = Renames::default();
+    let methods = "class A:\n    def a(self):\n        return 1\n";
+    let filled = "class A:\n    pass\n";
+    assert_ne!(without(methods, "A", &["A.a"], &none), shape(filled, "A"));
+    let doc = "class A:\n    \"\"\"Doc.\"\"\"\n";
+    assert_ne!(without(methods, "A", &["A.a"], &none), shape(doc, "A"));
 }

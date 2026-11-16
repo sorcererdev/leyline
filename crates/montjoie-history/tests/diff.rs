@@ -842,3 +842,22 @@ fn a_moved_class_that_gained_a_method_is_moved_and_not_flagged() {
         }
     );
 }
+
+#[test]
+fn a_statement_moved_across_a_function_is_listed_as_changed() {
+    let old = "import registry\ndef first(): return registry.lookup(\"first\") + 1\ndef second(): return registry.lookup(\"second\") + 2\nregistry.register(second)\ndef third(): return registry.lookup(\"third\") + 3\n";
+    let new = "import registry\ndef first(): return registry.lookup(\"first\") + 1\nregistry.register(second)\ndef second(): return registry.lookup(\"second\") + 2\ndef third(): return registry.lookup(\"third\") + 3\n";
+    let r = TestRepo::new();
+    r.write("a.py", old);
+    let c1 = r.commit("first");
+    r.write("a.py", new);
+    let c2 = r.commit("move the registration");
+    assert_eq!(
+        diff(&r, &c1, &c2),
+        SemanticDiff {
+            changed: vec![body_changed("a.py")],
+            formatting_only_files: 0,
+            ..SemanticDiff::default()
+        }
+    );
+}

@@ -173,14 +173,23 @@ impl<'s> ParsedFile<'s> {
         self.with_walker(index, renames, |w| w.shape())
     }
 
-    /// The hash of its `shape` text under the renames with every run of `$hole`s
-    /// consecutive in the text (only spaces between them) written as one: what is left
-    /// of it when only how many members stand together is set aside. A member added
-    /// beside others leaves it equal; one added where none stood, between two
-    /// statements, changes it. Its hash flavour is its own, so it never equals a
-    /// `shape`. It is not stored.
-    pub fn shell_under(&self, index: usize, renames: &Renames) -> Result<Option<Hash>, OverBudget> {
-        self.with_walker(index, renames, |w| w.shell())
+    /// The definition's `shape` under the renames with the holes of these direct
+    /// members left out. `without` holds definition indexes of direct members; any
+    /// other index is ignored. A node left with no content once its holes are left out
+    /// is left out too (a statement that only wraps a definition); the definition's own
+    /// nodes are always written. With `without` empty it is exactly
+    /// [`ParsedFile::shape_under`]. It is not stored.
+    pub fn shape_without(
+        &self,
+        index: usize,
+        without: &[usize],
+        renames: &Renames,
+    ) -> Result<Option<Hash>, OverBudget> {
+        let without = without
+            .iter()
+            .filter_map(|&i| u32::try_from(i).ok())
+            .collect();
+        self.with_walker(index, renames, |w| w.shape_without(&without))
     }
 
     /// Its distinct identifiers in the order the skeleton numbers them ($1, $2, …).
@@ -293,7 +302,10 @@ mod tests {
             p.budget = budget;
             assert_eq!(p.normalized_text(1, Idents::Keep), Err(OverBudget));
             assert_eq!(p.shape_under(1, &Renames::default()), Err(OverBudget));
-            assert_eq!(p.shell_under(1, &Renames::default()), Err(OverBudget));
+            assert_eq!(
+                p.shape_without(1, &[], &Renames::default()),
+                Err(OverBudget)
+            );
             assert_eq!(p.identifiers(1), Err(OverBudget));
             assert_eq!(p.shingles(1), Err(OverBudget));
             // No such definition is still Ok(None), whatever the budget.

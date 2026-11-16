@@ -158,10 +158,12 @@ JSON, which always carries every event.
   `YYYY-MM-DDTHH:MM:SSZ`.
 - `kind`: one of `created`, `body_changed`, `identifiers_changed`, `references_updated`,
   `members_changed`, `renamed`, `moved`, `moved_with_parent`, `reordered`, `deleted`.
-  `members_changed`: a definition with members (a class, a module) whose own text
-  changed only in how many members stand together where members stood: it gained or
-  lost members beside others. A member added where none stood, between two statements,
-  is `body_changed`. `references_updated`: the text differs only by names renamed in the
+  `members_changed`: a definition with members (a class, a module) whose two versions
+  are equal once the members that were added or removed are left out, along with any
+  statement that held nothing but such a member (a module constant's assignment). A
+  member that moved to another container is removed from this one. Anything else that
+  changed, a statement moved across a member for instance, is `body_changed`.
+  `references_updated`: the text differs only by names renamed in the
   same commit; a rename the engine only guessed explains nothing.
 - `address`: the definition's address after the event (before it, for `deleted`).
 - `from`: its address before the event, for `renamed`, `moved` and `moved_with_parent`;
@@ -256,10 +258,11 @@ end is in at most one list, chosen by the first rule that applies:
 A definition that moved or was renamed with its container, a class or a module, is never
 in `moved`, the container is; it is in `changed` or `reordered` (with `from`) or
 `references_updated` when those apply, and in no list otherwise. A container (a class,
-a module) that only gained or lost members beside others (`members_changed` in its
-lineage) has no change of content: it is in no list, or in `moved` when its address
-changed; the members are listed themselves. One whose other text changed too, or that
-gained a member where none stood, is in `changed` with `body_changed`.
+a module) whose two versions are equal once the members that were added or removed are
+left out (`members_changed` in its lineage) has no change of content: it is in no list,
+or in `moved` when its address changed; the members are listed themselves. One whose
+other text changed too, a statement moved across a member for instance, is in `changed`
+with `body_changed`.
 
 A rename explains a change only when the engine is sure of it: a pair of definitions
 whose lineage was carried across by a guess supplies no rename, so a caller that follows

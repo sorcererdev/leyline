@@ -76,7 +76,8 @@ impl State<'_, '_> {
     /// 1. the shapes are equal: none;
     /// 2. they differ only by the definition's own rename (a recursive call): none;
     ///
-    /// then, for a definition with members on either side, `members` when it answers;
+    /// then, for a definition with members on either side, `members` when it answers
+    /// (members that came and went, and nothing else);
     ///
     /// 3. the old shape under this commit's renames is the new one: `references_updated`;
     /// 4. the skeletons are equal and each identifier that differs, position by
@@ -150,25 +151,55 @@ impl State<'_, '_> {
         }))
     }
 
-    /// For a definition with members on either side whose shapes differ: when its
-    /// shells (its `shape` text with each run of consecutive holes written as one) are
-    /// equal, it only gained or lost members beside others, `members_changed`; when
-    /// the old shell under `renames` is the new one, `references_updated`. None
-    /// otherwise: rules 3 to 6 decide. A member added where none stood changes the
-    /// shell.
+    /// For a definition with members on either side whose shapes differ. `gone` are
+    /// its old direct members that continue into no direct member of its new self (a
+    /// member moved to another container is gone from this one), `came` its new direct
+    /// members that continue from no direct member of its old self; a guessed link
+    /// counts as continuing. When both are empty, None: rules 3 to 6 decide. Otherwise,
+    /// with `gone` left out of the old shape and `came` out of the new: equal is
+    /// `members_changed`; equal once the old one is under `renames` is
+    /// `references_updated`; None otherwise.
     fn members(
         &mut self,
         o: At,
         n: At,
         renames: &Renames,
     ) -> Result<Option<EventKind>, MatchError> {
-        let Some(new_shell) = self.new.shell_under(n, &Renames::default())? else {
+        let gone: Vec<usize> = self
+            .old
+            .info(o)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| {
+                !self
+                    .old_link((o.0, c))
+                    .is_some_and(|l| l.other.0 == n.0 && self.new.info(l.other).parent == Some(n.1))
+            })
+            .collect();
+        let came: Vec<usize> = self
+            .new
+            .info(n)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| {
+                !self
+                    .new_link((n.0, c))
+                    .is_some_and(|l| l.other.0 == o.0 && self.old.info(l.other).parent == Some(o.1))
+            })
+            .collect();
+        if gone.is_empty() && came.is_empty() {
+            return Ok(None);
+        }
+        let none = Renames::default();
+        let Some(new_without) = self.new.shape_without(n, &came, &none)? else {
             return Ok(None);
         };
-        if self.old.shell_under(o, &Renames::default())? == Some(new_shell) {
+        if self.old.shape_without(o, &gone, &none)? == Some(new_without) {
             return Ok(Some(EventKind::MembersChanged));
         }
-        if !renames.is_empty() && self.old.shell_under(o, renames)? == Some(new_shell) {
+        if !renames.is_empty() && self.old.shape_without(o, &gone, renames)? == Some(new_without) {
             return Ok(Some(EventKind::ReferencesUpdated));
         }
         Ok(None)
