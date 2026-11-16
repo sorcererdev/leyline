@@ -42,6 +42,7 @@ CREATE TABLE defs (
 ) WITHOUT ROWID;
 CREATE INDEX defs_by_shape ON defs (shape);
 CREATE INDEX defs_by_skeleton ON defs (skeleton);
+CREATE INDEX defs_by_tree ON defs (tree);
 CREATE TABLE meta (
     key TEXT PRIMARY KEY,
     value BLOB NOT NULL
@@ -339,6 +340,20 @@ impl Store for SqliteStore {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    fn defs_with_tree(&self, tree: &Hash) -> Result<Vec<(Vec<u8>, String, u32)>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT blob, language, idx FROM defs WHERE tree = ?1 ORDER BY blob, language, idx",
+        )?;
+        let rows = stmt.query_map([tree.0.as_slice()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(read_err)?);
+        }
+        Ok(out)
     }
 }
 

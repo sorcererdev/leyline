@@ -14,7 +14,7 @@ pub use diff::{ChangedDef, MovedDef, ReorderedDef, SemanticDiff, semantic_diff};
 pub use ignore::IgnoreSet;
 pub use lineage::{
     HistorySummary, Tracked, events_at, file_lineages, history_parses_on_this_thread,
-    index_history, lineages_at,
+    index_history, lineages_at, tree_listings_on_this_thread,
 };
 pub use matching::{
     EventDraft, GivenPair, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile,

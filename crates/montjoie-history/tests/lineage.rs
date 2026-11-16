@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use montjoie_history::{
     CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, events_at, file_lineages,
-    history_parses_on_this_thread, index_history, lineages_at,
+    history_parses_on_this_thread, index_history, lineages_at, tree_listings_on_this_thread,
 };
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
 use montjoie_testkit::TestRepo;
@@ -1466,4 +1466,258 @@ fn a_file_taken_whole_keeps_what_the_first_parent_holds_there() {
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].kind, events[0].copied_from), (Created, Some(lf)));
     }
+}
+
+// A copy's source among the files the commit does not touch.
+
+/// A function big enough not to be tiny, under any name.
+fn big(name: &str) -> String {
+    format!(
+        "def {name}(x):\n    y = x + 1\n    for i in range(y):\n        y += i\n    return y * 2\n"
+    )
+}
+
+/// Another big function, whose code differs from [`big`]'s.
+fn other(name: &str) -> String {
+    format!("def {name}(a, b):\n    while a < b:\n        a = a * 3 + b\n    return [a, b]\n")
+}
+
+impl H {
+    /// `path:name` at `commit`, which created it: the `copied_from` of its `created`.
+    fn copied_from(&self, commit: &str, path: &str, name: &str) -> Option<LineageId> {
+        let lineage = self.lineage(commit, path, name);
+        assert_eq!(lineage, LineageId::derive(&self.oid(commit), path, name));
+        let events = self.events(lineage);
+        assert_eq!(events[0].kind, Created, "{events:#?}");
+        events[0].copied_from
+    }
+}
+
+#[test]
+fn a_copy_into_a_new_file_names_its_untouched_source() {
+    let mut h = H::new();
+    h.r.write("a.py", big("f"));
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", big("f"));
+    let c2 = h.r.commit("copy f to b.py");
+    h.index(&[&c2]);
+    let f = h.lineage(&c1, "a.py", "f");
+    assert_eq!(h.copied_from(&c2, "b.py", "f"), Some(f));
+    // The original has no event, and the new module is no copy.
+    assert_eq!(h.kinds(f), [(h.oid(&c1), Created)]);
+    assert_eq!(h.copied_from(&c2, "b.py", ""), None);
+}
+
+#[test]
+fn a_copied_class_needs_the_same_members_to_be_a_copy() {
+    let mut h = H::new();
+    let class = |n_body: &str| {
+        format!(
+            "class C:\n    def m(self, x):\n        y = x + 1\n        for i in range(y):\n            y += i\n        return y\n\n    def n(self):\n        {n_body}\n"
+        )
+    };
+    h.r.write("a.py", class("return 1"));
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", class("return 2"));
+    let c2 = h.r.commit("a class with one member changed");
+    h.r.write("c.py", class("return 1"));
+    let c3 = h.r.commit("the class copied whole");
+    h.index(&[&c3]);
+    let at = |name: &str| h.lineage(&c1, "a.py", name);
+    assert_eq!(h.copied_from(&c2, "b.py", "C"), None);
+    // Each member is judged on its own: `m` is the same code.
+    assert_eq!(h.copied_from(&c2, "b.py", "C.m"), Some(at("C.m")));
+    assert_eq!(h.copied_from(&c2, "b.py", "C.n"), None);
+    assert_eq!(h.copied_from(&c3, "c.py", "C"), Some(at("C")));
+    assert_eq!(h.copied_from(&c3, "c.py", "C.m"), Some(at("C.m")));
+    assert_eq!(h.copied_from(&c3, "c.py", "C.n"), Some(at("C.n")));
+}
+
+#[test]
+fn a_tiny_copy_needs_the_same_name() {
+    let mut h = H::new();
+    h.r.write("a.py", "X = 0\n");
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", "Y = 0\n");
+    let c2 = h.r.commit("another name");
+    h.r.write("c.py", "X = 0\n");
+    let c3 = h.r.commit("the same name");
+    h.index(&[&c3]);
+    assert_eq!(h.copied_from(&c2, "b.py", "Y"), None);
+    assert_eq!(
+        h.copied_from(&c3, "c.py", "X"),
+        Some(h.lineage(&c1, "a.py", "X"))
+    );
+}
+
+#[test]
+fn a_source_in_an_ignored_file_is_not_a_source() {
+    let mut h = H::new();
+    h.r.write("gen/a.py", big("f"));
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", big("f"));
+    let c2 = h.r.commit("copy f to b.py");
+    // Indexed first without the ignore set: the store holds gen/a.py's definitions.
+    h.index(&[&c2]);
+    let f = h.lineage(&c1, "gen/a.py", "f");
+    assert_eq!(h.copied_from(&c2, "b.py", "f"), Some(f));
+    let ignoring = Options {
+        ignore: IgnoreSet::parse("gen/\n").unwrap(),
+        ..Options::default()
+    };
+    h.index_with(&[&c2], &ignoring);
+    let copy = lineages_at(&h.repo, &h.store, &h.id(&c2), &ignoring)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.def.path == "b.py" && t.def.def.name == "f")
+        .unwrap()
+        .lineage;
+    let events = h.events(copy);
+    assert_eq!(
+        (events.len(), events[0].kind, events[0].copied_from),
+        (1, Created, None)
+    );
+}
+
+#[test]
+fn among_several_sources_the_same_name_then_the_nearest_path_wins() {
+    let mut h = H::new();
+    h.r.write("p/q/a.py", format!("{}\n\n{}", big("g"), big("h")));
+    h.r.write("p/q/c.py", big("f"));
+    h.r.write("p/r/a.py", big("f"));
+    h.r.write("z.py", big("f"));
+    let c1 = h.r.commit("c1");
+    h.r.write("p/q/b.py", big("f"));
+    let near = h.r.commit("a copy beside p/q");
+    h.r.write("w/b.py", big("f"));
+    let far = h.r.commit("a copy near none");
+    h.r.write("p/q/d.py", big("k"));
+    let renamed = h.r.commit("a copy under another name");
+    h.index(&[&renamed]);
+    let at = |path: &str, name: &str| Some(h.lineage(&c1, path, name));
+    // The same name beats the nearer `g`; of the `f`s, p/q/c.py shares the most.
+    assert_eq!(h.copied_from(&near, "p/q/b.py", "f"), at("p/q/c.py", "f"));
+    // No path is nearer than another: the smallest path wins, here the earlier copy.
+    assert_eq!(
+        h.copied_from(&far, "w/b.py", "f"),
+        Some(h.lineage(&near, "p/q/b.py", "f"))
+    );
+    // No name is the same: the nearest paths (p/q/a.py, p/q/b.py, p/q/c.py), then the
+    // smallest, then the first in the file (g before h).
+    assert_eq!(
+        h.copied_from(&renamed, "p/q/d.py", "k"),
+        at("p/q/a.py", "g")
+    );
+}
+
+#[test]
+fn a_source_on_an_unmerged_branch_is_not_a_source() {
+    let r = TestRepo::new();
+    r.write("a.py", TWO_FNS);
+    r.commit("c0");
+    r.branch("B");
+    r.write("s.py", big("total"));
+    let b = r.commit("b adds total");
+    r.switch("main");
+    r.write("m.py", big("total"));
+    let m1 = r.commit("main adds total");
+    r.write("t.py", big("total"));
+    let m2 = r.commit("main copies its own total");
+    let repo = Repo::discover(r.path()).unwrap();
+    let (tb, tm) = (repo.resolve(&b).unwrap(), repo.resolve(&m2).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    for store in three_orders(&repo, &dir, &tb, &tm, &[]) {
+        let created = |commit: &str, path: &str| {
+            let commit = repo.resolve(commit).unwrap();
+            let l = lineage_in(&repo, &store, &commit, path, "total");
+            assert_eq!(l, LineageId::derive(&commit.0, path, "total"));
+            let events = store.events(l).unwrap();
+            assert_eq!(events[0].kind, Created);
+            events[0].copied_from
+        };
+        assert_eq!(created(&b, "s.py"), None);
+        assert_eq!(created(&m1, "m.py"), None);
+        let source = lineage_in(&repo, &store, &repo.resolve(&m1).unwrap(), "m.py", "total");
+        assert_eq!(created(&m2, "t.py"), Some(source));
+    }
+}
+
+#[test]
+fn a_copy_made_at_a_merge_names_a_source_in_the_first_parents_tree() {
+    let r = TestRepo::new();
+    r.write("a.py", big("f"));
+    r.write("k.py", TWO_FNS);
+    let base = r.commit("base");
+    r.branch("feat");
+    r.write("x.py", other("g"));
+    let feat = r.commit("feat adds g");
+    r.switch("main");
+    r.write("k.py", F_EDITED);
+    let main = r.commit("main edits k.py");
+    // The resolution copies f (in a file the merge leaves as main had it) and g (in a
+    // file only feat had, so not in the first parent's tree).
+    let m = r.merge_resolved(&["feat"], "merge", |r| {
+        r.write("b.py", big("f"));
+        r.write("y.py", other("g"));
+    });
+    let repo = Repo::discover(r.path()).unwrap();
+    let (tf, tm) = (repo.resolve(&feat).unwrap(), repo.resolve(&main).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let tmerge = repo.resolve(&m).unwrap();
+    for store in three_orders(&repo, &dir, &tf, &tm, std::slice::from_ref(&tmerge)) {
+        let copy = |path: &str, name: &str| {
+            let l = lineage_in(&repo, &store, &tmerge, path, name);
+            assert_eq!(l, LineageId::derive(&tmerge.0, path, name));
+            let events = store.events(l).unwrap();
+            assert_eq!(events.len(), 1);
+            events[0].copied_from
+        };
+        let f = lineage_in(&repo, &store, &repo.resolve(&base).unwrap(), "a.py", "f");
+        assert_eq!(copy("b.py", "f"), Some(f));
+        assert_eq!(copy("y.py", "g"), None);
+    }
+}
+
+#[test]
+fn a_moved_function_is_not_a_copy() {
+    let mut h = H::new();
+    h.r.write("a.py", format!("{}\n\n{}", big("f"), big("h")));
+    h.r.write("c.py", other("g"));
+    let c1 = h.r.commit("c1");
+    h.r.write("a.py", big("h"));
+    h.r.write("b.py", big("f"));
+    h.r.write("d.py", other("g"));
+    let c2 = h.r.commit("move f to b.py, copy g to d.py");
+    h.index(&[&c2]);
+    let f = h.lineage(&c1, "a.py", "f");
+    assert_eq!(h.lineage(&c2, "b.py", "f"), f);
+    assert_eq!(h.kinds(f), [(h.oid(&c1), Created), (h.oid(&c2), Moved)]);
+    assert_eq!(
+        h.copied_from(&c2, "d.py", "g"),
+        Some(h.lineage(&c1, "c.py", "g"))
+    );
+}
+
+#[test]
+fn a_commit_with_nothing_created_reads_no_tree() {
+    let mut h = H::new();
+    h.r.write("a.py", format!("{TWO_FNS}\n\n{}", big("k")));
+    let c1 = h.r.commit("c1");
+    h.index(&[&c1]);
+    let listings = tree_listings_on_this_thread();
+    h.r.write("a.py", format!("{F_EDITED}\n\n{}", big("k")));
+    let edit = h.r.commit("an edit");
+    h.index(&[&edit]);
+    h.r.write("b.py", other("unique"));
+    let fresh = h.r.commit("a new function held nowhere else");
+    h.index(&[&fresh]);
+    assert_eq!(tree_listings_on_this_thread(), listings);
+    h.r.write("c.py", big("k"));
+    let copy = h.r.commit("a copy of k");
+    h.index(&[&copy]);
+    assert_eq!(tree_listings_on_this_thread(), listings + 1);
+    assert_eq!(
+        h.copied_from(&copy, "c.py", "k"),
+        Some(h.lineage(&c1, "a.py", "k"))
+    );
 }

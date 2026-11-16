@@ -16,6 +16,7 @@ use montjoie_store::{
 };
 use rayon::prelude::*;
 
+use crate::lineage::copies;
 use crate::lineage::lookup::{Graph, state_at};
 use crate::lineage::merge;
 use crate::repo::read_blob;
@@ -787,6 +788,41 @@ fn descendant<S: Store + LineageStore>(
         }
     }
 
+    // A created definition with no source yet may be a copy of one the commit leaves
+    // untouched.
+    let made: Vec<copies::Made> =
+        changed
+            .inherited
+            .iter()
+            .zip(&inherited)
+            .map(|(file, state)| copies::Made {
+                path: &state.path,
+                blob: &state.blob,
+                lang: file.lang,
+                defs: None,
+                lineages: &state.lineages,
+            })
+            .chain(changed.new.iter().zip(&new.files).zip(&lineages).map(
+                |((p, file), lineages)| copies::Made {
+                    path: &p.path,
+                    blob: &p.blob.0,
+                    lang: p.lang,
+                    defs: Some(file.parsed.defs()),
+                    lineages,
+                },
+            ))
+            .collect();
+    copies::fill(
+        repo,
+        store,
+        graph,
+        &info.id,
+        first,
+        &changed.paths,
+        options,
+        &made,
+        &mut events.list,
+    )?;
     let (states, cache) = written(store, inherited, &changed.new, &new, lineages)?;
     Ok(Processed {
         record: record(info, states, events.list),

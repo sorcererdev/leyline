@@ -5,14 +5,14 @@ mod oid;
 mod sqlite;
 mod sqlite_lineage;
 
-use montjoie_lang::FileDefs;
+use montjoie_lang::{FileDefs, Hash};
 
 pub use lineage::{CommitRecord, Event, EventKind, FileState, LineageId, LineageStore};
 pub use oid::Oid;
 pub use sqlite::SqliteStore;
 
 /// The on-disk schema version. A file with any other version is rebuilt.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 pub trait Store {
     /// The cached definitions of a blob under a language, if present.
@@ -20,6 +20,9 @@ pub trait Store {
     /// Insert many in one transaction. Re-inserting an existing (blob, language) is a no-op:
     /// the first entry is kept even if a later one's content differs.
     fn put_blob_defs(&mut self, entries: &[(Vec<u8>, FileDefs)]) -> Result<(), StoreError>;
+    /// Every cached definition with this `tree` hash, as (blob, language, index), in a
+    /// fixed order (blob bytes, then language, then index).
+    fn defs_with_tree(&self, tree: &Hash) -> Result<Vec<(Vec<u8>, String, u32)>, StoreError>;
 }
 
 #[derive(thiserror::Error, Debug)]

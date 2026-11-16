@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
-use montjoie_history::{CommitId, Options, Repo, events_at, index_history, lineages_at};
+use montjoie_history::{
+    CommitId, Options, Repo, events_at, index_history, lineages_at, tree_listings_on_this_thread,
+};
 use montjoie_store::{EventKind, LineageId, LineageStore, SqliteStore};
 
 fn measure(name: &str) {
@@ -27,6 +29,7 @@ fn measure(name: &str) {
         .map(|l| (l.name, l.config.normalization_version))
         .collect();
     let mut store = SqliteStore::open(&dir.path().join("store.db"), &langs).unwrap();
+    let listings = tree_listings_on_this_thread();
     let start = Instant::now();
     let summary = index_history(
         &repo,
@@ -36,6 +39,7 @@ fn measure(name: &str) {
     )
     .unwrap();
     let elapsed = start.elapsed();
+    let listings = tree_listings_on_this_thread() - listings;
     // Guesses: over every lineage present at some commit. Duplicates: definitions that
     // share a lineage with another at the same commit, over every commit.
     let walk = repo.walk(std::slice::from_ref(&head)).unwrap();
@@ -95,6 +99,12 @@ fn measure(name: &str) {
         }
     }
     println!("{name}: events by kind: {by_kind:?}");
+    let copies: usize = lineages
+        .iter()
+        .flat_map(|l| store.events(*l).unwrap())
+        .filter(|e| e.kind == EventKind::Created && e.copied_from.is_some())
+        .count();
+    println!("{name}: created with copied_from: {copies}; commits that listed a tree: {listings}");
     // One `events_at` call per lineage present at HEAD, each timed on its own.
     let at_head = lineages_at(&repo, &store, &head, &Options::default()).unwrap();
     let mut slowest = 0.0f64;

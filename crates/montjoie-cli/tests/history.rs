@@ -515,6 +515,26 @@ const TWO: &str =
     "def f(x):\n    y = x + 1\n    return y * 2\n\ndef g(x):\n    z = x - 1\n    return z * 3\n";
 
 #[test]
+fn lineage_says_copied_from_an_untouched_file() {
+    let r = TestRepo::new();
+    let body = "(x):\n    y = x + 1\n    for i in range(y):\n        y += i\n    return y * 2\n";
+    r.write("a.py", format!("def f{body}"));
+    r.commit("create f");
+    r.write("b.py", format!("def f{body}"));
+    let c2 = r.commit("copy f to b.py, leaving a.py alone");
+    let out = run(&r, &["lineage", "b.py:f"]).stdout;
+    let id = lineage_id(&c2, "b.py", "f");
+    assert_eq!(
+        out,
+        format!(
+            "lineage {}  b.py:f\n2026-01-01  {}  created as b.py:f, copied from a.py:f\n",
+            id.short(),
+            &c2[..7]
+        )
+    );
+}
+
+#[test]
 fn copied_from_names_the_address_at_the_copy_not_a_later_one() {
     let r = TestRepo::new();
     let body = "(x):\n    y = x + 1\n    for i in range(y):\n        y += i\n    return y * 2\n";

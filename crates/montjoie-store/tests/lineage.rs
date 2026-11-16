@@ -439,7 +439,7 @@ fn unreadable_rows_are_corrupt_not_a_panic() {
 }
 
 #[test]
-fn a_version_two_store_is_rebuilt() {
+fn a_version_three_store_is_rebuilt() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s.db");
     let c = oid(1, 20);
@@ -461,7 +461,7 @@ fn a_version_two_store_is_rebuilt() {
             .unwrap();
     }
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 2).unwrap();
+    conn.pragma_update(None, "user_version", 3).unwrap();
     drop(conn);
     let mut store = SqliteStore::open(&path, LANGS).unwrap();
     store.begin_lineages(&[1; 32]).unwrap();
@@ -473,7 +473,7 @@ fn a_version_two_store_is_rebuilt() {
     let v: u32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 3);
+    assert_eq!(v, 4);
 }
 
 fn stored_state(dir: &tempfile::TempDir) -> (Oid, rusqlite::Connection) {

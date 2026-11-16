@@ -334,3 +334,33 @@ fn the_store_round_trips_tree_and_size() {
     assert_eq!(back.defs[1].size, 9);
     assert_eq!(back, fd);
 }
+
+#[test]
+fn defs_with_tree_finds_every_holder_in_a_fixed_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store =
+        SqliteStore::open(&dir.path().join("s.db"), &[("python", 1), ("haskell", 1)]).unwrap();
+    // `g` (seed 3) has tree [203; 32]; a second `g` in the same blob is a later index.
+    let mut twice = file_defs("python");
+    twice.defs.push(def("g#2", Some(0), false, 3));
+    store
+        .put_blob_defs(&[
+            (b"z".to_vec(), file_defs("python")),
+            (b"a".to_vec(), twice),
+            (b"m".to_vec(), file_defs("haskell")),
+            (b"m".to_vec(), file_defs("python")),
+        ])
+        .unwrap();
+    let tree = Hash([203; 32]);
+    assert_eq!(
+        store.defs_with_tree(&tree).unwrap(),
+        [
+            (b"a".to_vec(), "python".to_string(), 2),
+            (b"a".to_vec(), "python".to_string(), 3),
+            (b"m".to_vec(), "haskell".to_string(), 2),
+            (b"m".to_vec(), "python".to_string(), 2),
+            (b"z".to_vec(), "python".to_string(), 2),
+        ]
+    );
+    assert_eq!(store.defs_with_tree(&Hash([9; 32])).unwrap(), []);
+}

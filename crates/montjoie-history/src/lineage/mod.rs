@@ -7,6 +7,7 @@
 //! [`file_lineages`] finds a file's state at any commit from those records.
 
 mod commit;
+mod copies;
 mod lookup;
 mod merge;
 
@@ -40,6 +41,7 @@ pub struct Tracked {
 
 thread_local! {
     static PARSES: Cell<u64> = const { Cell::new(0) };
+    static LISTINGS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// How many blobs `index_history` has parsed for calls made on this thread, for tests
@@ -51,6 +53,18 @@ pub fn history_parses_on_this_thread() -> u64 {
 
 fn count_parses(n: u64) {
     PARSES.with(|c| c.set(c.get() + n));
+}
+
+/// How many times `index_history` has listed a first parent's tree to find a copy's
+/// source, for calls made on this thread: for tests that check a commit with nothing
+/// to look up lists nothing.
+#[doc(hidden)]
+pub fn tree_listings_on_this_thread() -> u64 {
+    LISTINGS.with(Cell::get)
+}
+
+fn count_listing() {
+    LISTINGS.with(|c| c.set(c.get() + 1));
 }
 
 /// The parameters lineages are computed under: BLAKE3 of the constants of
