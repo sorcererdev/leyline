@@ -1,6 +1,7 @@
 //! Reads git with `gix` and fills the store with each blob's definitions and each
-//! commit's lineages.
+//! commit's lineages, and compares two commits.
 
+mod diff;
 mod ignore;
 mod lineage;
 mod matching;
@@ -9,6 +10,7 @@ mod repo;
 mod syntactic;
 mod walk;
 
+pub use diff::{ChangedDef, MovedDef, SemanticDiff, semantic_diff};
 pub use ignore::IgnoreSet;
 pub use lineage::{
     HistorySummary, Tracked, events_at, file_lineages, history_parses_on_this_thread,

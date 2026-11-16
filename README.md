@@ -13,8 +13,8 @@ calls, the sword acts, the cairn shows the way.
 ## Status
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Four commands exist
-so far (`defs`, `show`, `index`, `lineage`); the plan below is the longer road.
+each source file, and gives each one an identity based on its content. Five commands exist
+so far (`defs`, `show`, `index`, `lineage`, `diff`); the plan below is the longer road.
 
 Build:
 
@@ -97,11 +97,57 @@ lineage cc4708d26927  src/billing/commands.py:cancel_invoice
 2026-01-01  a30de69  identifiers changed: total -> amount
 ```
 
-All four take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
+`montjoie diff A [B]` (`B` defaults to `HEAD`, `--all`) indexes the history reachable
+from both revisions and says what differs between them, definition by definition.
+Definitions that share a lineage are paired; what is left is matched between the two
+trees, so a function deleted and later restored counts as unchanged. Each definition
+lands in one section: added, removed, changed (its body, or only its identifiers),
+reordered (a container whose members changed order), or moved or renamed with its content
+identical. A definition that moved with its class or file is reported through the
+container, unless it also changed. Definitions whose only change is a reference to
+something renamed are counted, and listed with `--all`; files in which no definition is
+in any section are counted as formatting, comments and docs. A guessed link is marked
+with its score, as in `lineage`. A module counts as a definition whose own text holds a
+placeholder for each definition in it, so a file that gains or loses a definition shows
+as `body changed`. Changes that reach a definition through what it depends on are not
+reported yet; the last line says so. For a repository whose second commit adds a refunds
+module, removes a function, edits three, swaps two, moves a file, renames a helper and
+updates its caller, moves a function to a new file, and reformats a file (the fixture
+of the history tests):
+
+```console
+$ montjoie diff HEAD~1
+indexed history: 2 commits (2 processed, 0 already done), 38 events
+Added (5)
+  src/billing/refunds.py
+  src/billing/refunds.py:RefundPolicy
+  src/billing/refunds.py:RefundPolicy.allows
+  src/billing/refunds.py:refund_total
+  src/billing/voids.py
+Removed (1)
+  src/billing/legacy.py:old_total
+Changed (5)
+  src/billing/commands.py:cancel_invoice       body changed
+  src/billing/legacy.py                        body changed
+  src/billing/ports.py:InvoiceRepository.save  identifiers changed: row -> record
+  src/billing/totals.py:net_total              body changed, was src/invoices/totals.py:total  (guess 0.88)
+  src/invoices/service.py                      body changed
+Reordered (1)
+  src/billing/commands.py  members reordered
+Moved or renamed, content identical (3)
+  src/invoices/totals.py -> src/billing/totals.py  (guess 1.00)
+  src/billing/util.py:fmt -> src/billing/util.py:format_amount
+  src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
+References updated only: 1
+Formatting, comments and docs only: 1 files
+Not reported yet: changes through a dependency (part 3).
+```
+
+All five take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
 find the repository from another directory. `defs` and `show` first index the commit
-and report it on stderr; `index` and `lineage` report the history they indexed. In
-human output and in messages, control characters in paths, names and source text are
-shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send an
+and report it on stderr; `index`, `lineage` and `diff` report the history they
+indexed. In human output and in messages, control characters in paths, names and source
+text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send an
 escape sequence to the terminal; JSON carries every string exactly.
 
 The store is a cache, safe to delete. It lives at `montjoie/store.db` inside the git

@@ -630,3 +630,262 @@ fn the_readme_lineage_example_is_real_output() {
         "README is stale; real output:\n{block}"
     );
 }
+
+const COMMANDS1: &str = "def cancel_invoice(invoice):\n    invoice.status = \"cancelled\"\n    return invoice\n\n\n\
+                         def reopen_invoice(invoice):\n    invoice.status = \"open\"\n    \
+                         invoice.log.append(\"reopened\")\n    return invoice\n";
+/// The two functions swapped, and `cancel_invoice` edited.
+const COMMANDS2: &str = "def reopen_invoice(invoice):\n    invoice.status = \"open\"\n    \
+                         invoice.log.append(\"reopened\")\n    return invoice\n\n\n\
+                         def cancel_invoice(invoice):\n    invoice.status = \"cancelled\"\n    \
+                         invoice.log.append(\"cancelled\")\n    return invoice\n";
+const PORTS1: &str = "class InvoiceRepository:\n    def save(self, row):\n        self.rows.append(row)\n        \
+                      return row\n";
+const PORTS2: &str = "class InvoiceRepository:\n    def save(self, record):\n        self.rows.append(record)\n        \
+                      return record\n";
+const LEGACY1: &str =
+    "def old_total(items):\n    return sum(items)\n\n\ndef legacy_rate():\n    return 0.2\n";
+const LEGACY2: &str = "def legacy_rate():\n    return 0.2\n";
+const TOTAL: &str = "def total(lines):\n    amount = 0\n    for line in lines:\n        \
+                     amount += line.price * line.quantity\n    return amount\n";
+const UTIL1: &str = "def fmt(amount):\n    return \"%.2f\" % amount\n\n\n\
+                     def describe(invoice):\n    return \"Invoice \" + fmt(invoice.balance)\n";
+const VOID: &str = "def void_invoice(invoice):\n    invoice.status = \"void\"\n    \
+                    invoice.log.append(\"voided\")\n    return invoice\n";
+const REFUNDS: &str = "def refund_total(refunds):\n    return sum(r.amount for r in refunds)\n\n\n\
+                       class RefundPolicy:\n    def allows(self, refund):\n        \
+                       return refund.amount < self.limit\n";
+const MONEY1: &str = "CURRENCY = 'EUR'\n\n\n\ndef cents(amount):\n    return int(amount * 100)\n";
+const MONEY2: &str = "CURRENCY = \"EUR\"\n\n\ndef cents(amount):\n\n    return int(amount * 100)\n";
+
+/// A history whose second commit gives every section of `diff`: a function and a class
+/// added, one removed, edits, a module reordered, moves and a rename, a caller updated
+/// and a file reformatted. Returns the two commits.
+fn billing_history() -> (TestRepo, String, String) {
+    let r = TestRepo::new();
+    r.write("src/billing/commands.py", COMMANDS1);
+    r.write("src/billing/ports.py", PORTS1);
+    r.write("src/billing/legacy.py", LEGACY1);
+    r.write("src/invoices/totals.py", TOTAL);
+    r.write("src/billing/util.py", UTIL1);
+    r.write("src/invoices/service.py", format!("{OTHER}\n\n{VOID}"));
+    r.write("src/billing/money.py", MONEY1);
+    let c1 = r.commit("billing");
+    r.write("src/billing/commands.py", COMMANDS2);
+    r.write("src/billing/ports.py", PORTS2);
+    r.write("src/billing/legacy.py", LEGACY2);
+    r.remove("src/invoices/totals.py");
+    r.write(
+        "src/billing/totals.py",
+        TOTAL
+            .replace("def total", "def net_total")
+            .replace("return amount", "return amount - discount(lines)"),
+    );
+    r.write("src/billing/util.py", UTIL1.replace("fmt", "format_amount"));
+    r.write("src/invoices/service.py", OTHER);
+    r.write("src/billing/voids.py", VOID);
+    r.write("src/billing/refunds.py", REFUNDS);
+    r.write("src/billing/money.py", MONEY2);
+    let c2 = r.commit("refunds, renames and moves");
+    (r, c1, c2)
+}
+
+const DIFF_HUMAN: &str = "\
+Added (5)
+  src/billing/refunds.py
+  src/billing/refunds.py:RefundPolicy
+  src/billing/refunds.py:RefundPolicy.allows
+  src/billing/refunds.py:refund_total
+  src/billing/voids.py
+Removed (1)
+  src/billing/legacy.py:old_total
+Changed (5)
+  src/billing/commands.py:cancel_invoice       body changed
+  src/billing/legacy.py                        body changed
+  src/billing/ports.py:InvoiceRepository.save  identifiers changed: row -> record
+  src/billing/totals.py:net_total              body changed, was src/invoices/totals.py:total  (guess 0.88)
+  src/invoices/service.py                      body changed
+Reordered (1)
+  src/billing/commands.py  members reordered
+Moved or renamed, content identical (3)
+  src/invoices/totals.py -> src/billing/totals.py  (guess 1.00)
+  src/billing/util.py:fmt -> src/billing/util.py:format_amount
+  src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
+References updated only: 1
+Formatting, comments and docs only: 1 files
+Not reported yet: changes through a dependency (part 3).
+";
+
+#[test]
+fn diff_human_output_is_exact() {
+    let (r, c1, c2) = billing_history();
+    let out = run(&r, &["diff", &c1, &c2]);
+    assert_eq!(out.stdout, DIFF_HUMAN);
+    assert!(
+        out.stderr
+            .contains("indexed history: 2 commits (2 processed, 0 already done), "),
+        "{}",
+        out.stderr
+    );
+    // `B` defaults to `HEAD`.
+    assert_eq!(run(&r, &["diff", &c1]).stdout, DIFF_HUMAN);
+}
+
+#[test]
+fn diff_all_lists_reference_updates() {
+    let (r, c1, _) = billing_history();
+    let out = run(&r, &["diff", &c1, "--all"]).stdout;
+    let expected = DIFF_HUMAN.replace(
+        "References updated only: 1\n",
+        "References updated only: 1\n  src/billing/util.py:describe\n",
+    );
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn diff_json_matches_the_contract() {
+    let (r, c1, c2) = billing_history();
+    let raw = run(&r, &["diff", &c1, &c2, "--json"]).stdout;
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    // The scores of the guesses, as the matcher gives them.
+    assert_eq!(v["changed"][3]["guess"].as_f64(), Some(0.875));
+    assert_eq!(v["moved"][0]["guess"].as_f64(), Some(1.0));
+    let expected = format!(
+        r#"{{
+  "from": "{c1}",
+  "to": "{c2}",
+  "added": [
+    "src/billing/refunds.py",
+    "src/billing/refunds.py:RefundPolicy",
+    "src/billing/refunds.py:RefundPolicy.allows",
+    "src/billing/refunds.py:refund_total",
+    "src/billing/voids.py"
+  ],
+  "removed": [
+    "src/billing/legacy.py:old_total"
+  ],
+  "changed": [
+    {{
+      "address": "src/billing/commands.py:cancel_invoice",
+      "from": null,
+      "kind": "body_changed",
+      "renaming": [],
+      "guess": null
+    }},
+    {{
+      "address": "src/billing/legacy.py",
+      "from": null,
+      "kind": "body_changed",
+      "renaming": [],
+      "guess": null
+    }},
+    {{
+      "address": "src/billing/ports.py:InvoiceRepository.save",
+      "from": null,
+      "kind": "identifiers_changed",
+      "renaming": [
+        [
+          "row",
+          "record"
+        ]
+      ],
+      "guess": null
+    }},
+    {{
+      "address": "src/billing/totals.py:net_total",
+      "from": "src/invoices/totals.py:total",
+      "kind": "body_changed",
+      "renaming": [],
+      "guess": 0.875
+    }},
+    {{
+      "address": "src/invoices/service.py",
+      "from": null,
+      "kind": "body_changed",
+      "renaming": [],
+      "guess": null
+    }}
+  ],
+  "reordered": [
+    "src/billing/commands.py"
+  ],
+  "moved": [
+    {{
+      "from": "src/invoices/totals.py",
+      "to": "src/billing/totals.py",
+      "guess": 1.0
+    }},
+    {{
+      "from": "src/billing/util.py:fmt",
+      "to": "src/billing/util.py:format_amount",
+      "guess": null
+    }},
+    {{
+      "from": "src/invoices/service.py:void_invoice",
+      "to": "src/billing/voids.py:void_invoice",
+      "guess": null
+    }}
+  ],
+  "references_updated": [
+    "src/billing/util.py:describe"
+  ],
+  "formatting_only_files": 1,
+  "dependency_half": false
+}}
+"#
+    );
+    assert_eq!(raw, expected);
+}
+
+#[test]
+fn diff_of_identical_commits_prints_three_lines() {
+    let (r, _, c2) = billing_history();
+    let expected = "References updated only: 0\n\
+                    Formatting, comments and docs only: 0 files\n\
+                    Not reported yet: changes through a dependency (part 3).\n";
+    assert_eq!(run(&r, &["diff", &c2, &c2]).stdout, expected);
+    assert_eq!(run(&r, &["diff", "HEAD"]).stdout, expected);
+}
+
+#[test]
+fn diff_with_an_unknown_revision_exits_1() {
+    let (r, c1, _) = billing_history();
+    let tree = r.git(&["rev-parse", "HEAD^{tree}"]);
+    let blob = r.git(&["rev-parse", "HEAD:src/billing/util.py"]);
+    for (args, named) in [
+        (vec!["diff", "nonesuch"], "nonesuch"),
+        (vec!["diff", c1.as_str(), "nonesuch"], "nonesuch"),
+        (vec!["diff", tree.as_str()], tree.as_str()),
+        (vec!["diff", c1.as_str(), blob.as_str()], blob.as_str()),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let out = run_in(&dir.path().join("s.db"), &r, &args, 1);
+        assert_eq!(out.stdout, "");
+        assert_eq!(out.stderr, format!("montjoie: unknown revision: {named}\n"));
+    }
+}
+
+#[test]
+fn diff_escapes_a_hostile_file_name() {
+    let r = TestRepo::new();
+    r.write("we\nird.py", "def f():\n    return 1\n");
+    let c1 = r.commit("odd name");
+    r.write("we\nird.py", "def f():\n    return 2\n");
+    r.commit("edit");
+    let out = run(&r, &["diff", &c1]).stdout;
+    assert!(out.contains("\n  we\\nird.py:f  body changed\n"), "{out}");
+}
+
+#[test]
+fn the_readme_diff_example_is_real_output() {
+    let (r, c1, _) = billing_history();
+    let out = run(&r, &["diff", "HEAD~1"]);
+    assert_eq!(out.stdout, run(&r, &["diff", &c1]).stdout);
+    let readme =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+    let block = format!("$ montjoie diff HEAD~1\n{}{}```", out.stderr, out.stdout);
+    assert!(
+        readme.contains(&block),
+        "README is stale; real output:\n{block}"
+    );
+}

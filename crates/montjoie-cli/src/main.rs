@@ -1,6 +1,7 @@
-//! The `montjoie` binary: `defs`, `show`, `index` and `lineage`.
+//! The `montjoie` binary: `defs`, `show`, `index`, `lineage` and `diff`.
 
 mod defs;
+mod diff;
 mod index;
 mod lineage;
 mod render;
@@ -85,6 +86,20 @@ enum Command {
         #[arg(long, default_value = "HEAD")]
         at: String,
         /// Also show `references updated` and `moved with its container` events.
+        #[arg(long)]
+        all: bool,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two revisions: what was added, removed, changed, reordered or moved.
+    Diff {
+        /// The revision to compare from.
+        a: String,
+        /// The revision to compare to.
+        #[arg(default_value = "HEAD")]
+        b: String,
+        /// Also list the definitions whose references alone were updated.
         #[arg(long)]
         all: bool,
         /// Write JSON.
@@ -263,6 +278,7 @@ fn run(cli: Cli) -> Result<String, Failure> {
             all,
             json,
         } => lineage::run(&Env::new(&cli)?, target, at, *all, *json),
+        Command::Diff { a, b, all, json } => diff::run(&Env::new(&cli)?, a, b, *all, *json),
     }
 }
 

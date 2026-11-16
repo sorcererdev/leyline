@@ -174,6 +174,86 @@ branch; a merge kept it`).
 Events of one commit come in the order they were recorded. The human output shows the
 same events, leaving out `references_updated` and `moved_with_parent` unless `--all`.
 
+## `montjoie diff A [B] [--all] --json`
+
+Compares revision `A` with revision `B` (default `HEAD`) after indexing the history
+reachable from both. A revision that does not exist, or that names something other than
+a commit, exits with code 1 (`montjoie: unknown revision: REV`). `--all` has no effect on
+JSON, which always lists every address.
+
+```json
+{
+  "from": "<full id of A>",
+  "to": "<full id of B>",
+  "added": [
+    "src/billing/refunds.py:refund_total"
+  ],
+  "removed": [
+    "src/billing/legacy.py:old_total"
+  ],
+  "changed": [
+    {
+      "address": "src/billing/totals.py:net_total",
+      "from": "src/invoices/totals.py:total",
+      "kind": "body_changed",
+      "renaming": [],
+      "guess": 0.875
+    }
+  ],
+  "reordered": [
+    "src/billing/commands.py"
+  ],
+  "moved": [
+    {
+      "from": "src/billing/util.py:fmt",
+      "to": "src/billing/util.py:format_amount",
+      "guess": null
+    }
+  ],
+  "references_updated": [
+    "src/billing/util.py:describe"
+  ],
+  "formatting_only_files": 1,
+  "dependency_half": false
+}
+```
+
+Only the language files that differ between `A` and `B` take part. Definitions at `A`
+and `B` that share a lineage are paired; the definitions left over are matched between
+the two trees as one commit is matched against its parent. Each definition of either
+end is in at most one list, chosen by the first rule that applies:
+
+- `added`: addresses at `B` of the definitions nothing at `A` continues; `removed`:
+  addresses at `A` of the definitions nothing at `B` continues.
+- `changed`: definitions whose content changed. `address` is at `B`; `from` is the
+  address at `A` when it differs, else `null`; `kind` is `body_changed`, or
+  `identifiers_changed` when only identifiers differ, with `renaming` the `[old, new]`
+  pairs that no rename explains (otherwise `[]`).
+- `reordered`: addresses at `B` of containers whose continuing members are in a
+  different order.
+- `moved`: definitions whose address changed and whose content did not; `from` at `A`,
+  `to` at `B`.
+- `references_updated`: addresses at `B` of definitions that differ only by names
+  renamed between the two commits.
+
+A definition that moved or was renamed with its container, a class or a module, is in
+`changed` if its content changed and in no list otherwise; the container is listed. A
+module's own text holds a placeholder for each definition in it, so a module that gains
+or loses a definition is in `changed` with `body_changed`.
+
+`guess`, in `changed` and in `moved`: when some link between the two versions is a
+similarity guess, the lowest score among those guesses (greater than 0 and at most 1);
+otherwise `null`. The links are those the history recorded between the two commits (in
+the history of one and not the other) and, for definitions matched between the two
+trees, that match. `reordered` and `references_updated` carry no guess.
+
+`formatting_only_files` counts the language files that differ between `A` and `B` and in
+which no definition is in any list. `dependency_half` is `false`: changes that reach a
+definition through what it depends on are not computed yet.
+
+Every list is sorted by address in byte order: `removed` by the address at `A`, `moved`
+by `to`, the others by the address at `B`.
+
 ## Hash input
 
 `shape` and `skeleton` are each the BLAKE3 hash (256 bits) of these bytes, in order:

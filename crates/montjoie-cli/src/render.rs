@@ -97,6 +97,37 @@ pub struct LineageJson {
     pub events: Vec<EventJson>,
 }
 
+#[derive(Serialize)]
+pub struct ChangedJson {
+    pub address: String,
+    pub from: Option<String>,
+    pub kind: String,
+    pub renaming: Vec<[String; 2]>,
+    pub guess: Option<f64>,
+}
+
+#[derive(Serialize)]
+pub struct MovedJson {
+    pub from: String,
+    pub to: String,
+    pub guess: Option<f64>,
+}
+
+#[derive(Serialize)]
+pub struct DiffJson {
+    pub from: String,
+    pub to: String,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<ChangedJson>,
+    pub reordered: Vec<String>,
+    pub moved: Vec<MovedJson>,
+    pub references_updated: Vec<String>,
+    pub formatting_only_files: u32,
+    /// Whether changes through a dependency were looked for; always false until part 3.
+    pub dependency_half: bool,
+}
+
 /// `s` safe to write to a terminal: every control character (C0, including tab and
 /// newline, DEL and C1) is replaced by its `char::escape_default` form, such as `\n` or
 /// `\u{1b}`, so that no value can start a line of its own or send an escape sequence.
