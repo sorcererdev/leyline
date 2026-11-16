@@ -40,10 +40,11 @@ old and new results are never mixed.
    hash covers:
    - the constants of `crates/montjoie-history/src/params.rs`: `MIN_SIZE`,
      `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR`, `MODULE_OVERLAP`, `SHINGLE`,
-     `SIMILAR_CANDIDATES`;
+     `SIMILAR_CANDIDATES`, `REFERENCED_FLOOR`, `WITNESS_SPREAD`;
    - `MAX_FILE_BYTES`, the size over which a file is not read;
-   - `EVENTS_VERSION`, which is raised by any change, in any crate, that can alter a
-     stored event, guess, `copied_from` or file state for some history;
+   - `EVENTS_VERSION`, now 5, which is raised by any change, in any crate, that can
+     alter a stored event, guess, `copied_from` or file state for some history (5: a
+     last pass links what every other left, by what the users of a name did);
    - the ignore set: the pattern lines of `.montjoie/ignore` or `--ignore-file`, trimmed,
      without blank lines and comments;
    - for each language: its name, its normalisation version, and the bytes of its

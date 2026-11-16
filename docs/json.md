@@ -176,8 +176,13 @@ JSON, which always carries every event.
 - `renaming`: `[old, new]` pairs of identifiers, for `identifiers_changed`; otherwise `[]`.
 - `copied_from`: for `created`, the 32-hex lineage id of the definition it was copied
   from, or `null`.
-- `guess`: the similarity score (greater than 0 and at most 1) when a similarity guess
-  linked the definition to its earlier self, else `null`.
+- `guess`: the score (0 to 1) when a guess linked the definition to its earlier self,
+  else `null`.
+
+A guess can rest on a low score, even 0 for a very small definition, when the
+definitions that used the old name use the new one: the matcher's last pass links a
+definition renamed and rewritten in one commit on that evidence, where the likeness of
+the two texts alone is too low.
 
 A `deleted` event in the list of a definition that exists at `REV` was made on a branch
 whose deletion a later merge did not keep; the human output says so (`deleted on a
@@ -292,12 +297,11 @@ whose lineage was carried across by a guess supplies no rename, so a caller that
 a guessed rename is in `changed` with `identifiers_changed`.
 
 `guess`, in `changed`, `reordered`, `moved` and `references_updated`: when some link
-between the two versions is a similarity guess, the lowest score among those guesses
-(greater than 0 and at most 1); otherwise `null`. The links are those the history
-recorded between the two commits (in the history of one and not the other) and, for
-definitions matched between the two trees, that match. The human output lists the
-definitions under `references_updated` only with `--all`, except those with a `guess`,
-which it always lists, with the score.
+between the two versions is a guess, the lowest score among those guesses (0 to 1);
+otherwise `null`. The links are those the history recorded between the two commits (in
+the history of one and not the other) and, for definitions matched between the two
+trees, that match. The human output lists the definitions under `references_updated`
+only with `--all`, except those with a `guess`, which it always lists, with the score.
 
 `formatting_only_files` counts the language files that differ between `A` and `B` and in
 which no definition is in any list. `dependency_half` is `false`: changes that reach a

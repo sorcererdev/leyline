@@ -1,17 +1,27 @@
-//! What the users of a name did (design 8.1, 8.2): which names are gone and which are
-//! new among the definitions still unmatched, and the votes the pairs already linked
-//! without a guess give to each (gone name, new name) pair. Nothing here links.
+//! The last pass: what the users of a name did.
+//!
+//! First the evidence (design 8.1, 8.2): which names are gone and which are new among
+//! the definitions still unmatched, and the votes the pairs already linked without a
+//! guess give to each (gone name, new name) pair. Then the pass (design 8.3, 8.4):
+//! for a name pair with votes, an old definition of the gone name and a new one of the
+//! new name, of the same kind, are linked as a guess when their containers are linked
+//! (the same place), or when each name has only that one definition (elsewhere), and
+//! pass 3's score for them is at least [`referenced_floor`]. A pair pass 3 does not
+//! score is linked only in the same place, on one whole vote, at a score of 0. Outer
+//! definitions go first, so that a class linked here makes its methods the same place.
+//! The pass takes only what no earlier pass linked, and supplies no rename.
+//!
+//! [`referenced_floor`]: crate::params::referenced_floor
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::MatchError;
-use super::state::{At, State};
+use super::state::{At, OrderKey, State};
+use crate::params::referenced_floor;
 
 /// One whole vote: the least common multiple of 1..=16.
 pub(super) const VOTE: u64 = 720_720;
 
-// Read by the pass built on it next; until then only by the tests.
-#[allow(dead_code)]
 pub(super) struct Evidence {
     /// Votes per (old bare name, new bare name).
     pub votes: BTreeMap<(String, String), u64>,
@@ -24,8 +34,6 @@ pub(super) struct Evidence {
 impl State<'_, '_> {
     /// The evidence as the links stand now. Each witness is read once, and gives at
     /// most `witness_spread()` votes.
-    // Used by the pass built on it next; until then only by the tests.
-    #[allow(dead_code)]
     pub(super) fn evidence(&mut self) -> Result<Evidence, MatchError> {
         // Every bare name each side defines, modules left out, linked or not.
         let defined = |table: &super::state::Table| -> BTreeSet<String> {
@@ -93,6 +101,134 @@ impl State<'_, '_> {
             new_by_name,
         })
     }
+}
+
+/// A pair the last pass may link, with what orders it.
+struct Candidate {
+    same_place: bool,
+    votes: u64,
+    /// Pass 3's score, or 0 when it gives none.
+    score: f64,
+    key: OrderKey,
+    old: At,
+    new: At,
+}
+
+impl State<'_, '_> {
+    /// The last pass (design 8.3, 8.4). The evidence is read once, before anything is
+    /// linked. Each link is a guess at the candidate's score; the links made, members a
+    /// container carries left out, are counted in `MatchWork::referenced`.
+    pub(super) fn referenced(&mut self) -> Result<(), MatchError> {
+        let e = self.evidence()?;
+        if e.votes.is_empty() {
+            return Ok(());
+        }
+        // The new definitions of each new name, by their container, in source order.
+        let mut under: BTreeMap<(At, &str), Vec<At>> = BTreeMap::new();
+        for (name, ats) in &e.new_by_name {
+            for &n in ats {
+                if let Some(p) = self.new.info(n).parent {
+                    under.entry(((n.0, p), name.as_str())).or_default().push(n);
+                }
+            }
+        }
+        // The old definitions of each gone name that has votes, by depth.
+        let mut by_depth: BTreeMap<u32, Vec<(At, &str)>> = BTreeMap::new();
+        for (name, ats) in &e.old_by_name {
+            if voted(&e.votes, name).next().is_none() {
+                continue;
+            }
+            for &o in ats {
+                let depth = self.old.info(o).depth;
+                by_depth.entry(depth).or_default().push((o, name.as_str()));
+            }
+        }
+        let floor = referenced_floor();
+        let mut made = 0;
+        for olds in by_depth.into_values() {
+            let mut candidates = Vec::new();
+            for (o, name) in olds {
+                if self.old_link(o).is_some() {
+                    continue;
+                }
+                // Where its container went, read when its depth is reached.
+                let place = self
+                    .old
+                    .info(o)
+                    .parent
+                    .and_then(|p| self.old_link((o.0, p)));
+                let place = place.map(|link| link.other);
+                for (new_name, votes) in voted(&e.votes, name) {
+                    // In the same place: the first free one there, in source order.
+                    let here = place
+                        .and_then(|c| under.get(&(c, new_name)))
+                        .and_then(|ats| {
+                            ats.iter()
+                                .copied()
+                                .find(|&n| self.new_link(n).is_none() && self.same_kind(o, n))
+                        });
+                    let (n, same_place) = match here {
+                        Some(n) => (n, true),
+                        None => {
+                            // Elsewhere: each name has this one definition.
+                            let (Some([_]), Some(&[n])) = (
+                                e.old_by_name.get(name).map(Vec::as_slice),
+                                e.new_by_name.get(new_name).map(Vec::as_slice),
+                            ) else {
+                                continue;
+                            };
+                            let there = self.new.info(n).parent.map(|p| (n.0, p));
+                            if self.new_link(n).is_some() || !self.same_kind(o, n) || place == there
+                            {
+                                continue;
+                            }
+                            (n, false)
+                        }
+                    };
+                    let score = match self.pair_score(o, n)? {
+                        Some(s) if s >= floor => s,
+                        None if same_place && votes >= VOTE => 0.0,
+                        _ => continue,
+                    };
+                    candidates.push(Candidate {
+                        same_place,
+                        votes,
+                        score,
+                        key: self.order_key(o, n),
+                        old: o,
+                        new: n,
+                    });
+                }
+            }
+            candidates.sort_by(|a, b| {
+                b.same_place
+                    .cmp(&a.same_place)
+                    .then(b.votes.cmp(&a.votes))
+                    .then(b.score.total_cmp(&a.score))
+                    .then_with(|| a.key.cmp(&b.key))
+            });
+            for c in candidates {
+                if self.free(c.old, c.new) {
+                    self.link(c.old, c.new, Some(c.score));
+                    made += 1;
+                }
+            }
+        }
+        super::count(|w| w.referenced += made);
+        Ok(())
+    }
+}
+
+/// The new names the gone name `old` has votes for, with the votes, in name order.
+fn voted<'e>(
+    votes: &'e BTreeMap<(String, String), u64>,
+    old: &'e str,
+) -> impl Iterator<Item = (&'e str, u64)> + 'e {
+    votes
+        .range((old.to_string(), String::new())..)
+        .take_while(move |((o, _), _)| o == old)
+        .filter(|&(_, &v)| v > 0)
+        .map(|((_, n), &v)| (n.as_str(), v))
 }
 
 #[cfg(test)]

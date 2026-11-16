@@ -1462,6 +1462,7 @@ fn measure(sources: (Sources, Sources)) -> (f64, MatchWork, Run) {
         probes: after.probes - before.probes,
         scored: after.scored - before.scored,
         kept: after.kept - before.kept,
+        referenced: after.referenced - before.referenced,
     };
     (seconds, work, summarise(&old, &new, &os, &ns, &m))
 }
@@ -2090,4 +2091,469 @@ fn a_module_moved_between_packages_used_through_its_dotted_name_is_references_up
     );
     r.continues("b/util.py:", "a/util.py:");
     assert_eq!(r.events("app.py:run"), [ReferencesUpdated]);
+}
+
+// ---- the last pass: what the users of a name did ----
+
+/// Read rows from a database. Renamed `load_table` below and rewritten: the two keep
+/// their parameters and their last lines, too little for the similarity pass.
+const FETCH_ROWS: &str = "def fetch_rows(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    cursor.close()\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
+const LOAD_TABLE: &str = "def load_table(conn, table, limit):\n    rows = []\n    for line in open(table):\n        if line.strip():\n            rows.append(line.split(\",\"))\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
+/// Counts the lines of a table.
+const COUNT_ROWS: &str = "def count_rows(conn, table):\n    total = 0\n    for line in open(table):\n        if line.strip():\n            total += 1\n    conn.log(total)\n    return total\n";
+/// A body that shares nothing with `fetch_rows`.
+const SEND_MAIL: &str = "def send_mail(host, to, text):\n    server = smtp.connect(host)\n    server.login(USER, PASSWORD)\n    server.send(to, text.encode(\"utf-8\"))\n    server.quit()\n";
+
+/// A user of `callee`, named `name`.
+fn user_of(name: &str, callee: &str) -> String {
+    format!(
+        "def {name}(conn):\n    rows = {callee}(conn, \"orders\", 10)\n    print(len(rows), \"rows\")\n    return rows\n"
+    )
+}
+
+/// The definitions given, then the users given, as one file.
+fn file_of(defs: &[&str], users: &[String]) -> String {
+    let mut all: Vec<&str> = defs.to_vec();
+    all.extend(users.iter().map(String::as_str));
+    all.join("\n\n")
+}
+
+#[test]
+fn renamed_and_rewritten_with_its_user_updated_is_a_guess() {
+    let r = run(
+        &[(
+            "a.py",
+            &file_of(&[FETCH_ROWS], &[user_of("report", "fetch_rows")]),
+        )],
+        &[(
+            "a.py",
+            &file_of(&[LOAD_TABLE], &[user_of("report", "load_table")]),
+        )],
+    );
+    let g = r.guess("a.py:load_table", "a.py:fetch_rows");
+    assert!((0.2..0.55).contains(&g), "{g}");
+    assert_eq!(r.events("a.py:load_table"), [Renamed, BodyChanged]);
+    // The guess explains nothing: the user is not `references_updated`, and no rename
+    // is recorded.
+    r.continues("a.py:report", "a.py:report");
+    assert_ne!(r.events("a.py:report"), [ReferencesUpdated]);
+    assert_eq!(r.events("a.py:report"), [IdentifiersChanged]);
+    assert_eq!(
+        r.renaming("a.py:report", IdentifiersChanged),
+        [("fetch_rows".to_string(), "load_table".to_string())]
+    );
+    assert!(r.names.is_empty(), "{:?}", r.names);
+    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+}
+
+#[test]
+fn the_same_pair_without_a_user_is_not_linked() {
+    let r = run(&[("a.py", FETCH_ROWS)], &[("a.py", LOAD_TABLE)]);
+    r.created("a.py:load_table");
+    assert!(r.is_deleted("a.py:fetch_rows"));
+}
+
+#[test]
+fn under_the_floor_it_is_not_linked_whatever_the_votes() {
+    let users = |callee: &str| {
+        ["report", "summary", "export"]
+            .map(|name| user_of(name, callee))
+            .to_vec()
+    };
+    let r = run(
+        &[("a.py", &file_of(&[FETCH_ROWS], &users("fetch_rows")))],
+        &[("a.py", &file_of(&[SEND_MAIL], &users("send_mail")))],
+    );
+    r.created("a.py:send_mail");
+    assert!(r.is_deleted("a.py:fetch_rows"));
+    assert_eq!(r.events("a.py:report"), [IdentifiersChanged]);
+}
+
+/// Two other ways to write `load_table`: nearer `fetch_rows` than `count_rows`, and
+/// the other way round. Each scores at least the floor against both.
+const LOAD_BY_CURSOR: &str = "def load_table(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select count from \" + table)\n    rows = cursor.fetchone()\n    total = 0\n    for line in rows:\n        if line.strip():\n            total += 1\n    return total\n";
+const LOAD_BY_COUNT: &str = "def load_table(conn, table, limit):\n    total = 0\n    for line in open(table):\n        total += 1\n    conn.log(total)\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
+
+#[test]
+fn a_split_vote_is_decided_by_score() {
+    // The user dropped two gone names and gained one new one: half a vote to each
+    // pair. The likelier old definition is linked and the other deleted.
+    let user = |callees: &[&str]| {
+        let calls: Vec<String> = callees
+            .iter()
+            .map(|c| format!("{c}(conn, \"orders\", 10)"))
+            .collect();
+        format!("def report(conn):\n    return [{}]\n", calls.join(", "))
+    };
+    let old = file_of(
+        &[FETCH_ROWS, COUNT_ROWS],
+        &[user(&["fetch_rows", "count_rows"])],
+    );
+    let r = run(
+        &[("a.py", &old)],
+        &[(
+            "a.py",
+            &file_of(&[LOAD_BY_CURSOR], &[user(&["load_table"])]),
+        )],
+    );
+    let g = r.guess("a.py:load_table", "a.py:fetch_rows");
+    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!(r.is_deleted("a.py:count_rows"));
+    assert!(!r.is_deleted("a.py:fetch_rows"));
+    // A new body nearer `count_rows` turns the answer round.
+    let r = run(
+        &[("a.py", &old)],
+        &[("a.py", &file_of(&[LOAD_BY_COUNT], &[user(&["load_table"])]))],
+    );
+    let g = r.guess("a.py:load_table", "a.py:count_rows");
+    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!(r.is_deleted("a.py:fetch_rows"));
+}
+
+/// A class `name` that keeps a `close` method and has a method `method`, whose body
+/// is the old or the new way of making a semaphore.
+fn semaphore_class(name: &str, method: &str, new: bool) -> String {
+    let field = name.to_lowercase();
+    let body = if new {
+        format!(
+            "        if limit is None:\n            limit = self.default_limit\n        self._semaphore = asyncio.Semaphore(limit)\n        self._{field}_waiters.append(self._semaphore)\n        return self._semaphore\n"
+        )
+    } else {
+        format!(
+            "        if self._semaphore is None:\n            self._semaphore = threading.Semaphore(limit)\n            self._{field}_count = limit\n        return self._semaphore\n"
+        )
+    };
+    format!(
+        "class {name}:\n    def close(self):\n        self.closed = True\n        self.items.clear()\n        self.log(\"closed\", \"{name}\")\n\n    def {method}(self, limit):\n{body}"
+    )
+}
+
+#[test]
+fn four_classes_renaming_one_method_pair_by_place() {
+    let classes = ["Reader", "Writer", "Pool", "Queue"];
+    let side = |method: &str, new: bool| {
+        let mut parts: Vec<String> = classes
+            .iter()
+            .map(|c| semaphore_class(c, method, new))
+            .collect();
+        parts.push(format!(
+            "def open_all(a, b, c, d):\n    return [a.{method}(1), b.{method}(2), c.{method}(3), d.{method}(4)]\n"
+        ));
+        parts.join("\n\n")
+    };
+    let r = run(
+        &[("a.py", &side("get_semaphore", false))],
+        &[("a.py", &side("create_semaphore", true))],
+    );
+    for c in classes {
+        r.continues(&format!("a.py:{c}"), &format!("a.py:{c}"));
+        let g = r.guess(
+            &format!("a.py:{c}.create_semaphore"),
+            &format!("a.py:{c}.get_semaphore"),
+        );
+        assert!((0.2..0.55).contains(&g), "{c}: {g}");
+        assert_eq!(
+            r.events(&format!("a.py:{c}.create_semaphore")),
+            [Renamed, BodyChanged]
+        );
+    }
+    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+}
+
+/// A tiny exception class named `name` with base `base`, and a function that raises
+/// it.
+fn tiny_class(name: &str, base: &str) -> String {
+    format!("class {name}({base}):\n    \"\"\"The body cannot be sent again.\"\"\"\n")
+}
+
+fn raiser(name: &str, also: &str) -> String {
+    format!(
+        "def send(request, body):\n    if not body.seekable():\n        raise {name}(request.url)\n{also}    return request.send(body)\n"
+    )
+}
+
+#[test]
+fn a_tiny_class_renamed_with_its_users_is_a_guess_of_zero() {
+    let old = format!(
+        "__all__ = [\"RedirectBodyUnavailable\", \"send\"]\n\n{}\n\n{}",
+        tiny_class("RedirectBodyUnavailable", "RedirectError"),
+        raiser("RedirectBodyUnavailable", "")
+    );
+    let new = format!(
+        "__all__ = [\"RequestBodyUnavailable\", \"send\"]\n\n{}\n\n{}",
+        tiny_class("RequestBodyUnavailable", "StreamError"),
+        raiser("RequestBodyUnavailable", "")
+    );
+    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
+    assert_eq!(
+        r.guess(
+            "a.py:RequestBodyUnavailable",
+            "a.py:RedirectBodyUnavailable"
+        ),
+        0.0
+    );
+    // The base it names changed.
+    assert_eq!(
+        r.events("a.py:RequestBodyUnavailable"),
+        [Renamed, IdentifiersChanged]
+    );
+    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+}
+
+#[test]
+fn a_tiny_definition_is_not_linked_elsewhere() {
+    let old = format!(
+        "{}\n\n{}",
+        tiny_class("RedirectBodyUnavailable", "RedirectError"),
+        raiser("RedirectBodyUnavailable", "")
+    );
+    let new = format!(
+        "from b import RequestBodyUnavailable\n\n{}",
+        raiser("RequestBodyUnavailable", "")
+    );
+    let r = run(
+        &[("a.py", &old)],
+        &[
+            ("a.py", &new),
+            ("b.py", &tiny_class("RequestBodyUnavailable", "StreamError")),
+        ],
+    );
+    r.continues("a.py:send", "a.py:send");
+    r.created("b.py:");
+    r.created("b.py:RequestBodyUnavailable");
+    assert!(r.is_deleted("a.py:RedirectBodyUnavailable"));
+}
+
+#[test]
+fn a_tiny_definition_needs_a_whole_vote() {
+    // The only user also stopped calling `close_body`, gone too: half a vote each.
+    let close_body = "def close_body(body):\n    if body.closed:\n        return False\n    body.flush()\n    body.close()\n    return True\n";
+    let old = format!(
+        "{}\n\n{close_body}\n\n{}",
+        tiny_class("RedirectBodyUnavailable", "RedirectError"),
+        raiser("RedirectBodyUnavailable", "    close_body(body)\n")
+    );
+    let new = format!(
+        "{}\n\n{}",
+        tiny_class("RequestBodyUnavailable", "StreamError"),
+        raiser("RequestBodyUnavailable", "")
+    );
+    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
+    r.created("a.py:RequestBodyUnavailable");
+    assert!(r.is_deleted("a.py:RedirectBodyUnavailable"));
+    assert!(r.is_deleted("a.py:close_body"));
+}
+
+#[test]
+fn moved_renamed_and_rewritten_links_when_each_name_has_one_definition() {
+    let r = run(
+        &[(
+            "a.py",
+            &file_of(&[FETCH_ROWS], &[user_of("report", "fetch_rows")]),
+        )],
+        &[
+            (
+                "a.py",
+                &format!(
+                    "from b import load_table\n\n\n{}",
+                    user_of("report", "load_table")
+                ),
+            ),
+            ("b.py", LOAD_TABLE),
+        ],
+    );
+    let g = r.guess("b.py:load_table", "a.py:fetch_rows");
+    assert!((0.2..0.55).contains(&g), "{g}");
+    assert_eq!(r.events("b.py:load_table"), [Moved, Renamed, BodyChanged]);
+    r.created("b.py:");
+    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+}
+
+#[test]
+fn a_class_linked_here_makes_its_methods_same_place() {
+    // `Shop` becomes `Store`, keeping `__init__` and rewriting `size`; `fetch` becomes
+    // `load`, rewritten. One user names the class, the other the method: a whole vote
+    // for each pair.
+    let class = |name: &str, method: &str, body: &str, size: &str| {
+        let body: String = body.lines().skip(1).map(|l| format!("    {l}\n")).collect();
+        format!(
+            "class {name}:\n    def __init__(self, conn):\n        self.conn = conn\n        self.cache = {{}}\n        self.hits = 0\n\n    def size(self):\n{size}\n    def {method}(self, conn, table, limit):\n{body}"
+        )
+    };
+    let users = |name: &str, method: &str| {
+        format!(
+            "def make(conn):\n    return {name}(conn)\n\n\ndef use(shop, conn):\n    return shop.{method}(conn, \"orders\", 10)\n"
+        )
+    };
+    let old_size = "        return len(self.cache) + self.hits\n";
+    let new_size = "        total = 0\n        for key in self.cache:\n            total += 1\n        return total\n";
+    let old = format!(
+        "{}\n\n{}",
+        class("Shop", "fetch", FETCH_ROWS, old_size),
+        users("Shop", "fetch")
+    );
+    let new = format!(
+        "{}\n\n{}",
+        class("Store", "load", LOAD_TABLE, new_size),
+        users("Store", "load")
+    );
+    let (_, work, r) = measure((
+        vec![("a.py".to_string(), old)],
+        vec![("a.py".to_string(), new)],
+    ));
+    let class_guess = r.guess("a.py:Store", "a.py:Shop");
+    assert!((0.2..0.5).contains(&class_guess), "{class_guess}");
+    r.continues("a.py:Store.__init__", "a.py:Shop.__init__");
+    // `size` is carried by the class link, at its score.
+    assert_eq!(r.guess("a.py:Store.size", "a.py:Shop.size"), class_guess);
+    let method_guess = r.guess("a.py:Store.load", "a.py:Shop.fetch");
+    assert!((0.2..0.55).contains(&method_guess), "{method_guess}");
+    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+    // Two links made, the class and `load`; the member carried is not counted.
+    assert_eq!(work.referenced, 2);
+}
+
+#[test]
+fn two_of_one_name_in_one_place_take_source_order() {
+    // `load_table` is defined twice in one file. The first, in source order, is the
+    // candidate, though the second is nearer; the second is not linked elsewhere.
+    let r = run(
+        &[(
+            "a.py",
+            &file_of(&[FETCH_ROWS], &[user_of("report", "fetch_rows")]),
+        )],
+        &[(
+            "a.py",
+            &file_of(
+                &[LOAD_TABLE, LOAD_BY_CURSOR],
+                &[user_of("report", "load_table")],
+            ),
+        )],
+    );
+    let g = r.guess("a.py:load_table", "a.py:fetch_rows");
+    assert!((0.2..0.55).contains(&g), "{g}");
+    r.created("a.py:load_table#2");
+    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+}
+
+#[test]
+fn given_pairs_are_respected_and_guessed_ones_are_no_witness() {
+    // Definitions 1 and 2 of each side: `fetch_rows` or `load_table`, and `report`.
+    let old = file_of(&[FETCH_ROWS], &[user_of("report", "fetch_rows")]);
+    let new = file_of(&[LOAD_TABLE], &[user_of("report", "load_table")]);
+    // The only user given as a certain pair is a witness.
+    let r = run_with(
+        &[("a.py", &old)],
+        &[("a.py", &new)],
+        &[given((0, 2), (0, 2), None)],
+    );
+    let g = r.guess("a.py:load_table", "a.py:fetch_rows");
+    assert!((0.2..0.55).contains(&g), "{g}");
+    // Given as a guess, it is no witness.
+    let r = run_with(
+        &[("a.py", &old)],
+        &[("a.py", &new)],
+        &[given((0, 2), (0, 2), Some(0.9))],
+    );
+    assert_eq!(r.guess("a.py:report", "a.py:report"), 0.9);
+    r.created("a.py:load_table");
+    assert!(r.is_deleted("a.py:fetch_rows"));
+    // An end a given pair holds is not taken: `fetch_rows` is given to `archive`.
+    let archive = "def archive(path):\n    with open(path, \"a\") as fh:\n        fh.write(\"done\")\n    return path\n";
+    let new = file_of(&[archive, LOAD_TABLE], &[user_of("report", "load_table")]);
+    let r = run_with(
+        &[("a.py", &old)],
+        &[("a.py", &new)],
+        &[given((0, 1), (0, 1), Some(0.4))],
+    );
+    assert_eq!(r.guess("a.py:archive", "a.py:fetch_rows"), 0.4);
+    r.created("a.py:load_table");
+    r.continues("a.py:report", "a.py:report");
+}
+
+#[test]
+fn a_function_is_never_linked_to_a_class() {
+    let class = "class LoadTable:\n    rows = []\n    source = open(\"orders\")\n    for line in source:\n        if line.strip():\n            rows.append(line.split(\",\"))\n    limit = 10\n";
+    let r = run(
+        &[(
+            "a.py",
+            &file_of(&[FETCH_ROWS], &[user_of("report", "fetch_rows")]),
+        )],
+        &[(
+            "a.py",
+            &file_of(&[class], &[user_of("report", "LoadTable")]),
+        )],
+    );
+    r.created("a.py:LoadTable");
+    assert!(r.is_deleted("a.py:fetch_rows"));
+}
+
+#[test]
+fn the_last_pass_takes_nothing_another_pass_linked() {
+    // `process` becomes `handle`, linked by the similarity pass. A user that stopped
+    // calling `prepare`, gone, and now calls `handle` votes for `prepare -> handle`.
+    let handle = TWENTY
+        .replace("def process", "def handle")
+        .replace("raise ValueError(item)", "raise TypeError(item.name)");
+    let prepare = "def prepare(items, limit):\n    chosen = sorted(items, key=len)\n    while len(chosen) > limit:\n        chosen.pop()\n    log(chosen)\n    return chosen\n";
+    let caller = |callee: &str| format!("def run_all(items):\n    return {callee}(items, 10)\n");
+    let alone = run(&[("a.py", TWENTY)], &[("a.py", &handle)]);
+    let score = alone.guess("a.py:handle", "a.py:process");
+    let r = run(
+        &[("a.py", &file_of(&[TWENTY, prepare], &[caller("prepare")]))],
+        &[("a.py", &file_of(&[&handle], &[caller("handle")]))],
+    );
+    assert_eq!(r.guess("a.py:handle", "a.py:process"), score);
+    assert!((0.55..1.0).contains(&score), "{score}");
+    assert!(r.is_deleted("a.py:prepare"));
+}
+
+/// `n` classes, each keeping a `close` and renaming `get_value` to `make_value` with a
+/// new body, and one user each that calls it.
+fn renamed_methods(n: usize) -> (Sources, Sources) {
+    let side = |prefix: &str, new: bool| {
+        (0..n.div_ceil(50))
+            .map(|k| {
+                let body: Vec<String> = (k * 50..((k + 1) * 50).min(n))
+                    .map(|i| {
+                        let (method, body) = if new {
+                            (
+                                "make_value",
+                                format!(
+                                    "        if key not in self.cache:\n            self.misses.append(key)\n        return self.store.read(key) or {i}\n"
+                                ),
+                            )
+                        } else {
+                            (
+                                "get_value",
+                                format!(
+                                    "        if key in self.cache:\n            return self.cache[key]\n        return {i}\n"
+                                ),
+                            )
+                        };
+                        format!(
+                            "class C{i}:\n    def close(self):\n        self.closed = {i}\n        self.items.clear()\n\n    def {method}(self, key):\n{body}\n\ndef use_{i}(c):\n    return c.{method}(\"k{i}\")\n"
+                        )
+                    })
+                    .collect();
+                (format!("{prefix}/m{k}.py"), body.join("\n\n"))
+            })
+            .collect::<Vec<_>>()
+    };
+    (side("p", false), side("p", true))
+}
+
+#[test]
+fn thousands_renamed_at_once_stay_linear() {
+    let (_, work, r) = measure(renamed_methods(120));
+    assert_eq!(work.referenced, 120);
+    for i in 0..120 {
+        let at = format!("p/m{}.py:C{i}", i / 50);
+        r.guess(&format!("{at}.make_value"), &format!("{at}.get_value"));
+    }
+    for n in [500, 1000] {
+        grows_linearly("renamed methods", renamed_methods, n, 8, |w| {
+            w.walks + w.scored + w.probes
+        });
+    }
 }

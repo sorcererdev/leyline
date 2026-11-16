@@ -434,7 +434,6 @@ impl State<'_, '_> {
     /// both ends with members and not tiny with everything inside, and shared members'
     /// sizes summing to at least [`MIN_SIZE`]. It checks no kinds, thresholds or
     /// whether the ends are free.
-    #[allow(dead_code)] // asked for by the pass that follows this one
     pub(super) fn pair_score(&mut self, o: At, n: At) -> Result<Option<f64>, MatchError> {
         match (self.old.has_members(o), self.new.has_members(n)) {
             (false, false) => {

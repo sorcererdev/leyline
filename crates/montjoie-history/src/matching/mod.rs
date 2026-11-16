@@ -4,10 +4,10 @@
 //!
 //! The passes, in order (design 6.3): kept by address; equal `tree`, containers first;
 //! equal `shape`; the renames found so far; equal `shape` after renames, repeated; and
-//! similarity, the only pass that guesses; then a container nothing matched follows its
-//! members, as a guess. What is left is created or deleted. Files
-//! are taken in path order whatever order the caller gives them, and reported in the
-//! caller's.
+//! similarity, the first pass that guesses; then a container nothing matched follows its
+//! members, as a guess; last, what the users of a name did links a pair the others left,
+//! as a guess. What is left is created or deleted. Files are taken in path order
+//! whatever order the caller gives them, and reported in the caller's.
 
 mod classes;
 mod events;
@@ -40,10 +40,12 @@ pub struct MatchWork {
     pub scored: u64,
     /// Scored pairs kept, to be sorted and linked.
     pub kept: u64,
+    /// Links the last pass made, members a container carried left out.
+    pub referenced: u64,
 }
 
 thread_local! {
-    static WORK: Cell<MatchWork> = const { Cell::new(MatchWork { walks: 0, shape_walks: 0, probes: 0, scored: 0, kept: 0 }) };
+    static WORK: Cell<MatchWork> = const { Cell::new(MatchWork { walks: 0, shape_walks: 0, probes: 0, scored: 0, kept: 0, referenced: 0 }) };
 }
 
 /// The work counted on this thread so far.
@@ -87,8 +89,8 @@ pub struct Outcome {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Origin {
-    /// It continues an old definition; `guess` is the similarity score when the link is
-    /// a guess.
+    /// It continues an old definition; `guess` is the score, 0 to 1, when the link is a
+    /// guess.
     Continues {
         old_file: usize,
         old_index: usize,
@@ -163,6 +165,37 @@ pub fn match_with(
     st.same_shape_after_renames()?;
     st.similar()?;
     st.follow()?;
+    // The last pass may only add links: none made so far changes, nor the renames.
+    #[cfg(debug_assertions)]
+    let before = (
+        st.links_old.clone(),
+        st.links_new.clone(),
+        st.book.current(),
+    );
+    st.referenced()?;
+    #[cfg(debug_assertions)]
+    {
+        let (old, new, renames) = before;
+        let same = |was: &[Vec<Option<state::Link>>], now: &[Vec<Option<state::Link>>]| {
+            was.iter()
+                .flatten()
+                .zip(now.iter().flatten())
+                .all(|(w, n)| match (w, n) {
+                    (Some(w), Some(n)) => {
+                        w.other == n.other && w.guess.map(f64::to_bits) == n.guess.map(f64::to_bits)
+                    }
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                })
+        };
+        assert!(same(&old, &st.links_old), "the last pass changed a link");
+        assert!(same(&new, &st.links_new), "the last pass changed a link");
+        let now = st.book.current();
+        assert!(
+            renames.names == now.names && renames.modules == now.modules,
+            "the last pass changed the renames"
+        );
+    }
     st.finish()
 }
 

@@ -59,7 +59,8 @@ pub const DUPES_MIN_SIZE: u32 = 20;
 /// where a merge moved a member another parent gave it, or reordered a container it
 /// took from another parent, and left out only when the order differs from no parent's
 /// or one parent has it whole.
-pub const EVENTS_VERSION: u32 = 4;
+/// 5: a last pass links what every other left, by what the users of a name did.
+pub const EVENTS_VERSION: u32 = 5;
 
 /// [`REFERENCED_FLOOR`], or under the `tuning` feature `MONTJOIE_TUNE_REFERENCED_FLOOR`
 /// when it is set.
@@ -160,6 +161,6 @@ mod tests {
         assert!(text.contains(
             "\nSIMILAR_CANDIDATES=64\nREFERENCED_FLOOR=0x3fc999999999999a\nWITNESS_SPREAD=16\n"
         ));
-        assert!(text.ends_with("MAX_FILE_BYTES=1048576\nEVENTS_VERSION=4\n"));
+        assert!(text.ends_with("MAX_FILE_BYTES=1048576\nEVENTS_VERSION=5\n"));
     }
 }

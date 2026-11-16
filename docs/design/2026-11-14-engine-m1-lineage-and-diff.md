@@ -288,6 +288,14 @@ considers what earlier passes left unmatched, and only pairs of the same kind.
 3. **Similarity.** For a definition renamed or moved and also edited in one commit. Equal
    `skeleton` is a strong signal; otherwise a token-level similarity score, with a
    threshold. Every pass 3 link is recorded as a guess with its score, and shown as such.
+4. **What the users did** (added after part 2; see
+   `docs/design/2026-11-16-matcher-reference-evidence.md`, section 8). It runs last,
+   after the containers below have followed their members, and takes only what no other
+   pass linked. A pair renamed and rewritten in one commit is linked when definitions
+   already linked for certain stopped using the old name and now use the new one, and
+   the two still score at least a floor far under pass 3's threshold. A pair pass 3
+   cannot score (a tiny definition) is linked only in the same place, on one whole vote,
+   at a score of 0. Every link is a guess, supplies no rename, and changes no other link.
 
 **Containers are matched by their members, never by their shell** (amended in part 2).
 A container's `shape` covers its shell and counts its members without naming them (5.2),
@@ -538,8 +546,8 @@ The physical schema is the builder's. It is documented, with no promise of stabi
 `docs/store.md` (part 2) says what the store holds and the three things that make it
 rebuild: a schema or normalisation version; the lineage parameters (the matcher's
 constants, the file-size limit, the ignore set, each language's data files, and an
-events version raised by any change that can alter a stored event); and a shallow clone
-that was deepened. A change to a language's data files, with or without a new
+events version raised by any change that can alter a stored event, now 5 for pass 4 of
+section 6.3); and a shallow clone that was deepened. A change to a language's data files, with or without a new
 normalisation version, also drops that language's cached definitions (and with them
 every lineage) when the store is opened, so no command reads definitions extracted
 under the old files (final review, second round).
