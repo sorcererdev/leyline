@@ -1,7 +1,8 @@
 # Matcher: links from what the users of a name did
 
 Date: 16 November 2026. Status: **approved by the owner on 16 November 2026**. The plan is
-`docs/plans/2026-11-16-matcher-reference-evidence.md`.
+`docs/plans/2026-11-16-matcher-reference-evidence.md`. Amended the same day, before the
+constants were frozen and before the held-out half was read: section 14.
 
 This is a change to the engine described in
 `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (the main design). Section numbers
@@ -179,15 +180,10 @@ exactly pass 3's, the lift for equal skeletons included: text similarity for a
 definition, member overlap for a container with members (section 6.3). It is
 **unscored** in the cases where pass 3 refuses: an end that is tiny by pass 3's own
 test, a container pair whose shared members are too small, a pair where only one side
-has members. An unscored candidate has too little to compare, and its recorded score
-is 0.
+has members. An unscored candidate has too little to compare.
 
-A candidate is eligible when:
-
-- it is scored, and its score is at least `REFERENCED_FLOOR`; or
-- it is unscored, it is in the same place, and its name pair has at least one whole
-  vote. Place and a clear witness stand in for the score. An unscored candidate is
-  never linked elsewhere.
+A candidate is eligible when it is scored and its score is at least `REFERENCED_FLOOR`.
+An unscored candidate is never linked (section 14).
 
 ### 8.4 Linking
 
@@ -198,8 +194,7 @@ depth, eligible candidates are linked in this order: same place before elsewhere
 more votes, then higher score, then candidate order as in pass 3. Each definition is
 linked at most once.
 
-Every link is a guess whose score is the candidate's score. For an unscored candidate
-that is 0, so `guess` in the JSON becomes "0 to 1" where it now says "greater than 0".
+Every link is a guess whose score is the candidate's score, so at least the floor.
 A container linked here carries its same-named members with it, as any container link
 does.
 
@@ -353,7 +348,7 @@ Each is open to the owner's correction.
    why the link was made. Adding the reason means a store and JSON change; it can come
    later if the scores prove confusing. `docs/json.md` will say that a guess can rest
    on a low score when the users of the old name moved to the new one.
-4. **A guess may score 0** (section 8.4).
+4. ~~A guess may score 0.~~ Withdrawn with the rule that needed it (section 14).
 5. **The same two corpora.** A third project that nobody has looked at would be a
    stricter test. It is left out: it needs a new clone the owner has not approved and
    its own checks, and the split of section 9.1 already keeps half of each history
@@ -364,7 +359,7 @@ Each is open to the owner's correction.
 
 - Scripted histories, each with a golden file: one witness, one name for one; a split
   witness decided by score; four classes renaming the same method, paired by place; a
-  tiny class renamed with its users; an old name still defined elsewhere (no link); a
+  tiny class renamed with its users (no link, section 14); an old name still defined elsewhere (no link); a
   new name that already existed (no link); a replacement under the floor (no link);
   two candidates for one new name; a merge.
 - Properties, added to the generated histories: a link from this pass is always a
@@ -394,3 +389,20 @@ Each is open to the owner's correction.
 - How the lists of new links are produced for labelling (a script under `target/`).
 - The wording of the amended sections 6.3 and 11 of the main design, `docs/json.md`,
   `docs/store.md` and `docs/decisions.md`, which are updated as part of the work.
+
+## 14. Amendment: an unscored pair is never linked
+
+As approved, section 8.3 had a second way to be eligible: a pair too small to score
+was linked, at a guess of 0, when it was in the same place and its names had at least
+one whole vote. Place and a clear witness were to stand in for the score.
+
+The tuning grid of section 9.3 showed they do not. In the tuning half that rule made
+five links over the two corpora, and all five were judged wrong; two of them were made
+at every setting, so no setting could satisfy section 9.3. The table is in
+`docs/measurements/2026-11-16-reference-evidence/tuning.md`.
+
+The owner decided on 16 November 2026 to remove the rule and tune again. The decision
+rests on the tuning half only: the held-out facts and the held-out commits had not been
+read. What it costs is known: the rename of a definition too small to score (a one-line
+exception class, a constant) is not linked by this pass, as it is not by any other.
+
