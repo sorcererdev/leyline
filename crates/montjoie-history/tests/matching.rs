@@ -2371,30 +2371,32 @@ fn moved_renamed_and_rewritten_links_when_each_name_has_one_definition() {
 
 #[test]
 fn a_class_linked_here_makes_its_methods_same_place() {
-    // `Shop` becomes `Store`, keeping `__init__` and rewriting `size`; `fetch` becomes
-    // `load`, rewritten. One user names the class, the other the method: a whole vote
-    // for each pair.
-    let class = |name: &str, method: &str, body: &str, size: &str| {
-        let body: String = body.lines().skip(1).map(|l| format!("    {l}\n")).collect();
+    // `Shop` becomes `Store`, keeping `__init__` and rewriting `size`; the tiny `fetch`
+    // becomes the tiny `load`. One user names the class, the other the method: a whole
+    // vote for each pair. A tiny pair is never linked elsewhere, so `load` can only be
+    // linked in the same place, which the class link made at the depth above makes it.
+    let class = |name: &str, size: &str, method: &str| {
         format!(
-            "class {name}:\n    def __init__(self, conn):\n        self.conn = conn\n        self.cache = {{}}\n        self.hits = 0\n\n    def size(self):\n{size}\n    def {method}(self, conn, table, limit):\n{body}"
+            "class {name}:\n    def __init__(self, conn):\n        self.conn = conn\n        self.cache = {{}}\n        self.hits = 0\n\n    def size(self):\n{size}\n{method}"
         )
     };
     let users = |name: &str, method: &str| {
         format!(
-            "def make(conn):\n    return {name}(conn)\n\n\ndef use(shop, conn):\n    return shop.{method}(conn, \"orders\", 10)\n"
+            "def make(conn):\n    return {name}(conn)\n\n\ndef use(shop):\n    return shop.{method}()\n"
         )
     };
     let old_size = "        return len(self.cache) + self.hits\n";
     let new_size = "        total = 0\n        for key in self.cache:\n            total += 1\n        return total\n";
+    let fetch = "    def fetch(self):\n        pass\n";
+    let load = "    def load(self):\n        return None\n";
     let old = format!(
         "{}\n\n{}",
-        class("Shop", "fetch", FETCH_ROWS, old_size),
+        class("Shop", old_size, fetch),
         users("Shop", "fetch")
     );
     let new = format!(
         "{}\n\n{}",
-        class("Store", "load", LOAD_TABLE, new_size),
+        class("Store", new_size, load),
         users("Store", "load")
     );
     let (_, work, r) = measure((
@@ -2406,8 +2408,8 @@ fn a_class_linked_here_makes_its_methods_same_place() {
     r.continues("a.py:Store.__init__", "a.py:Shop.__init__");
     // `size` is carried by the class link, at its score.
     assert_eq!(r.guess("a.py:Store.size", "a.py:Shop.size"), class_guess);
-    let method_guess = r.guess("a.py:Store.load", "a.py:Shop.fetch");
-    assert!((0.2..0.55).contains(&method_guess), "{method_guess}");
+    // Unscored, so linked at 0: only the same-place rule allows that.
+    assert_eq!(r.guess("a.py:Store.load", "a.py:Shop.fetch"), 0.0);
     assert!(r.deleted.is_empty(), "{:?}", r.deleted);
     // Two links made, the class and `load`; the member carried is not counted.
     assert_eq!(work.referenced, 2);
@@ -2473,7 +2475,9 @@ fn given_pairs_are_respected_and_guessed_ones_are_no_witness() {
 
 #[test]
 fn a_function_is_never_linked_to_a_class() {
-    let class = "class LoadTable:\n    rows = []\n    source = open(\"orders\")\n    for line in source:\n        if line.strip():\n            rows.append(line.split(\",\"))\n    limit = 10\n";
+    // The class body is the function's, so the pair scores well above the floor: only
+    // the kinds keep them apart.
+    let class = "class LoadTable:\n    cursor = conn.cursor()\n    cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    cursor.close()\n    if limit:\n        rows = rows[:limit]\n";
     let r = run(
         &[(
             "a.py",
