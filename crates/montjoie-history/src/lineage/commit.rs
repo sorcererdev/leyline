@@ -370,11 +370,13 @@ fn written<S: Store>(
 
 /// At a merge, under the one-address rule: the states of the files taken whole from
 /// other parents, and for each definition of the match the lineage another parent
-/// would give it, taken or refused. The first parent's holders are placed first. Then
-/// the continued definitions' takes are decided, a successful one releasing its
-/// first-parent lineage, repeated until nothing changes; then the created definitions'
-/// takes and the files taken whole, in (path, index) order. `created` events for the
-/// entries of a taken file that are refused go into `events`.
+/// would give it, taken or refused. The first parent's holders are placed first: the
+/// definitions its match continued, and the entries of a file taken whole that it
+/// holds at the same address. Then the continued definitions' takes are decided, one
+/// that takes another lineage releasing its own, repeated until nothing changes; then
+/// the created definitions' takes and the rest of the files taken whole, in (path,
+/// index) order. `created` events for the entries of a taken file that are refused go
+/// into `events`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn merge_takes<S: Store + LineageStore>(
     repo: &Repo,
@@ -406,6 +408,16 @@ fn merge_takes<S: Store + LineageStore>(
                 def.shape,
             );
         }
+    }
+    let mut wholes = Vec::with_capacity(changed.inherited.len());
+    for file in &changed.inherited {
+        wholes.push(merge::place_held_by_first(
+            store,
+            graph,
+            &mut placed,
+            &info.id,
+            file,
+        )?);
     }
     let old_by_path: BTreeMap<&str, usize> = old
         .files
@@ -460,9 +472,13 @@ fn merge_takes<S: Store + LineageStore>(
                     def,
                     (lineage, None),
                 )?;
-                if let merge::Take::Taken(..) = decided {
+                if let merge::Take::Taken(taken, _) = decided {
+                    // Another parent may hold the definition's own lineage here: taking
+                    // it back releases nothing.
                     let own = old.files[old_file].lineages[old_index];
-                    placed.release(own, &file.path, &def.name);
+                    if taken != own {
+                        placed.release(own, &file.path, &def.name);
+                    }
                     progress = true;
                 }
                 takes[n][o.index] = Some(decided);
@@ -482,7 +498,7 @@ fn merge_takes<S: Store + LineageStore>(
         if inherited_next {
             let file = &changed.inherited[i];
             let (state, created) =
-                merge::inherited_once(repo, store, graph, &mut placed, &info.id, file)?;
+                merge::inherited_once(repo, store, graph, &mut placed, &info.id, file, &wholes[i])?;
             for (name, lineage, copied) in created {
                 events.add(lineage, EventKind::Created, &state.path, &name, |e| {
                     e.copied_from = copied;

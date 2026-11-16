@@ -1,7 +1,7 @@
 //! Walking history into lineages: each test scripts a history with `TestRepo`, indexes
 //! it, and asserts lineage ids and events.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use montjoie_history::{
     CommitId, Error, HistorySummary, IgnoreSet, Options, Repo, events_at, file_lineages,
@@ -10,7 +10,10 @@ use montjoie_history::{
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
 use montjoie_testkit::TestRepo;
 
+mod common;
+
 use EventKind::*;
+use common::{assert_invariants, indexed, open_store};
 
 const TWO_FNS: &str = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
 /// `f` with a statement added: its `shape` and `skeleton` both change.
@@ -20,14 +23,6 @@ const G_EDITED: &str = "def f():\n    return 1\n\n\ndef g():\n    print(2)\n    
 /// Both edits.
 const BOTH_EDITED: &str =
     "def f():\n    print(1)\n    return 1\n\n\ndef g():\n    print(2)\n    return 2\n";
-
-fn open_store(dir: &tempfile::TempDir, name: &str) -> SqliteStore {
-    let langs: Vec<(&str, u32)> = montjoie_lang::all()
-        .iter()
-        .map(|l| (l.name, l.config.normalization_version))
-        .collect();
-    SqliteStore::open(&dir.path().join(name), &langs).unwrap()
-}
 
 struct H {
     r: TestRepo,
@@ -61,8 +56,7 @@ impl H {
     fn index_with(&mut self, tips: &[&str], options: &Options) -> HistorySummary {
         let tips: Vec<CommitId> = tips.iter().map(|t| self.id(t)).collect();
         let summary = index_history(&self.repo, &mut self.store, &tips, options).unwrap();
-        one_address_per_lineage(&self.repo, &self.store, &tips, options);
-        no_lineage_lost(&self.repo, &self.store, &tips, options);
+        assert_invariants(&self.repo, &self.store, &tips, options);
         summary
     }
 
@@ -126,7 +120,8 @@ fn all_events(repo: &Repo, store: &SqliteStore, at: &CommitId) -> BTreeMap<Linea
     out
 }
 
-/// Stores for `repo` indexed three ways: `a` then `b`, both at once, `b` then `a`.
+/// Stores for `repo` indexed three ways: `a` then `b`, both at once, `b` then `a`; each
+/// then with `then`, and checked for the invariants at every commit.
 fn three_orders(
     repo: &Repo,
     dir: &tempfile::TempDir,
@@ -139,69 +134,18 @@ fn three_orders(
         vec![vec![a.clone(), b.clone()]],
         vec![vec![b.clone()], vec![a.clone()]],
     ];
+    let all: Vec<CommitId> = [a.clone(), b.clone()]
+        .into_iter()
+        .chain(then.iter().cloned())
+        .collect();
     let mut stores = Vec::new();
-    for (n, order) in orders.iter().enumerate() {
-        let mut store = open_store(dir, &format!("s{n}.db"));
-        for tips in order {
-            index_history(repo, &mut store, tips, &Options::default()).unwrap();
-        }
-        index_history(repo, &mut store, then, &Options::default()).unwrap();
-        let all: Vec<CommitId> = [a.clone(), b.clone()]
-            .into_iter()
-            .chain(then.iter().cloned())
-            .collect();
-        one_address_per_lineage(repo, &store, &all, &Options::default());
-        no_lineage_lost(repo, &store, &all, &Options::default());
+    for (n, mut runs) in orders.into_iter().enumerate() {
+        runs.push(then.to_vec());
+        let (store, _) = indexed(repo, dir, &format!("s{n}.db"), &runs);
+        assert_invariants(repo, &store, &all, &Options::default());
         stores.push(store);
     }
     stores
-}
-
-/// Asserts that at every commit reachable from `tips`, no lineage is on two definitions.
-/// Asserts that at every commit reachable from `tips`, each lineage a parent holds is
-/// held at the commit, or has a `deleted` among its events seen from the commit.
-fn no_lineage_lost(repo: &Repo, store: &SqliteStore, tips: &[CommitId], options: &Options) {
-    for c in repo.walk(tips).unwrap() {
-        let held: BTreeSet<LineageId> = lineages_at(repo, store, &c.id, options)
-            .unwrap()
-            .into_iter()
-            .map(|t| t.lineage)
-            .collect();
-        for p in &c.parents {
-            for t in lineages_at(repo, store, p, options).unwrap() {
-                if held.contains(&t.lineage) {
-                    continue;
-                }
-                let events = events_at(repo, store, t.lineage, &c.id).unwrap();
-                assert!(
-                    events.iter().any(|e| e.kind == Deleted),
-                    "lineage {} ({}:{} at parent {}) is lost at {}: {:?}",
-                    t.lineage.short(),
-                    t.def.path,
-                    t.def.def.name,
-                    p.0.to_hex(),
-                    c.id.0.to_hex(),
-                    events.iter().map(|e| e.kind).collect::<Vec<_>>()
-                );
-            }
-        }
-    }
-}
-
-fn one_address_per_lineage(repo: &Repo, store: &SqliteStore, tips: &[CommitId], options: &Options) {
-    for c in repo.walk(tips).unwrap() {
-        let mut at: BTreeMap<LineageId, String> = BTreeMap::new();
-        for t in lineages_at(repo, store, &c.id, options).unwrap() {
-            let here = format!("{}:{}", t.def.path, t.def.def.name);
-            if let Some(there) = at.insert(t.lineage, here.clone()) {
-                panic!(
-                    "lineage {} at both {there} and {here} in commit {}",
-                    t.lineage.short(),
-                    c.id.0.to_hex()
-                );
-            }
-        }
-    }
 }
 
 fn summary(commits: u32, processed: u32, events: u32) -> HistorySummary {
@@ -1406,4 +1350,93 @@ fn the_lineage_that_loses_an_address_is_deleted_at_the_merge() {
         kinds_at(&h, hb, &m),
         [(h.oid(&b), Created), (h.oid(&m), Deleted)]
     );
+}
+
+/// The reviewer's octopus script: b1 adds d.py; b2 and main each move f out of a.py (to
+/// b.py and to c.py); the resolution puts f back in a.py, drops c.py and keeps b2's b.py.
+fn f_moved_on_two_branches_and_put_back(r: &TestRepo) -> (String, String, String, String, String) {
+    let f = "def f():\n    x = 9\n    y = x * 7\n    return y\n";
+    let k = "def k():\n    return 5\n";
+    r.write("a.py", format!("{f}\n\n{k}"));
+    let base = r.commit("base");
+    r.branch("b1");
+    r.write("d.py", "def d():\n    return 1\n");
+    let b1 = r.commit("b1 adds d.py");
+    r.switch("main");
+    r.branch("b2");
+    r.write("a.py", k);
+    r.write("b.py", f);
+    let b2 = r.commit("b2 moves f to b.py");
+    r.switch("main");
+    r.write("a.py", k);
+    r.write("c.py", f);
+    let main = r.commit("main moves f to c.py");
+    let m = r.merge_resolved(&["b1", "b2"], "octopus", |r| {
+        r.write("a.py", format!("{f}\n\n{k}\n\ndef z():\n    return 9\n"));
+        r.remove("c.py");
+    });
+    (base, b1, b2, main, m)
+}
+
+#[test]
+fn a_definition_that_takes_back_its_own_lineage_keeps_it() {
+    let r = TestRepo::new();
+    let (base, b1, b2, main, m) = f_moved_on_two_branches_and_put_back(&r);
+    let repo = Repo::discover(r.path()).unwrap();
+    let id = |hex: &str| repo.resolve(hex).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let lf = LineageId::derive(&id(&base).0, "a.py", "f");
+    for store in three_orders(&repo, &dir, &id(&b2), &id(&main), &[id(&b1), id(&m)]) {
+        // main's f (moved to c.py) is the one the merge puts back: it keeps the lineage.
+        assert_eq!(lineage_in(&repo, &store, &id(&m), "a.py", "f"), lf);
+        let copy = lineage_in(&repo, &store, &id(&m), "b.py", "f");
+        assert_eq!(copy, LineageId::derive(&id(&m).0, "b.py", "f"));
+        let events = events_at(&repo, &store, copy, &id(&m)).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].kind, events[0].copied_from), (Created, Some(lf)));
+    }
+}
+
+/// Found by the generated histories: b1 deletes m beside f; b2 moves f to b.py; the
+/// octopus takes c.py whole from b1 and b.py whole from b2, so f, which the first
+/// parent holds in c.py, would be in both.
+fn two_files_taken_whole_that_both_hold_f(r: &TestRepo) -> (String, String, String, String) {
+    let f = "def f():\n    x = 9\n    y = x * 7\n    return y\n";
+    let m = "def m():\n    return 1\n";
+    r.write("c.py", format!("{f}\n\n{m}"));
+    let base = r.commit("base");
+    r.branch("b1");
+    r.write("c.py", f);
+    let b1 = r.commit("b1 deletes m");
+    r.switch("main");
+    r.branch("b2");
+    r.write("c.py", m);
+    r.write("b.py", f);
+    let b2 = r.commit("b2 moves f to b.py");
+    r.switch("main");
+    r.write("d.py", "def d():\n    return 1\n");
+    r.commit("main adds d.py");
+    let merge = r.merge_resolved(&["b1", "b2"], "octopus", |r| {
+        r.write("c.py", f);
+        r.write("b.py", f);
+    });
+    (base, b1, b2, merge)
+}
+
+#[test]
+fn a_file_taken_whole_keeps_what_the_first_parent_holds_there() {
+    let r = TestRepo::new();
+    let (base, b1, b2, m) = two_files_taken_whole_that_both_hold_f(&r);
+    let repo = Repo::discover(r.path()).unwrap();
+    let id = |hex: &str| repo.resolve(hex).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let lf = LineageId::derive(&id(&base).0, "c.py", "f");
+    for store in three_orders(&repo, &dir, &id(&b1), &id(&b2), &[id(&m)]) {
+        assert_eq!(lineage_in(&repo, &store, &id(&m), "c.py", "f"), lf);
+        let copy = lineage_in(&repo, &store, &id(&m), "b.py", "f");
+        assert_eq!(copy, LineageId::derive(&id(&m).0, "b.py", "f"));
+        let events = events_at(&repo, &store, copy, &id(&m)).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].kind, events[0].copied_from), (Created, Some(lf)));
+    }
 }

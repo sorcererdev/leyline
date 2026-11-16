@@ -274,9 +274,9 @@ pub(super) fn deletion_explained<S: LineageStore>(
 }
 
 /// Where this merge already places each lineage, for the one-address rule: the first
-/// parent's holders first (the lineages its match continued, and those in files the
-/// merge leaves equal to the first parent's), then each lineage taken from another
-/// parent, in (path, index) order.
+/// parent's holders first (the lineages its match continued, those a file taken whole
+/// has where the first parent has them, and those in files the merge leaves equal to
+/// the first parent's), then each lineage taken from another parent.
 pub(super) struct Placed<'a> {
     first: &'a CommitId,
     /// Every path the merge changes against the first parent.
@@ -416,19 +416,25 @@ pub(super) fn decide<S: Store + LineageStore>(
     Ok(Take::Taken(lineage, event))
 }
 
-/// A file the merge takes whole from another parent, under the one-address rule: each
-/// lineage the merge places elsewhere is replaced by one created at the merge, with
-/// `copied_from` the lineage when the shapes are equal. Returns the state to write and
-/// the `created` events as (name, lineage, copied_from).
-#[allow(clippy::type_complexity)]
-pub(super) fn inherited_once<S: Store + LineageStore>(
-    repo: &Repo,
+/// What the one-address rule needs of a file taken whole from another parent: its
+/// definitions, and for each whether the first parent holds its lineage at the same
+/// name in its own version of the path.
+pub(super) struct Whole {
+    defs: FileDefs,
+    held_by_first: Vec<bool>,
+}
+
+/// Reads a file taken whole and places the entries the first parent holds at the same
+/// address. The first parent's holder keeps a lineage, so these are placed with the
+/// match's continued definitions, before any take is decided: no definition elsewhere
+/// in the merge takes one of them from a third parent.
+pub(super) fn place_held_by_first<S: Store + LineageStore>(
     store: &S,
     graph: &mut Graph,
     placed: &mut Placed,
     commit: &CommitId,
     file: &InheritedFile,
-) -> Result<(FileState, Vec<(String, LineageId, Option<LineageId>)>), Error> {
+) -> Result<Whole, Error> {
     let path = file.state.path.as_str();
     let not_indexed =
         |c: &CommitId| Error::HistoryNotIndexed(format!("{path} at {}", c.0.to_hex()));
@@ -446,13 +452,43 @@ pub(super) fn inherited_once<S: Store + LineageStore>(
             first_here.insert(d.name.clone(), l);
         }
     }
+    let mut held_by_first = Vec::with_capacity(defs.defs.len());
+    for (d, l) in defs.defs.iter().zip(&file.state.lineages) {
+        let held = first_here.get(&d.name) == Some(l);
+        if held {
+            placed.place(*l, path, &d.name, d.shape);
+        }
+        held_by_first.push(held);
+    }
+    Ok(Whole {
+        defs,
+        held_by_first,
+    })
+}
+
+/// A file the merge takes whole from another parent, under the one-address rule: each
+/// lineage the merge places elsewhere is replaced by one created at the merge, with
+/// `copied_from` the lineage when the shapes are equal. Returns the state to write and
+/// the `created` events as (name, lineage, copied_from).
+#[allow(clippy::type_complexity)]
+pub(super) fn inherited_once<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &S,
+    graph: &mut Graph,
+    placed: &mut Placed,
+    commit: &CommitId,
+    file: &InheritedFile,
+    whole: &Whole,
+) -> Result<(FileState, Vec<(String, LineageId, Option<LineageId>)>), Error> {
+    let path = file.state.path.as_str();
     let mut state = file.state.clone();
     let mut created = Vec::new();
-    for (i, d) in defs.defs.iter().enumerate() {
+    for (i, d) in whole.defs.defs.iter().enumerate() {
+        if whole.held_by_first[i] {
+            continue;
+        }
         let lineage = state.lineages[i];
-        if first_here.get(&d.name) != Some(&lineage)
-            && let Some(shape) = placed.elsewhere(repo, store, graph, lineage, (path, &d.name))?
-        {
+        if let Some(shape) = placed.elsewhere(repo, store, graph, lineage, (path, &d.name))? {
             let fresh = LineageId::derive(&commit.0, path, &d.name);
             created.push((d.name.clone(), fresh, (shape == d.shape).then_some(lineage)));
             state.lineages[i] = fresh;
