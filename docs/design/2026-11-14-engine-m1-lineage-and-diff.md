@@ -598,7 +598,7 @@ The corpora:
    correctly, and no incorrect link is reported without the guess label.
 
    MEASURED (part 2, `labelled_facts_hold`, similarity threshold 0.55, engine commit
-   `8a4f604`; the same at `26c39b2`, before the final fix wave): held-out httpx
+   `25e2f01`; the same at `26c39b2`, before the two fix rounds): held-out httpx
    13/15 (0.867), Olifant 14/16 (0.875); tuning half httpx 14/15 (0.933), Olifant 16/16.
    No incorrect link without the guess label: met (0). 90 percent on the held-out half:
    **not met**. The four held-out facts missed, each a link the engine did not make:
@@ -616,9 +616,9 @@ The corpora:
    the binary end to end including process start; cold is `index` into an empty store,
    warm a second `index` on the same store; `lineage --json` at the pinned commit for 50
    fixed definitions; part 2, `report_history_timings` run alone, engine commit
-   `8a4f604`): Olifant, 1,038 commits, 11,513 events, cold 44.5 s, warm 0.044 s, `lineage`
-   median 74 ms (max 78 ms); httpx at tag 0.28.1, 1,499 commits, 15,645 events, cold
-   14.1 s, warm 0.048 s, `lineage` median 74 ms (max 81 ms). All three targets are met.
+   `25e2f01`): Olifant, 1,038 commits, 11,513 events, cold 44.9 s, warm 0.046 s, `lineage`
+   median 76 ms (max 81 ms); httpx at tag 0.28.1, 1,499 commits, 15,645 events, cold
+   14.4 s, warm 0.050 s, `lineage` median 76 ms (max 95 ms). All three targets are met.
    (Before the final fix wave, at `26c39b2`: 47.8 s and 17.9 s cold, 15,646 events on
    httpx; the one event fewer is a `reordered` that a merge repeated.)
 

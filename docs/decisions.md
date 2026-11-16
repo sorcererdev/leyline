@@ -46,10 +46,13 @@ See `docs/plans/2026-11-14-engine-m1-part1-outcome.md` for everything part 1 dec
 
 ## After part 2 of the engine, 16 November 2026
 
-Nothing is decided yet. `docs/plans/2026-11-14-engine-m1-part2-outcome.md` lists what
-part 2 built, the rulings made while building it, two open defects, and the decisions
-waiting for the owner: whether to fix those two before merging, and whether 87 percent
-on the held-out facts with no wrong links is enough for this milestone.
+- **The two defects the last review found were to be fixed before finishing.** Decided
+  by the owner on 16 November; done in a second fix round with its own review.
+
+Still waiting for the owner, listed in `docs/plans/2026-11-14-engine-m1-part2-outcome.md`
+with what part 2 built and the rulings made while building it: whether 87 percent on the
+held-out facts with no wrong links is enough for this milestone, and how the branch is
+integrated.
 
 ## Proposed, not yet confirmed
 

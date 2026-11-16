@@ -1507,8 +1507,11 @@ follows the corrections below; the task text above is left as it was written.
   guess.
 - **Task 9, shallow clones.** A commit indexed while a parent was missing is marked; when
   its parents are present the stored lineages are cleared and computed again.
-- **Task 9, merges.** `reordered` is not repeated at a merge when another parent holds
-  the container with every continuing member in the merge's order.
+- **Task 9, merges.** A merge's container is `reordered` when its members' order
+  differs from some parent's order of the members the two share, unless one parent, by
+  itself, holds every member the merge did not create, in the merge's order. (The first
+  fix wave's narrower rule, "every continuing member", hid real reorders and was
+  replaced in the second fix round.)
 - **Task 12b, copies.** "A module is never a copy" is withdrawn: a file can be a copy of
   a file. A tiny file never is.
 - **Task 8, the follow pass.** Its score is the overlap capped by the lowest guess among
@@ -1516,9 +1519,10 @@ follows the corrections below; the task text above is left as it was written.
 - **Task 8, similarity.** Each definition keeps its 64 best candidates
   (`SIMILAR_CANDIDATES`), so memory does not grow with the square of a commit's size.
 - **Lineage parameters.** They also cover each language's `language.toml` and `tags.scm`
-  and `MAX_FILE_BYTES`; `DUPES_MIN_SIZE` is not among them. `EVENTS_VERSION` is 3 and
+  and `MAX_FILE_BYTES`; `DUPES_MIN_SIZE` is not among them. `EVENTS_VERSION` is 4 and
   the rule for raising it is written at the constant and in `docs/store.md`. The store's
-  schema version is 5.
+  schema version is 6: it records, per language, the fingerprint of the data files its
+  cached definitions were extracted under, and drops them when it differs.
 - **The ignore file.** `.montjoie/ignore` is read only when it is a regular file, and no
   ignore file over 1 MB is read.
 - **The acceptance test.** It also inspects a failing `continues` fact for a link made

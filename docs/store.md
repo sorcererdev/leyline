@@ -17,7 +17,8 @@ next command computes again what it needs.
 
 ## What makes it rebuild
 
-There are three checks, from the coarsest. Old and new results are never mixed.
+There are three checks, from the coarsest. With one process using the store at a time,
+old and new results are never mixed.
 
 1. **The file as a whole, and each language's definitions.** Every command makes this
    check when it opens the store. The file is deleted and created again when its schema

@@ -18,26 +18,27 @@ The plan had fourteen tasks. Two were added during the build (11b, event precisi
 finding a copy's source in files a commit did not touch). Each was built by a fresh
 implementer and reviewed by a fresh reviewer; Task 9, the history walk, took four fix
 rounds, the last by a new implementer. A whole-branch review followed, then one fix wave
-and its re-review. At the end: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-569 tests, the language-neutrality check, the nine real-corpus tests, the invariants over
-every commit of both real histories and the 4,000 generated histories all pass. Two
-defects the re-review found are open (below).
+and its re-review, which found two more defects. The owner asked for those to be fixed:
+a second, smaller fix round and its re-review closed them, and the final review is now
+clean. At the end: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+587 tests, the language-neutrality check, the nine real-corpus tests, the invariants over
+every commit of both real histories and the 4,000 generated histories all pass.
 
-The engine is about 14,700 lines of Rust under `crates/*/src`; the branch is 47
-commits on top of part 1, plus the commit that adds this document.
+The engine is about 15,000 lines of Rust under `crates/*/src`; the branch is 53
+commits on top of part 1, the two that add and amend this document included.
 
 ## Measurements
 
-Release build on an Apple-silicon laptop (M1 Max), at engine commit `8a4f604`.
+Release build on an Apple-silicon laptop (M1 Max), at engine commit `25e2f01`.
 
 | | httpx 0.28.1 (Python) | Olifant ea15e11 (Haskell and Python) |
 |---|---|---|
 | Commits | 1,499 | 1,038 |
 | Events | 15,645 | 11,513 |
 | of them guesses | 674 | 124 |
-| Full-history index, empty store | 14.1 s | 44.5 s |
+| Full-history index, empty store | 14.4 s | 44.9 s |
 | Index with nothing new | 0.05 s | 0.04 s |
-| `lineage`, median over 50 definitions | 74 ms (max 81) | 74 ms (max 78) |
+| `lineage`, median over 50 definitions | 76 ms (max 95) | 76 ms (max 81) |
 | `created` with a known source it was copied from | 91 | 534 |
 | Lineages lost, or held by two definitions, at any commit | 0 | 0 |
 | Identical output with 1 and 8 threads | yes | yes |
@@ -50,9 +51,11 @@ nothing new in under a second, `lineage` in under 200 ms) are met.
 541 changed, 2 reordered, 5 moved or renamed, 4 with references updated only, 2 files
 changed in formatting only.
 
-Generated histories: every commit of 4,000 random histories (43,741 commits, 12,266
-merges) keeps the four invariants below, indexed in six different orders each, and
-23,664 diffs between their commits list everything that moved or was renamed.
+Generated histories: every commit of 4,000 random histories (43,784 commits, 12,389
+merges, 2,566 of them of three parents or more) keeps the four invariants below, indexed
+in six different orders each; every merge records a `reordered` exactly where the rule
+says (5,993 files put together by hand from their parents, 474 from three or more); and
+23,624 diffs between their commits list everything that moved or was renamed.
 
 ## Acceptance
 
@@ -115,27 +118,39 @@ failed first:
 - `lineage` hid a guessed "moved with its container", and the diff could fold a guessed
   pairing into a bare count.
 - A shallow clone that was later deepened kept the lineages of the truncated history.
+- A merge lost its own `reordered` in four shapes: a member taken from a third parent
+  and put elsewhere; a member the other parent added, put elsewhere; the other parent's
+  edit of a class's own line taken with the members reversed; a file the first parent
+  lacks, taken from the other with its definitions swapped. The first came from the
+  first fix wave; the next two were lost before it as well. The rule was written anew
+  as one function over all of a container's members and every parent, and the generated
+  histories now check it at every merge.
 
-## Open defects
+## Defects closed by the second fix round
 
-Two, found by the re-review of the fix wave and not fixed. Each was reproduced with the
-built binary.
+The re-review of the first fix wave found two defects. Both were reproduced with the
+built binary, put to the owner, and fixed at the owner's word (16 November). A fresh
+reviewer then checked the fixes with its own probes and found both closed, with nothing
+important new.
 
-1. **A hand-built merge of three or more parents can go without its `reordered`
-   event.** This breaks "a real change is never hidden", and it is a regression: the
-   final review's fix for a repeated `reordered` at merges introduced it. Each other
-   parent is judged alone, and a member the merge took from a third parent is counted
-   for none of them. It needs a merge made with `git commit-tree` or an amended octopus
-   merge whose tree puts members in an order no parent has; git's own octopus merge
-   cannot produce one. The fix named by the reviewer: the parent that explains the order
-   must hold every member of the merge that was not created at the merge.
-2. **A change to a language's data files without a new normalisation version rebuilds
-   lineages from definitions extracted under the old files.** The final review asked for
-   such a change to rebuild stored lineages, and it does; but the cached definitions of
-   each file are kept, so the answers can differ from a fresh store's. Not a regression:
-   before, nothing was rebuilt. The fix named: drop that language's cached definitions
-   too. Until then such a change must come with a new normalisation version, which is
-   the practice so far.
+1. **A merge could go without its `reordered` event.** Reported for hand-built merges of
+   three or more parents; the fixer found three more shapes with two parents (above).
+   The rule now: a merge's container is `reordered` when its members' order differs from
+   some parent's order of the members the two share, unless one parent, by itself, holds
+   every member the merge did not create, in the merge's order. The reviewer tried 43
+   merge shapes on three binaries and 750 random histories of its own (366 merges that
+   must record: all did; none hidden). Stored events did not change on either real
+   history, row for row. `EVENTS_VERSION` is 4.
+2. **A change to a language's data files rebuilt lineages from stale definitions.** The
+   store now records, per language, the fingerprint of the data files its definitions
+   were extracted under. When it differs, every command drops that language's cached
+   definitions and all lineages on opening the store. The reviewer built a second binary
+   with one capture renamed and ran 13 commands each way: every answer was byte-identical
+   to a fresh store's. The schema version is 6.
+
+Also fixed in that round: the acceptance test could not flag a failing `deleted` fact as
+an unmarked wrong link. It can again, and a unit test of the check runs without the
+corpora.
 
 ## Rulings made on the owner's behalf
 
@@ -270,13 +285,34 @@ From the final review and its fix wave:
 From the re-review of the fix wave, which found every finding addressed and six new
 points, two of them important:
 
-50. **The two open defects below are not fixed.** The process allows one fix wave, and
-    Task 9 showed why: each fix to the merge rules opened another hole. They are put to
-    the owner with the fix the reviewer named. Cost if carried: as each says.
+50. **The two defects it found were not fixed by me.** The process allows one fix wave,
+    and Task 9 showed why: each fix to the merge rules opened another hole. They were
+    put to the owner with the fix the reviewer named, and the owner asked for them to be
+    fixed (rulings 53 to 58).
 51. The four smaller points are recorded as known limits and carried into part 3.
 52. `docs/store.md` and the README were corrected to say what the re-review found: the
     first claimed old and new results are never mixed; the second understated what the
     bound of 64 candidates can do.
+
+From the second fix round, which the owner asked for:
+
+53. The round also took the acceptance test's blind spot, one line of test code that
+    guards "no wrong link without a guess". Cost: one item more than the owner named.
+54. **The fixer replaced the merge rule for `reordered` instead of applying the named
+    fix.** The named fix repaired the octopus and left three other shapes that hide a
+    reorder. Accepted: the hard rule binds, not the reviewer's wording. Cost: a wider
+    change than was approved by name; it is one commit, `3d03909`.
+55. A clean merge of a reorder on one side and a new member on the other repeats
+    `reordered`, whichever side is the first parent. Cost: a repeated event at such
+    merges. Neither real history has one.
+56. A change of a language's data files clears every lineage, not only that language's,
+    and does so when any command opens the store. Cost: a full index after such an edit.
+57. `montjoie_lang::for_test` became public and hidden from the documentation, so that a
+    test in another crate can build a language with other data files. Cost: one more
+    test hook in the public interface.
+58. The four smaller points of the second re-review are recorded as known limits, and
+    `docs/store.md` now says its "never mixed" holds for one process at a time. Cost: as
+    each says; none hides a change.
 
 ## Known limits
 
@@ -287,6 +323,7 @@ In the README, where a user will meet them:
 - Renames are matched by name, not by language.
 - `lineage`, `diff` and `dupes` do not show the `partial` flag.
 - The similarity step's bound of 64 candidates (ruling 45).
+- A merge can repeat a `reordered` (ruling 55).
 - Hostile inputs that are slow inside the parser libraries, and the time budget.
 
 Not in the README:
@@ -308,34 +345,33 @@ Not in the README:
   deserves (the floor, 0.80, where the true score was 0.96 in the reviewer's case), and
   the file that held the definitions can lose its own link. `diff` between the two
   commits still pairs them.
-- The check for a repeated `reordered` at a merge is quadratic in the size of one file:
-  a 1 MB file of 12,500 small classes, all reordered on a branch, takes 11 s at the
-  merge (5.7 s before the fix wave).
+- A merge is quadratic in the size of one file, as it was before part 2's fix rounds: a
+  history with a 1 MB file of 12,500 small classes, all reordered on a branch and
+  merged, indexes in about 9 s. No test counts that work.
+- Two binaries with different language data files using one store at the same time can
+  leave definitions extracted under the old files in it. One after the other, they
+  cannot.
+- At a merge, a container's `reordered` comes after its other events of that commit. No
+  order within a commit is promised.
 - `.montjoie/ignore` is refused when it is a symbolic link, but a `.montjoie` directory
   that is itself a link is followed. The file read is still a regular file of at most
   1 MB.
-- In the acceptance test, a `deleted` fact that fails because the engine linked the
-  definition onward is not checked for a missing guess label. No such fact fails today,
-  and a new failure would still fail the test through the pinned list.
 - A commit whose author line has a time zone and no time is dated 1970.
 
 ## Decisions for the owner
 
-1. **The two open defects.** One more small fix round for both, with its own review, or
-   carry them into part 3. Recommended: fix them before this branch merges; the first
-   breaks a hard rule, and both fixes are named and narrow.
-2. **The acceptance bar.** Accept 87 percent with no wrong links for this milestone, or
+1. **The acceptance bar.** Accept 87 percent with no wrong links for this milestone, or
    put more work into the matcher first. More work needs new held-out facts, since the
    present ones have been seen.
-3. **The two labelled-fact files** (`crates/montjoie-cli/tests/corpus-expected/`): 32
+2. **The two labelled-fact files** (`crates/montjoie-cli/tests/corpus-expected/`): 32
    facts for Olifant and 30 for httpx, written before the matcher and checked by a
    reviewer against the commits. They are the yardstick, so they deserve the owner's
    eye.
-4. **The CI corpus job is green while the bar is unmet** (ruling 38). The alternative is
+3. **The CI corpus job is green while the bar is unmet** (ruling 38). The alternative is
    a red job until the bar moves or the matcher does.
-5. **The new event kind `members_changed`** and the diff's JSON as amended (rulings 28,
+4. **The new event kind `members_changed`** and the diff's JSON as amended (rulings 28,
    30, 41). Both are documented in `docs/json.md`.
-6. Still open from part 1: the licence; whether Olifant and Montjoie share one copy of
+5. Still open from part 1: the licence; whether Olifant and Montjoie share one copy of
    the language files; the "code the language accepts" standard; the documented Haskell
    limits.
 
@@ -350,13 +386,11 @@ Not in the README:
 - Split `normalize.rs` (over 1,800 lines); put the test-only counters behind a feature;
   share the test helpers that two crates now each have a copy of.
 - Fresh held-out facts before the matcher is measured again.
-- Run the 4,000 generated histories in CI, or on a schedule. Have them generate merges
-  of three parents whose tree no parent explains, references between definitions, and
-  methods that move between classes: the first open defect lives where the generator
-  does not go.
-- The four smaller points of the re-review (known limits above), and a work-counting
-  test for the merge path, which was quadratic in one file's size before this part's
-  last fix as well.
+- Run the 4,000 generated histories in CI, or on a schedule. Have them generate
+  references between definitions, methods that move between classes, and merges that
+  reorder a class's methods (they now reorder a file's definitions only).
+- The smaller points of the two re-reviews (known limits above), and a work-counting
+  test for the merge path.
 - The copy lookup reads every cached version of a file that ever held the same code.
 - From part 1, unchanged: `source` nodes hide references; store edges so they can be
   walked backwards.
