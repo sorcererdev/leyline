@@ -17,7 +17,20 @@
 //! A history is data (each commit's parents and whole tree), written with
 //! `git fast-import`. The generator is seeded: the same seeds give the same histories
 //! on every run. A failing history is shrunk and printed as a script, to become a named
-//! test in `lineage.rs`. `GENERATED_SEEDS=from..to` sweeps other seeds.
+//! test in `lineage.rs`; an error the engine returns is such a failure, printed with
+//! its seed. `GENERATED_SEEDS=from..to` sweeps other seeds.
+//!
+//! The sweep of the normal suite is sized by work (the first seeds whose histories
+//! hold [`QUICK_COMMITS`] commits) and runs in this process, so how long it takes does
+//! not depend on how many cores the machine has. The larger sweep is ignored; it starts
+//! from seed 0, so it covers those histories too, and runs as one process per core.
+//!
+//! What the generator never produces, so that no sweep says anything about it:
+//! two definitions of one name in a file (`f` and `f#2`); a method that moves from
+//! one class to another, or is renamed (a class's methods are fixed by its body);
+//! files in subdirectories; a language other than Python; a merged file that draws on
+//! more than two parents; a merge that names the same parent twice; and a definition
+//! that refers to another (so no rename leaves `references_updated` behind).
 
 mod common;
 
@@ -1343,19 +1356,50 @@ fn sweep_and_count(seeds: Range<u64>, deep: bool) {
         from.parse().expect("a number")..to.parse().expect("a number")
     });
     let shape = sweep(other.clone().unwrap_or(seeds), deep);
+    print_and_check(&shape, other.is_none());
+}
+
+/// Prints what a sweep generated and, with `check`, asserts it generated enough of
+/// everything.
+fn print_and_check(shape: &Shape, check: bool) {
     let histories = shape.0[0];
     for (name, count) in COUNTED.iter().zip(shape.0) {
         println!("{count:>8} {name}");
         assert!(
-            other.is_some() || count * 15 >= histories,
+            !check || count * 15 >= histories,
             "only {count} {name} in {histories} histories"
         );
     }
 }
 
+/// The size of the normal suite's sweep, in work: the commits of the histories it
+/// checks, each indexed in three orders.
+const QUICK_COMMITS: usize = 400;
+
+/// The first seeds whose histories hold [`QUICK_COMMITS`] commits.
+fn quick_seeds() -> Vec<u64> {
+    let mut seeds = Vec::new();
+    let mut commits = 0;
+    for seed in 0.. {
+        if commits >= QUICK_COMMITS {
+            break;
+        }
+        commits += generate(seed).0.commits.len();
+        seeds.push(seed);
+    }
+    seeds
+}
+
 #[test]
 fn generated_histories_keep_the_four_invariants() {
-    sweep_and_count(0..300, false);
+    if std::env::var("GENERATED_SEEDS").is_ok() {
+        return sweep_and_count(0..0, false);
+    }
+    // In this process, on this thread: a fixed amount of work, whatever the machine.
+    match run(&quick_seeds(), false) {
+        Ok(shape) => print_and_check(&shape, true),
+        Err((_, failure)) => panic!("{failure}"),
+    }
 }
 
 /// A larger sweep, in more indexing orders, asking `events_at` for every lineage at
@@ -1363,7 +1407,7 @@ fn generated_histories_keep_the_four_invariants() {
 #[test]
 #[ignore = "a larger sweep; run with --ignored"]
 fn many_generated_histories_keep_the_four_invariants() {
-    sweep_and_count(1_000..4_000, true);
+    sweep_and_count(0..4_000, true);
 }
 
 #[test]

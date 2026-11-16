@@ -30,11 +30,13 @@ struct Cli {
     /// Find the repository starting from DIR instead of the current directory.
     #[arg(short = 'C', value_name = "DIR", global = true)]
     dir: Option<PathBuf>,
-    /// Use this store file instead of `montjoie/store.db` in the git directory.
+    /// Use this store file instead of `montjoie/store.db` in the git directory. PATH
+    /// is relative to the current directory, not to `-C DIR`.
     #[arg(long, value_name = "PATH", global = true)]
     store: Option<PathBuf>,
     /// Leave out the paths this file matches, in gitignore syntax, instead of those
-    /// `.montjoie/ignore` at the root of the working tree matches.
+    /// `.montjoie/ignore` at the root of the working tree matches. PATH is relative to
+    /// the current directory, not to `-C DIR`.
     #[arg(long, value_name = "PATH", global = true)]
     ignore_file: Option<PathBuf>,
     /// Fail when one file takes longer than this to analyse; 0 is no limit.

@@ -252,6 +252,43 @@ fn a_guess_is_marked() {
     assert!(score.bytes().all(|b| b.is_ascii_digit()), "{line}");
 }
 
+/// A name is the engine's, never split at a `.` by the command: an operator that has
+/// one is shown whole, and a move that keeps its container says only the file.
+#[test]
+fn an_operator_with_a_dot_in_its_name_is_shown_whole() {
+    let ops = |op: &str| {
+        format!(
+            "module Ops where\n\n({op}) :: Int -> Int -> Int\na {op} b = a + b * 2 - 1\n\n\
+             keep :: Int -> Int\nkeep n = n * 3 + 7\n"
+        )
+    };
+    let r = TestRepo::new();
+    r.write("src/Ops.hs", ops(".:"));
+    r.commit("create");
+    r.write("src/Ops.hs", ops(".="));
+    r.commit("rename the operator");
+    r.mv("src/Ops.hs", "src/Other.hs");
+    r.write(
+        "src/Other.hs",
+        ops("<.>")
+            .replace("module Ops", "module Other")
+            .replace("keep", "kept"),
+    );
+    r.commit("move the file, rename again");
+    let out = run(&r, &["lineage", "src/Other.hs:<.>", "--all"]).stdout;
+    let lines: Vec<&str> = out.lines().map(|l| &l[21..]).collect();
+    assert_eq!(
+        lines[1..],
+        [
+            "created as src/Ops.hs:.:",
+            "renamed .: -> .=",
+            "moved with its container to src/Other.hs:<.>",
+            "renamed .= -> <.>",
+        ],
+        "{out}"
+    );
+}
+
 #[test]
 fn a_move_between_containers_names_the_new_address() {
     let body = "    def run(self, n):\n        total = 0\n        for i in range(n):\n            \
@@ -1243,7 +1280,7 @@ fn a_group_with_a_free_member_lists_the_nested_ones_and_counts_them_once() {
     r.write("a2.py", class_of(&[("load", 3), ("save", 4)]));
     r.write(
         "b.py",
-        "class Other:\n".to_string() + &class_of(&[("load", 3), ("zap", 6)])[17..],
+        "class Other:\n".to_string() + &class_of(&[("load", 3), ("zap", 6)])[16..],
     );
     r.commit("one free copy");
     let class = whole_size(&r, "a.py:Importer", &["load", "save"]);

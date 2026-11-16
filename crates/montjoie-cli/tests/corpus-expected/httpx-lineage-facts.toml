@@ -40,7 +40,7 @@ kind = "continues"
 commit = "d2816c9c48b6ea77c9644ea9229b3b212feed737"
 from = "httpx/_dispatch/asgi.py:ASGIDispatch"
 to = "httpx/_transports/asgi.py:ASGITransport"
-note = "\"Transport API\": R086 _dispatch/asgi.py -> _transports/asgi.py; class ASGIDispatch renamed ASGITransport with its methods, docstring edited (Dispatcher/ASGIDispatch -> Transport/ASGITransport). A new, different ASGIDispatch is added below it (see the created fact for that commit)"
+note = "\"Transport API\": R086 _dispatch/asgi.py -> _transports/asgi.py; class ASGIDispatch renamed ASGITransport with its methods, docstring edited (Dispatcher/ASGIDispatch -> Transport/ASGITransport). A new, different ASGIDispatch is added below it (see the created fact for that commit). A judgement: the class is taken to follow its code to the new name, not to stay at its address"
 
 [[fact]]
 set = "tune"
@@ -88,7 +88,7 @@ kind = "continues"
 commit = "ff9813e84dab56f0f3c4ef3a159a4cce8c644a91"
 from = "httpx/_transports/base.py:SyncByteStream.close"
 to = "httpx/_types.py:SyncByteStream.close"
-note = "tiny (size 6, a docstring-only method), \"Transport API as plain request -> response method\": class SyncByteStream moves from _transports/base.py to _types.py; close() comes with it unchanged (the class gains a new read() method beside it)"
+note = "tiny (size 6, a docstring-only method), \"Transport API as plain request -> response method\": class SyncByteStream moves from _transports/base.py to _types.py; close() comes with it unchanged, beside __iter__() and read(), which the class already had"
 
 [[fact]]
 set = "tune"
@@ -96,7 +96,7 @@ kind = "created"
 commit = "d2816c9c48b6ea77c9644ea9229b3b212feed737"
 from = ""
 to = "httpx/_transports/asgi.py:ASGIDispatch"
-note = "a new class with an old name: the original ASGIDispatch became ASGITransport in this commit; at the end of _transports/asgi.py a new ASGIDispatch(ASGITransport) is added whose __init__ only calls warn_deprecated and super().__init__. It is a deprecation shim, not the old class (which continues as ASGITransport)"
+note = "a new class with an old name: the original ASGIDispatch became ASGITransport in this commit; at the end of _transports/asgi.py a new ASGIDispatch(ASGITransport) is added whose __init__ only calls warn_deprecated and super().__init__. It is a deprecation shim, not the old class (which continues as ASGITransport). A judgement: the address is the old one, and a reader who follows names would say it continues; the label follows the code"
 
 [[fact]]
 set = "held-out"
@@ -168,7 +168,7 @@ kind = "continues"
 commit = "1a6e254f72d9fd5694a1c10a28927e193ab4f76b"
 from = "httpx/_transports/wsgi.py:WSGITransport.request"
 to = "httpx/_transports/wsgi.py:WSGITransport.handle_request"
-note = "renamed and edited (\"Use 'handle_request' for the transport API\"): request -> handle_request; headers/stream/ext lose their None defaults (ext -> extensions), the httpcore byte-stream wrappers are dropped, and it returns the WSGI result iterable directly; the WSGI environ building in between is unchanged"
+note = "renamed and edited (\"Use 'handle_request' for the transport API\"): request -> handle_request; headers/stream/ext lose their None defaults (ext -> extensions), the httpcore byte-stream wrappers are dropped, and it returns the WSGI result iterable directly; the WSGI environ building in between is the same but for wsgi.input, whose value (io.BytesIO over the joined stream) is hoisted into a local, wsgi_input, above it"
 
 [[fact]]
 set = "tune"
@@ -264,4 +264,4 @@ kind = "deleted"
 commit = "1c33a2854e5d18955c8766c5c01e6229716b5b7a"
 from = "httpx/_models.py:Response.apparent_encoding"
 to = ""
-note = "deleted (\"Make charset auto-detection optional\"): the apparent_encoding property (charset_normalizer) is removed from Response; detection moves to a default_encoding argument handled inside the existing Response.encoding, not to a new definition"
+note = "deleted (\"Make charset auto-detection optional\"): the apparent_encoding property (charset_normalizer) is removed from Response; detection moves to a default_encoding argument handled inside the existing Response.encoding, not to a new definition. The commit also adds three test helpers named autodetect (in tests/client/test_client.py and tests/models/test_responses.py, and one nested in a test of tests/test_decoders.py) that call chardet; none of them continues the property"

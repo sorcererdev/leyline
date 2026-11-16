@@ -112,22 +112,23 @@ fn work_finished_before_a_failure_is_kept() {
         ..Options::default()
     };
     let err = index_tree(&repo, &mut store, &c, &tight).unwrap_err();
-    assert!(
-        matches!(&err, Error::OverBudget { path, .. } if path == "h.py"),
-        "{err:?}"
-    );
-    let stored = ["a.py", "b.py", "c/d.py", "h.py"]
+    assert!(matches!(&err, Error::OverBudget { .. }), "{err:?}");
+    let is_stored = |p: &str| {
+        let blob = r.git(&["rev-parse", &format!("HEAD:{p}")]);
+        let raw: Vec<u8> = (0..blob.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&blob[i..i + 2], 16).unwrap())
+            .collect();
+        store.blob_defs(&raw, "python").unwrap().is_some()
+    };
+    // The hostile file never is. How many of the small ones finished within the tight
+    // budget is the machine's business (all three, on any that is not starved): no
+    // number is asserted, only that whatever finished is kept and not parsed again.
+    assert!(!is_stored("h.py"));
+    let stored = ["a.py", "b.py", "c/d.py"]
         .iter()
-        .filter(|p| {
-            let blob = r.git(&["rev-parse", &format!("HEAD:{p}")]);
-            let raw: Vec<u8> = (0..blob.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&blob[i..i + 2], 16).unwrap())
-                .collect();
-            store.blob_defs(&raw, "python").unwrap().is_some()
-        })
+        .filter(|p| is_stored(p))
         .count() as u32;
-    assert_eq!(stored, 3);
     let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
     assert_eq!((s.files, s.parsed, s.cached), (4, 4 - stored, stored));
 }

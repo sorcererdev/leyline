@@ -934,6 +934,24 @@ fn defs_json_ends_with_tree_and_size() {
 }
 
 #[test]
+fn the_readme_defs_example_is_real_output() {
+    let (r, _) = shop_repo();
+    let (mut cmd, _d) = run(&r, &["defs", "src/shop.py"]);
+    let out = cmd.assert().success().get_output().clone();
+    let block = format!(
+        "$ montjoie defs src/shop.py\n{}{}```",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    let readme =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+    assert!(
+        readme.contains(&block),
+        "README is stale; real output:\n{block}"
+    );
+}
+
+#[test]
 fn the_readme_show_example_is_real_output() {
     let (r, _) = shop_repo();
     let (mut cmd, _d) = run(&r, &["show", "src/shop.py:Shop.open"]);

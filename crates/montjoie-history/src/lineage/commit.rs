@@ -23,8 +23,8 @@ use crate::lineage::merge;
 use crate::repo::read_blob;
 use crate::syntactic::language_files;
 use crate::{
-    BlobId, CommitId, CommitInfo, Error, MAX_FILE_BYTES, MatchError, Matching, Options, Origin,
-    Outcome, Repo, Side, SideFile, TreeFile, match_commit,
+    BlobId, CommitId, CommitInfo, Error, MatchError, Matching, Options, Origin, Outcome, Repo,
+    Side, SideFile, TreeFile, match_commit,
 };
 
 /// A blob's definitions, as the cache takes them.
@@ -209,21 +209,13 @@ fn readable(path: &str, options: &Options) -> Option<&'static Language> {
     for_path(path).filter(|_| !options.ignore.is_ignored(path))
 }
 
-/// The blob, unless it is over the size limit, which makes the file count as absent.
-fn within_limit(repo: &Repo, blob: Option<BlobId>) -> Result<Option<BlobId>, Error> {
-    match blob {
-        Some(b) if repo.blob_size(&b)? <= MAX_FILE_BYTES => Ok(Some(b)),
-        _ => Ok(None),
-    }
-}
-
 /// The blob at a path in a commit, as a language file within the size limit.
 pub(super) fn blob_within_limit(
     repo: &Repo,
     commit: &CommitId,
     path: &str,
 ) -> Result<Option<BlobId>, Error> {
-    within_limit(repo, repo.blob_at(commit, path)?)
+    repo.within_limit(repo.blob_at(commit, path)?)
 }
 
 /// The state recorded for `path` with `blob` at `commit` or its latest ancestor, which
@@ -268,8 +260,8 @@ fn classify<S: LineageStore>(
         let Some(lang) = readable(&change.path, options) else {
             continue;
         };
-        let old = within_limit(repo, change.old)?;
-        let new = within_limit(repo, change.new)?;
+        let old = repo.within_limit(change.old)?;
+        let new = repo.within_limit(change.new)?;
         if let Some(new) = &new
             && let Some(state) = merge::inherited(repo, store, graph, others, &change.path, new)?
         {

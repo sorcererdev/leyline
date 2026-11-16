@@ -1859,6 +1859,39 @@ fn a_copied_class_needs_the_same_members_to_be_a_copy() {
     assert_eq!(h.copied_from(&c3, "c.py", "C.n"), Some(at("C.n")));
 }
 
+/// The tiny rule measures a definition with everything inside it. A class whose own
+/// text is a few items (`class C:` and its members' places) but that is large in
+/// whole, copied under another name with the same members, is a copy.
+#[test]
+fn a_class_large_in_whole_is_a_copy_under_another_name() {
+    let mut h = H::new();
+    let class = |name: &str| {
+        format!(
+            "class {name}:\n    def m(self, x):\n        y = x + 1\n        for i in range(y):\n            y += i\n        return y\n\n    def n(self):\n        return 1\n"
+        )
+    };
+    h.r.write("a.py", class("C"));
+    let c1 = h.r.commit("c1");
+    h.r.write("b.py", format!("{}\n\nSPARE = 1\n", class("D")));
+    let c2 = h.r.commit("the class again, as D");
+    h.index(&[&c2]);
+    // The class alone is under the size at which a definition is tiny.
+    let tracked = lineages_at(&h.repo, &h.store, &h.id(&c1), &Options::default()).unwrap();
+    let own = tracked.iter().find(|t| t.def.def.name == "C").unwrap();
+    assert!(own.def.def.size < montjoie_history::params::MIN_SIZE);
+    assert_eq!(
+        h.copied_from(&c2, "b.py", "D"),
+        Some(h.lineage(&c1, "a.py", "C"))
+    );
+    // Its tiny method, `n`, has the same full name only under the same class name: as
+    // `D.n` it is no copy of `C.n`.
+    assert_eq!(h.copied_from(&c2, "b.py", "D.n"), None);
+    assert_eq!(
+        h.copied_from(&c2, "b.py", "D.m"),
+        Some(h.lineage(&c1, "a.py", "C.m"))
+    );
+}
+
 #[test]
 fn a_tiny_copy_needs_the_same_name() {
     let mut h = H::new();

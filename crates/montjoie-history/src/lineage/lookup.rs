@@ -5,7 +5,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use montjoie_lang::FileDefs;
+use montjoie_lang::{FileDefs, container_name, own_name};
 use montjoie_store::{Event, FileState, LineageId, LineageStore, Oid, Store, StoreError};
 
 use crate::lineage::Tracked;
@@ -127,6 +127,33 @@ pub(crate) fn is_ancestor<S: LineageStore>(
         }
     }
     Ok(false)
+}
+
+/// A definition's own name and its container's name, as the engine has them
+/// ([`montjoie_lang::own_name`], [`montjoie_lang::container_name`]): for the
+/// definition named `name` in the file at `path` in `commit`. `None` when the file is
+/// not there, its definitions are not in the store, or none has that name. For showing
+/// an event's names without splitting them at a separator.
+pub fn names_at<S: Store>(
+    repo: &Repo,
+    store: &S,
+    commit: &CommitId,
+    path: &str,
+    name: &str,
+) -> Result<Option<(String, String)>, Error> {
+    let (Some(lang), Some(blob)) = (montjoie_lang::for_path(path), repo.blob_at(commit, path)?)
+    else {
+        return Ok(None);
+    };
+    let Some(defs) = store.blob_defs(&blob.0.0, lang.name)? else {
+        return Ok(None);
+    };
+    Ok(defs.defs.iter().position(|d| d.name == name).map(|i| {
+        (
+            own_name(&defs.defs, i).to_string(),
+            container_name(&defs.defs, i).to_string(),
+        )
+    }))
 }
 
 /// The lineages of one file's definitions at a commit: `None` when the path holds no

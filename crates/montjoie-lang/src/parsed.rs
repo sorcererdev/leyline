@@ -246,6 +246,22 @@ impl<'s> ParsedFile<'s> {
     }
 }
 
+thread_local! {
+    static FINDING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many nodes [`ParsedFile`]'s questions have looked at on this thread to find a
+/// definition's nodes again in the tree. For tests that check the questions about
+/// every definition of a large file cost a few steps each, not a search of the file.
+#[doc(hidden)]
+pub fn node_finding_steps_on_this_thread() -> u64 {
+    FINDING.with(std::cell::Cell::get)
+}
+
+fn count_step() {
+    FINDING.with(|c| c.set(c.get() + 1));
+}
+
 /// The node of `root`'s tree that `at` names. tree-sitter finds the smallest node that
 /// spans `at`'s range by descending from the root; the node is that one or an ancestor
 /// of it with the same range. Only if that fails (two nodes of the same range side by
@@ -253,6 +269,7 @@ impl<'s> ParsedFile<'s> {
 fn find<'t>(root: Node<'t>, at: &NodeAt, meter: &Meter) -> Result<Option<Node<'t>>, OverBudget> {
     let mut next = root.descendant_for_byte_range(at.range.start, at.range.end);
     while let Some(node) = next {
+        count_step();
         meter.tick()?;
         if node.id() == at.id {
             return Ok(Some(node));
@@ -265,11 +282,13 @@ fn find<'t>(root: Node<'t>, at: &NodeAt, meter: &Meter) -> Result<Option<Node<'t
     let mut stack = vec![root];
     let mut cursor = root.walk();
     while let Some(node) = stack.pop() {
+        count_step();
         meter.tick()?;
         if node.id() == at.id {
             return Ok(Some(node));
         }
         for child in node.children(&mut cursor) {
+            count_step();
             meter.tick()?;
             if child.start_byte() <= at.range.start && at.range.end <= child.end_byte() {
                 stack.push(child);

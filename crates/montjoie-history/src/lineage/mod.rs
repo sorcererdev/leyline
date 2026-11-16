@@ -18,7 +18,7 @@ use montjoie_store::{LineageId, LineageStore, Store};
 use crate::{CommitId, DefAt, Error, Options, Repo, params};
 
 pub(crate) use lookup::check_state;
-pub use lookup::{events_at, file_lineages, lineages_at};
+pub use lookup::{events_at, file_lineages, lineages_at, names_at};
 
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct HistorySummary {

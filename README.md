@@ -29,12 +29,12 @@ matches no indexed file prints no rows (with `--json`, an empty `definitions` li
 says so on stderr.
 
 For a repository whose `src/shop.py` holds a module constant, two top-level functions
-named `top`, and a class with a static method and a nested class (the fixture of the CLI
-tests), the first run indexes the commit:
+named `top`, and a class with a static method and a nested class, beside a small
+`src/util.py` (the fixture of the CLI tests), the first run indexes the commit:
 
 ```console
 $ montjoie defs src/shop.py
-indexed 1 files (1 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules
+indexed 2 files (2 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules, 0 ignored
 src/shop.py                 module    97ac37aee339
 src/shop.py:LIMIT           constant  9dd08388c23e
 src/shop.py:top             function  ef674d8f0473
@@ -106,9 +106,10 @@ trees, so a function deleted and later restored counts as unchanged. Each defini
 lands in one section: added, removed, changed (its body, or only its identifiers),
 reordered (a container whose members changed order), or moved or renamed with its content
 identical. A changed or reordered definition that was somewhere else says where (`, was
-ADDRESS`). A moved definition whose text differs only by names renamed elsewhere is
-marked `(references updated)`, since the syntax alone cannot show that a name such as
-`x.run` still means the same thing. A definition that went with its class or file and
+ADDRESS`). A moved or renamed definition whose text differs only by renamed names, its
+own rename included (a call to itself, or to anything else of that name, that follows
+it), is marked `(references updated)`, since the syntax alone cannot show that a name
+such as `x.run` still means the same thing. A definition that went with its class or file and
 kept its own name is not listed as moved, the container is; a method renamed in a file
 that moved is listed itself. Definitions that stayed where they were (or went with
 their container) and whose only change is a reference to something renamed are counted,
@@ -175,7 +176,8 @@ indexed history: 1 commits (1 processed, 0 already done), 10 events
 ```
 
 All six take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
-find the repository from another directory. `defs` and `show` first index the commit
+find the repository from another directory. `--store PATH` and `--ignore-file PATH` are
+relative to the current directory, not to `-C DIR`. `defs` and `show` first index the commit
 and report it on stderr; `index`, `lineage`, `diff` and `dupes` report the history they
 indexed. In human output and in messages, control characters in paths, names and source
 text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot add a line or send an
@@ -187,7 +189,23 @@ moves it. [`docs/store.md`](docs/store.md) says what it holds and what makes it 
 
 ### Known limits
 
-Files over 1 MB (1,048,576 bytes) are skipped and counted. Within that limit, some
+Files over 1 MB (1,048,576 bytes) are skipped and counted. The history commands treat
+such a file as absent: when a file grows past the limit its definitions read as deleted
+(`lineage`) or removed (`diff`), and as created again if it shrinks back.
+
+Renames are matched by name, not by language. In a commit that renames something in one
+language, the same change of name in a file of another language reads as "references
+updated".
+
+`lineage`, `diff` and `dupes` do not show the `partial` flag of a definition some of
+whose source failed to parse; `defs` and `show` do.
+
+The pass that links renamed and edited definitions by similarity keeps the 64 best
+candidates of each definition. Where more than 64 definitions on each side of a commit
+all resemble one another (generated code, say), some of them are left as created and
+deleted where a longer search would have guessed a link.
+
+Within the size limit, some
 hostile inputs are slow, because time grows faster than linearly inside the parser
 libraries (tree-sitter's query cursor, and the Haskell grammar's layout scanner):
 

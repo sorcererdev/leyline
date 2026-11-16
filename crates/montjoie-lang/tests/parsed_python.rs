@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use montjoie_lang::{
-    Budget, Hash, Idents, Language, ParsedFile, Renames, analyze, module_names, normalized_text,
-    parse_file,
+    Budget, Hash, Idents, Language, ParsedFile, Renames, analyze, module_names,
+    node_finding_steps_on_this_thread, normalized_text, parse_file,
 };
 
 fn py() -> &'static Language {
@@ -256,16 +256,20 @@ fn asking_about_every_definition_of_a_large_file_scales() {
     let p = parse_file(py(), src.as_bytes(), Budget::unlimited()).unwrap();
     assert_eq!(p.defs().defs.len(), n + 1);
     let renames = names(&[("x", "y")]);
-    let start = std::time::Instant::now();
+    // Work, not time: the nodes looked at to find each definition's nodes again in
+    // the tree. Three questions a definition, each a few steps from the root, however
+    // many definitions the file has.
+    let before = node_finding_steps_on_this_thread();
     for i in 0..=n {
         assert!(matches!(p.shape_under(i, &renames), Ok(Some(_))));
         assert!(matches!(p.identifiers(i), Ok(Some(_))));
         assert!(matches!(p.shingles(i), Ok(Some(_))));
     }
-    let elapsed = start.elapsed();
+    let steps = node_finding_steps_on_this_thread() - before;
+    eprintln!("{steps} steps to find the nodes of {n} definitions, three times each");
     assert!(
-        elapsed < std::time::Duration::from_secs(5),
-        "{n} definitions took {elapsed:?}"
+        steps <= 3 * 8 * (n as u64 + 1),
+        "{steps} steps to find the nodes of {n} definitions"
     );
 }
 

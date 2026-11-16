@@ -132,8 +132,10 @@ already done), E events`, followed by `; the history is shallow` when it is. Wit
 
 `TARGET` is resolved among the definitions at `REV` (default `HEAD`) as for `show`
 (exit code 2 for none or several), after indexing the history reachable from `REV`. The
-events are those of the definition's lineage at `REV` and its ancestors, oldest first;
-an edit on a branch not merged into `REV` is not among them. `--all` has no effect on
+events are those of the definition's lineage at `REV` and its ancestors, in the order
+the history is walked: every commit after its parents, so oldest first along any one
+line of history; commits on two branches are not ordered by their dates. An edit on a
+branch not merged into `REV` is not among them. `--all` has no effect on
 JSON, which always carries every event.
 
 ```json
@@ -179,7 +181,17 @@ JSON, which always carries every event.
 
 A `deleted` event in the list of a definition that exists at `REV` was made on a branch
 whose deletion a later merge did not keep; the human output says so (`deleted on a
-branch; a merge kept it`).
+branch; a merge kept it`). A definition deleted on one branch, kept by a merge and
+deleted again later has two `deleted` events.
+
+A merge records only what no parent already says. One that takes one side's version of
+a definition records nothing for it, so the last `moved` or `renamed` event before the
+merge can name an address the definition has since left (the other side's): the
+`address` at the top is where it is at `REV`.
+
+A function that calls itself and is renamed has `renamed` and no content event of its
+own: its text differs only by its own new name. (`diff` lists it under `moved` with
+`references_updated: true`.)
 
 Events of one commit come in the order they were recorded. The human output shows the
 same events, leaving out `references_updated`, `members_changed` and `moved_with_parent`
@@ -240,7 +252,8 @@ JSON, which always lists every definition.
 Only the language files that differ between `A` and `B` take part. Definitions at `A`
 and `B` that share a lineage are paired; the definitions left over are matched between
 the two trees as one commit is matched against its parent. Each definition of either
-end is in at most one list, chosen by the first rule that applies:
+end is in at most one list, chosen by the first rule that applies (so a container whose
+content changed and whose members were reordered is listed once, under `changed`):
 
 - `added`: addresses at `B` of the definitions nothing at `A` continues; `removed`:
   addresses at `A` of the definitions nothing at `B` continues.
@@ -356,7 +369,8 @@ engine decide the normalised text; any change to them that changes a hash comes 
 Every command takes these, before or after its name:
 
 - `--ignore-file PATH`: leave out the files whose paths, from the root of the repository,
-  match the patterns in `PATH`, in gitignore syntax (`!` negates, a leading `/` anchors
+  match the patterns in `PATH` (relative to the current directory, not to `-C DIR`), in
+  gitignore syntax (`!` negates, a leading `/` anchors
   to the root, a trailing `/` matches a directory and everything under it, `#` starts a
   comment). Without it, `.montjoie/ignore` at the root of the working tree is read when it
   exists; a bare repository has none. A file that cannot be read, or holds a pattern that

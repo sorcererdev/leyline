@@ -6,7 +6,7 @@ use gix::objs::tree::EntryKind;
 
 use montjoie_store::Oid;
 
-use crate::{Error, IgnoreSet, git_err};
+use crate::{Error, IgnoreSet, MAX_FILE_BYTES, git_err};
 
 /// A commit's object id.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -279,6 +279,15 @@ impl Repo {
     pub(crate) fn blob_size(&self, blob: &BlobId) -> Result<u64, Error> {
         let id = to_gix(&blob.0)?;
         Ok(self.local().find_header(id).map_err(git_err)?.size())
+    }
+
+    /// The blob, unless it is over [`MAX_FILE_BYTES`], which makes the file count as
+    /// absent: the one place that says so, for the history walk and the diff.
+    pub(crate) fn within_limit(&self, blob: Option<BlobId>) -> Result<Option<BlobId>, Error> {
+        match blob {
+            Some(b) if self.blob_size(&b)? <= MAX_FILE_BYTES => Ok(Some(b)),
+            _ => Ok(None),
+        }
     }
 
     /// A handle for the calling thread.

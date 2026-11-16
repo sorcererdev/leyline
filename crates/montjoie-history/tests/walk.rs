@@ -409,7 +409,8 @@ fn a_renamed_directory_is_deletes_plus_adds() {
 
 #[test]
 fn a_file_beside_a_directory_of_the_same_prefix_sorts_by_path() {
-    // Git orders the entries `a` (as `a/`) and `a.b`; the paths sort the other way.
+    // Git orders a tree's entries `a.b`, then the directory `a` (compared as `a/`), and
+    // the paths `a.b` and `a/c` sort the same way: the result is in path order.
     let (r, a, b) = two_commits(
         |r| {
             r.write("a.b", "1");

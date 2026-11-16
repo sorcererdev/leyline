@@ -18,8 +18,8 @@ use rayon::prelude::*;
 
 use crate::lineage::check_state;
 use crate::{
-    BlobId, CommitId, Error, GivenPair, MAX_FILE_BYTES, MatchError, Options, Origin, Repo, Side,
-    SideFile, index_history, lineages_at, match_with,
+    BlobId, CommitId, Error, GivenPair, MatchError, Options, Origin, Repo, Side, SideFile,
+    index_history, lineages_at, match_with,
 };
 
 /// What differs between two commits. Every list is sorted by address; each definition
@@ -101,14 +101,6 @@ struct Present {
     lang: &'static Language,
 }
 
-/// The blob, unless it is over the size limit, which makes the file count as absent.
-fn within_limit(repo: &Repo, blob: Option<BlobId>) -> Result<Option<BlobId>, Error> {
-    match blob {
-        Some(b) if repo.blob_size(&b)? <= MAX_FILE_BYTES => Ok(Some(b)),
-        _ => Ok(None),
-    }
-}
-
 /// The language files that differ between `a` and `b`, each side in path order.
 fn changed_files(
     repo: &Repo,
@@ -128,8 +120,8 @@ fn changed_files(
             blob,
             lang,
         };
-        old.extend(within_limit(repo, change.old)?.map(present));
-        new.extend(within_limit(repo, change.new)?.map(present));
+        old.extend(repo.within_limit(change.old)?.map(present));
+        new.extend(repo.within_limit(change.new)?.map(present));
     }
     Ok((old, new))
 }

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use montjoie_history::{CommitId, Error, events_at};
+use montjoie_history::{CommitId, Error, events_at, names_at};
 use montjoie_lang::address;
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
 
@@ -50,14 +50,33 @@ fn from_address(e: &Event) -> Option<String> {
     e.from.as_ref().map(|(path, name)| address(path, name))
 }
 
-/// The last `.`-separated segment of a definition's name.
-fn last_segment(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
+/// A definition's own name and its container's name before and after an event that
+/// changed its address, as the engine has them: names are never split here (an
+/// operator's name can hold a `.`). `None` on a side the engine cannot answer for.
+#[derive(Default)]
+struct Names {
+    old: Option<(String, String)>,
+    new: Option<(String, String)>,
 }
 
-/// The name of what contains a definition: its name without the last segment.
-fn container(name: &str) -> &str {
-    name.rsplit_once('.').map_or("", |(parent, _)| parent)
+/// The [`Names`] of a `renamed` or `moved` event: after it, in the event's commit;
+/// before it, in that commit's first parent, which the event's `from` is about.
+fn names(env: &Env, store: &SqliteStore, e: &Event) -> Result<Names, Failure> {
+    if !matches!(e.kind, EventKind::Renamed | EventKind::Moved) {
+        return Ok(Names::default());
+    }
+    let commit = CommitId(e.commit.clone());
+    let new = names_at(&env.repo, store, &commit, &e.path, &e.name)?;
+    let first = store
+        .commit_parents(&e.commit)?
+        .and_then(|(parents, _)| parents.into_iter().next());
+    let old = match (&e.from, first) {
+        (Some((path, name)), Some(parent)) => {
+            names_at(&env.repo, store, &CommitId(parent), path, name)?
+        }
+        _ => None,
+    };
+    Ok(Names { old, new })
 }
 
 /// Where `source` lived when `e` copied it: its address after its last event before the
@@ -77,7 +96,7 @@ fn copy_source(
 }
 
 /// What happened, as one line of text.
-fn describe(e: &Event, copied: Option<&str>) -> String {
+fn describe(e: &Event, copied: Option<&str>, names: &Names) -> String {
     let mut text = match e.kind {
         EventKind::Created => match copied {
             Some(from) => format!("created as {}, copied from {from}", event_address(e)),
@@ -95,13 +114,21 @@ fn describe(e: &Event, copied: Option<&str>) -> String {
         EventKind::ReferencesUpdated => "references updated".to_string(),
         EventKind::MembersChanged => "members changed".to_string(),
         EventKind::Renamed => {
-            let old = e.from.as_ref().map_or("", |(_, n)| last_segment(n));
-            format!("renamed {old} -> {}", last_segment(&e.name))
+            // The own names; the whole names where the engine cannot tell them.
+            let old = match (&names.old, &e.from) {
+                (Some((own, _)), _) => own.as_str(),
+                (None, Some((_, name))) => name.as_str(),
+                (None, None) => "",
+            };
+            let new = names.new.as_ref().map_or(e.name.as_str(), |(own, _)| own);
+            format!("renamed {old} -> {new}")
         }
-        EventKind::Moved => match &e.from {
+        EventKind::Moved => match (&e.from, &names.old, &names.new) {
             // Only the file changed: its path is enough. A change of container (another
             // class, or none) needs the whole address.
-            Some((path, name)) if *path != e.path && container(name) == container(&e.name) => {
+            (Some((path, _)), Some((_, was_in)), Some((_, is_in)))
+                if *path != e.path && was_in == is_in =>
+            {
                 format!("moved to {}", e.path)
             }
             _ => format!("moved to {}", event_address(e)),
@@ -188,11 +215,12 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
         if quiet && !all && e.guess.is_none() {
             continue;
         }
+        let names = names(env, &store, e)?;
         out.push_str(&format!(
             "{}  {}  {}\n",
             date(times[&e.commit]),
             e.commit.short(),
-            clean(&describe(e, copied.as_deref()))
+            clean(&describe(e, copied.as_deref(), &names))
         ));
     }
     Ok(out)

@@ -22,7 +22,7 @@ pub use extract::{Definition, FileDefs, analyze, analyze_within};
 pub use hash::Hash;
 pub use members::{container, container_name, own_name, whole_sizes};
 pub use normalize::{Idents, held_bytes_on_this_thread, normalized_text};
-pub use parsed::{ParsedFile, parse_file};
+pub use parsed::{ParsedFile, node_finding_steps_on_this_thread, parse_file};
 pub use registry::{Language, all, by_name, for_path};
 pub use renames::{Renames, module_names};
 pub use similarity::{SHINGLE, similarity};
