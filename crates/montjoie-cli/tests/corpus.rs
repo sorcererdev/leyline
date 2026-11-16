@@ -725,28 +725,7 @@ impl Indexed {
     fn judge(&self, f: &Fact) -> Verdict {
         let parent = format!("{}^1", f.commit);
         let brought = self.brought_by(&f.commit);
-        let lines = |events: &[Ev]| {
-            events
-                .iter()
-                .map(|e| format!("      {e}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let incorrect = |unmarked: bool, detail: String| Verdict {
-            correct: false,
-            unmarked_wrong_link: unmarked,
-            detail,
-        };
-        // Whether the links among `events` that `commit` brings carry no guess, or no
-        // link explains why the lineage goes on: either way the engine linked without
-        // marking it.
-        let unmarked = |events: &[Ev]| {
-            let links: Vec<&Ev> = events
-                .iter()
-                .filter(|e| brought.contains(&e.commit) && e.from.is_some())
-                .collect();
-            links.is_empty() || links.iter().any(|e| e.guess.is_none())
-        };
+        let unmarked = |events: &[Ev]| unmarked(events, &brought);
         match f.kind.as_str() {
             "continues" => {
                 let from = self.lineage_of(&f.from, &parent);
@@ -810,40 +789,115 @@ impl Indexed {
                     return incorrect(false, "    from: no such definition".to_string());
                 };
                 let events = self.events_of_lineage(&lineage, &f.commit);
-                let deleted_here = events
-                    .iter()
-                    .any(|e| e.kind == "deleted" && brought.contains(&e.commit));
-                // And it is really gone: a deletion on a branch that the merge did not
-                // keep leaves the lineage on a definition of the commit.
                 let holder = self.holder_of(&lineage, &f.commit);
-                if let Some(address) = &holder {
-                    return incorrect(
-                        false,
-                        format!(
-                            "    from's lineage {lineage} is at {address} in the commit:\n{}",
-                            lines(&events)
-                        ),
-                    );
-                }
-                if deleted_here {
-                    Verdict {
-                        correct: true,
-                        unmarked_wrong_link: false,
-                        detail: String::new(),
-                    }
-                } else {
-                    incorrect(
-                        unmarked(&events),
-                        format!(
-                            "    events of from's lineage {lineage} seen from the commit:\n{}",
-                            lines(&events)
-                        ),
-                    )
-                }
+                deleted_verdict(&lineage, &events, &brought, holder.as_deref())
             }
             other => panic!("unknown kind {other}"),
         }
     }
+}
+
+fn incorrect(unmarked: bool, detail: String) -> Verdict {
+    Verdict {
+        correct: false,
+        unmarked_wrong_link: unmarked,
+        detail,
+    }
+}
+
+fn lines(events: &[Ev]) -> String {
+    events
+        .iter()
+        .map(|e| format!("      {e}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether the links among `events` that the fact's commit brings (`brought`) carry no
+/// guess, or no link explains why the lineage goes on: either way the engine linked
+/// without marking it.
+fn unmarked(events: &[Ev], brought: &BTreeSet<String>) -> bool {
+    let links: Vec<&Ev> = events
+        .iter()
+        .filter(|e| brought.contains(&e.commit) && e.from.is_some())
+        .collect();
+    links.is_empty() || links.iter().any(|e| e.guess.is_none())
+}
+
+/// The verdict on a `deleted` fact: `events` are those of the lineage the definition
+/// had in the commit's first parent, seen from the commit; `brought` the commits the
+/// fact covers; `holder` the address the lineage is at in the commit, if it is on a
+/// definition there.
+fn deleted_verdict(
+    lineage: &str,
+    events: &[Ev],
+    brought: &BTreeSet<String>,
+    holder: Option<&str>,
+) -> Verdict {
+    let deleted_here = events
+        .iter()
+        .any(|e| e.kind == "deleted" && brought.contains(&e.commit));
+    // And it is really gone. A lineage still on a definition of the commit was linked
+    // on, which must carry the guess mark; unless a commit the fact covers deleted it,
+    // for then a merge kept what a branch deleted, and no link of the engine's did it.
+    if let Some(address) = holder {
+        return incorrect(
+            !deleted_here && unmarked(events, brought),
+            format!(
+                "    from's lineage {lineage} is at {address} in the commit:\n{}",
+                lines(events)
+            ),
+        );
+    }
+    if deleted_here {
+        Verdict {
+            correct: true,
+            unmarked_wrong_link: false,
+            detail: String::new(),
+        }
+    } else {
+        incorrect(
+            unmarked(events, brought),
+            format!(
+                "    events of from's lineage {lineage} seen from the commit:\n{}",
+                lines(events)
+            ),
+        )
+    }
+}
+
+/// The harness's own judgement of a `deleted` fact, on events written here: no corpus
+/// is needed. The commit brings `c1`; `c0` is before it.
+#[test]
+fn a_deleted_fact_whose_definition_was_linked_on_is_judged() {
+    let ev = |commit: &str, kind: &str, from: Option<&str>, guess: Option<f64>| Ev {
+        commit: format!("{commit}{}", "0".repeat(38)),
+        kind: kind.to_string(),
+        address: "a.py:f".to_string(),
+        from: from.map(str::to_string),
+        guess,
+    };
+    let brought = BTreeSet::from([ev("c1", "", None, None).commit]);
+    let created = || ev("c0", "created", None, None);
+    let verdict = |events: &[Ev], holder: Option<&str>| {
+        let v = deleted_verdict("abc", events, &brought, holder);
+        (v.correct, v.unmarked_wrong_link)
+    };
+    // Deleted at the commit and on no definition of it: the fact holds.
+    let gone = [created(), ev("c1", "deleted", None, None)];
+    assert_eq!(verdict(&gone, None), (true, false));
+    // Linked on to another definition with no guess mark: wrong, and an unmarked link.
+    let renamed = [created(), ev("c1", "renamed", Some("a.py:f"), None)];
+    assert_eq!(verdict(&renamed, Some("a.py:g")), (false, true));
+    // Still on a definition and no link at all brought by the commit: the same.
+    assert_eq!(verdict(&[created()], Some("a.py:f")), (false, true));
+    // Linked on as a guess: wrong, but marked.
+    let guessed = [created(), ev("c1", "renamed", Some("a.py:f"), Some(0.7))];
+    assert_eq!(verdict(&guessed, Some("a.py:g")), (false, false));
+    // Deleted on a branch and kept by the merge: wrong, and no link of the engine's.
+    assert_eq!(verdict(&gone, Some("a.py:f")), (false, false));
+    // On no definition and no `deleted` brought by the commit: wrong, and unexplained.
+    assert_eq!(verdict(&[created()], None), (false, true));
 }
 
 fn fact_line(f: &Fact) -> String {
@@ -903,9 +957,15 @@ const PINNED_FAILURES: &[(&str, &str, &str)] = &[
 /// and Olifant 14/16. The second is met, and asserted here on both halves of both
 /// corpora: for a `continues` fact answered wrongly, `to` continuing something other
 /// than `from` with no guess among the events the commit brings is such a link, and so
-/// is a `created` or `deleted` fact's definition linked on without one. A `deleted` fact
-/// holds only when the lineage is on no definition of the commit. This test pins the measured state rather than the bar: it asserts that the
-/// facts answered wrongly are exactly `PINNED_FAILURES`, and prints each ratio with
+/// is a `created` or `deleted` fact's definition linked on without one. For a `deleted`
+/// fact that is its lineage still on a definition of the commit, or on none with no
+/// `deleted` among the events the commit brings (`deleted_verdict`, which has a test of
+/// its own); a lineage that a commit the fact covers deleted and the merge kept is a
+/// wrong answer and no link. A `deleted` fact holds only when the lineage is on no
+/// definition of the commit.
+///
+/// This test pins the measured state rather than the bar: it asserts that the facts
+/// answered wrongly are exactly `PINNED_FAILURES`, and prints each ratio with
 /// `bar 0.90: MET` or `NOT MET` without asserting it. Changing the bar, or accepting
 /// this result, is the owner's decision. The held-out facts have now been seen, so a
 /// fair re-measurement after more matcher work needs fresh held-out facts.
