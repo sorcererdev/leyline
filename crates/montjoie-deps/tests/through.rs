@@ -152,8 +152,14 @@ fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
     };
     let deps_a = deps(&repo, store_dir.path(), &program, &c1, at_a);
     let deps_b = deps(&repo, store_dir.path(), &program, &c2, at_b);
+    // `through_dependency` takes ends asked alike: to show what asking only the first
+    // with the renames would give, the second's plain hashes stand in for its renamed.
+    let mut asked_b = deps_b.clone();
+    if let Renamed::FirstOnly = renamed {
+        asked_b.meanings_renamed = Some(asked_b.meanings.clone());
+    }
     Run {
-        through: through_dependency(&deps_a, &deps_b, &diff),
+        through: through_dependency(&deps_a, &asked_b, &diff),
         diff,
         deps_a,
         deps_b,
@@ -1042,4 +1048,19 @@ fn a_distrusted_reference_is_no_cause() {
     assert_eq!(r.deps_b.graph.distrusted, 1);
     r.assert_compared("b.py:g", "b.py:g");
     assert_eq!(r.through, nothing());
+}
+
+/// Ends asked differently, one under renames and the other not, are a caller's error.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "both ends are asked with the same renames")]
+fn ends_asked_differently_are_refused() {
+    let tree = Tree {
+        files: &[("a.py", F), ("b.py", G)],
+        refs: &[G_CALLS_F],
+    };
+    let r = run_with(&tree, None, Renamed::Neither);
+    let mut a = r.deps_a.clone();
+    a.meanings_renamed = Some(a.meanings.clone());
+    through_dependency(&a, &r.deps_b, &r.diff);
 }

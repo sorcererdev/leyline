@@ -106,9 +106,10 @@ fn a_foreign_database_is_refused() {
     conn.execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (1);")
         .unwrap();
     drop(conn);
+    // Named by the file's name alone: the reason reaches output that holds no path.
     assert!(matches!(
         SqliteDepsStore::open(&other),
-        Err(StoreError::Foreign(_))
+        Err(StoreError::Foreign(name)) if name == "other.db"
     ));
     let conn = rusqlite::Connection::open(&other).unwrap();
     let n: i64 = conn
@@ -122,6 +123,13 @@ fn a_foreign_database_is_refused() {
         SqliteDepsStore::open(&store),
         Err(StoreError::Foreign(_))
     ));
+}
+
+#[test]
+fn the_file_is_named_without_its_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let deps = SqliteDepsStore::open(&dir.path().join("x").join("store.deps.db")).unwrap();
+    assert_eq!(deps.file_name(), "store.deps.db");
 }
 
 #[test]

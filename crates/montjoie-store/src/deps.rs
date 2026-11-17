@@ -25,6 +25,9 @@ pub trait DepsStore {
     fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError>;
     /// The first entry for a key is kept.
     fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError>;
+    /// The file's name without its directory, as errors name it: never an absolute
+    /// path, which must not reach an output that can be compared between machines.
+    fn file_name(&self) -> String;
 }
 
 /// The dependency file's schema version. A file with any other version is deleted and

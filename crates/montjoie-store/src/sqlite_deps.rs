@@ -28,6 +28,8 @@ CREATE TABLE positions (
 /// The dependency cache as a SQLite file.
 pub struct SqliteDepsStore {
     conn: Connection,
+    /// The file's name, without its directory.
+    name: String,
 }
 
 impl SqliteDepsStore {
@@ -67,8 +69,17 @@ impl SqliteDepsStore {
             tx.pragma_update(None, "user_version", DEPS_SCHEMA_VERSION)?;
         }
         tx.commit()?;
-        Ok(SqliteDepsStore { conn })
+        Ok(SqliteDepsStore {
+            conn,
+            name: file_name(path),
+        })
     }
+}
+
+/// `path`'s last component, or the whole of it when it has none.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| path.display().to_string(), |n| n.display().to_string())
 }
 
 /// Whether the existing file can be used as is. `Ok(false)` means it is a dependency
@@ -80,7 +91,8 @@ fn is_current(conn: &Connection, path: &Path) -> Result<bool, StoreError> {
         if tables == 0 && app_id == 0 {
             return Ok(true); // brand new or empty; `open` creates the schema
         }
-        return Err(StoreError::Foreign(path.display().to_string()));
+        // By its name alone: the reason reaches output that must not hold a path.
+        return Err(StoreError::Foreign(file_name(path)));
     }
     let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     Ok(version == DEPS_SCHEMA_VERSION)
@@ -104,6 +116,10 @@ impl DepsStore for SqliteDepsStore {
             )
             .optional()
             .map_err(read_err)
+    }
+
+    fn file_name(&self) -> String {
+        self.name.clone()
     }
 
     fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {

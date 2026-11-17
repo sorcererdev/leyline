@@ -217,6 +217,31 @@ fn a_failing_version_command_is_failed() {
     assert_eq!(err.reason(), "scip-python failed: no such option");
 }
 
+/// A scratch directory that is not empty is the engine's failure, not the indexer's,
+/// and is named by its own name.
+#[test]
+fn a_scratch_directory_that_is_not_empty_is_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = fake_indexer(dir.path(), &[]);
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("left"), "").unwrap();
+    let err = run(
+        python_config(),
+        &found(&fake),
+        &tree,
+        &scratch,
+        Duration::from_secs(30),
+    )
+    .unwrap_err();
+    assert_eq!(err.status(), "unavailable");
+    assert_eq!(
+        err.reason(),
+        "the dependency directory cannot be used: the scratch directory scratch is not empty"
+    );
+    assert!(!dir.path().join("runs.log").exists());
+}
+
 #[test]
 fn runs_the_fake_and_reads_its_index() {
     let dir = tempfile::tempdir().unwrap();

@@ -404,9 +404,14 @@ fn a_failed_export_is_unavailable_and_leaves_nothing() {
     let outer = literal_tree(r, &[(b"40000", b"..", &inner)]);
     let commit = s.resolve(&r.git(&["commit-tree", &outer, "-m", "crafted"]));
     let result = s.at(&commit, &Options::default(), true, None).unwrap();
-    assert!(
-        matches!(&result, Err(Unavailable::Failed { reason, .. }) if reason.contains("export")),
-        "{result:?}"
+    // The engine's failure, not the indexer's, said once and with no path.
+    assert_eq!(
+        result,
+        Err(Unavailable::Local {
+            reason: "the tree could not be exported: the tree has an entry named \"..\", \
+                     which is not exported"
+                .to_string()
+        })
     );
     assert_eq!(s.runs(), 0);
     assert!(!s.is_stored(&commit));
@@ -478,6 +483,29 @@ fn the_indexer_is_shown_only_the_source_files() {
     assert_eq!(files, ["./a.py", "./b.pyi"]);
 }
 
+/// A lock that cannot be taken is the engine's failure, named by the lock file's name.
+#[test]
+fn a_lock_that_cannot_be_taken_is_local() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let tree = s.git_repo().tree_id(&commit).unwrap().to_hex();
+    // A directory where the lock file goes: it cannot be opened for writing.
+    std::fs::create_dir_all(s.dir().join(format!("lock-{tree}"))).unwrap();
+    let result = s.at(&commit, &Options::default(), true, None).unwrap();
+    let Err(why @ Unavailable::Local { .. }) = &result else {
+        panic!("{:?}", result.map(|_| ()))
+    };
+    let message = why.reason();
+    let prefix = format!("the dependency directory cannot be used: cannot lock lock-{tree}: ");
+    assert!(message.starts_with(&prefix), "{message}");
+    assert!(
+        !message.contains(&s.dir().display().to_string()),
+        "{message}"
+    );
+    assert_eq!(s.runs(), 0);
+    assert!(!s.is_stored(&commit));
+}
+
 #[test]
 fn an_ignored_target_is_text_and_costs_no_run() {
     let s = Setup::new(&[("k", index_ab())]);
@@ -544,6 +572,16 @@ fn renames_give_a_second_set_of_meanings() {
             true,
             Some(&Renames::default()),
         )
+        .unwrap()
+        .unwrap();
+    assert_eq!(none.meanings_renamed, None);
+    // So do renames of modules alone: only names written as text are rewritten.
+    let modules_only = Renames {
+        names: Default::default(),
+        modules: vec![("a".to_string(), "c".to_string())],
+    };
+    let none = s
+        .at(&commit, &Options::default(), true, Some(&modules_only))
         .unwrap()
         .unwrap();
     assert_eq!(none.meanings_renamed, None);
@@ -673,7 +711,9 @@ fn a_cached_entry_that_does_not_decode_names_the_dependency_file() {
         "{message}"
     );
     assert!(message.ends_with(reason.as_str()), "{message}");
-    assert!(message.contains("deps.db"), "{message}");
+    assert!(message.contains("store.deps.db"), "{message}");
+    // By its name: no path reaches the reason.
+    assert!(!message.contains('/'), "{message}");
     assert_eq!(s.runs(), 0);
 }
 
@@ -687,6 +727,10 @@ impl DepsStore for Unwritable {
 
     fn put_positions(&mut self, _: &DepsKey, _: &[u8]) -> Result<(), StoreError> {
         Err(StoreError::Invalid("refused by the test".to_string()))
+    }
+
+    fn file_name(&self) -> String {
+        self.0.file_name()
     }
 }
 

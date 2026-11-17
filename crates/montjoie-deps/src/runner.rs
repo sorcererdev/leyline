@@ -38,8 +38,13 @@ pub enum Unavailable {
     /// is known which one.
     OverFileBudget { path: Option<String>, seconds: f64 },
     /// The dependency file could not be opened, read or written; `reason` is the
-    /// store's error.
+    /// store's error, which names the file without its directory.
     Store { reason: String },
+    /// Something the engine itself does around the indexer failed: the tree could not
+    /// be exported, or the dependency directory could not be used (its lock, removing
+    /// what a run leaves). `reason` is the whole sentence, and names a file by its name
+    /// in the dependency directory, never by an absolute path.
+    Local { reason: String },
 }
 
 impl Unavailable {
@@ -83,6 +88,7 @@ impl Unavailable {
             Unavailable::Store { reason } => {
                 format!("the dependency file cannot be used: {reason}")
             }
+            Unavailable::Local { reason } => reason.clone(),
         }
     }
 }
@@ -244,7 +250,8 @@ fn version(
 ///
 /// A spawn error, a non-zero exit, or a missing or empty index is `Failed`, with the
 /// last non-empty line of the program's error output when it has one. After `budget`
-/// the program is killed and the result is `OverBudget`.
+/// the program is killed and the result is `OverBudget`. A scratch directory that is
+/// not empty, or cannot be emptied, is `Local`, naming it by its own name.
 pub fn run(
     config: &DepsConfig,
     found: &Found,
@@ -266,19 +273,27 @@ pub fn run(
         .map_err(|e| failed(e.to_string()))?
         .next()
         .is_none();
+    let name = scratch.file_name().map_or_else(
+        || scratch.display().to_string(),
+        |n| n.display().to_string(),
+    );
     if !is_empty {
-        return Err(failed(format!(
-            "the scratch directory {} is not empty",
-            scratch.display()
-        )));
+        return Err(Unavailable::Local {
+            reason: format!(
+                "the dependency directory cannot be used: the scratch directory {name} is \
+                 not empty"
+            ),
+        });
     }
     let result = run_in(config, found, tree_dir, scratch, budget);
     let emptied = empty(scratch);
     match (result, emptied) {
-        (Ok(_), Err(e)) => Err(failed(format!(
-            "cannot empty the scratch directory {}: {e}",
-            scratch.display()
-        ))),
+        (Ok(_), Err(e)) => Err(Unavailable::Local {
+            reason: format!(
+                "the dependency directory cannot be used: cannot empty the scratch directory \
+                 {name}: {e}"
+            ),
+        }),
         (result, _) => result,
     }
 }

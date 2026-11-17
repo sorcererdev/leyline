@@ -67,7 +67,9 @@ struct Pair {
 /// A pair is affected when the `meaning` of its definition at `b` differs from that at
 /// `a`, each end's taken from its `meanings_renamed` when it has them: both ends are
 /// asked with the diff's renames when there are any, so that a name left as text that
-/// a rename touched is written alike at both. A definition the diff lists
+/// a rename touched is written alike at both. A caller must ask both ends alike, with
+/// the same renames or with none: one end hashed under renames and the other not would
+/// list what did not change. A definition the diff lists
 /// as changed or added is a cause, never affected. The causes of an affected
 /// definition are found at `b`, breadth first along what each definition refers to: a
 /// changed or added target is a cause and the walk stops there; an affected target is
@@ -82,6 +84,14 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
         .chain(diff.added.iter().map(String::as_str))
         .collect();
     let is_cause = |d: DefId| causes.contains(b.graph.defs[d as usize].address.as_str());
+    // An end with no definition (a language with files at one end only) has nothing to
+    // compare, however it was asked.
+    debug_assert!(
+        a.graph.defs.is_empty()
+            || b.graph.defs.is_empty()
+            || a.meanings_renamed.is_some() == b.meanings_renamed.is_some(),
+        "both ends are asked with the same renames"
+    );
     let before = a.meanings_renamed.as_ref().unwrap_or(&a.meanings);
     let after = b.meanings_renamed.as_ref().unwrap_or(&b.meanings);
     let affected: BTreeMap<DefId, Pair> = pairs(a, b, diff)

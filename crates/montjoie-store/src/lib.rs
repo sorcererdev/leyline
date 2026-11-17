@@ -93,12 +93,13 @@ pub enum StoreError {
     Foreign(String),
     #[error("stored data is invalid: {0}; the store is a cache: delete it, or pass --store")]
     Corrupt(String),
-    /// An entry of the dependency file, not the store, is invalid.
+    /// An entry of the dependency file, not the store, is invalid. `file` is the
+    /// dependency file's name, without its directory.
     #[error(
-        "the dependency file beside the store is invalid: {0}; it is a cache: delete that \
-         file (the store's file name with the extension deps.db), not the store"
+        "the dependency file {file} beside the store is invalid: {why}; it is a cache: \
+         delete that file, not the store"
     )]
-    CorruptDeps(String),
+    CorruptDeps { file: String, why: String },
     /// A record handed to the store that it refuses to write.
     #[error("invalid record: {0}")]
     Invalid(String),

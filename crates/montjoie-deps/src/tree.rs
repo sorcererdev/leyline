@@ -57,7 +57,7 @@ pub struct TreeDeps {
     pub graph: Graph,
     /// Index for index with `graph.defs`.
     pub meanings: Vec<Hash>,
-    /// The same under [`Ask::renames`], when given and not empty.
+    /// The same under [`Ask::renames`], when given and its renamed names are not empty.
     pub meanings_renamed: Option<Vec<Hash>>,
 }
 
@@ -152,16 +152,13 @@ pub fn deps_at<D: DepsStore>(
     let store_failed = |e: StoreError| Unavailable::Store {
         reason: e.to_string(),
     };
-    let positions = match stored(deps, &key, dir) {
+    let positions = match stored(deps, &key) {
         Err(e) => return Ok(Err(store_failed(e))),
         Ok(Some(positions)) => positions,
         Ok(None) if !ask.run => return Ok(Err(Unavailable::NotStored)),
         Ok(None) => {
-            let failed = |reason: String| Unavailable::Failed {
-                indexer: config.indexer.clone(),
-                reason: one_line(&reason),
-            };
-            let lock_path = dir.join(format!("lock-{}", key.tree.to_hex()));
+            let lock_name = format!("lock-{}", key.tree.to_hex());
+            let lock_path = dir.join(&lock_name);
             let lock = std::fs::create_dir_all(dir)
                 .and_then(|()| {
                     OpenOptions::new()
@@ -174,11 +171,12 @@ pub fn deps_at<D: DepsStore>(
             let _lock = match lock {
                 Ok(file) => file,
                 Err(e) => {
-                    let reason = format!("cannot lock {}: {e}", lock_path.display());
-                    return Ok(Err(failed(reason)));
+                    return Ok(Err(directory_unusable(format!(
+                        "cannot lock {lock_name}: {e}"
+                    ))));
                 }
             };
-            match stored(deps, &key, dir) {
+            match stored(deps, &key) {
                 Err(e) => return Ok(Err(store_failed(e))),
                 Ok(Some(positions)) => positions,
                 Ok(None) => {
@@ -213,22 +211,17 @@ pub fn deps_at<D: DepsStore>(
 }
 
 /// What `deps` has under `key`, decoded. An entry that does not decode is an error that
-/// names the dependency file, so that the right file is deleted.
-fn stored<D: DepsStore>(
-    deps: &D,
-    key: &DepsKey,
-    dir: &Path,
-) -> Result<Option<Positions>, StoreError> {
+/// names the dependency file by its name, so that the right file is deleted.
+fn stored<D: DepsStore>(deps: &D, key: &DepsKey) -> Result<Option<Positions>, StoreError> {
     let Some(bytes) = deps.positions(key)? else {
         return Ok(None);
     };
-    Positions::decode(&bytes).map(Some).map_err(|e| {
-        StoreError::CorruptDeps(format!(
-            "in {}, the entry for the tree {}: {e}",
-            dir.display(),
-            key.tree.to_hex()
-        ))
-    })
+    Positions::decode(&bytes)
+        .map(Some)
+        .map_err(|e| StoreError::CorruptDeps {
+            file: deps.file_name(),
+            why: format!("the entry for the tree {}: {e}", key.tree.to_hex()),
+        })
 }
 
 /// What the indexer says about the commit's tree, by position: the tree exported, the
@@ -247,23 +240,35 @@ fn indexed(
         indexer: config.indexer.clone(),
         reason: one_line(&reason),
     };
-    let export = dir.join(format!("export-{}", tree.to_hex()));
-    let scratch = dir.join(format!("scratch-{}", tree.to_hex()));
-    for d in [&export, &scratch] {
+    let export_name = format!("export-{}", tree.to_hex());
+    let scratch_name = format!("scratch-{}", tree.to_hex());
+    let (export, scratch) = (dir.join(&export_name), dir.join(&scratch_name));
+    let unremoved =
+        |name: &str, e: io::Error| directory_unusable(format!("cannot remove {name}: {e}"));
+    for (d, name) in [(&export, &export_name), (&scratch, &scratch_name)] {
         if let Err(e) = remove(d) {
-            return Ok(Err(failed(format!("cannot remove {}: {e}", d.display()))));
+            return Ok(Err(unremoved(name, e)));
         }
     }
     let exported = config.export_set();
     let include = |path: &str| exported.is_match(path);
     let ran = match repo.export_tree(commit, &export, &include, EXPORT_LIMITS) {
-        Err(e) => Err(failed(format!("the tree could not be exported: {e}"))),
+        Err(e) => {
+            // `export_tree` names paths from `dir`, which holds the export.
+            let why = match e {
+                Error::Export(why) | Error::Git(why) => why,
+                other => other.to_string(),
+            };
+            Err(Unavailable::Local {
+                reason: one_line(&format!("the tree could not be exported: {why}")),
+            })
+        }
         Ok(_) => run(config, found, &export, &scratch, budget),
     };
     let mut removed = Ok(());
-    for d in [&export, &scratch] {
+    for (d, name) in [(&export, &export_name), (&scratch, &scratch_name)] {
         if let Err(e) = remove(d) {
-            removed = removed.and(Err(failed(format!("cannot remove {}: {e}", d.display()))));
+            removed = removed.and(Err(unremoved(name, e)));
         }
     }
     let bytes = match ran.and_then(|bytes| removed.map(|()| bytes)) {
@@ -304,6 +309,13 @@ fn remove(path: &Path) -> io::Result<()> {
         Ok(_) => std::fs::remove_file(path),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
+    }
+}
+
+/// The dependency directory could not be used: its lock, or removing what a run leaves.
+fn directory_unusable(why: String) -> Unavailable {
+    Unavailable::Local {
+        reason: one_line(&format!("the dependency directory cannot be used: {why}")),
     }
 }
 
@@ -378,7 +390,8 @@ fn derive(
             &config.implied_members,
         )?;
         let plain = meanings(&tree, &graph, &config.binds, None)?;
-        let renamed = match renames.filter(|r| !r.is_empty()) {
+        // Only names written as text are rewritten: renamed modules alone change no hash.
+        let renamed = match renames.filter(|r| !r.names.is_empty()) {
             Some(r) => Some(meanings(&tree, &graph, &config.binds, Some(r))?),
             None => None,
         };
