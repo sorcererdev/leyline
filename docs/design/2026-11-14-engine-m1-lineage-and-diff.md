@@ -211,7 +211,7 @@ list of **events**, each tied to the commit that caused it:
 | deleted | no continuation found |
 
 One commit can produce several events for a lineage (moved, renamed and body changed).
-Any event may carry `guess` with a score (section 6, pass 3). An event that carries a
+Any event may carry `guess` with a score (section 6.3: pass 3 or the last pass). An event that carries a
 guess is never hidden, whatever its kind (part 2, final review).
 
 A renamed function that calls itself has no content event: its own name is written as
@@ -551,10 +551,10 @@ The physical schema is the builder's. It is documented, with no promise of stabi
 rebuild: a schema or normalisation version; the lineage parameters (the matcher's
 constants, the file-size limit, the ignore set, each language's data files, and an
 events version raised by any change that can alter a stored event, now 5 for pass 4 of
-section 6.3); and a shallow clone that was deepened. A change to a language's data files, with or without a new
-normalisation version, also drops that language's cached definitions (and with them
-every lineage) when the store is opened, so no command reads definitions extracted
-under the old files (final review, second round).
+section 6.3); and a shallow clone that was deepened. A change to a language's data
+files, with or without a new normalisation version, also drops that language's
+cached definitions (and with them every lineage) when the store is opened, so no
+command reads definitions extracted under the old files (final review, second round).
 
 ### 10.3 Repository layout and tooling
 

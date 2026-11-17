@@ -176,7 +176,7 @@ JSON, which always carries every event.
 - `renaming`: `[old, new]` pairs of identifiers, for `identifiers_changed`; otherwise `[]`.
 - `copied_from`: for `created`, the 32-hex lineage id of the definition it was copied
   from, or `null`.
-- `guess`: the score (0 to 1) when a guess linked the definition to its earlier self,
+- `guess`: the score (above 0, at most 1) when a guess linked the definition to its earlier self,
   else `null`.
 
 A guess can rest on a low score, well under the 0.55 at which the matcher links by
@@ -298,7 +298,7 @@ whose lineage was carried across by a guess supplies no rename, so a caller that
 a guessed rename is in `changed` with `identifiers_changed`.
 
 `guess`, in `changed`, `reordered`, `moved` and `references_updated`: when some link
-between the two versions is a guess, the lowest score among those guesses (0 to 1);
+between the two versions is a guess, the lowest score among those guesses (above 0, at most 1);
 otherwise `null`. The links are those the history recorded between the two commits (in
 the history of one and not the other) and, for definitions matched between the two
 trees, that match. The human output lists the definitions under `references_updated`

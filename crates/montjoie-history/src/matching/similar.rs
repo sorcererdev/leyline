@@ -1,6 +1,7 @@
-//! Step 6, the only pass that guesses: similarity of shingles for definitions, the
-//! overlap of direct members for containers with members (never their own text: a
-//! container's own text is its shell, which unrelated containers share).
+//! Step 6, the pass that guesses by similarity (the last pass also guesses, by what the
+//! users of a name did): similarity of shingles for definitions, the overlap of direct
+//! members for containers with members (never their own text: a container's own text
+//! is its shell, which unrelated containers share).
 //!
 //! Every pair that can reach its threshold is scored, and no other: a pair of different
 //! kinds never is, nor one with a tiny end. Multiset Jaccard over shingles is set

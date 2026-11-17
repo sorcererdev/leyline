@@ -89,8 +89,8 @@ pub struct Outcome {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Origin {
-    /// It continues an old definition; `guess` is the score, 0 to 1, when the link is a
-    /// guess.
+    /// It continues an old definition; `guess` is the score, above 0 and at most 1, when
+    /// the link is a guess.
     Continues {
         old_file: usize,
         old_index: usize,

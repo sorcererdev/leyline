@@ -804,8 +804,8 @@ impl Generator {
 
     /// A file put together by hand from every parent that has `path`: each name's
     /// definition as one of the parents has it, from as many parents as can be (a few
-    /// are left out), in an order of the merge's own. Half the time the order is a shuffle; otherwise it follows one
-    /// parent's order, with the definitions that parent lacks put anywhere, so that
+    /// are left out), in an order of the merge's own. Half the time the order is a shuffle; otherwise it
+    /// follows one parent's order, with the definitions that parent lacks put anywhere, so that
     /// some merges have an order one parent has whole. Returns the file and how many
     /// parents it draws on.
     fn rearranged(&mut self, trees: &[Tree], path: &'static str) -> (File, usize) {

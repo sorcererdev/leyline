@@ -1664,7 +1664,8 @@ struct LinkRow {
     commit: String,
     from: String,
     to: String,
-    /// The similarity score when the link was a guess; `None` when it was certain.
+    /// The score of the guess that made the link (pass 3's score for the pair, whichever
+    /// pass linked it); `None` when it was certain.
     guess: Option<f64>,
 }
 
@@ -1701,23 +1702,93 @@ fn without_carried(rows: Vec<LinkRow>) -> Vec<LinkRow> {
     rows.iter().filter(|r| !carried(r)).cloned().collect()
 }
 
-/// The links in `current` that `base` lacks, and the links in `base` that `current`
-/// lacks, by commit, from and to (a different score alone is neither). Each is sorted
-/// by commit, then `to`, then `from`.
-fn new_and_lost(base: &[LinkRow], current: &[LinkRow]) -> (Vec<LinkRow>, Vec<LinkRow>) {
+/// The links in `current` that `base` lacks, the links in `base` that `current` lacks,
+/// by commit, from and to, and the links both have whose guess differs (a different
+/// score, or a guess where the other had none): each as the base row and the current
+/// row. A link's guess is the lowest score among its rows, `None` when none has one.
+/// Each list is sorted by commit, then `to`, then `from`.
+fn new_and_lost(base: &[LinkRow], current: &[LinkRow]) -> LinkDifferences {
+    type Key = (String, String, String);
     let key = |r: &LinkRow| (r.commit.clone(), r.from.clone(), r.to.clone());
-    let only = |a: &[LinkRow], b: &[LinkRow]| {
-        let in_b: BTreeSet<_> = b.iter().map(key).collect();
-        let mut seen = BTreeSet::new();
-        let mut out: Vec<LinkRow> = a
-            .iter()
-            .filter(|r| !in_b.contains(&key(r)) && seen.insert(key(r)))
-            .cloned()
-            .collect();
-        out.sort_by(|x, y| (&x.commit, &x.to, &x.from).cmp(&(&y.commit, &y.to, &y.from)));
-        out
+    let by_key = |rows: &[LinkRow]| {
+        let mut map: BTreeMap<Key, LinkRow> = BTreeMap::new();
+        for r in rows {
+            match map.get_mut(&key(r)) {
+                None => {
+                    map.insert(key(r), r.clone());
+                }
+                Some(have) => {
+                    have.guess = match (have.guess, r.guess) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                }
+            }
+        }
+        map
     };
-    (only(current, base), only(base, current))
+    let (base, current) = (by_key(base), by_key(current));
+    let sorted = |mut rows: Vec<LinkRow>| {
+        rows.sort_by(|x, y| (&x.commit, &x.to, &x.from).cmp(&(&y.commit, &y.to, &y.from)));
+        rows
+    };
+    let only = |a: &BTreeMap<Key, LinkRow>, b: &BTreeMap<Key, LinkRow>| {
+        sorted(
+            a.iter()
+                .filter(|(k, _)| !b.contains_key(*k))
+                .map(|(_, r)| r.clone())
+                .collect(),
+        )
+    };
+    let mut rescored: Vec<(LinkRow, LinkRow)> = base
+        .iter()
+        .filter_map(|(k, b)| {
+            let c = current.get(k)?;
+            (b.guess != c.guess).then(|| (b.clone(), c.clone()))
+        })
+        .collect();
+    rescored
+        .sort_by(|x, y| (&x.0.commit, &x.0.to, &x.0.from).cmp(&(&y.0.commit, &y.0.to, &y.0.from)));
+    LinkDifferences {
+        new: only(&current, &base),
+        lost: only(&base, &current),
+        rescored,
+    }
+}
+
+/// What differs between two engines' links (see `new_and_lost`).
+struct LinkDifferences {
+    new: Vec<LinkRow>,
+    lost: Vec<LinkRow>,
+    /// The base row and the current row of a link both have with a different guess.
+    rescored: Vec<(LinkRow, LinkRow)>,
+}
+
+/// How many distinct links (commit, from, to) carry a guess.
+fn guessed_links(rows: &[LinkRow]) -> usize {
+    rows.iter()
+        .filter(|r| r.guess.is_some())
+        .map(|r| (&r.commit, &r.from, &r.to))
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+/// One line per rescored link: commit, from, to, the base guess and the current guess
+/// (`-` when absent).
+fn rescored_lines(rows: &[(LinkRow, LinkRow)]) -> String {
+    let guess = |g: Option<f64>| g.map_or("-".to_string(), |g| format!("{g:.4}"));
+    let mut text = String::new();
+    for (b, c) in rows {
+        text.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            b.commit,
+            b.from,
+            b.to,
+            guess(b.guess),
+            guess(c.guess)
+        ));
+    }
+    text
 }
 
 /// Whether a commit is in the tuning half: its hash starts with `0` to `7`.
@@ -1910,27 +1981,77 @@ fn a_member_of_a_member_is_carried_by_any_container_listed() {
 
 #[test]
 fn new_and_lost_are_the_two_differences() {
-    let shared = row("c1", "a.py:x", "a.py:y", Some(0.5));
     let base = vec![
-        shared.clone(),
+        row("c1", "a.py:x", "a.py:y", Some(0.5)),
         row("c2", "a.py:p", "a.py:q", Some(0.4)),
         row("c3", "a.py:m", "a.py:n", None),
     ];
     let current = vec![
-        row("c1", "a.py:x", "a.py:y", Some(0.9)),
+        row("c1", "a.py:x", "a.py:y", Some(0.5)),
         row("c3", "a.py:m", "a.py:n", None),
         row("c4", "a.py:s", "a.py:z", Some(0.2)),
         row("c4", "a.py:r", "a.py:a", Some(0.2)),
     ];
-    let (new, lost) = new_and_lost(&base, &current);
+    let d = new_and_lost(&base, &current);
     assert_eq!(
-        new,
+        d.new,
         vec![
             row("c4", "a.py:r", "a.py:a", Some(0.2)),
             row("c4", "a.py:s", "a.py:z", Some(0.2)),
         ]
     );
-    assert_eq!(lost, vec![row("c2", "a.py:p", "a.py:q", Some(0.4))]);
+    assert_eq!(d.lost, vec![row("c2", "a.py:p", "a.py:q", Some(0.4))]);
+    assert!(d.rescored.is_empty());
+}
+
+#[test]
+fn a_changed_score_is_rescored_not_hidden() {
+    let base = vec![row("c1", "a.py:x", "a.py:y", Some(0.5))];
+    let current = vec![row("c1", "a.py:x", "a.py:y", Some(0.9))];
+    let d = new_and_lost(&base, &current);
+    assert!(d.new.is_empty() && d.lost.is_empty());
+    assert_eq!(d.rescored, vec![(base[0].clone(), current[0].clone())]);
+    assert_eq!(
+        rescored_lines(&d.rescored),
+        "c1\ta.py:x\ta.py:y\t0.5000\t0.9000\n"
+    );
+}
+
+#[test]
+fn a_guess_gained_is_rescored() {
+    let base = vec![row("c1", "a.py:x", "a.py:y", None)];
+    let current = vec![row("c1", "a.py:x", "a.py:y", Some(0.3))];
+    let d = new_and_lost(&base, &current);
+    assert!(d.new.is_empty() && d.lost.is_empty());
+    assert_eq!(d.rescored, vec![(base[0].clone(), current[0].clone())]);
+    assert_eq!(
+        rescored_lines(&d.rescored),
+        "c1\ta.py:x\ta.py:y\t-\t0.3000\n"
+    );
+}
+
+#[test]
+fn a_guess_lost_is_rescored() {
+    let base = vec![row("c1", "a.py:x", "a.py:y", Some(0.3))];
+    let current = vec![row("c1", "a.py:x", "a.py:y", None)];
+    let d = new_and_lost(&base, &current);
+    assert!(d.new.is_empty() && d.lost.is_empty());
+    assert_eq!(d.rescored, vec![(base[0].clone(), current[0].clone())]);
+    assert_eq!(
+        rescored_lines(&d.rescored),
+        "c1\ta.py:x\ta.py:y\t0.3000\t-\n"
+    );
+}
+
+#[test]
+fn guessed_links_count_a_link_once_however_many_events() {
+    let rows = vec![
+        row("c1", "a.py:x", "a.py:y", Some(0.3)),
+        row("c1", "a.py:x", "a.py:y", Some(0.3)),
+        row("c1", "a.py:p", "a.py:q", None),
+        row("c2", "a.py:x", "a.py:y", Some(0.3)),
+    ];
+    assert_eq!(guessed_links(&rows), 2);
 }
 
 #[test]
@@ -1980,7 +2101,11 @@ fn list_new_links() {
 
         let (base, base_guessed) = links_in_store(&base_store);
         let (current, current_guessed) = links_in_store(&current_store);
-        let (new, lost) = new_and_lost(&base, &current);
+        let LinkDifferences {
+            new,
+            lost,
+            rescored,
+        } = new_and_lost(&base, &current);
 
         let one_parent: BTreeSet<String> = git_out(&repo, &["rev-list", "--parents", commit])
             .lines()
@@ -2000,12 +2125,16 @@ fn list_new_links() {
         write(format!("{name}-{half}-pairs.tsv"), link_lines(&new, false));
         write(format!("{name}-{half}-scores.tsv"), link_lines(&new, true));
         write(format!("{name}-lost.tsv"), link_lines(&lost, false));
+        write(format!("{name}-rescored.tsv"), rescored_lines(&rescored));
         let certain = new.iter().filter(|r| r.guess.is_none()).count();
+        let (base_links, current_links) = (guessed_links(&base), guessed_links(&current));
         println!(
-            "{name}: pairs {n}, scores {n}, certain {certain}, lost {l}; guessed links in the \
-             stores: base {base_guessed}, current {current_guessed}",
+            "{name}: pairs {n}, scores {n}, certain {certain}, lost {l}, rescored {r}; guess \
+             events: base {base_guessed}, current {current_guessed}; guessed links: base \
+             {base_links}, current {current_links}",
             n = new.len(),
-            l = lost.len()
+            l = lost.len(),
+            r = rescored.len()
         );
     }
 }

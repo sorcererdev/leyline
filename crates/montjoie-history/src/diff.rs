@@ -52,8 +52,8 @@ pub struct ChangedDef {
     pub kind: EventKind,
     /// For `IdentifiersChanged`: the old and new identifiers no rename explains.
     pub renaming: Vec<(String, String)>,
-    /// The lowest similarity score among the guesses that link the two versions, when
-    /// any does.
+    /// The lowest score among the guesses that link the two versions (pass 3's score for
+    /// the pair, whichever pass linked it), when any does.
     pub guess: Option<f64>,
 }
 

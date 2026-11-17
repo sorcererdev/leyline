@@ -1,4 +1,4 @@
-//! The last pass: a container nothing matched follows its members.
+//! A late pass, before the last: a container nothing matched follows its members.
 //!
 //! When a file is moved and its only class renamed and edited, the class links by its
 //! members in step 6, but the file shares no member with its new self: its one member

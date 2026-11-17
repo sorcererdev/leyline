@@ -103,7 +103,8 @@ pub struct Event {
     pub renaming: Vec<(String, String)>,
     /// For Created: the lineage it was copied from.
     pub copied_from: Option<LineageId>,
-    /// Set when the link that produced this event was a similarity guess.
+    /// Set when the link that produced this event was a guess: pass 3's score for the
+    /// pair, whichever pass linked it.
     pub guess: Option<f64>,
 }
 
