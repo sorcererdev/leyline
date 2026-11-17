@@ -5,9 +5,14 @@ and some small facts about the index, measured before the dependency half is bui
 Scripts and re-run steps: `spikes/2026-11-part3-resolution/README.md`.
 
 **Result: all three pass.** The engine can isolate the indexer with one environment
-variable and a directory it makes itself; columns are UTF-16 code units, which the
-index does not state; every reference to a repository module outside an import
-statement is matched to its file by a four-step rule.
+variable and a directory it makes itself. Under that recipe, no interpreter, config
+file or `bin/` directory planted in the tree was run. Columns are UTF-16 code units,
+which the index does not state. A four-step rule that needs only positions and paths
+("The rule for the engine", section 4) gives every module reference outside an import
+statement a file. Checked against Python's own import rules, the file is the right one
+for all of them on httpx and for 1,597 of 1,602 on the Django project. In some of those
+cases (15 on httpx 0.28.1, 23 on the Django project) the real target is a variable in
+that file, not the module.
 
 Host: macOS arm64, node 22.15.1, `scip-python` 0.6.8 (the copy under
 `spikes/2026-11-engine-m1/node`), httpx exported at `0.23.0`, `0.25.0` and `0.28.1` as in
@@ -27,7 +32,8 @@ today reproduces it byte for byte on all three tags.
 `spikes/2026-11-engine-m1/scip_compare.py` (in-repository references keyed by path, range
 and symbol without its version; candidate first, so "recall" is the share of the
 baseline's references the candidate has and "extra" is what only the candidate has).
-Every child is started with `env -i`, so it has only the variables listed.
+Every candidate's child is started with `env -i`, so it has only the variables listed;
+the baseline's is not (it is the first spike's recipe).
 `fulldiff.sh` compares two indexes on every field (protobuf text format via `scipdump/`).
 
 | Candidate | Child environment | Program run |
@@ -100,6 +106,42 @@ Standard-library symbols read `python-stdlib 3.11` in all runs.
 - (a)'s `PATH` includes the whole directory `node` is in. With node from Homebrew that
   is `/opt/homebrew/bin`, which holds `python3` on this machine, so (a) would become (c).
 
+### What the tree can make the indexer run
+
+The tree is untrusted, and the indexer reads configuration from it. `planted.sh` makes
+one small tree per case. Each tree holds a Python file and one or more planted
+executables that append a line to a marker file when run. Each tree is indexed under
+(f) without `--quiet`, so the log shows which configuration file was read. Planted
+interpreters in a `pv/` or `.venv/` directory come with a `pyvenv.cfg` and, unless the
+case says otherwise, a `lib/python3.13/site-packages/`.
+
+| Case | Planted | Config read (log) | Marker under (f) |
+|---|---|---|---|
+| `pyrightconfig.json` `{"pythonPath": "planted/py"}` | `planted/py` | yes | not run |
+| the same, absolute path | `planted/py` | yes | not run |
+| `pyrightconfig.json` `{"venvPath": ".", "venv": "pv"}` | `pv/bin/python`, `python3` | yes | not run |
+| the same, `pv/` without `site-packages` | `pv/bin/python`, `python3` | yes | not run |
+| `scip-pyrightconfig.json` with `pythonPath`; with `venvPath` + `venv` | as above | yes | not run, not run |
+| `pyproject.toml` `[tool.pyright]` `pythonPath`; `venvPath` + `venv` | as above | yes | not run, not run |
+| `pyproject.toml` `[tool.scip]` `pythonPath`; `venvPath` + `venv` | as above | yes | not run, not run |
+| `python3` and `python` at the tree's root (the earlier test, now under (f)) | both | none | not run |
+| `bin/python3`, `bin/python` | both | none | not run |
+| `.venv/bin/python{,3}`; the same without `site-packages`; `venv/bin/python{,3}` | both | none | not run |
+| all of the above at once, one `pyrightconfig.json` naming `pythonPath`, `venvPath`, `venv` | all | yes | not run |
+| control: root `python3` with `PATH=""` (node run directly) | both | none | **run 2 times** |
+| control: `bin/python3` with `PATH=<tree>/bin:<node dir>` | both | none | **run 2 times** |
+| control: `venvPath` without `site-packages`, `PATH=<tree>/pv/bin:<node dir>` | `pv/bin/python3` | yes | **run 3 times** |
+
+Under (f), no case ran anything planted. The controls show that the marker does record
+a run, and that pyright's interpreter calls are the `-c` scripts that read `sys.path`
+and the version. The reason, from the code: scip-python sets `pythonPath` only from its
+own command-line options (it passes none), never from a configuration file. A `venvPath`
+whose `site-packages` is missing makes pyright fall back to an interpreter, but it looks
+the interpreter up as `python3`/`python` on the child's `PATH`, which under (f) holds
+only `node`. The configuration files can change what is indexed and resolved (for
+example, a `venvPath` into the tree adds the tree's own `site-packages` to the search
+paths). That depends only on the tree, so the result is still a function of the commit.
+
 ### The recipe
 
 **First candidate in the brief's order that passes: (a).** Exactly: working directory
@@ -169,18 +211,26 @@ data file (`utf-16` for `scip-python`).
 `spikes/2026-11-part3-resolution/modrefs.py` takes every occurrence whose symbol ends in
 `/__init__:` in the project's own package (not `python-stdlib`), puts it in a definition,
 an import statement (by the statement's full line span from Python's `ast`) or
-elsewhere, and matches it to a file by this rule, in order:
+elsewhere, and matches it to a file by this syntax-aware rule (`match` in the script),
+in order. "The file of a path `P`" means the first of `P.py`, `P.pyi`, `P/__init__.py`,
+`P/__init__.pyi` that is a document of the index. "The name" is the descriptor without
+`/__init__:` and without backticks (`` `a.b`/__init__: `` gives `a.b`). Its path is the
+name with dots replaced by `/`.
 
 1. **defined**: the symbol has a definition occurrence (always at line 0, column 0 of a
    file, checked for all): that file.
-2. **relative**: the occurrence is in a relative import (`from .x import y`, level = the
-   number of dots): from the referring file's directory go up (level − 1) directories,
-   and take the descriptor's dotted name as a path from there (`x.py`, `x.pyi`,
-   `x/__init__.py`), else `<from-module>/<name>` from there.
-3. **same file**: the same symbol occurs in an import statement of the same file that
-   step 2 matched: that file.
-4. **suffix**: exactly one module defined in the index has a dotted name that equals the
-   descriptor's name or ends with `.` plus it: that module's file.
+2. **relative**: the occurrence lies in the line span of a `from ... import` statement
+   whose level (number of leading dots) is above 0. Let `B` be the referring file's
+   directory, gone up (level − 1) times. The match is the file of `B/<the name's path>`.
+   Failing that, if the statement names a module (`from .pkg import sub`: `pkg`), it is
+   the file of `B/<that module, dots as />/<the name's path>`. This applies to every
+   occurrence in the statement, the module part and the imported names alike.
+3. **same file**: the occurrence is not in an import statement, and the same symbol had
+   an occurrence in an import statement of the same file that step 2 matched: that
+   file. (The script handles a file's import occurrences before its other ones.)
+4. **suffix**: among the modules defined in the index (by their definition occurrence),
+   exactly one has a name that equals this name or ends with `.` + this name: that
+   module's file. Several: ambiguous.
 
 Otherwise it is unmatched.
 
@@ -219,6 +269,91 @@ no module of the project: 970 have a first component that is no name in the tree
 third-party package whose name equals a file name in the project. Without step 3 the
 suffix step left 181 occurrences elsewhere ambiguous there; step 3 is why it exists.
 
+### Checked against Python's own import rules
+
+For every reference that the rule matched, `modrefs.py --check` resolves the name a
+second time, independently, by Python's import rules. The tree root is the only import
+root. In an import statement, the module part resolves by package structure: absolute,
+or relative by level. An imported name resolves to the submodule if that is a file,
+else to the name in the from-module. Outside imports, the name (or the first name of an
+`a.b.c` chain) resolves through the import statement of the same file that binds it.
+Then each attribute resolves through what the module binds at its top level (imports,
+assignments, `def`, `class`; the last binding wins), else to a submodule file. It
+reports the file and whether the target is a module or a name in that file.
+
+| Project | Where | Step | Matched | Same file as Python | Of those, Python's target is a name, not the module |
+|---|---|---|---|---|---|
+| httpx 0.28.1 | outside imports | defined | 1,109 | 1,109 | 0 |
+| | | suffix | 15 | 15 | **15** (`httpx.__version__`, a string) |
+| | imports | defined | 36 | 36 | 0 |
+| | | relative | 89 | 89 | 1 |
+| | | suffix | 1 | 0 (Python finds no file) | — |
+| httpx 0.25.0 | outside imports | defined / suffix | 1,040 / 15 | 1,040 / 15 | 5 / 15 |
+| | imports | defined / relative / suffix | 37 / 92 / 1 | 37 / 92 / 0 | 1 / 1 / — |
+| httpx 0.23.0 | outside imports | defined / suffix | 870 / 16 | 870 / 16 | 10 / 15 |
+| | imports | defined / relative | 49 / 89 | 49 / 89 | 3 / 1 |
+| Django project | outside imports | defined | 1,021 | 1,021 | 0 |
+| | | same file | 580 | **575** | 23 |
+| | imports | defined / relative | 1,414 / 1,214 | 1,414 / 1,214 | 0 / 0 |
+| | | suffix | 3 | **0** | — |
+
+So: **step 1 is right every time** (on 0.23.0 and 0.25.0, the 10 and 5 "names" are
+`brotli`, see the quirks). **Step 2 is right in all 1,484 cases.** **Step 3 is right in
+575 of 580**. In 23 of those 575 the name is a variable imported from the other module,
+not the module. The 5 wrong ones are names assigned in a module after `from .x import *`:
+the index gives the assignment `x`'s module symbol, and Python sees a new binding, not a
+reference. **Step 4 finds the module once on these projects**:
+`httpx._exceptions` in `vars(httpx._exceptions)`, on 0.23.0. Outside imports, its other
+matches (15 per tag) are `httpx.__version__`. The file is right, but the target is the
+string variable, not the module, so by construction the edge goes to the wrong
+definition. In imports its 5 matches are wrong or unprovable. httpx's `from conftest import ...` relies on pytest's
+path handling, which Python's rules here do not model. On the Django project, 3 times a
+third-party package (not installed) was matched to a project file of the same name.
+Imports add no edges, so those 4 do not reach the graph, but they show the risk of
+matching by name.
+
+The httpx disagreements in full: `tests/test_exceptions.py` line 10 (0.28.1; line 8 on
+0.25.0), `from conftest import TestServer`, matched by suffix to `tests/conftest.py`;
+Python, from the root, finds no file.
+
+### The rule for the engine
+
+The engine's `positions` code has the index and the file paths, and no syntax tree: it
+cannot tell that an occurrence lies in a relative import or count its dots. Identifiers
+in import statements never become edges (8.4), so only references outside imports
+matter. For those, this **position-only rule** was measured:
+
+For an occurrence whose symbol's descriptor ends in `/__init__:` (a module's symbol):
+
+1. If the symbol has a definition occurrence in the index, the file holding it.
+2. Otherwise, take the name (the descriptor without `/__init__:` and without backticks)
+   with its dots replaced by `/`. Look for `<name>.py`, `<name>.pyi`,
+   `<name>/__init__.py`, `<name>/__init__.pyi`, in that order, among the index's
+   documents. Start in the referring file's directory, then go up one directory at a
+   time up to and including the tree's root. The first one found is the file.
+3. Otherwise, if exactly one module defined in the index (by its definition occurrence)
+   has a name that equals this name or ends with `.` + this name, that module's file.
+4. Otherwise unmatched: the name is an outside reference.
+
+| Outside imports | Total | Matched (1 / 2 / 3) | Unmatched | Same file as the syntax-aware rule | Same file as Python's rules |
+|---|---|---|---|---|---|
+| httpx 0.28.1 | 1,125 | 1,124 (1,109 / 0 / 15) | 1 | 1,125 of 1,125 | 1,125 of 1,125 |
+| httpx 0.25.0 | 1,055 | 1,055 (1,040 / 0 / 15) | 0 | all | all |
+| httpx 0.23.0 | 886 | 886 (870 / 0 / 16) | 0 | all | all |
+| Django project | 1,602 | 1,601 (1,021 / 580 / 0) | 1 | 1,602 of 1,602 | **1,597 of 1,602** |
+
+(The unmatched agree too: the syntax-aware rule leaves them unmatched, and Python's rules
+find no project file.) The position-only rule never disagrees with the syntax-aware rule
+outside imports. On httpx it never disagrees with Python's rules, so no httpx
+disagreement is listed. On the Django project the 5 disagreements are all of one kind:
+the `import *` re-assignments above, where both rules give the star-imported module's
+file and Python sees no reference. Step 2 does all the work of the syntax-aware rule's
+steps 2 and 3 there. No better position-only rule is evident from these disagreements:
+the remaining errors come from symbols the indexer gives wrongly (a variable or a new
+binding labelled as a module), and positions alone cannot tell them apart. Known risk,
+not seen outside imports here: steps 2 and 3 match by name, so a third-party module that
+shares its name with a project file, and is not installed, is matched to that file.
+
 ### Every form of symbol string for one module
 
 No module of httpx shows all four forms at once; two together do:
@@ -248,6 +383,11 @@ relative `_exceptions/__init__:` in `vars(httpx._exceptions)`, 0.23.0).
 - A standard-library submodule reached by attribute (`json.decoder`) gets a symbol in
   the project's package with no definition, so 8.3 would read it as an outside reference
   named `decoder`.
+- On the Django project, names imported from another project module (module-level
+  variables, `from .x import NAME`) get `x`'s module symbol at their uses (23). The file
+  is right; the target is the variable.
+- On the Django project, a module-level name assigned after `from .x import *` gets `x`'s
+  module symbol at the assignment (5). Python sees a new binding there, not a reference.
 
 ## 5. Small facts
 

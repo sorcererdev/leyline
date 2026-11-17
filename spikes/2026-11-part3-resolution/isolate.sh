@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: isolate.sh CANDIDATE [TAG...]
-#   CANDIDATE: baseline | a | b | c
+#   CANDIDATE: baseline | a | b | c | d | e | f
 #   TAG: httpx tags (default: 0.23.0 0.25.0 0.28.1)
 # Runs scip-python on target/spike/run-<TAG>/iso with the candidate's child environment,
 # converts the index with scip2json and compares its in-repository references with the

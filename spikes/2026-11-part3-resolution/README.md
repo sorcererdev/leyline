@@ -47,7 +47,9 @@ spikes/2026-11-part3-resolution/fulldiff.sh target/spike/part3/baseline-0.28.1.s
 spikes/2026-11-part3-resolution/index.sh <tree> <out.scip> [name] [version]
 target/spike/scipdump-build/release/scipdump [--encodings] <out.scip>
 # Step 4
-python3 -I spikes/2026-11-part3-resolution/modrefs.py target/spike/part3/a-0.28.1.json target/spike/run-0.28.1/iso [--list]
+python3 -I spikes/2026-11-part3-resolution/modrefs.py target/spike/part3/a-0.28.1.json target/spike/run-0.28.1/iso [--list] [--check] [--names]
+# What an untrusted tree can make the indexer run, under the recipe
+spikes/2026-11-part3-resolution/planted.sh
 ```
 
 - `isolate.sh CANDIDATE [TAG...]`: runs the indexer with one candidate child environment
@@ -57,4 +59,8 @@ python3 -I spikes/2026-11-part3-resolution/modrefs.py target/spike/part3/a-0.28.
   document's `position_encoding`, including the default value.
 - `index.sh`: the recipe, for a single tree.
 - `modrefs.py`: module-symbol occurrences, where they are, and the rule that matches
-  them to files.
+  them to files. `--check` also resolves each by Python's import rules and applies the
+  position-only rule to references outside imports; `--names` lists the disagreements
+  (public project only).
+- `planted.sh`: planted interpreters and configuration files in small trees, indexed
+  under the recipe (f), with positive controls; reports whether each planted file ran.

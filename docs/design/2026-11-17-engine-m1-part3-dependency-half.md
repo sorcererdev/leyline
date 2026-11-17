@@ -208,7 +208,15 @@ No `python` or `python3` may be reachable: an interpreter that can see packages 
 the references. `PATH` must not be unset (the system's default path supplies
 `/usr/bin/python3`) and must not be empty or hold an empty entry (the tree's own
 `./python3` would be run). On httpx's three tags this gives exactly the first spike's
-references; only hover text of standard-library symbols differs.
+references; only hover text of standard-library symbols differs. MEASURED, the same
+spike: the tree cannot make the indexer run anything under this recipe. Planted
+executables were named by `pythonPath`, and by `venvPath` with `venv` (with and without
+`site-packages`), in `pyrightconfig.json`, `scip-pyrightconfig.json`, `[tool.pyright]`
+and `[tool.scip]`, and placed as `python`/`python3` at the root, in `bin/`, `.venv/bin/`
+and `venv/bin/`. None was run; positive controls with a `PATH` that reaches them were.
+The indexer takes `pythonPath` only from its own command line, and looks an interpreter
+up only on the child's `PATH`. The tree's configuration can still change what is
+indexed, which depends only on the commit.
 
 **The export path must not matter.** The index records its own path, and the engine
 ignores it: references are kept by path relative to the tree. A test indexes the same
@@ -250,15 +258,31 @@ A leaf with no occurrence at all is **unresolved**.
 
 A module is found by its file, not by its symbol string, since the index writes a
 module's symbol two ways (section 2). How a reference to a module is matched to its
-file is the builder's, checked by the spike. MEASURED (spike of 17 November): this rule
-matches every reference to a repository module outside an import statement on httpx:
-(1) the symbol's definition occurrence gives the file; (2) in a relative import, the
-name is a path from the referring file's directory, up one directory per dot after the
-first; (3) the same symbol in an import of the same file matched by (2) gives the file;
-(4) a single module defined in the index whose dotted name ends with the name gives the
-file. Module occurrences inside imports often cover a dotted or relative name
-(`.._models`) rather than one identifier; imports add no edge (8.4), so they fall into
-the count of occurrences that match no leaf.
+file is the builder's, checked by the spike. MEASURED (spike of 17 November,
+"The rule for the engine"): the reference is matched by position and path alone, for an
+occurrence whose symbol's descriptor ends in `/__init__:`:
+
+1. if the symbol has a definition occurrence in the index, the file holding it;
+2. otherwise take the name (the descriptor without `/__init__:` and without backticks)
+   with dots replaced by `/`, and look for `<name>.py`, `<name>.pyi`,
+   `<name>/__init__.py`, `<name>/__init__.pyi`, in that order, among the index's
+   documents: first in the referring file's directory, then one directory up at a time
+   up to and including the tree's root. The first found is the file;
+3. otherwise, if exactly one module defined in the index has a name equal to this name
+   or ending with `.` + this name, that module's file;
+4. otherwise unmatched: an outside reference.
+
+Outside imports, it gives the same file as Python's own import rules for every
+reference on httpx 0.23.0, 0.25.0 and 0.28.1, and for 1,597 of 1,602 on the Django
+project. The 5 are names re-assigned after `from .x import *`, which the index labels
+with `x`'s module. The right file is not always the right target. The index gives some
+variables their module's symbol (`httpx.__version__`, 15 per tag, matched by step 3;
+names imported from another module, 23 on the Django project), so those edges go to the
+module, not the variable. Step 3 found a module only once, and in imports it matched
+third-party packages to project files of the same name. Module occurrences inside
+imports often cover a dotted or relative name (`.._models`) rather than one identifier.
+Imports add no edge (8.4), so those fall into the count of occurrences that match no
+leaf.
 
 A symbol defined at several definitions (a name assigned twice at module level, an
 `@overload` group, a property and its setter) refers to all of them.
@@ -594,7 +618,7 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 |---|---|---|
 | No isolation recipe the engine can make itself (8.2) | The engine would need `python3` or `uv` to build an empty environment | Spike first: try a hand-made environment directory and a stripped child environment. It passes if, on the three httpx tags of the first spike, the references inside the repository are the same set as that spike's recipe gave. If it needs an interpreter on `PATH`, `doctor` reports it and the design says so. If nothing passes, stop and bring it to the owner. **Spike result (2026-11-17): passed, recall 1.0000 and 0 extra on all three tags with a child environment of only `PATH=<a directory holding a symlink to node>` plus `--environment` (8.2); no interpreter needed. With the user's `python3` on `PATH` it fails (recall 0.9994 to 1.0000, 5 extra on each tag)** |
 | The index's column unit cannot be told (8.3) | Names after non-ASCII text map to the wrong leaf | Spike: index a file with such a line and read the columns. **Spike result (2026-11-17): passed, columns are UTF-16 code units (`g` after `é = f("😀"); ` is at column 13: 16 bytes, 12 code points); the index does not state it, so the data file fixes it per indexer** |
-| Module references cannot be matched to files (8.3) | No edges to modules | Spike: on httpx, every reference to a module of the repository outside a `binds` node is matched to a file, or the unmatched are counted and explained. **Spike result (2026-11-17): passed, on httpx 0.28.1 1,124 of the 1,125 module references outside imports are matched (1,109 by definition, 15 by suffix); the one left is the standard library's `json.decoder`, not a repository module. On the Django project 1,601 of 1,602, the one left a third-party class** |
+| Module references cannot be matched to files (8.3) | No edges to modules | Spike: on httpx, every reference to a module of the repository outside a `binds` node is matched to a file, or the unmatched are counted and explained. **Spike result (2026-11-17): passed, with the position-only rule of 8.3. Outside imports it gives a file to 1,124 of 1,125 module references on httpx 0.28.1 and 1,601 of 1,602 on the Django project; the one left in each is not a repository module. Checked against Python's import rules, the file is right for all on httpx and 1,597 of 1,602 on the Django project. The target is not always right: the 15 httpx matches by suffix (`httpx.__version__`) are a string variable, so their edge goes to the module by design, and so do 23 imported variables on the Django project. Steps 2 and 3 are checked only on these two projects, and step 3 found a real module once** |
 | The Django project resolves poorly | Many silent misses there | Not a bar. The counts are reported, and the output always carries them |
 | Module shells still carry noise after the import rule | The category is too large to read | The demonstration's counts are looked at before the freeze; a rule change after that needs the owner |
 | A class with a large shell changes often | Many entries under one cause | They are grouped under that cause, with the count |
