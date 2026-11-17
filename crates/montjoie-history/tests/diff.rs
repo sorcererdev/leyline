@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 mod common;
 
 use montjoie_history::{
-    ChangedDef, CommitId, MovedDef, Options, Origin, ReorderedDef, Repo, SemanticDiff, Side,
-    SideFile, UpdatedDef, index_history, lineages_at, match_commit, semantic_diff,
+    ChangedDef, CommitId, MovedDef, Options, Origin, PairedDef, ReorderedDef, Repo, SemanticDiff,
+    Side, SideFile, UpdatedDef, index_history, lineages_at, match_commit, semantic_diff,
 };
-use montjoie_lang::{Budget, address, for_path, parse_file};
+use montjoie_lang::{Budget, Renames, address, for_path, parse_file};
 use montjoie_store::{EventKind, LineageId, SqliteStore};
 use montjoie_testkit::TestRepo;
 
@@ -25,8 +25,8 @@ fn id(repo: &Repo, rev: &str) -> CommitId {
     repo.resolve(rev).unwrap()
 }
 
-/// The diff from `a` to `b` with a fresh store.
-fn diff(r: &TestRepo, a: &str, b: &str) -> SemanticDiff {
+/// The diff from `a` to `b` with a fresh store, every field of it.
+fn full_diff(r: &TestRepo, a: &str, b: &str) -> SemanticDiff {
     let repo = Repo::discover(r.path()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_store(&dir);
@@ -38,6 +38,16 @@ fn diff(r: &TestRepo, a: &str, b: &str) -> SemanticDiff {
         &Options::default(),
     )
     .unwrap()
+}
+
+/// The lists of the diff from `a` to `b`: its pairs and renames left out, which the
+/// tests of those assert themselves.
+fn diff(r: &TestRepo, a: &str, b: &str) -> SemanticDiff {
+    SemanticDiff {
+        pairs: Vec::new(),
+        renames: Renames::default(),
+        ..full_diff(r, a, b)
+    }
 }
 
 fn s(v: &[&str]) -> Vec<String> {
@@ -240,6 +250,7 @@ fn every_category_expected() -> SemanticDiff {
         ],
         references_updated: updated(&["a.py:user"]),
         formatting_only_files: 0,
+        ..SemanticDiff::default()
     }
 }
 
@@ -631,6 +642,7 @@ fn b_before_a_is_the_mirror_image() {
             moved: reversed,
             references_updated: forward.references_updated.clone(),
             formatting_only_files: forward.formatting_only_files,
+            ..SemanticDiff::default()
         }
     );
     assert_eq!(
@@ -1146,5 +1158,122 @@ fn a_statement_moved_across_a_function_is_listed_as_changed() {
             formatting_only_files: 0,
             ..SemanticDiff::default()
         }
+    );
+}
+
+const THREE: &str = "\
+def edited():
+    return 1
+
+
+def untouched():
+    return 2
+
+
+def old_name(x):
+    total = x * 3
+    return total + 4
+";
+
+/// `THREE` with `edited` edited and `old_name` renamed.
+fn three_edited() -> (TestRepo, String, String) {
+    let r = TestRepo::new();
+    r.write("a.py", THREE);
+    let c1 = r.commit("first");
+    r.write(
+        "a.py",
+        THREE
+            .replace("return 1", "return 5")
+            .replace("old_name", "new_name"),
+    );
+    let c2 = r.commit("edit one, rename one");
+    (r, c1, c2)
+}
+
+fn paired(from: &str, to: &str, changed: bool) -> PairedDef {
+    PairedDef {
+        from: from.to_string(),
+        to: to.to_string(),
+        guess: None,
+        changed,
+        members_changed: false,
+    }
+}
+
+#[test]
+fn pairs_list_every_continuing_definition() {
+    let (r, c1, c2) = three_edited();
+    let d = full_diff(&r, &c1, &c2);
+    let functions: Vec<PairedDef> = d.pairs.iter().filter(|p| p.to != "a.py").cloned().collect();
+    assert_eq!(
+        functions,
+        vec![
+            paired("a.py:edited", "a.py:edited", true),
+            paired("a.py:old_name", "a.py:new_name", false),
+            paired("a.py:untouched", "a.py:untouched", false),
+        ]
+    );
+    // The module continues too.
+    assert!(
+        d.pairs.contains(&paired("a.py", "a.py", false)),
+        "{:?}",
+        d.pairs
+    );
+}
+
+#[test]
+fn a_pair_that_gained_or_lost_members_says_so() {
+    let (r, c1, c2) = every_category();
+    let d = full_diff(&r, &c1, &c2);
+    // `c.py` lost `mover`; `a.py` replaced `gone` by `fresh` in its place, which leaves
+    // its text as it was.
+    let members_changed: Vec<&str> = d
+        .pairs
+        .iter()
+        .filter(|p| p.members_changed)
+        .map(|p| p.to.as_str())
+        .collect();
+    assert_eq!(members_changed, ["c.py"]);
+}
+
+#[test]
+fn renames_are_the_sure_ones() {
+    let (r, c1, c2) = three_edited();
+    let d = full_diff(&r, &c1, &c2);
+    assert_eq!(
+        d.renames.names.get("old_name").map(String::as_str),
+        Some("new_name"),
+        "{:?}",
+        d.renames
+    );
+    // The class is linked by a guess, which supplies no rename; the function beside it
+    // is renamed with certainty.
+    let (r, c1, c2) = guessed_class();
+    let d = full_diff(&r, &c1, &c2);
+    assert_eq!(
+        d.renames.names.get("fmt").map(String::as_str),
+        Some("format_thing"),
+        "{:?}",
+        d.renames
+    );
+    assert!(!d.renames.names.contains_key("Alpha"), "{:?}", d.renames);
+    // Its pair carries the guess.
+    let beta = d.pairs.iter().find(|p| p.to == "lib/b.py:Beta").unwrap();
+    assert_eq!(beta.from, "pkg/a.py:Alpha");
+    assert!(beta.guess.is_some_and(|g| g > 0.0 && g < 1.0), "{beta:?}");
+}
+
+#[test]
+fn the_lists_are_what_they_were() {
+    let (r, c1, c2) = every_category();
+    let d = full_diff(&r, &c1, &c2);
+    assert!(!d.pairs.is_empty());
+    assert_eq!(
+        SemanticDiff {
+            pairs: Vec::new(),
+            renames: Renames::default(),
+            ..d
+        },
+        every_category_expected()
     );
 }

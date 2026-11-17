@@ -1,0 +1,194 @@
+//! Changed through a dependency (design 8.7): the definitions whose own content did not
+//! change between two commits but whose `meaning` did, each grouped under the changed
+//! definitions that caused it.
+//!
+//! The pairs are those of the semantic diff whose text is the same at both ends up to
+//! renames (not in its list `changed`, and no member gained or lost), and, for a file
+//! with the same blob at the same path at both ends, each of its definitions with
+//! itself. The category is an overlay: it reads the diff's lists and changes none.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use montjoie_history::SemanticDiff;
+
+use crate::{DefId, Graph, TreeDeps};
+
+/// A definition changed through a dependency.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Affected {
+    /// At the second commit.
+    pub address: String,
+    /// At the first commit, when it differs.
+    pub from: Option<String>,
+    /// It refers to the cause it is listed under itself. Always false when unattributed.
+    pub direct: bool,
+    /// The score of the guess its pairing rests on, when it rests on one.
+    pub guess: Option<f64>,
+}
+
+/// A changed or added definition and the definitions changed through it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cause {
+    /// At the second commit.
+    pub cause: String,
+    /// How many definitions are under it.
+    pub affected: u32,
+    /// How many of them refer to it themselves.
+    pub direct: u32,
+    /// By address.
+    pub definitions: Vec<Affected>,
+}
+
+/// What changed through a dependency between two commits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Through {
+    /// How many definitions changed through a dependency, each counted once.
+    pub total: u32,
+    /// By `affected`, most first, then by `cause`. A definition with several causes is
+    /// under each.
+    pub causes: Vec<Cause>,
+    /// The definitions for which no cause was found: the definition they used was
+    /// removed, or a name in them now resolves differently. By address.
+    pub unattributed: Vec<Affected>,
+}
+
+/// A definition of the second graph and the one of the first it continues.
+#[derive(Debug, Clone, PartialEq)]
+struct Pair {
+    from: DefId,
+    to: DefId,
+    guess: Option<f64>,
+}
+
+/// What changed through a dependency from `a` to `b`, two ends of `diff` in one
+/// language.
+///
+/// A pair is affected when the `meaning` of its definition at `b` differs from that at
+/// `a`, taken from `a.meanings_renamed` when there is one. A definition the diff lists
+/// as changed or added is a cause, never affected. The causes of an affected
+/// definition are found at `b`, breadth first along what each definition refers to: a
+/// changed or added target is a cause and the walk stops there; an affected target is
+/// walked through; any other target ends the path.
+pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Through {
+    let causes: BTreeSet<&str> = diff
+        .changed
+        .iter()
+        .map(|c| c.address.as_str())
+        .chain(diff.added.iter().map(String::as_str))
+        .collect();
+    let is_cause = |d: DefId| causes.contains(b.graph.defs[d as usize].address.as_str());
+    let before = a.meanings_renamed.as_ref().unwrap_or(&a.meanings);
+    let affected: BTreeMap<DefId, Pair> = pairs(a, b, diff)
+        .into_iter()
+        .filter(|p| !is_cause(p.to) && b.meanings[p.to as usize] != before[p.from as usize])
+        .map(|p| (p.to, p))
+        .collect();
+    let entry = |p: &Pair, direct: bool| {
+        let address = &b.graph.defs[p.to as usize].address;
+        let from = &a.graph.defs[p.from as usize].address;
+        Affected {
+            address: address.clone(),
+            from: (from != address).then(|| from.clone()),
+            direct,
+            guess: p.guess,
+        }
+    };
+    let mut under: BTreeMap<&str, Vec<Affected>> = BTreeMap::new();
+    let mut unattributed = Vec::new();
+    for (&d, pair) in &affected {
+        let found = causes_of(&b.graph, d, &is_cause, &|t| affected.contains_key(&t));
+        if found.is_empty() {
+            unattributed.push(entry(pair, false));
+        }
+        for (cause, direct) in found {
+            let cause = b.graph.defs[cause as usize].address.as_str();
+            under.entry(cause).or_default().push(entry(pair, direct));
+        }
+    }
+    let mut causes: Vec<Cause> = under
+        .into_iter()
+        .map(|(cause, mut definitions)| {
+            definitions.sort_by(|x, y| x.address.cmp(&y.address));
+            Cause {
+                cause: cause.to_string(),
+                affected: definitions.len() as u32,
+                direct: definitions.iter().filter(|d| d.direct).count() as u32,
+                definitions,
+            }
+        })
+        .collect();
+    causes.sort_by(|x, y| y.affected.cmp(&x.affected).then(x.cause.cmp(&y.cause)));
+    unattributed.sort_by(|x, y| x.address.cmp(&y.address));
+    Through {
+        total: affected.len() as u32,
+        causes,
+        unattributed,
+    }
+}
+
+/// The pairs to compare: the diff's pairs whose text is the same up to renames (not in
+/// `changed`, no member gained or lost) and whose two addresses the graphs have; and
+/// each definition of a file with the same blob at both ends, with the definition of
+/// the same address at `a`.
+fn pairs(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Vec<Pair> {
+    let mut out: Vec<Pair> = diff
+        .pairs
+        .iter()
+        .filter(|p| !p.changed && !p.members_changed)
+        .filter_map(|p| {
+            Some(Pair {
+                from: a.graph.id(&p.from)?,
+                to: b.graph.id(&p.to)?,
+                guess: p.guess,
+            })
+        })
+        .collect();
+    let at_a: BTreeMap<&str, _> = a.files.iter().map(|(p, blob)| (p.as_str(), blob)).collect();
+    let same: BTreeSet<u32> = b
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, (path, blob))| at_a.get(path.as_str()) == Some(&blob))
+        .map(|(f, _)| f as u32)
+        .collect();
+    for (to, def) in b.graph.defs.iter().enumerate() {
+        if !same.contains(&def.file) {
+            continue;
+        }
+        if let Some(from) = a.graph.id(&def.address) {
+            out.push(Pair {
+                from,
+                to: to as DefId,
+                guess: None,
+            });
+        }
+    }
+    out
+}
+
+/// The causes of `start` in `graph`, each with whether `start` refers to it itself:
+/// breadth first along `uses`, each definition visited once, stopping at a cause,
+/// walking through an affected definition, and ending the path at any other.
+fn causes_of(
+    graph: &Graph,
+    start: DefId,
+    is_cause: &dyn Fn(DefId) -> bool,
+    is_affected: &dyn Fn(DefId) -> bool,
+) -> BTreeMap<DefId, bool> {
+    let mut found = BTreeMap::new();
+    let mut seen = BTreeSet::from([start]);
+    let mut queue = VecDeque::from([start]);
+    while let Some(d) = queue.pop_front() {
+        for &t in &graph.uses[d as usize] {
+            if !seen.insert(t) {
+                continue;
+            }
+            if is_cause(t) {
+                found.insert(t, d == start);
+            } else if is_affected(t) {
+                queue.push_back(t);
+            }
+        }
+    }
+    found
+}

@@ -39,6 +39,28 @@ pub struct SemanticDiff {
     pub references_updated: Vec<UpdatedDef>,
     /// Changed language files in which no definition is in any list above.
     pub formatting_only_files: u32,
+    /// Every definition of the second commit, in a file that differs, that continues one
+    /// of the first, whatever list it is in: sorted by `to`, then `from`.
+    pub pairs: Vec<PairedDef>,
+    /// What the matcher is sure was renamed between the two ends: no guessed pair
+    /// supplies a rename.
+    pub renames: Renames,
+}
+
+/// A definition of the second commit and the one of the first it continues.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PairedDef {
+    /// At the first commit.
+    pub from: String,
+    /// At the second commit.
+    pub to: String,
+    /// As for [`ChangedDef::guess`].
+    pub guess: Option<f64>,
+    /// Its address at the second commit is in [`SemanticDiff::changed`].
+    pub changed: bool,
+    /// It gained or lost members: its text differs from the first commit's by the
+    /// members' places, though it is in no list for that.
+    pub members_changed: bool,
 }
 
 /// A definition whose content changed.
@@ -292,6 +314,13 @@ pub fn semantic_diff<S: Store + LineageStore>(
         };
         let from = addr(&old, old_file, old_index);
         let has = |kind: EventKind| o.events.iter().any(|e| e.kind == kind);
+        diff.pairs.push(PairedDef {
+            from: from.clone(),
+            to: to.clone(),
+            guess,
+            changed: false,
+            members_changed: has(EventKind::MembersChanged),
+        });
         // The content event; `members_changed` is not a change of content: the members
         // gained or lost are listed themselves.
         let event = o.events.iter().find(|e| {
@@ -381,5 +410,12 @@ pub fn semantic_diff<S: Store + LineageStore>(
         .sort_by(|x, y| (&x.to, &x.from).cmp(&(&y.to, &y.from)));
     diff.references_updated
         .sort_by(|x, y| x.address.cmp(&y.address));
+    let changed: BTreeSet<&str> = diff.changed.iter().map(|c| c.address.as_str()).collect();
+    for p in &mut diff.pairs {
+        p.changed = changed.contains(p.to.as_str());
+    }
+    diff.pairs
+        .sort_by(|x, y| (&x.to, &x.from).cmp(&(&y.to, &y.from)));
+    diff.renames = matching.renames;
     Ok(diff)
 }

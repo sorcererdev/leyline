@@ -28,7 +28,7 @@ use crate::registry::Language;
 /// attribute chain); an attached node of a `keep_name` definition; a `qualified` node
 /// spelled like a renamed module that is not one (an import alias); and names
 /// inside a leaf's text (a pragma naming another function).
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
 pub struct Renames {
     /// Identifier text to its replacement.
     pub names: BTreeMap<String, String>,

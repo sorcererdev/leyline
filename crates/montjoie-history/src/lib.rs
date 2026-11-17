@@ -10,7 +10,9 @@ mod repo;
 mod syntactic;
 mod walk;
 
-pub use diff::{ChangedDef, MovedDef, ReorderedDef, SemanticDiff, UpdatedDef, semantic_diff};
+pub use diff::{
+    ChangedDef, MovedDef, PairedDef, ReorderedDef, SemanticDiff, UpdatedDef, semantic_diff,
+};
 pub use ignore::IgnoreSet;
 pub use lineage::{
     HistorySummary, Tracked, copy_work_on_this_thread, events_at, file_lineages,
