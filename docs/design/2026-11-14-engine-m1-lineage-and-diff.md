@@ -294,8 +294,9 @@ considers what earlier passes left unmatched, and only pairs of the same kind.
    pass linked. A pair renamed and rewritten in one commit is linked when definitions
    already linked for certain stopped using the old name and now use the new one, and
    the two still score at least a floor far under pass 3's threshold. A pair pass 3
-   cannot score (a tiny definition) is linked only in the same place, on one whole vote,
-   at a score of 0. Every link is a guess, supplies no rename, and changes no other link.
+   cannot score (a tiny definition) is never linked by it, whatever the votes (amendment,
+   section 14 of that design). Every link is a guess, at a score of at least the floor,
+   supplies no rename, and changes no other link.
 
 **Containers are matched by their members, never by their shell** (amended in part 2).
 A container's `shape` covers its shell and counts its members without naming them (5.2),

@@ -2273,7 +2273,10 @@ fn raiser(name: &str, also: &str) -> String {
 }
 
 #[test]
-fn a_tiny_class_renamed_with_its_users_is_a_guess_of_zero() {
+fn an_unscored_pair_is_never_linked() {
+    // A tiny class renamed, its base changed, and its one user updated: the names have a
+    // whole vote and the classes are in the same place, but pass 3 has nothing to
+    // compare, so the pair is one deletion and one creation (design 14).
     let old = format!(
         "__all__ = [\"RedirectBodyUnavailable\", \"send\"]\n\n{}\n\n{}",
         tiny_class("RedirectBodyUnavailable", "RedirectError"),
@@ -2284,20 +2287,13 @@ fn a_tiny_class_renamed_with_its_users_is_a_guess_of_zero() {
         tiny_class("RequestBodyUnavailable", "StreamError"),
         raiser("RequestBodyUnavailable", "")
     );
-    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
-    assert_eq!(
-        r.guess(
-            "a.py:RequestBodyUnavailable",
-            "a.py:RedirectBodyUnavailable"
-        ),
-        0.0
-    );
-    // The base it names changed.
-    assert_eq!(
-        r.events("a.py:RequestBodyUnavailable"),
-        [Renamed, IdentifiersChanged]
-    );
-    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+    let (_, work, r) = measure((
+        vec![("a.py".to_string(), old)],
+        vec![("a.py".to_string(), new)],
+    ));
+    r.created("a.py:RequestBodyUnavailable");
+    assert!(r.is_deleted("a.py:RedirectBodyUnavailable"));
+    assert_eq!(work.referenced, 0);
 }
 
 #[test]
@@ -2322,26 +2318,6 @@ fn a_tiny_definition_is_not_linked_elsewhere() {
     r.created("b.py:");
     r.created("b.py:RequestBodyUnavailable");
     assert!(r.is_deleted("a.py:RedirectBodyUnavailable"));
-}
-
-#[test]
-fn a_tiny_definition_needs_a_whole_vote() {
-    // The only user also stopped calling `close_body`, gone too: half a vote each.
-    let close_body = "def close_body(body):\n    if body.closed:\n        return False\n    body.flush()\n    body.close()\n    return True\n";
-    let old = format!(
-        "{}\n\n{close_body}\n\n{}",
-        tiny_class("RedirectBodyUnavailable", "RedirectError"),
-        raiser("RedirectBodyUnavailable", "    close_body(body)\n")
-    );
-    let new = format!(
-        "{}\n\n{}",
-        tiny_class("RequestBodyUnavailable", "StreamError"),
-        raiser("RequestBodyUnavailable", "")
-    );
-    let r = run(&[("a.py", &old)], &[("a.py", &new)]);
-    r.created("a.py:RequestBodyUnavailable");
-    assert!(r.is_deleted("a.py:RedirectBodyUnavailable"));
-    assert!(r.is_deleted("a.py:close_body"));
 }
 
 #[test]
@@ -2371,10 +2347,21 @@ fn moved_renamed_and_rewritten_links_when_each_name_has_one_definition() {
 
 #[test]
 fn a_class_linked_here_makes_its_methods_same_place() {
-    // `Shop` becomes `Store`, keeping `__init__` and rewriting `size`; the tiny `fetch`
-    // becomes the tiny `load`. One user names the class, the other the method: a whole
-    // vote for each pair. A tiny pair is never linked elsewhere, so `load` can only be
-    // linked in the same place, which the class link made at the depth above makes it.
+    // `Shop` becomes `Store`, keeping `__init__` and rewriting `size`; its `fetch`
+    // becomes `load`, a scored pair that pass 3 does not link. An unrelated `Legacy`,
+    // deleted, also has a `fetch`, so `fetch` is not the only definition of its name
+    // and `load` is never linked "elsewhere": only the same-place rule can link it, and
+    // `Store` is `load`'s place only once this pass has linked the class, at the depth
+    // above. One user names the class, the other the method.
+    let indent = |s: &str| s.lines().map(|l| format!("    {l}\n")).collect::<String>();
+    let fetch = indent(&FETCH_ROWS.replace(
+        "fetch_rows(conn, table, limit)",
+        "fetch(self, conn, table, limit)",
+    ));
+    let load = indent(&LOAD_TABLE.replace(
+        "load_table(conn, table, limit)",
+        "load(self, conn, table, limit)",
+    ));
     let class = |name: &str, size: &str, method: &str| {
         format!(
             "class {name}:\n    def __init__(self, conn):\n        self.conn = conn\n        self.cache = {{}}\n        self.hits = 0\n\n    def size(self):\n{size}\n{method}"
@@ -2382,21 +2369,20 @@ fn a_class_linked_here_makes_its_methods_same_place() {
     };
     let users = |name: &str, method: &str| {
         format!(
-            "def make(conn):\n    return {name}(conn)\n\n\ndef use(shop):\n    return shop.{method}()\n"
+            "def make(conn):\n    return {name}(conn)\n\n\ndef use(shop):\n    return shop.{method}(None, \"orders\", 10)\n"
         )
     };
+    let legacy = "class Legacy:\n    def fetch(self, mail):\n        server = smtp.connect(mail.host)\n        server.login(USER, PASSWORD)\n        server.send(mail.to, mail.text.encode(\"utf-8\"))\n        server.quit()\n";
     let old_size = "        return len(self.cache) + self.hits\n";
     let new_size = "        total = 0\n        for key in self.cache:\n            total += 1\n        return total\n";
-    let fetch = "    def fetch(self):\n        pass\n";
-    let load = "    def load(self):\n        return None\n";
     let old = format!(
-        "{}\n\n{}",
-        class("Shop", old_size, fetch),
+        "{}\n\n{legacy}\n\n{}",
+        class("Shop", old_size, &fetch),
         users("Shop", "fetch")
     );
     let new = format!(
         "{}\n\n{}",
-        class("Store", new_size, load),
+        class("Store", new_size, &load),
         users("Store", "load")
     );
     let (_, work, r) = measure((
@@ -2408,9 +2394,11 @@ fn a_class_linked_here_makes_its_methods_same_place() {
     r.continues("a.py:Store.__init__", "a.py:Shop.__init__");
     // `size` is carried by the class link, at its score.
     assert_eq!(r.guess("a.py:Store.size", "a.py:Shop.size"), class_guess);
-    // Unscored, so linked at 0: only the same-place rule allows that.
-    assert_eq!(r.guess("a.py:Store.load", "a.py:Shop.fetch"), 0.0);
-    assert!(r.deleted.is_empty(), "{:?}", r.deleted);
+    // `load` is scored, so linked at its own score, in the same place the class made.
+    let g = r.guess("a.py:Store.load", "a.py:Shop.fetch");
+    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!(r.is_deleted("a.py:Legacy"));
+    assert!(r.is_deleted("a.py:Legacy.fetch"));
     // Two links made, the class and `load`; the member carried is not counted.
     assert_eq!(work.referenced, 2);
 }

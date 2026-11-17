@@ -7,8 +7,8 @@
 //! new name, of the same kind, are linked as a guess when their containers are linked
 //! (the same place), or when each name has only that one definition (elsewhere), and
 //! pass 3's score for them is at least [`referenced_floor`]. A pair pass 3 does not
-//! score is linked only in the same place, on one whole vote, at a score of 0. Outer
-//! definitions go first, so that a class linked here makes its methods the same place.
+//! score (design 14) is never linked. Outer definitions go first, so that a class
+//! linked here makes its methods the same place.
 //! The pass takes only what no earlier pass linked, and supplies no rename.
 //!
 //! [`referenced_floor`]: crate::params::referenced_floor
@@ -107,7 +107,7 @@ impl State<'_, '_> {
 struct Candidate {
     same_place: bool,
     votes: u64,
-    /// Pass 3's score, or 0 when it gives none.
+    /// Pass 3's score, at least the floor.
     score: f64,
     key: OrderKey,
     old: At,
@@ -185,10 +185,9 @@ impl State<'_, '_> {
                             (n, false)
                         }
                     };
-                    let score = match self.pair_score(o, n)? {
-                        Some(s) if s >= floor => s,
-                        None if same_place && votes >= VOTE => 0.0,
-                        _ => continue,
+                    // A pair pass 3 does not score has too little to compare: never linked.
+                    let Some(score) = self.pair_score(o, n)?.filter(|&s| s >= floor) else {
+                        continue;
                     };
                     candidates.push(Candidate {
                         same_place,

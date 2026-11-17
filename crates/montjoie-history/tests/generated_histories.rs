@@ -103,6 +103,9 @@ enum Body {
     Loop(u8, u8),
     /// A class with methods, so that some definitions have members.
     Class(u8, u8),
+    /// A body of eight lines, of which a rewrite into the other kind keeps the last
+    /// three: scored by the matcher, but too little alike for the similarity pass.
+    Long(u8, u8),
     /// A function that calls the function of another name (one of [`NAMES`], defined
     /// or not), so that a rename can be followed by its users.
     Calls(&'static str, u8),
@@ -112,10 +115,11 @@ impl Body {
     fn random(rng: &mut Rng) -> Body {
         let variant = 1 + rng.below(4) as u8;
         match rng.below(20) {
-            0..5 => Body::Tiny(variant),
-            5..10 => Body::Three(rng.below(3) as u8, variant),
-            10..13 => Body::Loop(rng.below(2) as u8, variant),
-            13..15 => Body::Class(rng.below(2) as u8, variant),
+            0..3 => Body::Tiny(variant),
+            3..6 => Body::Three(rng.below(3) as u8, variant),
+            6..8 => Body::Loop(rng.below(2) as u8, variant),
+            8..10 => Body::Class(rng.below(2) as u8, variant),
+            10..14 => Body::Long(rng.below(2) as u8, variant),
             _ => Body::Calls(rng.pick(&NAMES), variant),
         }
     }
@@ -127,12 +131,20 @@ impl Body {
             Body::Three(kind, _) => (1, kind),
             Body::Loop(kind, _) => (2, kind),
             Body::Class(kind, _) => (3, kind),
+            Body::Long(kind, _) => (5, kind),
             Body::Calls(..) => (4, 0),
         }
     }
 
     /// A body of another structure, that calls nothing: a rewrite.
     fn rewritten(self, rng: &mut Rng) -> Body {
+        // Mostly a long body becomes the other long one, which is a rewrite
+        // that keeps something: scored, and under the similarity threshold.
+        if let Body::Long(kind, v) = self
+            && rng.chance(80)
+        {
+            return Body::Long(1 - kind, v);
+        }
         loop {
             let new = Body::random(rng);
             if new.structure() != self.structure() && !matches!(new, Body::Calls(..)) {
@@ -153,6 +165,7 @@ impl Body {
                     Body::Three(kind, _) => Body::Three(kind, variant),
                     Body::Loop(kind, _) => Body::Loop(kind, variant),
                     Body::Class(kind, _) => Body::Class(kind, variant),
+                    Body::Long(kind, _) => Body::Long(kind, variant),
                     Body::Calls(name, _) => Body::Calls(name, variant),
                 }
             };
@@ -180,6 +193,12 @@ impl Body {
             Body::Loop(_, v) => function(format!(
                 "    seen = set()\n    while len(seen) < {v}:\n        seen.add(len(seen))\n    return sorted(seen)\n"
             )),
+            Body::Long(0, v) => format!(
+                "def {name}(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    cursor.close()\n    if limit:\n        rows = rows[:{v}]\n    return rows\n"
+            ),
+            Body::Long(_, v) => format!(
+                "def {name}(conn, table, limit):\n    rows = []\n    for line in open(table):\n        if line.strip():\n            rows.append(line.split(\",\"))\n    if limit:\n        rows = rows[:{v}]\n    return rows\n"
+            ),
             Body::Class(0, v) => format!(
                 "class {name}:\n    def run(self):\n        return {v}\n\n    def stop(self):\n        return 0\n"
             ),
@@ -308,7 +327,8 @@ const COUNTED: [&str; 35] = [
     // Pairs of commits whose semantic diff was checked.
     "diffs checked",
     // Stored links with a guess under 0.5, which only the last pass makes (pass 3
-    // links at 0.55 or more, containers at 0.5 or more).
+    // links at 0.55 or more, containers at 0.5 or more): a rewritten long body, which
+    // the last pass scores. A body too small to score is never linked by it.
     "low guesses",
 ];
 
@@ -453,7 +473,7 @@ impl Generator {
                 *self.shape.count("edits") += 1;
                 Some(format!("edit {path}:{}", f.name))
             }
-            16..25 => {
+            16..30 => {
                 // A function gets another name and another structure, and every
                 // definition that calls it calls the new name: only a name nothing
                 // in the tree has, and a name no other definition has, so that the
@@ -473,7 +493,17 @@ impl Generator {
                 if called.is_empty() {
                     return None;
                 }
-                let (path, i) = self.rng.pick(&called);
+                // Often one with a long body, which the last pass can score.
+                let long: Vec<(&'static str, usize)> = called
+                    .iter()
+                    .copied()
+                    .filter(|(path, i)| matches!(tree[path][*i].body, Body::Long(..)))
+                    .collect();
+                let (path, i) = if !long.is_empty() && self.rng.chance(85) {
+                    self.rng.pick(&long)
+                } else {
+                    self.rng.pick(&called)
+                };
                 let old = tree[path][i];
                 let free: Vec<&'static str> = NAMES
                     .iter()
@@ -499,7 +529,7 @@ impl Generator {
                 *self.shape.count("renames with users") += 1;
                 Some(format!("rewrite and rename {path}:{} to {name}", old.name))
             }
-            25..32 => {
+            30..36 => {
                 let (path, i) = self.some_function(tree)?;
                 let name = self.free_name(&tree[path])?;
                 let f = &mut tree.get_mut(path)?[i];
@@ -507,7 +537,7 @@ impl Generator {
                 *self.shape.count("renames") += 1;
                 Some(format!("rename {path}:{old} to {name}"))
             }
-            32..54 => {
+            36..54 => {
                 let (path, i) = self.some_function(tree)?;
                 let to = self.some_target(tree, Some(path))?;
                 let f = tree[path][i];
