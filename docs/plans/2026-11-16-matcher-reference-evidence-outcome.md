@@ -44,10 +44,10 @@ the matcher was changed; an ignored test that lists the links one engine makes a
 another does not, and any link lost; a `tuning` cargo feature so that only a tuning
 build reads constants from the environment.
 
-Twelve tasks, each built by a fresh implementer and checked by a fresh reviewer: the
-nine of the plan and three more (removing the unscored rule, the freeze, pinning the
-measurement). 634 tests pass; the 4,000 generated histories pass at the frozen
-constants (43,404 commits, 641 guesses under 0.55, 1,432 renames with users).
+Every change to code or tests was built by a fresh implementer and checked by a fresh
+reviewer: the plan's tasks and three more (removing the unscored rule, the freeze,
+pinning the measurement). 634 tests pass; the 4,000 generated histories pass at the
+frozen constants (43,404 commits, 641 low guesses, 1,432 renames with users).
 
 ## One change of design during the work
 
