@@ -81,6 +81,10 @@ pub struct ModuleRule {
     pub files: Vec<String>,
 }
 
+/// The version of what [`positions`] computes: part of the key of a cached index, it
+/// moves with any change to what `positions` computes for some index.
+pub const POSITIONS_VERSION: u32 = 1;
+
 /// What `index` says each name of the tree is, a name being an occurrence that is not a
 /// definition. `source(path)` is the file's bytes at the tree, None if the tree has no
 /// such file. Columns are counted in `unit`.

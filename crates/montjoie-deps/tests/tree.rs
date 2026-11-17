@@ -12,10 +12,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use montjoie_deps::testing::{At, FakeIndex};
-use montjoie_deps::{Ask, DepsConfig, Found, TreeDeps, Unavailable, deps_at, find_in};
+use montjoie_deps::{
+    Ask, DepsConfig, Found, POSITIONS_VERSION, TreeDeps, Unavailable, deps_at, find_in, key_config,
+};
 use montjoie_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use montjoie_lang::Renames;
-use montjoie_store::{DepsKey, DepsStore, SqliteDepsStore};
+use montjoie_store::{DepsKey, DepsStore, SqliteDepsStore, StoreError};
 use montjoie_testkit::{TestRepo, fake_indexer};
 
 use common::python;
@@ -94,24 +96,14 @@ impl Setup {
         run: bool,
         renames: Option<&Renames>,
     ) -> Result<Result<TreeDeps, Unavailable>, Error> {
-        let program = self.program.clone();
-        let find = move |config: &DepsConfig| -> Result<Found, Unavailable> {
-            find_in(config, &env_for(&program), None)
-        };
-        let ask = Ask {
-            run,
-            budget: Duration::from_secs(60),
-            renames,
-            find: &find,
-        };
-        deps_at(
-            &self.git_repo(),
-            &mut self.open(),
+        deps_with(
+            self.repo.path(),
             self.dir(),
+            &self.program,
             commit,
-            python(),
             options,
-            &ask,
+            run,
+            renames,
         )
     }
 
@@ -130,7 +122,7 @@ impl Setup {
             indexer: "scip-python".to_string(),
             version: "fake 1.0".to_string(),
             mode: "isolated".to_string(),
-            config: DepsConfig::fingerprint(python().deps_toml().unwrap()),
+            config: key_config(python().deps_toml().unwrap(), POSITIONS_VERSION),
         }
     }
 
@@ -148,6 +140,45 @@ impl Setup {
             .collect();
         assert!(dirs.is_empty(), "left behind: {dirs:?}");
     }
+}
+
+/// `deps_at` for the repository at `repo`, with the dependency file in `dir` and the
+/// indexer `program`.
+fn deps_with(
+    repo: &Path,
+    dir: &Path,
+    program: &Path,
+    commit: &CommitId,
+    options: &Options,
+    run: bool,
+    renames: Option<&Renames>,
+) -> Result<Result<TreeDeps, Unavailable>, Error> {
+    let find = |config: &DepsConfig| -> Result<Found, Unavailable> {
+        find_in(config, &env_for(program), None)
+    };
+    let ask = Ask {
+        run,
+        budget: Duration::from_secs(60),
+        renames,
+        find: &find,
+    };
+    let mut deps =
+        SqliteDepsStore::open(&SqliteDepsStore::path_beside(&dir.join("store.db"))).unwrap();
+    deps_at(
+        &Repo::discover(repo).unwrap(),
+        &mut deps,
+        dir,
+        commit,
+        python(),
+        options,
+        &ask,
+    )
+}
+
+/// An executable script at `path` with the given body after `#!/bin/sh`.
+fn script(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// The variables a test hands `find_in`: the program's override, and the helper's,
@@ -380,7 +411,11 @@ fn a_failed_export_is_unavailable_and_leaves_nothing() {
     let around: Vec<_> = std::fs::read_dir(s.dir())
         .unwrap()
         .map(|e| e.unwrap().file_name())
-        .filter(|n| !n.to_string_lossy().starts_with("store.deps.db"))
+        // The dependency file, and the lock file, which stays.
+        .filter(|n| {
+            let n = n.to_string_lossy();
+            !n.starts_with("store.deps.db") && !n.starts_with("lock-")
+        })
         .collect();
     assert!(around.is_empty(), "left behind: {around:?}");
 }
@@ -521,4 +556,100 @@ fn literal_tree(r: &TestRepo, entries: &[(&[u8], &[u8], &str)]) -> String {
     let file = r.path().join("tree.bin");
     std::fs::write(&file, bytes).unwrap();
     r.git(&["hash-object", "-w", "-t", "tree", "--literally", "tree.bin"])
+}
+
+#[test]
+fn two_processes_on_one_tree_run_the_indexer_once() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    // The fake, a second slower when indexing, so that the two calls overlap.
+    let slow = s.tools.path().join("slow");
+    script(
+        &slow,
+        &format!(
+            "for a in \"$@\"; do\n\
+             \x20 if [ \"$a\" = --version ]; then exec '{fake}' \"$@\"; fi\n\
+             done\n\
+             /bin/sleep 1\n\
+             exec '{fake}' \"$@\"\n",
+            fake = s.program.display(),
+        ),
+    );
+    // Both open the dependency file before either runs.
+    drop(s.open());
+    let (repo, dir) = (s.repo.path(), s.dir());
+    let results: Vec<TreeDeps> = std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..2)
+            .map(|_| {
+                scope
+                    .spawn(|| deps_with(repo, dir, &slow, &commit, &Options::default(), true, None))
+            })
+            .collect();
+        calls
+            .into_iter()
+            .map(|c| c.join().unwrap().unwrap().unwrap())
+            .collect()
+    });
+    assert_eq!(s.runs(), 1);
+    assert_eq!(results[0], results[1]);
+    assert_eq!(uses(&results[0], "b.py:caller"), ["a.py:target"]);
+    s.assert_no_directory();
+}
+
+#[test]
+fn a_cached_entry_that_does_not_decode_names_the_dependency_file() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    s.open()
+        .put_positions(&s.key(&commit), b"\xffnot positions")
+        .unwrap();
+    let result = s.at(&commit, &Options::default(), true, None);
+    let Err(Error::Store(e @ StoreError::CorruptDeps(_))) = &result else {
+        panic!("{:?}", result.map(|r| r.map(|_| ())))
+    };
+    let message = e.to_string();
+    assert!(message.contains("dependency file"), "{message}");
+    assert!(message.contains("deps.db"), "{message}");
+    assert_eq!(s.runs(), 0);
+}
+
+#[test]
+fn a_file_over_the_budget_makes_the_half_unavailable() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let spent = Options {
+        file_budget_seconds: 0.0,
+        ..Options::default()
+    };
+    let result = s.at(&commit, &spent, true, None).unwrap();
+    let expected = Unavailable::OverFileBudget {
+        path: Some("a.py".to_string()),
+        seconds: 0.0,
+    };
+    assert_eq!(result, Err(expected.clone()));
+    assert_eq!(expected.status(), "unavailable");
+    assert_eq!(
+        expected.reason(),
+        "a.py took longer than 0 s to analyse; add it to .montjoie/ignore, or raise \
+         --file-budget"
+    );
+    // What the index says is valid whatever the budget: it was stored.
+    assert!(s.is_stored(&commit));
+    assert_eq!(s.runs(), 1);
+    let unknown = Unavailable::OverFileBudget {
+        path: None,
+        seconds: 2.5,
+    };
+    assert_eq!(
+        unknown.reason(),
+        "the definitions took longer than 2.5 s to analyse; raise --file-budget"
+    );
+}
+
+#[test]
+fn the_positions_version_is_in_the_key() {
+    let toml = python().deps_toml().unwrap();
+    assert_ne!(key_config(toml, 1), key_config(toml, 2));
+    assert_ne!(key_config(toml, 1), key_config("other", 1));
+    assert_ne!(key_config(toml, 1), DepsConfig::fingerprint(toml));
 }

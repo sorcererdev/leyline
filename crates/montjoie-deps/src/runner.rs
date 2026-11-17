@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::DepsConfig;
 
 /// Why there is no dependency half for a commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Unavailable {
     /// The language has no `deps.toml`.
     NoIndexer,
@@ -34,6 +34,9 @@ pub enum Unavailable {
     Failed { indexer: String, reason: String },
     /// The indexer ran longer than its budget and was killed.
     OverBudget { indexer: String, seconds: u64 },
+    /// Analysing a file of the tree took longer than the file budget: the file, when it
+    /// is known which one.
+    OverFileBudget { path: Option<String>, seconds: f64 },
 }
 
 impl Unavailable {
@@ -61,6 +64,19 @@ impl Unavailable {
             Unavailable::OverBudget { indexer, seconds } => {
                 format!("{indexer} took longer than {seconds} s (--indexer-budget)")
             }
+            Unavailable::OverFileBudget {
+                path: Some(path),
+                seconds,
+            } => format!(
+                "{path} took longer than {seconds} s to analyse; add it to .montjoie/ignore, \
+                 or raise --file-budget"
+            ),
+            Unavailable::OverFileBudget {
+                path: None,
+                seconds,
+            } => format!(
+                "the definitions took longer than {seconds} s to analyse; raise --file-budget"
+            ),
         }
     }
 }

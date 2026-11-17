@@ -14,6 +14,8 @@ pub use config::{DepsConfig, Helper, config_of};
 pub use graph::{DefId, DefNames, Graph, GraphDef, TreeFile, Use, graph};
 pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, read_scip};
 pub use meaning::{MEANING_VERSION, meanings};
-pub use positions::{FilePositions, ModuleRule, NameAt, Place, Positions, What, positions};
+pub use positions::{
+    FilePositions, ModuleRule, NameAt, POSITIONS_VERSION, Place, Positions, What, positions,
+};
 pub use runner::{Found, Unavailable, find, find_in, run};
-pub use tree::{Ask, IndexerId, TreeDeps, deps_at};
+pub use tree::{Ask, IndexerId, TreeDeps, deps_at, key_config};

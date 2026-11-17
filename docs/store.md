@@ -107,7 +107,8 @@ Its one table, `positions`, has a row for each tree indexed under each language:
 each file the index has a document for, each name's byte range and what the index says
 it is, encoded as bytes. The key of a row is the commit's root tree id, the language,
 the indexer's name and the version it gives, the mode it was run in (`isolated`), and
-the fingerprint of the language's `deps.toml`. Two commits with the same tree share a
+the fingerprint of the language's `deps.toml` hashed with the version of what the engine
+computes from an index (`POSITIONS_VERSION`, now 1). Two commits with the same tree share a
 row. The first row stored for a key is kept.
 
 What the index says depends on the tree and the indexer alone, so only a change to that
@@ -124,7 +125,13 @@ parameters, a deepened clone) touches this file, so none of those costs an index
 
 To run the indexer, the tree is exported to `export-<tree id>` in this file's directory,
 with the indexer's scratch directory `scratch-<tree id>` beside it. Both are removed
-before the run if something is there, and afterwards whatever happened.
+before the run if something is there, and afterwards whatever happened. One process at a
+time indexes a tree: it holds an exclusive lock on the file `lock-<tree id>` in the same
+directory from removing those directories to storing the result, and a process that
+waited for the lock uses what the other stored. The system releases the lock when the
+process ends, so an interrupted run leaves none; the lock file stays.
+
+An entry that cannot be read is an error that names this file, not the store.
 
 Like the store, it is a cache: safe to delete at any time. The next command that asks
 for the dependency half runs the indexer again for each tree it needs.

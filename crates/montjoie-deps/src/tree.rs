@@ -3,11 +3,13 @@
 //! exported, and what is derived from it against the definitions the engine reads.
 //!
 //! Only what the index says is stored, keyed by the tree, the language, the indexer, its
-//! version, the mode and the language's `deps.toml`: it depends on nothing else. The
+//! version, the mode, the language's `deps.toml` and [`POSITIONS_VERSION`]: it depends
+//! on nothing else. The
 //! graph and the `meaning` hashes depend also on the ignore set and the size limit,
 //! which decide the files read, so they are derived on every call and never stored.
 
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -18,8 +20,8 @@ use montjoie_store::{DepsKey, DepsStore, Oid, StoreError};
 use rayon::prelude::*;
 
 use crate::{
-    DepsConfig, Found, Graph, Positions, TreeFile, Unavailable, config_of, graph, meanings,
-    read_scip, run,
+    DepsConfig, Found, Graph, POSITIONS_VERSION, Positions, TreeFile, Unavailable, config_of,
+    graph, meanings, read_scip, run,
 };
 
 /// How the indexer is run: isolated, as the runner does it. Part of the key; a place for
@@ -63,6 +65,16 @@ pub struct Ask<'a> {
     pub find: &'a dyn Fn(&DepsConfig) -> Result<Found, Unavailable>,
 }
 
+/// The key's `config`: the fingerprint of the language's `deps.toml` and the version of
+/// what `positions` computes, hashed together.
+pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"montjoie\0deps-key\0");
+    hasher.update(&DepsConfig::fingerprint(deps_toml));
+    hasher.update(positions_version.to_string().as_bytes());
+    hasher.finalize().into()
+}
+
 /// The dependency half of `commit` for `language`.
 ///
 /// A language without `deps.toml` has none. Otherwise the indexer is looked for first,
@@ -73,10 +85,17 @@ pub struct Ask<'a> {
 /// dependency file. A failed run, an export that fails and an index that cannot be read
 /// make the half unavailable and store nothing.
 ///
+/// One process at a time indexes a tree: from removing the directories to storing what
+/// the index says, it holds an exclusive lock on the file `dir/lock-<tree>`, which the
+/// system releases when the process ends, and which is left in place. Once it has the
+/// lock it looks in `deps` again, so a tree another process stored meanwhile is not
+/// indexed twice.
+///
 /// The files of the language that [`language_files`] gives under `options` are then
-/// parsed, within the file budget, and the graph and the `meaning` hashes derived. Only
-/// what would also fail a syntactic command is an `Err`: git cannot be read, the store
-/// cannot be read or written, a file over the budget.
+/// parsed, within the file budget, and the graph and the `meaning` hashes derived; a
+/// file over the budget makes the half unavailable. Only what would also fail a
+/// syntactic command is an `Err`: git cannot be read, the store or the dependency file
+/// cannot be read or written.
 pub fn deps_at<D: DepsStore>(
     repo: &Repo,
     deps: &mut D,
@@ -99,23 +118,45 @@ pub fn deps_at<D: DepsStore>(
         indexer: config.indexer.clone(),
         version: found.version.clone(),
         mode: MODE.to_string(),
-        config: DepsConfig::fingerprint(toml),
+        config: key_config(toml, POSITIONS_VERSION),
     };
-    let positions = match deps.positions(&key)? {
-        Some(bytes) => Positions::decode(&bytes).map_err(|e| {
-            StoreError::Corrupt(format!(
-                "the dependency file's entry for the tree {}: {e}",
-                key.tree.to_hex()
-            ))
-        })?,
+    let positions = match stored(deps, &key, dir)? {
+        Some(positions) => positions,
         None if !ask.run => return Ok(Err(Unavailable::NotStored)),
-        None => match indexed(repo, commit, config, &found, dir, &key.tree, ask.budget)? {
-            Ok(positions) => {
-                deps.put_positions(&key, &positions.encode())?;
-                positions
+        None => {
+            let failed = |reason: String| Unavailable::Failed {
+                indexer: config.indexer.clone(),
+                reason: one_line(&reason),
+            };
+            let lock_path = dir.join(format!("lock-{}", key.tree.to_hex()));
+            let lock = std::fs::create_dir_all(dir)
+                .and_then(|()| {
+                    OpenOptions::new()
+                        .create(true)
+                        .truncate(false)
+                        .write(true)
+                        .open(&lock_path)
+                })
+                .and_then(|file| file.lock().map(|()| file));
+            let _lock = match lock {
+                Ok(file) => file,
+                Err(e) => {
+                    let reason = format!("cannot lock {}: {e}", lock_path.display());
+                    return Ok(Err(failed(reason)));
+                }
+            };
+            match stored(deps, &key, dir)? {
+                Some(positions) => positions,
+                None => match indexed(repo, commit, config, &found, dir, &key.tree, ask.budget)? {
+                    Ok(positions) => {
+                        deps.put_positions(&key, &positions.encode())?;
+                        positions
+                    }
+                    Err(unavailable) => return Ok(Err(unavailable)),
+                },
             }
-            Err(unavailable) => return Ok(Err(unavailable)),
-        },
+            // The lock is released here, when the file is closed.
+        }
     };
     let indexer = IndexerId {
         name: key.indexer,
@@ -132,7 +173,25 @@ pub fn deps_at<D: DepsStore>(
         &positions,
         indexer,
     )
-    .map(Ok)
+}
+
+/// What `deps` has under `key`, decoded. An entry that does not decode is an error that
+/// names the dependency file, so that the right file is deleted.
+fn stored<D: DepsStore>(
+    deps: &D,
+    key: &DepsKey,
+    dir: &Path,
+) -> Result<Option<Positions>, StoreError> {
+    let Some(bytes) = deps.positions(key)? else {
+        return Ok(None);
+    };
+    Positions::decode(&bytes).map(Some).map_err(|e| {
+        StoreError::CorruptDeps(format!(
+            "in {}, the entry for the tree {}: {e}",
+            dir.display(),
+            key.tree.to_hex()
+        ))
+    })
 }
 
 /// What the indexer says about the commit's tree, by position: the tree exported, the
@@ -219,7 +278,9 @@ fn one_line(text: &str) -> String {
 }
 
 /// The graph and the `meaning` hashes of the language's files the engine reads at the
-/// commit, by what `positions` says.
+/// commit, by what `positions` says. A file that cannot be parsed within the file budget
+/// makes the half unavailable, naming it; a walk of the graph or of `meaning` over the
+/// budget, which says no file, makes it unavailable without a name.
 #[allow(clippy::too_many_arguments)]
 fn derive(
     repo: &Repo,
@@ -230,7 +291,7 @@ fn derive(
     renames: Option<&Renames>,
     positions: &Positions,
     indexer: IndexerId,
-) -> Result<TreeDeps, Error> {
+) -> Result<Result<TreeDeps, Unavailable>, Error> {
     let files: Vec<(String, BlobId)> = language_files(repo, commit, options)?
         .files
         .into_iter()
@@ -246,51 +307,50 @@ fn derive(
         .into_iter()
         .collect::<Result<_, _>>()?;
     let seconds = options.file_budget_seconds;
-    let parsed: Vec<ParsedFile> = files
+    let parsed: Result<Vec<ParsedFile>, Unavailable> = files
         .par_iter()
         .zip(&sources)
         .map(|((path, _), source)| {
             parse_file(language, source, Budget::seconds(seconds)).map_err(|OverBudget| {
-                Error::OverBudget {
-                    path: path.clone(),
+                Unavailable::OverFileBudget {
+                    path: Some(path.clone()),
                     seconds,
                 }
             })
         })
         .collect::<Vec<_>>()
         .into_iter()
-        .collect::<Result<_, _>>()?;
+        .collect();
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
     let tree: Vec<TreeFile> = files
         .iter()
         .zip(&parsed)
         .map(|((path, _), parsed)| TreeFile { path, parsed })
         .collect();
-    let over = |OverBudget| over_budget(&tree, &config.binds, seconds);
-    let graph = graph(&tree, positions, &config.binds, &config.implied_members).map_err(over)?;
-    let plain = meanings(&tree, &graph, None).map_err(over)?;
-    let renamed = match renames.filter(|r| !r.is_empty()) {
-        Some(r) => Some(meanings(&tree, &graph, Some(r)).map_err(over)?),
-        None => None,
+    let derived = (|| {
+        let graph = graph(&tree, positions, &config.binds, &config.implied_members)?;
+        let plain = meanings(&tree, &graph, None)?;
+        let renamed = match renames.filter(|r| !r.is_empty()) {
+            Some(r) => Some(meanings(&tree, &graph, Some(r))?),
+            None => None,
+        };
+        Ok::<_, OverBudget>((graph, plain, renamed))
+    })();
+    let Ok((graph, plain, renamed)) = derived else {
+        return Ok(Err(Unavailable::OverFileBudget {
+            path: None,
+            seconds,
+        }));
     };
-    Ok(TreeDeps {
+    Ok(Ok(TreeDeps {
         language: language.name,
         indexer,
         files,
         graph,
         meanings: plain,
         meanings_renamed: renamed,
-    })
-}
-
-/// A walk of the graph or of `meaning` went over the file budget, which says no file:
-/// the first file, in path order, whose names cannot be walked within the budget, else
-/// the first file.
-fn over_budget(files: &[TreeFile], binds: &[String], seconds: f64) -> Error {
-    let slow = files
-        .iter()
-        .find(|f| (0..f.parsed.defs().defs.len()).any(|i| f.parsed.names(i, binds).is_err()));
-    Error::OverBudget {
-        path: slow.or(files.first()).map_or("", |f| f.path).to_string(),
-        seconds,
-    }
+    }))
 }
