@@ -42,11 +42,11 @@ fn found(program: &Path) -> Found {
     find_in(python_config(), &env_for(program), None).expect("the program is found")
 }
 
-/// A tree directory holding `.fake-index` with `key`, and an empty scratch directory.
+/// A tree directory holding `.fake-index.pyi` with `key`, and an empty scratch directory.
 fn tree_and_scratch(holder: &Path, key: &str) -> (PathBuf, PathBuf) {
     let tree = holder.join("tree");
     std::fs::create_dir(&tree).unwrap();
-    std::fs::write(tree.join(".fake-index"), format!("{key}\n")).unwrap();
+    std::fs::write(tree.join(".fake-index.pyi"), format!("{key}\n")).unwrap();
     (tree, holder.join("scratch"))
 }
 
@@ -248,7 +248,7 @@ fn runs_the_fake_and_reads_its_index() {
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
-    assert_eq!(names, BTreeSet::from([OsString::from(".fake-index")]));
+    assert_eq!(names, BTreeSet::from([OsString::from(".fake-index.pyi")]));
 }
 
 #[test]

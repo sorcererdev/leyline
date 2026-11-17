@@ -1,5 +1,5 @@
 //! `montjoie diff` with the dependency half (design 8.7): scripted histories whose
-//! commits each name their index in `.fake-index`, and the fake indexer found through
+//! commits each name their index in `.fake-index.pyi`, and the fake indexer found through
 //! the child's environment.
 #![cfg(unix)]
 

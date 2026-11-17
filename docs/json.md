@@ -454,7 +454,7 @@ which no definition is in any list.
 
 `dependency_half` says, for each language with a file at `A` or at `B` (in name order),
 whether what each name refers to is known at both ends: what an indexer said about the
-tree, run on an exported copy of it and kept beside the store (design 8.2, 8.6). Every
+tree, run on an exported copy of its source files and kept beside the store (design 8.2, 8.6). Every
 key is always present, `null` where it does not apply:
 
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end

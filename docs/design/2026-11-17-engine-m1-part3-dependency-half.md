@@ -173,6 +173,7 @@ Python it holds:
   arguments to run it with (the project name is always `repo` and the version `0`, so
   symbols do not depend on the repository's name);
 - what isolates it (8.2);
+- `export`: which files of the tree the indexer is shown;
 - `binds`: the node kinds that bind names without using them, here
   `import_statement`, `import_from_statement` and `future_import_statement` (8.4);
 - `alias`: the node kinds of an import alias, here `aliased_import` (8.3);
@@ -188,8 +189,10 @@ For a commit, the runner:
 2. finds the program: the path in an environment variable the data file names
    (`MONTJOIE_SCIP_PYTHON`), else the program name on `PATH`. If it is not found, the
    dependency half is unavailable for this run;
-3. exports the commit's whole tree with `gix` into a directory of its own under the
-   store's directory, never the working tree. Submodules are not followed;
+3. exports the files of the commit's tree that the indexer is meant to read (the data
+   file's `export` globs: for the indexed language the source files and their stubs),
+   with `gix`, into a directory of its own under the store's directory, never the
+   working tree. Submodules are not followed;
 4. runs the indexer there, isolated, and reads the index it writes;
 5. deletes the exported tree.
 
@@ -216,8 +219,14 @@ executables were named by `pythonPath`, and by `venvPath` with `venv` (with and 
 and `[tool.scip]`, and placed as `python`/`python3` at the root, in `bin/`, `.venv/bin/`
 and `venv/bin/`. None was run; positive controls with a `PATH` that reaches them were.
 The indexer takes `pythonPath` only from its own command line, and looks an interpreter
-up only on the child's `PATH`. The tree's configuration can still change what is
-indexed, which depends only on the commit.
+up only on the child's `PATH`.
+
+**The tree's own configuration is not exported.** MEASURED (final review, 17 November):
+given a `pyrightconfig.json` or a `[tool.pyright]` table, the indexer assumes the
+platform it runs on and drops the references in other platforms' branches (3 of 5 in a
+three-way `sys.platform` test), and an `extraPaths` entry makes it read files outside the
+export. So no configuration file of the tree is in the export, and the index depends on
+the exported files and the indexer alone.
 
 **The export path must not matter.** The index records its own path, and the engine
 ignores it: references are kept by path relative to the tree. A test indexes the same
@@ -225,8 +234,11 @@ tree at two paths and compares what is derived (section 10).
 
 **Failure.** If the program is missing, exits with an error, writes no index, or runs
 longer than `--indexer-budget SECONDS` (default 600), the dependency half is unavailable
-for that commit. The command prints its syntactic answer and one line with the reason,
-and exits as it would have. A failure is not cached.
+for that commit. So it is when the export would pass either of two limits, 500,000 files
+or 2 GiB over the files exported: the size of each file is read from its object's header
+before it is written, and the file that would pass a limit is not written. The command
+prints its syntactic answer and one line with the reason, and exits as it would have. A
+failure is not cached.
 
 ### 8.3 From the index to references
 
@@ -672,6 +684,10 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 21. **Under renames a name is written as the representative of its class** (8.7), found
     by the final review: applying the map once listed a caller when two renames formed a
     chain or a swap.
+22. **Only source files are exported** (8.2), found by the final review: the tree's own
+    indexer configuration made the index depend on the machine and could point the
+    indexer outside the export. A project that relies on its configuration to resolve
+    its own imports will have more unresolved names.
 
 ## 12. Risks, and the spike that comes first
 

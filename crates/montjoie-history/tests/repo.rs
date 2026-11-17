@@ -1,4 +1,4 @@
-use montjoie_history::{Error, IgnoreSet, Repo};
+use montjoie_history::{Error, ExportLimits, IgnoreSet, Repo};
 use montjoie_testkit::TestRepo;
 
 #[test]
@@ -204,6 +204,17 @@ fn a_repository_gix_cannot_open_is_a_git_error_not_a_missing_repository() {
     }
 }
 
+/// Limits no test tree reaches.
+const NO_LIMIT: ExportLimits = ExportLimits {
+    files: u64::MAX,
+    bytes: u64::MAX,
+};
+
+/// Every path.
+fn all(_: &str) -> bool {
+    true
+}
+
 #[cfg(unix)]
 #[test]
 fn export_writes_regular_files_only() {
@@ -229,7 +240,9 @@ fn export_writes_regular_files_only() {
     let repo = Repo::discover(r.path()).unwrap();
     let holder = tempfile::tempdir().unwrap();
     let out = holder.path().join("deeper").join("tree");
-    let written = repo.export_tree(&repo.resolve(&id).unwrap(), &out).unwrap();
+    let written = repo
+        .export_tree(&repo.resolve(&id).unwrap(), &out, &all, NO_LIMIT)
+        .unwrap();
     assert_eq!(written, 3);
     assert_eq!(std::fs::read(out.join("a.py")).unwrap(), b"x = 1\n");
     assert_eq!(std::fs::read(out.join("pkg/sub/b.py")).unwrap(), b"y = 2\n");
@@ -263,11 +276,18 @@ fn export_refuses_a_directory_that_is_not_empty() {
     let commit = repo.resolve(&id).unwrap();
     let out = tempfile::tempdir().unwrap();
     std::fs::write(out.path().join("old.txt"), "old").unwrap();
-    assert!(repo.export_tree(&commit, out.path()).is_err());
+    assert!(
+        repo.export_tree(&commit, out.path(), &all, NO_LIMIT)
+            .is_err()
+    );
     assert!(!out.path().join("a.py").exists());
     // An empty directory is accepted.
     std::fs::remove_file(out.path().join("old.txt")).unwrap();
-    assert_eq!(repo.export_tree(&commit, out.path()).unwrap(), 1);
+    assert_eq!(
+        repo.export_tree(&commit, out.path(), &all, NO_LIMIT)
+            .unwrap(),
+        1
+    );
 }
 
 #[test]
@@ -285,7 +305,7 @@ fn export_refuses_a_crafted_name() {
     let out = holder.path().join("tree");
     let result = repo
         .resolve(&commit)
-        .and_then(|c| repo.export_tree(&c, &out));
+        .and_then(|c| repo.export_tree(&c, &out, &all, NO_LIMIT));
     assert!(
         matches!(result, Err(Error::Git(_))),
         "{:?}",
@@ -300,6 +320,157 @@ fn export_refuses_a_crafted_name() {
         around.is_empty(),
         "written outside the directory: {around:?}"
     );
+}
+
+/// The files under `dir`, by their paths from it, sorted; directories are not listed.
+fn files_under(dir: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let rel = path.strip_prefix(dir).unwrap();
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn export_writes_only_the_files_it_is_asked_for() {
+    let r = TestRepo::new();
+    r.write("a.py", "x = 1\n");
+    r.write("pkg/b.pyi", "y: int\n");
+    r.write("pyrightconfig.json", "{}\n");
+    r.write("docs/README.md", "hello\n");
+    let id = r.commit("c");
+    let repo = Repo::discover(r.path()).unwrap();
+    let holder = tempfile::tempdir().unwrap();
+    let out = holder.path().join("tree");
+    let source = |path: &str| path.ends_with(".py") || path.ends_with(".pyi");
+    let written = repo
+        .export_tree(&repo.resolve(&id).unwrap(), &out, &source, NO_LIMIT)
+        .unwrap();
+    assert_eq!(written, 2);
+    assert_eq!(files_under(&out), ["a.py", "pkg/b.pyi"]);
+    // A directory none of whose files is written is not made.
+    assert!(!out.join("docs").exists());
+}
+
+/// A crafted entry that is not asked for is not written, and so not refused; one that
+/// is asked for still fails the export.
+#[test]
+fn export_refuses_a_crafted_name_only_when_it_would_write_it() {
+    let r = TestRepo::new();
+    r.write("blob.txt", "escaped\n");
+    let blob = r.git(&["hash-object", "-w", "blob.txt"]);
+    let inner = mktree(
+        &r,
+        &format!("100644 blob {blob}\tescaped.txt\n100644 blob {blob}\tescaped.py\n"),
+    );
+    let outer = literal_tree(
+        &r,
+        &[(b"40000", b"..", &inner), (b"100644", b".git", &blob)],
+    );
+    let commit = r.git(&["commit-tree", &outer, "-m", "crafted"]);
+    let repo = Repo::discover(r.path()).unwrap();
+    let commit = repo.resolve(&commit).unwrap();
+    let holder = tempfile::tempdir().unwrap();
+    let out = holder.path().join("tree");
+    let markdown = |path: &str| path.ends_with(".md");
+    assert_eq!(
+        repo.export_tree(&commit, &out, &markdown, NO_LIMIT)
+            .unwrap(),
+        0
+    );
+    let python = |path: &str| path.ends_with(".py");
+    let out = holder.path().join("tree2");
+    let result = repo.export_tree(&commit, &out, &python, NO_LIMIT);
+    assert!(
+        matches!(result, Err(Error::Git(_))),
+        "{:?}",
+        result.map(|_| ())
+    );
+    let mut around: Vec<String> = std::fs::read_dir(holder.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    around.sort();
+    assert_eq!(around, ["tree", "tree2"], "written outside the directory");
+    assert!(files_under(&holder.path().join("tree")).is_empty());
+    assert!(files_under(&holder.path().join("tree2")).is_empty());
+}
+
+/// Three files of 4, 6 and 1 bytes, `a.py`, `b.py` and `c.py`, exported under `limits`:
+/// the result and the files written.
+fn export_within(limits: ExportLimits) -> (Result<u64, Error>, Vec<String>) {
+    let r = TestRepo::new();
+    r.write("a.py", "x=1\n");
+    r.write("b.py", "y = 2\n");
+    r.write("c.py", "\n");
+    let id = r.commit("c");
+    let repo = Repo::discover(r.path()).unwrap();
+    let holder = tempfile::tempdir().unwrap();
+    let out = holder.path().join("tree");
+    let result = repo.export_tree(&repo.resolve(&id).unwrap(), &out, &all, limits);
+    (result, files_under(&out))
+}
+
+#[test]
+fn export_stops_at_its_limits() {
+    let written = ["a.py", "b.py", "c.py"].map(String::from).to_vec();
+    // At the limits, the result is unchanged.
+    let (result, files) = export_within(ExportLimits {
+        files: 3,
+        bytes: 11,
+    });
+    assert_eq!(result.unwrap(), 3);
+    assert_eq!(files, written);
+    // The third file fails the export and is not written.
+    let (result, files) = export_within(ExportLimits {
+        files: 2,
+        bytes: u64::MAX,
+    });
+    match result {
+        Err(Error::Export(why)) => assert_eq!(why, "it holds more than 2 files"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(files, written[..2]);
+    // So does the eleventh byte.
+    let (result, files) = export_within(ExportLimits {
+        files: u64::MAX,
+        bytes: 10,
+    });
+    match result {
+        Err(Error::Export(why)) => assert_eq!(why, "it holds more than 10 bytes"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(files, written[..2]);
+}
+
+#[test]
+fn export_names_its_limits_plainly() {
+    let (result, _) = export_within(ExportLimits {
+        files: 500_000,
+        bytes: 0,
+    });
+    match result {
+        Err(Error::Export(why)) => assert_eq!(why, "it holds more than 0 bytes"),
+        other => panic!("{other:?}"),
+    }
+    let (result, _) = export_within(ExportLimits {
+        files: 0,
+        bytes: 2 * 1024 * 1024 * 1024,
+    });
+    match result {
+        Err(Error::Export(why)) => assert_eq!(why, "it holds more than 0 files"),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// `git mktree` of the given listing; returns the tree's id.

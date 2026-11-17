@@ -382,7 +382,7 @@ impl TestRepo {
 /// Writes an executable script that stands in for an indexer and returns its path. Asked
 /// for its version (any argument is `--version`) it prints `fake 1.0`. Run in a tree,
 /// it appends a line to `DIR/runs.log` and copies `DIR/<key>.scip` to the path after
-/// `--output`, where `<key>` is the first line of the tree's file `.fake-index`,
+/// `--output`, where `<key>` is the first line of the tree's file `.fake-index.pyi`,
 /// trimmed. `indexes` are written as those `<key>.scip` files. The script runs only
 /// programs by absolute path: the child's `PATH` holds only the indexer's helpers.
 #[cfg(unix)]
@@ -405,7 +405,7 @@ pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathB
          \x20 if [ \"$prev\" = --output ]; then out=$a; fi\n\
          \x20 prev=$a\n\
          done\n\
-         read -r key < .fake-index\n\
+         read -r key < .fake-index.pyi\n\
          exec /bin/cp \"{shown}/$key.scip\" \"$out\"\n"
     );
     let path = dir.join("fake-indexer");

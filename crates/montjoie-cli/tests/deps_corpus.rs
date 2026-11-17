@@ -25,10 +25,12 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use montjoie_deps::{
-    Ask, DefId, DepsConfig, Found, Graph, POSITIONS_VERSION, Positions, TreeDeps, What, config_of,
-    deps_at, graph, key_config, meanings, through_dependency,
+    Ask, DefId, DepsConfig, Found, Graph, POSITIONS_VERSION, Positions, TreeDeps, Use, What,
+    config_of, deps_at, graph, key_config, meanings, through_dependency,
 };
-use montjoie_history::{CommitId, IgnoreSet, Options, Repo, language_files, semantic_diff};
+use montjoie_history::{
+    CommitId, ExportLimits, IgnoreSet, Options, Repo, language_files, semantic_diff,
+};
 use montjoie_lang::{Budget, Language, ParsedFile, Renames, own_name, parse_file};
 use montjoie_store::{DepsKey, DepsStore, SqliteDepsStore, SqliteStore};
 use montjoie_testkit::TestRepo;
@@ -1472,7 +1474,13 @@ fn report_dependency_timings() {
     // Each indexer run alone, on the tree exported.
     for (name, commit) in [RELEASE_FROM, RELEASE_TO].iter().zip(&ends) {
         let export = dir.join(format!("export-{name}"));
-        repo.export_tree(commit, &export).unwrap();
+        let exported = config().export_set();
+        let limits = ExportLimits {
+            files: 500_000,
+            bytes: 2 * 1024 * 1024 * 1024,
+        };
+        repo.export_tree(commit, &export, &|p| exported.is_match(p), limits)
+            .unwrap();
         let t = Instant::now();
         let index = montjoie_deps::run(
             config(),
@@ -1707,4 +1715,101 @@ fn a_planted_interpreter_is_not_run() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(ran.is_empty(), "planted interpreters ran: {ran:?}");
+}
+
+/// The dependency half of a new repository holding `files`, indexed with its store
+/// under `dir`.
+fn half_of(dir: &Path, files: &[(&str, &str)]) -> TreeDeps {
+    let r = TestRepo::new();
+    for (path, text) in files {
+        r.write(path, *text);
+    }
+    let head = r.commit("files");
+    let repo = Repo::discover(r.path()).unwrap();
+    let commit = repo.resolve(&head).unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    half(&repo, dir, &commit, None)
+}
+
+/// The names of `address` that refer to definitions, and those that do not.
+fn resolved_of(deps: &TreeDeps, address: &str) -> (u32, u32) {
+    let g = &deps.graph;
+    let d = g.id(address).unwrap_or_else(|| panic!("no {address}")) as usize;
+    (
+        g.names[d].names - g.names[d].unresolved,
+        g.names[d].unresolved,
+    )
+}
+
+/// The tree's own indexer configuration is not exported (design 8.2): given one, the
+/// indexer assumes the platform it runs on and drops the references in the other
+/// platforms' branches, and `extraPaths` points it at files outside the export.
+#[test]
+#[ignore]
+fn the_trees_own_configuration_is_not_used() {
+    let _lock = heavy();
+    let Some(_) = indexer("the_trees_own_configuration_is_not_used") else {
+        return;
+    };
+    let dir = work("own-configuration");
+
+    // Three platforms' branches, each calling `g`.
+    let platforms = "import sys\n\n\ndef g():\n    return 1\n\n\n\
+                     def f():\n    if sys.platform == \"linux\":\n        return g()\n    \
+                     elif sys.platform == \"win32\":\n        return g()\n    else:\n        \
+                     return g()\n";
+    let plain = half_of(&dir.join("platforms-plain"), &[("a.py", platforms)]);
+    let configured = half_of(
+        &dir.join("platforms-configured"),
+        &[("a.py", platforms), ("pyrightconfig.json", "{}\n")],
+    );
+    for deps in [&plain, &configured] {
+        let g = &deps.graph;
+        let f = g.id("a.py:f").unwrap() as usize;
+        let to_g = g.names[f]
+            .written
+            .iter()
+            .filter(|(_, u)| *u == Use::Defs(vec![g.id("a.py:g").unwrap()]))
+            .count();
+        assert_eq!(to_g, 3, "every call of g is an edge: {:?}", g.names[f]);
+        assert!(g.uses[f].contains(&g.id("a.py:g").unwrap()));
+    }
+    assert_eq!(
+        resolved_of(&configured, "a.py:f"),
+        resolved_of(&plain, "a.py:f")
+    );
+
+    // A module outside the export, which `extraPaths` names.
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secretmod.py"), "def f():\n    return 1\n").unwrap();
+    let user = "import secretmod\nfrom secretmod import f\n\n\n\
+                def h():\n    return f() + secretmod.f()\n";
+    let extra = format!(
+        "{{\"extraPaths\": [{}]}}\n",
+        serde_json::to_string(&outside.display().to_string()).unwrap()
+    );
+    let plain = half_of(&dir.join("extra-plain"), &[("a.py", user)]);
+    let configured = half_of(
+        &dir.join("extra-configured"),
+        &[("a.py", user), ("pyrightconfig.json", &extra)],
+    );
+    let h = |deps: &TreeDeps| {
+        let g = &deps.graph;
+        g.names[g.id("a.py:h").unwrap() as usize].clone()
+    };
+    // The indexer makes a name it cannot import a local of the importing file: it is
+    // then neither unresolved nor outside, and still no edge.
+    for deps in [&plain, &configured] {
+        let names = h(deps);
+        assert!(
+            names
+                .written
+                .iter()
+                .all(|(_, u)| matches!(u, Use::Unresolved | Use::Outside(_) | Use::Local(_))),
+            "{names:?}"
+        );
+        assert!(deps.graph.uses[deps.graph.id("a.py:h").unwrap() as usize].is_empty());
+    }
+    assert_eq!(h(&configured), h(&plain));
 }

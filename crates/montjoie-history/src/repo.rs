@@ -1,5 +1,6 @@
 //! Repository access: discovery, revision parsing, tree listing, blob reads.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use gix::objs::tree::EntryKind;
@@ -276,28 +277,45 @@ impl Repo {
         Ok(None)
     }
 
-    /// Writes every regular file of the commit's tree under `dir`, which must be empty
-    /// or absent. Symlinks and submodules are not written, and no file is executable,
-    /// whatever its mode in git. Every directory under `dir` is created here, so nothing
-    /// is written through a link. An entry whose name is empty, `.`, `..` or `.git` (in
-    /// any case), or contains `/`, `\` or a zero byte, fails with `Error::Git`. Returns
-    /// the number of files written.
-    pub fn export_tree(&self, commit: &CommitId, dir: &Path) -> Result<u32, Error> {
+    /// Writes the regular files of the commit's tree whose paths `include` accepts
+    /// under `dir`, which must be empty or absent. `include` is given each regular
+    /// file's path from the tree's root, with `/` between its parts. Symlinks and
+    /// submodules are not written, and no file is executable, whatever its mode in git.
+    /// Every directory under `dir` is created here, when a file under it is written, so
+    /// nothing is written through a link. A file written, or a directory above it, whose
+    /// name is empty, `.`, `..` or `.git` (in any case), or contains `/`, `\` or a zero
+    /// byte, fails with `Error::Git`; an entry that is not written is not looked at.
+    ///
+    /// Before a file is written its size is taken from its header: the file that would
+    /// take the export past `limits` is not written, and the export fails with
+    /// `Error::Export` saying which limit. Paths in errors are given from `dir`'s parent,
+    /// so that they start with `dir`'s own name. Returns the number of files written.
+    pub fn export_tree(
+        &self,
+        commit: &CommitId,
+        dir: &Path,
+        include: &dyn Fn(&str) -> bool,
+        limits: ExportLimits,
+    ) -> Result<u64, Error> {
+        let base = dir.parent().unwrap_or(Path::new(""));
+        let shown = |path: &Path| {
+            path.strip_prefix(base)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        };
         let export = |what: &str, path: &Path, e: std::io::Error| {
-            Error::Export(format!("{what} {}: {e}", path.display()))
+            Error::Export(format!("{what} {}: {e}", shown(path)))
         };
         match std::fs::symlink_metadata(dir) {
             Ok(meta) if meta.is_dir() => {
                 let mut entries = std::fs::read_dir(dir).map_err(|e| export("read", dir, e))?;
                 if entries.next().is_some() {
-                    return Err(Error::Export(format!("{} is not empty", dir.display())));
+                    return Err(Error::Export(format!("{} is not empty", shown(dir))));
                 }
             }
             Ok(_) => {
-                return Err(Error::Export(format!(
-                    "{} is not a directory",
-                    dir.display()
-                )));
+                return Err(Error::Export(format!("{} is not a directory", shown(dir))));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::create_dir_all(dir).map_err(|e| export("create", dir, e))?;
@@ -305,25 +323,59 @@ impl Repo {
             Err(e) => return Err(export("read", dir, e)),
         }
         let repo = self.local();
-        let mut written = 0u32;
-        let mut pending: Vec<(gix::ObjectId, PathBuf)> =
-            vec![(tree_of(&repo, commit)?, dir.to_path_buf())];
-        while let Some((tree_id, at)) = pending.pop() {
+        let mut written = 0u64;
+        let mut bytes = 0u64;
+        // The directories made under `dir`, by their names from the tree's root.
+        let mut made: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
+        // A tree to read, and the names of the directories down to it.
+        let mut pending: Vec<(gix::ObjectId, Vec<Vec<u8>>)> =
+            vec![(tree_of(&repo, commit)?, Vec::new())];
+        while let Some((tree_id, parts)) = pending.pop() {
             let object = repo.find_object(tree_id).map_err(git_err)?;
             let tree = object.into_tree();
             let decoded = tree.decode().map_err(git_err)?;
             for entry in decoded.entries.iter() {
-                let name = exported_name(entry.filename)?;
-                let path = at.join(name);
+                let mut entry_parts = parts.clone();
+                entry_parts.push(entry.filename.to_vec());
                 match entry.mode.kind() {
-                    EntryKind::Tree => {
-                        std::fs::create_dir(&path).map_err(|e| export("create", &path, e))?;
-                        pending.push((entry.oid.to_owned(), path));
-                    }
+                    EntryKind::Tree => pending.push((entry.oid.to_owned(), entry_parts)),
                     EntryKind::Blob | EntryKind::BlobExecutable => {
+                        let tree_path = entry_parts
+                            .iter()
+                            .map(|p| String::from_utf8_lossy(p))
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        if !include(&tree_path) {
+                            continue;
+                        }
+                        let mut path = dir.to_path_buf();
+                        for part in &entry_parts {
+                            path.push(exported_name(part.as_slice().into())?);
+                        }
+                        if written + 1 > limits.files {
+                            return Err(Error::Export(format!(
+                                "it holds more than {} files",
+                                with_thousands(limits.files)
+                            )));
+                        }
+                        let size = repo.find_header(entry.oid).map_err(git_err)?.size();
+                        if bytes.saturating_add(size) > limits.bytes {
+                            return Err(Error::Export(format!(
+                                "it holds more than {}",
+                                in_bytes(limits.bytes)
+                            )));
+                        }
+                        let mut at = dir.to_path_buf();
+                        for i in 0..entry_parts.len() - 1 {
+                            at.push(exported_name(entry_parts[i].as_slice().into())?);
+                            if made.insert(entry_parts[..=i].to_vec()) {
+                                std::fs::create_dir(&at).map_err(|e| export("create", &at, e))?;
+                            }
+                        }
                         let data = repo.find_object(entry.oid).map_err(git_err)?.detach().data;
                         write_new(&path, &data).map_err(|e| export("write", &path, e))?;
                         written += 1;
+                        bytes += size;
                     }
                     EntryKind::Link | EntryKind::Commit => {}
                 }
@@ -354,6 +406,36 @@ impl Repo {
     /// A handle for the calling thread.
     pub(crate) fn local(&self) -> gix::Repository {
         self.inner.to_thread_local()
+    }
+}
+
+/// The most one export may write: files, and bytes over all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportLimits {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// `n` with a comma between each group of three digits: `500,000`.
+fn with_thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A number of bytes, in GiB when it is a whole number of them: `2 GiB`, `10 bytes`.
+fn in_bytes(n: u64) -> String {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    if n >= GIB && n.is_multiple_of(GIB) {
+        format!("{} GiB", with_thousands(n / GIB))
+    } else {
+        format!("{} bytes", with_thousands(n))
     }
 }
 

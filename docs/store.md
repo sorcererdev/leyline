@@ -123,8 +123,11 @@ is not a dependency file is never touched: the command fails. Nothing that rebui
 store (a new schema version, a new normalisation version, new data files, new lineage
 parameters, a deepened clone) touches this file, so none of those costs an indexer run.
 
-To run the indexer, the tree is exported to `export-<tree id>` in this file's directory,
-with the indexer's scratch directory `scratch-<tree id>` beside it. Both are removed
+To run the indexer, the files of the tree that the language's `deps.toml` lists under
+`export` (for Python, the `.py` and `.pyi` files: no configuration file of the tree) are
+exported to `export-<tree id>` in this file's directory, at most 500,000 files and 2 GiB
+(beyond either the dependency half is unavailable), with the indexer's scratch directory
+`scratch-<tree id>` beside it. Both are removed
 before the run if something is there, and afterwards whatever happened. One process at a
 time indexes a tree: it holds an exclusive lock on the file `lock-<tree id>` in the same
 directory from removing those directories to storing the result, and a process that

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 
 use crate::{Columns, ModuleRule};
@@ -24,6 +25,9 @@ pub struct DepsConfig {
     pub run_args: Vec<String>,
     /// What the index's columns count.
     pub columns: Columns,
+    /// Which files of the tree the indexer is shown: globs over a file's path from the
+    /// tree's root. Only the files that match one are exported (design 8.2).
+    pub export: Vec<String>,
     /// Node kinds that bind names without using them.
     pub binds: Vec<String>,
     /// Node kinds of an import alias: the two names inside one such node are one
@@ -57,6 +61,7 @@ struct File {
     version_args: Vec<String>,
     run_args: Vec<String>,
     columns: String,
+    export: Vec<String>,
     binds: Vec<String>,
     alias: Vec<String>,
     implied_members: Vec<String>,
@@ -87,6 +92,7 @@ impl DepsConfig {
                 ));
             }
         };
+        export_set(&file.export)?;
         Ok(DepsConfig {
             indexer: file.indexer,
             program: file.program,
@@ -94,6 +100,7 @@ impl DepsConfig {
             version_args: file.version_args,
             run_args: file.run_args,
             columns,
+            export: file.export,
             binds: file.binds,
             alias: file.alias,
             implied_members: file.implied_members,
@@ -106,10 +113,23 @@ impl DepsConfig {
         })
     }
 
+    /// The globs of [`DepsConfig::export`], compiled.
+    pub fn export_set(&self) -> GlobSet {
+        export_set(&self.export).expect("checked when the file was read")
+    }
+
     /// BLAKE3 of the file's bytes: part of the key of a cached index.
     pub fn fingerprint(toml: &str) -> [u8; 32] {
         blake3::hash(toml.as_bytes()).into()
     }
+}
+
+fn export_set(globs: &[String]) -> Result<GlobSet, String> {
+    let mut set = GlobSetBuilder::new();
+    for glob in globs {
+        set.add(Glob::new(glob).map_err(|e| format!("export: {e}"))?);
+    }
+    set.build().map_err(|e| format!("export: {e}"))
 }
 
 /// The config of a registered language, parsed once; None for a language without

@@ -21,6 +21,12 @@ run_args = [
     "--output", "{output}",
 ]
 
+# Which files of the tree the indexer is shown: the source files and their stubs. No
+# configuration file of the tree is exported (`pyrightconfig.json`, `pyproject.toml`):
+# given one, the indexer assumes the platform it runs on and can be pointed at files
+# outside the export, so it always runs with its defaults (design 8.2).
+export = ["**/*.py", "**/*.pyi"]
+
 # The index does not say what its columns count; for this indexer, UTF-16 code units.
 columns = "utf16"
 # Node kinds that bind names without using them (design 8.4).

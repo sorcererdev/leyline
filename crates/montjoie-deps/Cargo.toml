@@ -13,6 +13,8 @@ montjoie-history = { path = "../montjoie-history" }
 montjoie-lang = { path = "../montjoie-lang" }
 montjoie-store = { path = "../montjoie-store" }
 blake3 = "1.8"
+# The data file's `export` globs, as `montjoie-lang` matches a language's files.
+globset = "0.4"
 # Strongly connected components of the reference graph, for `meaning`.
 petgraph = { version = "0.6.5", default-features = false }
 # The `scip` crate's own protobuf runtime, at the version it pins: the generated types

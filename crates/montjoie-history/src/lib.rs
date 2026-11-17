@@ -23,7 +23,9 @@ pub use matching::{
     EventDraft, GivenPair, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile,
     match_commit, match_with, match_work_on_this_thread,
 };
-pub use repo::{BlobId, Change, CommitId, Repo, TreeFile, TreeListing, tree_reads_on_this_thread};
+pub use repo::{
+    BlobId, Change, CommitId, ExportLimits, Repo, TreeFile, TreeListing, tree_reads_on_this_thread,
+};
 pub use syntactic::{DefAt, IndexSummary, LanguageFiles, defs_at, index_tree, language_files};
 pub use walk::CommitInfo;
 

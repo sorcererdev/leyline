@@ -1,5 +1,5 @@
 //! Changed through a dependency (design 8.7): two commits of a `TestRepo`, each with its
-//! index named by `.fake-index`, the dependency half of each from `deps_at` with the
+//! index named by `.fake-index.pyi`, the dependency half of each from `deps_at` with the
 //! fake indexer, and the semantic diff between them.
 #![cfg(unix)]
 
@@ -123,7 +123,7 @@ fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
     for (path, text) in a.files {
         r.write(path, text);
     }
-    r.write(".fake-index", "a\n");
+    r.write(".fake-index.pyi", "a\n");
     let c1 = r.commit("a");
     let c2 = match b {
         None => c1.clone(),
@@ -136,7 +136,7 @@ fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
             for (path, text) in b.files {
                 r.write(path, text);
             }
-            r.write(".fake-index", "b\n");
+            r.write(".fake-index.pyi", "b\n");
             r.commit("b")
         }
     };

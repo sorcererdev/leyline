@@ -1,6 +1,6 @@
 //! The dependency half of one commit: what the index says is cached by tree in the
 //! dependency file, and what is derived from it is derived on every call. The indexer
-//! is `fake_indexer`, which logs each run and copies the index its tree's `.fake-index`
+//! is `fake_indexer`, which logs each run and copies the index its tree's `.fake-index.pyi`
 //! names.
 #![cfg(unix)]
 
@@ -53,12 +53,12 @@ impl Setup {
         }
     }
 
-    /// Commits `a.py`, `b.py` and `.fake-index` naming `key`.
+    /// Commits `a.py`, `b.py` and `.fake-index.pyi` naming `key`.
     fn commit_ab(&self, key: &str) -> CommitId {
         self.repo
             .write("a.py", A)
             .write("b.py", B)
-            .write(".fake-index", format!("{key}\n"));
+            .write(".fake-index.pyi", format!("{key}\n"));
         let hex = self.repo.commit("ab");
         self.resolve(&hex)
     }
@@ -399,8 +399,8 @@ fn a_failed_export_is_unavailable_and_leaves_nothing() {
     let r = &s.repo;
     r.write("blob.txt", "escaped\n");
     let blob = r.git(&["hash-object", "-w", "blob.txt"]);
-    // A tree `{ "..": { "escaped.txt": blob } }`, which no export may write.
-    let inner = mktree(r, &format!("100644 blob {blob}\tescaped.txt\n"));
+    // A tree `{ "..": { "escaped.py": blob } }`, which no export may write.
+    let inner = mktree(r, &format!("100644 blob {blob}\tescaped.py\n"));
     let outer = literal_tree(r, &[(b"40000", b"..", &inner)]);
     let commit = s.resolve(&r.git(&["commit-tree", &outer, "-m", "crafted"]));
     let result = s.at(&commit, &Options::default(), true, None).unwrap();
@@ -421,6 +421,61 @@ fn a_failed_export_is_unavailable_and_leaves_nothing() {
         })
         .collect();
     assert!(around.is_empty(), "left behind: {around:?}");
+}
+
+/// The indexer is shown the source files and their stubs, and nothing else: not the
+/// tree's own configuration, which would change what it indexes (design 8.2).
+#[test]
+fn the_indexer_is_shown_only_the_source_files() {
+    let s = Setup::new(&[]);
+    let tree = [("a.py", A)];
+    let index = FakeIndex::new(python(), &tree).scip();
+    std::fs::write(s.tools.path().join("a.scip"), index).unwrap();
+    // An indexer that lists the files of the directory it runs in, then writes the index.
+    let lister = s.tools.path().join("lister");
+    let shown = s.tools.path().join("shown");
+    script(
+        &lister,
+        &format!(
+            "for a in \"$@\"; do\n\
+             \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
+             done\n\
+             /usr/bin/find . -type f > '{shown}'\n\
+             prev=\n\
+             for a in \"$@\"; do\n\
+             \x20 if [ \"$prev\" = --output ]; then out=$a; fi\n\
+             \x20 prev=$a\n\
+             done\n\
+             exec /bin/cp '{index}' \"$out\"\n",
+            shown = shown.display(),
+            index = s.tools.path().join("a.scip").display(),
+        ),
+    );
+    s.repo
+        .write("a.py", A)
+        .write("b.pyi", "def target() -> int: ...\n")
+        .write("pyrightconfig.json", "{}\n")
+        .write("pyproject.toml", "[tool.pyright]\n")
+        .write("README.md", "hello\n");
+    let commit = s.resolve(&s.repo.commit("with configuration"));
+    let result = deps_with(
+        s.repo.path(),
+        s.dir(),
+        &lister,
+        &commit,
+        &Options::default(),
+        true,
+        None,
+    )
+    .unwrap();
+    assert!(result.is_ok(), "{result:?}");
+    let mut files: Vec<String> = std::fs::read_to_string(&shown)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    files.sort();
+    assert_eq!(files, ["./a.py", "./b.pyi"]);
 }
 
 #[test]

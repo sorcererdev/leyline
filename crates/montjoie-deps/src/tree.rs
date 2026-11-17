@@ -14,7 +14,9 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use montjoie_history::{BlobId, CommitId, Error, IgnoreSet, Options, Repo, language_files};
+use montjoie_history::{
+    BlobId, CommitId, Error, ExportLimits, IgnoreSet, Options, Repo, language_files,
+};
 use montjoie_lang::{Budget, Hash, Language, OverBudget, ParsedFile, Renames, parse_file};
 use montjoie_store::{DepsKey, DepsStore, Oid, StoreError};
 use rayon::prelude::*;
@@ -27,6 +29,12 @@ use crate::{
 /// How the indexer is run: isolated, as the runner does it. Part of the key; a place for
 /// an environment's fingerprint later.
 const MODE: &str = "isolated";
+
+/// The most one export writes: past either, the half is unavailable (design 8.2).
+const EXPORT_LIMITS: ExportLimits = ExportLimits {
+    files: 500_000,
+    bytes: 2 * 1024 * 1024 * 1024,
+};
 
 /// Which indexer said what the dependency half is built on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +106,8 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
 ///
 /// A language without `deps.toml` has none. Otherwise the indexer is looked for first,
 /// since its version is part of the key. What the index says is taken from `deps` when
-/// stored; else, when `ask.run`, the tree is exported to `dir/export-<tree>`, the indexer
+/// stored; else, when `ask.run`, the files of the tree that the data file's `export` globs
+/// match are exported to `dir/export-<tree>`, at most 500,000 files and 2 GiB, the indexer
 /// runs there with the scratch directory `dir/scratch-<tree>`, both are removed
 /// whatever happened, and what the index says is stored. `dir` is the directory of the
 /// dependency file. A failed run, an export that fails and an index that cannot be read
@@ -245,7 +254,9 @@ fn indexed(
             return Ok(Err(failed(format!("cannot remove {}: {e}", d.display()))));
         }
     }
-    let ran = match repo.export_tree(commit, &export) {
+    let exported = config.export_set();
+    let include = |path: &str| exported.is_match(path);
+    let ran = match repo.export_tree(commit, &export, &include, EXPORT_LIMITS) {
         Err(e) => Err(failed(format!("the tree could not be exported: {e}"))),
         Ok(_) => run(config, found, &export, &scratch, budget),
     };

@@ -144,7 +144,8 @@ was removed or a name in it now means something else. A rename or a module move 
 users follow it lists nothing here. To know what each name refers to, the diff runs the
 language's indexer on each end's tree, the one the user installed (for Python,
 `scip-python`, found through `MONTJOIE_SCIP_PYTHON` or `PATH`; its helper `node` through
-`MONTJOIE_NODE` or `PATH`), isolated in an exported copy, and keeps what it said beside
+`MONTJOIE_NODE` or `PATH`), isolated in an exported copy of the source files (never the
+project's own indexer configuration), and keeps what it said beside
 the store, so a tree is indexed once. A line on stderr says when it runs; it may take
 tens of seconds, at most `--indexer-budget SECONDS` (600 by default). `--no-deps` skips
 it. The other sections never depend on it. The last lines say, for each language, which

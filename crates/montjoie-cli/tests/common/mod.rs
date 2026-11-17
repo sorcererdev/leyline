@@ -116,12 +116,12 @@ impl History {
         self.tools.path()
     }
 
-    /// Gives the fake indexer `index` under `key`, and writes `.fake-index` naming it,
+    /// Gives the fake indexer `index` under `key`, and writes `.fake-index.pyi` naming it,
     /// so that the tree of the next commit is indexed with it.
     #[cfg(unix)]
     pub fn fake(&self, key: &str, index: Vec<u8>) -> &Self {
         montjoie_testkit::fake_indexer(self.tools(), &[(key, index)]);
-        self.write(".fake-index", format!("{key}\n"))
+        self.write(".fake-index.pyi", format!("{key}\n"))
     }
 
     /// The child's variables that make the fake indexer the one found.
