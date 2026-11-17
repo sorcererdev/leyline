@@ -1,0 +1,127 @@
+//! A language's `deps.toml`: what the runner and the core need to know about its
+//! indexer (design 8.1).
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::{Columns, ModuleRule};
+
+/// What the dependency half knows about one language's indexer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepsConfig {
+    /// The indexer's name, as reasons and reports show it.
+    pub indexer: String,
+    /// The program, looked up on `PATH`.
+    pub program: String,
+    /// A variable whose value, when set and not empty, is the program's path instead.
+    pub program_env: String,
+    /// The arguments that make the program print its version.
+    pub version_args: Vec<String>,
+    /// The arguments that make it index a tree; `{output}` and `{empty_list}` are
+    /// replaced by paths the runner makes.
+    pub run_args: Vec<String>,
+    /// What the index's columns count.
+    pub columns: Columns,
+    /// Node kinds that bind names without using them.
+    pub binds: Vec<String>,
+    /// Members a class has without defining them.
+    pub implied_members: Vec<String>,
+    /// Programs the indexer runs by name: the only ones on the child's `PATH`.
+    pub helpers: Vec<Helper>,
+    /// How a module's symbol is matched to a file.
+    pub modules: ModuleRule,
+}
+
+/// A program the indexer runs by name, found like the indexer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Helper {
+    /// The name the indexer runs it by, looked up on `PATH`.
+    pub program: String,
+    /// A variable whose value, when set and not empty, is its path instead.
+    pub program_env: String,
+}
+
+/// The file as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    indexer: String,
+    program: String,
+    program_env: String,
+    version_args: Vec<String>,
+    run_args: Vec<String>,
+    columns: String,
+    binds: Vec<String>,
+    implied_members: Vec<String>,
+    #[serde(default)]
+    helpers: Vec<Helper>,
+    modules: Modules,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Modules {
+    symbol_suffix: String,
+    separator: String,
+    files: Vec<String>,
+}
+
+impl DepsConfig {
+    /// Reads a `deps.toml`. Unknown keys are refused.
+    pub fn parse(toml: &str) -> Result<DepsConfig, String> {
+        let file: File = toml::from_str(toml).map_err(|e| e.to_string())?;
+        let columns = match file.columns.as_str() {
+            "utf8" => Columns::Utf8,
+            "utf16" => Columns::Utf16,
+            "utf32" => Columns::Utf32,
+            other => {
+                return Err(format!(
+                    "columns is {other:?}; expected \"utf8\", \"utf16\" or \"utf32\""
+                ));
+            }
+        };
+        Ok(DepsConfig {
+            indexer: file.indexer,
+            program: file.program,
+            program_env: file.program_env,
+            version_args: file.version_args,
+            run_args: file.run_args,
+            columns,
+            binds: file.binds,
+            implied_members: file.implied_members,
+            helpers: file.helpers,
+            modules: ModuleRule {
+                symbol_suffix: file.modules.symbol_suffix,
+                separator: file.modules.separator,
+                files: file.modules.files,
+            },
+        })
+    }
+
+    /// BLAKE3 of the file's bytes: part of the key of a cached index.
+    pub fn fingerprint(toml: &str) -> [u8; 32] {
+        blake3::hash(toml.as_bytes()).into()
+    }
+}
+
+/// The config of a registered language, parsed once; None for a language without
+/// `deps.toml`. A registered file that does not parse is a bug of the build: a panic.
+pub fn config_of(language: &montjoie_lang::Language) -> Option<&'static DepsConfig> {
+    static ALL: OnceLock<BTreeMap<&'static str, DepsConfig>> = OnceLock::new();
+    language.deps_toml()?;
+    let all = ALL.get_or_init(|| {
+        montjoie_lang::all()
+            .iter()
+            .filter_map(|l| {
+                let text = l.deps_toml()?;
+                let config = DepsConfig::parse(text)
+                    .unwrap_or_else(|e| panic!("languages/{}/deps.toml: {e}", l.name));
+                Some((l.name, config))
+            })
+            .collect()
+    });
+    all.get(language.name)
+}

@@ -271,6 +271,62 @@ impl Repo {
         Ok(None)
     }
 
+    /// Writes every regular file of the commit's tree under `dir`, which must be empty
+    /// or absent. Symlinks and submodules are not written, and no file is executable,
+    /// whatever its mode in git. Every directory under `dir` is created here, so nothing
+    /// is written through a link. An entry whose name is empty, `.`, `..` or `.git` (in
+    /// any case), or contains `/`, `\` or a zero byte, fails with `Error::Git`. Returns
+    /// the number of files written.
+    pub fn export_tree(&self, commit: &CommitId, dir: &Path) -> Result<u32, Error> {
+        let export = |what: &str, path: &Path, e: std::io::Error| {
+            Error::Export(format!("{what} {}: {e}", path.display()))
+        };
+        match std::fs::symlink_metadata(dir) {
+            Ok(meta) if meta.is_dir() => {
+                let mut entries = std::fs::read_dir(dir).map_err(|e| export("read", dir, e))?;
+                if entries.next().is_some() {
+                    return Err(Error::Export(format!("{} is not empty", dir.display())));
+                }
+            }
+            Ok(_) => {
+                return Err(Error::Export(format!(
+                    "{} is not a directory",
+                    dir.display()
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(dir).map_err(|e| export("create", dir, e))?;
+            }
+            Err(e) => return Err(export("read", dir, e)),
+        }
+        let repo = self.local();
+        let mut written = 0u32;
+        let mut pending: Vec<(gix::ObjectId, PathBuf)> =
+            vec![(tree_of(&repo, commit)?, dir.to_path_buf())];
+        while let Some((tree_id, at)) = pending.pop() {
+            let object = repo.find_object(tree_id).map_err(git_err)?;
+            let tree = object.into_tree();
+            let decoded = tree.decode().map_err(git_err)?;
+            for entry in decoded.entries.iter() {
+                let name = exported_name(entry.filename)?;
+                let path = at.join(name);
+                match entry.mode.kind() {
+                    EntryKind::Tree => {
+                        std::fs::create_dir(&path).map_err(|e| export("create", &path, e))?;
+                        pending.push((entry.oid.to_owned(), path));
+                    }
+                    EntryKind::Blob | EntryKind::BlobExecutable => {
+                        let data = repo.find_object(entry.oid).map_err(git_err)?.detach().data;
+                        write_new(&path, &data).map_err(|e| export("write", &path, e))?;
+                        written += 1;
+                    }
+                    EntryKind::Link | EntryKind::Commit => {}
+                }
+            }
+        }
+        Ok(written)
+    }
+
     pub fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
         read_blob(&self.local(), blob)
     }
@@ -294,6 +350,48 @@ impl Repo {
     pub(crate) fn local(&self) -> gix::Repository {
         self.inner.to_thread_local()
     }
+}
+
+/// A tree entry's name as one path component, refusing any that could leave the
+/// directory or reach a repository's own files.
+fn exported_name(name: &gix::bstr::BStr) -> Result<&std::ffi::OsStr, Error> {
+    let bytes: &[u8] = name.as_ref();
+    let refused = bytes.is_empty()
+        || bytes == b"."
+        || bytes == b".."
+        || bytes.eq_ignore_ascii_case(b".git")
+        || bytes.iter().any(|b| matches!(b, b'/' | b'\\' | 0));
+    if refused {
+        return Err(git_err(format!(
+            "the tree has an entry named {:?}, which is not exported",
+            String::from_utf8_lossy(bytes)
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes)
+            .map(std::ffi::OsStr::new)
+            .map_err(|_| git_err("the tree has an entry whose name is not UTF-8"))
+    }
+}
+
+/// Writes a new file, never one that exists or a link's target, without the
+/// executable bit.
+fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o644);
+    }
+    options.open(path)?.write_all(data)
 }
 
 /// An error and its causes on one line, joined by `: `.

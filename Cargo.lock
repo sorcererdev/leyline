@@ -1393,11 +1393,14 @@ dependencies = [
  "blake3",
  "montjoie-deps",
  "montjoie-lang",
+ "montjoie-testkit",
  "petgraph",
  "protobuf",
  "scip",
+ "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

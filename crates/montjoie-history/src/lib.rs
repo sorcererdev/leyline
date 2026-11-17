@@ -49,6 +49,8 @@ pub enum Error {
     HistoryNotIndexed(String),
     #[error("git: {0}")]
     Git(String),
+    #[error("cannot export the tree: {0}")]
+    Export(String),
     #[error(
         "{path} took longer than {seconds} s to analyse; add it to .montjoie/ignore, \
          or raise --file-budget"

@@ -1,0 +1,442 @@
+//! Finding a language's indexer and running it on an exported tree, isolated
+//! (design 8.2).
+//!
+//! The child gets an empty environment plus `PATH`, set to a directory that holds only
+//! links to the helpers the data file names, so it can run nothing else by name: not
+//! an interpreter elsewhere on the machine, and not a program the tree holds. It runs
+//! in the tree, with arguments from the data file, and writes its index to a path
+//! outside the tree.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::DepsConfig;
+
+/// Why there is no dependency half for a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unavailable {
+    /// The language has no `deps.toml`.
+    NoIndexer,
+    /// `--no-deps` was given.
+    Skipped,
+    /// Asked not to run the indexer, and nothing is cached.
+    NotStored,
+    /// The program or a helper was not found.
+    NotFound {
+        program: String,
+        program_env: String,
+    },
+    /// The indexer ran and failed; `reason` is one line.
+    Failed { indexer: String, reason: String },
+    /// The indexer ran longer than its budget and was killed.
+    OverBudget { indexer: String, seconds: u64 },
+}
+
+impl Unavailable {
+    /// `none` when the language has no indexer, `skipped` when asked not to run one,
+    /// else `unavailable`.
+    pub fn status(&self) -> &'static str {
+        match self {
+            Unavailable::NoIndexer => "none",
+            Unavailable::Skipped => "skipped",
+            _ => "unavailable",
+        }
+    }
+
+    /// One line saying why.
+    pub fn reason(&self) -> String {
+        match self {
+            Unavailable::NoIndexer => "no indexer for this language".to_string(),
+            Unavailable::Skipped => "--no-deps was given".to_string(),
+            Unavailable::NotStored => "not stored for this commit".to_string(),
+            Unavailable::NotFound {
+                program,
+                program_env,
+            } => format!("{program} was not found; set {program_env} or put it on PATH"),
+            Unavailable::Failed { indexer, reason } => format!("{indexer} failed: {reason}"),
+            Unavailable::OverBudget { indexer, seconds } => {
+                format!("{indexer} took longer than {seconds} s (--indexer-budget)")
+            }
+        }
+    }
+}
+
+/// The indexer as found: its path, the version it gives, and each helper's name and
+/// absolute path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub program: PathBuf,
+    pub version: String,
+    pub helpers: Vec<(String, PathBuf)>,
+}
+
+/// How long the version command may take.
+const VERSION_BUDGET: Duration = Duration::from_secs(60);
+/// The longest reason taken from a program's error output, in characters.
+const MAX_REASON: usize = 200;
+/// How much of the end of a program's error output is read for its last line.
+const ERROR_TAIL: u64 = 64 * 1024;
+/// How often a running child is checked.
+const POLL: Duration = Duration::from_millis(10);
+
+/// [`find_in`] with this process's variables and `PATH`.
+pub fn find(config: &DepsConfig) -> Result<Found, Unavailable> {
+    let path = std::env::var_os("PATH");
+    find_in(config, &|name| std::env::var_os(name), path.as_deref())
+}
+
+/// Finds the program and its helpers and asks the program its version. Each is the
+/// path its variable gives (through `env`) when set and not empty, else the first
+/// executable file of its name in an absolute directory of `path`. A path that is not
+/// an executable file is not found.
+///
+/// The version is the trimmed first line the version command prints. The command runs
+/// in a new empty directory with an empty environment plus `PATH` set to the helpers'
+/// directories; failing, or printing nothing, is `Failed`.
+pub fn find_in(
+    config: &DepsConfig,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    path: Option<&OsStr>,
+) -> Result<Found, Unavailable> {
+    let program = locate(&config.program, &config.program_env, env, path)?;
+    let helpers = config
+        .helpers
+        .iter()
+        .map(|h| {
+            Ok((
+                h.program.clone(),
+                locate(&h.program, &h.program_env, env, path)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, Unavailable>>()?;
+    let version = version(config, &program, &helpers)?;
+    Ok(Found {
+        program,
+        version,
+        helpers,
+    })
+}
+
+fn locate(
+    program: &str,
+    program_env: &str,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    path: Option<&OsStr>,
+) -> Result<PathBuf, Unavailable> {
+    let not_found = || Unavailable::NotFound {
+        program: program.to_string(),
+        program_env: program_env.to_string(),
+    };
+    if let Some(value) = env(program_env).filter(|v| !v.is_empty()) {
+        let given = std::path::absolute(PathBuf::from(value)).map_err(|_| not_found())?;
+        return if is_executable(&given) {
+            Ok(given)
+        } else {
+            Err(not_found())
+        };
+    }
+    // An empty or relative entry would be looked up from wherever this process runs.
+    std::env::split_paths(path.ok_or_else(not_found)?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|candidate| is_executable(candidate))
+        .ok_or_else(not_found)
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+fn version(
+    config: &DepsConfig,
+    program: &Path,
+    helpers: &[(String, PathBuf)],
+) -> Result<String, Unavailable> {
+    let failed = |reason: String| Unavailable::Failed {
+        indexer: config.indexer.clone(),
+        reason,
+    };
+    let dir = TempDir::new().map_err(|e| failed(format!("cannot make a directory: {e}")))?;
+    let (cwd, out, err) = (dir.0.join("cwd"), dir.0.join("out"), dir.0.join("err"));
+    std::fs::create_dir(&cwd).map_err(|e| failed(e.to_string()))?;
+    let mut dirs: Vec<&Path> = Vec::new();
+    for (_, helper) in helpers {
+        let parent = helper.parent().unwrap_or(Path::new("/"));
+        if !dirs.contains(&parent) {
+            dirs.push(parent);
+        }
+    }
+    // PATH is never empty: an empty entry is the working directory.
+    let search = if dirs.is_empty() {
+        std::env::join_paths([&cwd])
+    } else {
+        std::env::join_paths(dirs)
+    }
+    .map_err(|e| failed(e.to_string()))?;
+    let mut command = Command::new(program);
+    command
+        .args(&config.version_args)
+        .env_clear()
+        .env("PATH", search)
+        .current_dir(&cwd)
+        .stdin(Stdio::null())
+        .stdout(File::create(&out).map_err(|e| failed(e.to_string()))?)
+        .stderr(File::create(&err).map_err(|e| failed(e.to_string()))?);
+    match wait_within(command, VERSION_BUDGET) {
+        Err(e) => Err(failed(e.to_string())),
+        Ok(Ended::OverBudget) => Err(failed(format!(
+            "asked its version, it took longer than {} s",
+            VERSION_BUDGET.as_secs()
+        ))),
+        Ok(Ended::Exited(status)) if !status.success() => {
+            Err(failed(last_line(&err).unwrap_or_else(|| ended(status))))
+        }
+        Ok(Ended::Exited(_)) => {
+            let mut text = Vec::new();
+            File::open(&out)
+                .and_then(|f| f.take(ERROR_TAIL).read_to_end(&mut text))
+                .map_err(|e| failed(e.to_string()))?;
+            let text = String::from_utf8_lossy(&text);
+            match text.lines().next().map(str::trim) {
+                Some(first) if !first.is_empty() => Ok(first.to_string()),
+                _ => Err(failed("it printed no version".to_string())),
+            }
+        }
+    }
+}
+
+/// Runs the indexer in `tree_dir`, isolated, and returns the bytes of the index it
+/// wrote. `scratch` is a directory the runner may fill and must empty: it must be
+/// empty or absent, and it is emptied whatever happens.
+///
+/// A spawn error, a non-zero exit, or a missing or empty index is `Failed`, with the
+/// last non-empty line of the program's error output when it has one. After `budget`
+/// the program is killed and the result is `OverBudget`.
+pub fn run(
+    config: &DepsConfig,
+    found: &Found,
+    tree_dir: &Path,
+    scratch: &Path,
+    budget: Duration,
+) -> Result<Vec<u8>, Unavailable> {
+    let failed = |reason: String| Unavailable::Failed {
+        indexer: config.indexer.clone(),
+        reason,
+    };
+    if !cfg!(unix) {
+        return Err(failed(
+            "running an indexer isolated needs a unix system".to_string(),
+        ));
+    }
+    std::fs::create_dir_all(scratch).map_err(|e| failed(e.to_string()))?;
+    let is_empty = std::fs::read_dir(scratch)
+        .map_err(|e| failed(e.to_string()))?
+        .next()
+        .is_none();
+    if !is_empty {
+        return Err(failed(format!(
+            "the scratch directory {} is not empty",
+            scratch.display()
+        )));
+    }
+    let result = run_in(config, found, tree_dir, scratch, budget);
+    let emptied = empty(scratch);
+    match (result, emptied) {
+        (Ok(_), Err(e)) => Err(failed(format!(
+            "cannot empty the scratch directory {}: {e}",
+            scratch.display()
+        ))),
+        (result, _) => result,
+    }
+}
+
+fn run_in(
+    config: &DepsConfig,
+    found: &Found,
+    tree_dir: &Path,
+    scratch: &Path,
+    budget: Duration,
+) -> Result<Vec<u8>, Unavailable> {
+    let failed = |reason: String| Unavailable::Failed {
+        indexer: config.indexer.clone(),
+        reason,
+    };
+    let io = |e: io::Error| failed(e.to_string());
+    let scratch = std::path::absolute(scratch).map_err(io)?;
+    let tree = std::path::absolute(tree_dir).map_err(io)?;
+    let bin = scratch.join("bin");
+    std::fs::create_dir(&bin).map_err(io)?;
+    for (name, target) in &found.helpers {
+        link(target, &bin.join(name)).map_err(io)?;
+    }
+    let empty_list = scratch.join("empty-list.json");
+    std::fs::write(&empty_list, "[]").map_err(io)?;
+    let output = scratch.join("index.scip");
+    let errors = scratch.join("errors");
+    let values = [
+        ("{output}", output.as_path()),
+        ("{empty_list}", &empty_list),
+    ];
+    let search = std::env::join_paths([&bin]).map_err(|e| failed(e.to_string()))?;
+    let mut command = Command::new(&found.program);
+    command
+        .args(config.run_args.iter().map(|a| substitute(a, &values)))
+        .env_clear()
+        .env("PATH", search)
+        .current_dir(&tree)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(File::create(&errors).map_err(io)?);
+    let reason = |fallback: String| last_line(&errors).unwrap_or(fallback);
+    match wait_within(command, budget) {
+        Err(e) => Err(failed(e.to_string())),
+        Ok(Ended::OverBudget) => Err(Unavailable::OverBudget {
+            indexer: config.indexer.clone(),
+            seconds: budget.as_secs(),
+        }),
+        Ok(Ended::Exited(status)) if !status.success() => Err(failed(reason(ended(status)))),
+        Ok(Ended::Exited(_)) => match std::fs::read(&output) {
+            Ok(bytes) if !bytes.is_empty() => Ok(bytes),
+            _ => Err(failed(reason("it wrote no index".to_string()))),
+        },
+    }
+}
+
+/// `arg` with each placeholder of `values` replaced by its path.
+fn substitute(arg: &str, values: &[(&str, &Path)]) -> OsString {
+    let mut out = OsString::new();
+    let mut rest = arg;
+    'next: while let Some(c) = rest.chars().next() {
+        for (placeholder, path) in values {
+            if let Some(after) = rest.strip_prefix(placeholder) {
+                out.push(path.as_os_str());
+                rest = after;
+                continue 'next;
+            }
+        }
+        out.push(&rest[..c.len_utf8()]);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+#[cfg(unix)]
+fn link(target: &Path, at: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
+}
+
+#[cfg(not(unix))]
+fn link(_target: &Path, _at: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "symbolic links need a unix system",
+    ))
+}
+
+enum Ended {
+    Exited(ExitStatus),
+    OverBudget,
+}
+
+/// Spawns `command` and waits for it, killing it once `budget` has passed. Only the
+/// child itself is killed, not processes it started.
+fn wait_within(mut command: Command, budget: Duration) -> io::Result<Ended> {
+    let mut child = command.spawn()?;
+    let deadline = Instant::now().checked_add(budget);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Ended::Exited(status)),
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        }
+        let now = Instant::now();
+        match deadline {
+            Some(deadline) if now >= deadline => {
+                let _ = child.kill();
+                child.wait()?;
+                return Ok(Ended::OverBudget);
+            }
+            Some(deadline) => std::thread::sleep(POLL.min(deadline - now)),
+            None => std::thread::sleep(POLL),
+        }
+    }
+}
+
+/// How a program that failed ended, when it said nothing.
+fn ended(status: ExitStatus) -> String {
+    format!("it ended with {status}")
+}
+
+/// The last line of the file with something besides control characters and spaces,
+/// without its control characters, cut to [`MAX_REASON`] characters.
+fn last_line(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(ERROR_TAIL)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .rev()
+        .map(|line| {
+            let clean: String = line.chars().filter(|c| !c.is_control()).collect();
+            clean.trim().chars().take(MAX_REASON).collect::<String>()
+        })
+        .find(|line| !line.is_empty())
+}
+
+/// Removes everything in `dir`, following no link.
+fn empty(dir: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if std::fs::symlink_metadata(&path)?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// A new directory under the system's temporary directory, removed with everything in
+/// it when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> io::Result<TempDir> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir();
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = base.join(format!("montjoie-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(TempDir(std::path::absolute(dir)?)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

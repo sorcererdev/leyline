@@ -378,3 +378,39 @@ impl TestRepo {
         cmd
     }
 }
+
+/// Writes an executable script that stands in for an indexer and returns its path. Asked
+/// for its version (any argument is `--version`) it prints `fake 1.0`. Run in a tree,
+/// it appends a line to `DIR/runs.log` and copies `DIR/<key>.scip` to the path after
+/// `--output`, where `<key>` is the first line of the tree's file `.fake-index`,
+/// trimmed. `indexes` are written as those `<key>.scip` files. The script runs only
+/// programs by absolute path: the child's `PATH` holds only the indexer's helpers.
+#[cfg(unix)]
+pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let shown = dir.to_str().expect("a UTF-8 directory");
+    assert!(!shown.contains('\''), "{shown} holds a quote");
+    for (key, bytes) in indexes {
+        std::fs::write(dir.join(format!("{key}.scip")), bytes).expect("write an index");
+    }
+    let script = format!(
+        "#!/bin/sh\n\
+         for a in \"$@\"; do\n\
+         \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
+         done\n\
+         echo run >> '{shown}/runs.log'\n\
+         out=\n\
+         prev=\n\
+         for a in \"$@\"; do\n\
+         \x20 if [ \"$prev\" = --output ]; then out=$a; fi\n\
+         \x20 prev=$a\n\
+         done\n\
+         read -r key < .fake-index\n\
+         exec /bin/cp \"{shown}/$key.scip\" \"$out\"\n"
+    );
+    let path = dir.join("fake-indexer");
+    std::fs::write(&path, script).expect("write the fake indexer");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+        .expect("make the fake indexer executable");
+    path
+}

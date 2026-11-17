@@ -1,1 +1,42 @@
-# What the dependency half knows about Python; filled in by a later change.
+# What the dependency half knows about Python (design 8.1). Its bytes are part of the
+# key of a cached index: changing anything here runs the indexer again, and rebuilds no
+# definition and no lineage.
+
+# The indexer: its name, the program to look for on PATH, and the variable whose value,
+# when set and not empty, is the program's path instead.
+indexer = "scip-python"
+program = "scip-python"
+program_env = "MONTJOIE_SCIP_PYTHON"
+version_args = ["--version"]
+# The isolation recipe (spike of 17 November, recipe (f)): the program runs in the
+# exported tree with an empty environment plus PATH set to a directory holding only
+# links to the helpers below. `{empty_list}` is a file holding `[]`, so no package is
+# looked up; `{output}` is a path outside the tree. The project's name and version are
+# fixed so that symbols depend neither on the repository's name nor on git.
+run_args = [
+    "index", "--quiet",
+    "--project-name", "repo",
+    "--project-version", "0",
+    "--environment", "{empty_list}",
+    "--output", "{output}",
+]
+
+# The index does not say what its columns count; for this indexer, UTF-16 code units.
+columns = "utf16"
+# Node kinds that bind names without using them (design 8.4).
+binds = ["import_statement", "import_from_statement", "future_import_statement"]
+# Members a class has without defining them, called through the class (design 8.4).
+implied_members = ["__init__", "__new__"]
+
+# Programs the indexer runs by name, found like the indexer. The program's
+# `#!/usr/bin/env node` line finds `node` on the child's PATH, which holds nothing else:
+# no Python interpreter is reachable.
+[[helpers]]
+program = "node"
+program_env = "MONTJOIE_NODE"
+
+# How a module's symbol is recognised and matched to a file (design 8.3).
+[modules]
+symbol_suffix = "/__init__:"
+separator = "."
+files = ["{name}.py", "{name}.pyi", "{name}/__init__.py", "{name}/__init__.pyi"]
