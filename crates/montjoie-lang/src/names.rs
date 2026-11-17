@@ -25,7 +25,9 @@ pub struct Name {
 pub enum Written {
     /// As `shape` writes it.
     Keep,
-    /// As `shape` would write a leaf with this text.
+    /// As `shape` would write a leaf with this text. A leaf that `shape` writes
+    /// without its text (an anonymous one, written as its kind) is written as `shape`
+    /// writes it, whatever the text.
     As(String),
     /// `(` kind ` @` json `)`: a form no source text can produce.
     Mark(String),
@@ -37,7 +39,7 @@ pub(crate) struct Leaves<'a, 't> {
     pub tops: &'a [Node<'t>],
     /// Ids of the nodes of the definitions directly inside it, attached ones included.
     pub nested: &'a BTreeSet<usize>,
-    /// Ids of its own name nodes.
+    /// Ids of the own name nodes the walk writes as `$self`, which are not names.
     pub own: &'a BTreeSet<usize>,
     /// The identifier kinds.
     pub identifiers: &'a [String],
@@ -48,7 +50,7 @@ pub(crate) struct Leaves<'a, 't> {
 }
 
 /// The identifier leaves of `leaves.tops` other than those of the nested definitions
-/// and the own name, in source order.
+/// and of `leaves.own`, in source order.
 pub(crate) fn names(leaves: &Leaves, meter: &Meter) -> Result<Vec<Name>, OverBudget> {
     let mut out = Vec::new();
     // Nodes to look at, with whether a node of theirs or above (within the tops) is of

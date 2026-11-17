@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use montjoie_lang::{Budget, Idents, Language, ParsedFile, Written, parse_file};
+use montjoie_lang::{Budget, Idents, Language, ParsedFile, Written, for_test, parse_file};
 
 fn py() -> &'static Language {
     montjoie_lang::by_name("python").unwrap()
@@ -129,31 +129,173 @@ fn own_name_ranges_and_owner_of() {
     assert_eq!(p.owner_of(nth(src, "2", 0).start), Some(m));
     assert_eq!(p.owner_of(nth(src, "1", 0).start), Some(c));
     assert_eq!(p.owner_of(nth(src, "3", 0).start), Some(0));
+
+    let src = "x = 1\n@deco\ndef f(): pass\n";
+    let p = parsed(src);
+    assert_eq!(
+        p.owner_of(nth(src, "deco", 0).start),
+        Some(index_of(&p, "f"))
+    );
+}
+
+/// For every definition of `p`, `write` is called with exactly the ranges of the
+/// written names, once each, and the `meaning` text under `Keep` is the `shape` text.
+fn assert_write_is_the_written_names(p: &ParsedFile) {
+    for index in 0..p.defs().defs.len() {
+        let mut calls = Vec::new();
+        let meaning = p
+            .meaning_text(index, &mut |range| {
+                calls.push(range);
+                Written::Keep
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            meaning,
+            p.normalized_text(index, Idents::Keep).unwrap().unwrap(),
+            "definition {index}"
+        );
+        let written: Vec<Range<usize>> = p
+            .names(index, &[])
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .filter(|n| n.written)
+            .map(|n| n.range)
+            .collect();
+        calls.sort_by_key(|r| (r.start, r.end));
+        assert_eq!(calls, written, "definition {index}");
+    }
+}
+
+/// A language on the Python grammar that finds classes and functions, with this
+/// `keep_name` and these rules.
+fn synthetic(keep_name: &str, rules: &str) -> Language {
+    let config = format!(
+        r#"name = "synthetic"
+files = []
+ignore = []
+normalization_version = 1
+identifiers = ["identifier"]
+comments = ["comment"]
+containers = ["class"]
+transparent = ["module", "block", "decorated_definition", "expression_statement"]
+widen_to = ["decorated_definition"]
+merge_adjacent = []
+keep_name = {keep_name}
+{rules}"#
+    );
+    let tags = "(class_definition name: (identifier) @name) @definition.class\n\
+                (function_definition name: (identifier) @name) @definition.function\n";
+    for_test("synthetic", "python", &config, tags)
+}
+
+#[test]
+fn under_keep_name_the_own_name_is_a_written_name() {
+    let lang = synthetic(r#"["function"]"#, "");
+    let src = "def f(a):\n    return f(a)\n";
+    let p = parse_file(&lang, src.as_bytes(), Budget::unlimited()).unwrap();
+    let names = p.names(1, &[]).unwrap().unwrap();
+    let own = nth(src, "f", 1);
+    assert!(names.iter().any(|n| n.range == own && n.written));
+    assert_eq!(p.own_name_ranges(1), Some(vec![own]));
+    assert_write_is_the_written_names(&p);
+}
+
+#[test]
+fn a_haskell_instance_keeps_its_name_and_the_contract_holds() {
+    let hs = montjoie_lang::by_name("haskell").unwrap();
+    let src = "module M where\n\nclass Priced a where\n  price :: a -> Int\n\n\
+               instance Priced Till where\n  price = drawer\n";
+    let p = parse_file(hs, src.as_bytes(), Budget::unlimited()).unwrap();
+    let instance = p
+        .defs()
+        .defs
+        .iter()
+        .position(|d| d.kind == "instance")
+        .unwrap();
+    let names: Vec<Range<usize>> = p
+        .names(instance, &[])
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|n| n.range)
+        .collect();
+    let own = p.own_name_ranges(instance).unwrap();
+    assert!(!own.is_empty());
+    for range in &own {
+        assert!(names.contains(range), "{range:?} not in {names:?}");
+    }
+    assert_write_is_the_written_names(&p);
+}
+
+#[test]
+fn sort_keys_are_the_shape_keys_under_every_write() {
+    let lang = synthetic(
+        "[]",
+        "[[rules]]\nkind = \"sort_children\"\nnode = \"list\"\nchildren = [\"identifier\"]\n",
+    );
+    let src = "def f():\n    return [b, a, c]\n";
+    let p = parse_file(&lang, src.as_bytes(), Budget::unlimited()).unwrap();
+    let (a, b, c) = (nth(src, "a", 0), nth(src, "b", 0), nth(src, "c", 0));
+    let shape = p.normalized_text(1, Idents::Keep).unwrap().unwrap();
+    let at = |text: &str, needles: [&str; 3]| -> Vec<usize> {
+        needles
+            .iter()
+            .map(|n| text.find(n).unwrap_or_else(|| panic!("no {n} in {text}")))
+            .collect()
+    };
+    let increasing = |v: Vec<usize>| v.windows(2).all(|w| w[0] < w[1]);
+    assert!(
+        increasing(at(&shape, ["=\"a\"", "=\"b\"", "=\"c\""])),
+        "{shape}"
+    );
+    // Spellings that would sort the other way: a -> z, b -> y, c -> x.
+    let spelled = |range: &Range<usize>| {
+        if *range == a {
+            "z"
+        } else if *range == b {
+            "y"
+        } else {
+            "x"
+        }
+        .to_string()
+    };
+    for mode in ["keep", "as", "mark"] {
+        let mut calls = Vec::new();
+        let text = p
+            .meaning_text(1, &mut |range| {
+                let new = spelled(&range);
+                calls.push(range);
+                match mode {
+                    "keep" => Written::Keep,
+                    "as" => Written::As(new),
+                    _ => Written::Mark(new),
+                }
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(calls, [a.clone(), b.clone(), c.clone()], "{mode}");
+        let order = match mode {
+            "keep" => at(&text, ["=\"a\"", "=\"b\"", "=\"c\""]),
+            "as" => at(&text, ["=\"z\"", "=\"y\"", "=\"x\""]),
+            _ => at(&text, ["@\"z\"", "@\"y\"", "@\"x\""]),
+        };
+        assert!(increasing(order), "{mode}: {text}");
+    }
 }
 
 #[test]
 fn meaning_text_with_keep_is_the_shape_text() {
     let src = "import os\n\nclass C(B):\n    @deco\n    def m(self, a=f'{x=}'):\n        return os.path.join(self.x, a)\n";
-    let p = parsed(src);
-    for index in 0..p.defs().defs.len() {
-        let mut calls = 0;
-        let meaning = p
-            .meaning_text(index, &mut |_| {
-                calls += 1;
-                Written::Keep
-            })
-            .unwrap()
-            .unwrap();
-        assert_eq!(meaning, shape_text(src, index), "definition {index}");
-        let written = p
-            .names(index, &[])
-            .unwrap()
-            .unwrap()
-            .iter()
-            .filter(|n| n.written)
-            .count();
-        assert_eq!(calls, written, "definition {index}");
-    }
+    assert_write_is_the_written_names(&parsed(src));
+    // Haskell, whose `keep_name` holds `instance`.
+    let hs = montjoie_lang::by_name("haskell").unwrap();
+    let src = "module M where\n\nimport Data.List (sort)\n\nclass Priced a where\n  price :: a -> Int\n\n\
+               instance Priced Till where\n  price = drawer\n\nring :: Int -> Int\nring p = sort p\n";
+    assert_write_is_the_written_names(
+        &parse_file(hs, src.as_bytes(), Budget::unlimited()).unwrap(),
+    );
 }
 
 #[test]

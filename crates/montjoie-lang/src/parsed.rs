@@ -218,7 +218,13 @@ impl<'s> ParsedFile<'s> {
     /// The identifier leaves of definition `index` other than its own name, in source
     /// order: those of its nodes, decorators and attached nodes included, but not those
     /// of the definitions inside it. A leaf `binds` when a node around it, within the
-    /// definition's nodes, has a kind in `binds`.
+    /// definition's nodes, has a kind in `binds`. When the definition's kind is in
+    /// `keep_name`, its own name is written as any identifier, and so is one of its
+    /// names.
+    ///
+    /// For every definition, the ranges [`ParsedFile::meaning_text`] and
+    /// [`ParsedFile::meaning_hash`] call `write` with are exactly the ranges of the names
+    /// whose `written` is true, each once, in the order the walk writes them.
     pub fn names(&self, index: usize, binds: &[String]) -> Result<Option<Vec<Name>>, OverBudget> {
         let Some(ids) = self.ids.get(index) else {
             return Ok(None);
@@ -228,7 +234,17 @@ impl<'s> ParsedFile<'s> {
             .iter()
             .flat_map(|&h| self.ids[h as usize].nodes.iter().map(|n| n.id))
             .collect();
-        let own: BTreeSet<usize> = ids.names.iter().copied().collect();
+        // Under `keep_name` the walk writes the own name as an identifier.
+        let own: BTreeSet<usize> = if self
+            .lang
+            .config
+            .keep_name
+            .contains(&self.defs.defs[index].kind)
+        {
+            BTreeSet::new()
+        } else {
+            ids.names.iter().copied().collect()
+        };
         let identifiers = &self.lang.config.identifiers;
         self.walk(index, &Renames::default(), |walker, meter| {
             let written = walker.written_leaves()?;
@@ -245,7 +261,8 @@ impl<'s> ParsedFile<'s> {
     }
 
     /// The byte ranges of definition `index`'s own-name nodes and of the names its
-    /// attached nodes give, in source order; empty for a module. `None` if there is no
+    /// attached nodes give, in source order, whether or not its kind is in `keep_name`;
+    /// empty for a module. `None` if there is no
     /// definition `index`.
     pub fn own_name_ranges(&self, index: usize) -> Option<Vec<Range<usize>>> {
         let ids = self.ids.get(index)?;
