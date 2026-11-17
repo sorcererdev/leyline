@@ -1,0 +1,17 @@
+# `montjoie diff 0.27.0 0.28.1 --json` on httpx with scip-python 0.6.8 (design section
+# 10, the demonstration): the total changed through a dependency, the number of causes,
+# the unattributed count, and the first ten causes with their two counts.
+# Regenerate with MONTJOIE_BLESS=1; see crates/montjoie-cli/tests/deps_corpus.rs.
+total 631
+causes 40
+unattributed 3
+cause httpx/__init__.py affected 502 direct 502
+cause httpx/_models.py:Request.__init__ affected 390 direct 254
+cause httpx/_client.py:BaseClient.__init__ affected 174 direct 2
+cause httpx/_client.py:AsyncClient.__init__ affected 172 direct 172
+cause httpx/_urlparse.py:urlparse affected 145 direct 2
+cause httpx/_transports/asgi.py:_ASGIApp affected 118 direct 1
+cause httpx/_decoders.py:SUPPORTED_DECODERS affected 65 direct 2
+cause httpx/_client.py:Client.get affected 53 direct 53
+cause httpx/_models.py:Response.__init__ affected 45 direct 29
+cause httpx/_client.py:AsyncClient.get affected 43 direct 43

@@ -1,0 +1,1572 @@
+//! The dependency half on a real project, httpx, with the real indexer (design sections
+//! 9 and 10): its properties, the demonstration, the timings, and the harness of the one
+//! measurement (the facts and the edge sample).
+//!
+//! Every test that needs the indexer is ignored: they need `target/corpora/httpx`
+//! (`scripts/fetch-corpora.sh`) and the program `MONTJOIE_SCIP_PYTHON` names, with `node`
+//! on `PATH`. Without the indexer a test says why and returns; with
+//! `MONTJOIE_REQUIRE_TOOLS` set it fails instead. Stores, clones and outputs are under
+//! `target/deps-corpus/`, emptied by each test for its own part; the corpus clone is only
+//! read. The tests take one lock, so that no two indexer runs overlap and the timings are
+//! of one thing at a time.
+//!
+//! Run: `MONTJOIE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python
+//! cargo test --release -p montjoie-cli --test deps_corpus -- --ignored --nocapture`
+#![cfg(unix)]
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+use montjoie_deps::{
+    Ask, DefId, DepsConfig, Found, Graph, POSITIONS_VERSION, Positions, TreeDeps, What, config_of,
+    deps_at, graph, key_config, meanings, through_dependency,
+};
+use montjoie_history::{CommitId, IgnoreSet, Options, Repo, language_files, semantic_diff};
+use montjoie_lang::{Budget, Language, ParsedFile, Renames, own_name, parse_file};
+use montjoie_store::{DepsKey, DepsStore, SqliteDepsStore, SqliteStore};
+use montjoie_testkit::TestRepo;
+use serde::Deserialize;
+use serde_json::Value;
+
+use common::corpora::{HTTPX_COMMIT, blessing, corpus, target_dir, target_dir_from_env};
+
+/// The two releases of the demonstration (design section 10).
+const RELEASE_FROM: &str = "0.27.0";
+const RELEASE_TO: &str = "0.28.1";
+
+/// How many definitions the export-path and property tests take.
+const SHOWN: usize = 20;
+const PROPERTY_CASES: usize = 5;
+
+/// The facts of the httpx fact file the engine is known to miss, as (from, to): pinned
+/// when the file is read from `corpus-expected/`.
+const PINNED_MISSING: &[(&str, &str)] = &[];
+
+/// The seed of the edge sample (design section 9).
+const SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-1\0";
+const SAMPLE_SIZE: usize = 100;
+
+/// A fixed identity and date for the commits the tests make in their clones.
+const GIT_DATE: &str = "@1767225600 +0000";
+
+static HEAVY: Mutex<()> = Mutex::new(());
+
+/// The lock every test that runs the indexer or the binary holds.
+fn heavy() -> MutexGuard<'static, ()> {
+    HEAVY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn python() -> &'static Language {
+    montjoie_lang::by_name("python").expect("python is registered")
+}
+
+fn config() -> &'static DepsConfig {
+    config_of(python()).expect("python has deps.toml")
+}
+
+/// Whether a test that needs `what` goes on without it: no when
+/// `MONTJOIE_REQUIRE_TOOLS` is set (it fails), else it prints why it skips.
+fn skip(test: &str, what: &str, why: &str) {
+    assert!(
+        std::env::var_os("MONTJOIE_REQUIRE_TOOLS").is_none(),
+        "{test} needs {what} and MONTJOIE_REQUIRE_TOOLS is set: {why}"
+    );
+    eprintln!("{test}: skipped: {why}");
+}
+
+/// The indexer, found as the command line finds it, or `None` after [`skip`].
+fn indexer(test: &str) -> Option<Found> {
+    let why = match std::env::var_os("MONTJOIE_SCIP_PYTHON") {
+        None => "MONTJOIE_SCIP_PYTHON is not set".to_string(),
+        Some(_) => match montjoie_deps::find(config()) {
+            Ok(found) => return Some(found),
+            Err(e) => e.reason(),
+        },
+    };
+    skip(test, "the indexer", &why);
+    None
+}
+
+/// Whether `ruff` runs, else [`skip`].
+fn ruff(test: &str) -> bool {
+    let ok = Command::new("ruff")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !ok {
+        skip(test, "ruff", "ruff is not on the PATH");
+    }
+    ok
+}
+
+/// `target/deps-corpus/<name>`, empty.
+fn work(name: &str) -> PathBuf {
+    let dir = target_dir().join("deps-corpus").join(name);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+/// The directory of the store shared by the tests that only read httpx at the pinned
+/// commit: emptied once per run, so the indexer runs on that tree once per run.
+fn pinned_dir() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| work("pinned")).clone()
+}
+
+/// `git <args>` in `dir`, with no configuration of the machine and a fixed identity and
+/// date: trimmed stdout.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Montjoie Tests")
+        .env("GIT_AUTHOR_EMAIL", "tests@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Montjoie Tests")
+        .env("GIT_COMMITTER_EMAIL", "tests@example.invalid")
+        .env("GIT_AUTHOR_DATE", GIT_DATE)
+        .env("GIT_COMMITTER_DATE", GIT_DATE)
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A clone of httpx in `dir`: bare, or with the pinned commit checked out.
+fn clone_httpx(dir: &Path, bare: bool) -> PathBuf {
+    let source = corpus("httpx");
+    let source = source.to_str().unwrap();
+    let dest = dir.join(if bare { "httpx.git" } else { "httpx" });
+    let dest_s = dest.to_str().unwrap();
+    let mut args = vec!["clone", "--quiet", "--local", "--no-hardlinks"];
+    if bare {
+        args.push("--bare");
+    }
+    args.extend([source, dest_s]);
+    git(dir, &args);
+    if !bare {
+        git(&dest, &["checkout", "--quiet", "--detach", HTTPX_COMMIT]);
+    }
+    dest
+}
+
+/// Commits everything in `repo`'s working tree: the new commit's id.
+fn commit_all(repo: &Path, message: &str) -> String {
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "--quiet", "-m", message]);
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+/// `montjoie -C <repo> --store <store> <args>` with this process's environment (the
+/// indexer included), expecting success: stdout.
+fn mj(repo: &Path, store: &Path, args: &[&str]) -> Vec<u8> {
+    let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
+        .arg("-C")
+        .arg(repo)
+        .arg("--store")
+        .arg(store)
+        .args(args)
+        .output()
+        .expect("run montjoie");
+    assert!(
+        out.status.success(),
+        "montjoie {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+/// [`mj`], parsed as JSON.
+fn mj_json(repo: &Path, store: &Path, args: &[&str]) -> Value {
+    serde_json::from_slice(&mj(repo, store, args)).expect("JSON output")
+}
+
+/// Checks that the Python entry of a `dependency_half.languages` list is `ok`.
+fn assert_ok(languages: &Value) {
+    let entry = languages
+        .as_array()
+        .expect("a list of languages")
+        .iter()
+        .find(|l| l["language"] == "python")
+        .expect("a python entry");
+    assert_eq!(
+        entry["status"], "ok",
+        "the dependency half is not ok: {entry}"
+    );
+}
+
+/// The dependency half of `commit`, with the dependency file in `dir` (beside the store
+/// `dir/s.db`, as the command line has it), running the indexer when nothing is stored.
+fn half(repo: &Repo, dir: &Path, commit: &CommitId, renames: Option<&Renames>) -> TreeDeps {
+    let mut deps = SqliteDepsStore::open(&deps_path(dir)).unwrap();
+    let ask = Ask {
+        run: true,
+        budget: Duration::from_secs(600),
+        renames,
+        find: &montjoie_deps::find,
+        on_run: &|| {},
+    };
+    deps_at(
+        repo,
+        &mut deps,
+        dir,
+        commit,
+        python(),
+        &Options::default(),
+        &ask,
+    )
+    .unwrap()
+    .unwrap_or_else(|why| panic!("the dependency half is not ok: {}", why.reason()))
+}
+
+fn deps_path(dir: &Path) -> PathBuf {
+    SqliteDepsStore::path_beside(&dir.join("s.db"))
+}
+
+/// The key the commit's index is stored under.
+fn key(repo: &Repo, commit: &CommitId, found: &Found) -> DepsKey {
+    DepsKey {
+        tree: repo.tree_id(commit).unwrap(),
+        language: python().name.to_string(),
+        indexer: config().indexer.clone(),
+        version: found.version.clone(),
+        mode: "isolated".to_string(),
+        config: key_config(python().deps_toml().unwrap(), POSITIONS_VERSION),
+    }
+}
+
+/// The bytes stored for the commit in the dependency file of `dir`.
+fn stored(repo: &Repo, dir: &Path, commit: &CommitId, found: &Found) -> Vec<u8> {
+    SqliteDepsStore::open(&deps_path(dir))
+        .unwrap()
+        .positions(&key(repo, commit, found))
+        .unwrap()
+        .expect("the commit's index is stored")
+}
+
+/// httpx at the pinned commit, read with the shared store.
+struct Pinned {
+    half: TreeDeps,
+    positions: Positions,
+    /// Every `.py` file of the tree, by path.
+    py: BTreeMap<String, Vec<u8>>,
+}
+
+impl Pinned {
+    fn new(found: &Found) -> Pinned {
+        let repo = Repo::discover(&corpus("httpx")).unwrap();
+        let commit = repo.resolve(HTTPX_COMMIT).unwrap();
+        let half = half(&repo, &pinned_dir(), &commit, None);
+        let positions = Positions::decode(&stored(&repo, &pinned_dir(), &commit, found)).unwrap();
+        let mut py = BTreeMap::new();
+        for f in repo.files_at(&commit, &IgnoreSet::empty()).unwrap().files {
+            if f.path.ends_with(".py") {
+                py.insert(f.path.clone(), repo.read_blob(&f.blob).unwrap());
+            }
+        }
+        Pinned {
+            half,
+            positions,
+            py,
+        }
+    }
+
+    /// The files of the half, parsed, index for index with `half.files`.
+    fn parsed(&self) -> Vec<ParsedFile<'_>> {
+        self.half
+            .files
+            .iter()
+            .map(|(path, _)| {
+                let source = self.py.get(path).expect("a file of the half is a .py file");
+                parse_file(python(), source, Budget::unlimited()).expect("unlimited")
+            })
+            .collect()
+    }
+
+    /// The definitions in address order.
+    fn by_address(&self) -> Vec<DefId> {
+        let mut ids: Vec<DefId> = (0..self.half.graph.defs.len() as DefId).collect();
+        ids.sort_by(|a, b| self.address(*a).cmp(self.address(*b)));
+        ids
+    }
+
+    fn address(&self, d: DefId) -> &str {
+        &self.half.graph.defs[d as usize].address
+    }
+
+    fn path(&self, d: DefId) -> &str {
+        &self.half.files[self.half.graph.defs[d as usize].file as usize].0
+    }
+}
+
+/// The counts the measurement reports.
+struct Counts {
+    definitions: usize,
+    edges: usize,
+    names: u64,
+    unresolved: u64,
+    off_leaf: u32,
+}
+
+impl Counts {
+    fn of(g: &Graph) -> Counts {
+        let (names, unresolved) = g.totals();
+        Counts {
+            definitions: g.defs.len(),
+            edges: g.uses.iter().map(Vec::len).sum(),
+            names,
+            unresolved,
+            off_leaf: g.off_leaf,
+        }
+    }
+
+    fn line(&self) -> String {
+        let share = |n: u64| 100.0 * n as f64 / self.names.max(1) as f64;
+        format!(
+            "{} definitions, {} edges, {} names, {} unresolved ({:.2}%), off_leaf {} ({:.2}% of names)",
+            self.definitions,
+            self.edges,
+            self.names,
+            self.unresolved,
+            share(self.unresolved),
+            self.off_leaf,
+            share(u64::from(self.off_leaf))
+        )
+    }
+}
+
+/// Every edge of the graph, `(from, to)` by address, sorted.
+fn edges(g: &Graph) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = g
+        .uses
+        .iter()
+        .enumerate()
+        .flat_map(|(from, targets)| {
+            targets.iter().map(move |&to| {
+                (
+                    g.defs[from].address.clone(),
+                    g.defs[to as usize].address.clone(),
+                )
+            })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The [`SAMPLE_SIZE`] edges with the smallest BLAKE3 hash of the seed, `from`, a zero
+/// byte and `to`, in that order.
+fn edge_sample(edges: &[(String, String)]) -> Vec<&(String, String)> {
+    let mut hashed: Vec<([u8; 32], &(String, String))> = edges
+        .iter()
+        .map(|e| {
+            let mut h = blake3::Hasher::new();
+            h.update(SAMPLE_SEED);
+            h.update(e.0.as_bytes());
+            h.update(b"\0");
+            h.update(e.1.as_bytes());
+            (*h.finalize().as_bytes(), e)
+        })
+        .collect();
+    hashed.sort();
+    hashed
+        .into_iter()
+        .take(SAMPLE_SIZE)
+        .map(|(_, e)| e)
+        .collect()
+}
+
+fn tsv<'a>(edges: impl IntoIterator<Item = &'a (String, String)>) -> String {
+    edges
+        .into_iter()
+        .map(|(from, to)| format!("{from}\t{to}\n"))
+        .collect()
+}
+
+/// Writes `<prefix>-edges.tsv` and `<prefix>-edge-sample.tsv` into `dir`.
+fn write_edges(dir: &Path, prefix: &str, g: &Graph) -> usize {
+    let all = edges(g);
+    std::fs::write(dir.join(format!("{prefix}-edges.tsv")), tsv(&all)).unwrap();
+    std::fs::write(
+        dir.join(format!("{prefix}-edge-sample.tsv")),
+        tsv(edge_sample(&all)),
+    )
+    .unwrap();
+    all.len()
+}
+
+// ---------------------------------------------------------------------------------------
+// Facts
+
+/// A fact of a dependency fact file (design section 9).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fact {
+    from: String,
+    to: String,
+    #[allow(dead_code)]
+    cite: String,
+    kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FactFile {
+    fact: Vec<Fact>,
+}
+
+fn parse_facts(text: &str) -> Vec<Fact> {
+    toml::from_str::<FactFile>(text)
+        .unwrap_or_else(|e| panic!("not a fact file: {e}"))
+        .fact
+}
+
+/// Checks that the file at `path` has the SHA-256 that `sums` (`shasum -a 256` lines of
+/// bare file names) lists for `name`.
+fn check_hash(path: &Path, name: &str, sums: &str) {
+    let listed = sums
+        .lines()
+        .find_map(|l| {
+            let (hash, file) = l.split_once("  ")?;
+            (file.trim() == name).then(|| hash.trim().to_string())
+        })
+        .unwrap_or_else(|| panic!("no hash is listed for {name}"));
+    let out = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        .expect("shasum runs");
+    assert!(out.status.success(), "shasum failed on {}", path.display());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let actual = text.split_whitespace().next().unwrap_or_default();
+    assert_eq!(
+        actual,
+        listed,
+        "{} does not have the hash listed for {name}",
+        path.display()
+    );
+}
+
+/// The committed hashes of the fact files.
+fn committed_sums() -> String {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected/dependency-facts.sha256");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Whether the graph has the edge of each fact.
+fn facts_found(g: &Graph, facts: &[Fact]) -> Vec<bool> {
+    facts
+        .iter()
+        .map(|f| match (g.id(&f.from), g.id(&f.to)) {
+            (Some(from), Some(to)) => g.uses[from as usize].contains(&to),
+            _ => false,
+        })
+        .collect()
+}
+
+/// One line per fact, then the share found and whether the bar is met.
+fn fact_report(facts: &[Fact], found: &[bool]) -> Vec<String> {
+    let mut lines: Vec<String> = facts
+        .iter()
+        .zip(found)
+        .map(|(f, &ok)| {
+            format!(
+                "{} {} -> {} ({})",
+                if ok { "found  " } else { "MISSING" },
+                f.from,
+                f.to,
+                f.kind
+            )
+        })
+        .collect();
+    lines.push(share_line(found));
+    lines
+}
+
+fn share_line(found: &[bool]) -> String {
+    let n = found.iter().filter(|&&f| f).count();
+    let share = n as f64 / found.len().max(1) as f64;
+    format!(
+        "found {n} of {} ({:.1}%); bar 0.90: {}",
+        found.len(),
+        100.0 * share,
+        if share >= 0.90 { "MET" } else { "NOT MET" }
+    )
+}
+
+/// The fact file `name`: from the directory `MONTJOIE_DEPS_FACTS_DIR` names when set,
+/// else, when `committed`, from `corpus-expected/`. With whether it is the committed one.
+fn fact_file(name: &str, committed: bool) -> Option<(PathBuf, bool)> {
+    if let Some(dir) = std::env::var_os("MONTJOIE_DEPS_FACTS_DIR") {
+        let path = PathBuf::from(dir).join(name);
+        return path.exists().then_some((path, false));
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/corpus-expected")
+        .join(name);
+    (committed && path.exists()).then_some((path, true))
+}
+
+const MADE_UP_FACTS: &str = r#"
+[[fact]]
+from = "httpx/_api.py:get"
+to = "httpx/_api.py:request"
+cite = "httpx/_api.py:195"
+kind = "function called"
+
+[[fact]]
+from = "httpx/_client.py:Client.get"
+to = "httpx/_client.py:Client.request"
+cite = "httpx/_client.py:1053"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_api.py:get"
+to = "httpx/_api.py:stream"
+cite = "httpx/_api.py:195"
+kind = "wrong on purpose"
+"#;
+
+#[test]
+fn a_fact_file_is_read_in_order() {
+    let facts = parse_facts(MADE_UP_FACTS);
+    let pairs: Vec<(&str, &str, &str)> = facts
+        .iter()
+        .map(|f| (f.from.as_str(), f.to.as_str(), f.kind.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            (
+                "httpx/_api.py:get",
+                "httpx/_api.py:request",
+                "function called"
+            ),
+            (
+                "httpx/_client.py:Client.get",
+                "httpx/_client.py:Client.request",
+                "method through self"
+            ),
+            (
+                "httpx/_api.py:get",
+                "httpx/_api.py:stream",
+                "wrong on purpose"
+            ),
+        ]
+    );
+}
+
+#[test]
+#[should_panic(expected = "not a fact file")]
+fn a_fact_with_an_unknown_field_is_refused() {
+    parse_facts("[[fact]]\nfrom = \"a\"\nto = \"b\"\ncite = \"c\"\nkind = \"d\"\nnote = \"e\"\n");
+}
+
+#[test]
+#[should_panic(expected = "not a fact file")]
+fn a_fact_without_a_field_is_refused() {
+    parse_facts("[[fact]]\nfrom = \"a\"\nto = \"b\"\nkind = \"d\"\n");
+}
+
+#[test]
+fn a_file_with_the_listed_hash_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x-dependency-facts.toml");
+    std::fs::write(&path, "hello\n").unwrap();
+    // SHA-256 of "hello\n".
+    let sums = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  x-dependency-facts.toml\n\
+                0000000000000000000000000000000000000000000000000000000000000000  y-dependency-facts.toml\n";
+    check_hash(&path, "x-dependency-facts.toml", sums);
+}
+
+#[test]
+#[should_panic(expected = "does not have the hash listed")]
+fn a_file_with_another_hash_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x-dependency-facts.toml");
+    std::fs::write(&path, "hello, again\n").unwrap();
+    let sums = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  x-dependency-facts.toml\n";
+    check_hash(&path, "x-dependency-facts.toml", sums);
+}
+
+#[test]
+fn the_share_line_says_whether_the_bar_is_met() {
+    assert_eq!(
+        share_line(&[true; 9].into_iter().chain([false]).collect::<Vec<_>>()),
+        "found 9 of 10 (90.0%); bar 0.90: MET"
+    );
+    assert_eq!(
+        share_line(&[true, false]),
+        "found 1 of 2 (50.0%); bar 0.90: NOT MET"
+    );
+}
+
+#[test]
+fn the_sample_is_the_smallest_hashes_in_order() {
+    let edges: Vec<(String, String)> = (0..300)
+        .map(|i| (format!("a.py:f{i}"), format!("b.py:g{}", i % 7)))
+        .collect();
+    let sample = edge_sample(&edges);
+    assert_eq!(sample.len(), SAMPLE_SIZE);
+    let hash = |e: &(String, String)| {
+        let mut text = SAMPLE_SEED.to_vec();
+        text.extend(e.0.as_bytes());
+        text.push(0);
+        text.extend(e.1.as_bytes());
+        *blake3::hash(&text).as_bytes()
+    };
+    let mut all: Vec<[u8; 32]> = edges.iter().map(hash).collect();
+    all.sort();
+    let taken: Vec<[u8; 32]> = sample.iter().map(|e| hash(e)).collect();
+    assert_eq!(taken, all[..SAMPLE_SIZE]);
+}
+
+/// The fact check on three facts made up for it, two true and one not: `get` calls
+/// `request` at `httpx/_api.py:195`, `Client.get` calls `self.request` at
+/// `httpx/_client.py:1053`, and `get` does not call `stream`.
+#[test]
+#[ignore]
+fn the_fact_check_finds_true_facts_and_misses_a_wrong_one() {
+    let _lock = heavy();
+    let Some(found) = indexer("the_fact_check_finds_true_facts_and_misses_a_wrong_one") else {
+        return;
+    };
+    let p = Pinned::new(&found);
+    let facts = parse_facts(MADE_UP_FACTS);
+    let ok = facts_found(&p.half.graph, &facts);
+    let lines = fact_report(&facts, &ok);
+    for l in &lines {
+        eprintln!("{l}");
+    }
+    assert_eq!(ok, [true, true, false]);
+    assert!(lines[2].starts_with("MISSING httpx/_api.py:get -> httpx/_api.py:stream"));
+    assert_eq!(lines[3], "found 2 of 3 (66.7%); bar 0.90: NOT MET");
+}
+
+#[test]
+#[ignore]
+fn dependency_facts_hold() {
+    const NAME: &str = "httpx-dependency-facts.toml";
+    let Some((path, committed)) = fact_file(NAME, true) else {
+        eprintln!(
+            "dependency_facts_hold: no facts ({NAME} is in neither MONTJOIE_DEPS_FACTS_DIR nor corpus-expected/)"
+        );
+        return;
+    };
+    check_hash(&path, NAME, &committed_sums());
+    let _lock = heavy();
+    let Some(found) = indexer("dependency_facts_hold") else {
+        return;
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
+    let facts = parse_facts(&text);
+    let p = Pinned::new(&found);
+    let ok = facts_found(&p.half.graph, &facts);
+    for l in fact_report(&facts, &ok) {
+        eprintln!("{l}");
+    }
+    if committed {
+        let missing: BTreeSet<(&str, &str)> = facts
+            .iter()
+            .zip(&ok)
+            .filter(|(_, ok)| !**ok)
+            .map(|(f, _)| (f.from.as_str(), f.to.as_str()))
+            .collect();
+        let pinned: BTreeSet<(&str, &str)> = PINNED_MISSING.iter().copied().collect();
+        assert_eq!(
+            missing, pinned,
+            "the facts missed differ from PINNED_MISSING"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The indexer on httpx
+
+#[test]
+#[ignore]
+fn httpx_indexes_and_has_edges() {
+    let _lock = heavy();
+    let Some(found) = indexer("httpx_indexes_and_has_edges") else {
+        return;
+    };
+    let p = Pinned::new(&found);
+    let c = Counts::of(&p.half.graph);
+    eprintln!("httpx at {HTTPX_COMMIT}: {}", c.line());
+    assert!(c.edges > 1_000, "only {} edges", c.edges);
+    assert!(
+        u64::from(c.off_leaf) * 100 < c.names,
+        "off_leaf {} is not below 1 percent of {} names",
+        c.off_leaf,
+        c.names
+    );
+}
+
+#[test]
+#[ignore]
+fn httpx_two_export_paths_agree() {
+    let _lock = heavy();
+    let Some(found) = indexer("httpx_two_export_paths_agree") else {
+        return;
+    };
+    let repo_dir = corpus("httpx");
+    let repo = Repo::discover(&repo_dir).unwrap();
+    let commit = repo.resolve(HTTPX_COMMIT).unwrap();
+    let a = work("paths/a");
+    let b = work("paths/a-longer-directory/b");
+    let half_a = half(&repo, &a, &commit, None);
+    half(&repo, &b, &commit, None);
+    assert!(
+        stored(&repo, &a, &commit, &found) == stored(&repo, &b, &commit, &found),
+        "the stored positions differ between the two export paths"
+    );
+    let mut addresses: Vec<&str> = half_a
+        .graph
+        .defs
+        .iter()
+        .map(|d| d.address.as_str())
+        .collect();
+    addresses.sort();
+    for i in 0..SHOWN {
+        let address = addresses[i * addresses.len() / SHOWN];
+        let args = ["show", address, "--at", HTTPX_COMMIT, "--deps", "--json"];
+        let shown_a = mj(&repo_dir, &a.join("s.db"), &args);
+        let shown_b = mj(&repo_dir, &b.join("s.db"), &args);
+        assert!(shown_a == shown_b, "show {address} differs");
+        let v: Value = serde_json::from_slice(&shown_a).unwrap();
+        assert!(v["meaning"].is_string(), "{address} has no meaning: {v}");
+    }
+}
+
+/// The ranges of `name` in `source` as a whole word.
+fn word_occurrences(source: &[u8], name: &str) -> Vec<Range<usize>> {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let n = name.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + n.len() <= source.len() {
+        if &source[i..i + n.len()] == n
+            && (i == 0 || !word(source[i - 1]))
+            && source.get(i + n.len()).is_none_or(|&b| !word(b))
+        {
+            out.push(i..i + n.len());
+            i += n.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The ranges of the decimal integer literals of Python source, outside strings and
+/// comments. Enough for httpx: strings are skipped whole, f-strings included.
+fn integer_literals(src: &[u8]) -> Vec<Range<usize>> {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        let b = src[i];
+        if b == b'#' {
+            while i < src.len() && src[i] != b'\n' {
+                i += 1;
+            }
+        } else if b == b'\'' || b == b'"' {
+            let triple = src[i..].starts_with(&[b, b, b]);
+            i += if triple { 3 } else { 1 };
+            while i < src.len() {
+                if src[i] == b'\\' {
+                    i += 2;
+                } else if triple && src[i..].starts_with(&[b, b, b]) {
+                    i += 3;
+                    break;
+                } else if !triple && (src[i] == b || src[i] == b'\n') {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if b.is_ascii_digit()
+            || (b == b'.' && src.get(i + 1).is_some_and(u8::is_ascii_digit))
+        {
+            let start = i;
+            let after_dot = i > 0 && src[i - 1] == b'.';
+            while i < src.len() && (src[i].is_ascii_digit() || src[i] == b'_') {
+                i += 1;
+            }
+            let plain = !after_dot && src.get(i).is_none_or(|&c| !word(c) && c != b'.');
+            // Whatever else the number holds: a fraction, an exponent, a base, a suffix.
+            while i < src.len()
+                && (word(src[i])
+                    || src[i] == b'.'
+                    || ((src[i] == b'+' || src[i] == b'-') && matches!(src[i - 1], b'e' | b'E')))
+            {
+                i += 1;
+            }
+            if plain && b != b'.' {
+                out.push(start..i);
+            }
+        } else if word(b) {
+            while i < src.len() && word(src[i]) {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn whole_words_only_are_occurrences() {
+    let src = b"send_all(x); resend_all; send_all_x; a.send_all\nsend_all";
+    let starts: Vec<usize> = word_occurrences(src, "send_all")
+        .iter()
+        .map(|r| r.start)
+        .collect();
+    assert_eq!(starts, [0, 39, 48]);
+}
+
+#[test]
+fn integer_literals_skip_strings_comments_and_other_numbers() {
+    let src = "x = 10  # 11\ny = \"12\" + '''13\n14''' + f\"{15}\" + b'\\'16'\n\
+               z = 1.5 + 0x10 + 2e-3 + 3j + .4 + v2 + 1_000\nw = t[0]\n";
+    let found: Vec<&str> = integer_literals(src.as_bytes())
+        .into_iter()
+        .map(|r| &src[r])
+        .collect();
+    assert_eq!(found, ["10", "1_000", "0"]);
+}
+
+/// `text` with `edits` (ranges, sorted and disjoint) replaced.
+fn replaced(text: &[u8], edits: &[(Range<usize>, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    for (range, with) in edits {
+        out.extend_from_slice(&text[at..range.start]);
+        out.extend_from_slice(with);
+        at = range.end;
+    }
+    out.extend_from_slice(&text[at..]);
+    out
+}
+
+/// The addresses under `through_dependency` in a diff's JSON, causes and unattributed.
+fn affected(v: &Value) -> BTreeSet<String> {
+    let t = &v["through_dependency"];
+    let mut out = BTreeSet::new();
+    for c in t["causes"].as_array().unwrap() {
+        for d in c["definitions"].as_array().unwrap() {
+            out.insert(d["address"].as_str().unwrap().to_string());
+        }
+    }
+    for d in t["unattributed"].as_array().unwrap() {
+        out.insert(d["address"].as_str().unwrap().to_string());
+    }
+    out
+}
+
+fn changed(v: &Value) -> BTreeSet<String> {
+    v["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["address"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A function to rename: its own name and every occurrence of it, by path.
+struct Rename {
+    def: DefId,
+    name: String,
+    sites: BTreeMap<String, Vec<Range<usize>>>,
+}
+
+/// The first [`PROPERTY_CASES`] functions, in address order, whose own name is at least
+/// 8 characters and every word-bounded occurrence of which in the tree's `.py` files the
+/// index resolves to them (their own name included).
+fn renamable(p: &Pinned) -> Vec<Rename> {
+    let parsed = p.parsed();
+    let names_at: BTreeMap<&str, BTreeMap<(usize, usize), &What>> = p
+        .positions
+        .files
+        .iter()
+        .map(|f| {
+            let names = f
+                .names
+                .iter()
+                .map(|n| ((n.range.start, n.range.end), &n.what))
+                .collect();
+            (f.path.as_str(), names)
+        })
+        .collect();
+    let mut out = Vec::new();
+    for d in p.by_address() {
+        let def = &p.half.graph.defs[d as usize];
+        let file = &parsed[def.file as usize];
+        let defs = &file.defs().defs;
+        let index = def.index as usize;
+        let name = own_name(defs, index);
+        if defs[index].kind != "function"
+            || name.len() < 8
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            continue;
+        }
+        let own = file.own_name_ranges(index).unwrap_or_default();
+        let path = p.path(d);
+        let resolved = |at: &str, r: &Range<usize>| {
+            if at == path && own.contains(r) {
+                return true;
+            }
+            match names_at.get(at).and_then(|n| n.get(&(r.start, r.end))) {
+                Some(What::Defined(places)) => places
+                    .iter()
+                    .any(|pl| pl.path == path && own.contains(&pl.range)),
+                _ => false,
+            }
+        };
+        let mut sites = BTreeMap::new();
+        let mut all_resolved = true;
+        for (at, source) in &p.py {
+            let found = word_occurrences(source, name);
+            if found.iter().any(|r| !resolved(at, r)) {
+                all_resolved = false;
+                break;
+            }
+            if !found.is_empty() {
+                sites.insert(at.clone(), found);
+            }
+        }
+        if all_resolved {
+            out.push(Rename {
+                def: d,
+                name: name.to_string(),
+                sites,
+            });
+            if out.len() == PROPERTY_CASES {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore]
+fn httpx_rename_changes_no_meaning() {
+    let _lock = heavy();
+    let Some(found) = indexer("httpx_rename_changes_no_meaning") else {
+        return;
+    };
+    let p = Pinned::new(&found);
+    let cases = renamable(&p);
+    assert_eq!(cases.len(), PROPERTY_CASES, "too few functions to rename");
+    let dir = work("rename");
+    let clone = clone_httpx(&dir, false);
+    let store = dir.join("s.db");
+    for Rename {
+        def: d,
+        name,
+        sites,
+    } in &cases
+    {
+        git(&clone, &["checkout", "--quiet", "--detach", HTTPX_COMMIT]);
+        let new_name = format!("{name}_renamed").into_bytes();
+        for (path, ranges) in sites {
+            let edits: Vec<(Range<usize>, Vec<u8>)> = ranges
+                .iter()
+                .map(|r| (r.clone(), new_name.clone()))
+                .collect();
+            std::fs::write(clone.join(path), replaced(&p.py[path], &edits)).unwrap();
+        }
+        let renamed = commit_all(&clone, &format!("rename {name}"));
+        let v = mj_json(&clone, &store, &["diff", HTTPX_COMMIT, &renamed, "--json"]);
+        assert_ok(&v["dependency_half"]["languages"]);
+        let total = v["through_dependency"]["total"].as_u64().unwrap();
+        let occurrences: usize = sites.values().map(Vec::len).sum();
+        eprintln!(
+            "renamed {} ({occurrences} occurrences in {} files): {} moved, {} with references updated, through a dependency {total}",
+            p.address(*d),
+            sites.len(),
+            v["moved"].as_array().unwrap().len(),
+            v["references_updated"].as_array().unwrap().len()
+        );
+        assert_eq!(
+            total,
+            0,
+            "renaming {} lists {}",
+            p.address(*d),
+            v["through_dependency"]
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn httpx_edit_changes_exactly_its_reach() {
+    let _lock = heavy();
+    let Some(found) = indexer("httpx_edit_changes_exactly_its_reach") else {
+        return;
+    };
+    let p = Pinned::new(&found);
+    let g = &p.half.graph;
+    let parsed = p.parsed();
+    // The first five functions with an integer literal of their own and a user.
+    let mut cases: Vec<(DefId, Range<usize>)> = Vec::new();
+    for d in p.by_address() {
+        let def = &g.defs[d as usize];
+        let file = &parsed[def.file as usize];
+        let index = def.index as usize;
+        let one = &file.defs().defs[index];
+        if one.kind != "function" || !g.used_by[d as usize].iter().any(|&u| u != d) {
+            continue;
+        }
+        let range = one.start_byte as usize..one.end_byte as usize;
+        let literal = integer_literals(file.source())
+            .into_iter()
+            .find(|l| range.contains(&l.start) && file.owner_of(l.start) == Some(index));
+        if let Some(l) = literal {
+            cases.push((d, l));
+            if cases.len() == PROPERTY_CASES {
+                break;
+            }
+        }
+    }
+    assert_eq!(cases.len(), PROPERTY_CASES, "too few functions to edit");
+    let dir = work("edit");
+    let clone = clone_httpx(&dir, false);
+    let store = dir.join("s.db");
+    for (d, literal) in &cases {
+        git(&clone, &["checkout", "--quiet", "--detach", HTTPX_COMMIT]);
+        let path = p.path(*d);
+        let source = &p.py[path];
+        let text = std::str::from_utf8(&source[literal.clone()]).unwrap();
+        let value: u128 = text.replace('_', "").parse().unwrap();
+        let edit = (literal.clone(), (value + 1).to_string().into_bytes());
+        std::fs::write(clone.join(path), replaced(source, &[edit])).unwrap();
+        let edited = commit_all(&clone, &format!("edit {}", p.address(*d)));
+        let v = mj_json(&clone, &store, &["diff", HTTPX_COMMIT, &edited, "--json"]);
+        assert_ok(&v["dependency_half"]["languages"]);
+        let changed = changed(&v);
+        assert!(
+            changed.contains(p.address(*d)),
+            "{} is not listed as changed: {changed:?}",
+            p.address(*d)
+        );
+        // The definitions that reach it over `used_by`, by a plain worklist.
+        let mut reach: BTreeSet<DefId> = BTreeSet::new();
+        let mut work_list = vec![*d];
+        while let Some(at) = work_list.pop() {
+            for &u in &g.used_by[at as usize] {
+                if reach.insert(u) {
+                    work_list.push(u);
+                }
+            }
+        }
+        let expected: BTreeSet<String> = reach
+            .iter()
+            .map(|&r| p.address(r).to_string())
+            .filter(|a| !changed.contains(a))
+            .collect();
+        let actual = affected(&v);
+        eprintln!(
+            "edited {} ({text} -> {}): {} changed, reach {}, through a dependency {}",
+            p.address(*d),
+            value + 1,
+            changed.len(),
+            expected.len(),
+            actual.len()
+        );
+        assert!(
+            actual == expected,
+            "editing {}: listed but not reached {:?}; reached but not listed {:?}",
+            p.address(*d),
+            actual.difference(&expected).collect::<Vec<_>>(),
+            expected.difference(&actual).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn httpx_formatting_changes_no_meaning() {
+    let _lock = heavy();
+    let Some(_) = indexer("httpx_formatting_changes_no_meaning") else {
+        return;
+    };
+    if !ruff("httpx_formatting_changes_no_meaning") {
+        return;
+    }
+    let dir = work("formatting");
+    let clone = clone_httpx(&dir, false);
+    let out = Command::new("ruff")
+        .args([
+            "format",
+            "--quiet",
+            "--no-cache",
+            "--line-length",
+            "60",
+            ".",
+        ])
+        .current_dir(&clone)
+        .output()
+        .expect("run ruff");
+    assert!(
+        out.status.success(),
+        "ruff format failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let formatted = commit_all(&clone, "ruff format --line-length 60");
+    let v = mj_json(
+        &clone,
+        &dir.join("s.db"),
+        &["diff", HTTPX_COMMIT, &formatted, "--json"],
+    );
+    assert_ok(&v["dependency_half"]["languages"]);
+    let changed = changed(&v);
+    let t = &v["through_dependency"];
+    let causes: Vec<&str> = t["causes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["cause"].as_str().unwrap())
+        .collect();
+    eprintln!(
+        "formatted: {} files formatting only, {} changed (the formatter's known differences), through a dependency {} under {} causes",
+        v["formatting_only_files"],
+        changed.len(),
+        t["total"],
+        causes.len()
+    );
+    assert_eq!(
+        t["unattributed"],
+        serde_json::json!([]),
+        "unattributed: {t}"
+    );
+    for c in &causes {
+        assert!(changed.contains(*c), "the cause {c} is not in changed");
+    }
+    if changed.is_empty() {
+        assert_eq!(t["total"], 0);
+    }
+}
+
+/// The lines of the demonstration's pinned file.
+fn demonstration_lines(v: &Value) -> Vec<String> {
+    let t = &v["through_dependency"];
+    let causes = t["causes"].as_array().unwrap();
+    let mut lines = vec![
+        format!("total {}", t["total"]),
+        format!("causes {}", causes.len()),
+        format!(
+            "unattributed {}",
+            t["unattributed"].as_array().unwrap().len()
+        ),
+    ];
+    for c in causes.iter().take(10) {
+        lines.push(format!(
+            "cause {} affected {} direct {}",
+            c["cause"].as_str().unwrap(),
+            c["affected"],
+            c["direct"]
+        ));
+    }
+    lines
+}
+
+const DEMONSTRATION_HEADER: &str = "\
+# `montjoie diff 0.27.0 0.28.1 --json` on httpx with scip-python 0.6.8 (design section
+# 10, the demonstration): the total changed through a dependency, the number of causes,
+# the unattributed count, and the first ten causes with their two counts.
+# Regenerate with MONTJOIE_BLESS=1; see crates/montjoie-cli/tests/deps_corpus.rs.
+";
+
+#[test]
+#[ignore]
+fn httpx_release_diff_shows_causes() {
+    let _lock = heavy();
+    let Some(_) = indexer("httpx_release_diff_shows_causes") else {
+        return;
+    };
+    let dir = work("release");
+    let bare = clone_httpx(&dir, true);
+    let v = mj_json(
+        &bare,
+        &dir.join("s.db"),
+        &["diff", RELEASE_FROM, RELEASE_TO, "--json"],
+    );
+    assert_ok(&v["dependency_half"]["languages"]);
+    let lists = [
+        "added",
+        "removed",
+        "changed",
+        "reordered",
+        "moved",
+        "references_updated",
+    ];
+    let counts: Vec<String> = lists
+        .iter()
+        .map(|l| format!("{l} {}", v[l].as_array().unwrap().len()))
+        .collect();
+    eprintln!(
+        "diff {RELEASE_FROM} {RELEASE_TO}: {}, formatting_only_files {}",
+        counts.join(", "),
+        v["formatting_only_files"]
+    );
+    let lines = demonstration_lines(&v);
+    for l in &lines {
+        eprintln!("  {l}");
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/corpus-expected/httpx-through-dependency.txt");
+    let text = format!("{DEMONSTRATION_HEADER}{}\n", lines.join("\n"));
+    if blessing() {
+        std::fs::write(&path, &text).unwrap();
+        eprintln!("wrote {}", path.display());
+        return;
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let expected: Vec<&str> = expected
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .collect();
+    assert_eq!(
+        lines, expected,
+        "the demonstration's counts changed (MONTJOIE_BLESS=1 rewrites them)"
+    );
+}
+
+#[test]
+#[ignore]
+fn list_edge_sample() {
+    let _lock = heavy();
+    let Some(found) = indexer("list_edge_sample") else {
+        return;
+    };
+    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| work("edges"));
+    let p = Pinned::new(&found);
+    let n = write_edges(&out, "httpx", &p.half.graph);
+    eprintln!(
+        "wrote {n} edges and a sample of {} to {}",
+        SAMPLE_SIZE.min(n),
+        out.display()
+    );
+}
+
+#[test]
+#[ignore]
+fn second_project_report() {
+    let (Some(project), Some(commit)) = (
+        std::env::var_os("MONTJOIE_SECOND_PROJECT"),
+        std::env::var("MONTJOIE_SECOND_COMMIT").ok(),
+    ) else {
+        eprintln!(
+            "second_project_report: MONTJOIE_SECOND_PROJECT and MONTJOIE_SECOND_COMMIT are not both set"
+        );
+        return;
+    };
+    let _lock = heavy();
+    let Some(found) = indexer("second_project_report") else {
+        return;
+    };
+    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").expect(
+        "MONTJOIE_EDGES_OUT: a directory under target/ for the second project's store and outputs",
+    );
+    let store = out.join("second-store");
+    std::fs::create_dir_all(&store).unwrap();
+    let repo = Repo::discover(Path::new(&project)).expect("the second project is a git repository");
+    let commit = repo.resolve(&commit).expect("the second commit resolves");
+    let cached = SqliteDepsStore::open(&deps_path(&store))
+        .unwrap()
+        .positions(&key(&repo, &commit, &found))
+        .unwrap()
+        .is_some();
+    let t = Instant::now();
+    let h = half(&repo, &store, &commit, None);
+    let took = t.elapsed();
+    let c = Counts::of(&h.graph);
+    eprintln!(
+        "the second project: {}; {} in {took:.2?}",
+        c.line(),
+        if cached {
+            "read from the store"
+        } else {
+            "indexed and derived"
+        }
+    );
+    let n = write_edges(&out, "second", &h.graph);
+    eprintln!("the second project: wrote {n} edges and a sample");
+    const NAME: &str = "second-dependency-facts.toml";
+    if let Some((path, _)) = fact_file(NAME, false) {
+        check_hash(&path, NAME, &committed_sums());
+        let facts = parse_facts(&std::fs::read_to_string(&path).unwrap());
+        // Counts only: no address of that project is printed.
+        eprintln!(
+            "the second project's facts: {}",
+            share_line(&facts_found(&h.graph, &facts))
+        );
+    }
+}
+
+/// A duration in milliseconds, for the timings.
+fn ms(d: Duration) -> String {
+    format!("{:.0} ms", d.as_secs_f64() * 1000.0)
+}
+
+#[test]
+#[ignore]
+fn report_dependency_timings() {
+    // A measurement harness: it fails only when the dependency half is not there.
+    let _lock = heavy();
+    let Some(found) = indexer("report_dependency_timings") else {
+        return;
+    };
+    let dir = work("timings");
+    let bare = clone_httpx(&dir, true);
+    let repo = Repo::discover(&bare).unwrap();
+    let ends = [RELEASE_FROM, RELEASE_TO].map(|r| repo.resolve(r).unwrap());
+
+    // Each indexer run alone, on the tree exported.
+    for (name, commit) in [RELEASE_FROM, RELEASE_TO].iter().zip(&ends) {
+        let export = dir.join(format!("export-{name}"));
+        repo.export_tree(commit, &export).unwrap();
+        let t = Instant::now();
+        let index = montjoie_deps::run(
+            config(),
+            &found,
+            &export,
+            &dir.join(format!("scratch-{name}")),
+            Duration::from_secs(600),
+        )
+        .unwrap_or_else(|e| panic!("the indexer failed on {name}: {}", e.reason()));
+        eprintln!(
+            "indexer on {name}: {} ({} bytes of index)",
+            ms(t.elapsed()),
+            index.len()
+        );
+        std::fs::remove_dir_all(&export).unwrap();
+    }
+
+    let diff = ["diff", RELEASE_FROM, RELEASE_TO, "--json"];
+    let syntactic = dir.join("syntactic").join("s.db");
+    std::fs::create_dir_all(syntactic.parent().unwrap()).unwrap();
+    let t = Instant::now();
+    mj(
+        &bare,
+        &syntactic,
+        &["diff", RELEASE_FROM, RELEASE_TO, "--json", "--no-deps"],
+    );
+    eprintln!(
+        "diff --no-deps, empty store (history indexed): {}",
+        ms(t.elapsed())
+    );
+
+    let store = dir.join("full").join("s.db");
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    let t = Instant::now();
+    let cold = mj(&bare, &store, &diff);
+    eprintln!(
+        "diff, empty stores (history and two indexer runs): {}",
+        ms(t.elapsed())
+    );
+    let v: Value = serde_json::from_slice(&cold).unwrap();
+    assert_ok(&v["dependency_half"]["languages"]);
+    let t = Instant::now();
+    let warm = mj(&bare, &store, &diff);
+    eprintln!("diff, warm (same stores): {}", ms(t.elapsed()));
+    assert!(cold == warm, "the warm diff differs from the cold one");
+
+    // The warm diff's dependency half, step by step, with the library.
+    let languages: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
+        .iter()
+        .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
+        .collect();
+    let mut lineage = SqliteStore::open(&store, &languages).unwrap();
+    let options = Options::default();
+    let t = Instant::now();
+    let d = semantic_diff(&repo, &mut lineage, &ends[0], &ends[1], &options).unwrap();
+    eprintln!("  semantic diff (stored history): {}", ms(t.elapsed()));
+    let renames = Some(&d.renames).filter(|r| !r.is_empty());
+    let deps = SqliteDepsStore::open(&SqliteDepsStore::path_beside(&store)).unwrap();
+    let mut halves = Vec::new();
+    let (mut read, mut parse, mut build, mut hash) = (
+        Duration::ZERO,
+        Duration::ZERO,
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    for commit in &ends {
+        let t = Instant::now();
+        let bytes = deps
+            .positions(&key(&repo, commit, &found))
+            .unwrap()
+            .unwrap();
+        let positions = Positions::decode(&bytes).unwrap();
+        read += t.elapsed();
+
+        let t = Instant::now();
+        let files: Vec<(String, montjoie_history::BlobId)> =
+            language_files(&repo, commit, &options)
+                .unwrap()
+                .files
+                .into_iter()
+                .filter(|(_, l)| l.name == python().name)
+                .map(|(f, _)| (f.path, f.blob))
+                .collect();
+        let sources: Vec<Vec<u8>> = files
+            .iter()
+            .map(|(_, b)| repo.read_blob(b).unwrap())
+            .collect();
+        let parsed = parse_parallel(&sources);
+        parse += t.elapsed();
+        let tree: Vec<montjoie_deps::TreeFile> = files
+            .iter()
+            .zip(&parsed)
+            .map(|((path, _), parsed)| montjoie_deps::TreeFile { path, parsed })
+            .collect();
+
+        let t = Instant::now();
+        let g = graph(
+            &tree,
+            &positions,
+            &config().binds,
+            &config().implied_members,
+        )
+        .unwrap();
+        build += t.elapsed();
+
+        let t = Instant::now();
+        let plain = meanings(&tree, &g, None).unwrap();
+        let renamed = renames.map(|r| meanings(&tree, &g, Some(r)).unwrap());
+        hash += t.elapsed();
+
+        halves.push(TreeDeps {
+            language: python().name,
+            indexer: montjoie_deps::IndexerId {
+                name: config().indexer.clone(),
+                version: found.version.clone(),
+                mode: "isolated".to_string(),
+            },
+            files,
+            graph: g,
+            meanings: plain,
+            meanings_renamed: renamed,
+        });
+    }
+    let t = Instant::now();
+    let through = through_dependency(&halves[0], &halves[1], &d);
+    let walk = t.elapsed();
+    eprintln!("  reading the two stored entries: {}", ms(read));
+    eprintln!("  parsing both ends: {}", ms(parse));
+    eprintln!("  graph, both ends: {}", ms(build));
+    eprintln!(
+        "  meanings, both ends{}: {}",
+        if renames.is_some() {
+            ", both passes"
+        } else {
+            ", one pass (no renames)"
+        },
+        ms(hash)
+    );
+    eprintln!(
+        "  through_dependency: {} ({} definitions)",
+        ms(walk),
+        through.total
+    );
+}
+
+/// The files parsed on as many threads as the machine has, in order.
+fn parse_parallel(sources: &[Vec<u8>]) -> Vec<ParsedFile<'_>> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let chunk = sources.len().div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        let handles: Vec<_> = sources
+            .chunks(chunk)
+            .map(|part| {
+                s.spawn(move || {
+                    part.iter()
+                        .map(|src| parse_file(python(), src, Budget::seconds(10.0)).unwrap())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Isolation
+
+#[test]
+#[ignore]
+fn a_planted_interpreter_is_not_run() {
+    let _lock = heavy();
+    let Some(_) = indexer("a_planted_interpreter_is_not_run") else {
+        return;
+    };
+    let dir = work("planted");
+    let markers = dir.join("markers");
+    std::fs::create_dir_all(&markers).unwrap();
+    let r = TestRepo::new();
+    r.write("pkg/__init__.py", "")
+        .write("pkg/a.py", "def target():\n    return 1\n")
+        .write(
+            "pkg/b.py",
+            "from pkg.a import target\n\n\ndef caller():\n    return target()\n",
+        )
+        .write(
+            "pyrightconfig.json",
+            "{\"pythonPath\": \"bin/python3\", \"venvPath\": \".\", \"venv\": \".venv\"}\n",
+        );
+    for at in ["", "bin/", ".venv/bin/"] {
+        for name in ["python3", "python"] {
+            let rel = format!("{at}{name}");
+            let marker = markers.join(rel.replace('/', "-"));
+            r.write(&rel, format!("#!/bin/sh\ntouch '{}'\n", marker.display()));
+            std::fs::set_permissions(r.path().join(&rel), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
+    }
+    let head = r.commit("an interpreter at every place one is looked for");
+    assert_eq!(
+        r.git(&["ls-files", "--stage", "bin/python3"])
+            .split_whitespace()
+            .next(),
+        Some("100755"),
+        "the planted interpreter is committed executable"
+    );
+    let v = mj_json(
+        r.path(),
+        &dir.join("s.db"),
+        &["index", &head, "--deps", "--json"],
+    );
+    assert_ok(&v["dependency_half"][0]["languages"]);
+    let ran: Vec<String> = std::fs::read_dir(&markers)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(ran.is_empty(), "planted interpreters ran: {ran:?}");
+}

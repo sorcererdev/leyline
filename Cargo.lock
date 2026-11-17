@@ -1376,6 +1376,7 @@ name = "montjoie-cli"
 version = "0.0.0"
 dependencies = [
  "assert_cmd",
+ "blake3",
  "clap",
  "montjoie-deps",
  "montjoie-history",
@@ -1385,6 +1386,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

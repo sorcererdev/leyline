@@ -3,6 +3,8 @@
 //! Each test file uses some of these and not others.
 #![allow(dead_code)]
 
+pub mod corpora;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

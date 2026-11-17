@@ -25,4 +25,7 @@ serde_json = "1"
 montjoie-deps = { path = "../montjoie-deps", features = ["testing"] }
 montjoie-testkit = { path = "../montjoie-testkit" }
 assert_cmd = "2.2"
+# The edge sample of the dependency measurement, and its fact files.
+blake3 = "1.8"
+toml = "1.2"
 tempfile = "3"

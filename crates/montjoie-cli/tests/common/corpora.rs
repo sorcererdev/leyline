@@ -1,0 +1,76 @@
+//! Helpers of the tests that run on the real corpora, pinned by
+//! `scripts/fetch-corpora.sh`: where a clone is, where expected files are blessed, and
+//! where a test may write.
+
+use std::path::{Path, PathBuf};
+
+pub const OLIFANT_COMMIT: &str = "ea15e113f825e8219918bd155ea30e1372ee0e2f";
+pub const HTTPX_COMMIT: &str = "26d48e0634e6ee9cdc0533996db289ce4b430177";
+
+/// Regenerate an expected file instead of comparing: `MONTJOIE_BLESS=1` (exactly `1`).
+pub const BLESS: &str = "MONTJOIE_BLESS";
+
+/// Whether expected files are to be regenerated.
+pub fn blessing() -> bool {
+    std::env::var_os(BLESS).is_some_and(|v| v == "1")
+}
+
+/// The workspace's `target/` directory.
+pub fn target_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target")
+}
+
+/// The clone of a corpus, which must be there.
+pub fn corpus(name: &str) -> PathBuf {
+    let dir = target_dir().join("corpora").join(name);
+    assert!(
+        dir.join(".git").exists(),
+        "{} is missing: run scripts/fetch-corpora.sh",
+        dir.display()
+    );
+    dir
+}
+
+/// `path` made absolute, with `.` and `..` resolved, checked to lie under the
+/// workspace's `target/`; panics otherwise. Symbolic links are resolved for the part
+/// that exists.
+pub fn under_target(what: &str, path: &Path) -> PathBuf {
+    let target = target_dir()
+        .canonicalize()
+        .expect("the workspace target/ directory");
+    let mut abs = std::env::current_dir().unwrap();
+    for part in path.components() {
+        use std::path::Component::*;
+        match part {
+            Prefix(_) | RootDir => abs = PathBuf::from(part.as_os_str()),
+            CurDir => {}
+            ParentDir => {
+                abs.pop();
+            }
+            Normal(p) => abs.push(p),
+        }
+    }
+    let mut tail = Vec::new();
+    let mut head = abs.clone();
+    while !head.exists() {
+        tail.push(head.file_name().expect("a path with a name").to_owned());
+        head.pop();
+    }
+    let mut resolved = head.canonicalize().unwrap();
+    resolved.extend(tail.iter().rev());
+    assert!(
+        resolved.starts_with(&target),
+        "{what} must be under {}, but is {}",
+        target.display(),
+        resolved.display()
+    );
+    resolved
+}
+
+/// A directory named by an environment variable, under `target/`, created if missing.
+pub fn target_dir_from_env(var: &str) -> Option<PathBuf> {
+    let value = std::env::var_os(var)?;
+    let dir = under_target(var, Path::new(&value));
+    std::fs::create_dir_all(&dir).unwrap();
+    Some(dir)
+}

@@ -29,10 +29,10 @@ jobs:
   corpus:
     runs-on: ubuntu-latest
     # An estimate, not a measurement on a hosted runner: the tests of this job take
-    # about 7 minutes on a 12-core machine (corpus 4, the invariants on the real
-    # histories 3), so about 25 minutes on 2 to 4 cores with the release build. A run
-    # that takes three times that is stuck.
-    timeout-minutes: 75
+    # about 11.5 minutes on a 12-core machine (corpus 4, the invariants on the real
+    # histories 3, the dependency half with the indexer 4.5), so about 35 minutes on 2
+    # to 4 cores with the release build. A run that takes three times that is stuck.
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
@@ -53,6 +53,16 @@ jobs:
           path: target/corpora
           key: corpora-ea15e113f825e8219918bd155ea30e1372ee0e2f-26d48e0634e6ee9cdc0533996db289ce4b430177
       - run: scripts/fetch-corpora.sh
+      - name: Install scip-python 0.6.8
+        run: |
+          npm install --prefix "$RUNNER_TEMP/scip" @sourcegraph/scip-python@0.6.8
+          echo "MONTJOIE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
+      # The dependency half on httpx with the real indexer: the properties, the
+      # demonstration's pinned counts, and the timings (a report only). The fact files and
+      # the second project are read only when their variables are set, never here.
+      - run: cargo test --release -p montjoie-cli --test deps_corpus -- --ignored --nocapture
+        env:
+          MONTJOIE_REQUIRE_TOOLS: "1"
       # Includes the full-history tests: determinism, the labelled lineage facts (both
       # halves), the named Olifant facts, and the history timings (a report only). The
       # job is green while the design's 0.90 bar on the held-out facts is not met: the

@@ -3,6 +3,8 @@
 //!
 //! Run: `scripts/fetch-corpora.sh && cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture`
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,30 +14,12 @@ use std::time::Instant;
 use montjoie_lang::{Hash, Language, analyze};
 use serde_json::Value;
 
-const OLIFANT_COMMIT: &str = "ea15e113f825e8219918bd155ea30e1372ee0e2f";
-const HTTPX_COMMIT: &str = "26d48e0634e6ee9cdc0533996db289ce4b430177";
-
-/// Regenerate an expected file instead of comparing: `MONTJOIE_BLESS=1` (exactly `1`).
-const BLESS: &str = "MONTJOIE_BLESS";
-
-/// Whether expected files are to be regenerated.
-fn blessing() -> bool {
-    std::env::var_os(BLESS).is_some_and(|v| v == "1")
-}
+use common::corpora::{
+    HTTPX_COMMIT, OLIFANT_COMMIT, blessing, corpus, target_dir_from_env, under_target,
+};
 
 /// How many Olifant files ormolu may reject before the formatter test fails.
 const MAX_ORMOLU_REJECTED: usize = 5;
-
-fn corpus(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/corpora");
-    let dir = dir.join(name);
-    assert!(
-        dir.join(".git").exists(),
-        "{} is missing: run scripts/fetch-corpora.sh",
-        dir.display()
-    );
-    dir
-}
 
 /// `montjoie defs --json --at <commit>` on `repo` with the store at `store`; stdout bytes.
 fn defs_json(repo: &Path, store: &Path, commit: &str, threads: u32) -> Vec<u8> {
@@ -1798,51 +1782,6 @@ fn rescored_lines(rows: &[(LinkRow, LinkRow)]) -> String {
 /// Whether a commit is in the tuning half: its hash starts with `0` to `7`.
 fn in_tuning_half(commit: &str) -> bool {
     matches!(commit.as_bytes().first(), Some(b'0'..=b'7'))
-}
-
-/// `path` made absolute, with `.` and `..` resolved, checked to lie under the
-/// workspace's `target/`; panics otherwise. Symbolic links are resolved for the part
-/// that exists.
-fn under_target(what: &str, path: &Path) -> PathBuf {
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
-    let target = target
-        .canonicalize()
-        .expect("the workspace target/ directory");
-    let mut abs = std::env::current_dir().unwrap();
-    for part in path.components() {
-        use std::path::Component::*;
-        match part {
-            Prefix(_) | RootDir => abs = PathBuf::from(part.as_os_str()),
-            CurDir => {}
-            ParentDir => {
-                abs.pop();
-            }
-            Normal(p) => abs.push(p),
-        }
-    }
-    let mut tail = Vec::new();
-    let mut head = abs.clone();
-    while !head.exists() {
-        tail.push(head.file_name().expect("a path with a name").to_owned());
-        head.pop();
-    }
-    let mut resolved = head.canonicalize().unwrap();
-    resolved.extend(tail.iter().rev());
-    assert!(
-        resolved.starts_with(&target),
-        "{what} must be under {}, but is {}",
-        target.display(),
-        resolved.display()
-    );
-    resolved
-}
-
-/// A directory named by an environment variable, under `target/`, created if missing.
-fn target_dir_from_env(var: &str) -> Option<PathBuf> {
-    let value = std::env::var_os(var)?;
-    let dir = under_target(var, Path::new(&value));
-    std::fs::create_dir_all(&dir).unwrap();
-    Some(dir)
 }
 
 /// Indexes the history of `commit` into `store` with `bin`, which keeps the whole
