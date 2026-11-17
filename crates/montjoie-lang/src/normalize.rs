@@ -59,6 +59,11 @@
 //! separator token between two (and any separator tokens the node had before its first
 //! component or after its last), then `)`.
 //!
+//! The `meaning` text (see `names`) is the `shape` text with each identifier leaf
+//! written as the caller says: as it is, as a leaf of other text, or as a mark `(` kind
+//! ` @` json `)`, a form no source text is written as. Sort keys stay those of the
+//! `shape` text.
+//!
 //! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
 
 use std::cell::{Cell, RefCell};
@@ -71,6 +76,7 @@ use tree_sitter::Node;
 use crate::budget::{Budget, Meter, OverBudget};
 use crate::extract::FileDefs;
 use crate::hash::{Flavor, Hash, hasher};
+use crate::names::Written;
 use crate::parsed::{DefIds, parse_file};
 use crate::registry::Language;
 use crate::renames::Renamer;
@@ -359,6 +365,18 @@ impl Sink for Numbered {
     }
 }
 
+/// A sink that keeps nothing.
+struct Discard;
+
+impl Sink for Discard {
+    fn put(&mut self, _: &str) {}
+
+    fn put_leaf(&mut self, _: &[u8]) {}
+}
+
+/// How the `meaning` walk writes an identifier leaf, from its byte range in the file.
+pub(crate) type Write<'w> = &'w mut dyn FnMut(Range<usize>) -> Written;
+
 /// The longest sort key, in bytes. A key is the start of a child's `shape` text; two
 /// children whose texts agree this far tie and keep their source order, which can only
 /// make two texts differ, never make them equal.
@@ -641,7 +659,18 @@ impl<'a, 't> Walker<'a, 't> {
 
     /// Writes the normalised form to `sink`.
     fn walk(&self, idents: Idents, sink: &mut impl Sink) {
-        self.walk_nodes(&self.tops, None, &[], idents, 0, sink);
+        self.walk_nodes(&self.tops, None, &[], idents, None, 0, sink);
+    }
+
+    /// Writes the `shape` text to `sink` with each identifier leaf written as `write`
+    /// says; sort keys stay those of the `shape` text.
+    fn walk_writing(&self, write: Write, sink: &mut impl Sink) {
+        self.walk_nodes(&self.tops, None, &[], Idents::Keep, Some(write), 0, sink);
+    }
+
+    /// The nodes of the definition.
+    pub(crate) fn tops(&self) -> &[Node<'t>] {
+        &self.tops
     }
 
     /// Whether the budget was exceeded in some walk of this walker.
@@ -711,6 +740,47 @@ impl<'a, 't> Walker<'a, 't> {
         self.spent().map(|()| numbered.0)
     }
 
+    /// The `meaning` text: the `shape` text with each identifier leaf written as `write`
+    /// says.
+    pub(crate) fn meaning_text(&self, write: Write) -> Result<String, OverBudget> {
+        let mut text = String::new();
+        self.walk_writing(write, &mut text);
+        self.spent().map(|()| text)
+    }
+
+    /// The `meaning` hash: the header, `version` in decimal and a zero byte, the
+    /// `meaning` text, then each item of `trailer` after a zero byte.
+    pub(crate) fn meaning_hash(
+        &self,
+        version: u32,
+        write: Write,
+        trailer: &[String],
+    ) -> Result<Hash, OverBudget> {
+        let config = &self.lang.config;
+        let mut h = hasher(&config.name, config.normalization_version, Flavor::Meaning);
+        h.update(version.to_string().as_bytes());
+        h.update(&[0]);
+        self.walk_writing(write, &mut h);
+        for item in trailer {
+            h.update(&[0]);
+            h.update(item.as_bytes());
+        }
+        self.spent().map(|()| h.finalize().into())
+    }
+
+    /// The byte ranges of the identifier leaves the `shape` text writes as identifiers.
+    pub(crate) fn written_leaves(&self) -> Result<BTreeSet<(usize, usize)>, OverBudget> {
+        let mut written = BTreeSet::new();
+        self.walk_writing(
+            &mut |range| {
+                written.insert((range.start, range.end));
+                Written::Keep
+            },
+            &mut Discard,
+        );
+        self.spent().map(|()| written)
+    }
+
     /// The items of the `shape` text, in order, each as the text writes it.
     pub(crate) fn items(&self) -> Result<Vec<String>, OverBudget> {
         let mut items = Items::default();
@@ -720,18 +790,22 @@ impl<'a, 't> Walker<'a, 't> {
 
     /// Writes `tops` joined by spaces, iteratively so that depth costs no stack.
     /// `parent` and `keep` are those of the node the tops are children of, if any;
-    /// `nesting` is how many sort keys are being computed around this walk.
+    /// `nesting` is how many sort keys are being computed around this walk. With
+    /// `write`, each identifier leaf is written as it says.
+    #[allow(clippy::too_many_arguments)]
     fn walk_nodes(
         &self,
         tops: &[Node<'t>],
         parent: Option<Node<'t>>,
         keep: &[usize],
         idents: Idents,
+        write: Option<Write>,
         nesting: usize,
         sink: &mut impl Sink,
     ) {
         let mut state = State {
             idents,
+            write,
             holes_written: BTreeSet::new(),
             identifiers: BTreeMap::new(),
         };
@@ -844,6 +918,7 @@ impl<'a, 't> Walker<'a, 't> {
             Some(parent),
             keep,
             Idents::Keep,
+            None,
             nesting + 1,
             &mut key,
         );
@@ -879,7 +954,7 @@ impl<'a, 't> Walker<'a, 't> {
         parent: Option<Node<'t>>,
         keep: &[usize],
         spaced: bool,
-        state: &mut State<'a>,
+        state: &mut State<'a, '_>,
         sink: &mut impl Sink,
     ) -> Option<(Node<'t>, Option<Node<'t>>)> {
         let space = if spaced { " " } else { "" };
@@ -932,12 +1007,24 @@ impl<'a, 't> Walker<'a, 't> {
             Step::Identifier => {
                 sink.put(space);
                 let text = &self.source[node.byte_range()];
-                match self.renamer.as_ref().and_then(|r| r.name(text)) {
-                    Some(new) if node.is_named() => {
+                let written = state.write.as_mut().map(|write| write(node.byte_range()));
+                match written {
+                    Some(Written::Mark(mark)) => self.write_mark(node, &mark, sink),
+                    Some(Written::As(new)) if node.is_named() => {
                         self.write_leaf(node.kind(), node.kind(), new.as_bytes(), sink);
                     }
-                    _ => {
+                    Some(Written::As(_)) => {
                         self.write_node(node, node.kind(), sink);
+                    }
+                    Some(Written::Keep) | None => {
+                        match self.renamer.as_ref().and_then(|r| r.name(text)) {
+                            Some(new) if node.is_named() => {
+                                self.write_leaf(node.kind(), node.kind(), new.as_bytes(), sink);
+                            }
+                            _ => {
+                                self.write_node(node, node.kind(), sink);
+                            }
+                        }
                     }
                 }
             }
@@ -1115,6 +1202,18 @@ impl<'a, 't> Walker<'a, 't> {
         }
     }
 
+    /// Writes an identifier leaf as a mark: `(` kind ` @` `mark` as a JSON string `)`,
+    /// which no source text is written as.
+    fn write_mark(&self, node: Node, mark: &str, sink: &mut impl Sink) {
+        sink.item();
+        sink.put("(");
+        put_kind(node, node.kind(), sink);
+        sink.put(" @\"");
+        sink.put_leaf(mark.as_bytes());
+        sink.put("\")");
+        sink.item_end();
+    }
+
     /// Writes a named leaf of the grammar's kind `raw_kind` under `kind`, with `text`
     /// through `LeafText`.
     fn write_leaf(&self, kind: &str, raw_kind: &str, text: &[u8], sink: &mut impl Sink) {
@@ -1155,8 +1254,10 @@ fn put_kind(node: Node, kind: &str, sink: &mut impl Sink) {
 }
 
 /// What one walk accumulates.
-struct State<'s> {
+struct State<'s, 'w> {
     idents: Idents,
+    /// How the `meaning` walk writes each identifier leaf.
+    write: Option<Write<'w>>,
     holes_written: BTreeSet<u32>,
     /// Identifier text to its number, under [`Idents::Indexed`].
     identifiers: BTreeMap<&'s [u8], usize>,

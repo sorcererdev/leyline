@@ -2,7 +2,7 @@
 //! one walk: the normalised text, the `shape` under renames, the identifier table and
 //! the shingles.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use tree_sitter::{Node, Tree};
@@ -10,6 +10,7 @@ use tree_sitter::{Node, Tree};
 use crate::budget::{Budget, Meter, OverBudget};
 use crate::extract::{DefNodes, FileDefs, extract, fill_trees, parse};
 use crate::hash::Hash;
+use crate::names::{Leaves, Name, Written, names};
 use crate::normalize::{File, Idents, Walker};
 use crate::registry::Language;
 use crate::renames::{Renamer, Renames};
@@ -40,6 +41,8 @@ pub(crate) struct NodeAt {
 pub(crate) struct DefIds {
     pub nodes: Vec<NodeAt>,
     pub names: Vec<usize>,
+    /// The byte ranges of the own-name nodes, index for index with `names`.
+    name_ranges: Vec<Range<usize>>,
     pub holes: Vec<u32>,
     pub attached: BTreeMap<usize, Range<usize>>,
 }
@@ -56,6 +59,7 @@ impl DefIds {
                 })
                 .collect(),
             names: def.names.iter().map(Node::id).collect(),
+            name_ranges: def.names.iter().map(Node::byte_range).collect(),
             holes: def.holes.clone(),
             attached: def.attached.clone(),
         }
@@ -211,6 +215,94 @@ impl<'s> ParsedFile<'s> {
         Ok(items.map(|items| shingle_hashes(&items)))
     }
 
+    /// The identifier leaves of definition `index` other than its own name, in source
+    /// order: those of its nodes, decorators and attached nodes included, but not those
+    /// of the definitions inside it. A leaf `binds` when a node around it, within the
+    /// definition's nodes, has a kind in `binds`.
+    pub fn names(&self, index: usize, binds: &[String]) -> Result<Option<Vec<Name>>, OverBudget> {
+        let Some(ids) = self.ids.get(index) else {
+            return Ok(None);
+        };
+        let nested: BTreeSet<usize> = ids
+            .holes
+            .iter()
+            .flat_map(|&h| self.ids[h as usize].nodes.iter().map(|n| n.id))
+            .collect();
+        let own: BTreeSet<usize> = ids.names.iter().copied().collect();
+        let identifiers = &self.lang.config.identifiers;
+        self.walk(index, &Renames::default(), |walker, meter| {
+            let written = walker.written_leaves()?;
+            let leaves = Leaves {
+                tops: walker.tops(),
+                nested: &nested,
+                own: &own,
+                identifiers,
+                binds,
+                written: &written,
+            };
+            names(&leaves, meter)
+        })
+    }
+
+    /// The byte ranges of definition `index`'s own-name nodes and of the names its
+    /// attached nodes give, in source order; empty for a module. `None` if there is no
+    /// definition `index`.
+    pub fn own_name_ranges(&self, index: usize) -> Option<Vec<Range<usize>>> {
+        let ids = self.ids.get(index)?;
+        let mut ranges: Vec<Range<usize>> = ids.name_ranges.clone();
+        ranges.extend(ids.attached.values().cloned());
+        ranges.sort_by_key(|r| (r.start, r.end));
+        ranges.dedup();
+        Some(ranges)
+    }
+
+    /// The innermost definition whose nodes contain `byte`; the module, index 0, when
+    /// no other does. `None` for a byte past the end of the file.
+    pub fn owner_of(&self, byte: usize) -> Option<usize> {
+        if byte >= self.source.len() || self.ids.is_empty() {
+            return None;
+        }
+        let mut owner = 0;
+        'deeper: loop {
+            for &h in &self.ids[owner].holes {
+                let nested = &self.ids[h as usize];
+                if nested.nodes.iter().any(|n| n.range.contains(&byte)) {
+                    owner = h as usize;
+                    continue 'deeper;
+                }
+            }
+            return Some(owner);
+        }
+    }
+
+    /// The `meaning` text of definition `index`: its `shape` text with each identifier
+    /// leaf the `shape` text writes (see [`Name::written`]) written as `write` says.
+    /// `write` is called once for each such leaf, in the order the text writes them,
+    /// with its byte range in the file.
+    pub fn meaning_text(
+        &self,
+        index: usize,
+        write: &mut dyn FnMut(Range<usize>) -> Written,
+    ) -> Result<Option<String>, OverBudget> {
+        self.with_walker(index, &Renames::default(), |w| w.meaning_text(write))
+    }
+
+    /// BLAKE3 over the header (`montjoie`, the language, the normalisation version,
+    /// `meaning`, then `version` in decimal, each followed by a zero byte), the
+    /// [`ParsedFile::meaning_text`] under `write`, and then each item of `trailer`
+    /// preceded by a zero byte.
+    pub fn meaning_hash(
+        &self,
+        index: usize,
+        version: u32,
+        write: &mut dyn FnMut(Range<usize>) -> Written,
+        trailer: &[String],
+    ) -> Result<Option<Hash>, OverBudget> {
+        self.with_walker(index, &Renames::default(), |w| {
+            w.meaning_hash(version, write, trailer)
+        })
+    }
+
     /// `f` of the walker of definition `index` under `renames`, metered against a fresh
     /// deadline of the file's budget; `Ok(None)` if there is no definition `index`.
     fn with_walker<T>(
@@ -218,6 +310,17 @@ impl<'s> ParsedFile<'s> {
         index: usize,
         renames: &Renames,
         f: impl FnOnce(&Walker<'_, '_>) -> Result<T, OverBudget>,
+    ) -> Result<Option<T>, OverBudget> {
+        self.walk(index, renames, |walker, _| f(walker))
+    }
+
+    /// [`ParsedFile::with_walker`], where `f` also gets the meter the walker counts
+    /// against.
+    fn walk<T>(
+        &self,
+        index: usize,
+        renames: &Renames,
+        f: impl FnOnce(&Walker<'_, '_>, &Meter) -> Result<T, OverBudget>,
     ) -> Result<Option<T>, OverBudget> {
         let Some(ids) = self.ids.get(index) else {
             return Ok(None);
@@ -242,7 +345,7 @@ impl<'s> ParsedFile<'s> {
         let Some(walker) = Walker::new(file, index, tops, renamer, &meter) else {
             unreachable!("definition index {index} is in range");
         };
-        f(&walker).map(Some)
+        f(&walker, &meter).map(Some)
     }
 }
 
@@ -302,6 +405,7 @@ fn find<'t>(root: Node<'t>, at: &NodeAt, meter: &Meter) -> Result<Option<Node<'t
 mod tests {
     use super::parse_file;
     use crate::budget::{Budget, OverBudget};
+    use crate::names::Written;
     use crate::normalize::Idents;
     use crate::registry::{TEST_GRAMMAR, by_name};
     use crate::renames::Renames;
@@ -327,6 +431,10 @@ mod tests {
             );
             assert_eq!(p.identifiers(1), Err(OverBudget));
             assert_eq!(p.shingles(1), Err(OverBudget));
+            assert_eq!(p.names(1, &[]), Err(OverBudget));
+            let keep = &mut |_| Written::Keep;
+            assert_eq!(p.meaning_text(1, keep), Err(OverBudget));
+            assert_eq!(p.meaning_hash(1, 1, keep, &[]), Err(OverBudget));
             // No such definition is still Ok(None), whatever the budget.
             assert_eq!(p.shingles(2), Ok(None));
         }

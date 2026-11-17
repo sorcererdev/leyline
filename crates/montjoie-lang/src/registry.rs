@@ -16,6 +16,7 @@ pub struct Language {
     files: GlobSet,
     attach: Vec<AttachRule>,
     data: [u8; 32],
+    deps: Option<&'static str>,
 }
 
 impl Language {
@@ -25,6 +26,12 @@ impl Language {
     /// this does.
     pub fn data_fingerprint(&self) -> [u8; 32] {
         self.data
+    }
+
+    /// The text of the language's `deps.toml`, if it has one: what the dependency half
+    /// knows about the language. Not part of [`Language::data_fingerprint`].
+    pub fn deps_toml(&self) -> Option<&'static str> {
+        self.deps
     }
 
     /// The tree-sitter grammar.
@@ -47,6 +54,7 @@ struct Entry {
     grammar: fn() -> tree_sitter::Language,
     config_toml: &'static str,
     tags_scm: &'static str,
+    deps_toml: Option<&'static str>,
 }
 
 const ENTRIES: &[(&str, Entry)] = &[
@@ -56,6 +64,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             grammar: || tree_sitter_haskell::LANGUAGE.into(),
             config_toml: include_str!("../../../languages/haskell/language.toml"),
             tags_scm: include_str!("../../../languages/haskell/tags.scm"),
+            deps_toml: None,
         },
     ),
     (
@@ -64,6 +73,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             grammar: || tree_sitter_python::LANGUAGE.into(),
             config_toml: include_str!("../../../languages/python/language.toml"),
             tags_scm: include_str!("../../../languages/python/tags.scm"),
+            deps_toml: Some(include_str!("../../../languages/python/deps.toml")),
         },
     ),
 ];
@@ -73,6 +83,7 @@ fn build(
     grammar: tree_sitter::Language,
     config_toml: &str,
     tags_scm: &str,
+    deps: Option<&'static str>,
 ) -> Language {
     let config: LanguageConfig = toml::from_str(config_toml)
         .unwrap_or_else(|e| panic!("languages/{name}/language.toml: {e}"));
@@ -106,6 +117,7 @@ fn build(
         files,
         attach,
         data: data.finalize().into(),
+        deps,
     }
 }
 
@@ -129,7 +141,7 @@ pub fn for_test(
         .unwrap_or_else(|| panic!("no registered language {grammar_of}"))
         .grammar()
         .clone();
-    build(name, grammar, config_toml, tags_scm)
+    build(name, grammar, config_toml, tags_scm, None)
 }
 
 /// All languages, sorted by name.
@@ -138,7 +150,7 @@ pub fn all() -> &'static [Language] {
     ALL.get_or_init(|| {
         let mut languages: Vec<Language> = ENTRIES
             .iter()
-            .map(|(n, e)| build(n, (e.grammar)(), e.config_toml, e.tags_scm))
+            .map(|(n, e)| build(n, (e.grammar)(), e.config_toml, e.tags_scm, e.deps_toml))
             .collect();
         languages.sort_by_key(|l| l.name);
         languages
