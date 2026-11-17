@@ -59,7 +59,7 @@ build reads constants from the environment.
 
 Every change to code or tests was built by a fresh implementer and checked by a fresh
 reviewer: the plan's tasks and three more (removing the unscored rule, the freeze,
-pinning the measurement). 634 tests pass; the 4,000 generated histories pass at the
+pinning the measurement). 638 tests pass; the 4,000 generated histories pass at the
 frozen constants (43,404 commits, 641 low guesses, 1,432 renames with users).
 
 ## One change of design during the work
