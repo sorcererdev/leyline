@@ -697,3 +697,20 @@ fn a_local_alias_is_trusted() {
     assert_eq!(uses(&g, "b.py:h"), strings(&["a.py:f"]));
     assert_eq!(g.distrusted, 0);
 }
+
+#[test]
+fn an_alias_is_trusted_both_ways() {
+    // `f` said to be the definition named `g`: the pair is the same, whichever side the
+    // leaf is.
+    let tree = [
+        ("a.py", "def g():\n    pass\n"),
+        ("b.py", "from a import f as g\n\ndef h():\n    f()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "f", 2), "a.py:g");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "b.py:h", "f", 1)),
+        strings(&["a.py:g"])
+    );
+    assert_eq!(g.distrusted, 0);
+}

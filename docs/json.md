@@ -107,8 +107,8 @@ Then what the dependency half of the definition's language at the revision says 
 - `names`, `unresolved`: how many identifiers in it are not its own name, and how many
   of those the index says nothing about or points at definitions of another name only.
 - `distrusted`: of `unresolved`, how many the index pointed at definitions of another
-  name only (a reference by another name is not trusted, unless an import of the same
-  file binds both names).
+  name only (a reference by another name is not trusted, unless the two names are the
+  two sides of one import alias of the same file (`from a import f as g`)).
 - `dependency_half`: always present: the language's entry, as an entry of `diff`'s
   `dependency_half.languages`, its `names`, `unresolved` and `distrusted` over every
   definition of the revision. Without `--deps` the indexer is not run, and a revision whose half is not
@@ -479,9 +479,9 @@ key is always present, `null` where it does not apply:
   identifiers in them are not their own name; how many of those the index says nothing
   about, or points at definitions of another name only; and how many of the unresolved
   are the latter. A reference whose text is not the own name of the definition the index
-  points at is not trusted, unless the definition is a module or an import of the same
-  file binds both names (an alias): the index resolves names re-exported through a star
-  import to the wrong definition.
+  points at is not trusted, unless the definition is a module or the two names are the
+  two sides of one import alias of the same file (`from a import f as g`): the index
+  resolves names re-exported through a star import to the wrong definition.
 
 `through_dependency` is `null` unless some language is `ok`. Then it lists, in the
 languages that are, the definitions **changed through a dependency**: a definition of

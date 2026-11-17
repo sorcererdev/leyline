@@ -213,7 +213,11 @@ impl DefNames {
 /// definition under an import alias.
 type AliasPairs<'s> = BTreeSet<(&'s [u8], &'s [u8])>;
 
-/// The pairs of distinct texts that share a group of `groups`, ranges of `source`.
+/// The pairs of distinct texts that share a group of `groups`, ranges of `source`. A
+/// dotted name on the left of an alias (`a.b as c`) pairs every two of its leaves; that
+/// is accepted because the target of such an alias is a module, trusted anyway, and a
+/// definition other than a module excused this way needs both the indexer to be wrong
+/// and the names to coincide.
 fn alias_pairs<'s>(groups: &[Vec<Range<usize>>], source: &'s [u8]) -> AliasPairs<'s> {
     let mut pairs = BTreeSet::new();
     for group in groups {
