@@ -144,14 +144,17 @@ fn text(
     Ok(hash.expect("a definition of the graph is one of its file"))
 }
 
-/// How a name that is not written as its text is written; `None` for one that is.
+/// How a name that is not written as its text is written; `None` for one that is. A
+/// reference writes its targets sorted, not in address order.
 fn form(u: &Use, fellow: &BTreeSet<DefId>, meaning: &[Option<Hash>]) -> Option<String> {
     Some(match u {
         Use::Binds => "b".to_string(),
         Use::Local(n) => format!("l{n}"),
         Use::Outside(s) => format!("o{s}"),
         Use::Defs(targets) => {
-            let targets: Vec<String> = targets
+            // In the order of their own bytes, so that no address decides: a rename or a
+            // move of one target would otherwise change its users.
+            let mut targets: Vec<String> = targets
                 .iter()
                 .map(|t| {
                     if fellow.contains(t) {
@@ -163,6 +166,7 @@ fn form(u: &Use, fellow: &BTreeSet<DefId>, meaning: &[Option<Hash>]) -> Option<S
                     }
                 })
                 .collect();
+            targets.sort();
             format!("d{}", targets.join(","))
         }
         Use::Text | Use::Unresolved => return None,

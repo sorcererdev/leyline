@@ -326,7 +326,7 @@ name is written by what it is:
 |---|---|
 | inside a `binds` node | a fixed placeholder |
 | a local | the index of the local's first occurrence in the definition |
-| a reference to definitions | the `meaning` of each target, in address order |
+| a reference to definitions | the `meaning` of each target, in the order of their own bytes, so no address decides |
 | a reference to a container | the container's `meaning`, then each implied member's |
 | outside | the outside symbol's descriptors, without a version |
 | not a definition, or unresolved | its text, as in `shape` |
@@ -611,6 +611,9 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
     syntactic answers depend on the indexer. The unresolved counts take its place.
 14. **The spike's findings need the owner only if a pass condition fails or a rule of
     section 8 here has to change.** Otherwise they are written in and the build goes on.
+15. **A name's several targets are written in the order of their hashes, not of their
+    addresses** (8.5), found in review: address order would let a rename or a move of
+    one target change its users' `meaning`.
 
 ## 12. Risks, and the spike that comes first
 

@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use montjoie_deps::testing::{At, FakeIndex};
-use montjoie_deps::{TreeFile, graph, meanings};
+use montjoie_deps::{Place, Positions, TreeFile, What, graph, meanings};
 use montjoie_lang::{Hash, Renames};
 
 use common::{binds, implied_members, parse_read, positions_of, python, tree_files};
@@ -19,10 +19,20 @@ fn meanings_of(
     fake: &FakeIndex,
     renames: Option<&Renames>,
 ) -> BTreeMap<String, Hash> {
+    meanings_by(tree, read, &positions_of(&fake.index(), tree), renames)
+}
+
+/// Each definition's address and `meaning`, over the files of `tree` read in the order
+/// `read` gives, by `positions`, under `renames`.
+fn meanings_by(
+    tree: &[(&str, &str)],
+    read: &[&str],
+    positions: &Positions,
+    renames: Option<&Renames>,
+) -> BTreeMap<String, Hash> {
     let parsed = parse_read(tree, read);
     let files = tree_files(&parsed);
-    let positions = positions_of(&fake.index(), tree);
-    let g = graph(&files, &positions, &binds(), &implied_members()).expect("unlimited");
+    let g = graph(&files, positions, &binds(), &implied_members()).expect("unlimited");
     let hashes = meanings(&files, &g, renames).expect("unlimited");
     assert_eq!(hashes.len(), g.defs.len());
     g.defs
@@ -218,22 +228,30 @@ fn three(name: &str, literal: &str, read: &[&str]) -> BTreeMap<String, Hash> {
 #[test]
 fn mutual_recursion_of_two_and_three() {
     let two = |a: &str, b: &str, literal: &str| {
+        // `k`, outside the cycle, calls a member.
         let text = format!(
-            "def {a}(n):\n    return {b}(n)\n\ndef {b}(n):\n    return {a}(n) + {literal}\n"
+            "def {a}(n):\n    return {b}(n)\n\ndef {b}(n):\n    return {a}(n) + {literal}\n\n\
+             def k():\n    return {a}(0)\n"
         );
         let tree = [("m.py", text.as_str())];
         let h = hashes(&tree, |x| {
             x.refer(At("m.py", b, 1), &format!("m.py:{b}"))
                 .refer(At("m.py", a, 2), &format!("m.py:{a}"))
+                .refer(At("m.py", a, 3), &format!("m.py:{a}"))
         });
-        (h[&format!("m.py:{a}")], h[&format!("m.py:{b}")])
+        (
+            h[&format!("m.py:{a}")],
+            h[&format!("m.py:{b}")],
+            h["m.py:k"],
+        )
     };
-    let (a, b) = two("a", "b", "1");
+    let (a, b, k) = two("a", "b", "1");
     assert_ne!(a, b);
-    assert_eq!(two("p", "q", "1"), (a, b));
-    let (a2, b2) = two("a", "b", "2");
+    assert_eq!(two("p", "q", "1"), (a, b, k));
+    let (a2, b2, k2) = two("a", "b", "2");
     assert_ne!(a, a2);
     assert_ne!(b, b2);
+    assert_ne!(k, k2);
 
     let forward = three("f", "1", &["x.py", "y.py", "z.py"]);
     let members =
@@ -345,4 +363,90 @@ fn other_files_than_the_graphs_are_refused() {
     .expect("unlimited");
     let swapped: Vec<TreeFile> = vec![files[1], files[0]];
     let _ = meanings(&swapped, &g, None);
+}
+
+/// `positions` with the name `at` defined at the own names `own`: each a path, the text
+/// just before the name, and the name, the first place they are found.
+fn defined_at(
+    tree: &[(&str, &str)],
+    positions: &mut Positions,
+    at: (&str, &str, &str),
+    own: &[(&str, &str, &str)],
+) {
+    let range_of = |path: &str, before: &str, name: &str| {
+        let (_, text) = tree.iter().find(|(p, _)| *p == path).expect("a file");
+        let start = text.find(&format!("{before}{name}")).expect("in the file") + before.len();
+        start..start + name.len()
+    };
+    let (path, before, name) = at;
+    let range = range_of(path, before, name);
+    let places = own
+        .iter()
+        .map(|&(p, before, name)| Place {
+            path: p.to_string(),
+            range: range_of(p, before, name),
+        })
+        .collect();
+    let file = positions
+        .files
+        .iter_mut()
+        .find(|f| f.path == path)
+        .expect("the file has names");
+    let name = file
+        .names
+        .iter_mut()
+        .find(|n| n.range == range)
+        .expect("a name of the index");
+    name.what = What::Defined(places);
+}
+
+#[test]
+fn several_targets_are_written_in_no_address_order() {
+    // `g` calls `f`, defined in two files, one of which is renamed so that the
+    // address order of the two flips.
+    let of = |other: &str| {
+        let tree = [
+            ("b.py", "def f():\n    return 2\n"),
+            (other, "def f():\n    return 1\n"),
+            ("c.py", "def g():\n    return f()\n"),
+        ];
+        let fake = FakeIndex::new(python(), &tree).refer(At("c.py", "f", 1), "b.py:f");
+        let mut positions = positions_of(&fake.index(), &tree);
+        defined_at(
+            &tree,
+            &mut positions,
+            ("c.py", "return ", "f"),
+            &[("b.py", "def ", "f"), (other, "def ", "f")],
+        );
+        meanings_by(&tree, &["b.py", other, "c.py"], &positions, None)["c.py:g"]
+    };
+    assert_eq!(of("a.py"), of("z.py"));
+}
+
+#[test]
+fn a_fellow_and_another_target_are_written_in_no_address_order() {
+    // In the cycle `a`, `b`, the call in `b` is to the member `a` and to `a` of another
+    // file, whose name puts it before or after the cycle's file.
+    let of = |other: &str| {
+        let tree = [
+            (
+                "m.py",
+                "def a():\n    return b()\n\ndef b():\n    return a()\n",
+            ),
+            (other, "def a():\n    return 7\n"),
+        ];
+        let fake = FakeIndex::new(python(), &tree)
+            .refer(At("m.py", "b", 1), "m.py:b")
+            .refer(At("m.py", "a", 2), "m.py:a");
+        let mut positions = positions_of(&fake.index(), &tree);
+        defined_at(
+            &tree,
+            &mut positions,
+            ("m.py", "return ", "a"),
+            &[("m.py", "def ", "a"), (other, "def ", "a")],
+        );
+        let h = meanings_by(&tree, &["m.py", other], &positions, None);
+        (h["m.py:a"], h["m.py:b"])
+    };
+    assert_eq!(of("l.py"), of("o.py"));
 }
