@@ -79,9 +79,11 @@ never index history themselves, because that means walking every commit.
 
 When what the language's indexer said about the commit is kept (after a `diff`, `index
 --deps`, or `show --deps`, which runs it), `show` also prints the definition's `meaning`
-(its text with each name written by what it refers to), what it `uses` (definitions,
+(its text with each name written by what it refers to, its members and import
+statements left out, a reference to a module writing none), what it `uses` (definitions,
 then symbols from outside the repository), what it is `used by`, and how many of its
-names the indexer did not resolve (`names     5, 1 not resolved`). Otherwise the line
+names (outside its import statements) the indexer did not resolve (`names     5, 1 not
+resolved`). Otherwise the line
 after `flags` says why not, as above: the indexer was not found, or `dependencies: not
 stored for this commit; run montjoie show --deps, or montjoie index --deps REV`. `show`
 never runs the indexer unless `--deps` asks it to (`--indexer-budget SECONDS` as for
@@ -143,8 +145,12 @@ text did not change (or changed only by renamed names) but which use, directly o
 through others, a definition that changed or was added. Each is listed under the changed
 definitions that caused it (`because a.py:f changed: 2 definitions, 1 of them direct`;
 `--all` lists them), or counted under `no changed definition found` when what it used
-was removed or a name in it now means something else. A rename or a module move whose
-users follow it lists nothing here. To know what each name refers to, the diff runs the
+was removed or a name in it now means something else; that line says how many of them
+have a name the indexer resolved differently at the two ends. A rename or a module move
+whose users follow it lists nothing here. A definition's members and its import
+statements are left out of what is compared (a class that gains a method, or a module
+whose import lines were rewritten, lists none of its users), and a reference to a module
+carries nothing of the module: its own top-level code is reported for the module. To know what each name refers to, the diff runs the
 language's indexer on each end's tree, the one the user installed (for Python,
 `scip-python`, found through `MONTJOIE_SCIP_PYTHON` or `PATH`; its helper `node` through
 `MONTJOIE_NODE` or `PATH`), isolated in an exported copy of the source files (never the

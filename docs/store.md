@@ -119,7 +119,8 @@ nothing, and the next command runs the indexer again.
 
 The file has its own `application_id` and schema version (`PRAGMA user_version`, now 1).
 When its version is not the engine's, it is deleted and created again; a database that
-is not a dependency file is never touched: the command fails. Nothing that rebuilds the
+is not a dependency file is never touched: the dependency half is unavailable, with the
+reason, and the command still gives its syntactic answer. Nothing that rebuilds the
 store (a new schema version, a new normalisation version, new data files, new lineage
 parameters, a deepened clone) touches this file, so none of those costs an indexer run.
 
@@ -134,7 +135,8 @@ directory from removing those directories to storing the result, and a process t
 waited for the lock uses what the other stored. The system releases the lock when the
 process ends, so an interrupted run leaves none; the lock file stays.
 
-An entry that cannot be read is an error that names this file, not the store.
+An entry that cannot be read makes the dependency half unavailable, with a reason that
+names this file by its name, not the store.
 
 Like the store, it is a cache: safe to delete at any time. The next command that asks
 for the dependency half runs the indexer again for each tree it needs.

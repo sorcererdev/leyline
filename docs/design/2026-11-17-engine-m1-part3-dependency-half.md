@@ -219,7 +219,9 @@ executables were named by `pythonPath`, and by `venvPath` with `venv` (with and 
 and `[tool.scip]`, and placed as `python`/`python3` at the root, in `bin/`, `.venv/bin/`
 and `venv/bin/`. None was run; positive controls with a `PATH` that reaches them were.
 The indexer takes `pythonPath` only from its own command line, and looks an interpreter
-up only on the child's `PATH`.
+up only on the child's `PATH`. A `node` found on `PATH` that is a version manager's shim
+script will not run under the one-link `PATH`; the half is then unavailable with the
+indexer's failure as the reason, and `MONTJOIE_NODE` can name the real binary.
 
 **The tree's own configuration is not exported.** MEASURED (final review, 17 November):
 given a `pyrightconfig.json` or a `[tool.pyright]` table, the indexer assumes the
@@ -417,7 +419,8 @@ derived again when that differs. The positions never go stale.
 
 **The key** of what the index says is the commit's root tree id, the language, the
 indexer's name and version, the mode (`isolated`; a place for an environment's
-fingerprint later), and the fingerprint of `deps.toml`. Two commits with the same tree
+fingerprint later), and the fingerprint of `deps.toml` hashed with the version of what
+the engine computes from an index (`POSITIONS_VERSION`). Two commits with the same tree
 share a result.
 
 **What costs an indexer run.** Only a change to that key. In particular (carried from
@@ -467,6 +470,17 @@ definition it used was removed, or a name in it now resolves differently) goes i
 **unattributed** group. A module is never a cause and is not walked through: a
 reference to it writes no `meaning` (8.4).
 
+**A name that resolves differently.** Most of that group, on real code, are definitions
+a name of which the index resolved at one end and not at the other (8.3). So each
+unattributed entry says whether the kinds of its names differ between the two ends:
+the sequence of what each name is (a reference, a local, outside, text, unresolved,
+inside an import), ignoring what it points at, at `A` against `B`. The two definitions
+of a pair have the same text up to renames, so their names line up; sequences of
+different lengths differ. In the JSON each unattributed entry has the key
+`resolves_differently`; the human line becomes `no changed definition found: 125 (122 of
+them have a name resolved differently at the two ends)` when some are, and under
+`--all` each such entry is followed by `(a name resolved differently)`.
+
 **The category is an overlay.** It is one more list beside the others, and no entry of
 the other lists moves or changes because of it. A definition can be in `moved`,
 `reordered` or `references_updated` and also changed through a dependency: those are
@@ -504,7 +518,7 @@ when `ok` the indexer's `name`, `version` and `mode`, and the counts `names`,
 definition of another name, 8.3) over the definitions of `B`. A new key `through_dependency` is `null`
 unless some language is `ok`; otherwise it holds `total`, `causes` (each with `cause`,
 `affected`, `direct` and its `definitions`: `address`, `from` when the address differs,
-`direct`, `guess`) and `unattributed`. `docs/json.md` gains the exact shapes.
+`direct`, `guess`) and `unattributed` (the same, with `resolves_differently`). `docs/json.md` gains the exact shapes.
 
 ### 8.8 Commands
 
@@ -519,7 +533,8 @@ unless some language is `ok`; otherwise it holds `total`, `causes` (each with `c
 
 ### 8.9 What is reported about resolution
 
-A **name** is an identifier leaf of a definition other than its own name. It is
+A **name** is an identifier leaf of a definition other than its own name and outside its
+import statements. It is
 **unresolved** when the index has nothing at it, or when everything it points at is a
 definition of another name (8.3); those are also counted apart, as **distrusted**. The
 diff reports the three totals for `B`; `show` reports them for one definition. The measurement of section 2 counted call
@@ -688,6 +703,10 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
     indexer configuration made the index depend on the machine and could point the
     indexer outside the export. A project that relies on its configuration to resolve
     its own imports will have more unresolved names.
+23. **The group without a cause says when a name is resolved differently at the two
+    ends** (8.7), found by the first run on real code and the final review: most of that
+    group on httpx are tests whose names the index resolved at one release and not at
+    the other.
 
 ## 12. Risks, and the spike that comes first
 
@@ -719,4 +738,7 @@ Not commitments. A prepared environment (`--env`), measured on a project with he
 dependencies. Saying "same meaning" of two different texts, which needs a container's
 identity to cover its members. Conditional definitions (`if TYPE_CHECKING:` and
 `try`/`except` at module level), which are part of the module's shell today. A
-dependency half for Haskell. Part 4.
+dependency half for Haskell. Part 4. Sort keys in the `meaning` walk follow the text with
+members and imports left out; a language with a `sort_children` rule and an indexer
+needs them to follow the written forms. The dependency file only grows, and lock files
+accumulate; `doctor` could report and prune.

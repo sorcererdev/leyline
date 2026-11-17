@@ -104,8 +104,9 @@ Then what the dependency half of the definition's language at the revision says 
 - `uses_outside`: the symbols outside the repository it refers to, as the indexer names
   them (package and descriptors), in byte order.
 - `used_by`: the addresses of the definitions that refer to it, in byte order.
-- `names`, `unresolved`: how many identifiers in it are not its own name, and how many
-  of those the index says nothing about or points at definitions of another name only.
+- `names`, `unresolved`: how many identifiers in it are not its own name and are
+  outside its import statements, and how many of those the index says nothing about or
+  points at definitions of another name only.
 - `distrusted`: of `unresolved`, how many the index pointed at definitions of another
   name only (a reference by another name is not trusted, unless the two names are the
   two sides of one import alias of the same file (`from a import f as g`)).
@@ -397,7 +398,8 @@ exits with code 2).
         "address": "src/billing/util.py:describe",
         "from": null,
         "direct": false,
-        "guess": null
+        "guess": null,
+        "resolves_differently": true
       }
     ]
   }
@@ -484,7 +486,8 @@ tree, run on an exported copy of its source files and kept beside the store (des
 - `indexer`, `version`, `mode`: when `ok`, the indexer's name, the version it gives and
   how it was run (`isolated`).
 - `names`, `unresolved`, `distrusted`: when `ok`, over the definitions of `B`: how many
-  identifiers in them are not their own name; how many of those the index says nothing
+  identifiers in them are not their own name and are outside their import statements
+  (a name in an import is never unresolved); how many of those the index says nothing
   about, or points at definitions of another name only; and how many of the unresolved
   are the latter. A reference whose text is not the own name of the definition the index
   points at is not trusted, unless the definition is a module or the two names are the
@@ -499,10 +502,13 @@ whose `meaning` differs between the two ends. `meaning` hashes a definition's `s
 text with each name written by what it refers to, a definition of the repository by its
 own `meaning` and a module by one fixed string, the same for every module (a change to
 a module's top-level code is listed for the module, not for the definitions that
-mention it); a name the index says nothing about is written as its text.
-When the commits rename something, both ends are hashed with the renames applied to
-the names written as text, so a rename or a module move whose users follow it lists
-nothing. It is an overlay: no list above depends on it, and `--no-deps` leaves them the
+mention it, and a reference to a module writes nothing of it); a name the index says
+nothing about is written as its text. A definition's members and its import statements
+are left out of its `meaning`: a class's covers its shell, and an import line changes
+nothing by itself, only what the uses of the names it binds refer to. When the commits
+rename something, both ends are hashed again, a name written as text being written as
+the smallest of the names the renames link it to (a chain or a swap is one group), so a
+rename or a module move whose users follow it lists nothing. It is an overlay: no list above depends on it, and `--no-deps` leaves them the
 same bytes.
 
 - `total`: how many definitions changed through a dependency, each counted once.
@@ -516,7 +522,10 @@ same bytes.
   was found: what they used was removed, or a name in them now refers to something
   else): `address` at `B`; `from`, the address at `A` when it differs, else `null`;
   `direct`, always `false` in `unattributed`; `guess` as in the lists above. Sorted by
-  `address`.
+  `address`. An entry of `unattributed`, and only such an entry, also has
+  `resolves_differently`: `true` when what the index made of its names differs in kind
+  between the two ends (a name that is a reference at one end is unresolved, local or
+  outside at the other), `false` otherwise.
 
 The human output gives the same as a section after `Reordered`, printed when some
 language is `ok` and `total` is above 0:
@@ -524,11 +533,14 @@ language is `ok` and `total` is above 0:
 ```
 Changed through a dependency (3)
   because src/billing/totals.py:net_total changed: 2 definitions, 1 of them direct
-  no changed definition found: 1
+  no changed definition found: 1 (1 of them have a name resolved differently at the two ends)
 ```
 
-With `--all`, each cause's definitions and the unattributed ones are listed under it,
-indented four spaces, with `, was <from>` and the guess as elsewhere. The last lines of
+The part in brackets is there only when some entry of `unattributed` has
+`resolves_differently`. With `--all`, each cause's definitions and the unattributed ones
+are listed under it, indented four spaces, with `, was <from>` and the guess as
+elsewhere, and an unattributed one that resolves differently followed by `  (a name
+resolved differently)`. The last lines of
 every diff are one per entry of `dependency_half`:
 
 ```
