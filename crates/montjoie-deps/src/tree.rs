@@ -359,7 +359,13 @@ fn derive(
         .map(|((path, _), parsed)| TreeFile { path, parsed })
         .collect();
     let derived = (|| {
-        let graph = graph(&tree, positions, &config.binds, &config.implied_members)?;
+        let graph = graph(
+            &tree,
+            positions,
+            &config.binds,
+            &config.alias,
+            &config.implied_members,
+        )?;
         let plain = meanings(&tree, &graph, &config.binds, None)?;
         let renamed = match renames.filter(|r| !r.is_empty()) {
             Some(r) => Some(meanings(&tree, &graph, &config.binds, Some(r))?),

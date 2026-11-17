@@ -36,11 +36,14 @@ const MODULE: &str = "m";
 ///
 /// A definition is hashed after every definition other than a module it refers to
 /// outside its strongly connected component, the components being taken without the
-/// references to modules, so that a module is never a fellow member. The members of a
-/// component of more than one definition, or of one that refers to itself, are hashed
-/// with references to fellow members written as a placeholder; their `meaning` is the
-/// hash of the component's distinct such hashes, in order, and the rank of the
-/// member's own among them.
+/// references to modules, so that a module is never a fellow member of another
+/// definition. The members of a component of more than one definition, or of one that
+/// refers to itself, are hashed with references to fellow members written as a
+/// placeholder; their `meaning` is the hash of the component's distinct such hashes, in
+/// order, and the rank of the member's own among them. A module that refers to itself
+/// (one that imports itself) is hashed so, as a component of one member: its reference
+/// to itself is still written as the fixed string of a module, and only the form of
+/// its own `meaning` differs from that of a module that does not, harmlessly.
 pub fn meanings(
     files: &[TreeFile],
     graph: &Graph,

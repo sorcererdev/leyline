@@ -25,6 +25,10 @@ run_args = [
 columns = "utf16"
 # Node kinds that bind names without using them (design 8.4).
 binds = ["import_statement", "import_from_statement", "future_import_statement"]
+# The node kinds of an import alias: `f as g` in `from a import f as g`, `numpy as np`
+# in `import numpy as np`. Only the two names of one such node are one definition under
+# two names (design 8.3).
+alias = ["aliased_import"]
 # Members a class has without defining them, called through the class (design 8.4).
 implied_members = ["__init__", "__new__"]
 

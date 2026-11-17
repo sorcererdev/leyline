@@ -6,7 +6,7 @@ mod common;
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{DefId, Graph, Place, Positions, Use, What, graph};
 
-use common::{binds, implied_members, parse_read, positions_of, python, tree_files};
+use common::{alias, binds, implied_members, parse_read, positions_of, python, tree_files};
 
 /// The graph of the files of `tree` whose paths are in `read`, in that order, with what
 /// `fake` says about the whole of `tree`.
@@ -21,6 +21,7 @@ fn graph_with(tree: &[(&str, &str)], positions: &Positions, read: &[&str]) -> Gr
         &tree_files(&parsed),
         positions,
         &binds(),
+        &alias(),
         &implied_members(),
     )
     .expect("unlimited")
@@ -646,4 +647,53 @@ fn a_turned_away_container_brings_no_member() {
     let g = graph_all(&tree, &fake);
     assert_eq!(use_at(&g, &tree, "a.py:g", "D", 1), Use::Unresolved);
     assert!(uses(&g, "a.py:g").is_empty());
+}
+
+#[test]
+fn two_names_imported_side_by_side_are_not_an_alias() {
+    let tree = [
+        ("a.py", REQUEST_RESPONSE),
+        (
+            "b.py",
+            "from a import Request, Response\n\ndef g():\n    return Response()\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "Response", 2), "a.py:Request");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(use_at(&g, &tree, "b.py:g", "Response", 1), Use::Unresolved);
+    assert!(uses(&g, "b.py:g").is_empty());
+    assert_eq!(g.distrusted, 1);
+}
+
+#[test]
+fn an_alias_in_another_statement_does_not_help() {
+    let tree = [
+        ("a.py", "def f():\n    pass\n\ndef k():\n    pass\n"),
+        (
+            "b.py",
+            "from a import f as g\nfrom a import k\n\ndef h():\n    k()\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "k", 2), "a.py:f");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(use_at(&g, &tree, "b.py:h", "k", 1), Use::Unresolved);
+    assert!(uses(&g, "b.py:h").is_empty());
+    assert_eq!(g.distrusted, 1);
+}
+
+#[test]
+fn a_local_alias_is_trusted() {
+    let tree = [
+        ("a.py", "def f():\n    pass\n"),
+        ("b.py", "def h():\n    from a import f as g\n    g()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "g", 2), "a.py:f");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        // The first `g` of `h` is the one its import binds.
+        targets(&g, &use_at(&g, &tree, "b.py:h", "g", 2)),
+        strings(&["a.py:f"])
+    );
+    assert_eq!(uses(&g, "b.py:h"), strings(&["a.py:f"]));
+    assert_eq!(g.distrusted, 0);
 }

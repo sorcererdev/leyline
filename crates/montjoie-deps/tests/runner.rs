@@ -86,6 +86,7 @@ fn config_parses_pythons_file() {
             "future_import_statement"
         ]
     );
+    assert_eq!(config.alias, ["aliased_import"]);
     assert_eq!(config.implied_members, ["__init__", "__new__"]);
     let helpers: Vec<(&str, &str)> = config
         .helpers

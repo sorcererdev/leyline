@@ -59,6 +59,11 @@ pub fn binds() -> Vec<String> {
     .to_vec()
 }
 
+/// The node kinds of an import alias, as the Python data file states them.
+pub fn alias() -> Vec<String> {
+    vec!["aliased_import".to_string()]
+}
+
 /// The members a reference to a container implies, as the Python data file states them.
 pub fn implied_members() -> Vec<String> {
     ["__init__", "__new__"].map(String::from).to_vec()

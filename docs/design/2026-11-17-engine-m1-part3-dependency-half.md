@@ -175,6 +175,7 @@ Python it holds:
 - what isolates it (8.2);
 - `binds`: the node kinds that bind names without using them, here
   `import_statement`, `import_from_statement` and `future_import_statement` (8.4);
+- `alias`: the node kinds of an import alias, here `aliased_import` (8.3);
 - `implied_members`: `__init__` and `__new__` (8.4).
 
 The exact keys are the builder's. The file's bytes are part of the cache key (8.6).
@@ -262,8 +263,9 @@ symbol of one definition of the module it comes from, so `httpx.Response` is sai
 the class `Request` (712 of 2,668 references after a dot in httpx's tests at 0.28.1;
 none in the library's own code; 2 of 17,021 on the Django project). So a place is kept
 only when the definition is a module, or its own name (without ordinal) is the leaf's
-text, or both names are bound by imports of the same file (an alias). A leaf all of
-whose definitions were turned away is unresolved, and is counted (`distrusted`).
+text, or the two names are the two sides of one import alias of the same file
+(`from a import f as g`). A leaf all of whose definitions were turned away is
+unresolved, and is counted (`distrusted`).
 
 A module is found by its file, not by its symbol string, since the index writes a
 module's symbol two ways (section 2). How a reference to a module is matched to its
@@ -660,7 +662,8 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
     counted, and one rewritten import list listed every user of the module.
 19. **A reference by another name is not trusted** (8.3), found by the first run on real
     code: the indexer resolves names re-exported through a star import to the wrong
-    definition. A wrong edge is worse than a missing one.
+    definition. A wrong edge is worse than a missing one. An alias is two names in one
+    alias node: two names merely imported side by side would let the same error through.
 20. **A reference to a module writes no `meaning`** (8.4, 8.5), found by the same run: a
     module whose top-level code changed was a cause for every definition that mentions
     the module (502 of 631); for the same reason a module is never a cause in the walk

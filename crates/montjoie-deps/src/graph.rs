@@ -99,9 +99,10 @@ pub struct Graph {
 /// places, a module at `0..0` (a file not among `files` has none), else [`Use::Text`].
 /// A reference by another name is not trusted (design 8.3): a definition other than a
 /// module is kept only when its own name without its ordinal is the leaf's text, or
-/// when both are the text of names inside nodes of a kind in `binds` in the leaf's file
-/// (an alias). A leaf all of whose definitions are turned away is [`Use::Unresolved`],
-/// and counted in [`DefNames::distrusted`] and [`Graph::distrusted`].
+/// when both are texts of identifier leaves inside one same node of a kind in `alias`
+/// in the leaf's file (an import alias, `from a import f as g`). A leaf all of whose
+/// definitions are turned away is [`Use::Unresolved`], and counted in
+/// [`DefNames::distrusted`] and [`Graph::distrusted`].
 /// When several names of `positions` have exactly a leaf's range, the first of them in
 /// the order of `positions` (by what they are) is the one taken.
 /// A reference to a container that is kept also refers to its direct members whose own
@@ -110,6 +111,7 @@ pub fn graph(
     files: &[TreeFile],
     positions: &Positions,
     binds: &[String],
+    alias: &[String],
     implied_members: &[String],
 ) -> Result<Graph, OverBudget> {
     let mut order: Vec<usize> = (0..files.len()).collect();
@@ -148,15 +150,9 @@ pub fn graph(
             leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
             of_defs.push(leaf_names);
         }
-        // The text of every name inside a node that binds, in any definition of the file.
-        let bound: BTreeSet<&[u8]> = of_defs
-            .iter()
-            .flatten()
-            .filter(|n| n.binds)
-            .map(|n| &source[n.range.clone()])
-            .collect();
+        let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, source);
         for leaf_names in &of_defs {
-            let def_names = classify(leaf_names, at, &targets, source, &bound);
+            let def_names = classify(leaf_names, at, &targets, source, &aliases);
             distrusted += def_names.distrusted;
             names.push(def_names);
         }
@@ -213,15 +209,34 @@ impl DefNames {
     }
 }
 
+/// Two texts of one alias node of a file, the lesser first: the two names of one
+/// definition under an import alias.
+type AliasPairs<'s> = BTreeSet<(&'s [u8], &'s [u8])>;
+
+/// The pairs of distinct texts that share a group of `groups`, ranges of `source`.
+fn alias_pairs<'s>(groups: &[Vec<Range<usize>>], source: &'s [u8]) -> AliasPairs<'s> {
+    let mut pairs = BTreeSet::new();
+    for group in groups {
+        for (i, a) in group.iter().enumerate() {
+            for b in &group[i + 1..] {
+                let (a, b) = (&source[a.clone()], &source[b.clone()]);
+                if a != b {
+                    pairs.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+    }
+    pairs
+}
+
 /// What the names of one definition are; `at` is what the index says by position in
-/// its file, `source` the file's bytes and `bound` the texts of the names inside nodes
-/// that bind in the file.
+/// its file, `source` the file's bytes and `aliases` the import aliases of the file.
 fn classify(
     leaf_names: &[montjoie_lang::Name],
     at: &[NameAt],
     targets: &Targets,
     source: &[u8],
-    bound: &BTreeSet<&[u8]>,
+    aliases: &AliasPairs,
 ) -> DefNames {
     let mut out = DefNames {
         written: Vec::new(),
@@ -245,7 +260,7 @@ fn classify(
                 Some(What::Outside(s)) => Use::Outside(s.clone()),
                 Some(What::Defined(places)) => {
                     let text = &source[name.range.clone()];
-                    let (u, turned_away) = targets.of_places(places, text, bound);
+                    let (u, turned_away) = targets.of_places(places, text, aliases);
                     if turned_away {
                         out.distrusted += 1;
                     }
@@ -332,11 +347,11 @@ impl<'a> Targets<'a> {
     }
 
     /// What a leaf whose text is `text`, defined at `places`, is, and whether it is
-    /// unresolved because every definition among the places was turned away; `bound` holds the texts of the names
-    /// inside nodes that bind in the leaf's file. A definition is listed once: an
+    /// unresolved because every definition among the places was turned away; `aliases`
+    /// are the import aliases of the leaf's file. A definition is listed once: an
     /// implied member that is itself among the places is listed where its address puts
     /// it.
-    fn of_places(&self, places: &[Place], text: &[u8], bound: &BTreeSet<&[u8]>) -> (Use, bool) {
+    fn of_places(&self, places: &[Place], text: &[u8], aliases: &AliasPairs) -> (Use, bool) {
         let mut found: BTreeSet<DefId> = BTreeSet::new();
         let mut turned_away = false;
         for place in places {
@@ -352,7 +367,7 @@ impl<'a> Targets<'a> {
                     .unwrap_or_default()
             };
             for &id in ids {
-                if self.trusted(id, text, bound) {
+                if self.trusted(id, text, aliases) {
                     found.insert(id);
                 } else {
                     turned_away = true;
@@ -378,13 +393,14 @@ impl<'a> Targets<'a> {
 
     /// Whether a leaf whose text is `text` is believed to refer to definition `id`: a
     /// module under any name, another definition by its own name without its ordinal,
-    /// or by another name when both are bound by imports of the leaf's file (an alias).
-    fn trusted(&self, id: DefId, text: &[u8], bound: &BTreeSet<&[u8]>) -> bool {
+    /// or by another name when the two are the two sides of one import alias of the
+    /// leaf's file.
+    fn trusted(&self, id: DefId, text: &[u8], aliases: &AliasPairs) -> bool {
         if self.defs[id as usize].index == 0 {
             return true;
         }
         let name = self.bare[id as usize].as_bytes();
-        name == text || (bound.contains(text) && bound.contains(name))
+        name == text || aliases.contains(&(text.min(name), text.max(name)))
     }
 
     fn address(&self, id: DefId) -> &str {

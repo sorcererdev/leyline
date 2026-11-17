@@ -1573,6 +1573,7 @@ fn report_dependency_timings() {
             &tree,
             &positions,
             &config().binds,
+            &config().alias,
             &config().implied_members,
         )
         .unwrap();

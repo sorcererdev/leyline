@@ -267,6 +267,31 @@ impl<'s> ParsedFile<'s> {
         })
     }
 
+    /// For each node of the file whose kind is in `kinds`, the byte ranges of the
+    /// identifier leaves inside it, in source order; the nodes in source order. The
+    /// whole tree is walked, whichever definition a node belongs to.
+    pub fn alias_groups(&self, kinds: &[String]) -> Result<Vec<Vec<Range<usize>>>, OverBudget> {
+        let meter = Meter::new(self.budget.restarted());
+        meter.check()?;
+        let mut groups = Vec::new();
+        if kinds.is_empty() {
+            return Ok(groups);
+        }
+        let root = self.tree.root_node();
+        let mut cursor = root.walk();
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            meter.tick()?;
+            if kinds.iter().any(|k| k == node.kind()) {
+                groups.push(alias_leaves(node, &self.lang.config.identifiers, &meter)?);
+                continue;
+            }
+            let children: Vec<Node> = node.children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        Ok(groups)
+    }
+
     /// The byte ranges of definition `index`'s own-name nodes and of the names its
     /// attached nodes give, in source order, whether or not its kind is in `keep_name`;
     /// empty for a module. `None` if there is no
@@ -378,6 +403,33 @@ impl<'s> ParsedFile<'s> {
         };
         f(&walker, &meter).map(Some)
     }
+}
+
+/// The byte ranges of the identifier leaves inside `node`, in source order; a leaf the
+/// parser invented has no text and is left out.
+fn alias_leaves(
+    node: Node,
+    identifiers: &[String],
+    meter: &Meter,
+) -> Result<Vec<Range<usize>>, OverBudget> {
+    let mut out = Vec::new();
+    let mut cursor = node.walk();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        meter.tick()?;
+        if n.is_missing() {
+            continue;
+        }
+        if n.child_count() == 0 {
+            if identifiers.iter().any(|k| k == n.kind()) {
+                out.push(n.byte_range());
+            }
+            continue;
+        }
+        let children: Vec<Node> = n.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    Ok(out)
 }
 
 thread_local! {

@@ -568,3 +568,25 @@ fn write_is_called_for_written_names_outside_binds() {
     // os, a, b, c; d, e; json.
     assert_eq!(binding, 7);
 }
+
+/// The texts of each alias group of `src` under `kinds`.
+fn alias_texts(src: &str, kinds: &[String]) -> Vec<Vec<String>> {
+    parsed(src)
+        .alias_groups(kinds)
+        .unwrap()
+        .iter()
+        .map(|g| g.iter().map(|r| src[r.clone()].to_string()).collect())
+        .collect()
+}
+
+#[test]
+fn alias_groups_are_the_names_of_each_as_clause() {
+    let alias = vec!["aliased_import".to_string()];
+    let src = "from a import f as g, h\nimport numpy as np\nimport os\n";
+    assert_eq!(alias_texts(src, &alias), [["f", "g"], ["numpy", "np"]]);
+    assert!(alias_texts(src, &[]).is_empty());
+    let local = "def run():\n    from a import f as g\n    return g()\n";
+    assert_eq!(alias_texts(local, &alias), [["f", "g"]]);
+    let dotted = "import a.b as c\n";
+    assert_eq!(alias_texts(dotted, &alias), [["a", "b", "c"]]);
+}

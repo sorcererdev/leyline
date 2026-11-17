@@ -26,6 +26,9 @@ pub struct DepsConfig {
     pub columns: Columns,
     /// Node kinds that bind names without using them.
     pub binds: Vec<String>,
+    /// Node kinds of an import alias: the two names inside one such node are one
+    /// definition under two names (design 8.3).
+    pub alias: Vec<String>,
     /// Members a class has without defining them.
     pub implied_members: Vec<String>,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
@@ -55,6 +58,7 @@ struct File {
     run_args: Vec<String>,
     columns: String,
     binds: Vec<String>,
+    alias: Vec<String>,
     implied_members: Vec<String>,
     #[serde(default)]
     helpers: Vec<Helper>,
@@ -91,6 +95,7 @@ impl DepsConfig {
             run_args: file.run_args,
             columns,
             binds: file.binds,
+            alias: file.alias,
             implied_members: file.implied_members,
             helpers: file.helpers,
             modules: ModuleRule {
