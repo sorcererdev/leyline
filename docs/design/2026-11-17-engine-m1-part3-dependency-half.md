@@ -196,8 +196,19 @@ For a commit, the runner:
 `--environment` pointing at a file holding `[]`. The spike made the environment with
 `uv`, which the engine may not call. The engine must reach the same isolation with what
 it can make itself: a directory, files and the child's environment variables. Finding
-that recipe is the first task of the build (section 12). ASSUMPTION: one exists that
-needs no program but the indexer and what the indexer itself needs.
+that recipe is the first task of the build (section 12). MEASURED (spike of 17 November,
+`docs/spikes/2026-11-17-engine-m1-part3.md`): one exists and needs only `node` besides
+the indexer. The runner makes a directory holding one symbolic link, `node`, to the node
+binary (found like the indexer: a variable the data file names, else `PATH`), and a file
+holding `[]`. It spawns the indexer by its absolute path in the exported tree with an
+empty environment plus exactly `PATH=<that directory>`, and the arguments `index --quiet
+--project-name <name> --project-version <version> --environment <that file> --output
+<path outside the tree>`. The indexer's `#!/usr/bin/env node` line finds `node` there.
+No `python` or `python3` may be reachable: an interpreter that can see packages changes
+the references. `PATH` must not be unset (the system's default path supplies
+`/usr/bin/python3`) and must not be empty or hold an empty entry (the tree's own
+`./python3` would be run). On httpx's three tags this gives exactly the first spike's
+references; only hover text of standard-library symbols differs.
 
 **The export path must not matter.** The index records its own path, and the engine
 ignores it: references are kept by path relative to the tree. A test indexes the same
@@ -211,8 +222,11 @@ and exits as it would have. A failure is not cached.
 ### 8.3 From the index to references
 
 Positions in the index are lines and columns. The core turns them into byte ranges of
-the blob. ASSUMPTION: the index's column unit can be told from the index or fixed per
-indexer in the data file; a test with non-ASCII text on the line pins it.
+the blob. MEASURED (spike of 17 November): `scip-python` counts columns in UTF-16 code
+units and the index does not say so (no document sets `position_encoding`), so the unit
+is fixed per indexer in the data file; a test with non-ASCII text on the line pins it.
+No occurrence spans lines in any index measured, but the reader accepts four-element
+ranges, which the format allows.
 
 Each occurrence in a Python file lands on at most one identifier leaf of the syntax
 tree (a leaf of a kind listed in `identifiers`). An occurrence that matches no leaf
@@ -236,7 +250,15 @@ A leaf with no occurrence at all is **unresolved**.
 
 A module is found by its file, not by its symbol string, since the index writes a
 module's symbol two ways (section 2). How a reference to a module is matched to its
-file is the builder's, checked by the spike.
+file is the builder's, checked by the spike. MEASURED (spike of 17 November): this rule
+matches every reference to a repository module outside an import statement on httpx:
+(1) the symbol's definition occurrence gives the file; (2) in a relative import, the
+name is a path from the referring file's directory, up one directory per dot after the
+first; (3) the same symbol in an import of the same file matched by (2) gives the file;
+(4) a single module defined in the index whose dotted name ends with the name gives the
+file. Module occurrences inside imports often cover a dotted or relative name
+(`.._models`) rather than one identifier; imports add no edge (8.4), so they fall into
+the count of occurrences that match no leaf.
 
 A symbol defined at several definitions (a name assigned twice at module level, an
 `@overload` group, a property and its setter) refers to all of them.
@@ -570,9 +592,9 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 
 | Risk | What happens if it bites | Answer |
 |---|---|---|
-| No isolation recipe the engine can make itself (8.2) | The engine would need `python3` or `uv` to build an empty environment | Spike first: try a hand-made environment directory and a stripped child environment. It passes if, on the three httpx tags of the first spike, the references inside the repository are the same set as that spike's recipe gave. If it needs an interpreter on `PATH`, `doctor` reports it and the design says so. If nothing passes, stop and bring it to the owner |
-| The index's column unit cannot be told (8.3) | Names after non-ASCII text map to the wrong leaf | Spike: index a file with such a line and read the columns |
-| Module references cannot be matched to files (8.3) | No edges to modules | Spike: on httpx, every reference to a module of the repository outside a `binds` node is matched to a file, or the unmatched are counted and explained |
+| No isolation recipe the engine can make itself (8.2) | The engine would need `python3` or `uv` to build an empty environment | Spike first: try a hand-made environment directory and a stripped child environment. It passes if, on the three httpx tags of the first spike, the references inside the repository are the same set as that spike's recipe gave. If it needs an interpreter on `PATH`, `doctor` reports it and the design says so. If nothing passes, stop and bring it to the owner. **Spike result (2026-11-17): passed, recall 1.0000 and 0 extra on all three tags with a child environment of only `PATH=<a directory holding a symlink to node>` plus `--environment` (8.2); no interpreter needed. With the user's `python3` on `PATH` it fails (recall 0.9994 to 1.0000, 5 extra on each tag)** |
+| The index's column unit cannot be told (8.3) | Names after non-ASCII text map to the wrong leaf | Spike: index a file with such a line and read the columns. **Spike result (2026-11-17): passed, columns are UTF-16 code units (`g` after `é = f("😀"); ` is at column 13: 16 bytes, 12 code points); the index does not state it, so the data file fixes it per indexer** |
+| Module references cannot be matched to files (8.3) | No edges to modules | Spike: on httpx, every reference to a module of the repository outside a `binds` node is matched to a file, or the unmatched are counted and explained. **Spike result (2026-11-17): passed, on httpx 0.28.1 1,124 of the 1,125 module references outside imports are matched (1,109 by definition, 15 by suffix); the one left is the standard library's `json.decoder`, not a repository module. On the Django project 1,601 of 1,602, the one left a third-party class** |
 | The Django project resolves poorly | Many silent misses there | Not a bar. The counts are reported, and the output always carries them |
 | Module shells still carry noise after the import rule | The category is too large to read | The demonstration's counts are looked at before the freeze; a rule change after that needs the owner |
 | A class with a large shell changes often | Many entries under one cause | They are grouped under that cause, with the count |

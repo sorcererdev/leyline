@@ -30,3 +30,31 @@ python3 -I bound.py  target/spike/run-0.28.1/iso.json  target/spike/run-0.28.1/i
   repository that the index lost.
 
 A file counts as a test when its path contains `test`.
+
+## Part 3 spike: isolation, columns and module references (2026-11-17)
+
+Findings: `docs/spikes/2026-11-17-engine-m1-part3.md`. Everything generated goes to
+`target/spike/part3/`. Nothing is installed; `scipdump/` builds offline from the crates
+`scip2json` already uses.
+
+```bash
+cargo build --offline --release -q --manifest-path spikes/2026-11-part3-resolution/scipdump/Cargo.toml \
+  --target-dir target/spike/scipdump-build
+# Step 1: each candidate on the three tags, compared with the first spike's index
+for c in baseline a b c d e f; do spikes/2026-11-part3-resolution/isolate.sh $c; done
+spikes/2026-11-part3-resolution/fulldiff.sh target/spike/part3/baseline-0.28.1.scip target/spike/part3/f-0.28.1.scip
+# Steps 2, 3, 5: index any tree with the recipe (candidate d)
+spikes/2026-11-part3-resolution/index.sh <tree> <out.scip> [name] [version]
+target/spike/scipdump-build/release/scipdump [--encodings] <out.scip>
+# Step 4
+python3 -I spikes/2026-11-part3-resolution/modrefs.py target/spike/part3/a-0.28.1.json target/spike/run-0.28.1/iso [--list]
+```
+
+- `isolate.sh CANDIDATE [TAG...]`: runs the indexer with one candidate child environment
+  (the list is at the top of the script) and compares with `scip_compare.py`.
+- `fulldiff.sh A.scip B.scip`: diff of every field, counted by field name.
+- `scipdump/`: prints an index in protobuf text format; `--encodings` prints each
+  document's `position_encoding`, including the default value.
+- `index.sh`: the recipe, for a single tree.
+- `modrefs.py`: module-symbol occurrences, where they are, and the rule that matches
+  them to files.
