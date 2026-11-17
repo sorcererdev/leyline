@@ -71,7 +71,9 @@ struct Pair {
 /// as changed or added is a cause, never affected. The causes of an affected
 /// definition are found at `b`, breadth first along what each definition refers to: a
 /// changed or added target is a cause and the walk stops there; an affected target is
-/// walked through; any other target ends the path.
+/// walked through; any other target ends the path. A module (a file's definition 0) is
+/// never a cause and is not walked through: a reference to it writes none of its
+/// `meaning`, so a changed module cannot be why a definition's `meaning` differs.
 pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Through {
     let causes: BTreeSet<&str> = diff
         .changed
@@ -170,8 +172,8 @@ fn pairs(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Vec<Pair> {
 }
 
 /// The causes of `start` in `graph`, each with whether `start` refers to it itself:
-/// breadth first along `uses`, each definition visited once, stopping at a cause,
-/// walking through an affected definition, and ending the path at any other.
+/// breadth first along `uses`, each definition visited once, skipping modules, stopping
+/// at a cause, walking through an affected definition, and ending the path at any other.
 fn causes_of(
     graph: &Graph,
     start: DefId,
@@ -183,7 +185,7 @@ fn causes_of(
     let mut queue = VecDeque::from([start]);
     while let Some(d) = queue.pop_front() {
         for &t in &graph.uses[d as usize] {
-            if !seen.insert(t) {
+            if graph.defs[t as usize].index == 0 || !seen.insert(t) {
                 continue;
             }
             if is_cause(t) {

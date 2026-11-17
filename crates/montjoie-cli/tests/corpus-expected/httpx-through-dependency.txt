@@ -3,9 +3,8 @@
 # the unattributed count, and the first ten causes with their two counts.
 # Regenerate with MONTJOIE_BLESS=1; see crates/montjoie-cli/tests/deps_corpus.rs.
 total 616
-causes 40
-unattributed 3
-cause httpx/__init__.py affected 487 direct 487
+causes 39
+unattributed 125
 cause httpx/_models.py:Request.__init__ affected 286 direct 129
 cause httpx/_urlparse.py:urlparse affected 124 direct 2
 cause httpx/_client.py:BaseClient.__init__ affected 68 direct 2
@@ -15,3 +14,4 @@ cause httpx/_client.py:Client.get affected 53 direct 53
 cause httpx/_models.py:Response.__init__ affected 45 direct 29
 cause httpx/_client.py:AsyncClient.get affected 43 direct 43
 cause httpx/_client.py:Client.post affected 20 direct 20
+cause httpx/_models.py:Headers.__init__ affected 18 direct 8

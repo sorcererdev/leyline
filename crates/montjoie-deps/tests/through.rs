@@ -861,11 +861,11 @@ fn a_module_whose_top_level_code_changed_lists_none_of_its_users() {
     assert_eq!(r.through, nothing());
 }
 
-/// A changed module is still found as a cause along `uses` for a definition affected
-/// for another reason: `g`, affected because `f` changed, mentions the module `a`, whose
-/// top-level code changed too, and is listed under both.
+/// A module is never a cause and is not walked through: `g`, affected because `f`
+/// changed, also mentions the module `a`, whose top-level code changed too, and is
+/// listed under `f` only.
 #[test]
-fn a_changed_module_is_a_cause_beside_the_definition_that_affected() {
+fn a_changed_module_is_no_cause_beside_the_definition_that_affected() {
     let (a1, a2) = (module_a("1", "1"), module_a("2", "2"));
     let r = run(
         &Tree {
@@ -877,15 +877,51 @@ fn a_changed_module_is_a_cause_beside_the_definition_that_affected() {
             refs: &G_THROUGH_A_REFS,
         },
     );
+    assert!(
+        r.diff.changed.iter().any(|c| c.address == "a.py"),
+        "{:?}",
+        r.diff.changed
+    );
     assert_eq!(
         r.through,
         Through {
             total: 1,
-            causes: vec![
-                cause("a.py", vec![at("b.py:g", true)]),
-                cause("a.py:f", vec![at("b.py:g", true)]),
-            ],
+            causes: vec![cause("a.py:f", vec![at("b.py:g", true)])],
             unattributed: Vec::new(),
+        }
+    );
+}
+
+/// `g` mentions the module `a`, whose top-level code changed, and its `a.f` resolves
+/// at the first end and is a reference by another name at the second: its `meaning`
+/// differs because a name resolves differently, the changed module is no cause, and it
+/// is unattributed.
+#[test]
+fn a_definition_linked_only_by_a_changed_module_is_unattributed() {
+    let a = |top: &str| format!("{}\n\ndef k():\n    return 1\n", module_a(top, "1"));
+    let (a1, a2) = (a("1"), a("2"));
+    let r = run(
+        &Tree {
+            files: &[("a.py", &a1), ("b.py", G_THROUGH_A)],
+            refs: &G_THROUGH_A_REFS,
+        },
+        &Tree {
+            files: &[("a.py", &a2), ("b.py", G_THROUGH_A)],
+            refs: &[("b.py", "a", 2, "a.py"), ("b.py", "f", 1, "a.py:k")],
+        },
+    );
+    assert!(
+        r.diff.changed.iter().any(|c| c.address == "a.py"),
+        "{:?}",
+        r.diff.changed
+    );
+    assert_eq!(r.deps_b.graph.distrusted, 1);
+    assert_eq!(
+        r.through,
+        Through {
+            total: 1,
+            causes: Vec::new(),
+            unattributed: vec![at("b.py:g", false)],
         }
     );
 }

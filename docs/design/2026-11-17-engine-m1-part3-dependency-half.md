@@ -368,11 +368,9 @@ from part 1.)
 found; each member is hashed with references to fellow members written as a
 placeholder; members are ordered by that hash; a member's `meaning` is the hash of the
 component's ordered hashes and the member's position. Members whose own hashes are
-equal share a position, so no address decides between them. The edges to modules are
-left out when the components are found, since a reference to a module writes no
-`meaning`: a module is never a fellow member, and a module whose top-level code calls a
-function that mentions the module does not pass its top-level code to that function
-through the component.
+equal share a position, so no address decides between them. Edges to modules take no
+part in this: a reference to a module writes no `meaning` (8.4), so a module is never in
+a cycle with what mentions it.
 
 **What it gives.** Renaming a definition changes no `meaning`, its own included: its own
 name is a placeholder and its users write its hash. Moving it changes none either.
@@ -451,7 +449,8 @@ following its edges breadth first: a target that is in `changed` or `added` is a
 and the walk stops there; a target that is itself changed through a dependency is
 walked through; any other target ends the path. A definition with no cause found (the
 definition it used was removed, or a name in it now resolves differently) goes in the
-**unattributed** group.
+**unattributed** group. A module is never a cause and is not walked through: a
+reference to it writes no `meaning` (8.4).
 
 **The category is an overlay.** It is one more list beside the others, and no entry of
 the other lists moves or changes because of it. A definition can be in `moved`,
@@ -664,7 +663,8 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
     definition. A wrong edge is worse than a missing one.
 20. **A reference to a module writes no `meaning`** (8.4, 8.5), found by the same run: a
     module whose top-level code changed was a cause for every definition that mentions
-    the module (502 of 631).
+    the module (502 of 631); for the same reason a module is never a cause in the walk
+    of 8.7.
 
 ## 12. Risks, and the spike that comes first
 
@@ -674,7 +674,7 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 | The index's column unit cannot be told (8.3) | Names after non-ASCII text map to the wrong leaf | Spike: index a file with such a line and read the columns. **Spike result (2026-11-17): passed, columns are UTF-16 code units (`g` after `é = f("😀"); ` is at column 13: 16 bytes, 12 code points); the index does not state it, so the data file fixes it per indexer** |
 | Module references cannot be matched to files (8.3) | No edges to modules | Spike: on httpx, every reference to a module of the repository outside a `binds` node is matched to a file, or the unmatched are counted and explained. **Spike result (2026-11-17): passed, with the position-only rule of 8.3. Outside imports it gives a file to 1,124 of 1,125 module references on httpx 0.28.1 and 1,601 of 1,602 on the Django project; the one left in each is not a repository module. Checked against Python's import rules, the file is right for all on httpx and 1,597 of 1,602 on the Django project. The target is not always right: the 15 httpx matches by suffix (`httpx.__version__`) are a string variable, so their edge goes to the module by design, and so do 23 imported variables on the Django project. Steps 2 and 3 are checked only on these two projects, and step 3 found a real module once** |
 | The Django project resolves poorly | Many silent misses there | Not a bar. The counts are reported, and the output always carries them |
-| Module shells still carry noise after the import rule | The category is too large to read | The demonstration's counts are looked at before the freeze; a rule change after that needs the owner |
+| Module shells still carry noise after the import rule | The category is too large to read | The demonstration's counts are looked at before the freeze; a rule change after that needs the owner. **Result (17 November, httpx `0.27.0`..`0.28.1`):** 616 definitions changed through a dependency, 491 under 39 causes (the module `httpx/__init__.py` none, the largest `Request.__init__` with 286) and 125 unattributed; the largest remaining group is definitions whose names resolve differently between the two releases because of the indexer's handling of star re-exports (8.3), 122 tests whose `httpx.X` names resolved at `0.27.0` and are distrusted at `0.28.1` |
 | A class with a large shell changes often | Many entries under one cause | They are grouped under that cause, with the count |
 
 The spike's findings are written into this document before the rest is built.
