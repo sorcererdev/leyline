@@ -346,7 +346,37 @@ fn under_renames_text_follows() {
         modules: Vec::new(),
     };
     assert_ne!(of("frob", None), of("zap", None));
-    assert_eq!(of("frob", Some(&renames)), of("zap", None));
+    // Both are written as `frob`, the smaller of the two.
+    assert_eq!(of("frob", Some(&renames)), of("zap", Some(&renames)));
+    assert_eq!(of("zap", Some(&renames)), of("frob", None));
+}
+
+/// Under a chain (`f`→`f2`→`f3`) or a swap (`f`→`h`, `h`→`f`), every name of the class
+/// is written as its smallest, so whichever of them a text holds at either end, the
+/// `meaning` is the same; a name in no class is written as it is.
+#[test]
+fn under_renames_a_class_is_written_as_its_smallest_name() {
+    let of = |name: &str, renames: Option<&Renames>| {
+        let text = format!("def g(x):\n    return x.{name}()\n");
+        let tree = [("a.py", text.as_str())];
+        let fake = FakeIndex::new(python(), &tree);
+        meanings_of(&tree, &["a.py"], &fake, renames)["a.py:g"]
+    };
+    let map = |pairs: &[(&str, &str)]| Renames {
+        names: pairs
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect(),
+        modules: Vec::new(),
+    };
+    let chain = map(&[("f", "f2"), ("f2", "f3")]);
+    for name in ["f", "f2", "f3"] {
+        assert_eq!(of(name, Some(&chain)), of("f", None), "{name}");
+    }
+    assert_eq!(of("k", Some(&chain)), of("k", None));
+    let swap = map(&[("f", "h"), ("h", "f")]);
+    assert_eq!(of("h", Some(&swap)), of("f", None));
+    assert_eq!(of("f", Some(&swap)), of("f", None));
 }
 
 #[test]

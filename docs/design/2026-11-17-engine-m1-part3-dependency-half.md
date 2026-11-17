@@ -438,12 +438,13 @@ or references updated, and `meaning` different.
 **Names left as text, under renames.** A name the indexer did not resolve is written as
 text. If such a name was renamed between `A` and `B`, the two texts differ though
 nothing changed. So when the diff's rename map is not empty, the `meaning` hashes of
-both ends are computed a second time with the rename map applied to the names written
-as text, and the comparison uses those at both ends. Both, because a file that did not
-change can hold an unresolved name spelled like a renamed definition's old name (a call
-`x.get()` on an unknown receiver, when some function `get` became `fetch`): rewritten
-at `A` alone it would read `fetch` there and `get` at `B`, and be listed though nothing
-about it changed. This is hashing only; the indexer does not run again. As in section
+both ends are computed a second time, and the comparison uses those at both ends: each
+such name is written as the smallest name of its class, the classes being those that
+the renames link (a chain `f`→`f2`→`f3` or a swap is one class), at both ends. Both,
+because a file that did not change can hold an unresolved name spelled like a renamed
+definition's old name (a call `x.get()` on an unknown receiver, when some function `get`
+became `fetch`): rewritten at `A` alone it would read `fetch` there and `get` at `B`,
+and be listed though nothing about it changed. This is hashing only; the indexer does not run again. As in section
 7, a guessed link supplies no rename.
 
 **Causes.** For a pair changed through a dependency, its causes are found at `B` by
@@ -668,6 +669,9 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
     module whose top-level code changed was a cause for every definition that mentions
     the module (502 of 631); for the same reason a module is never a cause in the walk
     of 8.7.
+21. **Under renames a name is written as the representative of its class** (8.7), found
+    by the final review: applying the map once listed a caller when two renames formed a
+    chain or a swap.
 
 ## 12. Risks, and the spike that comes first
 

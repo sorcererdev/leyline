@@ -457,12 +457,12 @@ fn a_rename_lists_nothing_with_a_reference_left_unresolved() {
     );
 }
 
-/// A file that did not change holds an unresolved name spelled like the old name of a
-/// renamed definition: its text is the same at both ends, and so must be what is
-/// written for it.
+/// A file that did not change holds unresolved names spelled like the old and the new
+/// name of a renamed definition: its text is the same at both ends, and so must be what
+/// is written for it.
 #[test]
 fn an_unchanged_file_with_a_name_spelled_like_a_renamed_one_lists_nothing() {
-    let other = "def h(x):\n    return x.f()\n";
+    let other = "def h(x):\n    return x.f() + x.f2()\n";
     let (f2, g2) = renamed_f();
     let ends = |renamed: Renamed| {
         run_with(
@@ -484,7 +484,8 @@ fn an_unchanged_file_with_a_name_spelled_like_a_renamed_one_lists_nothing() {
     );
     r.assert_compared("c.py:h", "c.py:h");
     assert_eq!(r.through, nothing());
-    // Hashing only the first end under the renames writes `f2` there and `f` here.
+    // Hashing only the first end under the renames writes `f` for `f2` there and `f2`
+    // here.
     assert_eq!(
         ends(Renamed::FirstOnly).through,
         Through {
@@ -493,6 +494,101 @@ fn an_unchanged_file_with_a_name_spelled_like_a_renamed_one_lists_nothing() {
             unattributed: vec![at("c.py:h", false)],
         }
     );
+}
+
+/// The reviewer's chain: `a.py:f` became `f2` and `c.py:f2` became `f3`, and `b.py:k`'s
+/// unresolved `x.f()` was updated to `x.f2()`. The map is `{f: f2, f2: f3}`: applied
+/// once, it wrote `f2` at the first end and `f3` at the second.
+#[test]
+fn a_chain_of_renames_lists_nothing() {
+    let k = "def k(x):\n    return x.f()\n";
+    let k2 = k.replace("x.f()", "x.f2()");
+    let c = "def f2():\n    return 20\n";
+    let c3 = c.replace("def f2(", "def f3(");
+    let f2 = F.replace("def f(", "def f2(");
+    let r = run(
+        &Tree {
+            files: &[("a.py", F), ("b.py", k), ("c.py", c)],
+            refs: &[],
+        },
+        &Tree {
+            files: &[("a.py", &f2), ("b.py", &k2), ("c.py", &c3)],
+            refs: &[],
+        },
+    );
+    assert_eq!(
+        r.diff.renames.names,
+        [
+            ("f".to_string(), "f2".to_string()),
+            ("f2".to_string(), "f3".to_string())
+        ]
+        .into()
+    );
+    assert!(
+        r.diff
+            .references_updated
+            .iter()
+            .any(|u| u.address == "b.py:k"),
+        "{:?}",
+        r.diff
+    );
+    r.assert_compared("b.py:k", "b.py:k");
+    assert_eq!(r.through, nothing());
+}
+
+/// A swap: `a.py:f` became `h` and `c.py:h` became `f`, and `b.py:k`'s unresolved
+/// `x.f()` was updated to `x.h()`.
+#[test]
+fn a_swap_of_renames_lists_nothing() {
+    let k = "def k(x):\n    return x.f()\n";
+    let k2 = k.replace("x.f()", "x.h()");
+    let c = "def h():\n    return 20\n";
+    let c2 = c.replace("def h(", "def f(");
+    let h = F.replace("def f(", "def h(");
+    let r = run(
+        &Tree {
+            files: &[("a.py", F), ("b.py", k), ("c.py", c)],
+            refs: &[],
+        },
+        &Tree {
+            files: &[("a.py", &h), ("b.py", &k2), ("c.py", &c2)],
+            refs: &[],
+        },
+    );
+    assert_eq!(
+        r.diff.renames.names,
+        [
+            ("f".to_string(), "h".to_string()),
+            ("h".to_string(), "f".to_string())
+        ]
+        .into()
+    );
+    r.assert_compared("b.py:k", "b.py:k");
+    assert_eq!(r.through, nothing());
+}
+
+/// A name that is only a value of the rename map, `f2` while `f` became `f2`, unchanged
+/// at both ends in a file that did not change.
+#[test]
+fn a_name_that_is_only_renamed_to_lists_nothing() {
+    let other = "def h(x):\n    return x.f2()\n";
+    let (f2, g2) = renamed_f();
+    let r = run(
+        &Tree {
+            files: &[("a.py", F), ("b.py", G), ("c.py", other)],
+            refs: &[G_CALLS_F],
+        },
+        &Tree {
+            files: &[("a.py", &f2), ("b.py", &g2), ("c.py", other)],
+            refs: &[("b.py", "f2", 2, "a.py:f2")],
+        },
+    );
+    assert_eq!(
+        r.diff.renames.names.get("f").map(String::as_str),
+        Some("f2")
+    );
+    r.assert_compared("c.py:h", "c.py:h");
+    assert_eq!(r.through, nothing());
 }
 
 #[test]

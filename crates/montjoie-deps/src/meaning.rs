@@ -2,7 +2,7 @@
 //! each name written by what it refers to, a reference to a definition being written as
 //! that definition's `meaning`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use montjoie_lang::{Hash, OverBudget, Renames, Written, parse_address};
@@ -23,8 +23,10 @@ const MODULE: &str = "m";
 /// `graph` was built under: the nodes of those kinds are left out of every `meaning`
 /// text, and the names in them ([`Use::Binds`]) with them, so that an import statement
 /// says nothing a use of the name it binds does not (design 8.4, 8.5). Under `renames`,
-/// a leaf written as text (`Use::Text`, `Use::Unresolved`) whose text is a key of
-/// `renames.names` is written as its replacement.
+/// a leaf written as text (`Use::Text`, `Use::Unresolved`) whose text is a key or a
+/// value of `renames.names` is written as the representative of its class (see
+/// [`representatives`]), so that a chain or a swap of renames writes one name alike at
+/// both ends of a diff (design 8.7).
 ///
 /// `files` must be the files `graph` was built from, in the same order
 /// ([`GraphDef::file`](crate::GraphDef::file) indexes them); this panics when their
@@ -65,7 +67,10 @@ pub fn meanings(
             edges.add_edge(NodeIndex::new(d), NodeIndex::new(t as usize), ());
         }
     }
-    let renames = renames.filter(|r| !r.names.is_empty());
+    let classes = renames
+        .filter(|r| !r.names.is_empty())
+        .map(|r| representatives(&r.names));
+    let classes = classes.as_ref();
     let mut meaning: Vec<Option<Hash>> = vec![None; graph.defs.len()];
     // Each component comes after every component its members refer to.
     for component in tarjan_scc(&edges) {
@@ -80,7 +85,7 @@ pub fn meanings(
                 &BTreeSet::new(),
                 &meaning,
                 binds,
-                renames,
+                classes,
             )?;
             meaning[first as usize] = Some(hash);
             continue;
@@ -89,7 +94,7 @@ pub fn meanings(
         for &d in &members {
             local.push((
                 d,
-                text(files, graph, d, &members, &meaning, binds, renames)?,
+                text(files, graph, d, &members, &meaning, binds, classes)?,
             ));
         }
         let distinct: Vec<Hash> = local
@@ -150,7 +155,7 @@ fn text(
     fellow: &BTreeSet<DefId>,
     meaning: &[Option<Hash>],
     binds: &[String],
-    renames: Option<&Renames>,
+    classes: Option<&BTreeMap<String, String>>,
 ) -> Result<Hash, OverBudget> {
     let def = &graph.defs[d as usize];
     let names = &graph.names[d as usize];
@@ -164,7 +169,7 @@ fn text(
         assert_eq!(*at, range, "the walk writes the names in the graph's order");
         match form(u, graph, fellow, meaning) {
             Some(s) => Written::Mark(s),
-            None => as_text(&source[range], renames),
+            None => as_text(&source[range], classes),
         }
     };
     let trailer: Vec<String> = names
@@ -225,15 +230,44 @@ fn form(
     })
 }
 
-/// A name written as its text: as its replacement when `renames` renames it.
-fn as_text(text: &[u8], renames: Option<&Renames>) -> Written {
-    let replacement = renames
+/// A name written as its text: as the representative of its class when `classes`
+/// gives one other than itself.
+fn as_text(text: &[u8], classes: Option<&BTreeMap<String, String>>) -> Written {
+    let replacement = classes
         .zip(std::str::from_utf8(text).ok())
-        .and_then(|(r, text)| r.names.get(text));
+        .and_then(|(c, text)| c.get(text).filter(|to| to.as_str() != text));
     match replacement {
         Some(to) => Written::As(to.clone()),
         None => Written::Keep,
     }
+}
+
+/// Each name that is a key or a value of `names`, and the representative of its class:
+/// the smallest name, in byte order, of its connected class in the undirected graph
+/// whose edges are the pairs of `names`. A chain `f`→`f2`→`f3` is one class, and so is
+/// a swap `f`→`h`, `h`→`f`; each is written as `f` at both ends, where applying the map
+/// once would write `f2` at one end and `f3` at the other.
+fn representatives(names: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut parent: BTreeMap<&str, &str> = BTreeMap::new();
+    fn root<'n>(parent: &BTreeMap<&'n str, &'n str>, mut name: &'n str) -> &'n str {
+        while let Some(&up) = parent.get(name).filter(|&&up| up != name) {
+            name = up;
+        }
+        name
+    }
+    for (from, to) in names {
+        for n in [from.as_str(), to.as_str()] {
+            parent.entry(n).or_insert(n);
+        }
+        let (x, y) = (root(&parent, from), root(&parent, to));
+        // The lesser root becomes the root of both, so a root is its class's smallest.
+        let (low, high) = (x.min(y), x.max(y));
+        parent.insert(high, low);
+    }
+    parent
+        .keys()
+        .map(|&n| (n.to_string(), root(&parent, n).to_string()))
+        .collect()
 }
 
 #[cfg(test)]
