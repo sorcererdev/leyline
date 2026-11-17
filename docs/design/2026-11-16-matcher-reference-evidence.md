@@ -2,7 +2,10 @@
 
 Date: 16 November 2026. Status: **approved by the owner on 16 November 2026**. The plan is
 `docs/plans/2026-11-16-matcher-reference-evidence.md`. Amended the same day, before the
-constants were frozen and before the held-out half was read: section 14.
+constants were frozen and before the held-out half was read: section 14. Corrected after
+the measurement, where the final review found the text promised more than the engine
+does: section 15. The outcome is
+`docs/plans/2026-11-16-matcher-reference-evidence-outcome.md`.
 
 This is a change to the engine described in
 `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (the main design). Section numbers
@@ -363,9 +366,9 @@ Each is open to the owner's correction.
   new name that already existed (no link); a replacement under the floor (no link);
   two candidates for one new name; a merge.
 - Properties, added to the generated histories: a link from this pass is always a
-  guess; it supplies no rename; with the pass switched off, every link, score and event
-  of the other passes is the same as with it on; indexing order and thread count change
-  nothing.
+  guess; it supplies no rename; with the pass switched off, every link, score and rename
+  of the other passes is the same as with it on (events can differ: section 15);
+  indexing order and thread count change nothing.
 - Work: a generated commit with thousands of same-named renames stays linear.
 - The existing suite, corpus tests and timings, unchanged in what they require.
 
@@ -405,4 +408,28 @@ The owner decided on 16 November 2026 to remove the rule and tune again. The dec
 rests on the tuning half only: the held-out facts and the held-out commits had not been
 read. What it costs is known: the rename of a definition too small to score (a one-line
 exception class, a constant) is not linked by this pass, as it is not by any other.
+
+## 15. Corrections after the measurement
+
+The final review of the finished branch found three places where this document says
+more than the engine does. The engine was frozen and measured by then, so the document
+is corrected and the engine is not.
+
+- **Events can change** (section 11, and the third anti-goal of section 5). The pass changes no link, score or rename
+  of an earlier pass; a debug check in the matcher holds it to that. But events are
+  derived from the finished matching. A definition linked for certain whose container
+  this pass links is reported as moved with its parent where it was reported as moved,
+  and a container linked earlier can gain a `reordered` event when a member is now
+  linked. The property "with the pass off, every event is the same" does not hold and
+  was never a test. The first case comes close to the anti-goal: a member's move is
+  explained by a container link that is only a guess, and the member's line carries no
+  guess mark.
+- **An export list is a witness** (section 8.2). A module that names a member in its
+  export list uses that name, so the module itself votes when one exported name is
+  replaced by another, with no caller involved.
+- **Work is not always linear** (section 8.5, and the fourth anti-goal of section 5). N
+  definitions of one name in one container with votes for N new names are scored pair
+  by pair, N times N. The per-file size limit bounds it.
+
+Each is described with its evidence in the outcome document.
 

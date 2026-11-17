@@ -629,7 +629,8 @@ The corpora:
    each by the smallest margin. The engine without the last pass gets 35/40 and 35/39 on
    the same facts. Every miss is a definition renamed or moved and edited in one commit
    (16 of 23 of those are followed). Of the links the pass adds in held-out commits, 9
-   were judged right, none wrong, 2 unclear. The whole account is
+   were judged right, none wrong, 2 unclear; one of the 9 was a link already known from
+   the earlier facts, and each corpus has fewer than ten. The whole account is
    `docs/plans/2026-11-16-matcher-reference-evidence-outcome.md`.
 2. All property tests pass.
 3. Olifant's full history indexes syntactically in under two minutes on a laptop, an

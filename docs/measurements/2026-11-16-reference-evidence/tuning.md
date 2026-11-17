@@ -206,8 +206,8 @@ At the chosen setting:
 
 - New links in the tuning half: httpx 12, Olifant 7; all 19 judged right, none wrong,
   none unclear. No baseline link is lost and every new link is a guess.
-- Guessed links over the whole history: httpx 361 at the baseline, 384 now; Olifant 64,
-  78 now.
+- Guessed links over the whole history: httpx 340 at the baseline, 360 now; Olifant 60,
+  71 now (as events carrying a guess: 361 and 384, 64 and 78).
 - Existing facts: httpx 29 of 30 correct (27 at the baseline), Olifant 31 of 32 (30 at
   the baseline). The three that now pass are `a7092af` (`percent_encode` to `PERCENT`),
   `36af9d9` (`get_semaphore` to `create_semaphore`) and `4d4869f` (`unitHeader` to

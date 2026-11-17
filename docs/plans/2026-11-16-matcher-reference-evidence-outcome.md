@@ -6,9 +6,9 @@ what is left. Branch `matcher-reference-evidence`, 16 November 2026. The design 
 
 ## The result
 
-All three bars are met in both corpora, on facts and commits nobody working on the
-matcher had read. Two of the three are met with nothing to spare or on few links, and
-the report says so below.
+All three bars are met in both corpora, on facts nobody working on the matcher had
+read. Two of the three are met with nothing to spare or on few links, and the report
+says so below.
 
 | Bar, each corpus by itself | httpx | Olifant |
 |---|---|---|
@@ -20,8 +20,12 @@ the report says so below.
 - **Bar 1 is met exactly.** In each corpus one more miss would have missed it: httpx
   needed 36 of 40 and Olifant, with 39 facts, needed 36.
 - **Bar 3 rests on few links**: fewer than ten judged links in each corpus (7 and 2), as
-  design section 12 warned. Two more Olifant links were unclear and count for neither
-  side. On the tuning half the same engine made 19 new links, all judged right.
+  design section 12 warned. One of httpx's seven was not unseen: `a7092af`
+  (`percent_encode` to `PERCENT`) is the design's own example and an existing fact,
+  whose commit happens to fall in the held-out half; the unseen links are 6 of 6.
+  Two more Olifant links were unclear and count for neither side; had either been judged
+  wrong, Olifant would have been at 1 wrong of 3 and missed the bar. On the tuning half
+  the same engine made 19 new links, all judged right.
 - **What the pass itself added on the fresh facts is one fact in each corpus.** Today's
   engine, judged on the same facts, gets 35 of 40 (0.875) and 35 of 39 (0.897): under
   the bar in both, by one fact.
@@ -33,8 +37,17 @@ unlinked. When a definition's name is gone and the definitions that used it now 
 new name, those users are witnesses: each gives a vote to the pair of names. A pair
 of the same kind is then linked, always as a guess, when it is in the same place (its
 containers are linked) or when each name has only that one definition, and pass 3's
-score for the pair is at least the floor. The pass changes no link, score or event of
+score for the pair is at least the floor. The pass changes no link, score or rename of
 the earlier passes and supplies no rename. `EVENTS_VERSION` is 5.
+
+Events are derived from the finished matching, so a link this pass adds can change the
+events of definitions it did not link. The final review found the cases in the corpora:
+a method linked for certain whose class this pass then links is reported as moved with
+its parent where it was reported as moved (httpx `2d6c30d`, `DigestApp.__init__`), and
+a container linked earlier gains a `reordered` event when one of its members is now
+linked (`36af9d9`, `7fa9401`, `943976a`). No link was lost, re-pointed or rescored. The
+design's section 11 promised more than that ("every link, score and event"); it is
+corrected in the design's section 15.
 
 Constants, set on the tuning half only: `REFERENCED_FLOOR` 0.25, `WITNESS_SPREAD` 4.
 
@@ -139,8 +152,9 @@ rename.
   correct (27 before), Olifant 31 of 32 (30 before). Still missed: httpx `910aa90`, a
   one-line exception class, and Olifant `64ddfb2`, whose score of 0.218 is under the
   floor.
-- Guessed links over the whole history: httpx 361 before, 384 now; Olifant 64 before, 78
-  now.
+- Guessed links over the whole history: httpx 340 before, 360 now; Olifant 60 before, 71
+  now. (As events carrying a guess, where a link both moved and renamed counts twice:
+  361 and 384, 64 and 78.)
 - Tuning half, chosen setting: 19 new links (httpx 12, Olifant 7), all judged right;
   6 pairs across the grids were unclear.
 
@@ -154,8 +168,12 @@ noise, and within the main design's three targets.
 
 ## What this does and does not show
 
-- The engine's central promise held on fresh facts: across 79 facts and 11 new links it
-  reported nothing wrong, and nothing at all without a guess mark.
+- The engine's central promise held on fresh facts: across 79 facts and 11 new links
+  nothing was judged wrong, and no link was made without a guess mark. Two of the 11
+  links were left undecided by the readers. One of them, `testSpanIn` to `defLineBy`,
+  goes against the notes of the blind fact writer, who called `testSpanIn` removed and
+  unrelated to what the commit adds; no fact was written about it, so no fact is wrong,
+  but it is the likeliest wrong link in the set.
 - The 90 percent bar is met, by the smallest margin possible, and most of that is today's
   engine: the new pass moves each corpus from one fact under the bar to exactly on it.
 - The weak kind is clear: a definition renamed or moved and edited in one commit is
@@ -168,10 +186,37 @@ noise, and within the main design's three targets.
   measurement needs facts from somewhere new, and a third project is the stricter test
   (design section 10, call 5).
 
+## Found by the final review, and left as they are
+
+The matcher was frozen before it was measured, so a finding about its rules is reported
+here, not fixed: a fix would make the measurement describe a different engine. The
+second and the fourth each come close to an anti-goal of the design (section 5): work
+that grows faster than the commit, and a guess explaining another definition's change.
+
+1. **A module's export list is a user of its own members.** In Haskell a module that
+   lists `fetchRows` among its exports and then lists `loadTable` instead counts as a
+   witness for that rename, with no caller anywhere. Nearly every Olifant module has an
+   export list, so there the pass often means "one export removed, one added, and the
+   two score at least 0.25", which is weaker than "its users switched names". The
+   measurement includes these links, so the result is not flattered by it, but it is not
+   what design section 8.2 intends.
+2. **Work can grow with the square of a group.** When N definitions of one name in one
+   container have votes for N new names, the pass scores N times N pairs. On a generated
+   file with 3,200 such definitions a commit took 4.3 s where the engine without the
+   pass took 1.4 s. The per-file size limit bounds it; the test for linear work does not
+   count this pass's scoring and cannot see it.
+3. **Two old definitions of one name in one container** both try the first free new one,
+   so the second is never linked: a missed link, never a wrong one.
+4. **A guessed link on a container changes how its members' moves are reported** (the
+   events paragraph above). The member's line then appears only with `--all`, and carries
+   no guess mark although it rests on the container's guess.
+
 ## Left for the owner
 
 - Read the two fresh fact files (`crates/montjoie-cli/tests/corpus-expected/*-heldout.toml`)
   and the label files under `docs/measurements/2026-11-16-reference-evidence/`.
+- The four findings above: whether any is worth reopening the matcher for, which would
+  need a new measurement on facts from somewhere new.
 - Whether the three patterns of miss are worth more matcher work, or whether part 3 (the
   dependency half) comes first. Part 3 would give resolved references, which is stronger
   evidence than the names this pass reads.
