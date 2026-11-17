@@ -410,3 +410,36 @@ relative `_exceptions/__init__:` in `vars(httpx._exceptions)`, 0.23.0).
   symbol `kw/f().(b)` with role 8 (read), not a definition; `K(z=5)` gives `z` the
   symbol `kw/K#__init__().(z)`. So by 8.3's table a keyword name refers to a parameter:
   no edge, and not unresolved.
+
+## 6. Added at the freeze: the indexer searches upward for its configuration
+
+### Method
+
+Recipe (f) of section 1, scip-python 0.6.8, httpx 0.28.1 with only its `*.py` files
+exported. The same export was indexed in four places: inside httpx's own `.git` (where
+the store's default place, `.git/montjoie/`, puts it), under another repository's
+`target/` (where every test's store is), outside any repository, and in the `.git` of
+an empty repository. In each index the references after a dot in the tests (`httpx.X`)
+were counted that point into the index, at a symbol the index defines.
+
+### Numbers
+
+- Inside httpx's own `.git`: 54. Under another repository's `target/`, outside any
+  repository and in the `.git` of an empty repository: 2,668 each.
+- The cause: the indexer looks for its configuration in the directory it runs in and
+  then in every directory above it. From inside `.git` it found the working tree's
+  `pyproject.toml`, took the working tree as its root, and resolved `import httpx` in the
+  tests to the working tree's files, not to the exported commit's.
+- `montjoie diff 0.27.0 0.28.1` on httpx: 206 definitions changed through a dependency
+  from the default store, 616 from a store given with `--store`.
+- The fix: a file `pyrightconfig.json` at the root of the export ends the search. Holding
+  `{"pythonPlatform": "All"}`, the index made inside httpx's own `.git` equals the index
+  made outside any repository with no configuration, document for document and
+  occurrence for occurrence (60 documents).
+- The platform: a function that calls `g()` in each branch of `if sys.platform ==
+  "linux": ... elif sys.platform == "win32": ... else: ...` has 3 references without a
+  configuration file, 1 with a file holding `{}` (the indexer then assumes the platform it
+  runs on) and 3 with `{"pythonPlatform": "All"}`.
+
+So the engine writes `pyrightconfig.json` holding `{"pythonPlatform": "All"}` at the
+root of every export, from the language's data file (design 8.2).

@@ -24,7 +24,7 @@ run_args = [
 # Which files of the tree the indexer is shown: the source files and their stubs. No
 # configuration file of the tree is exported (`pyrightconfig.json`, `pyproject.toml`):
 # given one, the indexer assumes the platform it runs on and can be pointed at files
-# outside the export, so it always runs with its defaults (design 8.2).
+# outside the export, so it always runs with the engine's own, below (design 8.2).
 export = ["**/*.py", "**/*.pyi"]
 
 # The index does not say what its columns count; for this indexer, UTF-16 code units.
@@ -44,6 +44,15 @@ implied_members = ["__init__", "__new__"]
 [[helpers]]
 program = "node"
 program_env = "MONTJOIE_NODE"
+
+# Files the engine writes at the root of the export before the indexer runs, with
+# exactly this text (design 8.2). The indexer looks for its configuration in the
+# directory it runs in and then in every directory above it; from the default store,
+# inside the repository's git directory, it would find the working tree's. This file
+# ends the search at the export, and makes the indexer follow every platform's branches.
+[[write]]
+path = "pyrightconfig.json"
+text = '{"pythonPlatform": "All"}'
 
 # How a module's symbol is recognised and matched to a file (design 8.3).
 [modules]

@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -22,8 +22,8 @@ use montjoie_store::{DepsKey, DepsStore, Oid, StoreError};
 use rayon::prelude::*;
 
 use crate::{
-    DepsConfig, Found, Graph, POSITIONS_VERSION, Positions, TreeFile, Unavailable, config_of,
-    graph, meanings, read_scip, run,
+    DepsConfig, Found, Graph, POSITIONS_VERSION, Positions, TreeFile, Unavailable, WriteFile,
+    config_of, graph, meanings, read_scip, run,
 };
 
 /// How the indexer is run: isolated, as the runner does it. Part of the key; a place for
@@ -107,10 +107,11 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
 /// A language without `deps.toml` has none. Otherwise the indexer is looked for first,
 /// since its version is part of the key. What the index says is taken from `deps` when
 /// stored; else, when `ask.run`, the files of the tree that the data file's `export` globs
-/// match are exported to `dir/export-<tree>`, at most 500,000 files and 2 GiB, the indexer
-/// runs there with the scratch directory `dir/scratch-<tree>`, both are removed
-/// whatever happened, and what the index says is stored. `dir` is the directory of the
-/// dependency file. A failed run, an export that fails and an index that cannot be read
+/// match are exported to `dir/export-<tree>`, at most 500,000 files and 2 GiB, the files
+/// the data file's `write` lists are written there beside them (not counted against the
+/// limits), the indexer runs there with the scratch directory `dir/scratch-<tree>`, both
+/// are removed whatever happened, and what the index says is stored. `dir` is the
+/// directory of the dependency file. A failed run, an export that fails and an index that cannot be read
 /// make the half unavailable and store nothing.
 ///
 /// One process at a time indexes a tree: from removing the directories to storing what
@@ -224,9 +225,9 @@ fn stored<D: DepsStore>(deps: &D, key: &DepsKey) -> Result<Option<Positions>, St
         })
 }
 
-/// What the indexer says about the commit's tree, by position: the tree exported, the
-/// indexer run on it, both directories removed, and the index read against the bytes of
-/// the tree's files.
+/// What the indexer says about the commit's tree, by position: the tree exported with
+/// the files the data file writes, the indexer run on it, both directories removed, and
+/// the index read against the bytes of the tree's files.
 fn indexed(
     repo: &Repo,
     commit: &CommitId,
@@ -263,7 +264,12 @@ fn indexed(
                 reason: one_line(&format!("the tree could not be exported: {why}")),
             })
         }
-        Ok(_) => run(config, found, &export, &scratch, budget),
+        Ok(_) => match write_files(&export, &config.write) {
+            Err(why) => Err(Unavailable::Local {
+                reason: one_line(&format!("the tree could not be exported: {why}")),
+            }),
+            Ok(()) => run(config, found, &export, &scratch, budget),
+        },
     };
     let mut removed = Ok(());
     for (d, name) in [(&export, &export_name), (&scratch, &scratch_name)] {
@@ -299,6 +305,43 @@ fn indexed(
         config.columns,
         &config.modules,
     )))
+}
+
+/// Writes the files the data file lists into the export, each with exactly its text: the
+/// indexer's configuration, which ends its search for one at the export's root (design
+/// 8.2). A file is only ever created: a directory on its way that is not one, a link
+/// included, or a file already there is an error naming the file's path in the export.
+fn write_files(export: &Path, files: &[WriteFile]) -> Result<(), String> {
+    for file in files {
+        let failed = |e: io::Error| format!("cannot write {}: {e}", file.path);
+        let mut at = export.to_path_buf();
+        let parts: Vec<&str> = file.path.split('/').collect();
+        let (name, dirs) = parts.split_last().expect("checked when the file was read");
+        for dir in dirs {
+            at.push(dir);
+            match std::fs::symlink_metadata(&at) {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => {
+                    return Err(format!(
+                        "cannot write {}: {dir} is not a directory",
+                        file.path
+                    ));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    std::fs::create_dir(&at).map_err(failed)?;
+                }
+                Err(e) => return Err(failed(e)),
+            }
+        }
+        at.push(name);
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&at)
+            .and_then(|mut out| out.write_all(file.text.as_bytes()))
+            .map_err(failed)?;
+    }
+    Ok(())
 }
 
 /// Removes `path`, a directory with everything in it or anything else, following no

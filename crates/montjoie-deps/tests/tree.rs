@@ -428,59 +428,146 @@ fn a_failed_export_is_unavailable_and_leaves_nothing() {
     assert!(around.is_empty(), "left behind: {around:?}");
 }
 
-/// The indexer is shown the source files and their stubs, and nothing else: not the
-/// tree's own configuration, which would change what it indexes (design 8.2).
-#[test]
-fn the_indexer_is_shown_only_the_source_files() {
-    let s = Setup::new(&[]);
-    let tree = [("a.py", A)];
-    let index = FakeIndex::new(python(), &tree).scip();
-    std::fs::write(s.tools.path().join("a.scip"), index).unwrap();
-    // An indexer that lists the files of the directory it runs in, then writes the index.
-    let lister = s.tools.path().join("lister");
-    let shown = s.tools.path().join("shown");
+/// An indexer that copies the directory it runs in to `seen` and then writes the index
+/// of `tree`: its path.
+fn copier(s: &Setup, tree: &[(&str, &str)], seen: &Path) -> PathBuf {
+    let index = s.tools.path().join("copied.scip");
+    std::fs::write(&index, FakeIndex::new(python(), tree).scip()).unwrap();
+    let program = s.tools.path().join("copier");
     script(
-        &lister,
+        &program,
         &format!(
             "for a in \"$@\"; do\n\
              \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
              done\n\
-             /usr/bin/find . -type f > '{shown}'\n\
+             /bin/cp -R . '{seen}'\n\
              prev=\n\
              for a in \"$@\"; do\n\
              \x20 if [ \"$prev\" = --output ]; then out=$a; fi\n\
              \x20 prev=$a\n\
              done\n\
              exec /bin/cp '{index}' \"$out\"\n",
-            shown = shown.display(),
-            index = s.tools.path().join("a.scip").display(),
+            seen = seen.display(),
+            index = index.display(),
         ),
     );
-    s.repo
-        .write("a.py", A)
-        .write("b.pyi", "def target() -> int: ...\n")
-        .write("pyrightconfig.json", "{}\n")
-        .write("pyproject.toml", "[tool.pyright]\n")
-        .write("README.md", "hello\n");
-    let commit = s.resolve(&s.repo.commit("with configuration"));
+    program
+}
+
+/// The files under `dir`, by their paths from it, with their text.
+fn files_under(dir: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let name = path
+                    .strip_prefix(dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                out.push((name, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What the indexer saw in the directory it ran in, for `commit` with the indexer
+/// `copier` that copies it to `seen`.
+fn seen_by_the_indexer(
+    s: &Setup,
+    commit: &CommitId,
+    copier: &Path,
+    seen: &Path,
+) -> Vec<(String, String)> {
     let result = deps_with(
         s.repo.path(),
         s.dir(),
-        &lister,
-        &commit,
+        copier,
+        commit,
         &Options::default(),
         true,
         None,
     )
     .unwrap();
     assert!(result.is_ok(), "{result:?}");
-    let mut files: Vec<String> = std::fs::read_to_string(&shown)
-        .unwrap()
-        .lines()
-        .map(String::from)
-        .collect();
-    files.sort();
-    assert_eq!(files, ["./a.py", "./b.pyi"]);
+    s.assert_no_directory();
+    files_under(seen)
+}
+
+/// The indexer finds a configuration of the engine's own in the directory it runs in,
+/// beside the exported sources, so it never searches the directories above the export
+/// (design 8.2).
+#[test]
+fn the_indexer_finds_the_engines_configuration() {
+    let s = Setup::new(&[]);
+    let seen = s.tools.path().join("seen");
+    let program = copier(&s, &[("a.py", A)], &seen);
+    s.repo.write("a.py", A).write("sub/c.py", "x = 1\n");
+    let commit = s.resolve(&s.repo.commit("sources"));
+    let config = montjoie_deps::config_of(python()).unwrap();
+    assert_eq!(config.write.len(), 1);
+    assert_eq!(config.write[0].path, "pyrightconfig.json");
+    let expected = vec![
+        ("a.py".to_string(), A.to_string()),
+        (
+            "pyrightconfig.json".to_string(),
+            r#"{"pythonPlatform": "All"}"#.to_string(),
+        ),
+        ("sub/c.py".to_string(), "x = 1\n".to_string()),
+    ];
+    assert_eq!(seen_by_the_indexer(&s, &commit, &program, &seen), expected);
+}
+
+/// The indexer is shown the source files and their stubs, and the engine's own
+/// configuration: not the tree's, which would change what it indexes (design 8.2).
+#[test]
+fn the_indexer_is_shown_only_the_source_files() {
+    let s = Setup::new(&[]);
+    let seen = s.tools.path().join("seen");
+    let program = copier(&s, &[("a.py", A)], &seen);
+    let stub = "def target() -> int: ...\n";
+    s.repo
+        .write("a.py", A)
+        .write("b.pyi", stub)
+        .write("pyrightconfig.json", "{}\n")
+        .write("pyproject.toml", "[tool.pyright]\n")
+        .write("README.md", "hello\n");
+    let commit = s.resolve(&s.repo.commit("with configuration"));
+    let expected = vec![
+        ("a.py".to_string(), A.to_string()),
+        ("b.pyi".to_string(), stub.to_string()),
+        (
+            "pyrightconfig.json".to_string(),
+            r#"{"pythonPlatform": "All"}"#.to_string(),
+        ),
+    ];
+    assert_eq!(seen_by_the_indexer(&s, &commit, &program, &seen), expected);
+}
+
+/// A file the engine writes that the export already holds, here as a directory, is the
+/// engine's failure: nothing runs, nothing is stored and nothing is left.
+#[test]
+fn a_written_file_the_export_holds_is_local() {
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo.write("pyrightconfig.json/x.py", A);
+    let commit = s.commit_ab("k");
+    let result = s.at(&commit, &Options::default(), true, None).unwrap();
+    let Err(Unavailable::Local { reason }) = result else {
+        panic!("{result:?}");
+    };
+    assert!(
+        reason.starts_with("the tree could not be exported: cannot write pyrightconfig.json: "),
+        "{reason}"
+    );
+    assert_eq!(s.runs(), 0);
+    assert!(!s.is_stored(&commit));
+    s.assert_no_directory();
 }
 
 /// A lock that cannot be taken is the engine's failure, named by the lock file's name.

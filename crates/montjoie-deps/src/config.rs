@@ -37,6 +37,10 @@ pub struct DepsConfig {
     pub implied_members: Vec<String>,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
     pub helpers: Vec<Helper>,
+    /// Files the engine writes at the root of the export before the indexer runs: its
+    /// configuration (design 8.2). The key may be left out, like `helpers`: a language
+    /// that lists none has an empty list.
+    pub write: Vec<WriteFile>,
     /// How a module's symbol is matched to a file.
     pub modules: ModuleRule,
 }
@@ -49,6 +53,16 @@ pub struct Helper {
     pub program: String,
     /// A variable whose value, when set and not empty, is its path instead.
     pub program_env: String,
+}
+
+/// A file the engine writes at the root of the export, with exactly the text given.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteFile {
+    /// Its path from the export's root: one or more plain components joined by `/`.
+    pub path: String,
+    /// Its whole content, nothing added.
+    pub text: String,
 }
 
 /// The file as written.
@@ -67,6 +81,8 @@ struct File {
     implied_members: Vec<String>,
     #[serde(default)]
     helpers: Vec<Helper>,
+    #[serde(default)]
+    write: Vec<WriteFile>,
     modules: Modules,
 }
 
@@ -92,7 +108,8 @@ impl DepsConfig {
                 ));
             }
         };
-        export_set(&file.export)?;
+        let exported = export_set(&file.export)?;
+        check_write(&file.write, &exported)?;
         Ok(DepsConfig {
             indexer: file.indexer,
             program: file.program,
@@ -105,6 +122,7 @@ impl DepsConfig {
             alias: file.alias,
             implied_members: file.implied_members,
             helpers: file.helpers,
+            write: file.write,
             modules: ModuleRule {
                 symbol_suffix: file.modules.symbol_suffix,
                 separator: file.modules.separator,
@@ -130,6 +148,42 @@ fn export_set(globs: &[String]) -> Result<GlobSet, String> {
         set.add(Glob::new(glob).map_err(|e| format!("export: {e}"))?);
     }
     set.build().map_err(|e| format!("export: {e}"))
+}
+
+/// Checks the files to write: each path is relative, of plain components, and neither
+/// the export nor another entry could produce it or a directory above it.
+fn check_write(files: &[WriteFile], exported: &GlobSet) -> Result<(), String> {
+    let mut taken: Vec<&str> = Vec::new();
+    for file in files {
+        let path = file.path.as_str();
+        let plain = !path.contains(['\\', '\0'])
+            && path
+                .split('/')
+                .all(|c| !c.is_empty() && c != "." && c != "..");
+        if !plain {
+            return Err(format!(
+                "write: {path:?} is not a relative path of plain components"
+            ));
+        }
+        // The path and each directory above it.
+        let mut prefixes = path.match_indices('/').map(|(i, _)| &path[..i]);
+        if exported.is_match(path) || prefixes.any(|p| exported.is_match(p)) {
+            return Err(format!(
+                "write: {path:?} is a path the export could produce"
+            ));
+        }
+        let above = |a: &str, b: &str| b.strip_prefix(a).is_some_and(|r| r.starts_with('/'));
+        if taken
+            .iter()
+            .any(|t| *t == path || above(t, path) || above(path, t))
+        {
+            return Err(format!(
+                "write: {path:?} is written by another entry, or above or under one"
+            ));
+        }
+        taken.push(path);
+    }
+    Ok(())
 }
 
 /// The config of a registered language, parsed once; None for a language without

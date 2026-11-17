@@ -11,7 +11,7 @@ pub mod testing;
 mod through;
 mod tree;
 
-pub use config::{DepsConfig, Helper, config_of};
+pub use config::{DepsConfig, Helper, WriteFile, config_of};
 pub use graph::{DefId, DefNames, Graph, GraphDef, TreeFile, Use, graph};
 pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, read_scip};
 pub use meaning::{MEANING_VERSION, meanings};

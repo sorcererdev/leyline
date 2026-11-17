@@ -105,6 +105,74 @@ fn config_parses_pythons_file() {
             "{name}/__init__.pyi"
         ]
     );
+    let write: Vec<(&str, &str)> = config
+        .write
+        .iter()
+        .map(|w| (w.path.as_str(), w.text.as_str()))
+        .collect();
+    assert_eq!(
+        write,
+        [("pyrightconfig.json", r#"{"pythonPlatform": "All"}"#)]
+    );
+}
+
+/// Python's data file with one more file to write, at `path`.
+fn with_written_path(path: &str) -> String {
+    let python = montjoie_lang::by_name("python").unwrap();
+    let mut quoted = String::from("\"");
+    for c in path.chars() {
+        match c {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\0' => quoted.push_str("\\u0000"),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    format!(
+        "{}\n[[write]]\npath = {quoted}\ntext = \"\"\n",
+        python.deps_toml().unwrap()
+    )
+}
+
+#[test]
+fn a_written_path_that_escapes_is_refused() {
+    assert!(DepsConfig::parse(&with_written_path("conf/x.json")).is_ok());
+    for path in [
+        "../x", "/x", "a/../b", "", "./x", "a/./b", "a//b", "a/", "a\\b", "x\0",
+    ] {
+        let refused = DepsConfig::parse(&with_written_path(path));
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("write: ")),
+            "{path:?}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_written_path_the_export_could_produce_is_refused() {
+    for path in ["x.py", "sub/x.pyi", "x.py/conf.json"] {
+        let refused = DepsConfig::parse(&with_written_path(path));
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("write: ")),
+            "{path:?}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_path_written_twice_is_refused() {
+    for path in ["conf/x.json", "conf"] {
+        let text = format!(
+            "{}[[write]]\npath = \"conf/x.json\"\ntext = \"\"\n",
+            with_written_path(path)
+        );
+        let refused = DepsConfig::parse(&text);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("write: ")),
+            "{path:?}: {refused:?}"
+        );
+    }
 }
 
 #[test]

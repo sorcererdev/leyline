@@ -178,14 +178,22 @@ fn commit_all(repo: &Path, message: &str) -> String {
 /// `montjoie -C <repo> --store <store> <args>` with this process's environment (the
 /// indexer included), expecting success: stdout.
 fn mj(repo: &Path, store: &Path, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
-        .arg("-C")
-        .arg(repo)
-        .arg("--store")
-        .arg(store)
-        .args(args)
-        .output()
-        .expect("run montjoie");
+    mj_at(repo, Some(store), args)
+}
+
+/// [`mj`] without `--store`: the store is in its default place, inside the repository's
+/// git directory.
+fn mj_default(repo: &Path, args: &[&str]) -> Vec<u8> {
+    mj_at(repo, None, args)
+}
+
+fn mj_at(repo: &Path, store: Option<&Path>, args: &[&str]) -> Vec<u8> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_montjoie"));
+    command.arg("-C").arg(repo);
+    if let Some(store) = store {
+        command.arg("--store").arg(store);
+    }
+    let out = command.args(args).output().expect("run montjoie");
     assert!(
         out.status.success(),
         "montjoie {args:?} failed: {}",
@@ -776,6 +784,132 @@ fn httpx_two_export_paths_agree() {
         assert!(shown_a == shown_b, "show {address} differs");
         let v: Value = serde_json::from_slice(&shown_a).unwrap();
         assert!(v["meaning"].is_string(), "{address} has no meaning: {v}");
+    }
+}
+
+/// The first [`SHOWN`] test functions of httpx at the pinned commit, in address order,
+/// whose text contains `httpx.`: definitions whose names resolve through the package.
+fn httpx_test_functions(repo_dir: &Path) -> Vec<String> {
+    let repo = Repo::discover(repo_dir).unwrap();
+    let commit = repo.resolve(HTTPX_COMMIT).unwrap();
+    let mut found = Vec::new();
+    for f in repo.files_at(&commit, &IgnoreSet::empty()).unwrap().files {
+        if !(f.path.starts_with("tests/") && f.path.ends_with(".py")) {
+            continue;
+        }
+        let source = repo.read_blob(&f.blob).unwrap();
+        let parsed = parse_file(python(), &source, Budget::unlimited()).expect("unlimited");
+        let defs = &parsed.defs().defs;
+        for (i, def) in defs.iter().enumerate() {
+            let text = &source[def.start_byte as usize..def.end_byte as usize];
+            let uses_httpx = text.windows(6).any(|w| w == b"httpx.");
+            if def.kind == "function" && own_name(defs, i).starts_with("test") && uses_httpx {
+                found.push(montjoie_lang::address(&f.path, &def.name));
+            }
+        }
+    }
+    found.sort();
+    found.truncate(SHOWN);
+    assert_eq!(found.len(), SHOWN, "too few test functions");
+    found
+}
+
+/// `show <address> --at <pinned> --deps --json` for each address, from the default store
+/// of `repo_dir`, each checked to have its dependency half.
+fn shown_from_the_default_store(repo_dir: &Path, addresses: &[String]) -> Vec<Vec<u8>> {
+    addresses
+        .iter()
+        .map(|address| {
+            let args = ["show", address, "--at", HTTPX_COMMIT, "--deps", "--json"];
+            let shown = mj_default(repo_dir, &args);
+            let v: Value = serde_json::from_slice(&shown).unwrap();
+            assert_eq!(v["dependency_half"]["status"], "ok", "{address}: {v}");
+            shown
+        })
+        .collect()
+}
+
+/// The default store is inside the clone's git directory, so the directories above the
+/// export include the working tree, which holds the project's own configuration: the
+/// indexer must not find it (design 8.2, the engine writes the indexer's configuration).
+#[test]
+#[ignore]
+fn the_result_does_not_depend_on_where_the_store_is() {
+    let _lock = heavy();
+    let Some(_) = indexer("the_result_does_not_depend_on_where_the_store_is") else {
+        return;
+    };
+    let dir = work("store-place");
+    let clone = clone_httpx(&dir, false);
+    assert!(clone.join("pyproject.toml").is_file());
+    let elsewhere = dir.join("elsewhere").join("s.db");
+    let addresses = httpx_test_functions(&clone);
+    let from_default = shown_from_the_default_store(&clone, &addresses);
+    assert!(
+        clone.join(".git").join("montjoie").is_dir(),
+        "the default store is not in the clone's git directory"
+    );
+    for (address, default) in addresses.iter().zip(&from_default) {
+        let args = ["show", address, "--at", HTTPX_COMMIT, "--deps", "--json"];
+        let given = mj(&clone, &elsewhere, &args);
+        assert!(
+            *default == given,
+            "show {address} differs between the default store and another:\n{}\n{}",
+            String::from_utf8_lossy(default),
+            String::from_utf8_lossy(&given)
+        );
+    }
+    let args = ["diff", RELEASE_FROM, RELEASE_TO, "--json"];
+    let default = mj_default(&clone, &args);
+    let given = mj(&clone, &elsewhere, &args);
+    let v: Value = serde_json::from_slice(&default).unwrap();
+    assert_ok(&v["dependency_half"]["languages"]);
+    let total = |bytes: &[u8]| {
+        let v: Value = serde_json::from_slice(bytes).unwrap();
+        v["through_dependency"]["total"].clone()
+    };
+    assert!(
+        default == given,
+        "the release diff differs between the default store ({} through a dependency) and \
+         another ({})",
+        total(&default),
+        total(&given)
+    );
+}
+
+/// What the dependency half says of a commit does not depend on what is checked out:
+/// with the default store, a working tree changed without a commit changes nothing.
+#[test]
+#[ignore]
+fn the_working_tree_is_not_read() {
+    let _lock = heavy();
+    let Some(_) = indexer("the_working_tree_is_not_read") else {
+        return;
+    };
+    let dir = work("working-tree");
+    let clone = clone_httpx(&dir, false);
+    let addresses = httpx_test_functions(&clone);
+    let before = shown_from_the_default_store(&clone, &addresses);
+
+    // A new function, and a method the tests call renamed, in the working tree only.
+    let models = clone.join("httpx").join("_models.py");
+    let text = std::fs::read_to_string(&models).unwrap();
+    let renamed_from = "    def json(self, ";
+    assert_eq!(text.matches(renamed_from).count(), 1);
+    let text = text.replace(renamed_from, "    def json_renamed(self, ")
+        + "\n\ndef added_in_the_working_tree() -> int:\n    return 1\n";
+    std::fs::write(&models, text).unwrap();
+    assert!(!git(&clone, &["status", "--porcelain"]).is_empty());
+    std::fs::remove_dir_all(clone.join(".git").join("montjoie")).unwrap();
+
+    let after = shown_from_the_default_store(&clone, &addresses);
+    for ((address, before), after) in addresses.iter().zip(&before).zip(&after) {
+        assert!(
+            before == after,
+            "show {address} changed with the working tree:\n{}\n{}",
+            String::from_utf8_lossy(before),
+            String::from_utf8_lossy(after)
+        );
     }
 }
 
