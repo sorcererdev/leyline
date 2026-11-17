@@ -1,0 +1,22 @@
+[package]
+name = "montjoie-deps"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# `FakeIndex`, an index made from sources, for tests in this crate and the others.
+testing = []
+
+[dependencies]
+montjoie-lang = { path = "../montjoie-lang" }
+blake3 = "1.8"
+# The `scip` crate's own protobuf runtime, at the version it pins: the generated types
+# are read and written through its `Message` trait, which `scip` does not re-export.
+protobuf = "=3.7.2"
+scip = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+montjoie-deps = { path = ".", features = ["testing"] }
+tempfile = "3"
