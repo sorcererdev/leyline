@@ -228,8 +228,10 @@ impl<'s> ParsedFile<'s> {
     /// names.
     ///
     /// For every definition, the ranges [`ParsedFile::meaning_text`] and
-    /// [`ParsedFile::meaning_hash`] call `write` with are exactly the ranges of the names
-    /// whose `written` is true, each once, in the order the walk writes them.
+    /// [`ParsedFile::meaning_hash`], under the same `binds`, call `write` with are
+    /// exactly the ranges of the names whose `written` is true and whose `binds` is
+    /// false, each once, in the order the walk writes them: a leaf inside a node of a
+    /// kind in `binds` is listed, but the `meaning` walk does not write it.
     pub fn names(&self, index: usize, binds: &[String]) -> Result<Option<Vec<Name>>, OverBudget> {
         let Some(ids) = self.ids.get(index) else {
             return Ok(None);
@@ -298,34 +300,37 @@ impl<'s> ParsedFile<'s> {
     }
 
     /// The `meaning` text of definition `index`: its `shape` text with the holes of all
-    /// its members left out, and so every node left with no content (as
-    /// [`ParsedFile::shape_without`] does), and each identifier leaf the `shape` text
-    /// writes (see [`Name::written`]) written as `write` says. Members gained, lost or
-    /// reordered change no `meaning` text. For a definition without members, under
-    /// [`Written::Keep`], it is the `shape` text.
+    /// its members and every node of a kind in `binds` left out, and so every node left
+    /// with no content (as [`ParsedFile::shape_without`] does), and each identifier leaf
+    /// the `shape` text writes (see [`Name::written`]) outside those nodes written as
+    /// `write` says. Members gained, lost or reordered, and import statements added,
+    /// removed or rewritten, change no `meaning` text. For a definition without members,
+    /// under [`Written::Keep`] and with `binds` empty, it is the `shape` text.
     /// `write` is called once for each such leaf, in the order the text writes them,
     /// with its byte range in the file.
     pub fn meaning_text(
         &self,
         index: usize,
+        binds: &[String],
         write: &mut dyn FnMut(Range<usize>) -> Written,
     ) -> Result<Option<String>, OverBudget> {
-        self.with_walker(index, &Renames::default(), |w| w.meaning_text(write))
+        self.with_walker(index, &Renames::default(), |w| w.meaning_text(binds, write))
     }
 
     /// BLAKE3 over the header (`montjoie`, the language, the normalisation version,
     /// `meaning`, then `version` in decimal, each followed by a zero byte), the
-    /// [`ParsedFile::meaning_text`] under `write`, and then each item of `trailer`
-    /// preceded by a zero byte.
+    /// [`ParsedFile::meaning_text`] under `binds` and `write`, and then each item of
+    /// `trailer` preceded by a zero byte.
     pub fn meaning_hash(
         &self,
         index: usize,
         version: u32,
+        binds: &[String],
         write: &mut dyn FnMut(Range<usize>) -> Written,
         trailer: &[String],
     ) -> Result<Option<Hash>, OverBudget> {
         self.with_walker(index, &Renames::default(), |w| {
-            w.meaning_hash(version, write, trailer)
+            w.meaning_hash(version, binds, write, trailer)
         })
     }
 
@@ -459,8 +464,8 @@ mod tests {
             assert_eq!(p.shingles(1), Err(OverBudget));
             assert_eq!(p.names(1, &[]), Err(OverBudget));
             let keep = &mut |_| Written::Keep;
-            assert_eq!(p.meaning_text(1, keep), Err(OverBudget));
-            assert_eq!(p.meaning_hash(1, 1, keep, &[]), Err(OverBudget));
+            assert_eq!(p.meaning_text(1, &[], keep), Err(OverBudget));
+            assert_eq!(p.meaning_hash(1, 1, &[], keep, &[]), Err(OverBudget));
             // No such definition is still Ok(None), whatever the budget.
             assert_eq!(p.shingles(2), Ok(None));
         }

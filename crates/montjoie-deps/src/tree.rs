@@ -360,9 +360,9 @@ fn derive(
         .collect();
     let derived = (|| {
         let graph = graph(&tree, positions, &config.binds, &config.implied_members)?;
-        let plain = meanings(&tree, &graph, None)?;
+        let plain = meanings(&tree, &graph, &config.binds, None)?;
         let renamed = match renames.filter(|r| !r.is_empty()) {
-            Some(r) => Some(meanings(&tree, &graph, Some(r))?),
+            Some(r) => Some(meanings(&tree, &graph, &config.binds, Some(r))?),
             None => None,
         };
         Ok::<_, OverBudget>((graph, plain, renamed))

@@ -146,7 +146,7 @@ fn assert_write_is_the_written_names(p: &ParsedFile, with_members: &[(usize, &st
     for index in 0..p.defs().defs.len() {
         let mut calls = Vec::new();
         let meaning = p
-            .meaning_text(index, &mut |range| {
+            .meaning_text(index, &[], &mut |range| {
                 calls.push(range);
                 Written::Keep
             })
@@ -291,7 +291,7 @@ fn sort_keys_are_the_shape_keys_under_every_write() {
     for mode in ["keep", "as", "mark"] {
         let mut calls = Vec::new();
         let text = p
-            .meaning_text(1, &mut |range| {
+            .meaning_text(1, &[], &mut |range| {
                 let new = spelled(&range);
                 calls.push(range);
                 match mode {
@@ -365,7 +365,7 @@ fn as_and_mark_cannot_collide() {
     let write = |written: Written| {
         let y = y.clone();
         let mut written = Some(written);
-        p.meaning_text(1, &mut |range| {
+        p.meaning_text(1, &[], &mut |range| {
             if range == y {
                 written.take().unwrap()
             } else {
@@ -395,7 +395,7 @@ fn meaning_hash_separates_version_and_trailer() {
     let p = parsed(src);
     let hash = |version: u32, trailer: &[&str]| {
         let trailer: Vec<String> = trailer.iter().map(|s| s.to_string()).collect();
-        p.meaning_hash(1, version, &mut |_| Written::Keep, &trailer)
+        p.meaning_hash(1, version, &[], &mut |_| Written::Keep, &trailer)
             .unwrap()
             .unwrap()
     };
@@ -414,7 +414,10 @@ fn meaning_hash_separates_version_and_trailer() {
     }
     // Not the `shape` hash, whose header differs.
     assert_ne!(hash(1, &[]), p.defs().defs[1].shape);
-    assert_eq!(p.meaning_hash(2, 1, &mut |_| Written::Keep, &[]), Ok(None));
+    assert_eq!(
+        p.meaning_hash(2, 1, &[], &mut |_| Written::Keep, &[]),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -430,7 +433,7 @@ fn a_containers_meaning_text_leaves_out_its_members() {
     let meaning = |src: &str| {
         let p = parsed(src);
         let class = index_of(&p, "C");
-        p.meaning_text(class, &mut |_| Written::Keep)
+        p.meaning_text(class, &[], &mut |_| Written::Keep)
             .unwrap()
             .unwrap()
     };
@@ -450,4 +453,118 @@ fn a_containers_meaning_text_leaves_out_its_members() {
             .unwrap()
     };
     assert_ne!(shape(one), shape(two));
+}
+
+/// The kinds of the nodes that bind names, as the Python data file states them.
+fn import_kinds() -> Vec<String> {
+    [
+        "import_statement",
+        "import_from_statement",
+        "future_import_statement",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// The `meaning` text under `binds` of the definition named `name` of `src`, the module
+/// when `name` is empty.
+fn meaning_under(src: &str, name: &str, binds: &[String]) -> String {
+    let p = parsed(src);
+    let index = if name.is_empty() {
+        0
+    } else {
+        index_of(&p, name)
+    };
+    p.meaning_text(index, binds, &mut |_| Written::Keep)
+        .unwrap()
+        .unwrap()
+}
+
+/// An import binds a name; it is not a use (8.4, 8.5): no import statement reaches the
+/// `meaning` text, wherever it is.
+#[test]
+fn imports_are_left_out_of_the_meaning_text() {
+    let binds = import_kinds();
+    let meaning = |src: &str, name: &str| meaning_under(src, name, &binds);
+    let body = "print(1)\n\n\ndef f():\n    return 2\n";
+    let with = |line: &str| format!("{line}\n{body}");
+    let module = meaning(body, "");
+    assert!(module.contains("print"), "{module}");
+    for line in [
+        "import os",
+        "from a import f",
+        "from a import *",
+        "from b import g as f",
+        "from __future__ import annotations",
+        "import os\nfrom a import f, g",
+    ] {
+        assert_eq!(meaning(&with(line), ""), module, "{line}");
+    }
+    // In a function, an import whose name it does not use.
+    let g = "def g():\n    return 1\n";
+    let g_import = "def g():\n    import json\n    return 1\n";
+    assert_eq!(meaning(g_import, "g"), meaning(g, "g"));
+    // In a class body.
+    let c = "class C:\n    print(1)\n";
+    let c_import = "class C:\n    from a import b\n    print(1)\n";
+    assert_eq!(meaning(c_import, "C"), meaning(c, "C"));
+    // A module of imports only is as an empty one: its outermost node alone, which is
+    // always written.
+    let only = meaning("import os\nfrom a import b\n", "");
+    assert_eq!(only, meaning("", ""));
+    assert_eq!(only, "(module)");
+    // With `binds` empty the text is what it was: the `shape` text with the holes left
+    // out.
+    let src = with("import os");
+    let kept = meaning_under(&src, "", &[]);
+    assert!(kept.contains("import_statement"), "{kept}");
+    assert_eq!(kept, shape_text(&src, 0).replace(" $hole", ""));
+    assert_ne!(meaning(&src, ""), kept);
+}
+
+/// Under `binds`, `write` is called with exactly the ranges of the names whose
+/// `written` is true and whose `binds` is false, once each.
+#[test]
+fn write_is_called_for_written_names_outside_binds() {
+    let binds = import_kinds();
+    let src = "import os\nfrom a import b as c\n\n\nclass C(c):\n    from d import e\n    \
+               x = e\n\n    def m(self, a=f'{os=}'):\n        import json\n        \
+               return json.dumps(os.sep, a)\n";
+    let p = parsed(src);
+    let mut binding = 0;
+    for index in 0..p.defs().defs.len() {
+        let mut calls = Vec::new();
+        p.meaning_text(index, &binds, &mut |range| {
+            calls.push(range);
+            Written::Keep
+        })
+        .unwrap()
+        .unwrap();
+        let names = p.names(index, &binds).unwrap().unwrap();
+        binding += names.iter().filter(|n| n.binds).count();
+        let expected: Vec<Range<usize>> = names
+            .into_iter()
+            .filter(|n| n.written && !n.binds)
+            .map(|n| n.range)
+            .collect();
+        calls.sort_by_key(|r| (r.start, r.end));
+        assert_eq!(calls, expected, "definition {index}");
+        let mut hashed = Vec::new();
+        p.meaning_hash(
+            index,
+            1,
+            &binds,
+            &mut |range| {
+                hashed.push(range);
+                Written::Keep
+            },
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        hashed.sort_by_key(|r| (r.start, r.end));
+        assert_eq!(hashed, expected, "definition {index}");
+    }
+    // os, a, b, c; d, e; json.
+    assert_eq!(binding, 7);
 }

@@ -1456,8 +1456,8 @@ fn report_dependency_timings() {
         build += t.elapsed();
 
         let t = Instant::now();
-        let plain = meanings(&tree, &g, None).unwrap();
-        let renamed = renames.map(|r| meanings(&tree, &g, Some(r)).unwrap());
+        let plain = meanings(&tree, &g, &config().binds, None).unwrap();
+        let renamed = renames.map(|r| meanings(&tree, &g, &config().binds, Some(r)).unwrap());
         hash += t.elapsed();
 
         halves.push(TreeDeps {

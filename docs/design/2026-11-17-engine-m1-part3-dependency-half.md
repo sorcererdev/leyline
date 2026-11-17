@@ -298,7 +298,7 @@ imports, and every definition that mentions the module (`httpx.get(...)` in a te
 would change whenever anything the module imports changed. The uses of an imported name
 are resolved where they occur, to the definition itself, so nothing is lost: when
 `from ._api import get` starts to bind a different `get`, every use of `get` resolves to
-the new one.
+the new one. The import statement itself is left out of `meaning` (8.5).
 
 **Containers.** As in section 8, a reference to a class is an edge to the class, whose
 `meaning` covers its shell (5.2), not its methods. The same holds for a module. A
@@ -324,7 +324,7 @@ name is written by what it is:
 
 | The leaf | Written as |
 |---|---|
-| inside a `binds` node | a fixed placeholder |
+| inside a `binds` node | nothing: the node is not written |
 | a local | the index of the local's first occurrence in the definition |
 | a reference to definitions | the `meaning` of each target, in the order of their own bytes, so no address decides |
 | a reference to a container | the same: the container's `meaning` and each implied member's are targets like any others |
@@ -335,6 +335,12 @@ name is written by what it is:
 container's `meaning` covers its shell alone: adding, removing or reordering members
 changes no `meaning`. Without this, one new method on a class would change the
 `meaning` of everything that mentions the class.
+
+**Imports.** The text leaves out every `binds` node, so adding, removing or rewriting an
+import changes no `meaning` by itself: only what the uses of the imported names resolve
+to does. Without this, a module whose import lines were rewritten changed the `meaning`
+of every definition that mentions the module (502 of 1,304 definitions in the httpx
+release diff).
 
 Every form is written so that no text in the source can imitate another form (the rule
 `shape` already follows for its placeholders).
@@ -629,6 +635,9 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 17. **Under renames, both ends are hashed again** (8.7), found in review: hashing only
     the first end lists an unchanged file that holds an unresolved name spelled like a
     renamed definition's old name.
+18. **Import statements are left out of `meaning`** (8.5), found by the first run on
+    real code: with the names in them replaced by placeholders the statements still
+    counted, and one rewritten import list listed every user of the module.
 
 ## 12. Risks, and the spike that comes first
 

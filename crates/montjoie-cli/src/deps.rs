@@ -167,9 +167,9 @@ pub fn unavailable_json(language: &str, why: &Unavailable) -> DepLanguageJson {
     }
 }
 
-/// The human line of one language's entry: `Dependencies: python by scip-python 0.6.8,
-/// isolated; 1,204 of 14,870 names not resolved.`, or `Dependencies: haskell: no
-/// indexer for this language.`
+/// The human line of one language's entry: `Dependencies: <language> by <indexer>
+/// <version>, isolated; 1,204 of 14,870 names not resolved.`, or `Dependencies:
+/// <language>: no indexer for this language.`
 pub fn human_line(entry: &DepLanguageJson) -> String {
     let text = match (&entry.indexer, &entry.version, &entry.mode) {
         (Some(indexer), Some(version), Some(mode)) => format!(

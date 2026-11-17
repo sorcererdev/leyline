@@ -33,7 +33,7 @@ fn meanings_by(
     let parsed = parse_read(tree, read);
     let files = tree_files(&parsed);
     let g = graph(&files, positions, &binds(), &implied_members()).expect("unlimited");
-    let hashes = meanings(&files, &g, renames).expect("unlimited");
+    let hashes = meanings(&files, &g, &binds(), renames).expect("unlimited");
     assert_eq!(hashes.len(), g.defs.len());
     g.defs
         .iter()
@@ -165,6 +165,8 @@ fn a_class_reference_sees_the_shell_and_init_only() {
     assert_ne!(before, of("A", "1", "1"), "the bases");
 }
 
+/// The import line is left out of `meaning` (8.5): the importing module's does not
+/// follow the body of what it imports.
 #[test]
 fn an_import_line_does_not_carry_its_target() {
     let of = |literal: &str| {
@@ -362,7 +364,7 @@ fn other_files_than_the_graphs_are_refused() {
     )
     .expect("unlimited");
     let swapped: Vec<TreeFile> = vec![files[1], files[0]];
-    let _ = meanings(&swapped, &g, None);
+    let _ = meanings(&swapped, &g, &binds(), None);
 }
 
 /// `positions` with the name `at` defined at the own names `own`: each a path, the text
@@ -491,4 +493,72 @@ fn a_function_gained_by_a_module_changes_no_meaning() {
     let (before, after) = (of(""), of("\n\ndef extra():\n    return 2\n"));
     assert_eq!(before["a.py"], after["a.py"]);
     assert_eq!(before["b.py:g"], after["b.py:g"]);
+}
+
+/// An import binds a name; it is not a use (8.4), and the statement is left out of
+/// `meaning` (8.5): a module that gains an import keeps its `meaning`, and so does a
+/// definition in another file that refers to the module by name.
+#[test]
+fn adding_an_import_changes_no_meaning() {
+    let of = |imports: &str| {
+        let m = format!("{imports}def f():\n    return 1\n");
+        let tree = [
+            ("m.py", m.as_str()),
+            ("c.py", "import m\n\n\ndef g():\n    return m.f()\n"),
+        ];
+        hashes(&tree, |x| {
+            x.refer(At("c.py", "m", 1), "m.py")
+                .refer(At("c.py", "m", 2), "m.py")
+                .refer(At("c.py", "f", 1), "m.py:f")
+        })
+    };
+    let (before, after) = (of(""), of("import os\n\n\n"));
+    assert_eq!(before["m.py"], after["m.py"]);
+    assert_eq!(before["m.py:f"], after["m.py:f"]);
+    assert_eq!(before["c.py:g"], after["c.py:g"]);
+}
+
+/// Import lines rewritten, explicit names against `*`, every use resolving to the same
+/// definitions: no `meaning` changes, neither the module's, nor its function's, nor
+/// that of a definition that refers to the module by name.
+#[test]
+fn rewriting_import_lines_changes_no_meaning() {
+    let a = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+    let c = "import m\n\n\ndef k():\n    return m.h()\n";
+    let of = |line: &str, n: usize| {
+        let m = format!("{line}\nprint(f)\n\n\ndef h():\n    return f() + g()\n");
+        let tree = [("a.py", a), ("m.py", m.as_str()), ("c.py", c)];
+        hashes(&tree, |x| {
+            x.refer(At("m.py", "f", n), "a.py:f")
+                .refer(At("m.py", "f", n + 1), "a.py:f")
+                .refer(At("m.py", "g", n), "a.py:g")
+                .refer(At("c.py", "m", 2), "m.py")
+                .refer(At("c.py", "h", 1), "m.py:h")
+        })
+    };
+    let explicit = of("from a import f, g\n", 2);
+    let star = of("from a import *\n", 1);
+    assert_eq!(explicit, star);
+}
+
+/// The same text of a user, its use resolved to another definition with another body,
+/// because an import line now names another module: the user's `meaning` differs, the
+/// importing module's does not.
+#[test]
+fn an_import_that_now_binds_another_definition_changes_its_users() {
+    let a = "def f():\n    return 1\n";
+    let b = "def f():\n    return 2\n";
+    let of = |module: &str| {
+        let c = format!("from {module} import f\n\n\ndef g():\n    return f()\n");
+        let tree = [("a.py", a), ("b.py", b), ("c.py", c.as_str())];
+        hashes(&tree, |x| {
+            x.refer(At("c.py", module, 1), &format!("{module}.py"))
+                .refer(At("c.py", "f", 1), &format!("{module}.py:f"))
+                .refer(At("c.py", "f", 2), &format!("{module}.py:f"))
+        })
+    };
+    let (before, after) = (of("a"), of("b"));
+    assert_ne!(before["a.py:f"], before["b.py:f"]);
+    assert_ne!(before["c.py:g"], after["c.py:g"]);
+    assert_eq!(before["c.py"], after["c.py"]);
 }

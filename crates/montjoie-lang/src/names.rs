@@ -16,7 +16,8 @@ pub struct Name {
     /// The `shape` walk writes it as an identifier. False for a leaf inside a node
     /// written as source, dropped, or otherwise never reached.
     pub written: bool,
-    /// Inside a node whose kind is in `binds`.
+    /// Inside a node whose kind is in `binds`. The `meaning` walk under the same
+    /// `binds` leaves the node out, and so does not write the leaf.
     pub binds: bool,
 }
 

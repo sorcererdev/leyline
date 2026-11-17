@@ -454,6 +454,8 @@ enum Step<'r> {
     Skip,
     /// The node belongs to the nested definition at this index.
     Hole(u32),
+    /// A node of a kind the walk leaves out, as it does the hole of a left-out member.
+    LeftOut,
     /// One of the definition's own name nodes.
     OwnName,
     /// A node the parser invented to recover from an error.
@@ -526,6 +528,9 @@ pub(crate) struct Walker<'a, 't: 'a> {
     /// The members whose holes are left out, by definition index: empty but for
     /// [`Walker::shape_without`].
     without: RefCell<BTreeSet<u32>>,
+    /// The kinds of the nodes left out, with all they hold: empty but for the
+    /// `meaning` walk, which leaves out the nodes that bind names.
+    left_out_kinds: RefCell<Vec<String>>,
     /// Node ids to their sort keys, each computed once.
     keys: RefCell<BTreeMap<usize, Rc<str>>>,
     /// Counts the nodes walked against the file's budget.
@@ -586,6 +591,7 @@ impl<'a, 't> Walker<'a, 't> {
             holes,
             attached,
             without: RefCell::new(BTreeSet::new()),
+            left_out_kinds: RefCell::new(Vec::new()),
             keys: RefCell::new(BTreeMap::new()),
             meter,
             over_budget: Cell::new(false),
@@ -617,6 +623,13 @@ impl<'a, 't> Walker<'a, 't> {
                 break Step::Hole(h);
             } else if self.attached.contains(&node.id()) {
                 break Step::Skip;
+            } else if self
+                .left_out_kinds
+                .borrow()
+                .iter()
+                .any(|k| k == node.kind())
+            {
+                break Step::LeftOut;
             } else if self.own_names.contains(&node.id()) {
                 break Step::OwnName;
             } else if node.is_missing() {
@@ -740,12 +753,17 @@ impl<'a, 't> Walker<'a, 't> {
         self.spent().map(|()| numbered.0)
     }
 
-    /// The `meaning` text: the `shape` text with every member's hole left out, and so
-    /// every node left with no content, and each identifier leaf written as `write`
-    /// says. A container's `meaning` covers its shell alone: its members, their number
-    /// and their order do not reach it.
-    pub(crate) fn meaning_text(&self, write: Write) -> Result<String, OverBudget> {
-        let text = self.walk_without_members(write, String::new());
+    /// The `meaning` text: the `shape` text with every member's hole and every node of
+    /// a kind in `binds` left out, and so every node left with no content, and each
+    /// identifier leaf written as `write` says. A container's `meaning` covers its shell
+    /// alone: its members, their number and their order do not reach it; nor does any
+    /// import statement.
+    pub(crate) fn meaning_text(
+        &self,
+        binds: &[String],
+        write: Write,
+    ) -> Result<String, OverBudget> {
+        let text = self.walk_without_members(binds, write, String::new());
         self.spent().map(|()| text)
     }
 
@@ -754,6 +772,7 @@ impl<'a, 't> Walker<'a, 't> {
     pub(crate) fn meaning_hash(
         &self,
         version: u32,
+        binds: &[String],
         write: Write,
         trailer: &[String],
     ) -> Result<Hash, OverBudget> {
@@ -761,7 +780,7 @@ impl<'a, 't> Walker<'a, 't> {
         let mut h = hasher(&config.name, config.normalization_version, Flavor::Meaning);
         h.update(version.to_string().as_bytes());
         h.update(&[0]);
-        let mut h = self.walk_without_members(write, h);
+        let mut h = self.walk_without_members(binds, write, h);
         for item in trailer {
             h.update(&[0]);
             h.update(item.as_bytes());
@@ -769,13 +788,16 @@ impl<'a, 't> Walker<'a, 't> {
         self.spent().map(|()| h.finalize().into())
     }
 
-    /// [`Walker::walk_writing`] into `sink` with the holes of every member left out, as
-    /// [`Walker::shape_without`] leaves out some.
-    fn walk_without_members<S: Sink>(&self, write: Write, sink: S) -> S {
+    /// [`Walker::walk_writing`] into `sink` with the holes of every member and the
+    /// nodes of the kinds in `binds` left out, as [`Walker::shape_without`] leaves out
+    /// some holes.
+    fn walk_without_members<S: Sink>(&self, binds: &[String], write: Write, sink: S) -> S {
         let mut sink = LeaveOut::new(sink);
         *self.without.borrow_mut() = self.holes.values().copied().collect();
+        *self.left_out_kinds.borrow_mut() = binds.to_vec();
         self.walk_writing(write, &mut sink);
         self.without.borrow_mut().clear();
+        self.left_out_kinds.borrow_mut().clear();
         sink.finish()
     }
 
@@ -973,6 +995,7 @@ impl<'a, 't> Walker<'a, 't> {
         match step {
             Step::Skip => {}
             Step::Hole(h) if self.without.borrow().contains(&h) => sink.left_out(),
+            Step::LeftOut => sink.left_out(),
             Step::Hole(h) => {
                 if state.holes_written.insert(h) {
                     sink.item();

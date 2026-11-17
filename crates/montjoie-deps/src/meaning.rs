@@ -14,9 +14,12 @@ use crate::graph::{DefId, Graph, TreeFile, Use};
 /// The version of the `meaning` hash, in its header.
 pub const MEANING_VERSION: u32 = 1;
 
-/// One hash per definition, index for index with `graph.defs`. Under `renames`, a leaf
-/// written as text (`Use::Text`, `Use::Unresolved`) whose text is a key of `renames.names`
-/// is written as its replacement.
+/// One hash per definition, index for index with `graph.defs`. `binds` must be the kinds
+/// `graph` was built under: the nodes of those kinds are left out of every `meaning`
+/// text, and the names in them ([`Use::Binds`]) with them, so that an import statement
+/// says nothing a use of the name it binds does not (design 8.4, 8.5). Under `renames`,
+/// a leaf written as text (`Use::Text`, `Use::Unresolved`) whose text is a key of
+/// `renames.names` is written as its replacement.
 ///
 /// `files` must be the files `graph` was built from, in the same order
 /// ([`GraphDef::file`](crate::GraphDef::file) indexes them); this panics when their
@@ -30,6 +33,7 @@ pub const MEANING_VERSION: u32 = 1;
 pub fn meanings(
     files: &[TreeFile],
     graph: &Graph,
+    binds: &[String],
     renames: Option<&Renames>,
 ) -> Result<Vec<Hash>, OverBudget> {
     check_files(files, graph);
@@ -50,13 +54,24 @@ pub fn meanings(
         let first = *members.first().expect("a component has a member");
         let recursive = members.len() > 1 || graph.uses[first as usize].contains(&first);
         if !recursive {
-            let hash = text(files, graph, first, &BTreeSet::new(), &meaning, renames)?;
+            let hash = text(
+                files,
+                graph,
+                first,
+                &BTreeSet::new(),
+                &meaning,
+                binds,
+                renames,
+            )?;
             meaning[first as usize] = Some(hash);
             continue;
         }
         let mut local = Vec::with_capacity(members.len());
         for &d in &members {
-            local.push((d, text(files, graph, d, &members, &meaning, renames)?));
+            local.push((
+                d,
+                text(files, graph, d, &members, &meaning, binds, renames)?,
+            ));
         }
         let distinct: Vec<Hash> = local
             .iter()
@@ -107,20 +122,22 @@ fn check_files(files: &[TreeFile], graph: &Graph) {
 
 /// The hash of definition `d` with each of its names written by what it is, a reference
 /// to a member of `fellow` as a placeholder and to any other definition as its
-/// `meaning`, which `meaning` already holds.
+/// `meaning`, which `meaning` already holds. The nodes of the kinds in `binds` are left
+/// out, and so the names in them are neither written nor in the trailer.
 fn text(
     files: &[TreeFile],
     graph: &Graph,
     d: DefId,
     fellow: &BTreeSet<DefId>,
     meaning: &[Option<Hash>],
+    binds: &[String],
     renames: Option<&Renames>,
 ) -> Result<Hash, OverBudget> {
     let def = &graph.defs[d as usize];
     let names = &graph.names[d as usize];
     let parsed = files[def.file as usize].parsed;
     let source = parsed.source();
-    let mut written = names.written.iter();
+    let mut written = names.written.iter().filter(|(_, u)| *u != Use::Binds);
     let mut write = |range: Range<usize>| -> Written {
         let (at, u) = written
             .next()
@@ -134,21 +151,29 @@ fn text(
     let trailer: Vec<String> = names
         .hidden
         .iter()
+        .filter(|u| **u != Use::Binds)
         .map(|u| form(u, fellow, meaning).unwrap_or_else(|| "t".to_string()))
         .collect();
-    let hash = parsed.meaning_hash(def.index as usize, MEANING_VERSION, &mut write, &trailer)?;
+    let hash = parsed.meaning_hash(
+        def.index as usize,
+        MEANING_VERSION,
+        binds,
+        &mut write,
+        &trailer,
+    )?;
     assert!(
         written.next().is_none(),
-        "the walk writes every name the graph has"
+        "the walk writes every name the graph has outside the nodes that bind"
     );
     Ok(hash.expect("a definition of the graph is one of its file"))
 }
 
 /// How a name that is not written as its text is written; `None` for one that is. A
-/// reference writes its targets sorted, not in address order.
+/// reference writes its targets sorted, not in address order. A name that binds is never
+/// written.
 fn form(u: &Use, fellow: &BTreeSet<DefId>, meaning: &[Option<Hash>]) -> Option<String> {
     Some(match u {
-        Use::Binds => "b".to_string(),
+        Use::Binds => unreachable!("a name that binds is left out of the meaning"),
         Use::Local(n) => format!("l{n}"),
         Use::Outside(s) => format!("o{s}"),
         Use::Defs(targets) => {

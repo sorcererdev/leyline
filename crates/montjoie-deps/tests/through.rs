@@ -736,3 +736,96 @@ fn a_class_that_gains_a_method_and_whose_base_was_edited_is_listed_under_the_bas
         }
     );
 }
+
+const AB: &str = "def f():\n    return 1\n\n\ndef g():\n    return 2\n";
+const EXPLICIT: &str = "from a import f, g\n\n\ndef h():\n    return f() + g()\n";
+const STAR: &str = "from a import *\n\n\ndef h():\n    return f() + g()\n";
+/// Refers to the module `m` by name.
+const MODULE_USER: &str = "import m\n\n\ndef k():\n    return m.h()\n";
+
+/// A module whose import lines were rewritten, explicit names against `*`, every use
+/// resolving to the same definitions: the module is in the diff's `changed` list, and
+/// its users, in a file that did not change, are compared and not listed.
+#[test]
+fn a_module_whose_imports_were_rewritten_lists_none_of_its_users() {
+    let user = [("c.py", "m", 2, "m.py"), ("c.py", "h", 1, "m.py:h")];
+    let explicit = [
+        user[0],
+        user[1],
+        ("m.py", "f", 2, "a.py:f"),
+        ("m.py", "g", 2, "a.py:g"),
+    ];
+    let star = [
+        user[0],
+        user[1],
+        ("m.py", "f", 1, "a.py:f"),
+        ("m.py", "g", 1, "a.py:g"),
+    ];
+    let r = run(
+        &Tree {
+            files: &[("a.py", AB), ("m.py", EXPLICIT), ("c.py", MODULE_USER)],
+            refs: &explicit,
+        },
+        &Tree {
+            files: &[("a.py", AB), ("m.py", STAR), ("c.py", MODULE_USER)],
+            refs: &star,
+        },
+    );
+    let changed: Vec<&str> = r.diff.changed.iter().map(|c| c.address.as_str()).collect();
+    assert_eq!(changed, ["m.py"]);
+    r.assert_compared("m.py:h", "m.py:h");
+    r.assert_compared("c.py:k", "c.py:k");
+    r.assert_compared("c.py", "c.py");
+    assert_eq!(r.through, nothing());
+}
+
+/// The same text of a user, its use resolved elsewhere because an import line now
+/// names another module: it is listed, under the new target when that is added or
+/// changed, and unattributed when it is neither.
+#[test]
+fn a_use_that_resolves_elsewhere_after_an_import_change_is_listed() {
+    let user = |module: &str| format!("from {module} import f\n\n\ndef g():\n    return f()\n");
+    let (from_a, from_b) = (user("a"), user("b"));
+    let calls = |module: &'static str| -> [Ref<'static>; 1] {
+        [(
+            "c.py",
+            "f",
+            2,
+            if module == "a" { "a.py:f" } else { "b.py:f" },
+        )]
+    };
+    let ends = |b_after: &str| {
+        run(
+            &Tree {
+                files: &[("a.py", F), ("b.py", F_EDITED), ("c.py", &from_a)],
+                refs: &calls("a"),
+            },
+            &Tree {
+                files: &[("a.py", F), ("b.py", b_after), ("c.py", &from_b)],
+                refs: &calls("b"),
+            },
+        )
+    };
+    // `b.py:f` did not change: the use resolves elsewhere, and no change explains it.
+    let r = ends(F_EDITED);
+    r.assert_compared("c.py:g", "c.py:g");
+    assert_eq!(
+        r.through,
+        Through {
+            total: 1,
+            causes: Vec::new(),
+            unattributed: vec![at("c.py:g", false)],
+        }
+    );
+    // `b.py:f` changed too: it is the cause.
+    let r = ends("def f():\n    return 3\n");
+    r.assert_compared("c.py:g", "c.py:g");
+    assert_eq!(
+        r.through,
+        Through {
+            total: 1,
+            causes: vec![cause("b.py:f", vec![at("c.py:g", true)])],
+            unattributed: Vec::new(),
+        }
+    );
+}
