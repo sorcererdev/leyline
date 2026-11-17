@@ -1,6 +1,7 @@
 # Engine milestone 1, part 3: the dependency half
 
-Date: 17 November 2026. Status: **draft, waiting for the owner's approval**.
+Date: 17 November 2026. Status: **approved by the owner on 17 November 2026**. The plan is
+`docs/plans/2026-11-17-engine-m1-part3-dependency-half.md`.
 
 This part builds section 8 of `docs/design/2026-11-14-engine-m1-lineage-and-diff.md`
 (the main design). Section numbers without a file name refer to that document. Where
