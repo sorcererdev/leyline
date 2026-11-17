@@ -1,0 +1,384 @@
+# Held-out labelled lineage facts for the httpx corpus (target/corpora/httpx).
+# Same meaning of `continues`, `created` and `deleted` as the tuning file
+# (httpx-lineage-facts.toml): `continues` is "the same definition, carried
+# over"; `created` is new and continuing nothing (`from = ""`); `deleted` is
+# gone with nothing continuing it (`to = ""`). Every fact here is a function,
+# method or class, and every `continues` fact is one whose address changed
+# (renamed, moved, or both).
+#
+# `edited` (on `continues` only): "yes" when the definition's own text differs
+# between the parent and the commit by more than its own name on its
+# `def`/`class` line; "no" when the text is otherwise identical.
+#
+# How they were chosen, with no regard to what any tool answers:
+# - Only commits with exactly one parent whose hash starts with 8..f, walked in
+#   ascending order of hash (`git rev-list --no-merges HEAD | sort`). A script
+#   skipped commits in which no function or class address both disappeared and
+#   appeared; every other commit was read as a diff, in order, until the quotas
+#   were full (24 continues: 12 edited, 12 not; 8 created; 8 deleted). The walk
+#   stopped at be774980, position 342 of 708.
+# - At most two facts per commit. Where a commit offered more, the kinds were
+#   taken in the order deleted, created, edited continues, unedited continues,
+#   and within a kind the first qualifying definition in diff order (files in
+#   the diff's order, definitions top to bottom). Two facts of one kind come
+#   from a commit only when it offered no other kind with an open quota; the
+#   second is then the first definition of the next file in the diff, or the
+#   next definition in the same file when there is no other file.
+# - `created` and `deleted` were taken only where the same commit also removed
+#   or added another definition of the same kind in the same file, or in the
+#   file its neighbours moved to or from, so that a careless reader could be
+#   tempted to link the two.
+# - Judgement calls were passed over: splits, merges, a helper inlined into its
+#   caller, and replacements that could be read either as the old definition
+#   rewritten or as a new one in its place.
+# - No definition that is a `from` or `to` in the tuning file is used.
+# - Every address was listed by `montjoie-defs defs --at <rev>` (`from` at the
+#   commit's parent, `to` at the commit), never read off the source.
+#
+# How to check one by hand, with the clone open:
+#   git -C target/corpora/httpx show --stat -M <commit>
+#   git -C target/corpora/httpx show -M <commit> -- <from path> <to path>
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "82dc6f32f864d26677df8fc61249a7fc74c687e8"
+from = "httpx/api.py:request"
+to = "httpx/_api.py:request"
+edited = "no"
+note = "R098 httpx/api.py -> httpx/_api.py; the file's only hunk rewrites four import lines at the top (.auth -> ._auth, .client -> ._client, .config -> ._config, .models -> ._models); the function is not in any hunk"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "82dc6f32f864d26677df8fc61249a7fc74c687e8"
+from = "httpx/auth.py:Auth"
+to = "httpx/_auth.py:Auth"
+edited = "no"
+note = "R098 httpx/auth.py -> httpx/_auth.py; the file's only hunk rewrites three import lines (.exceptions, .models, .utils gain an underscore); the class is not in any hunk"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "83a85189c79708b732d04e7b906e388fb0fbde94"
+from = "httpx/_utils.py:normalize_header_key"
+to = "httpx/_models.py:_normalize_header_key"
+edited = "yes"
+note = "moved, renamed and edited: def normalize_header_key(value, lower, encoding) is removed from _utils.py and def _normalize_header_key(key, encoding) is added to _models.py with the same docstring (\"Coerce str/bytes into a strictly byte-wise HTTP header key.\"); the `lower` parameter is dropped and the body becomes one return; the import of the old name in _models.py is removed and its callers in Headers.__init__ switch to the new name"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "83a85189c79708b732d04e7b906e388fb0fbde94"
+from = "httpx/_utils.py:normalize_header_value"
+to = "httpx/_models.py:_normalize_header_value"
+edited = "no"
+note = "moved and renamed: the nine lines of def normalize_header_value(value, encoding) removed from _utils.py are added to _models.py as def _normalize_header_value with the signature, docstring and body identical; only the leading underscore is new"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "83fc0921c175f47607f864678b0b0bba4dbb0413"
+from = "httpx/concurrency/trio.py:_or_inf"
+to = "httpx/concurrency/trio.py:none_as_inf"
+edited = "no"
+note = "renamed in place: -def _or_inf(value: typing.Optional[float]) -> float: / +def none_as_inf(value: typing.Optional[float]) -> float: with the one-line body left as context; every call site in the file changes to the new name"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "84731c8be5ba682b04f9456a177430b8315f3188"
+from = "httpx/utils.py:get_netrc_login"
+to = "httpx/utils.py:get_netrc"
+edited = "yes"
+note = "renamed in place and edited: -def get_netrc_login(host: str) -> Optional[Tuple[str, str, str]] / +def get_netrc() -> Optional[netrc.netrc]; the search over NETRC_FILES is left as context, and the last two lines (build netrc_info, return its authenticators(host)) become return netrc.netrc(str(netrc_path)); the import in client.py is renamed to match"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "86263fa073aa97cc4f11026e9ca81bef12599f1b"
+from = "httpcore/api.py:request"
+to = ""
+note = "httpcore/api.py is deleted (D) and no module-level request function exists after the commit. The rest of the file, class PoolManager, reappears in the new httpcore/pool.py as ConnectionPool, whose method `request` (same name, nearly the same signature) carries on PoolManager.request, not this function; pool.py also gains new functions (acquire_connection, get_ssl_context, ...)"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "86263fa073aa97cc4f11026e9ca81bef12599f1b"
+from = ""
+to = "httpcore/datastructures.py:URL"
+note = "new class URL (urlsplit wrapper with scheme/netloc/path/... properties) at the top of the new file httpcore/datastructures.py; no URL class existed before the commit. The file otherwise receives class Response from the deleted httpcore/models.py (its only class, so that address is removed), carried over with two one-line edits"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "8627b628639f10de88d6760b736095b066f8e7d3"
+from = "httpcore/backends/sync.py:SyncResponse.__repr__"
+to = ""
+note = "httpcore/backends/sync.py is deleted and class SyncResponse reappears in httpcore/models.py with its other methods, but without a __repr__; the same hunk adds new SyncResponse methods (url, request, encoding, is_redirect, raise_for_status) and moves the neighbouring Response.__repr__ a few lines down"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "8627b628639f10de88d6760b736095b066f8e7d3"
+from = ""
+to = "httpcore/models.py:SyncResponse.url"
+note = "new property: the SyncResponse added to httpcore/models.py has def url(self) -> Optional[URL] between protocol and headers; the SyncResponse removed with httpcore/backends/sync.py had no such method, and lost its __repr__ in the same move"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "86a0eb0268bdc4beeb90d8136546233cd8401b0e"
+from = "httpx/concurrency/asyncio/backend.py:TCPStream"
+to = "httpx/concurrency/asyncio.py:TCPStream"
+edited = "yes"
+note = "R079 httpx/concurrency/asyncio/backend.py -> httpx/concurrency/asyncio.py; inside class TCPStream the hunks change __init__ to take stream_reader and stream_writer instead of stream, and replace self.stream with self.stream_reader / self.stream_writer in get_http_version, read, write_no_block, write, is_connection_dropped and close"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "86a0eb0268bdc4beeb90d8136546233cd8401b0e"
+from = "httpx/concurrency/asyncio/backend.py:ssl_monkey_patch"
+to = "httpx/concurrency/asyncio.py:ssl_monkey_patch"
+edited = "no"
+note = "R079 httpx/concurrency/asyncio/backend.py -> httpx/concurrency/asyncio.py; the hunks before class TCPStream touch only the imports, and ssl_monkey_patch appears only as hunk context"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "876e722b2419047e518ace030f2c9505df960049"
+from = ""
+to = "httpx/_exceptions.py:LocalProtocolError"
+note = "new class LocalProtocolError(ProtocolError) added below ProtocolError, which stays at its address with a reworded docstring; the same file's diff removes class InvalidURL(RequestError) further down (it becomes an alias of the also-new UnsupportedProtocol)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "89a8100b6c1f2cf97f16bd7d3594211be88fbc93"
+from = "tests/client/test_auth.py:MockDispatch"
+to = "tests/client/test_auth.py:MockTransport"
+edited = "no"
+note = "renamed in place: -class MockDispatch(httpcore.AsyncHTTPTransport): / +class MockTransport(httpcore.AsyncHTTPTransport): with the class body untouched; every other hunk in the file is a call site (dispatch=MockDispatch() -> transport=MockTransport())"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "89a8100b6c1f2cf97f16bd7d3594211be88fbc93"
+from = "tests/client/test_cookies.py:MockDispatch"
+to = "tests/client/test_cookies.py:MockTransport"
+edited = "no"
+note = "renamed in place: -class MockDispatch(httpcore.AsyncHTTPTransport): / +class MockTransport(httpcore.AsyncHTTPTransport): with the class body untouched; the file's other hunks are call sites in the tests"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "8a29a0a1ad6b9eafce34f810c61b43bb00440448"
+from = ""
+to = "httpcore/models.py:URL.fragment"
+note = "four added lines insert a new property def fragment(self) -> str between URL.query and URL.hostname, with nothing removed around it; further down the same file the method Request._auto_headers loses its address (renamed build_headers)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "8a29a0a1ad6b9eafce34f810c61b43bb00440448"
+from = "httpcore/models.py:Request._auto_headers"
+to = "httpcore/models.py:Request.build_headers"
+edited = "yes"
+note = "renamed in place and edited: -def _auto_headers(self) -> List[Tuple[bytes, bytes]]: / +def build_headers(self, init_headers) -> Headers:; the has_host / has_content_length / has_accept_encoding scan stays as context, the local `headers` is renamed auto_headers, and the return becomes Headers(auto_headers + init_headers); the call in Request.__init__ changes to match"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "8c84210555294ce10c681edae2df71627095a4e9"
+from = ""
+to = "tests/models/test_headers.py:test_copy_headers_method"
+note = "new test: the hunk replaces the line def test_copy_headers(): with def test_copy_headers_method(): plus a new body calling headers.copy(), then adds def test_copy_headers_init(): above the old body (httpx.Headers(headers)), which is left as context; so the old test continues as test_copy_headers_init and this one is new"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "8c84210555294ce10c681edae2df71627095a4e9"
+from = "tests/models/test_headers.py:test_copy_headers"
+to = "tests/models/test_headers.py:test_copy_headers_init"
+edited = "no"
+note = "renamed in place: the old body (headers_copy = httpx.Headers(headers) and its two asserts) is unchanged hunk context under the added line def test_copy_headers_init():; the new test_copy_headers_method inserted just above has a different body (headers.copy())"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "8e36f2bc685dfbe43cd7503bc1c422a6ed6e05a5"
+from = "tests/test_config.py:test_load_ssl_config_verify_env_file"
+to = ""
+note = "the parametrized test over SSL_CERT_FILE / SSL_CERT_DIR is removed with its decorator and whole body, and no test of those variables remains in the file; the same diff adds test_load_ssl_with_keylog (SSLKEYLOGFILE), test_SSLContext_repr and others"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "8e36f2bc685dfbe43cd7503bc1c422a6ed6e05a5"
+from = ""
+to = "httpx/_config.py:SSLContext.__repr__"
+note = "new method on the new class SSLContext(ssl.SSLContext), returning \"<SSLContext(verify=...)>\"; the class SSLConfig removed in the same hunk had no __repr__, while its methods load_ssl_context, load_ssl_context_no_verify, load_ssl_context_verify, _create_default_ssl_context and _load_client_certs are all removed"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "8e4a8a1c73f60fe5754f95b308beaa725cb8791d"
+from = ""
+to = "tests/models/test_url.py:test_url_copywith_netloc"
+note = "new test: the hunk replaces the line def test_url_copywith_for_userinfo(): with def test_url_copywith_netloc(): plus a new body (copy_with(netloc=\"example.net:444\")), then adds def test_url_copywith_userinfo_subcomponents(): above the old userinfo body, which is left as context; so the old test continues under that name and this one is new"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "8e4a8a1c73f60fe5754f95b308beaa725cb8791d"
+from = "httpx/_models.py:URL.full_path"
+to = "httpx/_models.py:URL.raw_path"
+edited = "yes"
+note = "renamed in place and edited: -def full_path(self) -> str: / +def raw_path(self) -> bytes: between URL.query and URL.fragment; the body keeps its shape (path, then += \"?\" + query, then return) but reads self._uri_reference directly, gains a docstring and returns path.encode(\"ascii\")"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "8fd5b71016c10dd266a058966f3ff3843e3ce9c6"
+from = "httpx/_client.py:StreamContextManager.__init__"
+to = ""
+note = "the whole class StreamContextManager (__init__, __enter__, __exit__, __aenter__, __aexit__) is removed from the end of httpx/_client.py and nothing named or shaped like its constructor is added; the same diff adds two functions to the file, Client.stream and AsyncClient.stream, which take over from the removed BaseClient.stream"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "926a55a84f0add72f689182c5ca64b4135829907"
+from = "httpx/_config.py:SSLConfig.__eq__"
+to = ""
+note = "the six lines of def __eq__(self, other) are removed from class SSLConfig with nothing put in their place (load_ssl_context follows __init__ directly afterwards); the same diff adds the module-level function create_ssl_context above the class"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "926a55a84f0add72f689182c5ca64b4135829907"
+from = ""
+to = "tests/test_config.py:test_create_ssl_context_with_get_request"
+note = "new test (httpx.get(server.url, verify=context), assert 200) added where test_ssl_repr and test_ssl_eq are removed; those two asserted repr(SSLConfig) and SSLConfig equality, which the commit drops, and share nothing with the new body"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "92fbe5fd87143e67cc22a54d69a5d3b3e75abea3"
+from = "httpx/exceptions.py:StreamException"
+to = "httpx/exceptions.py:StreamError"
+edited = "yes"
+note = "renamed in place and edited: -class StreamException(Exception): / +class StreamError(HTTPError): with the docstring left as context (the base class changes as well as the name); its subclasses StreamConsumed, ResponseNotRead and ResponseClosed switch base to StreamError"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "9409900898f40ed855e9c7a7664b7e068599a07d"
+from = "httpx/_exceptions.py:RedirectError"
+to = ""
+note = "class RedirectError(HTTPError) (\"Base class for HTTP redirect errors.\") is removed and the name does not appear in the file afterwards; its subclasses are re-based (TooManyRedirects(RequestError), NotRedirectResponse(Exception)). The same diff adds class TransportError(RequestError), another small docstring-only base class, and puts class RequestError(Exception) where HTTPError stood"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "966550b342b5fca28ab515016a77d31a5ab06c4c"
+from = "tests/models/test_requests.py:test_cannot_access_content_without_read"
+to = "tests/models/test_requests.py:test_cannot_access_streaming_content_without_read"
+edited = "yes"
+note = "renamed in place and edited: the async test and its @pytest.mark.asyncio line become def test_cannot_access_streaming_content_without_read():, the request is built from a streaming body instead of json=, and the closing with pytest.raises(httpx.RequestNotRead): request.content is left as context"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9ab607d8a3316ee2456b74219ed882d486304714"
+from = "tests/test_http2.py:test_http2"
+to = "tests/test_http2.py:test_http2_get_request"
+edited = "yes"
+note = "renamed in place and edited: -async def test_http2(): / +async def test_http2_get_request(): under the same decorator; still one GET to http://example.org through MockServer, now inside async with and asserting the echoed JSON instead of b\"Hello, world!\"; the POST and multiple-request tests added after it are new"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9b8f5af7596ab2208375a4d26b5b585d51b82b01"
+from = "httpx/_exceptions.py:ResponseClosed"
+to = "httpx/_exceptions.py:StreamClosed"
+edited = "yes"
+note = "renamed, moved up within the file and edited: class ResponseClosed(StreamError) leaves the end of the stream exceptions and class StreamClosed(StreamError) appears after StreamConsumed with the same docstring; the message in __init__ is reworded (\"response content ... the request has been closed\" -> \"content ... the stream has been closed\"); the hierarchy comment at the top swaps the names"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9b8f5af7596ab2208375a4d26b5b585d51b82b01"
+from = "httpx/_exceptions.py:ResponseClosed.__init__"
+to = "httpx/_exceptions.py:StreamClosed.__init__"
+edited = "yes"
+note = "the constructor follows its class from ResponseClosed to StreamClosed: same def __init__(self) -> None: and super().__init__(message), with the message string reworded (\"response content ... the request has been closed\" -> \"content ... the stream has been closed\")"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9c7c2ace99ce6732377e18d35bcdca1a8f1d37e4"
+from = "tests/utils.py:MockTransport"
+to = "httpx/_transports/mock.py:MockTransport"
+edited = "yes"
+note = "moved and edited: class MockTransport(httpcore.SyncHTTPTransport, httpcore.AsyncHTTPTransport) is removed from tests/utils.py and added, line for line, as the new file httpx/_transports/mock.py; the only change inside the class is httpx.Request( -> Request( in request and arequest"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9c7c2ace99ce6732377e18d35bcdca1a8f1d37e4"
+from = "tests/utils.py:MockTransport.__init__"
+to = "httpx/_transports/mock.py:MockTransport.__init__"
+edited = "no"
+note = "moved with its class from tests/utils.py to the new httpx/_transports/mock.py; the two lines def __init__(self, handler: Callable) -> None: / self.handler = handler are identical on the removed and added sides"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a284d0b2ea1867f9fe7fbd985d8ff4b00c9afdc2"
+from = "tests/client/test_cookie_handling.py:MockDispatch"
+to = "tests/client/test_cookies.py:MockDispatch"
+edited = "no"
+note = "R100 tests/client/test_cookie_handling.py -> tests/client/test_cookies.py: a pure file rename with no content change"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a284d0b2ea1867f9fe7fbd985d8ff4b00c9afdc2"
+from = "tests/client/test_cookie_handling.py:MockDispatch.send"
+to = "tests/client/test_cookies.py:MockDispatch.send"
+edited = "no"
+note = "R100 tests/client/test_cookie_handling.py -> tests/client/test_cookies.py: a pure file rename with no content change"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a3392c6ea7e887b23c1a9250b58ff11c7ea652df"
+from = "tests/client/test_client.py:test_merge_url"
+to = "tests/client/test_client.py:test_merge_absolute_url"
+edited = "yes"
+note = "renamed in place and edited: -def test_merge_url(): / +def test_merge_absolute_url(): with the client line and the final assert not request.url.is_ssl as context; the requested URL gains a trailing slash and the scheme assert becomes a whole-URL assert; the three test_merge_relative_url* tests added after it are new"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a89d4ad625aedeb1164e309acae4febb06b8cf5c"
+from = "httpx/_client.py:BaseClient.get_proxy_map"
+to = "httpx/_client.py:BaseClient._get_proxy_map"
+edited = "no"
+note = "renamed in place: -    def get_proxy_map( / +    def _get_proxy_map( is the only changed line of the method; its callers in Client.__init__ and AsyncClient.__init__ change to self._get_proxy_map(proxies, trust_env)"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "acb5e6ac500fbe172f5958f480866da719aeb858"
+from = "tests/models/test_responses.py:test_json_without_specified_encoding_decode_error"
+to = ""
+note = "the whole test (mock.patch of guess_json_utf, expecting json.decoder.JSONDecodeError) is removed, along with the unittest.mock import; nothing in the file patches or expects that error afterwards. The same hunk adds test_json_with_specified_charset and renames test_json_without_specified_encoding to test_json_without_specified_charset"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "be774980cea4cadb205a53a6bda3a2d40bfd9086"
+from = "tests/test_responses.py:test_stream_response"
+to = ""
+note = "the fifteen-line test (non-streaming response read through response.stream()) is removed with its decorator and nothing is put in its place; the same diff adds test_response and test_streaming_response to the file, which are the neighbouring test_request and test_read_streaming_response renamed in place (their bodies stay as context)"

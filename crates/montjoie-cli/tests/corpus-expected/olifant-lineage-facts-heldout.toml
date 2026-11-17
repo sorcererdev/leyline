@@ -1,0 +1,376 @@
+# Held-out labelled lineage facts for the Olifant corpus (target/corpora/olifant),
+# in the format of crates/montjoie-cli/tests/corpus-expected/olifant-lineage-facts.toml
+# (`continues`, `created`, `deleted` as defined there; `from` is an address at
+# the commit's parent, `to` an address at the commit). Every fact has
+# `set = "held-out"`. A `continues` fact also has `edited`: "yes" when the
+# definition's code changed in that commit beyond its own name, "no" when its
+# text is the same apart from its own name.
+#
+# How they were chosen (from the diffs alone; no lineage, diff or index tool
+# was run, and no commit was picked by its message):
+# - Commits: the 453 with exactly one parent whose hash starts with 8..f, taken
+#   in ascending order of hash (`git rev-list --no-merges HEAD | sort`). A
+#   script over `git diff -M <commit>^ <commit>` set aside the commits that
+#   remove no definition line and rename no source file (they cannot hold a
+#   renamed, moved or deleted definition, nor a created one beside a removal);
+#   the 40 left were read in full, in order. All 453 were walked.
+# - Quota: 24 continues (12 edited, 12 not), 8 created, 8 deleted; at most two
+#   facts from one commit. Reached: 11 edited and 12 unedited continues,
+#   8 created, 8 deleted (39 facts): the commits ran out one edited continues
+#   short.
+# - A `continues` fact is one whose address changed (renamed, moved, or both).
+#   A `created` fact was taken only where the same commit removed (or renamed
+#   away, or moved) another definition of the same kind in the same file, or
+#   moved one into the file; a `deleted` fact only where the same commit added
+#   another definition of the same kind to the same file.
+# - Within a commit, where more than two facts were open: edited continues
+#   first, then unedited continues, then deleted, then created (the scarcer
+#   kinds first); within a kind, the first in diff order. A kind whose quota
+#   was full was passed over.
+# - Left out: any definition that is a `from` or `to` in the existing fact
+#   file; any replacement that could be read either way (the old definition
+#   rewritten, or a new one in its place), and a created or deleted fact that
+#   hangs on such a reading; a local `where` function lifted to the top level;
+#   a continues fact whose only change besides its name is in its doc comment
+#   (whether that is an edit is a judgement).
+# - Every address was listed by `montjoie-defs defs --at <rev>` (at `<commit>^`
+#   for `from`, at `<commit>` for `to`), never read from the source by eye.
+#
+# How to check one by hand, with the clone open:
+#   git -C target/corpora/olifant show --stat -M <commit>
+#   git -C target/corpora/olifant diff -M <commit>^ <commit> -- <from path> <to path>
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "87d03e65a76fbf124cfe3b474fc992cbbab64fd6"
+from = "src/Olifant/Language/Check.hs:checkLocks"
+to = "src/Olifant/Language/Check.hs:checkSlots"
+edited = "yes"
+note = "renamed in place and edited: the global table of per-key locks; the three lines `{-# NOINLINE checkLocks #-}`, `checkLocks :: MVar (Map Text (MVar ()))`, `checkLocks = unsafePerformIO (newMVar M.empty)` become the same three for checkSlots, its type now `MVar (Map Text [MVar ()])` (a list of slots per key), the body unchanged; its one user (oneAtATime, rewritten as inSlot) reads it under the new name"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "87d03e65a76fbf124cfe3b474fc992cbbab64fd6"
+from = ""
+to = "src/Olifant/Language/Check.hs:slotsPerKey"
+note = "new in Check.hs: `slotsPerKey :: Int`, `slotsPerKey = 4`, how many checks of one key run at once. The same hunk removes oneAtATime (rewritten as inSlot, which reads this number) and renames checkLocks to checkSlots; neither was a number, and nothing in the parent held this value"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "943976a5c3b5c39d957470a43fb8742cb002b7d3"
+from = ""
+to = "src/Olifant/Server/Block.hs:defEnds"
+note = "new in Server/Block.hs: `defEnds :: Text -> Bool`, whether a def line ends its signature (its last character a `:`, a trailing comment aside). Before, testAt and existingParts each wrote the test inline (`\":\" `T.isSuffixOf` T.strip (lineAt d)`); no definition held it. The same commit removes testSpanIn from this file (the lines of a test by name: `Text -> Text -> Maybe (Int, Int)`), which is unrelated"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "943976a5c3b5c39d957470a43fb8742cb002b7d3"
+from = ""
+to = "src/Olifant/Server/Block.hs:idParts"
+note = "new in Server/Block.hs: `idParts :: TestId -> (Maybe Text, Text)`, a test id's class and name (split on `::`), used by the new defLineOf and defLineBy. The same commit removes testSpanIn from this file, which searched a text for a def by name; idParts reads no text and continues nothing"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "9cd959243e78e9e3845359bb90568aa38ba36a7b"
+from = ""
+to = "src/Olifant/Language/Diagnostics.hs:missing"
+note = "new in Diagnostics.hs: `missing f c ps = MissingPatterns f c ps Nothing`, a constructor helper for the record's new fourth field (missingType). The same commit moves enclosingFunction out of Elm.hs into this file as declarationAt (identical body), so a function arrives here beside it; `missing` builds a record and continues nothing"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "9cd959243e78e9e3845359bb90568aa38ba36a7b"
+from = ""
+to = "src/Olifant/Language/Elm.hs:elmSupport"
+note = "new in Elm.hs: `elmSupport :: CompilerSupport`, a record of the Elm functions (supportParse = parseElmReport, supportPattern = qualifyPattern, supportFunction = declarationAt). The same commit removes enclosingFunction from Elm.hs and its export list (elmSupport takes its place there); that function's body reappears unchanged as declarationAt in Diagnostics.hs, so elmSupport continues nothing"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9d5aa54438f44903016862e76b8820adf1b87448"
+from = "src/Olifant/LspSpec.hs:draftSpec"
+to = "src/Olifant/LspSpec.hs:conjureSpec"
+edited = "yes"
+note = "renamed in place and edited: `draftSpec :: Spec` / `draftSpec = describe \"olifant/draft\" $ do` become conjureSpec / `describe \"olifant/conjure\"`; inside, the temp directory name (\"olifant-draft\" -> \"olifant-conjure\") and the request's method (`Proxy \"olifant/draft\"` -> `\"olifant/conjure\"`) change, the rest of the body is unchanged context; its call in `spec` is renamed too"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "9d5aa54438f44903016862e76b8820adf1b87448"
+from = "src/Olifant/Server/Draft.hs:fill"
+to = "src/Olifant/Server/Conjure.hs:fill"
+edited = "yes"
+note = "moved by the file rename (git: rename from Server/Draft.hs to Server/Conjure.hs, similarity 85%) and edited: same name and signature; in its body `poStance = DraftStance` becomes `ConjureStance` and two error strings change (\"the draft made no hole\" -> \"the conjure made no hole\", \"the model gave no draft: \" -> \"the model gave no conjure: \")"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a07b14f0d7df6c12810e8fe760d0738eac9b4a33"
+from = "src/Olifant/Cli.hs:upstreamOf"
+to = "src/Olifant/LanguageInit.hs:readUpstream"
+edited = "yes"
+note = "moved, renamed and edited: upstreamOf is removed from Cli.hs and readUpstream added at the end of LanguageInit.hs with the same doc comment (plus a sentence) and the same body (queries/*.scm and the licence read from the checkout); the label is now a parameter instead of being built from url and sha in a `where`, the candidates list is inlined, and the .scm test uses takeExtension. The one call site changes from `upstreamOf url sha ...` to `LI.readUpstream (url <> \" @\" <> T.take 7 sha) ...`"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "a4dcae626439768966e0e89e1fa2570330dcdddd"
+from = "src/Olifant/Language/TreeSitter.hs:grammarTable"
+to = ""
+note = "removed from TreeSitter.hs with the compiled-in grammars: `grammarTable :: [(Text, FunPtr (IO (Ptr TSLanguage)))]` and the `foreign import ccall \"&tree_sitter_rust\"` lines it listed go; its users now call loadGrammar (capturesIO: `lookup g grammarTable` -> `loadGrammar g`). The functions the commit adds to this file (loadableGrammar, hasLoadableGrammar, queryError) take a Language or a Grammar and are no table of parsers"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "a4dcae626439768966e0e89e1fa2570330dcdddd"
+from = "src/Olifant/Language/TreeSitter.hs:grammars"
+to = ""
+note = "removed from TreeSitter.hs: `grammars :: [(Text, FunPtr (IO (Ptr TSLanguage)), Text)]`, each compiled-in grammar with its parser and vendored version (haskell, python, rust); the parsers' foreign imports are removed in the same hunk and a grammar is now built and loaded at run time. Nothing added in the file (loadableGrammar, hasLoadableGrammar, queryError) lists grammars"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a6d9ca5b7f5f0f24b2cec85fff387bffc71242f2"
+from = "src/Olifant/Server/Conjure.hs:servicePaths"
+to = "src/Olifant/Server/ConjureScan.hs:servicePaths"
+edited = "yes"
+note = "moved and edited: removed from Server/Conjure.hs, added at the end of Server/ConjureScan.hs (and to its export list; Conjure.hs now imports it) with the same name, signature and body, except the last line's `length parts >= length segs + 2` is now `+ 1`, and the doc comment's last sentence says so"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "a6d9ca5b7f5f0f24b2cec85fff387bffc71242f2"
+from = ""
+to = "src/Olifant/Server/ConjureScan.hs:siblingsOf"
+note = "new in Server/ConjureScan.hs, added just above servicePaths (which moves there from Server/Conjure.hs in the same commit): `siblingsOf :: Language -> FilePath -> [FilePath] -> [FilePath]`, the files beside a unit less itself and the test files. Before, serviceFacts in Conjure.hs computed this inline in two `let`/bind lines; no definition held it, and it is not servicePaths (whose body arrives intact below it)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a95a04fe394cf493aa77bd0c06f8e872e1bb3f41"
+from = "src/Olifant/Language/Process.hs:runBytes"
+to = "src/Olifant/Process.hs:runBytes"
+edited = "no"
+note = "moved by the file rename, untouched: git shows rename from Language/Process.hs to Process.hs, similarity 97%, and the file's only changed line is `module Olifant.Language.Process (runBytes) where` -> `module Olifant.Process (runBytes) where`"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "b06549d8fe18daa8476b4da378ef980b112f3af8"
+from = "src/Olifant/Recognize/Ask.hs:noRecognizer"
+to = ""
+note = "removed from Recognize/Ask.hs and its export list with the Recognizer type it built (`noRecognizer = Recognizer (\\_ cands -> pure (map (const Unsure) cands))`): recognition now asks the shared Decider. The two functions the commit adds to the file (candidatesOf, recognizeQuestion) list candidates and build a question; neither is a recogniser that always answers unsure"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "b06549d8fe18daa8476b4da378ef980b112f3af8"
+from = "src/Olifant/Recognize/Ask.hs:decodeVerdicts"
+to = ""
+note = "removed from Recognize/Ask.hs and its export list: `decodeVerdicts :: [GeneratorId] -> Text -> Either Text [Verdict]` parsed the model's JSON answer; the Verdict type and the aeson imports go with it, and both its callers (curlRecognizer in this file, recordedRecognizer in Server/Recognize.hs) are deleted too. The functions added to the file (candidatesOf, recognizeQuestion) decode nothing"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "b325542df8b3dbd510dac329d47046524e69bebe"
+from = "src/Olifant/Generation/FillPhase.hs:isImport"
+to = "src/Olifant/Generation/FillPhase.hs:matches"
+edited = "no"
+note = "renamed in place, body untouched: `isImport :: Text -> Text -> Bool` / `isImport re l = maybe False (`matchTest` T.unpack (T.strip l)) (makeRegexM (T.unpack re) :: Maybe Regex)` become the same two lines with the name `matches`; its callers (splitImports, addImports) call `matches re l`"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "b325542df8b3dbd510dac329d47046524e69bebe"
+from = ""
+to = "src/Olifant/Generation/FillPhase.hs:merging"
+note = "new in FillPhase.hs, added right after `matches` (isImport renamed, body identical): `merging :: ImportMerge -> Text -> Maybe (Text, [Text])`, the module and names of an import line by the new `[import_merge]` pattern (the ImportMerge type is new in Adapter.hs in the same commit). It is not isImport, whose two lines survive as `matches`"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "b42a42b2a9a8f04c4e4fdc2749934a8d30dce03e"
+from = "src/Olifant/Server/Claims.hs:checkQuestion"
+to = ""
+note = "removed from Server/Claims.hs and its export list: `checkQuestion :: LineContext -> UnitRef -> Text -> D.Question` built the typed `plan-check` choice (right / wrong / elsewhere); its only caller, checkClaim, is removed in the same hunk, as are the Olifant.Decide imports. The functions the commit adds to the file (lineKey, retryAfter, queued) build no question"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "b42a42b2a9a8f04c4e4fdc2749934a8d30dce03e"
+from = "src/Olifant/Server/Claims.hs:Work"
+to = ""
+note = "a type, removed from Server/Claims.hs and its export list: `data Work = ResolveAndCheck Line | ResolveOnly Line | WriteAnchor Line ClaimEntry | CheckAgain Line ClaimEntry`, with the two functions over it (passWork, workLine). The types the commit adds to the file are records of other things (CheckRecord: a stored check; Failure: a failed check and when; SentenceEntry: what is known of a sentence); none lists kinds of work"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "b4555d831fe8ee63ccf6c25302437e8d56d0752c"
+from = "src/Olifant/Generation/Planner.hs:decideEdits"
+to = "src/Olifant/Generation/Planner.hs:decideItems"
+edited = "yes"
+note = "renamed in place and edited: the module's export and the signature line change from `decideEdits :: [RenderedEdit] -> ...` to `decideItems :: [PlanItem] -> ...` (same remaining arguments and result); the fold and `finish` stay, the old `step` guards and its RenderedCreate/RenderedInsert cases are kept in place as a local `decideEdit` (changed only in that PlannedEdit gains a path argument), and a new PlanRequire case is added before them. The doc comment is the old one, extended"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "b4555d831fe8ee63ccf6c25302437e8d56d0752c"
+from = "src/Olifant/Generation/Planner.hs:RenderedEdit"
+to = "src/Olifant/Generation/Render.hs:RenderedEdit"
+edited = "no"
+note = "a type, moved untouched: `data RenderedEdit = RenderedCreate FilePath Text OnExists | RenderedInsert FilePath Text Text` (with its inner comment) is removed from Planner.hs and appears character for character in the new file Render.hs; Planner.hs now imports it (`import Olifant.Generation.Render (RenderedEdit (..), renderedPath)`)"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "b69fd5b10ab629b31f0659deb22df69b4483f3f7"
+from = "src/Olifant/Server/Stub.hs:classAt"
+to = ""
+note = "removed from Server/Stub.hs and its export list: `classAt :: Text -> Int -> Maybe (Text, Int)`, the Python class enclosing a line, found by indentation; its one call (stubWith's fallback) is replaced by unitAround from Server/Unit.hs, which asks the language's units instead, and its re-export from Server.hs and its examples in ServerSpec.hs go. The functions added to Stub.hs (testNameIn, unitWordsOf, uniqueAmong) are about test names, not classes"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "b69fd5b10ab629b31f0659deb22df69b4483f3f7"
+from = "src/Olifant/Server/Stub.hs:belowDecorators"
+to = ""
+note = "removed from Server/Stub.hs and its export list: `belowDecorators :: Text -> Int -> Int`, a decorator line standing for the def below it; its one call (`line = belowDecorators moduleText line0` in stubWith) is removed, with its re-export from Server.hs and its examples in ServerSpec.hs. The functions added to Stub.hs (testNameIn, unitWordsOf, uniqueAmong) map names to names; none maps a line to a line"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "b7a1ab5b3d4cc88e4229cc6fd0f65721ede9d518"
+from = "src/Olifant/Server/BlockMoves.hs:touches"
+to = "src/Olifant/Server/Block.hs:touches"
+edited = "no"
+note = "moved untouched: `touches :: Text -> Text -> (Int, Int) -> Bool`, its doc comment and its body are removed from the end of Server/BlockMoves.hs and added character for character to Server/Block.hs, where its new caller spanEdited is"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "b7a1ab5b3d4cc88e4229cc6fd0f65721ede9d518"
+from = ""
+to = "src/Olifant/Server/Block.hs:spanEdited"
+note = "new in Server/Block.hs, added just above `touches` (which arrives from Server/BlockMoves.hs in the same commit): `spanEdited :: ServerState -> FilePath -> Project -> Block -> IO (Maybe Text)`, the block's file now when the change since the last test touches its span. Its three lines were inline in spanEdit (BlockMoves.hs), which now calls it; no definition held them, and it is not `touches`, whose body arrives intact below it"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "b7a69dc7a3aa24181daf86a531d483787fd30234"
+from = "src/Olifant/Server/Tests.hs:testAtIn"
+to = "src/Olifant/Language/TestUnits.hs:testAtIn"
+edited = "yes"
+note = "moved and edited: removed from the end of Server/Tests.hs, added to Language/TestUnits.hs (and its export list) with the same name, the same signature `Language -> Text -> Int -> Maybe Text` and the same doc comment opening; the body changes from a `case langTest lang of` over testAtBy to `testAtOver (testUnitsOf lang text) text`. Tests.hs now imports it: `import Olifant.Language.TestUnits (testAtIn, testLineIn)`"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "b7a69dc7a3aa24181daf86a531d483787fd30234"
+from = "src/Olifant/Server/Tests.hs:testLineIn"
+to = "src/Olifant/Language/TestUnits.hs:testLineIn"
+edited = "yes"
+note = "moved and edited, beside testAtIn: removed from Server/Tests.hs, added to Language/TestUnits.hs with the same name, the same signature `Language -> Text -> Text -> Maybe Int` and the same doc comment opening; the body changes from a `case langTest lang of` over testLineBy to `testLineOver (testUnitsOf lang text)`"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "bdd8a5e01a189081e5bf117e7aa09a48589c2af9"
+from = "src/Olifant/Language/Adapter.hs:TestCandidate"
+to = "src/Olifant/Language/Adapter.hs:CommandCandidate"
+edited = "yes"
+note = "a type, renamed in place and edited: `data TestCandidate = TestCandidate {tcWhen :: [Text], tcCommand :: [Text], tcContext :: Maybe [Text]}` becomes `data CommandCandidate = CommandCandidate {ccWhen ..., ccCommand ..., ccContext ...}`: same three fields and types, the field prefix tc -> cc; the export list, the testCandidates field's type and the loader (`TestCandidate <$> ...` -> `CommandCandidate <$> ...`) follow"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "c473ae934231f3dbd68d084aa0a0a513d5a48450"
+from = "src/Olifant/Lsp.hs:stubbed"
+to = "src/Olifant/Lsp.hs:stubAnswer"
+edited = "yes"
+note = "renamed in place and edited: the signature and first equation change only in the name (stubbed -> stubAnswer), both call sites in `handlers` follow, and one body line changes: `stubDrafted job` becomes `stubDrafted job testFile`"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "c5108b4050061ea517e4090ff8494da3c85ee511"
+from = "packs/python-htmx/fixtures/app/src/bistro/booking/ports/id_generator/sequential_id_generator.py:SequentialIdGenerator"
+to = "packs/python-htmx/fixtures/app/src/bistro/booking/ports/id_generator/in_memory_id_generator.py:InMemoryIdGenerator"
+edited = "no"
+note = "a Python class, renamed with its file, body untouched: git shows rename from sequential_id_generator.py to in_memory_id_generator.py; the hunk changes the module docstring (not the class's) and the line `class SequentialIdGenerator:` -> `class InMemoryIdGenerator:`; its two methods are unchanged context"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "c5108b4050061ea517e4090ff8494da3c85ee511"
+from = "packs/python-htmx/fixtures/app/src/bistro/booking/ports/id_generator/sequential_id_generator.py:SequentialIdGenerator.__init__"
+to = "packs/python-htmx/fixtures/app/src/bistro/booking/ports/id_generator/in_memory_id_generator.py:InMemoryIdGenerator.__init__"
+edited = "no"
+note = "a method, carried by its class's rename (SequentialIdGenerator -> InMemoryIdGenerator) and the file's (sequential_id_generator.py -> in_memory_id_generator.py): `def __init__(self) -> None:` / `self._n = 0` are unchanged context lines of the rename's one hunk"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "db6644d14307ec12551ce98786696bea6d493612"
+from = "src/Olifant/GeneratorTesting.hs:replayFiller"
+to = "src/Olifant/Fill.hs:replayFiller"
+edited = "no"
+note = "moved untouched: `replayFiller :: Monad m => Map Text Text -> Filler m`, its doc comment and its body are removed from GeneratorTesting.hs and added character for character at the end of Fill.hs (and to its export list); GeneratorTesting.hs now imports it from Olifant.Fill"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "e2111764cf7c314f78c21d955ddf3f260624110d"
+from = "src/Olifant/Server/Loop.hs:gitText"
+to = "src/Olifant/Server/Plans.hs:gitText"
+edited = "no"
+note = "moved untouched: `gitText :: FilePath -> [String] -> IO (Maybe Text)`, its doc comment and its body are removed from Server/Loop.hs and added character for character to Server/Plans.hs (after gitOut) and its export list"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "f8c8530c1bf5e8a4fa63774d22934bc269f61126"
+from = "src/Olifant/Server/Loop.hs:testFacts"
+to = "src/Olifant/Server/LoopTests.hs:testFacts"
+edited = "no"
+note = "moved untouched: `testFacts :: [Line] -> Int -> [(Text, TestState)] -> Maybe Text -> [Fact]`, its doc comment and its body (from `testFacts ls row states fp = case drop row ls of` to `in rewrites ++ tick ++ untick ++ note`) are removed from Server/Loop.hs and appear character for character in the new file Server/LoopTests.hs"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "f8c8530c1bf5e8a4fa63774d22934bc269f61126"
+from = "src/Olifant/Server/Loop.hs:checkbox"
+to = "src/Olifant/Server/LoopTests.hs:checkbox"
+edited = "no"
+note = "moved untouched, with testFacts (its caller): `checkbox :: Text -> Text -> Text -> Text`, its doc comment and its body are removed from Server/Loop.hs and appear character for character in the new file Server/LoopTests.hs"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "fa9c4bc1cb64be7ff5688e0ea2629279b5961544"
+from = "src/Olifant/Recognize.hs:Change"
+to = "src/Olifant/Recognize/Types.hs:Change"
+edited = "no"
+note = "a type, moved untouched: `data Change = Change {chPath :: FilePath, chText :: Text}` with its doc comment and deriving line is removed from Recognize.hs and appears character for character in the new file Recognize/Types.hs, which exports it"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "fa9c4bc1cb64be7ff5688e0ea2629279b5961544"
+from = "src/Olifant/Recognize.hs:Band"
+to = "src/Olifant/Recognize/Types.hs:Band"
+edited = "no"
+note = "a type, moved untouched: `data Band = Offer | Hint` with its doc comment and deriving line is removed from Recognize.hs and appears character for character in the new file Recognize/Types.hs, which exports it"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "ffa3c6325c5e62b8618c6b37737a291d2a3b3910"
+from = "src/Olifant/Server/Block.hs:defAbove"
+to = "src/Olifant/Server/Block.hs:defLineAbove"
+edited = "yes"
+note = "renamed in place and edited: `defAbove :: Int -> Text -> Maybe Text` (the name of the def at or above a line) becomes, on the same lines, `defLineAbove :: Int -> Text -> Maybe (Int, Text)` (its line and name); the body is the same list comprehension over `reverse (take line ...)` of `map defName (T.lines text)`, now zipped with line numbers; its one caller (siteAt) takes `snd <$>` and `fst <$>` of the result"

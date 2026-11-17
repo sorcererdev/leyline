@@ -1186,8 +1186,9 @@ fn fact_line(f: &Fact) -> String {
 }
 
 /// The facts per corpus: (corpus, tune facts, held-out facts). A held-out count of 0
-/// means no held-out file is expected.
-const FACT_COUNTS: [(&str, usize, usize); 2] = [("httpx", 30, 0), ("olifant", 32, 0)];
+/// means no held-out file is expected. Per corpus the acceptance bar is at least 90
+/// percent of the held-out facts correct: httpx 36 of 40, Olifant 36 of 39, so it is met.
+const FACT_COUNTS: [(&str, usize, usize); 2] = [("httpx", 30, 40), ("olifant", 32, 39)];
 
 /// The facts the engine does not answer correctly today, per corpus and set, as
 /// `fact_line` names them. Pinned so that a fact that starts passing, or one that
@@ -1204,6 +1205,48 @@ const PINNED_FAILURES: &[(&str, &str, &str)] = &[
         "tune",
         "64ddfb2 continues src/Olifant/Language/Captures.hs:nameIs -> \
          src/Olifant/Language/Captures.hs:nameMatcher",
+    ),
+    (
+        "httpx",
+        "held-out",
+        "83a8518 continues httpx/_utils.py:normalize_header_key -> \
+         httpx/_models.py:_normalize_header_key",
+    ),
+    (
+        "httpx",
+        "held-out",
+        "92fbe5f continues httpx/exceptions.py:StreamException -> \
+         httpx/exceptions.py:StreamError",
+    ),
+    (
+        "httpx",
+        "held-out",
+        "966550b continues tests/models/test_requests.py:test_cannot_access_content_without_read -> \
+         tests/models/test_requests.py:test_cannot_access_streaming_content_without_read",
+    ),
+    (
+        "httpx",
+        "held-out",
+        "9ab607d continues tests/test_http2.py:test_http2 -> \
+         tests/test_http2.py:test_http2_get_request",
+    ),
+    (
+        "olifant",
+        "held-out",
+        "87d03e6 continues src/Olifant/Language/Check.hs:checkLocks -> \
+         src/Olifant/Language/Check.hs:checkSlots",
+    ),
+    (
+        "olifant",
+        "held-out",
+        "b7a69dc continues src/Olifant/Server/Tests.hs:testAtIn -> \
+         src/Olifant/Language/TestUnits.hs:testAtIn",
+    ),
+    (
+        "olifant",
+        "held-out",
+        "b7a69dc continues src/Olifant/Server/Tests.hs:testLineIn -> \
+         src/Olifant/Language/TestUnits.hs:testLineIn",
     ),
 ];
 
@@ -1366,6 +1409,20 @@ fn labelled_facts_hold() {
 #[test]
 #[ignore]
 fn fresh_facts_are_well_formed() {
+    // The committed copies must be the frozen ones (skipped when another directory is used).
+    if std::env::var_os("MONTJOIE_HELDOUT_DIR").is_none() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
+        let out = Command::new("shasum")
+            .args(["-a", "256", "-c", "heldout.sha256"])
+            .current_dir(&dir)
+            .output()
+            .expect("shasum runs");
+        assert!(
+            out.status.success(),
+            "held-out fact files differ from heldout.sha256: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
     const QUOTA: &str = "24 continues (12 edited, 12 not), 8 created, 8 deleted";
     for (name, _) in CORPORA {
         let all = read_facts(name);
