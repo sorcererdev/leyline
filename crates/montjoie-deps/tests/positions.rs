@@ -166,6 +166,40 @@ fn columns_after_non_ascii() {
     assert_eq!(byte_range(b"ab", 0, 2, 1, Columns::Utf8), None);
 }
 
+/// A file of about a megabyte with 50,000 occurrences: each line is found from a table
+/// made once for the file, not by walking the lines before it, so this takes no time to
+/// speak of where walking took minutes.
+#[test]
+fn many_occurrences_in_a_large_file() {
+    const LINES: u32 = 50_000;
+    let line = "value_with_a_long_name = 1  # é and some more text\n";
+    let text = line.repeat(LINES as usize);
+    assert!(text.len() > 1_000_000, "{}", text.len());
+    let files = [("a.py", text.as_str())];
+    let index = Index {
+        tool: "t".to_string(),
+        tool_version: "1".to_string(),
+        documents: vec![Document {
+            path: "a.py".to_string(),
+            occurrences: (0..LINES)
+                .map(|n| occurrence(n, 0, 22, "local 1", false))
+                .collect(),
+        }],
+        multi_line: 0,
+    };
+    let p = positions_of(&index, &files);
+    assert_eq!(p.off_leaf, 0);
+    let names = &p.files[0].names;
+    assert_eq!(names.len(), LINES as usize);
+    let last = names.last().unwrap();
+    let start = line.len() * (LINES as usize - 1);
+    assert_eq!(last.range, start..start + 22);
+    assert_eq!(
+        &text.as_bytes()[last.range.clone()],
+        b"value_with_a_long_name"
+    );
+}
+
 #[test]
 fn what_is_not_there_is_counted() {
     let files = [("a.py", "f()\n")];

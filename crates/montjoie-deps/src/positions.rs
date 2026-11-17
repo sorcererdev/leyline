@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::index::{Columns, Index, IndexError, byte_range};
+use crate::index::{Columns, Index, IndexError, Lines};
 
 /// Where a symbol is defined: a byte range of a file. `0..0` is the file's module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,16 +98,21 @@ pub fn positions(
     unit: Columns,
     modules: &ModuleRule,
 ) -> Positions {
+    // Each document's source is loaded once, and the starts of its lines found once.
     let sources: BTreeMap<&str, Option<Vec<u8>>> = index
         .documents
         .iter()
         .map(|d| (d.path.as_str(), source(&d.path)))
         .collect();
-    let symbols = Symbols::of(index, &sources, unit, modules);
+    let lines: BTreeMap<&str, Option<Lines>> = sources
+        .iter()
+        .map(|(&path, text)| (path, text.as_deref().map(Lines::of)))
+        .collect();
+    let symbols = Symbols::of(index, &lines, unit, modules);
     let mut off_leaf = index.multi_line;
     let mut files: BTreeMap<&str, Vec<NameAt>> = BTreeMap::new();
     for document in &index.documents {
-        let text = &sources[document.path.as_str()];
+        let text = &lines[document.path.as_str()];
         let references = document
             .occurrences
             .iter()
@@ -118,7 +123,7 @@ pub fn positions(
         };
         let names = files.entry(&document.path).or_default();
         for o in references {
-            let Some(range) = byte_range(text, o.line, o.start, o.end, unit) else {
+            let Some(range) = text.byte_range(o.line, o.start, o.end, unit) else {
                 off_leaf += 1;
                 continue;
             };
@@ -165,7 +170,7 @@ struct Symbols<'a> {
 impl<'a> Symbols<'a> {
     fn of(
         index: &'a Index,
-        sources: &BTreeMap<&str, Option<Vec<u8>>>,
+        lines: &BTreeMap<&str, Option<Lines>>,
         unit: Columns,
         modules: &'a ModuleRule,
     ) -> Symbols<'a> {
@@ -191,9 +196,9 @@ impl<'a> Symbols<'a> {
                     symbols.module_files.entry(name).or_default().insert(path);
                     continue;
                 }
-                let range = sources[path]
+                let range = lines[path]
                     .as_ref()
-                    .and_then(|text| byte_range(text, o.line, o.start, o.end, unit));
+                    .and_then(|text| text.byte_range(o.line, o.start, o.end, unit));
                 if let Some(range) = range {
                     places.insert(Place {
                         path: path.to_string(),

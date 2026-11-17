@@ -127,7 +127,8 @@ fn one_line(
 /// The byte range in `source` of columns `start..end` on `line`; None when the line or a column is not there.
 ///
 /// Lines end at `\n`. A column is there when it falls between two characters of the
-/// line or at its end. Invalid UTF-8 counts one unit for each byte of it.
+/// line or at its end. Invalid UTF-8 counts one unit for each byte of it. For many
+/// occurrences of one file, [`Lines`] finds the line once instead of each time.
 pub fn byte_range(
     source: &[u8],
     line: u32,
@@ -135,18 +136,52 @@ pub fn byte_range(
     end: u32,
     unit: Columns,
 ) -> Option<Range<usize>> {
-    if start > end {
-        return None;
+    Lines::of(source).byte_range(line, start, end, unit)
+}
+
+/// The start of each line of a source, found once, so that [`Lines::byte_range`] costs
+/// the length of its own line and not that of the lines before it.
+pub(crate) struct Lines<'s> {
+    source: &'s [u8],
+    /// The byte where each line starts: 0, and one past each `\n`.
+    starts: Vec<usize>,
+}
+
+impl<'s> Lines<'s> {
+    pub(crate) fn of(source: &'s [u8]) -> Lines<'s> {
+        let mut starts = vec![0];
+        starts.extend(
+            source
+                .iter()
+                .enumerate()
+                .filter(|&(_, &b)| b == b'\n')
+                .map(|(i, _)| i + 1),
+        );
+        Lines { source, starts }
     }
-    let mut lines = source.split(|&b| b == b'\n');
-    let mut offset = 0usize;
-    for _ in 0..line {
-        offset += lines.next()?.len() + 1;
+
+    /// As [`byte_range`].
+    pub(crate) fn byte_range(
+        &self,
+        line: u32,
+        start: u32,
+        end: u32,
+        unit: Columns,
+    ) -> Option<Range<usize>> {
+        if start > end {
+            return None;
+        }
+        let line = usize::try_from(line).ok()?;
+        let offset = *self.starts.get(line)?;
+        let stop = self
+            .starts
+            .get(line + 1)
+            .map_or(self.source.len(), |next| next - 1);
+        let text = &self.source[offset..stop];
+        let start = offset + byte_of(text, start, unit)?;
+        let end = offset + byte_of(text, end, unit)?;
+        Some(start..end)
     }
-    let text = lines.next()?;
-    let start = offset + byte_of(text, start, unit)?;
-    let end = offset + byte_of(text, end, unit)?;
-    Some(start..end)
 }
 
 /// The byte offset in `line` of column `column`, if it falls between characters.
@@ -182,4 +217,62 @@ fn byte_of(line: &[u8], column: u32, unit: Columns) -> Option<usize> {
 
 fn is_continuation(byte: u8) -> bool {
     byte & 0b1100_0000 == 0b1000_0000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The byte range as it was found before [`Lines`]: by walking the lines before it.
+    fn by_walking(
+        source: &[u8],
+        line: u32,
+        start: u32,
+        end: u32,
+        unit: Columns,
+    ) -> Option<Range<usize>> {
+        if start > end {
+            return None;
+        }
+        let mut lines = source.split(|&b| b == b'\n');
+        let mut offset = 0usize;
+        for _ in 0..line {
+            offset += lines.next()?.len() + 1;
+        }
+        let text = lines.next()?;
+        let start = offset + byte_of(text, start, unit)?;
+        let end = offset + byte_of(text, end, unit)?;
+        Some(start..end)
+    }
+
+    #[test]
+    fn the_table_gives_what_walking_gives() {
+        // Mixed line endings, non-ASCII text, invalid UTF-8, an empty line and no final
+        // line ending.
+        let source = "a = 1\r\né = f(\"😀\"); g\n\n\rx\ry\r\n\u{1F600}z = \"ü\"\nend"
+            .as_bytes()
+            .iter()
+            .copied()
+            .chain([b'\n', b'q', 0xff, b'w'])
+            .collect::<Vec<u8>>();
+        let lines = Lines::of(&source);
+        let mut compared = 0;
+        for unit in [Columns::Utf8, Columns::Utf16, Columns::Utf32] {
+            for line in 0..10 {
+                for start in 0..20 {
+                    for end in 0..20 {
+                        let walked = by_walking(&source, line, start, end, unit);
+                        assert_eq!(
+                            lines.byte_range(line, start, end, unit),
+                            walked,
+                            "{unit:?} line {line} {start}..{end}"
+                        );
+                        assert_eq!(byte_range(&source, line, start, end, unit), walked);
+                        compared += usize::from(walked.is_some());
+                    }
+                }
+            }
+        }
+        assert!(compared > 100, "only {compared} ranges were there");
+    }
 }
