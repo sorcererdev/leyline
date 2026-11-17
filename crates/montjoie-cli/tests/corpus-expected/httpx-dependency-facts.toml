@@ -1,0 +1,367 @@
+# Dependency facts for httpx, written by reading the source.
+
+# --- function across modules ---
+[[fact]]
+from = "tests/models/test_whatwg.py:test_urlparse"
+to = "httpx/_urlparse.py:urlparse"
+cite = "tests/models/test_whatwg.py:30"
+kind = "function across modules"
+
+[[fact]]
+from = "tests/test_utils.py:test_get_environment_proxies"
+to = "httpx/_utils.py:get_environment_proxies"
+cite = "tests/test_utils.py:112"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_transports/default.py:HTTPTransport.__init__"
+to = "httpx/_config.py:create_ssl_context"
+cite = "httpx/_transports/default.py:153"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_urls.py:URL.__init__"
+to = "httpx/_urlparse.py:urlparse"
+cite = "httpx/_urls.py:117"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_client.py:Client._send_single_request"
+to = "httpx/_exceptions.py:request_context"
+cite = "httpx/_client.py:1013"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_models.py:Request.__init__"
+to = "httpx/_content.py:encode_request"
+cite = "httpx/_models.py:408"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_content.py:encode_content"
+to = "httpx/_utils.py:peek_filelike_length"
+cite = "httpx/_content.py:121"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_auth.py:BasicAuth._build_auth_header"
+to = "httpx/_utils.py:to_bytes"
+cite = "httpx/_auth.py:140"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_models.py:Request.__init__"
+to = "httpx/_multipart.py:get_multipart_boundary_from_content_type"
+cite = "httpx/_models.py:413"
+kind = "function across modules"
+
+[[fact]]
+from = "httpx/_client.py:BaseClient._get_proxy_map"
+to = "httpx/_utils.py:get_environment_proxies"
+cite = "httpx/_client.py:246"
+kind = "function across modules"
+
+# --- method through self ---
+[[fact]]
+from = "httpx/_urls.py:URL.copy_set_param"
+to = "httpx/_urls.py:URL.copy_with"
+cite = "httpx/_urls.py:343"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_auth.py:Auth.sync_auth_flow"
+to = "httpx/_auth.py:Auth.auth_flow"
+cite = "httpx/_auth.py:74"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_auth.py:DigestAuth._build_auth_header"
+to = "httpx/_auth.py:DigestAuth._get_client_nonce"
+cite = "httpx/_auth.py:271"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_multipart.py:MultipartStream.__init__"
+to = "httpx/_multipart.py:MultipartStream._iter_fields"
+cite = "httpx/_multipart.py:242"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_transports/base.py:BaseTransport.__exit__"
+to = "httpx/_transports/base.py:BaseTransport.close"
+cite = "httpx/_transports/base.py:24"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_client.py:BaseClient.build_request"
+to = "httpx/_client.py:BaseClient._merge_url"
+cite = "httpx/_client.py:366"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_client.py:Client.__init__"
+to = "httpx/_client.py:BaseClient._get_proxy_map"
+cite = "httpx/_client.py:686"
+kind = "method through self"
+
+[[fact]]
+from = "httpx/_client.py:AsyncClient.request"
+to = "httpx/_client.py:AsyncClient.send"
+cite = "httpx/_client.py:1540"
+kind = "method through self"
+
+[[fact]]
+from = "tests/conftest.py:TestServer.serve"
+to = "tests/conftest.py:TestServer.watch_restarts"
+cite = "tests/conftest.py:241"
+kind = "method through self"
+
+[[fact]]
+from = "tests/client/test_auth.py:DigestApp.__call__"
+to = "tests/client/test_auth.py:DigestApp.challenge_send"
+cite = "tests/client/test_auth.py:54"
+kind = "method through self"
+
+# --- method through a declared type ---
+[[fact]]
+from = "httpx/_auth.py:Auth.sync_auth_flow"
+to = "httpx/_models.py:Request.read"
+cite = "httpx/_auth.py:72"
+kind = "method through a declared type"
+
+[[fact]]
+from = "httpx/_transports/mock.py:MockTransport.handle_request"
+to = "httpx/_models.py:Request.read"
+cite = "httpx/_transports/mock.py:23"
+kind = "method through a declared type"
+
+[[fact]]
+from = "httpx/_config.py:Proxy.__init__"
+to = "httpx/_urls.py:URL.copy_with"
+cite = "httpx/_config.py:219"
+kind = "method through a declared type"
+
+[[fact]]
+from = "tests/models/test_cookies.py:test_cookies_update"
+to = "httpx/_models.py:Cookies.set"
+cite = "tests/models/test_cookies.py:26"
+kind = "method through a declared type"
+
+[[fact]]
+from = "tests/client/test_queryparams.py:test_client_queryparams_echo"
+to = "httpx/_client.py:Client.get"
+cite = "tests/client/test_queryparams.py:32"
+kind = "method through a declared type"
+
+[[fact]]
+from = "tests/models/test_url.py:test_url_join"
+to = "httpx/_urls.py:URL.join"
+cite = "tests/models/test_url.py:484"
+kind = "method through a declared type"
+
+[[fact]]
+from = "tests/models/test_queryparams.py:test_queryparams"
+to = "httpx/_urls.py:QueryParams.get_list"
+cite = "tests/models/test_queryparams.py:24"
+kind = "method through a declared type"
+
+[[fact]]
+from = "tests/models/test_headers.py:test_headers"
+to = "httpx/_models.py:Headers.get_list"
+cite = "tests/models/test_headers.py:16"
+kind = "method through a declared type"
+
+[[fact]]
+from = "tests/models/test_responses.py:test_raise_for_status"
+to = "httpx/_models.py:Response.raise_for_status"
+cite = "tests/models/test_responses.py:96"
+kind = "method through a declared type"
+
+[[fact]]
+from = "tests/test_auth.py:test_basic_auth"
+to = "httpx/_auth.py:Auth.sync_auth_flow"
+cite = "tests/test_auth.py:19"
+kind = "method through a declared type"
+
+# --- class instantiated or subclassed ---
+[[fact]]
+from = "httpx/_urlparse.py:urlparse"
+to = "httpx/_exceptions.py:InvalidURL"
+cite = "httpx/_urlparse.py:219"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_utils.py:URLPattern.__init__"
+to = "httpx/_urls.py:URL"
+cite = "httpx/_utils.py:172"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_config.py:Proxy.__init__"
+to = "httpx/_models.py:Headers"
+cite = "httpx/_config.py:211"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_transports/mock.py:MockTransport"
+to = "httpx/_transports/base.py:BaseTransport"
+cite = "httpx/_transports/mock.py:15"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_exceptions.py:ReadTimeout"
+to = "httpx/_exceptions.py:TimeoutException"
+cite = "httpx/_exceptions.py:146"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "tests/conftest.py:server"
+to = "tests/conftest.py:TestServer"
+cite = "tests/conftest.py:286"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_auth.py:BasicAuth"
+to = "httpx/_auth.py:Auth"
+cite = "httpx/_auth.py:126"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_config.py:DEFAULT_LIMITS"
+to = "httpx/_config.py:Limits"
+cite = "httpx/_config.py:247"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_client.py:USE_CLIENT_DEFAULT"
+to = "httpx/_client.py:UseClientDefault"
+cite = "httpx/_client.py:114"
+kind = "class instantiated or subclassed"
+
+[[fact]]
+from = "httpx/_transports/asgi.py:ASGIResponseStream"
+to = "httpx/_types.py:AsyncByteStream"
+cite = "httpx/_transports/asgi.py:55"
+kind = "class instantiated or subclassed"
+
+# --- module-level constant read ---
+[[fact]]
+from = "httpx/_client.py:ACCEPT_ENCODING"
+to = "httpx/_decoders.py:SUPPORTED_DECODERS"
+cite = "httpx/_client.py:121"
+kind = "module-level constant read"
+
+[[fact]]
+from = "httpx/_urlparse.py:urlparse"
+to = "httpx/_urlparse.py:MAX_URL_LENGTH"
+cite = "httpx/_urlparse.py:218"
+kind = "module-level constant read"
+
+[[fact]]
+from = "httpx/_models.py:_obfuscate_sensitive_headers"
+to = "httpx/_models.py:SENSITIVE_HEADERS"
+cite = "httpx/_models.py:134"
+kind = "module-level constant read"
+
+[[fact]]
+from = "httpx/_api.py:request"
+to = "httpx/_config.py:DEFAULT_TIMEOUT_CONFIG"
+cite = "httpx/_api.py:52"
+kind = "module-level constant read"
+
+[[fact]]
+from = "httpx/_config.py:Timeout.__init__"
+to = "httpx/_config.py:UNSET"
+cite = "httpx/_config.py:97"
+kind = "module-level constant read"
+
+[[fact]]
+from = "httpx/_transports/default.py:HTTPTransport.__init__"
+to = "httpx/_config.py:DEFAULT_LIMITS"
+cite = "httpx/_transports/default.py:143"
+kind = "module-level constant read"
+
+[[fact]]
+from = "tests/conftest.py:clean_environ"
+to = "tests/conftest.py:ENVIRONMENT_VARIABLES"
+cite = "tests/conftest.py:43"
+kind = "module-level constant read"
+
+[[fact]]
+from = "tests/client/test_auth.py:test_netrc_auth_credentials_exist"
+to = "tests/common.py:FIXTURES_DIR"
+cite = "tests/client/test_auth.py:242"
+kind = "module-level constant read"
+
+[[fact]]
+from = "tests/test_content.py:test_empty_content"
+to = "tests/test_content.py:method"
+cite = "tests/test_content.py:14"
+kind = "module-level constant read"
+
+[[fact]]
+from = "tests/common.py:FIXTURES_DIR"
+to = "tests/common.py:TESTS_DIR"
+cite = "tests/common.py:4"
+kind = "module-level constant read"
+
+# --- through a re-export or alias ---
+[[fact]]
+from = "httpx/_transports/default.py:_load_httpcore_exceptions"
+to = "httpx/_exceptions.py:HTTPError"
+cite = "httpx/_transports/default.py:74"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/test_api.py:test_get"
+to = "httpx/_api.py:get"
+cite = "tests/test_api.py:9"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/test_status_codes.py:test_status_code_value_lookup"
+to = "httpx/_status_codes.py:codes"
+cite = "tests/test_status_codes.py:11"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/test_config.py:test_load_ssl_config"
+to = "httpx/_config.py:create_ssl_context"
+cite = "tests/test_config.py:12"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/test_timeouts.py:test_read_timeout"
+to = "httpx/_config.py:Timeout"
+cite = "tests/test_timeouts.py:8"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/models/test_cookies.py:test_cookies"
+to = "httpx/_models.py:Cookies"
+cite = "tests/models/test_cookies.py:9"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/client/test_queryparams.py:test_client_queryparams_echo"
+to = "httpx/_transports/mock.py:MockTransport"
+cite = "tests/client/test_queryparams.py:30"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/models/test_queryparams.py:test_queryparams"
+to = "httpx/_urls.py:QueryParams"
+cite = "tests/models/test_queryparams.py:17"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/test_auth.py:test_basic_auth"
+to = "httpx/_auth.py:BasicAuth"
+cite = "tests/test_auth.py:15"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/client/test_redirects.py:ConsumeBodyTransport"
+to = "httpx/_transports/mock.py:MockTransport"
+cite = "tests/client/test_redirects.py:345"
+kind = "through a re-export or alias"

@@ -48,8 +48,36 @@ const SHOWN: usize = 20;
 const PROPERTY_CASES: usize = 5;
 
 /// The facts of the httpx fact file the engine is known to miss, as (from, to): pinned
-/// when the file is read from `corpus-expected/`.
-const PINNED_MISSING: &[(&str, &str)] = &[];
+/// when the file is read from `corpus-expected/`. These six are the facts the engine
+/// frozen for the measurement of 17 November missed, all of them names that the project
+/// re-exports through a star import and that the indexer points at a definition of
+/// another name (design section 8.3).
+const PINNED_MISSING: &[(&str, &str)] = &[
+    (
+        "tests/models/test_cookies.py:test_cookies_update",
+        "httpx/_models.py:Cookies.set",
+    ),
+    (
+        "tests/test_timeouts.py:test_read_timeout",
+        "httpx/_config.py:Timeout",
+    ),
+    (
+        "tests/models/test_cookies.py:test_cookies",
+        "httpx/_models.py:Cookies",
+    ),
+    (
+        "tests/client/test_queryparams.py:test_client_queryparams_echo",
+        "httpx/_transports/mock.py:MockTransport",
+    ),
+    (
+        "tests/models/test_queryparams.py:test_queryparams",
+        "httpx/_urls.py:QueryParams",
+    ),
+    (
+        "tests/client/test_redirects.py:ConsumeBodyTransport",
+        "httpx/_transports/mock.py:MockTransport",
+    ),
+];
 
 /// The seed of the edge sample (design section 9).
 const SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-1\0";
