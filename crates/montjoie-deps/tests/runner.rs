@@ -112,7 +112,7 @@ fn config_parses_pythons_file() {
         .collect();
     assert_eq!(
         write,
-        [("pyrightconfig.json", r#"{"pythonPlatform": "All"}"#)]
+        [("scip-pyrightconfig.json", r#"{"pythonPlatform": "All"}"#)]
     );
 }
 
@@ -183,6 +183,16 @@ fn config_refuses_an_unknown_key_and_fingerprints_the_bytes() {
     assert!(DepsConfig::parse(&format!("surprise = 1\n{text}")).is_err());
     let bad_columns = text.replace("columns = \"utf16\"", "columns = \"bytes\"");
     assert!(DepsConfig::parse(&bad_columns).is_err());
+    // `write` is required: left out, the file is refused; `write = []` writes nothing.
+    let table = text.find("[[write]]").expect("python writes a file");
+    let end = table
+        + text[table..]
+            .find("\n\n")
+            .expect("a blank line after the table");
+    let without = format!("{}{}", &text[..table], &text[end + 2..]);
+    assert!(DepsConfig::parse(&without).is_err());
+    let none = format!("write = []\n{without}");
+    assert!(DepsConfig::parse(&none).is_ok_and(|c| c.write.is_empty()));
     assert_eq!(DepsConfig::fingerprint(text), DepsConfig::fingerprint(text));
     assert_ne!(
         DepsConfig::fingerprint(text),

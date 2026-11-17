@@ -38,8 +38,9 @@ pub struct DepsConfig {
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
     pub helpers: Vec<Helper>,
     /// Files the engine writes at the root of the export before the indexer runs: its
-    /// configuration (design 8.2). The key may be left out, like `helpers`: a language
-    /// that lists none has an empty list.
+    /// configuration (design 8.2). The key is required, like `binds`: a language that
+    /// writes nothing says `write = []`, so that no configuration is ever left out by
+    /// omission.
     pub write: Vec<WriteFile>,
     /// How a module's symbol is matched to a file.
     pub modules: ModuleRule,
@@ -81,7 +82,6 @@ struct File {
     implied_members: Vec<String>,
     #[serde(default)]
     helpers: Vec<Helper>,
-    #[serde(default)]
     write: Vec<WriteFile>,
     modules: Modules,
 }

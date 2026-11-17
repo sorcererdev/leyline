@@ -46,12 +46,15 @@ program = "node"
 program_env = "MONTJOIE_NODE"
 
 # Files the engine writes at the root of the export before the indexer runs, with
-# exactly this text (design 8.2). The indexer looks for its configuration in the
-# directory it runs in and then in every directory above it; from the default store,
-# inside the repository's git directory, it would find the working tree's. This file
-# ends the search at the export, and makes the indexer follow every platform's branches.
+# exactly this text (design 8.2). Required: a language that writes nothing says
+# `write = []`. The indexer looks for its configuration in the directory it runs in and
+# then in every directory above it; from the default store, inside the repository's git
+# directory, it would find the working tree's. This file ends the search at the export,
+# and makes the indexer follow every platform's branches. It takes the name the indexer
+# looks for first, so that nothing of the tree can be found before it: a tree holding a
+# directory of that name cannot be exported.
 [[write]]
-path = "pyrightconfig.json"
+path = "scip-pyrightconfig.json"
 text = '{"pythonPlatform": "All"}'
 
 # How a module's symbol is recognised and matched to a file (design 8.3).

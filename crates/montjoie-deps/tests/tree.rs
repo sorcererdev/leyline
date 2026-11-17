@@ -512,11 +512,11 @@ fn the_indexer_finds_the_engines_configuration() {
     let commit = s.resolve(&s.repo.commit("sources"));
     let config = montjoie_deps::config_of(python()).unwrap();
     assert_eq!(config.write.len(), 1);
-    assert_eq!(config.write[0].path, "pyrightconfig.json");
+    assert_eq!(config.write[0].path, "scip-pyrightconfig.json");
     let expected = vec![
         ("a.py".to_string(), A.to_string()),
         (
-            "pyrightconfig.json".to_string(),
+            "scip-pyrightconfig.json".to_string(),
             r#"{"pythonPlatform": "All"}"#.to_string(),
         ),
         ("sub/c.py".to_string(), "x = 1\n".to_string()),
@@ -543,7 +543,27 @@ fn the_indexer_is_shown_only_the_source_files() {
         ("a.py".to_string(), A.to_string()),
         ("b.pyi".to_string(), stub.to_string()),
         (
-            "pyrightconfig.json".to_string(),
+            "scip-pyrightconfig.json".to_string(),
+            r#"{"pythonPlatform": "All"}"#.to_string(),
+        ),
+    ];
+    assert_eq!(seen_by_the_indexer(&s, &commit, &program, &seen), expected);
+}
+
+/// A directory of the tree under a configuration name the engine does not write is
+/// exported like any other: the engine's file is written beside it and the half is there.
+#[test]
+fn a_directory_named_like_another_configuration_is_exported() {
+    let s = Setup::new(&[]);
+    let seen = s.tools.path().join("seen");
+    let program = copier(&s, &[("a.py", A)], &seen);
+    s.repo.write("a.py", A).write("pyrightconfig.json/x.py", A);
+    let commit = s.resolve(&s.repo.commit("a directory"));
+    let expected = vec![
+        ("a.py".to_string(), A.to_string()),
+        ("pyrightconfig.json/x.py".to_string(), A.to_string()),
+        (
+            "scip-pyrightconfig.json".to_string(),
             r#"{"pythonPlatform": "All"}"#.to_string(),
         ),
     ];
@@ -555,14 +575,15 @@ fn the_indexer_is_shown_only_the_source_files() {
 #[test]
 fn a_written_file_the_export_holds_is_local() {
     let s = Setup::new(&[("k", index_ab())]);
-    s.repo.write("pyrightconfig.json/x.py", A);
+    s.repo.write("scip-pyrightconfig.json/x.py", A);
     let commit = s.commit_ab("k");
     let result = s.at(&commit, &Options::default(), true, None).unwrap();
     let Err(Unavailable::Local { reason }) = result else {
         panic!("{result:?}");
     };
     assert!(
-        reason.starts_with("the tree could not be exported: cannot write pyrightconfig.json: "),
+        reason
+            .starts_with("the tree could not be exported: cannot write scip-pyrightconfig.json: ",),
         "{reason}"
     );
     assert_eq!(s.runs(), 0);

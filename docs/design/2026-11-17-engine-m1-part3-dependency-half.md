@@ -179,7 +179,8 @@ Python it holds:
 - `alias`: the node kinds of an import alias, here `aliased_import` (8.3);
 - `implied_members`: `__init__` and `__new__` (8.4);
 - `write`: files the engine writes at the root of the export before the indexer runs
-  (its configuration).
+  (its configuration, `scip-pyrightconfig.json`); required, so that it is never left
+  out by omission.
 
 The exact keys are the builder's. The file's bytes are part of the cache key (8.6).
 
@@ -195,8 +196,10 @@ For a commit, the runner:
    file's `export` globs: for the indexed language the source files and their stubs),
    with `gix`, into a directory of its own under the store's directory, never the
    working tree. Submodules are not followed;
-4. runs the indexer there, isolated, and reads the index it writes;
-5. deletes the exported tree.
+4. writes there the files the data file's `write` lists: the engine's own configuration
+   of the indexer (below);
+5. runs the indexer there, isolated, and reads the index it writes;
+6. deletes the exported tree.
 
 **Isolation.** The spike's recipe was an empty virtual environment first on `PATH` plus
 `--environment` pointing at a file holding `[]`. The spike made the environment with
@@ -230,7 +233,7 @@ given a `pyrightconfig.json` or a `[tool.pyright]` table, the indexer assumes th
 platform it runs on and drops the references in other platforms' branches (3 of 5 in a
 three-way `sys.platform` test), and an `extraPaths` entry makes it read files outside the
 export. So no configuration file of the tree is in the export, and the index depends on
-the exported files and the indexer alone.
+the exported files, the indexer and the engine's own configuration alone.
 
 **The engine writes the indexer's configuration.** The indexer looks for its
 configuration in the directory it runs in and then in every directory above it. The
@@ -246,13 +249,20 @@ anywhere else (under another repository's `target/`, outside any repository, in 
 definitions from the default store and 616 from a store given with `--store`. So with the
 default store the dependency half of a commit depended on what was checked out, and read
 files outside the export. Every test used a store under `target/`, so none saw it.
-MEASURED fix: a file `pyrightconfig.json` holding `{"pythonPlatform": "All"}` at the root
+MEASURED fix: a file `scip-pyrightconfig.json` holding `{"pythonPlatform": "All"}` at the root
 of the export ends the search there. With it, the index made inside httpx's own `.git`
 equals the index made outside any repository with no configuration, document for document
 and occurrence for occurrence (60 documents), and a function that calls `g()` in each
 branch of `if sys.platform == "linux": ... elif sys.platform == "win32": ... else: ...`
 has its three references (with a file holding `{}` it has one: the indexer then assumes
-the platform it runs on). After the export and before the indexer runs, the engine
+the platform it runs on). The indexer looks for `scip-pyrightconfig.json` before
+`pyrightconfig.json`, so the engine's file takes the first name; a tree that holds a
+directory of that name cannot be exported, and its dependency half is unavailable. A
+directory of the tree named `pyrightconfig.json` is then harmless: MEASURED, with one
+holding a source file beside the engine's file, both files are indexed and the three
+references are there. (With the engine's file named `pyrightconfig.json`, an export
+holding a directory `scip-pyrightconfig.json` made the indexer index no file and exit 0
+with an empty index.) After the export and before the indexer runs, the engine
 writes into the export's root the files the data file's `write` lists, with exactly the
 text it gives; they are data, so they are part of the cache key through the data file's
 bytes. A path in `write` that is not relative and plain, or that the `export` globs could
@@ -737,6 +747,7 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
     group on httpx are tests whose names the index resolved at one release and not at
     the other.
 24. **The engine writes the indexer's configuration at the root of the export** (8.2),
+    as `scip-pyrightconfig.json`, the name the indexer looks for first,
     found at the freeze by running from the default store: without it the indexer
     searched the directories above the export, found the working tree's configuration
     and resolved imports against the working tree.
@@ -751,7 +762,7 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 | The Django project resolves poorly | Many silent misses there | Not a bar. The counts are reported, and the output always carries them |
 | Module shells still carry noise after the import rule | The category is too large to read | The demonstration's counts are looked at before the freeze; a rule change after that needs the owner. **Result (17 November, httpx `0.27.0`..`0.28.1`):** 616 definitions changed through a dependency, 491 under 39 causes (the module `httpx/__init__.py` none, the largest `Request.__init__` with 286) and 125 unattributed; the largest remaining group is definitions whose names resolve differently between the two releases because of the indexer's handling of star re-exports (8.3), 122 tests whose `httpx.X` names resolved at `0.27.0` and are distrusted at `0.28.1` |
 | A class with a large shell changes often | Many entries under one cause | They are grouped under that cause, with the count |
-| Where the store is changes the index | The dependency half of a commit depends on the working tree | Found at the freeze; **fixed (17 November): the engine's own configuration file ends the indexer's search; a test compares the default store with another, and dirties the working tree** |
+| Where the store is changes the index | The dependency half of a commit depends on the working tree | Found at the freeze; **fixed (17 November): the engine's own configuration file, `scip-pyrightconfig.json`, the name the indexer looks for first, ends the indexer's search; a test compares the default store with another, and dirties the working tree** |
 
 The spike's findings are written into this document before the rest is built.
 

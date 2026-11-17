@@ -787,12 +787,16 @@ fn httpx_two_export_paths_agree() {
     }
 }
 
-/// The first [`SHOWN`] test functions of httpx at the pinned commit, in address order,
-/// whose text contains `httpx.`: definitions whose names resolve through the package.
+/// [`SHOWN`] test functions of httpx at the pinned commit whose text contains `httpx.`:
+/// definitions whose names resolve through the package. The first two in address order
+/// from each of the first ten test files, in path order, that hold two such functions, so
+/// that the comparison spans files.
 fn httpx_test_functions(repo_dir: &Path) -> Vec<String> {
+    const FILES: usize = 10;
+    const PER_FILE: usize = SHOWN / FILES;
     let repo = Repo::discover(repo_dir).unwrap();
     let commit = repo.resolve(HTTPX_COMMIT).unwrap();
-    let mut found = Vec::new();
+    let mut by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for f in repo.files_at(&commit, &IgnoreSet::empty()).unwrap().files {
         if !(f.path.starts_with("tests/") && f.path.ends_with(".py")) {
             continue;
@@ -804,13 +808,24 @@ fn httpx_test_functions(repo_dir: &Path) -> Vec<String> {
             let text = &source[def.start_byte as usize..def.end_byte as usize];
             let uses_httpx = text.windows(6).any(|w| w == b"httpx.");
             if def.kind == "function" && own_name(defs, i).starts_with("test") && uses_httpx {
-                found.push(montjoie_lang::address(&f.path, &def.name));
+                by_file
+                    .entry(f.path.clone())
+                    .or_default()
+                    .push(montjoie_lang::address(&f.path, &def.name));
             }
         }
     }
-    found.sort();
-    found.truncate(SHOWN);
-    assert_eq!(found.len(), SHOWN, "too few test functions");
+    let found: Vec<String> = by_file
+        .into_values()
+        .filter(|addresses| addresses.len() >= PER_FILE)
+        .take(FILES)
+        .flat_map(|mut addresses| {
+            addresses.sort();
+            addresses.truncate(PER_FILE);
+            addresses
+        })
+        .collect();
+    assert_eq!(found.len(), SHOWN, "too few test files");
     found
 }
 
@@ -1919,6 +1934,26 @@ fn the_trees_own_configuration_is_not_used() {
     }
     assert_eq!(
         resolved_of(&configured, "a.py:f"),
+        resolved_of(&plain, "a.py:f")
+    );
+
+    // A directory of the tree named like a configuration file the engine does not write,
+    // holding a source file: it is exported and indexed, and changes nothing.
+    let beside = half_of(
+        &dir.join("platforms-directory"),
+        &[("a.py", platforms), ("pyrightconfig.json/b.py", "x = 1\n")],
+    );
+    let g = &beside.graph;
+    assert!(g.id("pyrightconfig.json/b.py").is_some());
+    let f = g.id("a.py:f").unwrap() as usize;
+    let to_g = g.names[f]
+        .written
+        .iter()
+        .filter(|(_, u)| *u == Use::Defs(vec![g.id("a.py:g").unwrap()]))
+        .count();
+    assert_eq!(to_g, 3, "every call of g is an edge: {:?}", g.names[f]);
+    assert_eq!(
+        resolved_of(&beside, "a.py:f"),
         resolved_of(&plain, "a.py:f")
     );
 

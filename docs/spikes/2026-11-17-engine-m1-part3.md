@@ -432,7 +432,7 @@ were counted that point into the index, at a symbol the index defines.
   tests to the working tree's files, not to the exported commit's.
 - `montjoie diff 0.27.0 0.28.1` on httpx: 206 definitions changed through a dependency
   from the default store, 616 from a store given with `--store`.
-- The fix: a file `pyrightconfig.json` at the root of the export ends the search. Holding
+- The fix: a configuration file at the root of the export ends the search. Holding
   `{"pythonPlatform": "All"}`, the index made inside httpx's own `.git` equals the index
   made outside any repository with no configuration, document for document and
   occurrence for occurrence (60 documents).
@@ -441,5 +441,19 @@ were counted that point into the index, at a symbol the index defines.
   configuration file, 1 with a file holding `{}` (the indexer then assumes the platform it
   runs on) and 3 with `{"pythonPlatform": "All"}`.
 
-So the engine writes `pyrightconfig.json` holding `{"pythonPlatform": "All"}` at the
-root of every export, from the language's data file (design 8.2).
+- The name: the indexer looks for `scip-pyrightconfig.json` before `pyrightconfig.json`.
+  With the engine's file named `pyrightconfig.json`, an export holding a directory named
+  `scip-pyrightconfig.json` (a tree can hold one, with a source file in it) made the
+  indexer log "Total Project Files 0" and write an empty index (110 bytes) with exit
+  status 0: the engine's configuration was defeated in silence. With the engine's file
+  named `scip-pyrightconfig.json` (export inside httpx's own `.git`): 2,668 references
+  after a dot in the tests point into the index (712 of them by another name, as
+  everywhere else); the index equals the one made outside any repository with no
+  configuration, document for document and occurrence for occurrence (60 documents); the
+  three-branch `sys.platform` function has its 3 references; and with a directory named
+  `pyrightconfig.json` holding a source file beside it, both files are indexed and the 3
+  references are still there.
+
+So the engine writes `scip-pyrightconfig.json` holding `{"pythonPlatform": "All"}` at
+the root of every export, from the language's data file (design 8.2). A tree that holds
+a directory of that name cannot be exported, and its dependency half is unavailable.
