@@ -1,0 +1,333 @@
+//! The reference graph of a tree: each name of each definition classified by what the
+//! index says it is (design 8.3, 8.4), and the edges from each definition to the
+//! definitions it refers to.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use montjoie_lang::{OverBudget, ParsedFile, address, container, own_name};
+
+use crate::positions::{NameAt, Place, Positions, What};
+
+/// A file of the tree, parsed.
+#[derive(Clone, Copy)]
+pub struct TreeFile<'a> {
+    pub path: &'a str,
+    pub parsed: &'a ParsedFile<'a>,
+}
+
+/// A definition of the graph: an index into [`Graph::defs`].
+pub type DefId = u32;
+
+/// A definition of a file of the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphDef {
+    /// The index of its file in the files given to [`graph`].
+    pub file: u32,
+    /// Its index among its file's definitions, the module being 0.
+    pub index: u32,
+    pub address: String,
+}
+
+/// What one name of a definition is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Use {
+    /// Inside a node that binds names: no use, whatever the index says.
+    Binds,
+    /// A local, numbered from 1 by its first occurrence in the definition.
+    Local(u32),
+    /// A reference to definitions, in address order; a container is followed by its
+    /// implied members, in address order.
+    Defs(Vec<DefId>),
+    /// A symbol the repository does not define: its package and descriptors.
+    Outside(String),
+    /// Defined in the repository, but not a definition of the tree; written as its text.
+    Text,
+    /// The index says nothing at it.
+    Unresolved,
+}
+
+/// The names of one definition, and what each is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefNames {
+    /// The names the `meaning` walk writes, in the order it writes them, by byte range.
+    pub written: Vec<(Range<usize>, Use)>,
+    /// The names it does not write, in source order.
+    pub hidden: Vec<Use>,
+    /// How many names, written or hidden.
+    pub names: u32,
+    /// How many of them are [`Use::Unresolved`].
+    pub unresolved: u32,
+}
+
+/// Every definition of a tree and what each refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Graph {
+    /// By path, then index in the file.
+    pub defs: Vec<GraphDef>,
+    /// Index for index with `defs`.
+    pub names: Vec<DefNames>,
+    /// The definitions each refers to, written or hidden: sorted, without duplicates. A
+    /// definition that refers to itself is in its own list.
+    pub uses: Vec<Vec<DefId>>,
+    /// The inverse of `uses`: sorted, without duplicates.
+    pub used_by: Vec<Vec<DefId>>,
+    /// The outside symbols each refers to: sorted, without duplicates.
+    pub outside: Vec<Vec<String>>,
+    /// Occurrences on no name of a definition: those `positions` counted, and those on
+    /// a range that is no name of any definition of the files given.
+    pub off_leaf: u32,
+}
+
+/// The graph of `files`, by what `positions` says, in any order of `files`: the
+/// definitions are ordered by path then index, and [`GraphDef::file`] says where in
+/// `files` each one's file is. Paths are distinct.
+///
+/// Each name of each definition (`ParsedFile::names` under `binds`) is, in this order:
+/// [`Use::Binds`] inside a node of a kind in `binds`; [`Use::Unresolved`] when no name
+/// of `positions` has exactly its range; a local or outside as the index says; for a
+/// symbol defined in the repository, the definitions whose own name is at one of its
+/// places, a module at `0..0` (a file not among `files` has none), else [`Use::Text`].
+/// A reference to a container also refers to its direct members whose own name is in
+/// `implied_members`.
+pub fn graph(
+    files: &[TreeFile],
+    positions: &Positions,
+    binds: &[String],
+    implied_members: &[String],
+) -> Result<Graph, OverBudget> {
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|&f| files[f].path);
+    let mut defs = Vec::new();
+    // The first definition of each file, by path.
+    let mut first: BTreeMap<&str, DefId> = BTreeMap::new();
+    for &f in &order {
+        let file = files[f];
+        first.insert(file.path, defs.len() as DefId);
+        for (i, def) in file.parsed.defs().defs.iter().enumerate() {
+            defs.push(GraphDef {
+                file: f as u32,
+                index: i as u32,
+                address: address(file.path, &def.name),
+            });
+        }
+    }
+    let targets = Targets::of(files, &order, &first, &defs, implied_members);
+    let mut names = Vec::with_capacity(defs.len());
+    let mut off_leaf = positions.off_leaf;
+    let by_path: BTreeMap<&str, &[NameAt]> = positions
+        .files
+        .iter()
+        .map(|p| (p.path.as_str(), p.names.as_slice()))
+        .collect();
+    for &f in &order {
+        let file = files[f];
+        let at: &[NameAt] = by_path.get(file.path).copied().unwrap_or_default();
+        let mut leaves: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for i in 0..file.parsed.defs().defs.len() {
+            let leaf_names = file.parsed.names(i, binds)?.unwrap_or_default();
+            leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
+            names.push(classify(&leaf_names, at, &targets));
+        }
+        off_leaf += at
+            .iter()
+            .filter(|n| !leaves.contains(&(n.range.start, n.range.end)))
+            .count() as u32;
+    }
+    // Names of files not among `files` are on no name of a definition.
+    let read: BTreeSet<&str> = files.iter().map(|f| f.path).collect();
+    off_leaf += positions
+        .files
+        .iter()
+        .filter(|p| !read.contains(p.path.as_str()))
+        .map(|p| p.names.len() as u32)
+        .sum::<u32>();
+    let mut uses = Vec::with_capacity(defs.len());
+    let mut outside = Vec::with_capacity(defs.len());
+    let mut used_by: Vec<BTreeSet<DefId>> = vec![BTreeSet::new(); defs.len()];
+    for (d, def_names) in names.iter().enumerate() {
+        let mut to: BTreeSet<DefId> = BTreeSet::new();
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        for u in def_names.all() {
+            match u {
+                Use::Defs(ids) => to.extend(ids),
+                Use::Outside(s) => {
+                    out.insert(s.clone());
+                }
+                _ => {}
+            }
+        }
+        for &t in &to {
+            used_by[t as usize].insert(d as DefId);
+        }
+        uses.push(to.into_iter().collect());
+        outside.push(out.into_iter().collect());
+    }
+    Ok(Graph {
+        defs,
+        names,
+        uses,
+        used_by: used_by
+            .into_iter()
+            .map(|s| s.into_iter().collect())
+            .collect(),
+        outside,
+        off_leaf,
+    })
+}
+
+impl DefNames {
+    /// What each name is, written then hidden.
+    fn all(&self) -> impl Iterator<Item = &Use> {
+        self.written.iter().map(|(_, u)| u).chain(&self.hidden)
+    }
+}
+
+/// What the names of one definition are; `at` is what the index says by position in
+/// its file.
+fn classify(leaf_names: &[montjoie_lang::Name], at: &[NameAt], targets: &Targets) -> DefNames {
+    let mut out = DefNames {
+        written: Vec::new(),
+        hidden: Vec::new(),
+        names: 0,
+        unresolved: 0,
+    };
+    // The index's number of each local, and its number in this definition.
+    let mut locals: BTreeMap<u32, u32> = BTreeMap::new();
+    for name in leaf_names {
+        let u = if name.binds {
+            Use::Binds
+        } else {
+            match name_at(at, &name.range) {
+                None => Use::Unresolved,
+                Some(What::Local(n)) => {
+                    let next = locals.len() as u32 + 1;
+                    Use::Local(*locals.entry(*n).or_insert(next))
+                }
+                Some(What::Outside(s)) => Use::Outside(s.clone()),
+                Some(What::Defined(places)) => targets.of_places(places),
+            }
+        };
+        out.names += 1;
+        if u == Use::Unresolved {
+            out.unresolved += 1;
+        }
+        if name.written {
+            out.written.push((name.range.clone(), u));
+        } else {
+            out.hidden.push(u);
+        }
+    }
+    out
+}
+
+/// What the index says at exactly `range`: the first of the names there, if several.
+fn name_at<'p>(at: &'p [NameAt], range: &Range<usize>) -> Option<&'p What> {
+    let from = at.partition_point(|n| (n.range.start, n.range.end) < (range.start, range.end));
+    at.get(from).filter(|n| n.range == *range).map(|n| &n.what)
+}
+
+/// Which definitions a place of the index is, and which members a reference to each
+/// also refers to.
+struct Targets<'a> {
+    /// Each file among those given, by path: its first definition.
+    first: &'a BTreeMap<&'a str, DefId>,
+    /// Each definition's own-name range, by path, start and end.
+    own: BTreeMap<(&'a str, usize, usize), Vec<DefId>>,
+    /// Each container's members whose own name is implied, in address order.
+    implied: BTreeMap<DefId, Vec<DefId>>,
+    defs: &'a [GraphDef],
+}
+
+impl<'a> Targets<'a> {
+    fn of(
+        files: &[TreeFile<'a>],
+        order: &[usize],
+        first: &'a BTreeMap<&'a str, DefId>,
+        defs: &'a [GraphDef],
+        implied_members: &[String],
+    ) -> Targets<'a> {
+        let mut own: BTreeMap<(&'a str, usize, usize), Vec<DefId>> = BTreeMap::new();
+        let mut implied: BTreeMap<DefId, Vec<DefId>> = BTreeMap::new();
+        for &f in order {
+            let file = files[f];
+            let base = first[file.path];
+            let file_defs = &file.parsed.defs().defs;
+            for i in 0..file_defs.len() {
+                let id = base + i as DefId;
+                for range in file.parsed.own_name_ranges(i).unwrap_or_default() {
+                    own.entry((file.path, range.start, range.end))
+                        .or_default()
+                        .push(id);
+                }
+                if let Some(c) = container(file_defs, i)
+                    && implied_members
+                        .iter()
+                        .any(|m| m.as_str() == own_name(file_defs, i))
+                {
+                    implied.entry(base + c as DefId).or_default().push(id);
+                }
+            }
+        }
+        for members in implied.values_mut() {
+            members.sort_by(|&a, &b| defs[a as usize].address.cmp(&defs[b as usize].address));
+        }
+        Targets {
+            first,
+            own,
+            implied,
+            defs,
+        }
+    }
+
+    /// What a name defined at `places` is.
+    fn of_places(&self, places: &[Place]) -> Use {
+        let mut found: BTreeSet<DefId> = BTreeSet::new();
+        for place in places {
+            if place.range == (0..0) {
+                if let Some(&module) = self.first.get(place.path.as_str()) {
+                    found.insert(module);
+                }
+                continue;
+            }
+            if let Some(ids) =
+                self.own
+                    .get(&(place.path.as_str(), place.range.start, place.range.end))
+            {
+                found.extend(ids);
+            }
+        }
+        if found.is_empty() {
+            return Use::Text;
+        }
+        let mut found: Vec<DefId> = found.into_iter().collect();
+        found.sort_by(|&a, &b| self.address(a).cmp(self.address(b)));
+        let mut ids = Vec::new();
+        for d in found {
+            ids.push(d);
+            ids.extend(self.implied.get(&d).into_iter().flatten());
+        }
+        Use::Defs(ids)
+    }
+
+    fn address(&self, id: DefId) -> &str {
+        &self.defs[id as usize].address
+    }
+}
+
+impl Graph {
+    /// The definition at `address`.
+    pub fn id(&self, address: &str) -> Option<DefId> {
+        self.defs
+            .iter()
+            .position(|d| d.address == address)
+            .map(|d| d as DefId)
+    }
+
+    /// The names of every definition and how many of them are unresolved.
+    pub fn totals(&self) -> (u64, u64) {
+        self.names.iter().fold((0, 0), |(n, u), d| {
+            (n + u64::from(d.names), u + u64::from(d.unresolved))
+        })
+    }
+}
