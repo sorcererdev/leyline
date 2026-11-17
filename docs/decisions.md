@@ -65,6 +65,29 @@ in both corpora, by the smallest margin, with nothing reported wrong.
 Still waiting for the owner: the other items listed in
 `docs/plans/2026-11-14-engine-m1-part2-outcome.md` and in the outcome above.
 
+## After part 3 of the engine, 17 November 2026
+
+- **Part 3, the dependency half, was designed, approved and built** on 17 November:
+  design `docs/design/2026-11-17-engine-m1-part3-dependency-half.md`. It is accepted on
+  httpx; a 582-file Django project is measured and reported without a bar. Both were
+  the owner's choices, as was judging the edges by reading (60 blind facts and 100
+  sampled edges per project) on top of the exact checks.
+- **The result**, `docs/plans/2026-11-17-engine-m1-part3-outcome.md`: both bars are met
+  on httpx, the first exactly (54 of 60) and with three facts found by coincidence; no
+  sampled edge was wrong in either project.
+- **Ten corrections to the design were made during the build** by the builder's
+  rulings, each from a review or a run on real code (that design's section 11, items 15
+  to 24). The ones that change what the engine says: a container's `meaning` leaves out
+  its members and its imports; a reference to a module writes no `meaning`; a reference
+  the index points at a definition of another name is not trusted; only source files
+  are exported, within limits, and the engine writes the indexer's configuration
+  itself.
+
+Waiting for the owner, from that outcome: what to do about names re-exported through a
+star import, which the indexer resolves to the wrong definition; whether every
+reference to a class should count as a use of its `__init__`; and whether exporting
+only source files is right.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational

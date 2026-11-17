@@ -1,7 +1,9 @@
 # Engine milestone 1, part 3: the dependency half
 
 Date: 17 November 2026. Status: **approved by the owner on 17 November 2026**. The plan is
-`docs/plans/2026-11-17-engine-m1-part3-dependency-half.md`.
+`docs/plans/2026-11-17-engine-m1-part3-dependency-half.md`. Corrected during the build,
+where a review or a run on real code showed the text was wrong or silent: section 11,
+items 15 to 24. The outcome is `docs/plans/2026-11-17-engine-m1-part3-outcome.md`.
 
 This part builds section 8 of `docs/design/2026-11-14-engine-m1-lineage-and-diff.md`
 (the main design). Section numbers without a file name refer to that document. Where
@@ -642,6 +644,21 @@ Nothing in the engine or its data files changes because of what the measurement 
 If a bar is missed, that is reported as it is, with every miss listed, and the owner
 decides what follows.
 
+**MEASURED (17 November).** The engine was frozen at `50fbadf` (tag `frozen-deps`) and
+measured once. httpx: 54 of the 60 facts found (0.900), **met** with nothing to spare;
+of the 100 sampled edges 100 right, none wrong, none unclear, **met**. The Django
+project: 60 of 60 found; 100 right. The six facts missed on httpx are all names the
+project re-exports through a star import (8.3); three of the 54 found
+(`httpx.get`, `httpx.create_ssl_context`, `httpx.BasicAuth`) are found because the
+symbol the indexer gives to every name of their module happens to be theirs. Names
+unresolved: 5,710 of 24,750 on httpx (712 of them turned away by 8.3's rule) and 51,527
+of 190,578 on the Django project (2 turned away). After the freeze a critical defect
+was found and fixed (8.2, "The engine writes the indexer's configuration"); the engine's
+full list of edges for both projects, both samples and every fact's verdict were
+compared before and after and are byte-identical, so the measurement stands for the
+engine as merged. The whole account is
+`docs/plans/2026-11-17-engine-m1-part3-outcome.md`.
+
 ## 10. Tests
 
 **The core, with hand-made indexes.** The testkit gains a way to write a small index by
@@ -678,10 +695,15 @@ give the syntactic answer and the reason.
 **The demonstration** (section 11, criterion 4): `montjoie diff 0.27.0 0.28.1` on a bare
 clone of httpx shows the category grouped by cause; its counts are pinned.
 
-**Speed** (ESTIMATE, to be replaced by measurements on the same laptop as section 11):
-on httpx, the engine's own time on top of the two indexer runs is under 3 seconds, and a
-diff whose two ends are cached takes under 2 seconds. The Django project's times are
-reported.
+**Speed.** The estimates were: on httpx, the engine's own time on top of the two indexer
+runs under 3 seconds, and a diff whose two ends are cached under 2 seconds. MEASURED
+(17 November, release build, the laptop of the main design's section 11, `scip-python`
+0.6.8, `diff 0.27.0 0.28.1`): the two indexer runs take 9.4 s and 5.3 s; the first diff
+31.3 s, of which 16.2 s is the history that `--no-deps` also pays, so the engine adds
+about 1.1 s; a repeat diff 1.17 s (`meaning` 0.35 s, the graph 0.16 s, parsing 0.10 s,
+the cause walk 1 ms). Both estimates are met. On the Django project, a diff of its last
+ten commits takes 52.3 s the first time (two indexer runs of about 23 s) and 3.56 s
+after.
 
 ## 11. Calls the designer made
 

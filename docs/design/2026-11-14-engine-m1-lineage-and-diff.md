@@ -654,6 +654,17 @@ The corpora:
    definitions (2,995 Haskell, 1 partial), cold 0.4 to 0.5 s, warm 0.07 s.
 4. `montjoie diff` between two httpx releases shows "changed through a dependency"
    grouped by cause, with the dependency half run on bare checkouts.
+
+   MEASURED (part 3, 17 November, `scip-python` 0.6.8; design
+   `docs/design/2026-11-17-engine-m1-part3-dependency-half.md`): `montjoie diff 0.27.0
+   0.28.1` on a bare clone of httpx lists 616 of 1,304 definitions as changed through a
+   dependency, 491 under 39 causes (the largest `Request.__init__`, 286) and 125 with no
+   cause found, 124 of which have a name the indexer resolves at one release and not at
+   the other. **Met**, with that caveat: the indexer points every name a package
+   re-exports through a star import at one definition of the module it comes from, and
+   the engine does not trust such a reference. The edges themselves were measured by
+   reading: 54 of 60 blind facts found (0.900) and 0 of 100 sampled edges wrong. The
+   whole account is `docs/plans/2026-11-17-engine-m1-part3-outcome.md`.
 5. Haskell support landed with no test of the language's name in the core, and with
    every rule kind it added named generically (section 9).
 
