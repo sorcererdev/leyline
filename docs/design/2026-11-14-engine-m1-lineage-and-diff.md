@@ -619,6 +619,18 @@ The corpora:
      under the minimum size, so never scored (similarity 0.0);
    - Olifant 64ddfb2 `nameIs` -> `nameMatcher`: similarity 0.218, body rewritten;
    - Olifant 4d4869f `unitHeader` -> `ownerHeader`: similarity 0.541, under the threshold.
+
+   MEASURED again (16 November, `labelled_facts_hold`, engine frozen at `f41c379` with
+   the last pass of section 6.3; design
+   `docs/design/2026-11-16-matcher-reference-evidence.md`). The facts above had all been
+   seen by then, so fresh ones were written blind from held-out commits, 40 for httpx
+   and 39 for Olifant, and judged once: httpx 36/40 (0.900), Olifant 36/39 (0.923). No
+   fact wrong, and no link without the guess label: met. 90 percent: **met** in both, in
+   each by the smallest margin. The engine without the last pass gets 35/40 and 35/39 on
+   the same facts. Every miss is a definition renamed or moved and edited in one commit
+   (16 of 23 of those are followed). Of the links the pass adds in held-out commits, 9
+   were judged right, none wrong, 2 unclear. The whole account is
+   `docs/plans/2026-11-16-matcher-reference-evidence-outcome.md`.
 2. All property tests pass.
 3. Olifant's full history indexes syntactically in under two minutes on a laptop, an
    index with nothing new takes under a second, and `lineage` answers in under 200 ms once

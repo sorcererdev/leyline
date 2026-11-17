@@ -49,10 +49,21 @@ See `docs/plans/2026-11-14-engine-m1-part1-outcome.md` for everything part 1 dec
 - **The two defects the last review found were to be fixed before finishing.** Decided
   by the owner on 16 November; done in a second fix round with its own review.
 
-Still waiting for the owner, listed in `docs/plans/2026-11-14-engine-m1-part2-outcome.md`
-with what part 2 built and the rulings made while building it: whether 87 percent on the
-held-out facts with no wrong links is enough for this milestone, and how the branch is
-integrated.
+Both questions part 2 left for the owner were answered on 16 November:
+
+- **More matcher work, not 87 percent.** The bar stays at 90 percent of held-out facts,
+  measured on fresh facts written blind, with a cap of 10 percent wrong among the links
+  the new work adds. Design `docs/design/2026-11-16-matcher-reference-evidence.md`.
+- **Finished work is merged locally into `main` and `main` is pushed.** No pull requests
+  while the project has one developer.
+- **A pair too small to score is never linked by the last pass.** Decided after the first
+  tuning grid, from the tuning half only (that design's section 14).
+
+The result, `docs/plans/2026-11-16-matcher-reference-evidence-outcome.md`: the bar is met
+in both corpora, by the smallest margin, with nothing reported wrong.
+
+Still waiting for the owner: the other items listed in
+`docs/plans/2026-11-14-engine-m1-part2-outcome.md` and in the outcome above.
 
 ## Proposed, not yet confirmed
 
