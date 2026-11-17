@@ -1,0 +1,348 @@
+//! The `meaning` hash of every definition of a tree, over small Python sources and what
+//! an index made by `FakeIndex` says about them.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use montjoie_deps::testing::{At, FakeIndex};
+use montjoie_deps::{TreeFile, graph, meanings};
+use montjoie_lang::{Hash, Renames};
+
+use common::{binds, implied_members, parse_read, positions_of, python, tree_files};
+
+/// Each definition's address and `meaning`, over the files of `tree` read in the order
+/// `read` gives, under `renames`.
+fn meanings_of(
+    tree: &[(&str, &str)],
+    read: &[&str],
+    fake: &FakeIndex,
+    renames: Option<&Renames>,
+) -> BTreeMap<String, Hash> {
+    let parsed = parse_read(tree, read);
+    let files = tree_files(&parsed);
+    let positions = positions_of(&fake.index(), tree);
+    let g = graph(&files, &positions, &binds(), &implied_members()).expect("unlimited");
+    let hashes = meanings(&files, &g, renames).expect("unlimited");
+    assert_eq!(hashes.len(), g.defs.len());
+    g.defs
+        .iter()
+        .zip(hashes)
+        .map(|(d, h)| (d.address.clone(), h))
+        .collect()
+}
+
+/// Each definition's address and `meaning`, over all of `files` with the references
+/// `build` adds.
+fn hashes(
+    files: &[(&str, &str)],
+    build: impl FnOnce(FakeIndex) -> FakeIndex,
+) -> BTreeMap<String, Hash> {
+    let fake = build(FakeIndex::new(python(), files));
+    let read: Vec<&str> = files.iter().map(|(p, _)| *p).collect();
+    meanings_of(files, &read, &fake, None)
+}
+
+#[test]
+fn renaming_a_definition_changes_nothing() {
+    let before = hashes(
+        &[(
+            "a.py",
+            "def f():\n    return 1\n\ndef g():\n    return f()\n",
+        )],
+        |x| x.refer(At("a.py", "f", 2), "a.py:f"),
+    );
+    let after = hashes(
+        &[(
+            "a.py",
+            "def h():\n    return 1\n\ndef g():\n    return h()\n",
+        )],
+        |x| x.refer(At("a.py", "h", 2), "a.py:h"),
+    );
+    assert_eq!(before["a.py:f"], after["a.py:h"]);
+    assert_eq!(before["a.py:g"], after["a.py:g"]);
+}
+
+#[test]
+fn moving_a_definition_changes_nothing() {
+    let before = hashes(
+        &[
+            ("a.py", "def f():\n    return 1\n"),
+            ("c.py", "from a import f\n\ndef g():\n    return f()\n"),
+        ],
+        |x| {
+            x.refer(At("c.py", "a", 1), "a.py")
+                .refer(At("c.py", "f", 1), "a.py:f")
+                .refer(At("c.py", "f", 2), "a.py:f")
+        },
+    );
+    let after = hashes(
+        &[
+            ("b.py", "def f():\n    return 1\n"),
+            ("c.py", "from b import f\n\ndef g():\n    return f()\n"),
+        ],
+        |x| {
+            x.refer(At("c.py", "b", 1), "b.py")
+                .refer(At("c.py", "f", 1), "b.py:f")
+                .refer(At("c.py", "f", 2), "b.py:f")
+        },
+    );
+    assert_eq!(before["a.py:f"], after["b.py:f"]);
+    assert_eq!(before["c.py:g"], after["c.py:g"]);
+    assert_eq!(before["c.py"], after["c.py"]);
+}
+
+#[test]
+fn renaming_a_local_changes_nothing() {
+    let local = |name: &str| {
+        let text = format!("def g():\n    {name} = 1\n    return {name} + 1\n");
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |x| {
+            x.local(At("a.py", name, 1), 4)
+                .local(At("a.py", name, 2), 4)
+        })["a.py:g"]
+    };
+    assert_eq!(local("b"), local("total"));
+}
+
+#[test]
+fn renaming_a_parameter_changes_its_function() {
+    let parameter = |name: &str| {
+        let text = format!("def g({name}):\n    return {name}\n");
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |x| x.other(At("a.py", name, 2), At("a.py", name, 1)))["a.py:g"]
+    };
+    assert_ne!(parameter("a"), parameter("z"));
+}
+
+#[test]
+fn editing_reaches_every_user_and_no_one_else() {
+    let of = |literal: &str| {
+        let text = format!(
+            "def f():\n    return {literal}\n\ndef g():\n    return f()\n\n\
+             def h():\n    return g()\n\ndef k():\n    return 2\n"
+        );
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |x| {
+            x.refer(At("a.py", "f", 2), "a.py:f")
+                .refer(At("a.py", "g", 2), "a.py:g")
+        })
+    };
+    let (before, after) = (of("1"), of("3"));
+    for changed in ["a.py:f", "a.py:g", "a.py:h"] {
+        assert_ne!(before[changed], after[changed], "{changed}");
+    }
+    assert_eq!(before["a.py:k"], after["a.py:k"]);
+}
+
+#[test]
+fn a_class_reference_sees_the_shell_and_init_only() {
+    let of = |base: &str, init: &str, run: &str| {
+        let text = format!(
+            "class A:\n    x = 1\n\nclass B:\n    x = 2\n\n\
+             class C({base}):\n    def __init__(self):\n        self.x = {init}\n\n\
+             \x20   def run(self):\n        return {run}\n\ndef make():\n    return C()\n"
+        );
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |x| {
+            x.refer(At("a.py", base, 2), &format!("a.py:{base}"))
+                .refer(At("a.py", "C", 2), "a.py:C")
+        })["a.py:make"]
+    };
+    let before = of("B", "1", "1");
+    assert_eq!(before, of("B", "1", "2"), "a method");
+    assert_ne!(before, of("B", "2", "1"), "__init__");
+    assert_ne!(before, of("A", "1", "1"), "the bases");
+}
+
+#[test]
+fn an_import_line_does_not_carry_its_target() {
+    let of = |literal: &str| {
+        let text = format!("def f():\n    return {literal}\n");
+        let tree = [("a.py", text.as_str()), ("b.py", "from a import f\n")];
+        hashes(&tree, |x| {
+            x.refer(At("b.py", "a", 1), "a.py")
+                .refer(At("b.py", "f", 1), "a.py:f")
+        })
+    };
+    let (before, after) = (of("1"), of("2"));
+    assert_ne!(before["a.py:f"], after["a.py:f"]);
+    assert_eq!(before["b.py"], after["b.py"]);
+}
+
+#[test]
+fn outside_names_are_part_of_the_meaning() {
+    let resolved = |name: &str, descriptors: &str| {
+        let text = format!("import os\n\ndef g(p):\n    return os.path.{name}(p)\n");
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |x| x.outside(At("a.py", name, 1), descriptors))["a.py:g"]
+    };
+    let join = resolved("join", "os/path/join().");
+    assert_ne!(join, resolved("split", "os/path/split()."));
+    // The symbol is written, not the text: the same text resolved elsewhere differs.
+    assert_ne!(join, resolved("join", "posixpath/join()."));
+    let unresolved = |name: &str| {
+        let text = format!("def g():\n    return {name}()\n");
+        hashes(&[("a.py", text.as_str())], |x| x)["a.py:g"]
+    };
+    assert_ne!(unresolved("foo"), unresolved("bar"));
+}
+
+#[test]
+fn a_hidden_reference_still_counts() {
+    let of = |literal: &str| {
+        let text = format!("def g():\n    return {literal}\n\ndef f():\n    return f'{{g()=}}'\n");
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |x| x.refer(At("a.py", "g", 2), "a.py:g"))["a.py:f"]
+    };
+    assert_ne!(of("1"), of("2"));
+}
+
+/// Three files, each with one member of a cycle: `x.py:f` calls `y.py:g` calls `z.py:h`
+/// calls `x.py:f`. `f` is spelled `name`, and `h` returns `literal` more.
+fn three(name: &str, literal: &str, read: &[&str]) -> BTreeMap<String, Hash> {
+    let x = format!("def {name}():\n    return g()\n");
+    let z = format!("def h():\n    return {name}() + {literal}\n");
+    let tree = [
+        ("x.py", x.as_str()),
+        ("y.py", "def g():\n    return h()\n"),
+        ("z.py", z.as_str()),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("x.py", "g", 1), "y.py:g")
+        .refer(At("y.py", "h", 1), "z.py:h")
+        .refer(At("z.py", name, 1), &format!("x.py:{name}"));
+    meanings_of(&tree, read, &fake, None)
+}
+
+#[test]
+fn mutual_recursion_of_two_and_three() {
+    let two = |a: &str, b: &str, literal: &str| {
+        let text = format!(
+            "def {a}(n):\n    return {b}(n)\n\ndef {b}(n):\n    return {a}(n) + {literal}\n"
+        );
+        let tree = [("m.py", text.as_str())];
+        let h = hashes(&tree, |x| {
+            x.refer(At("m.py", b, 1), &format!("m.py:{b}"))
+                .refer(At("m.py", a, 2), &format!("m.py:{a}"))
+        });
+        (h[&format!("m.py:{a}")], h[&format!("m.py:{b}")])
+    };
+    let (a, b) = two("a", "b", "1");
+    assert_ne!(a, b);
+    assert_eq!(two("p", "q", "1"), (a, b));
+    let (a2, b2) = two("a", "b", "2");
+    assert_ne!(a, a2);
+    assert_ne!(b, b2);
+
+    let forward = three("f", "1", &["x.py", "y.py", "z.py"]);
+    let members =
+        |h: &BTreeMap<String, Hash>, f: &str| [h[&format!("x.py:{f}")], h["y.py:g"], h["z.py:h"]];
+    let before = members(&forward, "f");
+    assert_eq!(
+        members(&three("f", "1", &["z.py", "x.py", "y.py"]), "f"),
+        before
+    );
+    assert_eq!(
+        members(&three("ff", "1", &["y.py", "z.py", "x.py"]), "ff"),
+        before
+    );
+    let edited = members(&three("f", "2", &["x.py", "y.py", "z.py"]), "f");
+    for (b, e) in before.iter().zip(&edited) {
+        assert_ne!(b, e);
+    }
+}
+
+#[test]
+fn equal_members_share_a_meaning() {
+    let h = hashes(
+        &[(
+            "a.py",
+            "def a():\n    return b()\n\ndef b():\n    return a()\n",
+        )],
+        |x| {
+            x.refer(At("a.py", "b", 1), "a.py:b")
+                .refer(At("a.py", "a", 2), "a.py:a")
+        },
+    );
+    assert_eq!(h["a.py:a"], h["a.py:b"]);
+}
+
+#[test]
+fn self_recursion() {
+    let of = |name: &str| {
+        let text = format!("def {name}(n):\n    return {name}(n)\n");
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |x| {
+            x.refer(At("a.py", name, 2), &format!("a.py:{name}"))
+        })[&format!("a.py:{name}")]
+    };
+    assert_eq!(of("f"), of("g"));
+    // Not the hash of the same text without the cycle.
+    let other = hashes(&[("a.py", "def f(n):\n    return f(n)\n")], |x| x)["a.py:f"];
+    assert_ne!(of("f"), other);
+}
+
+#[test]
+fn formatting_changes_nothing() {
+    let refer = |x: FakeIndex| {
+        x.refer(At("b.py", "a", 1), "a.py")
+            .refer(At("b.py", "f", 1), "a.py:f")
+            .refer(At("b.py", "f", 2), "a.py:f")
+    };
+    let plain = hashes(
+        &[
+            ("a.py", "def f():\n    return 'x' + 'y'\n"),
+            ("b.py", "from a import f\n\ndef g():\n    return f() + 1\n"),
+        ],
+        refer,
+    );
+    let formatted = hashes(
+        &[
+            (
+                "a.py",
+                "# the f\n\n\ndef f():\n    \"\"\"Return xy.\"\"\"\n\n    return \"x\" + \"y\"  # both\n",
+            ),
+            (
+                "b.py",
+                "from a import f\n\n\n\ndef g():\n    # one more\n    return (f() + 1)\n",
+            ),
+        ],
+        refer,
+    );
+    assert_eq!(plain, formatted);
+}
+
+#[test]
+fn under_renames_text_follows() {
+    let of = |name: &str, renames: Option<&Renames>| {
+        let text = format!("def g(x):\n    return x.{name}()\n");
+        let tree = [("a.py", text.as_str())];
+        let fake = FakeIndex::new(python(), &tree);
+        meanings_of(&tree, &["a.py"], &fake, renames)["a.py:g"]
+    };
+    let renames = Renames {
+        names: [("frob".to_string(), "zap".to_string())].into(),
+        modules: Vec::new(),
+    };
+    assert_ne!(of("frob", None), of("zap", None));
+    assert_eq!(of("frob", Some(&renames)), of("zap", None));
+}
+
+#[test]
+#[should_panic(expected = "the files the graph was built from")]
+fn other_files_than_the_graphs_are_refused() {
+    let tree = [("a.py", "def f():\n    pass\n"), ("b.py", "x = 1\n")];
+    let fake = FakeIndex::new(python(), &tree);
+    let parsed = parse_read(&tree, &["a.py", "b.py"]);
+    let files = tree_files(&parsed);
+    let g = graph(
+        &files,
+        &positions_of(&fake.index(), &tree),
+        &binds(),
+        &implied_members(),
+    )
+    .expect("unlimited");
+    let swapped: Vec<TreeFile> = vec![files[1], files[0]];
+    let _ = meanings(&swapped, &g, None);
+}

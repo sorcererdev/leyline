@@ -1,0 +1,236 @@
+//! The `meaning` hash of every definition of a tree (design 8.5): its `shape` text with
+//! each name written by what it refers to, a reference to a definition being written as
+//! that definition's `meaning`.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use montjoie_lang::{Hash, OverBudget, Renames, Written, parse_address};
+use petgraph::algo::tarjan_scc;
+use petgraph::graph::{DiGraph, NodeIndex};
+
+use crate::graph::{DefId, Graph, TreeFile, Use};
+
+/// The version of the `meaning` hash, in its header.
+pub const MEANING_VERSION: u32 = 1;
+
+/// One hash per definition, index for index with `graph.defs`. Under `renames`, a leaf
+/// written as text (`Use::Text`, `Use::Unresolved`) whose text is a key of `renames.names`
+/// is written as its replacement.
+///
+/// `files` must be the files `graph` was built from, in the same order
+/// ([`GraphDef::file`](crate::GraphDef::file) indexes them); this panics when their
+/// number or paths say otherwise.
+///
+/// A definition is hashed after every definition it refers to outside its strongly
+/// connected component. The members of a component of more than one definition, or of
+/// one that refers to itself, are hashed with references to fellow members written as a
+/// placeholder; their `meaning` is the hash of the component's distinct such hashes,
+/// in order, and the rank of the member's own among them.
+pub fn meanings(
+    files: &[TreeFile],
+    graph: &Graph,
+    renames: Option<&Renames>,
+) -> Result<Vec<Hash>, OverBudget> {
+    check_files(files, graph);
+    let mut edges = DiGraph::<(), ()>::with_capacity(graph.defs.len(), 0);
+    for _ in &graph.defs {
+        edges.add_node(());
+    }
+    for (d, targets) in graph.uses.iter().enumerate() {
+        for &t in targets {
+            edges.add_edge(NodeIndex::new(d), NodeIndex::new(t as usize), ());
+        }
+    }
+    let renames = renames.filter(|r| !r.names.is_empty());
+    let mut meaning: Vec<Option<Hash>> = vec![None; graph.defs.len()];
+    // Each component comes after every component its members refer to.
+    for component in tarjan_scc(&edges) {
+        let members: BTreeSet<DefId> = component.iter().map(|n| n.index() as DefId).collect();
+        let first = *members.first().expect("a component has a member");
+        let recursive = members.len() > 1 || graph.uses[first as usize].contains(&first);
+        if !recursive {
+            let hash = text(files, graph, first, &BTreeSet::new(), &meaning, renames)?;
+            meaning[first as usize] = Some(hash);
+            continue;
+        }
+        let mut local = Vec::with_capacity(members.len());
+        for &d in &members {
+            local.push((d, text(files, graph, d, &members, &meaning, renames)?));
+        }
+        let distinct: Vec<Hash> = local
+            .iter()
+            .map(|&(_, h)| h)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"montjoie\0meaning-component\0");
+        for h in &distinct {
+            hasher.update(&h.0);
+        }
+        let component = hasher.finalize();
+        for (d, h) in local {
+            let position = distinct
+                .binary_search(&h)
+                .expect("among the distinct hashes");
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(b"montjoie\0meaning-member\0");
+            hasher.update(component.as_bytes());
+            hasher.update(position.to_string().as_bytes());
+            meaning[d as usize] = Some(hasher.finalize().into());
+        }
+    }
+    Ok(meaning
+        .into_iter()
+        .map(|h| h.expect("every definition is in a component"))
+        .collect())
+}
+
+/// Panics unless `files` are, by number and path, those `graph` was built from.
+fn check_files(files: &[TreeFile], graph: &Graph) {
+    let modules = graph.defs.iter().filter(|d| d.index == 0).count();
+    assert_eq!(
+        modules,
+        files.len(),
+        "meanings takes the files the graph was built from"
+    );
+    for def in graph.defs.iter().filter(|d| d.index == 0) {
+        let path = files.get(def.file as usize).map(|f| f.path);
+        assert_eq!(
+            path,
+            Some(parse_address(&def.address).0),
+            "meanings takes the files the graph was built from"
+        );
+    }
+}
+
+/// The hash of definition `d` with each of its names written by what it is, a reference
+/// to a member of `fellow` as a placeholder and to any other definition as its
+/// `meaning`, which `meaning` already holds.
+fn text(
+    files: &[TreeFile],
+    graph: &Graph,
+    d: DefId,
+    fellow: &BTreeSet<DefId>,
+    meaning: &[Option<Hash>],
+    renames: Option<&Renames>,
+) -> Result<Hash, OverBudget> {
+    let def = &graph.defs[d as usize];
+    let names = &graph.names[d as usize];
+    let parsed = files[def.file as usize].parsed;
+    let source = parsed.source();
+    let mut written = names.written.iter();
+    let mut write = |range: Range<usize>| -> Written {
+        let (at, u) = written
+            .next()
+            .expect("the walk writes the names the graph has, once each");
+        assert_eq!(*at, range, "the walk writes the names in the graph's order");
+        match form(u, fellow, meaning) {
+            Some(s) => Written::Mark(s),
+            None => as_text(&source[range], renames),
+        }
+    };
+    let trailer: Vec<String> = names
+        .hidden
+        .iter()
+        .map(|u| form(u, fellow, meaning).unwrap_or_else(|| "t".to_string()))
+        .collect();
+    let hash = parsed.meaning_hash(def.index as usize, MEANING_VERSION, &mut write, &trailer)?;
+    assert!(
+        written.next().is_none(),
+        "the walk writes every name the graph has"
+    );
+    Ok(hash.expect("a definition of the graph is one of its file"))
+}
+
+/// How a name that is not written as its text is written; `None` for one that is.
+fn form(u: &Use, fellow: &BTreeSet<DefId>, meaning: &[Option<Hash>]) -> Option<String> {
+    Some(match u {
+        Use::Binds => "b".to_string(),
+        Use::Local(n) => format!("l{n}"),
+        Use::Outside(s) => format!("o{s}"),
+        Use::Defs(targets) => {
+            let targets: Vec<String> = targets
+                .iter()
+                .map(|t| {
+                    if fellow.contains(t) {
+                        "s".to_string()
+                    } else {
+                        meaning[*t as usize]
+                            .expect("a target outside the component is hashed first")
+                            .to_hex()
+                    }
+                })
+                .collect();
+            format!("d{}", targets.join(","))
+        }
+        Use::Text | Use::Unresolved => return None,
+    })
+}
+
+/// A name written as its text: as its replacement when `renames` renames it.
+fn as_text(text: &[u8], renames: Option<&Renames>) -> Written {
+    let replacement = renames
+        .zip(std::str::from_utf8(text).ok())
+        .and_then(|(r, text)| r.names.get(text));
+    match replacement {
+        Some(to) => Written::As(to.clone()),
+        None => Written::Keep,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use petgraph::algo::tarjan_scc;
+    use petgraph::graph::{DiGraph, NodeIndex};
+
+    /// The components, by node index, of the graph of `n` nodes with these edges.
+    fn components(n: usize, edges: &[(usize, usize)]) -> Vec<Vec<usize>> {
+        let mut g = DiGraph::<(), ()>::new();
+        for _ in 0..n {
+            g.add_node(());
+        }
+        for &(a, b) in edges {
+            g.add_edge(NodeIndex::new(a), NodeIndex::new(b), ());
+        }
+        tarjan_scc(&g)
+            .into_iter()
+            .map(|c| {
+                let mut c: Vec<usize> = c.into_iter().map(|n| n.index()).collect();
+                c.sort();
+                c
+            })
+            .collect()
+    }
+
+    /// Where component of `node` is in `order`.
+    fn rank(order: &[Vec<usize>], node: usize) -> usize {
+        order
+            .iter()
+            .position(|c| c.contains(&node))
+            .expect("a node")
+    }
+
+    #[test]
+    fn a_component_comes_after_those_it_points_to() {
+        // A chain in both directions of node order, a cycle in the middle, and a
+        // diamond: every edge's target comes no later than its source.
+        let cases: [(usize, &[(usize, usize)]); 4] = [
+            (3, &[(0, 1), (1, 2)]),
+            (3, &[(2, 1), (1, 0)]),
+            (5, &[(4, 1), (1, 2), (2, 3), (3, 1), (3, 0)]),
+            (4, &[(0, 1), (0, 2), (1, 3), (2, 3)]),
+        ];
+        for (n, edges) in cases {
+            let order = components(n, edges);
+            for &(a, b) in edges {
+                assert!(rank(&order, b) <= rank(&order, a), "{edges:?}: {order:?}");
+            }
+        }
+        assert_eq!(
+            components(5, &[(4, 1), (1, 2), (2, 3), (3, 1), (3, 0)]),
+            [vec![0], vec![1, 2, 3], vec![4]]
+        );
+    }
+}

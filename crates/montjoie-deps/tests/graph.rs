@@ -4,24 +4,9 @@
 mod common;
 
 use montjoie_deps::testing::{At, FakeIndex};
-use montjoie_deps::{DefId, Graph, Place, Positions, TreeFile, Use, What, graph};
-use montjoie_lang::{Budget, parse_file};
+use montjoie_deps::{DefId, Graph, Place, Positions, Use, What, graph};
 
-use common::{positions_of, python};
-
-fn binds() -> Vec<String> {
-    [
-        "import_statement",
-        "import_from_statement",
-        "future_import_statement",
-    ]
-    .map(String::from)
-    .to_vec()
-}
-
-fn implied_members() -> Vec<String> {
-    ["__init__", "__new__"].map(String::from).to_vec()
-}
+use common::{binds, implied_members, parse_read, positions_of, python, tree_files};
 
 /// The graph of the files of `tree` whose paths are in `read`, in that order, with what
 /// `fake` says about the whole of `tree`.
@@ -31,22 +16,14 @@ fn graph_of(tree: &[(&str, &str)], fake: &FakeIndex, read: &[&str]) -> Graph {
 
 /// The graph of the files of `tree` whose paths are in `read`, by `positions`.
 fn graph_with(tree: &[(&str, &str)], positions: &Positions, read: &[&str]) -> Graph {
-    let parsed: Vec<_> = read
-        .iter()
-        .map(|path| {
-            let (_, text) = tree
-                .iter()
-                .find(|(p, _)| p == path)
-                .unwrap_or_else(|| panic!("no file {path}"));
-            parse_file(python(), text.as_bytes(), Budget::unlimited()).expect("unlimited")
-        })
-        .collect();
-    let files: Vec<TreeFile> = read
-        .iter()
-        .zip(&parsed)
-        .map(|(path, parsed)| TreeFile { path, parsed })
-        .collect();
-    graph(&files, positions, &binds(), &implied_members()).expect("unlimited")
+    let parsed = parse_read(tree, read);
+    graph(
+        &tree_files(&parsed),
+        positions,
+        &binds(),
+        &implied_members(),
+    )
+    .expect("unlimited")
 }
 
 /// The graph of all of `tree`.

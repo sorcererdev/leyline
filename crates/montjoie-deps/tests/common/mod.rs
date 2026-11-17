@@ -1,10 +1,14 @@
-//! Helpers shared by the tests of this crate: the Python language, its module rule, and
-//! `positions` over sources given as text.
+//! Helpers shared by the tests of this crate: the Python language, its module rule and
+//! the data of its dependency half, `positions` over sources given as text, and files
+//! parsed for `graph`.
+
+// Each test binary uses some of these.
+#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 
-use montjoie_deps::{Columns, Index, ModuleRule, Positions, positions};
-use montjoie_lang::Language;
+use montjoie_deps::{Columns, Index, ModuleRule, Positions, TreeFile, positions};
+use montjoie_lang::{Budget, Language, ParsedFile, parse_file};
 
 pub fn python() -> &'static Language {
     montjoie_lang::by_name("python").expect("python is registered")
@@ -42,4 +46,46 @@ pub fn positions_of(index: &Index, files: &[(&str, &str)]) -> Positions {
         Columns::Utf16,
         &python_modules(),
     )
+}
+
+/// The node kinds whose names bind, as the Python data file states them.
+pub fn binds() -> Vec<String> {
+    [
+        "import_statement",
+        "import_from_statement",
+        "future_import_statement",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// The members a reference to a container implies, as the Python data file states them.
+pub fn implied_members() -> Vec<String> {
+    ["__init__", "__new__"].map(String::from).to_vec()
+}
+
+/// The files of `tree` whose paths are in `read`, in that order, parsed.
+pub fn parse_read<'a>(
+    tree: &[(&'a str, &'a str)],
+    read: &[&str],
+) -> Vec<(&'a str, ParsedFile<'a>)> {
+    read.iter()
+        .map(|path| {
+            let &(path, text) = tree
+                .iter()
+                .find(|(p, _)| p == path)
+                .unwrap_or_else(|| panic!("no file {path}"));
+            let parsed =
+                parse_file(python(), text.as_bytes(), Budget::unlimited()).expect("unlimited");
+            (path, parsed)
+        })
+        .collect()
+}
+
+/// The files of `parsed` as `graph` takes them.
+pub fn tree_files<'a>(parsed: &'a [(&'a str, ParsedFile<'a>)]) -> Vec<TreeFile<'a>> {
+    parsed
+        .iter()
+        .map(|(path, parsed)| TreeFile { path, parsed })
+        .collect()
 }

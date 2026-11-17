@@ -11,6 +11,8 @@ testing = []
 [dependencies]
 montjoie-lang = { path = "../montjoie-lang" }
 blake3 = "1.8"
+# Strongly connected components of the reference graph, for `meaning`.
+petgraph = { version = "0.6.5", default-features = false }
 # The `scip` crate's own protobuf runtime, at the version it pins: the generated types
 # are read and written through its `Message` trait, which `scip` does not re-export.
 protobuf = "=3.7.2"

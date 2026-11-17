@@ -119,6 +119,11 @@ impl<'s> ParsedFile<'s> {
         &self.defs
     }
 
+    /// The bytes the file was parsed from.
+    pub fn source(&self) -> &[u8] {
+        self.source
+    }
+
     /// For tests: the budget each later question runs under, as if parsed under it. A
     /// budget of zero seconds makes every question fail with `OverBudget`.
     #[doc(hidden)]
