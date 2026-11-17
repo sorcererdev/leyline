@@ -1423,13 +1423,15 @@ fn the_readme_dupes_example_is_real_output() {
     );
 }
 
-/// A function and its rewrite under another name: they keep their parameters and their
-/// last lines, too little for the similarity pass to link them on its own.
+/// A function and its rewrite under another name: they keep their parameters, their cursor
+/// lines and their last lines: a score of about 0.4, over the last pass's floor and
+/// under what the similarity pass links at.
 const FETCH_ROWS: &str = "def fetch_rows(conn, table, limit):\n    cursor = conn.cursor()\n    \
                           cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    \
                           cursor.close()\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
-const LOAD_TABLE: &str = "def load_table(conn, table, limit):\n    rows = []\n    for line in open(table):\n        \
-                          if line.strip():\n            rows.append(line.split(\",\"))\n    \
+const LOAD_TABLE: &str = "def load_table(conn, table, limit):\n    cursor = conn.cursor()\n    \
+                          cursor.execute(table)\n    rows = []\n    for line in cursor:\n        \
+                          if line:\n            rows.append(line.split(\",\"))\n    \
                           if limit:\n        rows = rows[:limit]\n    return rows\n";
 
 /// A caller of `callee`, named `name`.

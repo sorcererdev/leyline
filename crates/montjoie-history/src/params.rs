@@ -26,12 +26,12 @@ pub const SIMILAR_CANDIDATES: usize = 64;
 
 /// The score at or above which the last pass may link a scored pair whose name pair the
 /// users of the names voted for (see `matching/referenced.rs`).
-pub const REFERENCED_FLOOR: f64 = 0.2;
+pub const REFERENCED_FLOOR: f64 = 0.25;
 
 /// The most name pairs one witness may vote for: a witness that dropped `d` gone names
 /// and gained `g` new ones votes only when `d * g` is at most this. At most 16, so that
 /// every share of a whole vote is a whole number.
-pub const WITNESS_SPREAD: u64 = 16;
+pub const WITNESS_SPREAD: u64 = 4;
 const _: () = assert!(WITNESS_SPREAD <= 16);
 
 /// How many consecutive items of a `shape` text make one shingle.
@@ -159,7 +159,7 @@ mod tests {
         );
         assert!(text.starts_with("MIN_SIZE=8\nSIMILARITY_THRESHOLD=0x3fe199999999999a\n"));
         assert!(text.contains(
-            "\nSIMILAR_CANDIDATES=64\nREFERENCED_FLOOR=0x3fc999999999999a\nWITNESS_SPREAD=16\n"
+            "\nSIMILAR_CANDIDATES=64\nREFERENCED_FLOOR=0x3fd0000000000000\nWITNESS_SPREAD=4\n"
         ));
         assert!(text.ends_with("MAX_FILE_BYTES=1048576\nEVENTS_VERSION=5\n"));
     }

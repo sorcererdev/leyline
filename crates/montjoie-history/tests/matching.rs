@@ -2098,7 +2098,7 @@ fn a_module_moved_between_packages_used_through_its_dotted_name_is_references_up
 /// Read rows from a database. Renamed `load_table` below and rewritten: the two keep
 /// their parameters and their last lines, too little for the similarity pass.
 const FETCH_ROWS: &str = "def fetch_rows(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    cursor.close()\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
-const LOAD_TABLE: &str = "def load_table(conn, table, limit):\n    rows = []\n    for line in open(table):\n        if line.strip():\n            rows.append(line.split(\",\"))\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
+const LOAD_TABLE: &str = "def load_table(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(table)\n    rows = []\n    for line in cursor:\n        if line:\n            rows.append(line.split(\",\"))\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
 /// Counts the lines of a table.
 const COUNT_ROWS: &str = "def count_rows(conn, table):\n    total = 0\n    for line in open(table):\n        if line.strip():\n            total += 1\n    conn.log(total)\n    return total\n";
 /// A body that shares nothing with `fetch_rows`.
@@ -2131,7 +2131,7 @@ fn renamed_and_rewritten_with_its_user_updated_is_a_guess() {
         )],
     );
     let g = r.guess("a.py:load_table", "a.py:fetch_rows");
-    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!((0.25..0.55).contains(&g), "{g}");
     assert_eq!(r.events("a.py:load_table"), [Renamed, BodyChanged]);
     // The guess explains nothing: the user is not `references_updated`, and no rename
     // is recorded.
@@ -2171,7 +2171,7 @@ fn under_the_floor_it_is_not_linked_whatever_the_votes() {
 
 /// Two other ways to write `load_table`: nearer `fetch_rows` than `count_rows`, and
 /// the other way round. Each scores at least the floor against both.
-const LOAD_BY_CURSOR: &str = "def load_table(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select count from \" + table)\n    rows = cursor.fetchone()\n    total = 0\n    for line in rows:\n        if line.strip():\n            total += 1\n    return total\n";
+const LOAD_BY_CURSOR: &str = "def load_table(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    total = 0\n    for line in rows:\n        if line.strip():\n            total += 1\n    return total\n";
 const LOAD_BY_COUNT: &str = "def load_table(conn, table, limit):\n    total = 0\n    for line in open(table):\n        total += 1\n    conn.log(total)\n    if limit:\n        rows = rows[:limit]\n    return rows\n";
 
 #[test]
@@ -2197,7 +2197,7 @@ fn a_split_vote_is_decided_by_score() {
         )],
     );
     let g = r.guess("a.py:load_table", "a.py:fetch_rows");
-    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!((0.25..0.55).contains(&g), "{g}");
     assert!(r.is_deleted("a.py:count_rows"));
     assert!(!r.is_deleted("a.py:fetch_rows"));
     // A new body nearer `count_rows` turns the answer round.
@@ -2206,7 +2206,7 @@ fn a_split_vote_is_decided_by_score() {
         &[("a.py", &file_of(&[LOAD_BY_COUNT], &[user(&["load_table"])]))],
     );
     let g = r.guess("a.py:load_table", "a.py:count_rows");
-    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!((0.25..0.55).contains(&g), "{g}");
     assert!(r.is_deleted("a.py:fetch_rows"));
 }
 
@@ -2216,7 +2216,7 @@ fn semaphore_class(name: &str, method: &str, new: bool) -> String {
     let field = name.to_lowercase();
     let body = if new {
         format!(
-            "        if limit is None:\n            limit = self.default_limit\n        self._semaphore = asyncio.Semaphore(limit)\n        self._{field}_waiters.append(self._semaphore)\n        return self._semaphore\n"
+            "        if self._semaphore is None:\n            self._semaphore = asyncio.Semaphore(limit)\n            self._{field}_limit = limit\n        self._{field}_waiters.append(self._semaphore)\n        return self._semaphore\n"
         )
     } else {
         format!(
@@ -2251,7 +2251,7 @@ fn four_classes_renaming_one_method_pair_by_place() {
             &format!("a.py:{c}.create_semaphore"),
             &format!("a.py:{c}.get_semaphore"),
         );
-        assert!((0.2..0.55).contains(&g), "{c}: {g}");
+        assert!((0.25..0.55).contains(&g), "{c}: {g}");
         assert_eq!(
             r.events(&format!("a.py:{c}.create_semaphore")),
             [Renamed, BodyChanged]
@@ -2339,7 +2339,7 @@ fn moved_renamed_and_rewritten_links_when_each_name_has_one_definition() {
         ],
     );
     let g = r.guess("b.py:load_table", "a.py:fetch_rows");
-    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!((0.25..0.55).contains(&g), "{g}");
     assert_eq!(r.events("b.py:load_table"), [Moved, Renamed, BodyChanged]);
     r.created("b.py:");
     assert!(r.deleted.is_empty(), "{:?}", r.deleted);
@@ -2347,7 +2347,7 @@ fn moved_renamed_and_rewritten_links_when_each_name_has_one_definition() {
 
 #[test]
 fn a_class_linked_here_makes_its_methods_same_place() {
-    // `Shop` becomes `Store`, keeping `__init__` and rewriting `size`; its `fetch`
+    // `Shop` becomes `Store`, keeping `__init__` and `reset` and rewriting `size`; its `fetch`
     // becomes `load`, a scored pair that pass 3 does not link. An unrelated `Legacy`,
     // deleted, also has a `fetch`, so `fetch` is not the only definition of its name
     // and `load` is never linked "elsewhere": only the same-place rule can link it, and
@@ -2364,7 +2364,7 @@ fn a_class_linked_here_makes_its_methods_same_place() {
     ));
     let class = |name: &str, size: &str, method: &str| {
         format!(
-            "class {name}:\n    def __init__(self, conn):\n        self.conn = conn\n        self.cache = {{}}\n        self.hits = 0\n\n    def size(self):\n{size}\n{method}"
+            "class {name}:\n    def __init__(self, conn):\n        self.conn = conn\n        self.cache = {{}}\n        self.hits = 0\n\n    def reset(self):\n        self.cache.clear()\n        self.hits = 0\n        self.misses = 0\n\n    def size(self):\n{size}\n{method}"
         )
     };
     let users = |name: &str, method: &str| {
@@ -2390,13 +2390,13 @@ fn a_class_linked_here_makes_its_methods_same_place() {
         vec![("a.py".to_string(), new)],
     ));
     let class_guess = r.guess("a.py:Store", "a.py:Shop");
-    assert!((0.2..0.5).contains(&class_guess), "{class_guess}");
+    assert!((0.25..0.5).contains(&class_guess), "{class_guess}");
     r.continues("a.py:Store.__init__", "a.py:Shop.__init__");
     // `size` is carried by the class link, at its score.
     assert_eq!(r.guess("a.py:Store.size", "a.py:Shop.size"), class_guess);
     // `load` is scored, so linked at its own score, in the same place the class made.
     let g = r.guess("a.py:Store.load", "a.py:Shop.fetch");
-    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!((0.25..0.55).contains(&g), "{g}");
     assert!(r.is_deleted("a.py:Legacy"));
     assert!(r.is_deleted("a.py:Legacy.fetch"));
     // Two links made, the class and `load`; the member carried is not counted.
@@ -2421,7 +2421,7 @@ fn two_of_one_name_in_one_place_take_source_order() {
         )],
     );
     let g = r.guess("a.py:load_table", "a.py:fetch_rows");
-    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!((0.25..0.55).contains(&g), "{g}");
     r.created("a.py:load_table#2");
     assert!(r.deleted.is_empty(), "{:?}", r.deleted);
 }
@@ -2438,7 +2438,7 @@ fn given_pairs_are_respected_and_guessed_ones_are_no_witness() {
         &[given((0, 2), (0, 2), None)],
     );
     let g = r.guess("a.py:load_table", "a.py:fetch_rows");
-    assert!((0.2..0.55).contains(&g), "{g}");
+    assert!((0.25..0.55).contains(&g), "{g}");
     // Given as a guess, it is no witness.
     let r = run_with(
         &[("a.py", &old)],
@@ -2512,7 +2512,7 @@ fn renamed_methods(n: usize) -> (Sources, Sources) {
                             (
                                 "make_value",
                                 format!(
-                                    "        if key not in self.cache:\n            self.misses.append(key)\n        return self.store.read(key) or {i}\n"
+                                    "        if key in self.cache:\n            return self.cache[key]\n        self.misses.append(key)\n        return self.store.read(key) or {i}\n"
                                 ),
                             )
                         } else {

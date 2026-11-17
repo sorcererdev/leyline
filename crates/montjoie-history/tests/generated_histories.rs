@@ -103,8 +103,9 @@ enum Body {
     Loop(u8, u8),
     /// A class with methods, so that some definitions have members.
     Class(u8, u8),
-    /// A body of eight lines, of which a rewrite into the other kind keeps the last
-    /// three: scored by the matcher, but too little alike for the similarity pass.
+    /// A body of eight or nine lines, of which a rewrite into the other kind keeps about
+    /// two fifths (a score of about 0.4): above the last pass's floor, but too little
+    /// alike for the similarity pass.
     Long(u8, u8),
     /// A function that calls the function of another name (one of [`NAMES`], defined
     /// or not), so that a rename can be followed by its users.
@@ -197,7 +198,7 @@ impl Body {
                 "def {name}(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    cursor.close()\n    if limit:\n        rows = rows[:{v}]\n    return rows\n"
             ),
             Body::Long(_, v) => format!(
-                "def {name}(conn, table, limit):\n    rows = []\n    for line in open(table):\n        if line.strip():\n            rows.append(line.split(\",\"))\n    if limit:\n        rows = rows[:{v}]\n    return rows\n"
+                "def {name}(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(table)\n    rows = []\n    for line in cursor:\n        if line:\n            rows.append(line.split(\",\"))\n    if limit:\n        rows = rows[:{v}]\n    return rows\n"
             ),
             Body::Class(0, v) => format!(
                 "class {name}:\n    def run(self):\n        return {v}\n\n    def stop(self):\n        return 0\n"
@@ -695,7 +696,7 @@ impl Generator {
                     continue;
                 }
                 // More often at a merge of three parents or more: those are few.
-                if self.rng.chance(if parents.len() > 2 { 40 } else { 12 }) {
+                if self.rng.chance(if parents.len() > 2 { 70 } else { 12 }) {
                     let (file, drawn) = self.rearranged(&trees, path);
                     *self.shape.count("files rearranged") += 1;
                     *self

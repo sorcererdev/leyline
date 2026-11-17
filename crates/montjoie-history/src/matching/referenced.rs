@@ -381,17 +381,26 @@ mod tests {
     fn a_user_over_the_spread_gives_nothing() {
         let ints = |i: usize| i.to_string();
         let strs = |i: usize| format!("\"{}\"", "x".repeat(i));
-        // Drops five gone names and gains four new ones: 20 pairs, over 16.
-        let (o, n) = (many("old", 5, ints), many("new", 4, strs));
+        // Drops three gone names and gains two new ones: 6 pairs, over 4.
+        let (o, n) = (many("old", 3, ints), many("new", 2, strs));
         let e = evidence_of(&[("a.py", o.as_str())], &[("a.py", n.as_str())]);
-        assert_eq!(e.old_by_name.len(), 5);
-        assert_eq!(e.new_by_name.len(), 4);
+        assert_eq!(e.old_by_name.len(), 3);
+        assert_eq!(e.new_by_name.len(), 2);
         assert!(e.votes.is_empty(), "{:?}", votes(&e));
-        // Four for four is 16, within the spread: a sixteenth of a vote to each pair.
-        let (o, n) = (many("old", 4, ints), many("new", 4, strs));
+        // Five for one is 5, over 4 as well: the spread bounds the product, not either.
+        let (o, n) = (many("old", 5, ints), many("new", 1, strs));
         let e = evidence_of(&[("a.py", o.as_str())], &[("a.py", n.as_str())]);
-        assert_eq!(e.votes.len(), 16);
-        assert!(e.votes.values().all(|&v| v == VOTE / 16));
+        assert!(e.votes.is_empty(), "{:?}", votes(&e));
+        // Two for two is 4, within the spread: a quarter of a vote to each pair.
+        let (o, n) = (many("old", 2, ints), many("new", 2, strs));
+        let e = evidence_of(&[("a.py", o.as_str())], &[("a.py", n.as_str())]);
+        assert_eq!(e.votes.len(), 4);
+        assert!(e.votes.values().all(|&v| v == VOTE / 4));
+        // Four for one is 4 too.
+        let (o, n) = (many("old", 4, ints), many("new", 1, strs));
+        let e = evidence_of(&[("a.py", o.as_str())], &[("a.py", n.as_str())]);
+        assert_eq!(e.votes.len(), 4);
+        assert!(e.votes.values().all(|&v| v == VOTE / 4));
     }
 
     #[test]

@@ -212,10 +212,10 @@ same-named definitions renamed at once is among the tests.
 
 ### 8.6 Constants
 
-| Name | Starts at | Set by |
-|---|---|---|
-| `REFERENCED_FLOOR` | 0.2 | tuning (section 9.3) |
-| `WITNESS_SPREAD` | 16 | tuning, at most 16 |
+| Name | Starts at | Set by | Frozen at |
+|---|---|---|---|
+| `REFERENCED_FLOOR` | 0.2 | tuning (section 9.3) | 0.25 |
+| `WITNESS_SPREAD` | 16 | tuning, at most 16 | 4 |
 
 Both join the parameter fingerprint. `EVENTS_VERSION` becomes 5.
 

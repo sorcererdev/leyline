@@ -335,7 +335,10 @@ Rules that keep matching honest and deterministic:
 The similarity measure, the threshold and the minimum size are the builder's calls, under
 the acceptance bar in section 11. Their final values, after tuning on the tuning half of
 the labelled facts (part 2): minimum size 8 items, similarity threshold 0.55, skeleton
-floor 0.8, container member overlap 0.5.
+floor 0.8, container member overlap 0.5. The two constants of the last pass that follows
+what the users of a name did (`docs/design/2026-11-16-matcher-reference-evidence.md`),
+the floor at which it may link a scored pair, 0.25, and the most name pairs one witness
+may vote for, 4, were set on the tuning half only, and are frozen.
 
 The similarity pass keeps the 64 best candidates of each definition, old or new, so its
 memory grows with the number of definitions and not with its square (final review). A

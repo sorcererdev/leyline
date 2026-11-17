@@ -1196,31 +1196,14 @@ const PINNED_FAILURES: &[(&str, &str, &str)] = &[
     (
         "httpx",
         "tune",
-        "a7092af continues httpx/_urlparse.py:percent_encode -> httpx/_urlparse.py:PERCENT",
-    ),
-    (
-        "httpx",
-        "tune",
         "910aa90 continues httpx/exceptions.py:RedirectBodyUnavailable -> \
          httpx/exceptions.py:RequestBodyUnavailable",
-    ),
-    (
-        "httpx",
-        "tune",
-        "36af9d9 continues httpx/concurrency/auto.py:AutoBackend.get_semaphore -> \
-         httpx/concurrency/auto.py:AutoBackend.create_semaphore",
     ),
     (
         "olifant",
         "tune",
         "64ddfb2 continues src/Olifant/Language/Captures.hs:nameIs -> \
          src/Olifant/Language/Captures.hs:nameMatcher",
-    ),
-    (
-        "olifant",
-        "tune",
-        "4d4869f continues src/Olifant/Server/Unit.hs:unitHeader -> \
-         src/Olifant/Server/Unit.hs:ownerHeader",
     ),
 ];
 
