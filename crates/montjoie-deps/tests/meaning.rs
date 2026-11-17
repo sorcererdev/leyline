@@ -450,3 +450,45 @@ fn a_fellow_and_another_target_are_written_in_no_address_order() {
     };
     assert_eq!(of("l.py"), of("o.py"));
 }
+
+/// A container's `meaning` covers its shell alone (8.5): a method gained changes
+/// neither the class's `meaning` nor that of a function that mentions the class; a
+/// statement of the class's own still changes it.
+#[test]
+fn a_method_gained_changes_no_meaning() {
+    let of = |x: &str, extra: &str| {
+        let text = format!(
+            "class C:\n    x = {x}\n\n    def run(self):\n        return 1\n{extra}\n\
+             def make():\n    return C()\n"
+        );
+        let tree = [("a.py", text.as_str())];
+        hashes(&tree, |f| f.refer(At("a.py", "C", 2), "a.py:C"))
+    };
+    let before = of("1", "");
+    let after = of("1", "\n    def extra(self):\n        return 2\n");
+    assert_eq!(before["a.py:C"], after["a.py:C"]);
+    assert_eq!(before["a.py:make"], after["a.py:make"]);
+    let shell = of("2", "");
+    assert_ne!(before["a.py:C"], shell["a.py:C"]);
+    assert_ne!(before["a.py:make"], shell["a.py:make"]);
+}
+
+/// A function gained by a module changes no `meaning` of a definition in another file
+/// that refers to the module by name.
+#[test]
+fn a_function_gained_by_a_module_changes_no_meaning() {
+    let of = |extra: &str| {
+        let a = format!("def f():\n    return 1\n{extra}");
+        let tree = [
+            ("a.py", a.as_str()),
+            ("b.py", "import a\n\n\ndef g():\n    return a.f()\n"),
+        ];
+        hashes(&tree, |x| {
+            x.refer(At("b.py", "a", 2), "a.py")
+                .refer(At("b.py", "f", 1), "a.py:f")
+        })
+    };
+    let (before, after) = (of(""), of("\n\ndef extra():\n    return 2\n"));
+    assert_eq!(before["a.py"], after["a.py"]);
+    assert_eq!(before["b.py:g"], after["b.py:g"]);
+}

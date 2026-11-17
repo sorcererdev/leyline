@@ -297,8 +297,12 @@ impl<'s> ParsedFile<'s> {
         }
     }
 
-    /// The `meaning` text of definition `index`: its `shape` text with each identifier
-    /// leaf the `shape` text writes (see [`Name::written`]) written as `write` says.
+    /// The `meaning` text of definition `index`: its `shape` text with the holes of all
+    /// its members left out, and so every node left with no content (as
+    /// [`ParsedFile::shape_without`] does), and each identifier leaf the `shape` text
+    /// writes (see [`Name::written`]) written as `write` says. Members gained, lost or
+    /// reordered change no `meaning` text. For a definition without members, under
+    /// [`Written::Keep`], it is the `shape` text.
     /// `write` is called once for each such leaf, in the order the text writes them,
     /// with its byte range in the file.
     pub fn meaning_text(

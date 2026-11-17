@@ -58,9 +58,6 @@ pub struct PairedDef {
     pub guess: Option<f64>,
     /// Its address at the second commit is in [`SemanticDiff::changed`].
     pub changed: bool,
-    /// It gained or lost members: its text differs from the first commit's by the
-    /// members' places, though it is in no list for that.
-    pub members_changed: bool,
 }
 
 /// A definition whose content changed.
@@ -313,14 +310,13 @@ pub fn semantic_diff<S: Store + LineageStore>(
             continue;
         };
         let from = addr(&old, old_file, old_index);
-        let has = |kind: EventKind| o.events.iter().any(|e| e.kind == kind);
         diff.pairs.push(PairedDef {
             from: from.clone(),
             to: to.clone(),
             guess,
             changed: false,
-            members_changed: has(EventKind::MembersChanged),
         });
+        let has = |kind: EventKind| o.events.iter().any(|e| e.kind == kind);
         // The content event; `members_changed` is not a change of content: the members
         // gained or lost are listed themselves.
         let event = o.events.iter().find(|e| {

@@ -2,10 +2,10 @@
 //! change between two commits but whose `meaning` did, each grouped under the changed
 //! definitions that caused it.
 //!
-//! The pairs are those of the semantic diff whose text is the same at both ends up to
-//! renames (not in its list `changed`, and no member gained or lost), and, for a file
+//! The pairs are those of the semantic diff not in its list `changed`, and, for a file
 //! with the same blob at the same path at both ends, each of its definitions with
-//! itself. The category is an overlay: it reads the diff's lists and changes none.
+//! itself. A container whose members changed is compared like any other pair: its
+//! `meaning` covers its shell alone. The category is an overlay: it reads the diff's lists and changes none.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -126,15 +126,15 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
     }
 }
 
-/// The pairs to compare: the diff's pairs whose text is the same up to renames (not in
-/// `changed`, no member gained or lost) and whose two addresses the graphs have; and
+/// The pairs to compare: the diff's pairs not in `changed` whose two addresses the
+/// graphs have; and
 /// each definition of a file with the same blob at both ends, with the definition of
 /// the same address at `a`.
 fn pairs(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Vec<Pair> {
     let mut out: Vec<Pair> = diff
         .pairs
         .iter()
-        .filter(|p| !p.changed && !p.members_changed)
+        .filter(|p| !p.changed)
         .filter_map(|p| {
             Some(Pair {
                 from: a.graph.id(&p.from)?,

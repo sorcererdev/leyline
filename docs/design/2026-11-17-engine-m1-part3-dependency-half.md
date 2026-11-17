@@ -331,6 +331,11 @@ name is written by what it is:
 | outside | the outside symbol's descriptors, without a version |
 | not a definition, or unresolved | its text, as in `shape` |
 
+**Members.** The text leaves out the holes of the definition's members (5.2), so a
+container's `meaning` covers its shell alone: adding, removing or reordering members
+changes no `meaning`. Without this, one new method on a class would change the
+`meaning` of everything that mentions the class.
+
 Every form is written so that no text in the source can imitate another form (the rule
 `shape` already follows for its placeholders).
 
@@ -614,6 +619,9 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 15. **A name's several targets are written in the order of their hashes, not of their
     addresses** (8.5), found in review: address order would let a rename or a move of
     one target change its users' `meaning`.
+16. **A container's `meaning` leaves out its members' holes** (8.5), found while
+    building the diff: `shape` counts them, and a count that changes would spread
+    through every user.
 
 ## 12. Risks, and the spike that comes first
 

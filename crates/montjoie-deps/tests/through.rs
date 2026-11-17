@@ -525,3 +525,69 @@ fn the_same_tree_lists_nothing() {
     );
     assert_eq!(r.through, nothing());
 }
+
+const SHAPES: &str = "\
+class Base:
+    size = 1
+
+
+class Shape(Base):
+    def area(self):
+        return 0
+";
+const USER: &str = "from a import Shape\n\n\ndef make():\n    return Shape()\n";
+
+/// `make`'s mention of `Shape`, and `Shape`'s of its base.
+const SHAPE_REFS: [Ref; 2] = [
+    ("b.py", "Shape", 2, "a.py:Shape"),
+    ("a.py", "Base", 2, "a.py:Base"),
+];
+
+const GAINED: &str = "\n    def perimeter(self):\n        return 4\n";
+
+#[test]
+fn a_class_that_gains_a_method_lists_nothing() {
+    let gained = format!("{SHAPES}{GAINED}");
+    let refs = SHAPE_REFS;
+    let r = run(
+        &Tree {
+            files: &[("a.py", SHAPES), ("b.py", USER)],
+            refs: &refs,
+        },
+        &Tree {
+            files: &[("a.py", &gained), ("b.py", USER)],
+            refs: &refs,
+        },
+    );
+    assert_eq!(r.diff.added, ["a.py:Shape.perimeter"]);
+    assert_eq!(r.through, nothing());
+}
+
+#[test]
+fn a_class_that_gains_a_method_and_whose_base_was_edited_is_listed_under_the_base() {
+    let edited = format!("{SHAPES}{GAINED}").replace("size = 1", "size = 2");
+    let refs = SHAPE_REFS;
+    let r = run(
+        &Tree {
+            files: &[("a.py", SHAPES), ("b.py", USER)],
+            refs: &refs,
+        },
+        &Tree {
+            files: &[("a.py", &edited), ("b.py", USER)],
+            refs: &refs,
+        },
+    );
+    let changed: Vec<&str> = r.diff.changed.iter().map(|c| c.address.as_str()).collect();
+    assert_eq!(changed, ["a.py:Base"]);
+    assert_eq!(
+        r.through,
+        Through {
+            total: 2,
+            causes: vec![cause(
+                "a.py:Base",
+                vec![at("a.py:Shape", true), at("b.py:make", false)]
+            )],
+            unattributed: Vec::new(),
+        }
+    );
+}

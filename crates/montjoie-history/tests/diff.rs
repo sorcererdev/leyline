@@ -1196,7 +1196,6 @@ fn paired(from: &str, to: &str, changed: bool) -> PairedDef {
         to: to.to_string(),
         guess: None,
         changed,
-        members_changed: false,
     }
 }
 
@@ -1219,21 +1218,6 @@ fn pairs_list_every_continuing_definition() {
         "{:?}",
         d.pairs
     );
-}
-
-#[test]
-fn a_pair_that_gained_or_lost_members_says_so() {
-    let (r, c1, c2) = every_category();
-    let d = full_diff(&r, &c1, &c2);
-    // `c.py` lost `mover`; `a.py` replaced `gone` by `fresh` in its place, which leaves
-    // its text as it was.
-    let members_changed: Vec<&str> = d
-        .pairs
-        .iter()
-        .filter(|p| p.members_changed)
-        .map(|p| p.to.as_str())
-        .collect();
-    assert_eq!(members_changed, ["c.py"]);
 }
 
 #[test]

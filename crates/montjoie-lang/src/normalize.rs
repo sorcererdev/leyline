@@ -740,11 +740,12 @@ impl<'a, 't> Walker<'a, 't> {
         self.spent().map(|()| numbered.0)
     }
 
-    /// The `meaning` text: the `shape` text with each identifier leaf written as `write`
-    /// says.
+    /// The `meaning` text: the `shape` text with every member's hole left out, and so
+    /// every node left with no content, and each identifier leaf written as `write`
+    /// says. A container's `meaning` covers its shell alone: its members, their number
+    /// and their order do not reach it.
     pub(crate) fn meaning_text(&self, write: Write) -> Result<String, OverBudget> {
-        let mut text = String::new();
-        self.walk_writing(write, &mut text);
+        let text = self.walk_without_members(write, String::new());
         self.spent().map(|()| text)
     }
 
@@ -760,12 +761,22 @@ impl<'a, 't> Walker<'a, 't> {
         let mut h = hasher(&config.name, config.normalization_version, Flavor::Meaning);
         h.update(version.to_string().as_bytes());
         h.update(&[0]);
-        self.walk_writing(write, &mut h);
+        let mut h = self.walk_without_members(write, h);
         for item in trailer {
             h.update(&[0]);
             h.update(item.as_bytes());
         }
         self.spent().map(|()| h.finalize().into())
+    }
+
+    /// [`Walker::walk_writing`] into `sink` with the holes of every member left out, as
+    /// [`Walker::shape_without`] leaves out some.
+    fn walk_without_members<S: Sink>(&self, write: Write, sink: S) -> S {
+        let mut sink = LeaveOut::new(sink);
+        *self.without.borrow_mut() = self.holes.values().copied().collect();
+        self.walk_writing(write, &mut sink);
+        self.without.borrow_mut().clear();
+        sink.finish()
     }
 
     /// The byte ranges of the identifier leaves the `shape` text writes as identifiers.

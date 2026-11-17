@@ -139,8 +139,10 @@ fn own_name_ranges_and_owner_of() {
 }
 
 /// For every definition of `p`, `write` is called with exactly the ranges of the
-/// written names, once each, and the `meaning` text under `Keep` is the `shape` text.
-fn assert_write_is_the_written_names(p: &ParsedFile) {
+/// written names, once each, and the `meaning` text under `Keep` is the `shape` text
+/// with every member's hole left out: the `shape` text itself for a definition without
+/// members, and the text `with_members` gives, by definition index, for one with.
+fn assert_write_is_the_written_names(p: &ParsedFile, with_members: &[(usize, &str)]) {
     for index in 0..p.defs().defs.len() {
         let mut calls = Vec::new();
         let meaning = p
@@ -150,11 +152,14 @@ fn assert_write_is_the_written_names(p: &ParsedFile) {
             })
             .unwrap()
             .unwrap();
-        assert_eq!(
-            meaning,
-            p.normalized_text(index, Idents::Keep).unwrap().unwrap(),
-            "definition {index}"
-        );
+        let shape = p.normalized_text(index, Idents::Keep).unwrap().unwrap();
+        match with_members.iter().find(|(i, _)| *i == index) {
+            Some((_, expected)) => {
+                assert!(shape.contains("$hole"), "definition {index}: {shape}");
+                assert_eq!(meaning, *expected, "definition {index}");
+            }
+            None => assert_eq!(meaning, shape, "definition {index}"),
+        }
         let written: Vec<Range<usize>> = p
             .names(index, &[])
             .unwrap()
@@ -199,7 +204,7 @@ fn under_keep_name_the_own_name_is_a_written_name() {
     let own = nth(src, "f", 1);
     assert!(names.iter().any(|n| n.range == own && n.written));
     assert_eq!(p.own_name_ranges(1), Some(vec![own]));
-    assert_write_is_the_written_names(&p);
+    assert_write_is_the_written_names(&p, &[(0, "(module)")]);
 }
 
 #[test]
@@ -226,7 +231,29 @@ fn a_haskell_instance_keeps_its_name_and_the_contract_holds() {
     for range in &own {
         assert!(names.contains(range), "{range:?} not in {names:?}");
     }
-    assert_write_is_the_written_names(&p);
+    let class = p
+        .defs()
+        .defs
+        .iter()
+        .position(|d| d.kind == "class")
+        .unwrap();
+    assert_write_is_the_written_names(
+        &p,
+        &[
+            (
+                0,
+                r#"(haskell (header "module" (module (module_id ="M")) "where"))"#,
+            ),
+            (
+                class,
+                r#"(class "class" $self (type_params (variable ="a")))"#,
+            ),
+            (
+                instance,
+                r#"(instance "instance" (name ="Priced") (type_patterns (name ="Till")))"#,
+            ),
+        ],
+    );
 }
 
 #[test]
@@ -288,13 +315,45 @@ fn sort_keys_are_the_shape_keys_under_every_write() {
 #[test]
 fn meaning_text_with_keep_is_the_shape_text() {
     let src = "import os\n\nclass C(B):\n    @deco\n    def m(self, a=f'{x=}'):\n        return os.path.join(self.x, a)\n";
-    assert_write_is_the_written_names(&parsed(src));
+    // The module and the class: their members' holes are left out, and the class's
+    // block, which held only its member, with them.
+    assert_write_is_the_written_names(
+        &parsed(src),
+        &[
+            (
+                0,
+                r#"(module (import_statement "import" (dotted_name (identifier ="os"))))"#,
+            ),
+            (
+                1,
+                r#"(class_definition "class" $self (argument_list (identifier ="B")) ":")"#,
+            ),
+        ],
+    );
     // Haskell, whose `keep_name` holds `instance`.
     let hs = montjoie_lang::by_name("haskell").unwrap();
     let src = "module M where\n\nimport Data.List (sort)\n\nclass Priced a where\n  price :: a -> Int\n\n\
                instance Priced Till where\n  price = drawer\n\nring :: Int -> Int\nring p = sort p\n";
+    let p = parse_file(hs, src.as_bytes(), Budget::unlimited()).unwrap();
+    let kind = |k: &str| p.defs().defs.iter().position(|d| d.kind == k).unwrap();
     assert_write_is_the_written_names(
-        &parse_file(hs, src.as_bytes(), Budget::unlimited()).unwrap(),
+        &p,
+        &[
+            (
+                0,
+                "(haskell (header \"module\" (module (module_id =\"M\")) \"where\") (imports \
+                 (import \"import\" (module (module_id =\"Data\") \".\" (module_id =\"List\")) \
+                 (import_list \"(\" (import_name (variable =\"sort\")) \")\"))))",
+            ),
+            (
+                kind("class"),
+                r#"(class "class" $self (type_params (variable ="a")))"#,
+            ),
+            (
+                kind("instance"),
+                r#"(instance "instance" (name ="Priced") (type_patterns (name ="Till")))"#,
+            ),
+        ],
     );
 }
 
@@ -362,4 +421,33 @@ fn meaning_hash_separates_version_and_trailer() {
 fn deps_toml_is_registered_for_python_only() {
     assert!(py().deps_toml().is_some());
     assert_eq!(montjoie_lang::by_name("haskell").unwrap().deps_toml(), None);
+}
+
+/// A container's `meaning` covers its shell alone: a member gained, or the members in
+/// another order, change no `meaning` text, and a change to the shell does.
+#[test]
+fn a_containers_meaning_text_leaves_out_its_members() {
+    let meaning = |src: &str| {
+        let p = parsed(src);
+        let class = index_of(&p, "C");
+        p.meaning_text(class, &mut |_| Written::Keep)
+            .unwrap()
+            .unwrap()
+    };
+    let one = "class C(B):\n    x = 1\n\n    def m(self):\n        return 1\n";
+    let two = "class C(B):\n    x = 1\n\n    def m(self):\n        return 1\n\n    \
+               def n(self):\n        return 2\n";
+    let swapped = "class C(B):\n    x = 1\n\n    def n(self):\n        return 2\n\n    \
+                   def m(self):\n        return 1\n";
+    assert_eq!(meaning(one), meaning(two));
+    assert_eq!(meaning(one), meaning(swapped));
+    assert_ne!(meaning(one), meaning(&one.replace("x = 1", "x = 2")));
+    // The `shape` text still counts them.
+    let shape = |src: &str| {
+        let p = parsed(src);
+        p.normalized_text(index_of(&p, "C"), Idents::Keep)
+            .unwrap()
+            .unwrap()
+    };
+    assert_ne!(shape(one), shape(two));
 }
