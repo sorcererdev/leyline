@@ -53,6 +53,21 @@ pub struct TreeDeps {
     pub meanings_renamed: Option<Vec<Hash>>,
 }
 
+impl TreeDeps {
+    /// The half of a tree with no file of `language`: nothing to index, so nothing is
+    /// asked. `indexer` is the one the other end of a diff was indexed with.
+    pub fn empty(language: &'static str, indexer: IndexerId) -> TreeDeps {
+        TreeDeps {
+            language,
+            indexer,
+            files: Vec::new(),
+            graph: Graph::default(),
+            meanings: Vec::new(),
+            meanings_renamed: None,
+        }
+    }
+}
+
 /// What a caller asks of [`deps_at`].
 pub struct Ask<'a> {
     /// Whether the indexer may run when nothing is stored for the tree.
@@ -63,6 +78,10 @@ pub struct Ask<'a> {
     pub renames: Option<&'a Renames>,
     /// Finds the language's indexer: [`find`](crate::find) on the command line.
     pub find: &'a dyn Fn(&DepsConfig) -> Result<Found, Unavailable>,
+    /// Called once just before the indexer starts: after the tree's lock is held and
+    /// nothing was found stored, before the tree is exported. Never when what the index
+    /// says is stored, nor without [`Ask::run`].
+    pub on_run: &'a dyn Fn(),
 }
 
 /// The key's `config`: the fingerprint of the language's `deps.toml` and the version of
@@ -93,9 +112,10 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
 ///
 /// The files of the language that [`language_files`] gives under `options` are then
 /// parsed, within the file budget, and the graph and the `meaning` hashes derived; a
-/// file over the budget makes the half unavailable. Only what would also fail a
-/// syntactic command is an `Err`: git cannot be read, the store or the dependency file
-/// cannot be read or written.
+/// file over the budget makes the half unavailable. So does an error of `deps`, an
+/// entry that does not decode included ([`Unavailable::Store`]): the dependency file is
+/// a cache, and a damaged one must not stop a syntactic answer. Only what would also
+/// fail a syntactic command is an `Err`: git cannot be read.
 pub fn deps_at<D: DepsStore>(
     repo: &Repo,
     deps: &mut D,
@@ -120,10 +140,14 @@ pub fn deps_at<D: DepsStore>(
         mode: MODE.to_string(),
         config: key_config(toml, POSITIONS_VERSION),
     };
-    let positions = match stored(deps, &key, dir)? {
-        Some(positions) => positions,
-        None if !ask.run => return Ok(Err(Unavailable::NotStored)),
-        None => {
+    let store_failed = |e: StoreError| Unavailable::Store {
+        reason: e.to_string(),
+    };
+    let positions = match stored(deps, &key, dir) {
+        Err(e) => return Ok(Err(store_failed(e))),
+        Ok(Some(positions)) => positions,
+        Ok(None) if !ask.run => return Ok(Err(Unavailable::NotStored)),
+        Ok(None) => {
             let failed = |reason: String| Unavailable::Failed {
                 indexer: config.indexer.clone(),
                 reason: one_line(&reason),
@@ -145,15 +169,19 @@ pub fn deps_at<D: DepsStore>(
                     return Ok(Err(failed(reason)));
                 }
             };
-            match stored(deps, &key, dir)? {
-                Some(positions) => positions,
-                None => match indexed(repo, commit, config, &found, dir, &key.tree, ask.budget)? {
-                    Ok(positions) => {
-                        deps.put_positions(&key, &positions.encode())?;
-                        positions
+            match stored(deps, &key, dir) {
+                Err(e) => return Ok(Err(store_failed(e))),
+                Ok(Some(positions)) => positions,
+                Ok(None) => {
+                    (ask.on_run)();
+                    match indexed(repo, commit, config, &found, dir, &key.tree, ask.budget)? {
+                        Ok(positions) => match deps.put_positions(&key, &positions.encode()) {
+                            Ok(()) => positions,
+                            Err(e) => return Ok(Err(store_failed(e))),
+                        },
+                        Err(unavailable) => return Ok(Err(unavailable)),
                     }
-                    Err(unavailable) => return Ok(Err(unavailable)),
-                },
+                }
             }
             // The lock is released here, when the file is closed.
         }

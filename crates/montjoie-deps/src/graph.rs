@@ -60,8 +60,9 @@ pub struct DefNames {
     pub unresolved: u32,
 }
 
-/// Every definition of a tree and what each refers to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Every definition of a tree and what each refers to. The default is the graph of a
+/// tree with no file.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Graph {
     /// By path, then index in the file.
     pub defs: Vec<GraphDef>,

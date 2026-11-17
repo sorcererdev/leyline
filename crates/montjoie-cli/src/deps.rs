@@ -1,14 +1,13 @@
 //! The dependency half on the command line (design 8.7 to 8.9): asking it of a commit,
 //! saying on stderr when the indexer runs, and writing what was found.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use montjoie_deps::{Ask, TreeDeps, Unavailable, config_of, deps_at};
 use montjoie_history::{CommitId, language_files};
 use montjoie_lang::{Language, Renames};
-use montjoie_store::{DepsKey, DepsStore, SqliteDepsStore, StoreError};
+use montjoie_store::SqliteDepsStore;
 
 use crate::render::{DepLanguageJson, clean, thousands};
 use crate::{Env, Failure};
@@ -36,11 +35,34 @@ pub fn languages_at(
         .collect())
 }
 
+/// The dependency file, opened the first time a language with an indexer asks for it,
+/// so that a command over languages without one never creates it. When it cannot be
+/// opened, why, as the store's error says it.
+pub struct DepsFile<'a> {
+    env: &'a Env,
+    opened: Option<Result<SqliteDepsStore, String>>,
+}
+
+impl<'a> DepsFile<'a> {
+    pub fn new(env: &'a Env) -> DepsFile<'a> {
+        DepsFile { env, opened: None }
+    }
+
+    fn store(&mut self) -> Result<&mut SqliteDepsStore, String> {
+        let env = self.env;
+        self.opened
+            .get_or_insert_with(|| {
+                SqliteDepsStore::open(&env.deps_path()).map_err(|e| e.to_string())
+            })
+            .as_mut()
+            .map_err(|reason| reason.clone())
+    }
+}
+
 /// One entry per language that has a file at `commit`, in name order.
-#[expect(dead_code, reason = "for `index --deps` and `show`, which come next")]
 pub fn half(
     env: &Env,
-    deps: &mut SqliteDepsStore,
+    deps: &mut DepsFile,
     commit: &CommitId,
     args: &DepsArgs,
     renames: Option<&Renames>,
@@ -54,30 +76,43 @@ pub fn half(
         .collect()
 }
 
-/// The dependency half of `commit` for one language. A line goes to stderr before the
-/// indexer runs; nothing when what it said is stored.
+/// The dependency half of `commit` for one language. A line goes to stderr just before
+/// the indexer runs; nothing when what it said is stored. A dependency file that cannot
+/// be opened, read or written makes the half unavailable ([`Unavailable::Store`]), not
+/// the command fail: it is a cache.
 pub fn language_half(
     env: &Env,
-    deps: &mut SqliteDepsStore,
+    deps: &mut DepsFile,
     commit: &CommitId,
     language: &'static Language,
     args: &DepsArgs,
     renames: Option<&Renames>,
 ) -> Result<Result<TreeDeps, Unavailable>, Failure> {
+    let Some(config) = config_of(language) else {
+        return Ok(Err(Unavailable::NoIndexer));
+    };
+    let store = match deps.store() {
+        Ok(store) => store,
+        Err(reason) => return Ok(Err(Unavailable::Store { reason })),
+    };
+    let hex = commit.0.to_hex();
+    let on_run = || {
+        eprintln!(
+            "running {} on {}…",
+            clean(&config.indexer),
+            &hex[..12.min(hex.len())]
+        );
+    };
     let ask = Ask {
         run: args.run,
         budget: Duration::from_secs(args.budget_seconds),
         renames,
         find: &montjoie_deps::find,
-    };
-    let mut store = Announcing {
-        store: deps,
-        commit,
-        missed: Cell::new(None),
+        on_run: &on_run,
     };
     Ok(deps_at(
         &env.repo,
-        &mut store,
+        store,
         &env.deps_dir(),
         commit,
         language,
@@ -96,7 +131,6 @@ pub fn skipped(language: &Language) -> Unavailable {
 
 /// The JSON entry of one language's half: its indexer and `names` and `unresolved` over
 /// the definitions when it has it, else its status and reason.
-#[expect(dead_code, reason = "for `index --deps` and `show`, which come next")]
 pub fn language_json(language: &str, half: &Result<TreeDeps, Unavailable>) -> DepLanguageJson {
     match half {
         Ok(deps) => ok_json(language, deps),
@@ -151,38 +185,4 @@ pub fn human_line(entry: &DepLanguageJson) -> String {
         ),
     };
     format!("Dependencies: {}\n", clean(&text))
-}
-
-/// The dependency file, saying on stderr that the indexer is about to run: `deps_at`
-/// looks for what is stored once, and once more after taking the tree's lock, just
-/// before it runs the indexer, so a second miss in a row for one key is a run.
-struct Announcing<'a> {
-    store: &'a mut SqliteDepsStore,
-    commit: &'a CommitId,
-    /// The key of the last look that found nothing.
-    missed: Cell<Option<DepsKey>>,
-}
-
-impl DepsStore for Announcing<'_> {
-    fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
-        let found = self.store.positions(key)?;
-        let missed_before = self.missed.take();
-        if found.is_none() {
-            if missed_before.as_ref() == Some(key) {
-                let hex = self.commit.0.to_hex();
-                eprintln!(
-                    "running {} on {}…",
-                    clean(&key.indexer),
-                    &hex[..12.min(hex.len())]
-                );
-            } else {
-                self.missed.set(Some(key.clone()));
-            }
-        }
-        Ok(found)
-    }
-
-    fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
-        self.store.put_positions(key, bytes)
-    }
 }

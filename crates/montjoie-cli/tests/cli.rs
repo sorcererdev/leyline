@@ -38,11 +38,18 @@ fn shop_repo() -> (TestRepo, String) {
     (r, id)
 }
 
-/// `montjoie -C <repo> --store <fresh> <args>`; the returned dir holds the store.
+/// A path where no indexer is, as in the shared runner of `tests/common`: what
+/// `MONTJOIE_SCIP_PYTHON` names for the runs below, so that none of them runs an
+/// indexer installed on the machine.
+const NO_INDEXER: &str = "/nonexistent/montjoie-tests/scip-python";
+
+/// `montjoie -C <repo> --store <fresh> <args>`, with no indexer to be found; the
+/// returned dir holds the store.
 fn run(r: &TestRepo, args: &[&str]) -> (Command, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = Command::cargo_bin("montjoie").unwrap();
-    cmd.arg("-C")
+    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
+        .arg("-C")
         .arg(r.path())
         .arg("--store")
         .arg(dir.path().join("s.db"))
@@ -293,8 +300,24 @@ fn show_json_carries_the_normalised_text() {
     let raw = stdout_of(&r, &["show", "src/shop.py:Shop.open", "--json"]);
     let v: Value = serde_json::from_str(&raw).unwrap();
     assert_in_order(&raw, &["address", "partial", "normalized", "lineage"]);
-    assert_eq!(v.as_object().unwrap().len(), 16);
+    assert_eq!(v.as_object().unwrap().len(), 23);
     assert_in_order(&raw, &["partial", "tree", "size", "normalized", "lineage"]);
+    assert_in_order(
+        &raw,
+        &[
+            "lineage",
+            "meaning",
+            "uses",
+            "uses_outside",
+            "used_by",
+            "names",
+            "unresolved",
+            "dependency_half",
+        ],
+    );
+    // No indexer is found: the references are null, and the reason is given.
+    assert_eq!(v["meaning"], Value::Null);
+    assert_eq!(v["dependency_half"]["status"], "unavailable");
     assert_eq!(v["lineage"], Value::Null);
     assert_eq!(v["address"], "src/shop.py:Shop.open");
     assert!(v["normalized"].as_str().unwrap().contains("$self"));
@@ -531,11 +554,13 @@ fn show_exact_address_beats_a_name() {
     );
 }
 
-/// `montjoie -C <dir> --store <fresh> <args>`: (exit code, stdout, stderr).
+/// `montjoie -C <dir> --store <fresh> <args>`, with no indexer to be found: (exit
+/// code, stdout, stderr).
 fn run_in(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     let store = tempfile::tempdir().unwrap();
     let out = Command::cargo_bin("montjoie")
         .unwrap()
+        .env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
         .arg("-C")
         .arg(dir)
         .arg("--store")

@@ -7,7 +7,7 @@ use montjoie_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff};
 use montjoie_store::EventKind;
 
 use crate::deps::{
-    DepsArgs, human_line, language_half, languages_at, ok_json, skipped, unavailable_json,
+    DepsArgs, DepsFile, human_line, language_half, languages_at, ok_json, skipped, unavailable_json,
 };
 use crate::index::index_revs;
 use crate::render::{
@@ -182,8 +182,9 @@ type Ends = Vec<(&'static str, Result<(TreeDeps, TreeDeps), Unavailable>)>;
 
 /// The dependency half of both ends, for each language with a file at either end: both
 /// halves, or why one is missing, `from`'s first. Both ends are asked with the diff's
-/// renames. When `from` has no half, `to` is not asked. Without `args` (`--no-deps`),
-/// nothing is asked and the dependency file is not opened.
+/// renames. When `from` has no half, `to` is not asked. An end with no file of the
+/// language is not asked either: it is an empty half, with the other end's indexer.
+/// Without `args` (`--no-deps`), nothing is asked and the dependency file is not opened.
 fn ends(
     env: &Env,
     from: &CommitId,
@@ -191,23 +192,33 @@ fn ends(
     d: &SemanticDiff,
     args: Option<&DepsArgs>,
 ) -> Result<Ends, Failure> {
-    let mut languages = languages_at(env, from)?;
-    languages.extend(languages_at(env, to)?);
+    let at_from = languages_at(env, from)?;
+    let at_to = languages_at(env, to)?;
+    let mut languages = at_from.clone();
+    languages.extend(&at_to);
     let Some(args) = args else {
         return Ok(languages
             .into_values()
             .map(|l| (l.name, Err(skipped(l))))
             .collect());
     };
-    let mut deps = env.open_deps_store()?;
+    let mut deps = DepsFile::new(env);
     let renames = Some(&d.renames);
+    let empty = |half: &TreeDeps| TreeDeps::empty(half.language, half.indexer.clone());
     languages
         .into_values()
         .map(|l| {
-            let both = match language_half(env, &mut deps, from, l, args, renames)? {
-                Err(why) => Err(why),
-                Ok(at_from) => language_half(env, &mut deps, to, l, args, renames)?
-                    .map(|at_to| (at_from, at_to)),
+            let mut ask = |commit| language_half(env, &mut deps, commit, l, args, renames);
+            let both = match (at_from.contains_key(l.name), at_to.contains_key(l.name)) {
+                (true, true) => match ask(from)? {
+                    Err(why) => Err(why),
+                    Ok(at_from) => ask(to)?.map(|at_to| (at_from, at_to)),
+                },
+                (true, false) => ask(from)?.map(|at_from| {
+                    let at_to = empty(&at_from);
+                    (at_from, at_to)
+                }),
+                (false, _) => ask(to)?.map(|at_to| (empty(&at_to), at_to)),
             };
             Ok((l.name, both))
         })

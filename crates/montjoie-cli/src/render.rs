@@ -66,6 +66,29 @@ pub struct ShowJson {
     pub normalized: String,
     /// The lineage's 32 hex digits; null when the history is not indexed.
     pub lineage: Option<String>,
+    /// From here to `unresolved`: null unless the dependency half is there.
+    pub meaning: Option<String>,
+    pub uses: Option<Vec<String>>,
+    pub uses_outside: Option<Vec<String>>,
+    pub used_by: Option<Vec<String>>,
+    pub names: Option<u32>,
+    pub unresolved: Option<u32>,
+    /// The definition's language: its entry.
+    pub dependency_half: DepLanguageJson,
+}
+
+/// What `show` says of a definition when the dependency half is there.
+pub struct ShowRefs {
+    /// 64 hex digits.
+    pub meaning: String,
+    /// The addresses of the definitions it refers to, in byte order.
+    pub uses: Vec<String>,
+    /// The outside symbols it refers to, in byte order.
+    pub uses_outside: Vec<String>,
+    /// The addresses of the definitions that refer to it, in byte order.
+    pub used_by: Vec<String>,
+    pub names: u32,
+    pub unresolved: u32,
 }
 
 #[derive(Serialize)]
@@ -75,6 +98,17 @@ pub struct IndexJson {
     pub already_done: u32,
     pub events: u32,
     pub shallow: bool,
+    /// With `--deps` only: one entry per revision named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dependency_half: Option<Vec<IndexDepsJson>>,
+}
+
+/// The dependency half of one revision `index --deps` named: one entry per language
+/// with a file at it, in name order.
+#[derive(Serialize)]
+pub struct IndexDepsJson {
+    pub commit: String,
+    pub languages: Vec<DepLanguageJson>,
 }
 
 #[derive(Serialize)]
@@ -205,13 +239,45 @@ pub struct DupesJson {
     pub items_duplicated: u64,
 }
 
+#[derive(Serialize)]
+pub struct DoctorJson {
+    /// The git common directory.
+    pub repository: String,
+    pub store: FileStateJson,
+    pub dependency_file: FileStateJson,
+    /// Every language, in name order.
+    pub languages: Vec<DoctorLanguageJson>,
+}
+
+/// A file's path and what is there: `absent`, `schema N` or `not a Montjoie store`.
+#[derive(Serialize)]
+pub struct FileStateJson {
+    pub path: String,
+    pub state: String,
+}
+
+/// A language's indexer, as found: where and its version, else why not (`reason`).
+#[derive(Serialize)]
+pub struct DoctorLanguageJson {
+    pub language: String,
+    /// Null when the language has no indexer.
+    pub indexer: Option<String>,
+    /// The program's path; null unless found.
+    pub found: Option<String>,
+    pub version: Option<String>,
+    /// Null when found: `no indexer`, `not found; set ENV or put PROGRAM on PATH`, or
+    /// `failed: REASON` when it was found but did not give its version.
+    pub reason: Option<String>,
+}
+
 /// Whether `c` is a Unicode format character that can hide text or change the order it
-/// is shown in: zero-width spaces and joiners, the marks and overrides of direction, the
-/// invisible operators, and the byte order mark.
+/// is shown in: zero-width spaces and joiners, the marks and overrides of direction (the
+/// Arabic letter mark among them), the invisible operators, and the byte order mark.
 fn hides_or_reorders(c: char) -> bool {
     matches!(
         c,
-        '\u{200B}'..='\u{200F}'
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{2069}'
@@ -277,11 +343,20 @@ pub fn defs_table(defs: &[&DefAt]) -> String {
     out
 }
 
-/// The `show` fields (the lineage as its short id, or `-`), then the normalised text indented two spaces.
-pub fn show_human(d: &DefJson, normalized: &str, lineage: Option<&str>) -> String {
+/// The `show` fields (the lineage as its short id, or `-`); what it uses (definitions,
+/// then outside symbols), what uses it, one per line, `-` when none, and its names,
+/// when `refs` holds them, else the one line it holds; then the normalised text
+/// indented two spaces.
+pub fn show_human(
+    d: &DefJson,
+    normalized: &str,
+    lineage: Option<&str>,
+    refs: Result<&ShowRefs, &str>,
+) -> String {
     let mut out = String::new();
-    let mut field =
-        |label: &str, value: &str| out.push_str(&format!("{label:<10}{}\n", clean(value)));
+    let mut field = |label: &str, value: &str| {
+        out.push_str(&format!("{label:<10}{}\n", clean(value)));
+    };
     field("address", &d.address);
     field(
         "lineage",
@@ -295,6 +370,19 @@ pub fn show_human(d: &DefJson, normalized: &str, lineage: Option<&str>) -> Strin
     field("tree", &d.tree);
     field("size", &d.size.to_string());
     field("flags", if d.partial { "partial" } else { "none" });
+    match refs {
+        Ok(r) => {
+            field("meaning", &r.meaning);
+            let uses: Vec<&String> = r.uses.iter().chain(&r.uses_outside).collect();
+            list(&mut out, "uses", &uses);
+            list(&mut out, "used by", &r.used_by.iter().collect::<Vec<_>>());
+            out.push_str(&format!(
+                "{:<10}{}, {} not resolved\n",
+                "names", r.names, r.unresolved
+            ));
+        }
+        Err(line) => out.push_str(&format!("dependencies: {}\n", clean(line))),
+    }
     out.push_str("normalised\n");
     for line in normalized.lines() {
         out.push_str("  ");
@@ -302,6 +390,20 @@ pub fn show_human(d: &DefJson, normalized: &str, lineage: Option<&str>) -> Strin
         out.push('\n');
     }
     out
+}
+
+/// A field whose values go one per line, the first beside the label and the others
+/// under it; `-` when there is none.
+fn list(out: &mut String, label: &str, values: &[&String]) {
+    match values.split_first() {
+        None => out.push_str(&format!("{label:<10}-\n")),
+        Some((first, rest)) => {
+            out.push_str(&format!("{label:<10}{}\n", clean(first)));
+            for v in rest {
+                out.push_str(&format!("{:<10}{}\n", "", clean(v)));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -315,10 +417,11 @@ mod tests {
             clean("x\u{200B}\u{200F}\u{202A}\u{202E}\u{2060}\u{2064}\u{2066}\u{2069}\u{FEFF}y"),
             "x\\u{200b}\\u{200f}\\u{202a}\\u{202e}\\u{2060}\\u{2064}\\u{2066}\\u{2069}\\u{feff}y"
         );
+        assert_eq!(clean("a\u{061C}b"), "a\\u{61c}b");
         // Neighbours of those ranges, and text that is merely not ASCII, are kept.
         assert_eq!(
-            clean("\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"),
-            "\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"
+            clean("\u{061B}\u{061D}\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"),
+            "\u{061B}\u{061D}\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"
         );
     }
 

@@ -1,8 +1,10 @@
-//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff` and `dupes`.
+//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes` and
+//! `doctor`.
 
 mod defs;
 mod deps;
 mod diff;
+mod doctor;
 mod dupes;
 mod index;
 mod lineage;
@@ -62,7 +64,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show one definition: its fields and normalised text.
+    /// Show one definition: its fields and normalised text, and what it uses and what
+    /// uses it when the dependency half of the revision is stored.
     Show {
         /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
         target: String,
@@ -72,6 +75,13 @@ enum Command {
         /// Write JSON.
         #[arg(long)]
         json: bool,
+        /// Run the indexer when the dependency half of the revision is not stored.
+        #[arg(long)]
+        deps: bool,
+        /// Stop the indexer after this many seconds, a whole number of 1 or more.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        indexer_budget: u64,
     },
     /// Index the history reachable from some revisions, so lineages can be read.
     Index {
@@ -81,6 +91,14 @@ enum Command {
         /// Write JSON.
         #[arg(long)]
         json: bool,
+        /// Also run the dependency half for the revisions themselves (not their
+        /// history).
+        #[arg(long)]
+        deps: bool,
+        /// Stop the indexer after this many seconds, a whole number of 1 or more.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        indexer_budget: u64,
     },
     /// Show the events in the life of one definition: edits, renames, moves.
     Lineage {
@@ -128,6 +146,13 @@ enum Command {
         /// The revision to read.
         #[arg(long, default_value = "HEAD")]
         at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Say what montjoie finds: the repository, the state of the store and of the
+    /// dependency file, and each language's indexer. Creates and changes nothing.
+    Doctor {
         /// Write JSON.
         #[arg(long)]
         json: bool,
@@ -237,19 +262,27 @@ pub struct Env {
     pub store_path: PathBuf,
 }
 
+/// The directory a command runs from: `-C DIR`, or the current directory.
+fn start_dir(cli: &Cli) -> PathBuf {
+    cli.dir
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The store's path: `--store`, else its place in the repository's git directory.
+fn store_path(cli: &Cli, repo: &Repo) -> PathBuf {
+    cli.store
+        .clone()
+        .unwrap_or_else(|| repo.default_store_path())
+}
+
 impl Env {
     fn new(cli: &Cli) -> Result<Env, Failure> {
-        let start = cli
-            .dir
-            .clone()
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| PathBuf::from("."));
+        let start = start_dir(cli);
         let repo = Repo::discover(&start)?;
         let options = options(&repo, cli.ignore_file.as_deref(), cli.file_budget)?;
-        let store_path = cli
-            .store
-            .clone()
-            .unwrap_or_else(|| repo.default_store_path());
+        let store_path = store_path(cli, &repo);
         Ok(Env {
             start,
             repo,
@@ -278,11 +311,6 @@ impl Env {
             Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
             _ => PathBuf::from("."),
         }
-    }
-
-    /// Opens or creates the dependency file.
-    pub fn open_deps_store(&self) -> Result<SqliteDepsStore, Failure> {
-        Ok(SqliteDepsStore::open(&self.deps_path())?)
     }
 }
 
@@ -346,8 +374,31 @@ fn run(cli: Cli) -> Result<String, Failure> {
         Command::Defs { path, at, json } => {
             defs::run(load(&cli, at, false)?, path.as_deref(), *json)
         }
-        Command::Show { target, at, json } => show::run(load(&cli, at, true)?, target, *json),
-        Command::Index { revs, json } => index::run(&Env::new(&cli)?, revs, *json),
+        Command::Show {
+            target,
+            at,
+            json,
+            deps,
+            indexer_budget,
+        } => {
+            let deps = deps::DepsArgs {
+                run: *deps,
+                budget_seconds: *indexer_budget,
+            };
+            show::run(load(&cli, at, true)?, target, *json, &deps)
+        }
+        Command::Index {
+            revs,
+            json,
+            deps,
+            indexer_budget,
+        } => {
+            let deps = deps.then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+            });
+            index::run(&Env::new(&cli)?, revs, *json, deps.as_ref())
+        }
         Command::Lineage {
             target,
             at,
@@ -370,6 +421,10 @@ fn run(cli: Cli) -> Result<String, Failure> {
         }
         Command::Dupes { path, at, json } => {
             dupes::run(&Env::new(&cli)?, path.as_deref(), at, *json)
+        }
+        Command::Doctor { json } => {
+            let repo = Repo::discover(&start_dir(&cli))?;
+            doctor::run(&repo, &store_path(&cli, &repo), *json)
         }
     }
 }

@@ -188,6 +188,7 @@ fn deps(
         budget: Duration::from_secs(60),
         renames,
         find: &find,
+        on_run: &|| {},
     };
     let mut store =
         SqliteDepsStore::open(&SqliteDepsStore::path_beside(&dir.join("store.db"))).unwrap();

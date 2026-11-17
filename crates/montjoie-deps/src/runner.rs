@@ -37,6 +37,9 @@ pub enum Unavailable {
     /// Analysing a file of the tree took longer than the file budget: the file, when it
     /// is known which one.
     OverFileBudget { path: Option<String>, seconds: f64 },
+    /// The dependency file could not be opened, read or written; `reason` is the
+    /// store's error.
+    Store { reason: String },
 }
 
 impl Unavailable {
@@ -77,6 +80,9 @@ impl Unavailable {
             } => format!(
                 "the definitions took longer than {seconds} s to analyse; raise --file-budget"
             ),
+            Unavailable::Store { reason } => {
+                format!("the dependency file cannot be used: {reason}")
+            }
         }
     }
 }

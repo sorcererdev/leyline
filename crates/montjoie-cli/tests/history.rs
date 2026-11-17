@@ -432,10 +432,12 @@ fn show_has_the_lineage_once_indexed_and_a_dash_before() {
     let raw = run_in(&store, &r, &["show", "cancel_invoice", "--json"], 0).stdout;
     let json: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(json["lineage"], id.to_hex().as_str());
-    // The key comes last.
+    // The key comes after `normalized`, just before what the dependency half adds.
     assert!(
-        raw.trim_end()
-            .ends_with(&format!("\"lineage\": \"{}\"\n}}", id.to_hex())),
+        raw.contains(&format!(
+            "\"lineage\": \"{}\",\n  \"meaning\": ",
+            id.to_hex()
+        )),
         "{raw}"
     );
 }

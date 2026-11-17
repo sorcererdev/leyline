@@ -1,9 +1,12 @@
-//! `montjoie index`.
+//! `montjoie index`, and with `--deps` the dependency half of the revisions named.
+
+use std::collections::BTreeSet;
 
 use montjoie_history::{HistorySummary, index_history};
 use montjoie_store::SqliteStore;
 
-use crate::render::{IndexJson, json};
+use crate::deps::{DepsArgs, DepsFile, half, human_line, language_json};
+use crate::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
 use crate::{Env, Failure};
 
 /// Indexes the history reachable from `revs`, and says what it did on stderr.
@@ -38,7 +41,15 @@ pub fn index_revs(
     Ok(s)
 }
 
-pub fn run(env: &Env, revs: &[String], as_json: bool) -> Result<String, Failure> {
+/// Indexes the history reachable from `revs` (`HEAD` when none); with `deps`
+/// (`--deps`), then asks the dependency half of each revision itself, once each, in the
+/// order given.
+pub fn run(
+    env: &Env,
+    revs: &[String],
+    as_json: bool,
+    deps: Option<&DepsArgs>,
+) -> Result<String, Failure> {
     let revs = if revs.is_empty() {
         vec!["HEAD".to_string()]
     } else {
@@ -46,8 +57,18 @@ pub fn run(env: &Env, revs: &[String], as_json: bool) -> Result<String, Failure>
     };
     let mut store = env.open_store()?;
     let s = index_revs(env, &mut store, &revs)?;
+    let halves = match deps {
+        Some(args) => Some(halves(env, &revs, args)?),
+        None => None,
+    };
     if !as_json {
-        return Ok(String::new());
+        let mut out = String::new();
+        for (rev, _, languages) in halves.iter().flatten() {
+            for entry in languages {
+                out.push_str(&format!("{}: {}", clean(rev), human_line(entry)));
+            }
+        }
+        return Ok(out);
     }
     Ok(json(&IndexJson {
         commits: s.commits,
@@ -55,5 +76,35 @@ pub fn run(env: &Env, revs: &[String], as_json: bool) -> Result<String, Failure>
         already_done: s.already_done,
         events: s.events,
         shallow: s.shallow,
+        dependency_half: halves.map(|h| {
+            h.into_iter()
+                .map(|(_, commit, languages)| IndexDepsJson { commit, languages })
+                .collect()
+        }),
     })?)
+}
+
+/// A revision as given, its commit's full id, and one entry per language with a file at
+/// it.
+type RevHalf<'r> = (&'r str, String, Vec<DepLanguageJson>);
+
+/// Each revision as given, its commit and its languages' entries, a commit named twice
+/// once, under its first name.
+fn halves<'r>(env: &Env, revs: &'r [String], args: &DepsArgs) -> Result<Vec<RevHalf<'r>>, Failure> {
+    let mut deps = DepsFile::new(env);
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for rev in revs {
+        let commit = env.repo.resolve(rev)?;
+        let hex = commit.0.to_hex();
+        if !seen.insert(hex.clone()) {
+            continue;
+        }
+        let languages = half(env, &mut deps, &commit, args, None)?
+            .iter()
+            .map(|(language, half)| language_json(language, half))
+            .collect();
+        out.push((rev.as_str(), hex, languages));
+    }
+    Ok(out)
 }

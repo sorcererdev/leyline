@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::sqlite::{BUSY_TIMEOUT, enable_wal, read_err, remove_store_files};
-use crate::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore, StoreError};
+use crate::sqlite::{BUSY_TIMEOUT, enable_wal, probe, read_err, remove_store_files};
+use crate::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore, StoreError, StoreState};
 
 /// Stamped into every dependency file (`PRAGMA application_id`, "MJDP"): not the
 /// store's, so neither file is taken for the other.
@@ -34,6 +34,12 @@ impl SqliteDepsStore {
     /// `store_path` is the lineage store's file; this one is beside it with the extension `deps.db`.
     pub fn path_beside(store_path: &Path) -> PathBuf {
         store_path.with_extension("deps.db")
+    }
+
+    /// What is at `path`, without creating or changing anything, as
+    /// [`SqliteStore::probe`](crate::SqliteStore::probe) says it for the store.
+    pub fn probe(path: &Path) -> StoreState {
+        probe(path, APPLICATION_ID)
     }
 
     /// Opens or creates the file, creating parent directories. A file with another

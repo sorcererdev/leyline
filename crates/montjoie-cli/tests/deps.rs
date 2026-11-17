@@ -342,6 +342,8 @@ fn no_deps_says_skipped() {
         "{human}"
     );
     assert_eq!(h.fake_runs(), 0);
+    assert!(h.store().exists());
+    assert!(!deps_file(&h).exists());
 }
 
 #[test]
@@ -512,4 +514,495 @@ fn a_bad_budget_is_refused() {
         assert!(out.stdout.is_empty(), "{budget}: {}", out.stdout);
     }
     assert_eq!(h.fake_runs(), 0);
+}
+
+/// The dependency file beside the history's store.
+fn deps_file(h: &History) -> PathBuf {
+    montjoie_store::SqliteDepsStore::path_beside(&h.store())
+}
+
+/// A history whose first commit has no Python file and whose second adds two.
+fn python_added() -> History {
+    let mut h = History::new();
+    h.write("README.md", "nothing to index\n");
+    h.write("A.hs", "module A where\n\nf :: Int\nf = 1\n");
+    h.commit("no python");
+    commit(&mut h, "b", &[("a.py", F), ("b.py", GH)], &[], &GH_REFS);
+    h
+}
+
+#[test]
+fn a_language_at_one_end_only_runs_once_and_is_ok() {
+    let h = python_added();
+    let out = h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
+    assert_eq!(h.fake_runs(), 1);
+    let head = h.r.git(&["rev-parse", "HEAD"]);
+    assert!(
+        out.stderr
+            .contains(&format!("running scip-python on {}…\n", &head[..12])),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(out.stderr.matches("running").count(), 1, "{}", out.stderr);
+    let v = parsed(&out);
+    assert_eq!(
+        v["added"],
+        json!(["a.py", "a.py:f", "b.py", "b.py:g", "b.py:h"])
+    );
+    assert_eq!(
+        v["dependency_half"],
+        json!({ "languages": [
+            {
+                "language": "haskell", "status": "none", "reason": "no indexer for this language",
+                "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null
+            },
+            python_ok(5, 1)
+        ] })
+    );
+    assert_eq!(
+        v["through_dependency"],
+        json!({ "total": 0, "causes": [], "unattributed": [] })
+    );
+    // And the other way round: removing them.
+    let v = parsed(&h.run_fake(&["diff", "HEAD", "HEAD~1", "--json"], 0));
+    assert_eq!(h.fake_runs(), 1);
+    assert_eq!(v["dependency_half"]["languages"][1], python_ok(0, 0));
+    assert_eq!(v["through_dependency"]["total"], 0);
+}
+
+/// The reason a language gives when the dependency file cannot be used, for a file
+/// that is a lineage store.
+fn foreign_reason(h: &History) -> String {
+    format!(
+        "the dependency file cannot be used: {} is a database but not a Montjoie store; \
+         refusing to touch it",
+        deps_file(h).display()
+    )
+}
+
+/// Puts a lineage store, which is a database of another kind, where the dependency
+/// file goes.
+fn foreign_dependency_file(h: &History) {
+    drop(montjoie_store::SqliteStore::open(&deps_file(h), &[]).unwrap());
+}
+
+#[test]
+fn a_foreign_dependency_file_gives_the_syntactic_answer_and_the_reason() {
+    let h = edit_with_callers();
+    let syntactic_only = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json", "--no-deps"], 0));
+    foreign_dependency_file(&h);
+    let reason = foreign_reason(&h);
+    let v = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0));
+    assert_eq!(syntactic(&v), syntactic(&syntactic_only));
+    assert_eq!(
+        v["dependency_half"],
+        json!({ "languages": [python_not("unavailable", &reason)] })
+    );
+    assert_eq!(v["through_dependency"], Value::Null);
+    let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
+    assert!(human.starts_with("Changed (1)\n"), "{human}");
+    assert!(
+        human.ends_with(&format!("Dependencies: python: {reason}.\n")),
+        "{human}"
+    );
+    // `show` and `index --deps` the same.
+    let show = show_json(&h, &["b.py:g", "--deps"]);
+    assert_eq!(show["address"], "b.py:g");
+    assert_eq!(show["meaning"], Value::Null);
+    assert_eq!(show["dependency_half"], python_not("unavailable", &reason));
+    let index = index_json(&h, &["HEAD", "--deps"]);
+    assert_eq!(
+        index["dependency_half"][0]["languages"],
+        json!([python_not("unavailable", &reason)])
+    );
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// The key the fake indexer's index of the tree of `rev` is stored under.
+fn key_of(h: &History, rev: &str) -> montjoie_store::DepsKey {
+    let tree = h.r.git(&["rev-parse", &format!("{rev}^{{tree}}")]);
+    montjoie_store::DepsKey {
+        tree: montjoie_store::Oid::from_hex(&tree).unwrap(),
+        language: "python".to_string(),
+        indexer: "scip-python".to_string(),
+        version: "fake 1.0".to_string(),
+        mode: "isolated".to_string(),
+        config: montjoie_deps::key_config(
+            python().deps_toml().unwrap(),
+            montjoie_deps::POSITIONS_VERSION,
+        ),
+    }
+}
+
+#[test]
+fn a_corrupt_stored_entry_gives_the_syntactic_answer_and_the_reason() {
+    use montjoie_store::DepsStore;
+    let h = edit_with_callers();
+    let syntactic_only = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json", "--no-deps"], 0));
+    montjoie_store::SqliteDepsStore::open(&deps_file(&h))
+        .unwrap()
+        .put_positions(&key_of(&h, "HEAD~1"), b"\xffnot positions")
+        .unwrap();
+    let out = h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
+    let v = parsed(&out);
+    assert_eq!(syntactic(&v), syntactic(&syntactic_only));
+    let entry = &v["dependency_half"]["languages"][0];
+    assert_eq!(entry["status"], "unavailable");
+    let reason = entry["reason"].as_str().unwrap().to_string();
+    assert!(
+        reason.starts_with(
+            "the dependency file cannot be used: the dependency file beside the store is invalid: "
+        ),
+        "{reason}"
+    );
+    assert_eq!(v["through_dependency"], Value::Null);
+    let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
+    assert!(
+        human.ends_with(&format!("Dependencies: python: {reason}.\n")),
+        "{human}"
+    );
+    let show = show_json(&h, &["b.py:g", "--at", "HEAD~1"]);
+    assert_eq!(show["dependency_half"]["reason"], reason.as_str());
+    let index = index_json(&h, &["HEAD~1", "--deps"]);
+    assert_eq!(
+        index["dependency_half"][0]["languages"][0]["reason"],
+        reason.as_str()
+    );
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// `show ARGS --json` with the fake indexer, parsed.
+fn show_json(h: &History, args: &[&str]) -> Value {
+    let mut all = vec!["show"];
+    all.extend(args);
+    all.push("--json");
+    let out = h.run_fake(&all, 0);
+    serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+}
+
+/// `index ARGS --json` with the fake indexer, parsed.
+fn index_json(h: &History, args: &[&str]) -> Value {
+    let mut all = vec!["index"];
+    all.extend(args);
+    all.push("--json");
+    let out = h.run_fake(&all, 0);
+    serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+}
+
+#[test]
+fn index_deps_runs_for_the_named_revisions_only() {
+    let h = edit_with_callers();
+    let head = h.r.git(&["rev-parse", "HEAD"]);
+    // Named twice, run once.
+    let v = index_json(&h, &["HEAD", "HEAD", "--deps"]);
+    assert_eq!(h.fake_runs(), 1);
+    assert_eq!(v["commits"], 2);
+    assert_eq!(
+        v["dependency_half"],
+        json!([{ "commit": head, "languages": [python_ok(5, 1)] }])
+    );
+    // Stored: the diff runs the indexer on the other end only.
+    h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
+    assert_eq!(h.fake_runs(), 2);
+    let out = h.run_fake(&["index", "HEAD~1", "HEAD", "--deps"], 0);
+    assert_eq!(
+        out.stdout,
+        "HEAD~1: Dependencies: python by scip-python fake 1.0, isolated; 1 of 5 names not resolved.\n\
+         HEAD: Dependencies: python by scip-python fake 1.0, isolated; 1 of 5 names not resolved.\n"
+    );
+    assert_eq!(h.fake_runs(), 2);
+    // Without `--deps`, nothing is asked and the JSON is as it was.
+    let plain = index_json(&h, &[]);
+    assert_eq!(plain.get("dependency_half"), None);
+}
+
+#[test]
+fn index_deps_says_why_a_half_is_missing() {
+    let h = edit_with_callers();
+    let out = run_in_env(&h.store(), &h.r, &["index", "--deps"], 0, &[]);
+    assert_eq!(
+        out.stdout,
+        format!("HEAD: Dependencies: python: {NOT_FOUND}.\n")
+    );
+}
+
+const BOX: &str = "class Box:\n    def __init__(self, n):\n        self.n = n\n";
+const MAKE: &str = "from a import Box\n\n\ndef make(n):\n    print(n)\n    return Box(n)\n\n\ndef main():\n    return make(1)\n";
+
+/// One commit: `make` makes a `Box` and prints, and `main` calls `make`.
+fn box_and_make() -> History {
+    let mut h = History::new();
+    let files = [("a.py", BOX), ("b.py", MAKE)];
+    let index = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "Box", 2), "a.py:Box")
+        .refer(At("b.py", "make", 2), "b.py:make")
+        .outside(At("b.py", "print", 1), "builtins/print().")
+        .local(At("b.py", "n", 1), 1)
+        .local(At("b.py", "n", 2), 1)
+        .scip();
+    for (path, text) in files {
+        h.write(path, text);
+    }
+    h.fake("one", index);
+    h.commit("one");
+    h
+}
+
+const NOT_STORED_LINE: &str = "dependencies: not stored for this commit; run montjoie show --deps, or montjoie index --deps REV\n";
+
+#[test]
+fn show_without_deps_says_how() {
+    let h = box_and_make();
+    let v = show_json(&h, &["b.py:make"]);
+    for key in [
+        "meaning",
+        "uses",
+        "uses_outside",
+        "used_by",
+        "names",
+        "unresolved",
+    ] {
+        assert_eq!(v[key], Value::Null, "{key}");
+    }
+    assert_eq!(
+        v["dependency_half"],
+        python_not("unavailable", "not stored for this commit")
+    );
+    let human = h.run_fake(&["show", "b.py:make"], 0).stdout;
+    assert!(
+        human.contains(&format!("flags     none\n{NOT_STORED_LINE}normalised\n")),
+        "{human}"
+    );
+    assert_eq!(h.fake_runs(), 0);
+    // Another reason is said as it is.
+    let missing = run_in_env(&h.store(), &h.r, &["show", "b.py:make", "--deps"], 0, &[]).stdout;
+    assert!(
+        missing.contains(&format!(
+            "flags     none\ndependencies: {NOT_FOUND}\nnormalised\n"
+        )),
+        "{missing}"
+    );
+}
+
+/// What `show b.py:make --json` adds when the half is there.
+fn make_refs(meaning: &Value) -> Value {
+    json!({
+        "meaning": meaning,
+        "uses": ["a.py:Box", "a.py:Box.__init__"],
+        "uses_outside": ["elsewhere builtins/print()."],
+        "used_by": ["b.py:main"],
+        "names": 5,
+        "unresolved": 1,
+        "dependency_half": python_ok(13, 6)
+    })
+}
+
+/// The keys `show` adds after `lineage`, in that order.
+const REF_KEYS: [&str; 7] = [
+    "meaning",
+    "uses",
+    "uses_outside",
+    "used_by",
+    "names",
+    "unresolved",
+    "dependency_half",
+];
+
+/// The keys of `show`'s JSON `stdout` from `meaning` on, checked to come after
+/// `lineage` and in the order of [`REF_KEYS`].
+fn refs_of(stdout: &str) -> Value {
+    let at = |key: &str| {
+        stdout
+            .find(&format!("\n  \"{key}\": "))
+            .unwrap_or_else(|| panic!("no {key} in {stdout}"))
+    };
+    let mut last = at("lineage");
+    for key in REF_KEYS {
+        assert!(at(key) > last, "{key} out of order in {stdout}");
+        last = at(key);
+    }
+    let v: Value = serde_json::from_str(stdout).unwrap();
+    Value::Object(
+        REF_KEYS
+            .iter()
+            .map(|k| (k.to_string(), v[*k].clone()))
+            .collect(),
+    )
+}
+
+#[test]
+fn show_deps_lists_uses_and_users() {
+    let h = box_and_make();
+    let out = h.run_fake(&["show", "b.py:make", "--deps", "--json"], 0);
+    assert_eq!(h.fake_runs(), 1);
+    assert!(
+        out.stderr.contains("running scip-python on "),
+        "{}",
+        out.stderr
+    );
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    let meaning = v["meaning"].as_str().expect("a meaning").to_string();
+    assert_eq!(meaning.len(), 64);
+    assert!(meaning.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(meaning, v["shape"].as_str().unwrap());
+    assert_eq!(refs_of(&out.stdout), make_refs(&json!(meaning)));
+    let human = h.run_fake(&["show", "b.py:make"], 0).stdout;
+    assert!(
+        human.contains(&format!(
+            "flags     none\n\
+             meaning   {meaning}\n\
+             uses      a.py:Box\n\
+             \x20         a.py:Box.__init__\n\
+             \x20         elsewhere builtins/print().\n\
+             used by   b.py:main\n\
+             names     5, 1 not resolved\n\
+             normalised\n"
+        )),
+        "{human}"
+    );
+    // Nothing on either side is `-`.
+    let main = h.run_fake(&["show", "b.py:main"], 0).stdout;
+    assert!(
+        main.contains("uses      b.py:make\nused by   -\n"),
+        "{main}"
+    );
+    assert_eq!(h.fake_runs(), 1);
+}
+
+#[test]
+fn show_after_a_diff_has_them_without_deps() {
+    let h = box_and_make();
+    h.write("c.py", "x = 1\n");
+    h.r.commit("two");
+    h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
+    assert_eq!(h.fake_runs(), 2);
+    let v = show_json(&h, &["b.py:make", "--at", "HEAD~1"]);
+    assert_eq!(v["dependency_half"]["status"], "ok");
+    assert_eq!(v["uses"], json!(["a.py:Box", "a.py:Box.__init__"]));
+    assert_eq!(v["used_by"], json!(["b.py:main"]));
+    assert_eq!(h.fake_runs(), 2);
+}
+
+/// `doctor --json` in the environment `env` (after the shared runner's own), parsed.
+fn doctor_json(h: &History, store: &Path, env: &[(&str, OsString)]) -> Value {
+    let out = run_in_env(store, &h.r, &["doctor", "--json"], 0, env);
+    serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+}
+
+fn git_dir(h: &History) -> String {
+    std::fs::canonicalize(h.r.path())
+        .unwrap()
+        .join(".git")
+        .display()
+        .to_string()
+}
+
+#[test]
+fn doctor_reports_a_found_and_a_missing_indexer() {
+    let h = edit_with_callers();
+    h.run_fake(&["diff", "HEAD~1"], 0);
+    let fake = h.tools().join("fake-indexer");
+    let store = h.store();
+    let deps = deps_file(&h);
+    let v = doctor_json(&h, &store, &h.fake_env());
+    assert_eq!(
+        v,
+        json!({
+            "repository": git_dir(&h),
+            "store": { "path": store.display().to_string(), "state": "schema 6" },
+            "dependency_file": { "path": deps.display().to_string(), "state": "schema 1" },
+            "languages": [
+                { "language": "haskell", "indexer": null, "found": null, "version": null,
+                  "reason": "no indexer" },
+                { "language": "python", "indexer": "scip-python",
+                  "found": fake.display().to_string(), "version": "fake 1.0", "reason": null }
+            ]
+        })
+    );
+    let human = h.run_fake(&["doctor"], 0).stdout;
+    assert_eq!(
+        human,
+        format!(
+            "repository: {}\n\
+             store: schema 6 ({})\n\
+             dependency file: schema 1 ({})\n\
+             haskell: no indexer\n\
+             python: scip-python found at {}, version fake 1.0\n",
+            git_dir(&h),
+            store.display(),
+            deps.display(),
+            fake.display()
+        )
+    );
+    // Missing: the indexer, then its helper.
+    let missing = run_in_env(&store, &h.r, &["doctor"], 0, &[]).stdout;
+    assert!(
+        missing.ends_with(
+            "python: scip-python not found; set MONTJOIE_SCIP_PYTHON or put scip-python on PATH\n"
+        ),
+        "{missing}"
+    );
+    let no_node = [
+        ("MONTJOIE_SCIP_PYTHON", fake.into_os_string()),
+        ("MONTJOIE_NODE", OsString::from(NO_INDEXER)),
+        ("PATH", OsString::from("/nonexistent")),
+    ];
+    let v = doctor_json(&h, &store, &no_node);
+    assert_eq!(
+        v["languages"][1],
+        json!({ "language": "python", "indexer": "scip-python", "found": null,
+                "version": null, "reason": "not found; set MONTJOIE_NODE or put node on PATH" })
+    );
+    assert_eq!(h.fake_runs(), 2);
+}
+
+#[test]
+fn doctor_creates_no_file() {
+    let h = edit_with_callers();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sub").join("s.db");
+    let v = doctor_json(&h, &store, &h.fake_env());
+    assert_eq!(v["store"]["state"], "absent");
+    assert_eq!(v["dependency_file"]["state"], "absent");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    // Nor in the git directory, where the store goes by default.
+    let out = common::run_default_store(&h.r, &["doctor"], &h.fake_env());
+    assert!(out.contains("store: absent ("), "{out}");
+    assert!(!h.r.path().join(".git").join("montjoie").exists());
+}
+
+#[test]
+fn doctor_names_a_foreign_database() {
+    let h = edit_with_callers();
+    foreign_dependency_file(&h);
+    std::fs::write(h.store(), "not a database, though long enough to have a header....................................................\n").unwrap();
+    let v = doctor_json(&h, &h.store(), &h.fake_env());
+    assert_eq!(v["store"]["state"], "not a Montjoie store");
+    assert_eq!(v["dependency_file"]["state"], "not a Montjoie store");
+    let human = h.run_fake(&["doctor"], 0).stdout;
+    assert!(
+        human.contains(&format!(
+            "store: not a Montjoie store ({})\ndependency file: not a Montjoie store ({})\n",
+            h.store().display(),
+            deps_file(&h).display()
+        )),
+        "{human}"
+    );
+}
+
+#[test]
+fn doctor_outside_a_repository_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = assert_cmd::Command::cargo_bin("montjoie").unwrap();
+    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
+        .arg("-C")
+        .arg(dir.path())
+        .arg("doctor");
+    let out = cmd.assert().code(1).get_output().clone();
+    assert!(out.stdout.is_empty());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .starts_with("montjoie: ")
+    );
 }

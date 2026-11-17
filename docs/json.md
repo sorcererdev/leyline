@@ -83,7 +83,7 @@ The counts are the same whether or not `PATH` narrows the list. Every run also w
 them to stderr in one line:
 `indexed N files (P parsed, C cached); skipped L large, U with non-UTF-8 paths, S symlinks, M submodules, I ignored`.
 
-## `montjoie show TARGET --json`
+## `montjoie show TARGET [--at REV] [--deps] [--indexer-budget SECONDS] --json`
 
 One object: the fields of a `defs` entry in the same order (so `tree` and `size` come
 before `normalized`), then:
@@ -95,13 +95,59 @@ before `normalized`), then:
   reachable from the revision has not been indexed (`montjoie index`, or `montjoie
   lineage`). `show` does not index history itself.
 
+Then what the dependency half of the definition's language at the revision says of it
+(see `diff` below), each `null` when the half is not there:
+
+- `meaning`: its `meaning` hash, 64 hex digits.
+- `uses`: the addresses of the definitions it refers to (a class is followed by its
+  `__init__` and `__new__` when it has them), in byte order.
+- `uses_outside`: the symbols outside the repository it refers to, as the indexer names
+  them (package and descriptors), in byte order.
+- `used_by`: the addresses of the definitions that refer to it, in byte order.
+- `names`, `unresolved`: how many identifiers in it are not its own name, and how many
+  of those the index says nothing about.
+- `dependency_half`: always present: the language's entry, as an entry of `diff`'s
+  `dependency_half.languages`, its `names` and `unresolved` over every definition of the
+  revision. Without `--deps` the indexer is not run, and a revision whose half is not
+  stored is `unavailable` with the reason `not stored for this commit`.
+
+```json
+{
+  "...": "the fields above",
+  "lineage": null,
+  "meaning": "<64 hex>",
+  "uses": ["src/a.py:Box", "src/a.py:Box.__init__"],
+  "uses_outside": ["python-stdlib builtins/print()."],
+  "used_by": ["src/b.py:main"],
+  "names": 5,
+  "unresolved": 1,
+  "dependency_half": {
+    "language": "python",
+    "status": "ok",
+    "reason": null,
+    "indexer": "scip-python",
+    "version": "0.6.8",
+    "mode": "isolated",
+    "names": 13,
+    "unresolved": 6
+  }
+}
+```
+
+The human output gives them after `flags`: `meaning`, then `uses` (definitions, then
+outside symbols) and `used by`, one per line under the label, `-` when none, then
+`names     5, 1 not resolved`. When the half is not there, one line instead:
+`dependencies: not stored for this commit; run montjoie show --deps, or montjoie index
+--deps REV`, or `dependencies: <reason>` for any other reason. `--indexer-budget
+SECONDS` is as for `diff`.
+
 `TARGET` is tried as an exact address, then as a name (the full name or its last
 `.`-separated segment, each also without a `#2`-style ordinal, so `top` finds `top` and
 `top#2` while `top#2` finds only `top#2`), then as a hex prefix of six or more characters of a `shape` or
 `skeleton`; the first tier that matches anything decides. Matching nothing or several
 definitions exits with code 2 and writes nothing to stdout.
 
-## `montjoie index [REV...] --json`
+## `montjoie index [REV...] [--deps] [--indexer-budget SECONDS] --json`
 
 Indexes the history reachable from the revisions (`HEAD` when none is given) and writes
 one object; the same counts go to stderr as `indexed history: N commits (P processed, D
@@ -127,6 +173,37 @@ already done), E events`, followed by `; the history is shallow` when it is. Wit
   next run that indexes history clears what the store held and computes it again, and
   says so in one more line on stderr ([`store.md`](store.md)); `processed` then counts
   every commit.
+
+With `--deps`, the dependency half (see `diff` below) is then asked of each revision
+named, the revision itself and not its history, in the order given, a commit named twice
+once; the indexer runs where nothing is stored. The object then has one more key, absent
+without `--deps`:
+
+```json
+  "dependency_half": [
+    {
+      "commit": "<full commit id>",
+      "languages": [
+        {
+          "language": "python",
+          "status": "ok",
+          "reason": null,
+          "indexer": "scip-python",
+          "version": "0.6.8",
+          "mode": "isolated",
+          "names": 14870,
+          "unresolved": 1204
+        }
+      ]
+    }
+  ]
+```
+
+`languages` has one entry per language with a file at the commit, in name order, as in
+`diff`, `names` and `unresolved` over the definitions of that commit. Without `--json`,
+stdout then has one line per revision and language, the revision as given first:
+`HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not
+resolved.`
 
 ## `montjoie lineage TARGET [--at REV] [--all] --json`
 
@@ -372,13 +449,20 @@ key is always present, `null` where it does not apply:
 
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end
   that has not, `A` first: `none` (the language has no indexer), `skipped` (`--no-deps`)
-  or `unavailable`.
+  or `unavailable`. An end with no file of the language is not asked: its half is empty,
+  so a language added or removed by the diff is `ok` when the other end is, and the
+  indexer runs on that end alone.
 - `reason`: `null` when `ok`; otherwise one line: `no indexer for this language`;
   `--no-deps was given`; `<program> was not found; set <PROGRAM_ENV> or put it on PATH`;
   `<indexer> failed: <the last line of its error output>`;
-  `<indexer> took longer than <n> s (--indexer-budget)`; or, when a file took longer
-  than `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
-  .montjoie/ignore, or raise --file-budget` (without a path when the file is not known).
+  `<indexer> took longer than <n> s (--indexer-budget)`; when a file took longer than
+  `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
+  .montjoie/ignore, or raise --file-budget`, or, when the file is not known, `the
+  definitions took longer than <n> s to analyse; raise --file-budget`; `not stored for
+  this commit` (`show` without `--deps` only); or, when the dependency file cannot be
+  opened, read or written (a database of another kind at its path, an entry that does
+  not decode), `the dependency file cannot be used: <the error>`. None of these fails
+  the command: the syntactic answer is still given.
 - `indexer`, `version`, `mode`: when `ok`, the indexer's name, the version it gives and
   how it was run (`isolated`).
 - `names`, `unresolved`: when `ok`, over the definitions of `B`: how many identifiers in
@@ -433,6 +517,60 @@ what it said about the tree is already kept.
 
 Every list is sorted by address in byte order: `removed` by the address at `A`, `moved`
 by `to`, the others by the address at `B` (`address` for objects).
+
+## `montjoie doctor --json`
+
+Says what montjoie finds, and creates and changes nothing: it does not create the store,
+the dependency file or their directory, and opens neither for writing. It exits 0
+whenever the repository is found; outside one it fails as every command does.
+
+```json
+{
+  "repository": "/home/me/shop/.git",
+  "store": {
+    "path": "/home/me/shop/.git/montjoie/store.db",
+    "state": "schema 6"
+  },
+  "dependency_file": {
+    "path": "/home/me/shop/.git/montjoie/store.deps.db",
+    "state": "absent"
+  },
+  "languages": [
+    {
+      "language": "haskell",
+      "indexer": null,
+      "found": null,
+      "version": null,
+      "reason": "no indexer"
+    },
+    {
+      "language": "python",
+      "indexer": "scip-python",
+      "found": "/usr/local/bin/scip-python",
+      "version": "0.6.8",
+      "reason": null
+    }
+  ]
+}
+```
+
+- `repository`: the git directory shared by every worktree.
+- `store`, `dependency_file`: the path (`--store`, or its place in the git directory;
+  the dependency file beside it) and `state`: `absent`; `schema N`, a file of that kind
+  at schema version `N` (an empty file is `schema 0`; a version other than the
+  current one is rebuilt by the next command that opens it); or `not a Montjoie store`:
+  a database of another kind, a file that is not a database, a directory, or what
+  cannot be read, which no command touches.
+- `languages`: every language, in name order. `indexer` is `null` when the language has
+  none. Otherwise the indexer is looked for as the other commands look for it (its
+  variable, then `PATH`, and each helper the same way) and asked its version: `found` and
+  `version` when it answers, else `reason`: `not found; set <PROGRAM_ENV> or put
+  <program> on PATH`, naming whichever program is missing, the indexer or a helper, or
+  `failed: <why>` when the version could not be had.
+
+The human output has a line for each: `repository: PATH`, `store: STATE (PATH)`,
+`dependency file: STATE (PATH)`, then `LANGUAGE: no indexer`, `LANGUAGE: INDEXER found
+at PATH, version V` or `LANGUAGE: INDEXER REASON`.
 
 ## `montjoie dupes [PATH] [--at REV] --json`
 

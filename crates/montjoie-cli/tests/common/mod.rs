@@ -51,6 +51,19 @@ pub fn run_in_env(
     }
 }
 
+/// `montjoie -C <repo> <args>` with the store where it goes by default, in the
+/// repository's git directory, and these variables after `MONTJOIE_SCIP_PYTHON` set to
+/// [`NO_INDEXER`], expecting success: stdout.
+pub fn run_default_store(r: &TestRepo, args: &[&str], env: &[(&str, OsString)]) -> String {
+    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER);
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    cmd.arg("-C").arg(r.path()).args(args);
+    String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap()
+}
+
 /// [`run_in`] with a fresh store, expecting success.
 pub fn run(r: &TestRepo, args: &[&str]) -> Out {
     let dir = tempfile::tempdir().unwrap();

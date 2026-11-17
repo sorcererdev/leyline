@@ -13,8 +13,8 @@ calls, the sword acts, the cairn shows the way.
 ## Status
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Six commands exist
-so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`); the plan below is the longer road.
+each source file, and gives each one an identity based on its content. Seven commands exist
+so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor`); the plan below is the longer road.
 
 Build:
 
@@ -67,6 +67,7 @@ skeleton  43433ec9b76c68627947add28842d50b9b41a19ff6df3adfe02680a19c9d9a79
 tree      3d0d9c61046ec24a6e05982ca476c50356e910d1df2aa2d379da0fe72074631d
 size      8
 flags     none
+dependencies: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH
 normalised
   (decorated_definition (decorator "@" (identifier ="staticmethod")) (function_definition "def" $self (parameters (identifier ="x")) ":" (block (return_statement "return" (identifier ="x")))))
 ```
@@ -75,8 +76,22 @@ normalised
 characters of its id, or `-` while the history has not been indexed. `show` and `defs`
 never index history themselves, because that means walking every commit.
 
+When what the language's indexer said about the commit is kept (after a `diff`, `index
+--deps`, or `show --deps`, which runs it), `show` also prints the definition's `meaning`
+(its text with each name written by what it refers to), what it `uses` (definitions,
+then symbols from outside the repository), what it is `used by`, and how many of its
+names the indexer did not resolve (`names     5, 1 not resolved`). Otherwise the line
+after `flags` says why not, as above: the indexer was not found, or `dependencies: not
+stored for this commit; run montjoie show --deps, or montjoie index --deps REV`. `show`
+never runs the indexer unless `--deps` asks it to (`--indexer-budget SECONDS` as for
+`diff`).
+
 `montjoie index [REV...]` indexes the history reachable from the revisions (default
-`HEAD`) and reports on stderr; a second run finds every commit done. `montjoie lineage
+`HEAD`) and reports on stderr; a second run finds every commit done. With `--deps` it
+also runs the dependency half (below) for each revision named, not its history, and
+prints one `Dependencies:` line per revision and language, prefixed by the revision as
+given (`HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870
+names not resolved.`). `montjoie lineage
 TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the events in
 the life of one definition, oldest first: the author date in UTC, the commit, and what
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
@@ -135,7 +150,8 @@ tens of seconds, at most `--indexer-budget SECONDS` (600 by default). `--no-deps
 it. The other sections never depend on it. The last lines say, for each language, which
 indexer was used and how many names it did not resolve, or why there is no dependency
 half: no indexer for the language, `--no-deps`, the indexer not found (as below), failed,
-or over its budget. For a repository
+or over its budget, or the dependency file damaged (it is a cache: delete it). A
+language with files at one end only runs the indexer on that end alone. For a repository
 whose second commit adds a refunds module, removes a function, edits three, swaps two,
 moves a file, renames a helper and updates its caller, moves a function to a new file,
 and reformats a file (the fixture of the history tests):
@@ -191,7 +207,22 @@ indexed history: 1 commits (1 processed, 0 already done), 10 events
 2 groups, 5 definitions, 144 items duplicated
 ```
 
-All six take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
+`montjoie doctor` says what montjoie finds, and creates and changes nothing: the
+repository's git directory, the store and the dependency file beside it (each
+`absent`, `schema N`, or `not a Montjoie store`), and for each language whether it has
+an indexer, where it was found and the version it gives, or which variable or `PATH`
+entry would make it found:
+
+```console
+$ montjoie doctor
+repository: /home/me/shop/.git
+store: schema 6 (/home/me/shop/.git/montjoie/store.db)
+dependency file: absent (/home/me/shop/.git/montjoie/store.deps.db)
+haskell: no indexer
+python: scip-python not found; set MONTJOIE_SCIP_PYTHON or put scip-python on PATH
+```
+
+All seven take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
 find the repository from another directory. `--store PATH` and `--ignore-file PATH` are
 relative to the current directory, not to `-C DIR`. `defs` and `show` first index the
 commit and report it on stderr; `index`, `lineage`, `diff` and `dupes` report the

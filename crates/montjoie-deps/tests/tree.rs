@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{
-    Ask, DepsConfig, Found, POSITIONS_VERSION, TreeDeps, Unavailable, deps_at, find_in, key_config,
+    Ask, DepsConfig, Found, IndexerId, POSITIONS_VERSION, TreeDeps, Unavailable, deps_at, find_in,
+    key_config,
 };
 use montjoie_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use montjoie_lang::Renames;
@@ -161,6 +162,7 @@ fn deps_with(
         budget: Duration::from_secs(60),
         renames,
         find: &find,
+        on_run: &|| {},
     };
     let mut deps =
         SqliteDepsStore::open(&SqliteDepsStore::path_beside(&dir.join("store.db"))).unwrap();
@@ -348,6 +350,7 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
         budget: Duration::from_secs(60),
         renames: None,
         find: &find,
+        on_run: &|| {},
     };
     let result = deps_at(
         &s.git_repo(),
@@ -505,6 +508,7 @@ fn a_language_without_a_config_has_none() {
         budget: Duration::from_secs(60),
         renames: None,
         find: &find,
+        on_run: &|| {},
     };
     let result = deps_at(
         &s.git_repo(),
@@ -603,14 +607,129 @@ fn a_cached_entry_that_does_not_decode_names_the_dependency_file() {
     s.open()
         .put_positions(&s.key(&commit), b"\xffnot positions")
         .unwrap();
-    let result = s.at(&commit, &Options::default(), true, None);
-    let Err(Error::Store(e @ StoreError::CorruptDeps(_))) = &result else {
-        panic!("{:?}", result.map(|r| r.map(|_| ())))
+    let result = s.at(&commit, &Options::default(), true, None).unwrap();
+    let Err(why @ Unavailable::Store { reason }) = &result else {
+        panic!("{:?}", result.map(|_| ()))
     };
-    let message = e.to_string();
-    assert!(message.contains("dependency file"), "{message}");
+    assert_eq!(why.status(), "unavailable");
+    let message = why.reason();
+    assert!(
+        message.starts_with("the dependency file cannot be used: "),
+        "{message}"
+    );
+    assert!(message.ends_with(reason.as_str()), "{message}");
     assert!(message.contains("deps.db"), "{message}");
     assert_eq!(s.runs(), 0);
+}
+
+/// The dependency file, refusing every write.
+struct Unwritable(SqliteDepsStore);
+
+impl DepsStore for Unwritable {
+    fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        self.0.positions(key)
+    }
+
+    fn put_positions(&mut self, _: &DepsKey, _: &[u8]) -> Result<(), StoreError> {
+        Err(StoreError::Invalid("refused by the test".to_string()))
+    }
+}
+
+#[test]
+fn a_dependency_file_that_cannot_be_written_is_unavailable_not_an_error() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let find = |config: &DepsConfig| find_in(config, &env_for(&s.program), None);
+    let ask = Ask {
+        run: true,
+        budget: Duration::from_secs(60),
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+    };
+    let result = deps_at(
+        &s.git_repo(),
+        &mut Unwritable(s.open()),
+        s.dir(),
+        &commit,
+        python(),
+        &Options::default(),
+        &ask,
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        Err(Unavailable::Store {
+            reason: "invalid record: refused by the test".to_string()
+        })
+    );
+    assert_eq!(
+        result.unwrap_err().reason(),
+        "the dependency file cannot be used: invalid record: refused by the test"
+    );
+    assert_eq!(s.runs(), 1);
+    s.assert_no_directory();
+}
+
+#[test]
+fn on_run_is_called_once_just_before_a_run_and_never_for_a_hit() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let other = {
+        s.repo.write("c.py", "x = 1\n");
+        s.resolve(&s.repo.commit("other tree"))
+    };
+    // The runs the indexer had made each time `on_run` was called.
+    let calls = std::cell::RefCell::new(Vec::new());
+    let on_run = || calls.borrow_mut().push(s.runs());
+    let find = |config: &DepsConfig| find_in(config, &env_for(&s.program), None);
+    let ask = |run: bool| Ask {
+        run,
+        budget: Duration::from_secs(60),
+        renames: None,
+        find: &find,
+        on_run: &on_run,
+    };
+    let at = |commit: &CommitId, run: bool| {
+        deps_at(
+            &s.git_repo(),
+            &mut s.open(),
+            s.dir(),
+            commit,
+            python(),
+            &Options::default(),
+            &ask(run),
+        )
+        .unwrap()
+    };
+    assert!(at(&commit, true).is_ok());
+    assert_eq!(*calls.borrow(), [0]);
+    assert_eq!(s.runs(), 1);
+    // Stored: no run, no call.
+    assert!(at(&commit, true).is_ok());
+    assert!(at(&commit, false).is_ok());
+    assert_eq!(*calls.borrow(), [0]);
+    // Not stored and not asked to run: no call.
+    assert_eq!(at(&other, false), Err(Unavailable::NotStored));
+    assert_eq!(*calls.borrow(), [0]);
+    assert_eq!(s.runs(), 1);
+}
+
+#[test]
+fn an_empty_half_has_no_definition() {
+    let indexer = IndexerId {
+        name: "scip-python".to_string(),
+        version: "fake 1.0".to_string(),
+        mode: "isolated".to_string(),
+    };
+    let empty = TreeDeps::empty("python", indexer.clone());
+    assert_eq!(empty.language, "python");
+    assert_eq!(empty.indexer, indexer);
+    assert!(empty.files.is_empty());
+    assert!(empty.graph.defs.is_empty());
+    assert!(empty.meanings.is_empty());
+    assert_eq!(empty.meanings_renamed, None);
+    assert_eq!(empty.graph.totals(), (0, 0));
 }
 
 #[test]

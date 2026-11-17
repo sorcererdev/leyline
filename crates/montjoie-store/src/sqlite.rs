@@ -4,7 +4,7 @@ use montjoie_lang::{Definition, FileDefs, Hash};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::sqlite_lineage::delete_lineages;
-use crate::{Holder, Language, SCHEMA_VERSION, Store, StoreError};
+use crate::{Holder, Language, SCHEMA_VERSION, Store, StoreError, StoreState};
 
 /// Stamped into every store (`PRAGMA application_id`, "MJOY") so an old store is
 /// recognised whatever its tables or schema version.
@@ -127,6 +127,87 @@ impl SqliteStore {
         init(&mut conn, languages)?;
         Ok(SqliteStore { conn })
     }
+}
+
+impl SqliteStore {
+    /// What is at `path`, without creating or changing anything: see [`probe`].
+    pub fn probe(path: &Path) -> StoreState {
+        probe(path, APPLICATION_ID)
+    }
+}
+
+/// The length of SQLite's file header, and where in it `user_version` and
+/// `application_id` are, each four bytes, big-endian.
+const HEADER: usize = 100;
+const USER_VERSION_AT: usize = 60;
+const APPLICATION_ID_AT: usize = 68;
+
+/// What is at `path`, for a file stamped with `application_id`, without opening it for
+/// writing and without creating anything beside it.
+///
+/// The header is read as bytes: it holds both numbers. While a write-ahead log beside
+/// the file is not empty, the header in the file may be older than the database, so it
+/// is opened read-only instead, which reads through the log (and, if the shared memory
+/// file beside it is missing, SQLite may create it). An empty file is schema 0; a file
+/// too short for a header, without SQLite's magic, with another `application_id`, a
+/// directory, and what cannot be read are [`StoreState::Foreign`].
+pub(crate) fn probe(path: &Path, application_id: u32) -> StoreState {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return StoreState::Absent,
+        Err(_) => return StoreState::Foreign,
+    };
+    if !meta.is_file() {
+        return StoreState::Foreign;
+    }
+    if meta.len() == 0 {
+        return StoreState::Schema(0);
+    }
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    let numbers = if std::fs::metadata(PathBuf::from(wal)).is_ok_and(|m| m.len() > 0) {
+        read_through_sqlite(path)
+    } else {
+        read_header(path)
+    };
+    match numbers {
+        Some((id, version)) if id == application_id => StoreState::Schema(version),
+        _ => StoreState::Foreign,
+    }
+}
+
+/// `application_id` and `user_version` from the file's header.
+fn read_header(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut header = [0u8; HEADER];
+    std::fs::File::open(path)
+        .ok()?
+        .read_exact(&mut header)
+        .ok()?;
+    if &header[..16] != b"SQLite format 3\0" {
+        return None;
+    }
+    let at =
+        |i: usize| u32::from_be_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
+    Some((at(APPLICATION_ID_AT), at(USER_VERSION_AT)))
+}
+
+/// `application_id` and `user_version` as a read-only connection sees them.
+fn read_through_sqlite(path: &Path) -> Option<(u32, u32)> {
+    use rusqlite::OpenFlags;
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    conn.busy_timeout(BUSY_TIMEOUT).ok()?;
+    let id: u32 = conn
+        .query_row("PRAGMA application_id", [], |r| r.get(0))
+        .ok()?;
+    let version: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .ok()?;
+    Some((id, version))
 }
 
 /// Switching a fresh file to WAL needs an exclusive lock, and SQLite may report busy

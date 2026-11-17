@@ -16,6 +16,29 @@ pub use oid::Oid;
 pub use sqlite::SqliteStore;
 pub use sqlite_deps::SqliteDepsStore;
 
+/// What is at a store's path, as looked at without opening it for writing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StoreState {
+    /// Nothing is there.
+    Absent,
+    /// A file of the kind looked for, at this schema version (its `user_version`); an
+    /// empty file, which opening sets up, is schema 0.
+    Schema(u32),
+    /// Something else: a database of another kind, a file that is not a database, a
+    /// directory, or what cannot be read.
+    Foreign,
+}
+
+impl std::fmt::Display for StoreState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreState::Absent => f.write_str("absent"),
+            StoreState::Schema(n) => write!(f, "schema {n}"),
+            StoreState::Foreign => f.write_str("not a Montjoie store"),
+        }
+    }
+}
+
 /// The on-disk schema version. A file with any other version is rebuilt. It moves with
 /// any change to the tables or indexes of `sqlite.rs`.
 /// 5: `commits.missing_parents`; the index on `tree` also covers `kind` and `name`; the

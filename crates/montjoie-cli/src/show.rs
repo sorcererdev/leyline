@@ -1,10 +1,12 @@
 //! `montjoie show`, and the resolution of a target that `lineage` shares.
 
+use montjoie_deps::{DefId, TreeDeps, Unavailable};
 use montjoie_history::DefAt;
 use montjoie_lang::{Idents, address, by_name, normalized_text};
 use montjoie_store::LineageId;
 
-use crate::render::{DefJson, ShowJson, clean, json, show_human};
+use crate::deps::{DepsArgs, DepsFile, language_half, language_json};
+use crate::render::{DefJson, ShowJson, ShowRefs, clean, json, show_human};
 use crate::{Failure, Indexed};
 
 fn is_hex_prefix(s: &str) -> bool {
@@ -72,7 +74,10 @@ pub fn pick(defs: &[DefAt], target: &str) -> Result<usize, Failure> {
     }
 }
 
-pub fn run(ix: Indexed, target: &str, as_json: bool) -> Result<String, Failure> {
+/// `show`: the definition `target` names at the commit, and, from the dependency half
+/// of its language at the commit, what it uses and what uses it. The indexer runs only
+/// when `deps.run` (`--deps`).
+pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<String, Failure> {
     let d = &ix.defs[pick(&ix.defs, target)?];
     let lineage = ix
         .lineages
@@ -84,13 +89,73 @@ pub fn run(ix: Indexed, target: &str, as_json: bool) -> Result<String, Failure> 
     let normalized = normalized_text(lang, &source, d.index as usize, Idents::Keep)
         .ok_or_else(|| Failure::error("definition is out of range"))?;
     let def = DefJson::new(d);
+    let half = language_half(
+        &ix.env,
+        &mut DepsFile::new(&ix.env),
+        &ix.commit,
+        lang,
+        deps,
+        None,
+    )?;
+    let refs = match &half {
+        Ok(tree) => Some(refs(tree, &def.address)?),
+        Err(_) => None,
+    };
     if as_json {
-        Ok(json(&ShowJson {
+        let dependency_half = language_json(lang.name, &half);
+        return Ok(json(&ShowJson {
             def,
             normalized,
             lineage,
-        })?)
-    } else {
-        Ok(show_human(&def, &normalized, lineage.as_deref()))
+            meaning: refs.as_ref().map(|r| r.meaning.clone()),
+            uses: refs.as_ref().map(|r| r.uses.clone()),
+            uses_outside: refs.as_ref().map(|r| r.uses_outside.clone()),
+            used_by: refs.as_ref().map(|r| r.used_by.clone()),
+            names: refs.as_ref().map(|r| r.names),
+            unresolved: refs.as_ref().map(|r| r.unresolved),
+            dependency_half,
+        })?);
     }
+    let line = match &half {
+        Ok(_) => String::new(),
+        Err(why @ Unavailable::NotStored) => format!(
+            "{}; run montjoie show --deps, or montjoie index --deps REV",
+            why.reason()
+        ),
+        Err(why) => why.reason(),
+    };
+    Ok(show_human(
+        &def,
+        &normalized,
+        lineage.as_deref(),
+        refs.as_ref().ok_or(line.as_str()),
+    ))
+}
+
+/// What the definition at `address` refers to and what refers to it in `tree`.
+fn refs(tree: &TreeDeps, address: &str) -> Result<ShowRefs, Failure> {
+    let g = &tree.graph;
+    let id = g.id(address).ok_or_else(|| {
+        Failure::error(format!(
+            "{address} is not among the definitions of the dependency half"
+        ))
+    })? as usize;
+    let addresses = |ids: &[DefId]| -> Vec<String> {
+        let mut out: Vec<String> = ids
+            .iter()
+            .map(|&i| g.defs[i as usize].address.clone())
+            .collect();
+        out.sort();
+        out
+    };
+    let mut uses_outside = g.outside[id].clone();
+    uses_outside.sort();
+    Ok(ShowRefs {
+        meaning: tree.meanings[id].to_hex(),
+        uses: addresses(&g.uses[id]),
+        uses_outside,
+        used_by: addresses(&g.used_by[id]),
+        names: g.names[id].names,
+        unresolved: g.names[id].unresolved,
+    })
 }
