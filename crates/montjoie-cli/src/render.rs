@@ -66,13 +66,15 @@ pub struct ShowJson {
     pub normalized: String,
     /// The lineage's 32 hex digits; null when the history is not indexed.
     pub lineage: Option<String>,
-    /// From here to `unresolved`: null unless the dependency half is there.
+    /// From here to `distrusted`: null unless the dependency half is there.
     pub meaning: Option<String>,
     pub uses: Option<Vec<String>>,
     pub uses_outside: Option<Vec<String>>,
     pub used_by: Option<Vec<String>>,
     pub names: Option<u32>,
     pub unresolved: Option<u32>,
+    /// Of `unresolved`, how many the index said were definitions of another name.
+    pub distrusted: Option<u32>,
     /// The definition's language: its entry.
     pub dependency_half: DepLanguageJson,
 }
@@ -89,6 +91,8 @@ pub struct ShowRefs {
     pub used_by: Vec<String>,
     pub names: u32,
     pub unresolved: u32,
+    /// Of `unresolved`, how many the index said were definitions of another name.
+    pub distrusted: u32,
 }
 
 #[derive(Serialize)]
@@ -185,7 +189,8 @@ pub struct DepsHalfJson {
 }
 
 /// Whether a language has the dependency half, and when it has, by which indexer and
-/// with how many names, how many of them unresolved.
+/// with how many names, how many of them unresolved, and how many of those because the
+/// index said they were definitions of another name.
 #[derive(Serialize)]
 pub struct DepLanguageJson {
     pub language: String,
@@ -200,6 +205,7 @@ pub struct DepLanguageJson {
     /// Null unless `ok`.
     pub names: Option<u64>,
     pub unresolved: Option<u64>,
+    pub distrusted: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -376,8 +382,12 @@ pub fn show_human(
             let uses: Vec<&String> = r.uses.iter().chain(&r.uses_outside).collect();
             list(&mut out, "uses", &uses);
             list(&mut out, "used by", &r.used_by.iter().collect::<Vec<_>>());
+            let by_another_name = match r.distrusted {
+                0 => String::new(),
+                n => format!(" ({n} by another name)"),
+            };
             out.push_str(&format!(
-                "{:<10}{}, {} not resolved\n",
+                "{:<10}{}, {} not resolved{by_another_name}\n",
                 "names", r.names, r.unresolved
             ));
         }

@@ -153,10 +153,15 @@ fn module_move() -> History {
 
 /// The `dependency_half` entry of Python for the fake indexer, with `b`'s totals.
 fn python_ok(names: u64, unresolved: u64) -> Value {
+    python_ok_distrusted(names, unresolved, 0)
+}
+
+/// [`python_ok`] with a count of names the index said were definitions of another name.
+fn python_ok_distrusted(names: u64, unresolved: u64, distrusted: u64) -> Value {
     json!({
         "language": "python", "status": "ok", "reason": null,
         "indexer": "scip-python", "version": "fake 1.0", "mode": "isolated",
-        "names": names, "unresolved": unresolved
+        "names": names, "unresolved": unresolved, "distrusted": distrusted
     })
 }
 
@@ -164,7 +169,8 @@ fn python_ok(names: u64, unresolved: u64) -> Value {
 fn python_not(status: &str, reason: &str) -> Value {
     json!({
         "language": "python", "status": status, "reason": reason,
-        "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null
+        "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
+        "distrusted": null
     })
 }
 
@@ -464,7 +470,8 @@ fn no_file_of_an_indexed_language() {
         v["dependency_half"],
         json!({ "languages": [{
             "language": "haskell", "status": "none", "reason": "no indexer for this language",
-            "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null
+            "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
+            "distrusted": null
         }] })
     );
     assert_eq!(v["through_dependency"], Value::Null);
@@ -554,7 +561,8 @@ fn a_language_at_one_end_only_runs_once_and_is_ok() {
         json!({ "languages": [
             {
                 "language": "haskell", "status": "none", "reason": "no indexer for this language",
-                "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null
+                "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
+                "distrusted": null
             },
             python_ok(5, 1)
         ] })
@@ -761,6 +769,7 @@ fn show_without_deps_says_how() {
         "used_by",
         "names",
         "unresolved",
+        "distrusted",
     ] {
         assert_eq!(v[key], Value::Null, "{key}");
     }
@@ -793,18 +802,20 @@ fn make_refs(meaning: &Value) -> Value {
         "used_by": ["b.py:main"],
         "names": 5,
         "unresolved": 1,
+        "distrusted": 0,
         "dependency_half": python_ok(13, 6)
     })
 }
 
 /// The keys `show` adds after `lineage`, in that order.
-const REF_KEYS: [&str; 7] = [
+const REF_KEYS: [&str; 8] = [
     "meaning",
     "uses",
     "uses_outside",
     "used_by",
     "names",
     "unresolved",
+    "distrusted",
     "dependency_half",
 ];
 
@@ -1004,5 +1015,50 @@ fn doctor_outside_a_repository_fails() {
         String::from_utf8(out.stderr)
             .unwrap()
             .starts_with("montjoie: ")
+    );
+}
+
+const REQUEST_RESPONSE: &str = "class Request:\n    pass\n\n\nclass Response:\n    pass\n";
+const USES_RESPONSE: &str = "from a import Response\n\n\ndef g():\n    return Response()\n";
+
+/// Two commits, the second adding a file; at both, the index says `g`'s `Response` is
+/// the class `Request`.
+fn by_another_name() -> History {
+    let refs = [("b.py", "Response", 2, "a.py:Request")];
+    let files = [("a.py", REQUEST_RESPONSE), ("b.py", USES_RESPONSE)];
+    let mut h = History::new();
+    commit(&mut h, "a", &files, &[], &refs);
+    let mut more = files.to_vec();
+    more.push(("c.py", "x = 1\n"));
+    commit(&mut h, "b", &more, &[], &refs);
+    h
+}
+
+#[test]
+fn a_reference_by_another_name_is_counted() {
+    let h = by_another_name();
+    let v = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0));
+    assert_eq!(
+        v["dependency_half"],
+        json!({ "languages": [python_ok_distrusted(3, 1, 1)] })
+    );
+    let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
+    assert!(
+        human.ends_with(
+            "Dependencies: python by scip-python fake 1.0, isolated; 1 of 3 names not \
+             resolved, 1 of them because the index pointed at a definition of another name.\n"
+        ),
+        "{human}"
+    );
+    let show = show_json(&h, &["b.py:g", "--deps"]);
+    assert_eq!(
+        (&show["names"], &show["unresolved"], &show["distrusted"]),
+        (&json!(1), &json!(1), &json!(1))
+    );
+    assert_eq!(show["uses"], json!([]));
+    let human = h.run_fake(&["show", "b.py:g"], 0).stdout;
+    assert!(
+        human.contains("names     1, 1 not resolved (1 by another name)\n"),
+        "{human}"
     );
 }

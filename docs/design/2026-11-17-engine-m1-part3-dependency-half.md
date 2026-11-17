@@ -256,6 +256,15 @@ statement to the class, a top-level statement to the module.
 
 A leaf with no occurrence at all is **unresolved**.
 
+**A reference by another name is not trusted.** MEASURED (17 November, the first run on
+httpx): the indexer gives every name that a module re-exports through a star import the
+symbol of one definition of the module it comes from, so `httpx.Response` is said to be
+the class `Request` (712 of 2,668 references after a dot in httpx's tests at 0.28.1;
+none in the library's own code; 2 of 17,021 on the Django project). So a place is kept
+only when the definition is a module, or its own name (without ordinal) is the leaf's
+text, or both names are bound by imports of the same file (an alias). A leaf all of
+whose definitions were turned away is unresolved, and is counted (`distrusted`).
+
 A module is found by its file, not by its symbol string, since the index writes a
 module's symbol two ways (section 2). How a reference to a module is matched to its
 file is the builder's, checked by the spike. MEASURED (spike of 17 November,
@@ -301,8 +310,10 @@ are resolved where they occur, to the definition itself, so nothing is lost: whe
 the new one. The import statement itself is left out of `meaning` (8.5).
 
 **Containers.** As in section 8, a reference to a class is an edge to the class, whose
-`meaning` covers its shell (5.2), not its methods. The same holds for a module. A
-reference to a container also adds an edge to each of its direct members whose name is
+`meaning` covers its shell (5.2), not its methods. A module is different: it is a
+namespace. A reference to a module is an edge, and writes no `meaning` (8.5): its
+members are resolved where they are used, and its top-level code is reported for the
+module itself. A reference to a container also adds an edge to each of its direct members whose name is
 in `implied_members`, when it has them. (Section 8 said "a reference that calls a
 class"; telling a call from another use is language-specific, so every reference to the
 class implies them.)
@@ -328,6 +339,7 @@ name is written by what it is:
 | a local | the index of the local's first occurrence in the definition |
 | a reference to definitions | the `meaning` of each target, in the order of their own bytes, so no address decides |
 | a reference to a container | the same: the container's `meaning` and each implied member's are targets like any others |
+| a reference to a module | one fixed string, the same for every module |
 | outside | the outside symbol's descriptors, without a version |
 | not a definition, or unresolved | its text, as in `shape` |
 
@@ -339,8 +351,9 @@ changes no `meaning`. Without this, one new method on a class would change the
 **Imports.** The text leaves out every `binds` node, so adding, removing or rewriting an
 import changes no `meaning` by itself: only what the uses of the imported names resolve
 to does. Without this, a module whose import lines were rewritten changed the `meaning`
-of every definition that mentions the module (502 of 1,304 definitions in the httpx
-release diff).
+of every definition that mentions the module (leaving out the imports alone did not
+remove that group on httpx, whose module also changed otherwise; see the rule for
+modules in 8.4).
 
 Every form is written so that no text in the source can imitate another form (the rule
 `shape` already follows for its placeholders).
@@ -355,12 +368,17 @@ from part 1.)
 found; each member is hashed with references to fellow members written as a
 placeholder; members are ordered by that hash; a member's `meaning` is the hash of the
 component's ordered hashes and the member's position. Members whose own hashes are
-equal share a position, so no address decides between them.
+equal share a position, so no address decides between them. The edges to modules are
+left out when the components are found, since a reference to a module writes no
+`meaning`: a module is never a fellow member, and a module whose top-level code calls a
+function that mentions the module does not pass its top-level code to that function
+through the component.
 
 **What it gives.** Renaming a definition changes no `meaning`, its own included: its own
 name is a placeholder and its users write its hash. Moving it changes none either.
 Renaming a local changes `shape` and not `meaning`. Editing a definition changes its
-`meaning` and that of everything that reaches it through edges.
+`meaning` and that of everything that reaches it through edges other than references
+to a module.
 
 The lang crate gains what this needs and nothing that changes an existing hash: the
 `shape` walk with a caller-supplied writer for identifier leaves, the byte range of
@@ -454,11 +472,12 @@ Changed through a dependency (212)
   no changed definition found: 3
 Moved or renamed, content identical (6)
   ...
-Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not resolved.
+Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not resolved, 31 of them because the index pointed at a definition of another name.
               haskell: no indexer.
 ```
 
-(The numbers are invented.) Causes are ordered by definitions affected, most first, then
+(The numbers are invented.) The end of the `Dependencies:` line from `, 31 of them`
+is there only when the count `distrusted` (8.3) is not 0. Causes are ordered by definitions affected, most first, then
 by address. A definition with two causes is counted under each; the heading counts it
 once. `--all` lists the definitions under each cause. Any entry that rests on a guessed
 pairing carries its score.
@@ -466,8 +485,9 @@ pairing carries its score.
 **JSON.** `dependency_half`, today `false`, becomes an object with one entry per
 language of the repository, in name order: `status` (`ok`, `skipped` for `--no-deps`,
 `unavailable`, or `none` for a language without an indexer), `reason` when not `ok`, and
-when `ok` the indexer's `name`, `version` and `mode`, and the counts `names` and
-`unresolved` over the definitions of `B`. A new key `through_dependency` is `null`
+when `ok` the indexer's `name`, `version` and `mode`, and the counts `names`,
+`unresolved` and `distrusted` (of the unresolved, those the index resolved to a
+definition of another name, 8.3) over the definitions of `B`. A new key `through_dependency` is `null`
 unless some language is `ok`; otherwise it holds `total`, `causes` (each with `cause`,
 `affected`, `direct` and its `definitions`: `address`, `from` when the address differs,
 `direct`, `guess`) and `unattributed`. `docs/json.md` gains the exact shapes.
@@ -478,7 +498,7 @@ unless some language is `ok`; otherwise it holds `total`, `causes` (each with `c
 |---|---|
 | `montjoie diff A [B]` | Runs the dependency half for both ends unless `--no-deps`. `--indexer-budget SECONDS` |
 | `montjoie index [REV...] --deps` | Also runs the dependency half for the named revisions (the revisions themselves, not their history) |
-| `montjoie show ADDRESS [--at REV]` | When the commit has the dependency half stored: `meaning`, what the definition uses (definitions and outside symbols), what uses it, and its count of names and unresolved names. `--deps` runs the dependency half first. Without stored data it says how to get it |
+| `montjoie show ADDRESS [--at REV]` | When the commit has the dependency half stored: `meaning`, what the definition uses (definitions and outside symbols), what uses it, and its count of names, unresolved names and distrusted names. `--deps` runs the dependency half first. Without stored data it says how to get it |
 | `montjoie doctor` | New (section 10.1): the repository, the store's state and schema version, and for each language whether it has an indexer, where it was found and its version |
 
 `show` does not run the indexer unless asked, so that it stays fast.
@@ -486,8 +506,9 @@ unless some language is `ok`; otherwise it holds `total`, `causes` (each with `c
 ### 8.9 What is reported about resolution
 
 A **name** is an identifier leaf of a definition other than its own name. It is
-**unresolved** when the index has nothing at it. The diff reports the two totals for
-`B`; `show` reports them for one definition. The measurement of section 2 counted call
+**unresolved** when the index has nothing at it, or when everything it points at is a
+definition of another name (8.3); those are also counted apart, as **distrusted**. The
+diff reports the three totals for `B`; `show` reports them for one definition. The measurement of section 2 counted call
 sites; the engine counts names, because what a call is differs by language. Most
 unresolved names are the method name of a call on a value whose type the indexer could
 not tell.
@@ -638,6 +659,12 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 18. **Import statements are left out of `meaning`** (8.5), found by the first run on
     real code: with the names in them replaced by placeholders the statements still
     counted, and one rewritten import list listed every user of the module.
+19. **A reference by another name is not trusted** (8.3), found by the first run on real
+    code: the indexer resolves names re-exported through a star import to the wrong
+    definition. A wrong edge is worse than a missing one.
+20. **A reference to a module writes no `meaning`** (8.4, 8.5), found by the same run: a
+    module whose top-level code changed was a cause for every definition that mentions
+    the module (502 of 631).
 
 ## 12. Risks, and the spike that comes first
 

@@ -129,8 +129,8 @@ pub fn skipped(language: &Language) -> Unavailable {
     }
 }
 
-/// The JSON entry of one language's half: its indexer and `names` and `unresolved` over
-/// the definitions when it has it, else its status and reason.
+/// The JSON entry of one language's half: its indexer and `names`, `unresolved` and
+/// `distrusted` over the definitions when it has it, else its status and reason.
 pub fn language_json(language: &str, half: &Result<TreeDeps, Unavailable>) -> DepLanguageJson {
     match half {
         Ok(deps) => ok_json(language, deps),
@@ -150,6 +150,7 @@ pub fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
         mode: Some(deps.indexer.mode.clone()),
         names: Some(names),
         unresolved: Some(unresolved),
+        distrusted: Some(u64::from(deps.graph.distrusted)),
     }
 }
 
@@ -164,20 +165,31 @@ pub fn unavailable_json(language: &str, why: &Unavailable) -> DepLanguageJson {
         mode: None,
         names: None,
         unresolved: None,
+        distrusted: None,
     }
 }
 
 /// The human line of one language's entry: `Dependencies: <language> by <indexer>
-/// <version>, isolated; 1,204 of 14,870 names not resolved.`, or `Dependencies:
-/// <language>: no indexer for this language.`
+/// <version>, isolated; 1,204 of 14,870 names not resolved.`, the end being `..., 31 of
+/// them because the index pointed at a definition of another name.` when some are, or
+/// `Dependencies: <language>: no indexer for this language.`
 pub fn human_line(entry: &DepLanguageJson) -> String {
     let text = match (&entry.indexer, &entry.version, &entry.mode) {
-        (Some(indexer), Some(version), Some(mode)) => format!(
-            "{} by {indexer} {version}, {mode}; {} of {} names not resolved.",
-            entry.language,
-            thousands(entry.unresolved.unwrap_or(0)),
-            thousands(entry.names.unwrap_or(0)),
-        ),
+        (Some(indexer), Some(version), Some(mode)) => {
+            let by_another_name = match entry.distrusted.unwrap_or(0) {
+                0 => String::new(),
+                n => format!(
+                    ", {} of them because the index pointed at a definition of another name",
+                    thousands(n)
+                ),
+            };
+            format!(
+                "{} by {indexer} {version}, {mode}; {} of {} names not resolved{by_another_name}.",
+                entry.language,
+                thousands(entry.unresolved.unwrap_or(0)),
+                thousands(entry.names.unwrap_or(0)),
+            )
+        }
         _ => format!(
             "{}: {}.",
             entry.language,

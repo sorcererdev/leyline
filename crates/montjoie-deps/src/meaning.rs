@@ -14,6 +14,11 @@ use crate::graph::{DefId, Graph, TreeFile, Use};
 /// The version of the `meaning` hash, in its header.
 pub const MEANING_VERSION: u32 = 1;
 
+/// How a module among a reference's targets is written: the same for every module, in
+/// place of its `meaning`. A module is a namespace: its members are resolved where they
+/// are used, and its top-level code is reported for the module itself (design 8.4).
+const MODULE: &str = "m";
+
 /// One hash per definition, index for index with `graph.defs`. `binds` must be the kinds
 /// `graph` was built under: the nodes of those kinds are left out of every `meaning`
 /// text, and the names in them ([`Use::Binds`]) with them, so that an import statement
@@ -25,11 +30,17 @@ pub const MEANING_VERSION: u32 = 1;
 /// ([`GraphDef::file`](crate::GraphDef::file) indexes them); this panics when their
 /// number or paths say otherwise.
 ///
-/// A definition is hashed after every definition it refers to outside its strongly
-/// connected component. The members of a component of more than one definition, or of
-/// one that refers to itself, are hashed with references to fellow members written as a
-/// placeholder; their `meaning` is the hash of the component's distinct such hashes,
-/// in order, and the rank of the member's own among them.
+/// A reference to a module (a file's definition 0) is written as one fixed string, the
+/// same for every module, and not as its `meaning` (design 8.4): the module's top-level
+/// code is reported for the module itself and not for the definitions that mention it.
+///
+/// A definition is hashed after every definition other than a module it refers to
+/// outside its strongly connected component, the components being taken without the
+/// references to modules, so that a module is never a fellow member. The members of a
+/// component of more than one definition, or of one that refers to itself, are hashed
+/// with references to fellow members written as a placeholder; their `meaning` is the
+/// hash of the component's distinct such hashes, in order, and the rank of the
+/// member's own among them.
 pub fn meanings(
     files: &[TreeFile],
     graph: &Graph,
@@ -41,8 +52,13 @@ pub fn meanings(
     for _ in &graph.defs {
         edges.add_node(());
     }
+    // A reference to a module writes none of its `meaning`, so it orders nothing and puts
+    // the module in no component with the definition that mentions it.
     for (d, targets) in graph.uses.iter().enumerate() {
-        for &t in targets {
+        for &t in targets
+            .iter()
+            .filter(|&&t| graph.defs[t as usize].index != 0)
+        {
             edges.add_edge(NodeIndex::new(d), NodeIndex::new(t as usize), ());
         }
     }
@@ -143,7 +159,7 @@ fn text(
             .next()
             .expect("the walk writes the names the graph has, once each");
         assert_eq!(*at, range, "the walk writes the names in the graph's order");
-        match form(u, fellow, meaning) {
+        match form(u, graph, fellow, meaning) {
             Some(s) => Written::Mark(s),
             None => as_text(&source[range], renames),
         }
@@ -152,7 +168,7 @@ fn text(
         .hidden
         .iter()
         .filter(|u| **u != Use::Binds)
-        .map(|u| form(u, fellow, meaning).unwrap_or_else(|| "t".to_string()))
+        .map(|u| form(u, graph, fellow, meaning).unwrap_or_else(|| "t".to_string()))
         .collect();
     let hash = parsed.meaning_hash(
         def.index as usize,
@@ -169,9 +185,15 @@ fn text(
 }
 
 /// How a name that is not written as its text is written; `None` for one that is. A
-/// reference writes its targets sorted, not in address order. A name that binds is never
-/// written.
-fn form(u: &Use, fellow: &BTreeSet<DefId>, meaning: &[Option<Hash>]) -> Option<String> {
+/// reference writes its targets sorted, not in address order: a module as [`MODULE`], a
+/// fellow member of `fellow` as a placeholder, any other definition as its `meaning`. A
+/// name that binds is never written.
+fn form(
+    u: &Use,
+    graph: &Graph,
+    fellow: &BTreeSet<DefId>,
+    meaning: &[Option<Hash>],
+) -> Option<String> {
     Some(match u {
         Use::Binds => unreachable!("a name that binds is left out of the meaning"),
         Use::Local(n) => format!("l{n}"),
@@ -182,7 +204,9 @@ fn form(u: &Use, fellow: &BTreeSet<DefId>, meaning: &[Option<Hash>]) -> Option<S
             let mut targets: Vec<String> = targets
                 .iter()
                 .map(|t| {
-                    if fellow.contains(t) {
+                    if graph.defs[*t as usize].index == 0 {
+                        MODULE.to_string()
+                    } else if fellow.contains(t) {
                         "s".to_string()
                     } else {
                         meaning[*t as usize]

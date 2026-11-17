@@ -113,6 +113,7 @@ pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<
             used_by: refs.as_ref().map(|r| r.used_by.clone()),
             names: refs.as_ref().map(|r| r.names),
             unresolved: refs.as_ref().map(|r| r.unresolved),
+            distrusted: refs.as_ref().map(|r| r.distrusted),
             dependency_half,
         })?);
     }
@@ -157,5 +158,6 @@ fn refs(tree: &TreeDeps, address: &str) -> Result<ShowRefs, Failure> {
         used_by: addresses(&g.used_by[id]),
         names: g.names[id].names,
         unresolved: g.names[id].unresolved,
+        distrusted: g.names[id].distrusted,
     })
 }

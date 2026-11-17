@@ -478,3 +478,172 @@ fn a_local_in_an_import_takes_no_number() {
         vec![Use::Binds, Use::Local(1), Use::Unresolved, Use::Local(2)]
     );
 }
+
+/// Two classes, and a module that refers to one of them through the name of the module.
+const REQUEST_RESPONSE: &str = "class Request:\n    pass\n\nclass Response:\n    pass\n";
+
+#[test]
+fn a_reference_by_another_name_is_not_trusted() {
+    let tree = [
+        ("a.py", REQUEST_RESPONSE),
+        ("b.py", "import a\n\ndef g():\n    return a.Response()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("b.py", "a", 2), "a.py")
+        .refer(At("b.py", "Response", 1), "a.py:Request");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(use_at(&g, &tree, "b.py:g", "Response", 1), Use::Unresolved);
+    assert_eq!(uses(&g, "b.py:g"), strings(&["a.py"]));
+    assert!(used_by(&g, "a.py:Request").is_empty());
+    let names = &g.names[id(&g, "b.py:g") as usize];
+    assert_eq!((names.names, names.unresolved, names.distrusted), (2, 1, 1));
+    assert_eq!(g.distrusted, 1);
+    // With the module's `a` of `import a`.
+    assert_eq!(g.totals(), (3, 1));
+}
+
+#[test]
+fn the_same_name_is_trusted() {
+    let tree = [
+        ("a.py", REQUEST_RESPONSE),
+        ("b.py", "import a\n\ndef g():\n    return a.Response()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("b.py", "a", 2), "a.py")
+        .refer(At("b.py", "Response", 1), "a.py:Response");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "b.py:g", "Response", 1)),
+        strings(&["a.py:Response"])
+    );
+    assert_eq!(g.distrusted, 0);
+    assert_eq!(g.names[id(&g, "b.py:g") as usize].distrusted, 0);
+}
+
+#[test]
+fn an_ordinal_does_not_make_another_name() {
+    let tree = [(
+        "a.py",
+        "def f():\n    return 1\n\ndef f():\n    return 2\n\ndef g():\n    return f()\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree).refer(At("a.py", "f", 3), "a.py:f#2");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "a.py:g", "f", 1)),
+        strings(&["a.py:f", "a.py:f#2"])
+    );
+    assert_eq!(g.distrusted, 0);
+}
+
+#[test]
+fn an_alias_is_trusted() {
+    let tree = [
+        ("a.py", "def f():\n    pass\n"),
+        ("b.py", "from a import f as g\n\ndef h():\n    g()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "g", 2), "a.py:f");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "b.py:h", "g", 1)),
+        strings(&["a.py:f"])
+    );
+    assert_eq!(g.distrusted, 0);
+}
+
+#[test]
+fn a_bare_import_of_another_name_is_not_an_alias() {
+    let tree = [
+        ("a.py", REQUEST_RESPONSE),
+        (
+            "b.py",
+            "from a import Response\n\ndef g():\n    return Response()\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "Response", 2), "a.py:Request");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(use_at(&g, &tree, "b.py:g", "Response", 1), Use::Unresolved);
+    assert!(uses(&g, "b.py:g").is_empty());
+    assert_eq!(g.distrusted, 1);
+}
+
+#[test]
+fn a_module_is_trusted_under_any_name() {
+    let tree = [
+        ("a.py", "def f():\n    pass\n"),
+        ("b.py", "import a as b\n\ndef g():\n    b.f()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("b.py", "b", 2), "a.py")
+        .refer(At("b.py", "f", 1), "a.py:f");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "b.py:g", "b", 1)),
+        strings(&["a.py"])
+    );
+    assert_eq!(uses(&g, "b.py:g"), strings(&["a.py", "a.py:f"]));
+    assert_eq!(g.distrusted, 0);
+}
+
+#[test]
+fn of_two_targets_the_one_with_the_name_is_kept() {
+    let source = "class Request:\n    pass\n\nclass Response:\n    pass\n\ndef g():\n    return Response()\n";
+    let tree = [("a.py", source)];
+    let fake = FakeIndex::new(python(), &tree).refer(At("a.py", "Response", 2), "a.py:Response");
+    let mut positions = positions_of(&fake.index(), &tree);
+    // The index defines the symbol at the own names of both classes.
+    let own = |name: &str| {
+        let start = source
+            .find(&format!("class {name}"))
+            .expect("in the source")
+            + 6;
+        Place {
+            path: "a.py".to_string(),
+            range: start..start + name.len(),
+        }
+    };
+    let places = vec![own("Request"), own("Response")];
+    for name in &mut positions.files[0].names {
+        name.what = What::Defined(places.clone());
+    }
+    let g = graph_with(&tree, &positions, &["a.py"]);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "a.py:g", "Response", 1)),
+        strings(&["a.py:Response"])
+    );
+    assert_eq!(g.distrusted, 0);
+}
+
+#[test]
+fn a_member_is_compared_by_its_own_name() {
+    let tree = [(
+        "a.py",
+        "class C:\n    def run(self):\n        pass\n\n    def stop(self):\n        pass\n\n\
+         \x20   def go(self):\n        self.run()\n",
+    )];
+    let to = |address: &str| {
+        let fake = FakeIndex::new(python(), &tree).refer(At("a.py", "run", 2), address);
+        graph_all(&tree, &fake)
+    };
+    let g = to("a.py:C.run");
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "a.py:C.go", "run", 1)),
+        strings(&["a.py:C.run"])
+    );
+    let g = to("a.py:C.stop");
+    assert_eq!(use_at(&g, &tree, "a.py:C.go", "run", 1), Use::Unresolved);
+    assert!(uses(&g, "a.py:C.go").is_empty());
+    assert_eq!(g.distrusted, 1);
+}
+
+#[test]
+fn a_turned_away_container_brings_no_member() {
+    let tree = [(
+        "a.py",
+        "class C:\n    def __init__(self):\n        pass\n\nclass D:\n    pass\n\n\
+         def g():\n    return D()\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree).refer(At("a.py", "D", 2), "a.py:C");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(use_at(&g, &tree, "a.py:g", "D", 1), Use::Unresolved);
+    assert!(uses(&g, "a.py:g").is_empty());
+}

@@ -344,7 +344,8 @@ pub fn no_indexer(language: &str) -> Value {
     };
     serde_json::json!({
         "language": language, "status": status, "reason": reason,
-        "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null
+        "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
+        "distrusted": null
     })
 }
 

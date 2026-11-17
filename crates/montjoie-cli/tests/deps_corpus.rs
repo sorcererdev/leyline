@@ -322,6 +322,8 @@ struct Counts {
     names: u64,
     unresolved: u64,
     off_leaf: u32,
+    /// Of `unresolved`, the names the index said were definitions of another name.
+    distrusted: u32,
 }
 
 impl Counts {
@@ -333,20 +335,24 @@ impl Counts {
             names,
             unresolved,
             off_leaf: g.off_leaf,
+            distrusted: g.distrusted,
         }
     }
 
     fn line(&self) -> String {
         let share = |n: u64| 100.0 * n as f64 / self.names.max(1) as f64;
         format!(
-            "{} definitions, {} edges, {} names, {} unresolved ({:.2}%), off_leaf {} ({:.2}% of names)",
+            "{} definitions, {} edges, {} names, {} unresolved ({:.2}%), off_leaf {} ({:.2}% of names), \
+             distrusted {} ({:.2}% of names)",
             self.definitions,
             self.edges,
             self.names,
             self.unresolved,
             share(self.unresolved),
             self.off_leaf,
-            share(u64::from(self.off_leaf))
+            share(u64::from(self.off_leaf)),
+            self.distrusted,
+            share(u64::from(self.distrusted))
         )
     }
 }

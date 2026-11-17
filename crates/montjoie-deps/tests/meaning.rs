@@ -562,3 +562,89 @@ fn an_import_that_now_binds_another_definition_changes_its_users() {
     assert_ne!(before["c.py:g"], after["c.py:g"]);
     assert_eq!(before["c.py"], after["c.py"]);
 }
+
+/// A reference to a module writes none of its `meaning` (8.4, 8.5): editing a top-level
+/// statement of `a.py` changes the module's `meaning` and not that of a function that
+/// writes `a.f()`; editing `a.py:f` changes it.
+#[test]
+fn mentioning_a_module_carries_none_of_its_meaning() {
+    let of = |top: &str, body: &str| {
+        let a = format!("print({top})\n\n\ndef f():\n    return {body}\n");
+        let tree = [
+            ("a.py", a.as_str()),
+            ("b.py", "import a\n\n\ndef g():\n    return a.f()\n"),
+        ];
+        hashes(&tree, |x| {
+            x.refer(At("b.py", "a", 2), "a.py")
+                .refer(At("b.py", "f", 1), "a.py:f")
+        })
+    };
+    let before = of("1", "1");
+    let top = of("2", "1");
+    assert_ne!(before["a.py"], top["a.py"]);
+    assert_eq!(before["b.py:g"], top["b.py:g"]);
+    let body = of("1", "2");
+    assert_ne!(before["b.py:g"], body["b.py:g"]);
+}
+
+/// The same text of a function, referring to module `a` or to module `b` renamed from
+/// it with another top-level statement: the same `meaning`.
+#[test]
+fn two_modules_are_written_alike() {
+    let of = |module: &str, top: &str| {
+        let m = format!("print({top})\n\n\ndef f():\n    return 1\n");
+        let path = format!("{module}.py");
+        let c = format!("import {module} as m\n\n\ndef g():\n    return m.f()\n");
+        let tree = [(path.as_str(), m.as_str()), ("c.py", c.as_str())];
+        hashes(&tree, |x| {
+            x.refer(At("c.py", "m", 2), &path)
+                .refer(At("c.py", "f", 1), &format!("{path}:f"))
+        })
+    };
+    let (a, b) = (of("a", "1"), of("b", "2"));
+    assert_ne!(a["a.py"], b["b.py"]);
+    assert_eq!(a["c.py:g"], b["c.py:g"]);
+}
+
+/// A reference to a class is still written by the class's `meaning`: editing its shell
+/// changes its users.
+#[test]
+fn a_class_is_still_written_by_its_meaning() {
+    let of = |x: &str| {
+        let a = format!("class C:\n    x = {x}\n");
+        let tree = [
+            ("a.py", a.as_str()),
+            ("b.py", "from a import C\n\n\ndef g():\n    return C()\n"),
+        ];
+        hashes(&tree, |f| f.refer(At("b.py", "C", 2), "a.py:C"))
+    };
+    let (before, after) = (of("1"), of("2"));
+    assert_ne!(before["a.py:C"], after["a.py:C"]);
+    assert_ne!(before["b.py:g"], after["b.py:g"]);
+}
+
+/// A module in a cycle: its top-level code calls `b.g`, which mentions the module. A
+/// reference to a module carries no `meaning`, so it puts the module in no component
+/// with `g`: editing the module's top-level code changes the module's `meaning` and
+/// not `g`'s; editing `g` changes the module's.
+#[test]
+fn a_module_in_a_cycle_carries_none_of_its_meaning() {
+    let of = |top: &str, body: &str| {
+        let a = format!("import b\n\nprint({top})\nb.g()\n\n\ndef h():\n    return 1\n");
+        let b = format!("import a\n\n\ndef g():\n    return a.h() + {body}\n");
+        let tree = [("a.py", a.as_str()), ("b.py", b.as_str())];
+        hashes(&tree, |x| {
+            x.refer(At("a.py", "b", 2), "b.py")
+                .refer(At("a.py", "g", 1), "b.py:g")
+                .refer(At("b.py", "a", 2), "a.py")
+                .refer(At("b.py", "h", 1), "a.py:h")
+        })
+    };
+    let before = of("1", "1");
+    let top = of("2", "1");
+    assert_ne!(before["a.py"], top["a.py"]);
+    assert_eq!(before["b.py:g"], top["b.py:g"]);
+    let body = of("1", "2");
+    assert_ne!(before["b.py:g"], body["b.py:g"]);
+    assert_ne!(before["a.py"], body["a.py"]);
+}

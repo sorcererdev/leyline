@@ -829,3 +829,85 @@ fn a_use_that_resolves_elsewhere_after_an_import_change_is_listed() {
         }
     );
 }
+
+/// A module with a top-level statement and a function, at two values of each.
+fn module_a(top: &str, body: &str) -> String {
+    format!("print({top})\n\n\ndef f():\n    return {body}\n")
+}
+
+/// `g` refers to the module `a` and to its function `f`.
+const G_THROUGH_A: &str = "import a\n\n\ndef g():\n    return a.f()\n";
+const G_THROUGH_A_REFS: [Ref; 2] = [("b.py", "a", 2, "a.py"), ("b.py", "f", 1, "a.py:f")];
+
+#[test]
+fn a_module_whose_top_level_code_changed_lists_none_of_its_users() {
+    let (a1, a2) = (module_a("1", "1"), module_a("2", "1"));
+    let r = run(
+        &Tree {
+            files: &[("a.py", &a1), ("b.py", G_THROUGH_A)],
+            refs: &G_THROUGH_A_REFS,
+        },
+        &Tree {
+            files: &[("a.py", &a2), ("b.py", G_THROUGH_A)],
+            refs: &G_THROUGH_A_REFS,
+        },
+    );
+    assert!(
+        r.diff.changed.iter().any(|c| c.address == "a.py"),
+        "{:?}",
+        r.diff.changed
+    );
+    r.assert_compared("b.py:g", "b.py:g");
+    assert_eq!(r.through, nothing());
+}
+
+/// A changed module is still found as a cause along `uses` for a definition affected
+/// for another reason: `g`, affected because `f` changed, mentions the module `a`, whose
+/// top-level code changed too, and is listed under both.
+#[test]
+fn a_changed_module_is_a_cause_beside_the_definition_that_affected() {
+    let (a1, a2) = (module_a("1", "1"), module_a("2", "2"));
+    let r = run(
+        &Tree {
+            files: &[("a.py", &a1), ("b.py", G_THROUGH_A)],
+            refs: &G_THROUGH_A_REFS,
+        },
+        &Tree {
+            files: &[("a.py", &a2), ("b.py", G_THROUGH_A)],
+            refs: &G_THROUGH_A_REFS,
+        },
+    );
+    assert_eq!(
+        r.through,
+        Through {
+            total: 1,
+            causes: vec![
+                cause("a.py", vec![at("b.py:g", true)]),
+                cause("a.py:f", vec![at("b.py:g", true)]),
+            ],
+            unattributed: Vec::new(),
+        }
+    );
+}
+
+#[test]
+fn a_distrusted_reference_is_no_cause() {
+    let a1 = "def f():\n    return 1\n\n\ndef k():\n    return 1\n";
+    let a2 = "def f():\n    return 2\n\n\ndef k():\n    return 1\n";
+    let user = "from a import k\n\n\ndef g():\n    return k()\n";
+    // The index says `g`'s `k` is `f`.
+    let refs = [("b.py", "k", 2, "a.py:f")];
+    let r = run(
+        &Tree {
+            files: &[("a.py", a1), ("b.py", user)],
+            refs: &refs,
+        },
+        &Tree {
+            files: &[("a.py", a2), ("b.py", user)],
+            refs: &refs,
+        },
+    );
+    assert_eq!(r.deps_b.graph.distrusted, 1);
+    r.assert_compared("b.py:g", "b.py:g");
+    assert_eq!(r.through, nothing());
+}

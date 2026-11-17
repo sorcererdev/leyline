@@ -58,6 +58,8 @@ pub struct DefNames {
     pub names: u32,
     /// How many of them are [`Use::Unresolved`].
     pub unresolved: u32,
+    /// How many of the unresolved the index said were definitions of another name.
+    pub distrusted: u32,
 }
 
 /// Every definition of a tree and what each refers to. The default is the graph of a
@@ -79,6 +81,9 @@ pub struct Graph {
     /// of `positions` in the files given whose range is no name of any definition of
     /// the file. Names of `positions` in a file not among those given are not counted.
     pub off_leaf: u32,
+    /// How many names the index said were definitions of another name, and which are
+    /// unresolved for it.
+    pub distrusted: u32,
     /// Each definition by address.
     by_address: BTreeMap<String, DefId>,
 }
@@ -92,10 +97,15 @@ pub struct Graph {
 /// of `positions` has exactly its range; a local or outside as the index says; for a
 /// symbol defined in the repository, the definitions whose own name is at one of its
 /// places, a module at `0..0` (a file not among `files` has none), else [`Use::Text`].
+/// A reference by another name is not trusted (design 8.3): a definition other than a
+/// module is kept only when its own name without its ordinal is the leaf's text, or
+/// when both are the text of names inside nodes of a kind in `binds` in the leaf's file
+/// (an alias). A leaf all of whose definitions are turned away is [`Use::Unresolved`],
+/// and counted in [`DefNames::distrusted`] and [`Graph::distrusted`].
 /// When several names of `positions` have exactly a leaf's range, the first of them in
 /// the order of `positions` (by what they are) is the one taken.
-/// A reference to a container also refers to its direct members whose own name is in
-/// `implied_members`.
+/// A reference to a container that is kept also refers to its direct members whose own
+/// name is in `implied_members`.
 pub fn graph(
     files: &[TreeFile],
     positions: &Positions,
@@ -121,6 +131,7 @@ pub fn graph(
     let targets = Targets::of(files, &order, &first, &defs, implied_members);
     let mut names = Vec::with_capacity(defs.len());
     let mut off_leaf = positions.off_leaf;
+    let mut distrusted = 0;
     let by_path: BTreeMap<&str, &[NameAt]> = positions
         .files
         .iter()
@@ -129,11 +140,25 @@ pub fn graph(
     for &f in &order {
         let file = files[f];
         let at: &[NameAt] = by_path.get(file.path).copied().unwrap_or_default();
+        let source = file.parsed.source();
         let mut leaves: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut of_defs = Vec::with_capacity(file.parsed.defs().defs.len());
         for i in 0..file.parsed.defs().defs.len() {
             let leaf_names = file.parsed.names(i, binds)?.unwrap_or_default();
             leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
-            names.push(classify(&leaf_names, at, &targets));
+            of_defs.push(leaf_names);
+        }
+        // The text of every name inside a node that binds, in any definition of the file.
+        let bound: BTreeSet<&[u8]> = of_defs
+            .iter()
+            .flatten()
+            .filter(|n| n.binds)
+            .map(|n| &source[n.range.clone()])
+            .collect();
+        for leaf_names in &of_defs {
+            let def_names = classify(leaf_names, at, &targets, source, &bound);
+            distrusted += def_names.distrusted;
+            names.push(def_names);
         }
         off_leaf += at
             .iter()
@@ -177,6 +202,7 @@ pub fn graph(
             .collect(),
         outside,
         off_leaf,
+        distrusted,
     })
 }
 
@@ -188,13 +214,21 @@ impl DefNames {
 }
 
 /// What the names of one definition are; `at` is what the index says by position in
-/// its file.
-fn classify(leaf_names: &[montjoie_lang::Name], at: &[NameAt], targets: &Targets) -> DefNames {
+/// its file, `source` the file's bytes and `bound` the texts of the names inside nodes
+/// that bind in the file.
+fn classify(
+    leaf_names: &[montjoie_lang::Name],
+    at: &[NameAt],
+    targets: &Targets,
+    source: &[u8],
+    bound: &BTreeSet<&[u8]>,
+) -> DefNames {
     let mut out = DefNames {
         written: Vec::new(),
         hidden: Vec::new(),
         names: 0,
         unresolved: 0,
+        distrusted: 0,
     };
     // The index's number of each local, and its number in this definition.
     let mut locals: BTreeMap<u32, u32> = BTreeMap::new();
@@ -209,7 +243,14 @@ fn classify(leaf_names: &[montjoie_lang::Name], at: &[NameAt], targets: &Targets
                     Use::Local(*locals.entry(*n).or_insert(next))
                 }
                 Some(What::Outside(s)) => Use::Outside(s.clone()),
-                Some(What::Defined(places)) => targets.of_places(places),
+                Some(What::Defined(places)) => {
+                    let text = &source[name.range.clone()];
+                    let (u, turned_away) = targets.of_places(places, text, bound);
+                    if turned_away {
+                        out.distrusted += 1;
+                    }
+                    u
+                }
             }
         };
         out.names += 1;
@@ -241,6 +282,8 @@ struct Targets<'a> {
     /// Each container's direct members whose own name, without its ordinal, is in
     /// `implied_members`, in address order.
     implied: BTreeMap<DefId, Vec<DefId>>,
+    /// Each definition's own name without its ordinal, by id.
+    bare: Vec<&'a str>,
     defs: &'a [GraphDef],
 }
 
@@ -254,12 +297,14 @@ impl<'a> Targets<'a> {
     ) -> Targets<'a> {
         let mut own: BTreeMap<(&'a str, usize, usize), Vec<DefId>> = BTreeMap::new();
         let mut implied: BTreeMap<DefId, Vec<DefId>> = BTreeMap::new();
+        let mut bare = Vec::with_capacity(defs.len());
         for &f in order {
             let file = files[f];
             let base = first[file.path];
             let file_defs = &file.parsed.defs().defs;
             for i in 0..file_defs.len() {
                 let id = base + i as DefId;
+                bare.push(without_ordinal(own_name(file_defs, i)));
                 for range in file.parsed.own_name_ranges(i).unwrap_or_default() {
                     own.entry((file.path, range.start, range.end))
                         .or_default()
@@ -281,30 +326,44 @@ impl<'a> Targets<'a> {
             first,
             own,
             implied,
+            bare,
             defs,
         }
     }
 
-    /// What a name defined at `places` is. A definition is listed once: an implied
-    /// member that is itself among the places is listed where its address puts it.
-    fn of_places(&self, places: &[Place]) -> Use {
+    /// What a leaf whose text is `text`, defined at `places`, is, and whether it is
+    /// unresolved because every definition among the places was turned away; `bound` holds the texts of the names
+    /// inside nodes that bind in the leaf's file. A definition is listed once: an
+    /// implied member that is itself among the places is listed where its address puts
+    /// it.
+    fn of_places(&self, places: &[Place], text: &[u8], bound: &BTreeSet<&[u8]>) -> (Use, bool) {
         let mut found: BTreeSet<DefId> = BTreeSet::new();
+        let mut turned_away = false;
         for place in places {
-            if place.range == (0..0) {
-                if let Some(&module) = self.first.get(place.path.as_str()) {
-                    found.insert(module);
-                }
-                continue;
-            }
-            if let Some(ids) =
+            let ids: &[DefId] = if place.range == (0..0) {
+                self.first
+                    .get(place.path.as_str())
+                    .map(std::slice::from_ref)
+                    .unwrap_or_default()
+            } else {
                 self.own
                     .get(&(place.path.as_str(), place.range.start, place.range.end))
-            {
-                found.extend(ids);
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+            };
+            for &id in ids {
+                if self.trusted(id, text, bound) {
+                    found.insert(id);
+                } else {
+                    turned_away = true;
+                }
             }
         }
         if found.is_empty() {
-            return Use::Text;
+            return match turned_away {
+                true => (Use::Unresolved, true),
+                false => (Use::Text, false),
+            };
         }
         let mut found: Vec<DefId> = found.into_iter().collect();
         found.sort_by(|&a, &b| self.address(a).cmp(self.address(b)));
@@ -314,7 +373,18 @@ impl<'a> Targets<'a> {
             let implied = self.implied.get(&d).into_iter().flatten();
             ids.extend(implied.filter(|m| !found.contains(m)));
         }
-        Use::Defs(ids)
+        (Use::Defs(ids), false)
+    }
+
+    /// Whether a leaf whose text is `text` is believed to refer to definition `id`: a
+    /// module under any name, another definition by its own name without its ordinal,
+    /// or by another name when both are bound by imports of the leaf's file (an alias).
+    fn trusted(&self, id: DefId, text: &[u8], bound: &BTreeSet<&[u8]>) -> bool {
+        if self.defs[id as usize].index == 0 {
+            return true;
+        }
+        let name = self.bare[id as usize].as_bytes();
+        name == text || (bound.contains(text) && bound.contains(name))
     }
 
     fn address(&self, id: DefId) -> &str {

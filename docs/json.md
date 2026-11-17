@@ -105,10 +105,13 @@ Then what the dependency half of the definition's language at the revision says 
   them (package and descriptors), in byte order.
 - `used_by`: the addresses of the definitions that refer to it, in byte order.
 - `names`, `unresolved`: how many identifiers in it are not its own name, and how many
-  of those the index says nothing about.
+  of those the index says nothing about or points at definitions of another name only.
+- `distrusted`: of `unresolved`, how many the index pointed at definitions of another
+  name only (a reference by another name is not trusted, unless an import of the same
+  file binds both names).
 - `dependency_half`: always present: the language's entry, as an entry of `diff`'s
-  `dependency_half.languages`, its `names` and `unresolved` over every definition of the
-  revision. Without `--deps` the indexer is not run, and a revision whose half is not
+  `dependency_half.languages`, its `names`, `unresolved` and `distrusted` over every
+  definition of the revision. Without `--deps` the indexer is not run, and a revision whose half is not
   stored is `unavailable` with the reason `not stored for this commit`.
 
 ```json
@@ -121,6 +124,7 @@ Then what the dependency half of the definition's language at the revision says 
   "used_by": ["src/b.py:main"],
   "names": 5,
   "unresolved": 1,
+  "distrusted": 0,
   "dependency_half": {
     "language": "python",
     "status": "ok",
@@ -129,14 +133,16 @@ Then what the dependency half of the definition's language at the revision says 
     "version": "0.6.8",
     "mode": "isolated",
     "names": 13,
-    "unresolved": 6
+    "unresolved": 6,
+    "distrusted": 0
   }
 }
 ```
 
 The human output gives them after `flags`: `meaning`, then `uses` (definitions, then
 outside symbols) and `used by`, one per line under the label, `-` when none, then
-`names     5, 1 not resolved`. When the half is not there, one line instead:
+`names     5, 1 not resolved`, or `names     5, 2 not resolved (1 by another name)` when
+`distrusted` is not 0. When the half is not there, one line instead:
 `dependencies: not stored for this commit; run montjoie show --deps, or montjoie index
 --deps REV`, or `dependencies: <reason>` for any other reason. `--indexer-budget
 SECONDS` is as for `diff`.
@@ -192,7 +198,8 @@ without `--deps`:
           "version": "0.6.8",
           "mode": "isolated",
           "names": 14870,
-          "unresolved": 1204
+          "unresolved": 1204,
+          "distrusted": 31
         }
       ]
     }
@@ -200,10 +207,11 @@ without `--deps`:
 ```
 
 `languages` has one entry per language with a file at the commit, in name order, as in
-`diff`, `names` and `unresolved` over the definitions of that commit. Without `--json`,
+`diff`, `names`, `unresolved` and `distrusted` over the definitions of that commit. Without `--json`,
 stdout then has one line per revision and language, the revision as given first:
 `HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not
-resolved.`
+resolved, 31 of them because the index pointed at a definition of another name.` (the
+end from `, 31 of them` only when `distrusted` is not 0).
 
 ## `montjoie lineage TARGET [--at REV] [--all] --json`
 
@@ -341,7 +349,8 @@ exits with code 2).
         "version": null,
         "mode": null,
         "names": null,
-        "unresolved": null
+        "unresolved": null,
+        "distrusted": null
       },
       {
         "language": "python",
@@ -351,7 +360,8 @@ exits with code 2).
         "version": "0.6.8",
         "mode": "isolated",
         "names": 14870,
-        "unresolved": 1204
+        "unresolved": 1204,
+        "distrusted": 31
       }
     ]
   },
@@ -465,8 +475,13 @@ key is always present, `null` where it does not apply:
   the command: the syntactic answer is still given.
 - `indexer`, `version`, `mode`: when `ok`, the indexer's name, the version it gives and
   how it was run (`isolated`).
-- `names`, `unresolved`: when `ok`, over the definitions of `B`: how many identifiers in
-  them are not their own name, and how many of those the index says nothing about.
+- `names`, `unresolved`, `distrusted`: when `ok`, over the definitions of `B`: how many
+  identifiers in them are not their own name; how many of those the index says nothing
+  about, or points at definitions of another name only; and how many of the unresolved
+  are the latter. A reference whose text is not the own name of the definition the index
+  points at is not trusted, unless the definition is a module or an import of the same
+  file binds both names (an alias): the index resolves names re-exported through a star
+  import to the wrong definition.
 
 `through_dependency` is `null` unless some language is `ok`. Then it lists, in the
 languages that are, the definitions **changed through a dependency**: a definition of
@@ -474,7 +489,9 @@ languages that are, the definitions **changed through a dependency**: a definiti
 file with the same content at the same path at both ends), is not in `changed`, and
 whose `meaning` differs between the two ends. `meaning` hashes a definition's `shape`
 text with each name written by what it refers to, a definition of the repository by its
-own `meaning`; a name the index says nothing about is written as its text.
+own `meaning` and a module by one fixed string, the same for every module (a change to
+a module's top-level code is listed for the module, not for the definitions that
+mention it); a name the index says nothing about is written as its text.
 When the commits rename something, both ends are hashed with the renames applied to
 the names written as text, so a rename or a module move whose users follow it lists
 nothing. It is an overlay: no list above depends on it, and `--no-deps` leaves them the
@@ -508,8 +525,10 @@ every diff are one per entry of `dependency_half`:
 
 ```
 Dependencies: haskell: no indexer for this language.
-Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not resolved.
+Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not resolved, 31 of them because the index pointed at a definition of another name.
 ```
+
+The end from `, 31 of them` is there only when `distrusted` is not 0.
 
 While an indexer runs, which can take tens of seconds, stderr says so first:
 `running scip-python on <first 12 hex digits of the commit>…`. Nothing is printed when
