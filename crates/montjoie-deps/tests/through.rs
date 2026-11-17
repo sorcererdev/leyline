@@ -15,7 +15,7 @@ use montjoie_deps::{
     through_dependency,
 };
 use montjoie_history::{CommitId, Options, Repo, SemanticDiff, semantic_diff};
-use montjoie_lang::Renames;
+use montjoie_lang::{Budget, Renames, parse_file};
 use montjoie_store::{SqliteDepsStore, SqliteStore};
 use montjoie_testkit::{TestRepo, fake_indexer};
 
@@ -41,20 +41,78 @@ fn index(tree: &Tree) -> Vec<u8> {
         .scip()
 }
 
-/// What `through_dependency` says from `a` to `b`, and the diff it read.
+/// What `through_dependency` says from `a` to `b`, the diff it read, and the dependency
+/// half of each end.
 struct Run {
     through: Through,
     diff: SemanticDiff,
+    deps_a: TreeDeps,
+    deps_b: TreeDeps,
+}
+
+impl Run {
+    /// `from` is a definition at `a`, `to` one at `b`, and the two are compared: the
+    /// diff pairs them, or they are one definition of a file that did not change. A
+    /// test whose point is that nothing is listed asserts this first, so that a broken
+    /// fixture cannot pass it.
+    fn assert_compared(&self, from: &str, to: &str) {
+        assert!(self.deps_a.graph.id(from).is_some(), "no {from} at a");
+        assert!(self.deps_b.graph.id(to).is_some(), "no {to} at b");
+        let paired = self
+            .diff
+            .pairs
+            .iter()
+            .any(|p| p.from == from && p.to == to && !p.changed);
+        let path = |address: &str| address.split(':').next().unwrap().to_string();
+        let blob = |deps: &TreeDeps| {
+            deps.files
+                .iter()
+                .find(|(p, _)| *p == path(to))
+                .map(|(_, b)| b.clone())
+        };
+        let unchanged =
+            from == to && blob(&self.deps_a).is_some_and(|b| Some(b) == blob(&self.deps_b));
+        assert!(
+            paired || unchanged,
+            "{from} and {to} are not compared: {:?}",
+            self.diff.pairs
+        );
+    }
+}
+
+/// Which ends are asked with the diff's renames.
+#[derive(Clone, Copy)]
+enum Renamed {
+    Both,
+    /// Only the first: to show why both are.
+    FirstOnly,
+    /// Neither: to show that the renames are what keeps a result empty.
+    Neither,
 }
 
 /// Commits `a`, then `b` (every file of `a` that `b` does not have removed), and runs
-/// the diff and the dependency half of each end.
+/// the diff and the dependency half of each end, both asked with the diff's renames.
 fn run(a: &Tree, b: &Tree) -> Run {
-    run_with(a, Some(b))
+    run_with(a, Some(b), Renamed::Both)
 }
 
-/// As [`run`]; without `b`, both ends are the commit of `a`.
-fn run_with(a: &Tree, b: Option<&Tree>) -> Run {
+/// No definition of a file of `tree` is partial: each parses cleanly.
+fn assert_not_partial(tree: &Tree) {
+    for (path, text) in tree.files {
+        let parsed = parse_file(python(), text.as_bytes(), Budget::unlimited()).unwrap();
+        for def in &parsed.defs().defs {
+            assert!(!def.partial, "{path}: {} is partial in:\n{text}", def.name);
+        }
+    }
+}
+
+/// As [`run`], with the ends `renamed` says asked with the renames; without `b`, both
+/// ends are the commit of `a`.
+fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
+    assert_not_partial(a);
+    if let Some(b) = b {
+        assert_not_partial(b);
+    }
     let tools = tempfile::tempdir().unwrap();
     let mut indexes = vec![("a", index(a))];
     if let Some(b) = b {
@@ -87,11 +145,18 @@ fn run_with(a: &Tree, b: Option<&Tree>) -> Run {
     let store_dir = tempfile::tempdir().unwrap();
     let mut store = open_store(store_dir.path());
     let diff = semantic_diff(&repo, &mut store, &c1, &c2, &Options::default()).unwrap();
-    let deps_a = deps(&repo, store_dir.path(), &program, &c1, Some(&diff.renames));
-    let deps_b = deps(&repo, store_dir.path(), &program, &c2, None);
+    let (at_a, at_b) = match renamed {
+        Renamed::Both => (Some(&diff.renames), Some(&diff.renames)),
+        Renamed::FirstOnly => (Some(&diff.renames), None),
+        Renamed::Neither => (None, None),
+    };
+    let deps_a = deps(&repo, store_dir.path(), &program, &c1, at_a);
+    let deps_b = deps(&repo, store_dir.path(), &program, &c2, at_b);
     Run {
         through: through_dependency(&deps_a, &deps_b, &diff),
         diff,
+        deps_a,
+        deps_b,
     }
 }
 
@@ -316,45 +381,117 @@ fn a_removed_dependency_is_unattributed() {
     );
 }
 
+/// `F` with `f` renamed `f2`, and `G` with its import and call following.
+fn renamed_f() -> (String, String) {
+    (
+        F.replace("def f(", "def f2("),
+        G.replace("import f\n", "import f2\n")
+            .replace("f()", "f2()"),
+    )
+}
+
 #[test]
 fn a_rename_lists_nothing() {
-    let renamed = F.replace("def f", "def f2");
-    let b_new = G.replace("f", "f2");
+    let (f2, g2) = renamed_f();
     let r = run(
         &Tree {
             files: &[("a.py", F), ("b.py", G)],
             refs: &[G_CALLS_F],
         },
         &Tree {
-            files: &[("a.py", &renamed), ("b.py", &b_new)],
+            files: &[("a.py", &f2), ("b.py", &g2)],
             refs: &[("b.py", "f2", 2, "a.py:f2")],
         },
     );
-    assert!(!r.diff.moved.is_empty(), "{:?}", r.diff);
+    r.assert_compared("a.py:f", "a.py:f2");
+    r.assert_compared("b.py:g", "b.py:g");
+    assert!(
+        r.diff
+            .moved
+            .iter()
+            .any(|m| m.from == "a.py:f" && m.to == "a.py:f2"),
+        "{:?}",
+        r.diff
+    );
     assert_eq!(r.through, nothing());
 }
 
+/// `k`'s call is resolved at neither end, so it is written as its text: `f` at the
+/// first, `f2` at the second.
 #[test]
 fn a_rename_lists_nothing_with_a_reference_left_unresolved() {
-    // `k`'s call is written as its text at both ends.
-    let b = format!("{G}\n\ndef k():\n    return f() + 1\n");
-    let renamed = F.replace("def f", "def f2");
-    let b_new = b.replace("f", "f2");
-    let r = run(
-        &Tree {
-            files: &[("a.py", F), ("b.py", &b)],
-            refs: &[G_CALLS_F],
-        },
-        &Tree {
-            files: &[("a.py", &renamed), ("b.py", &b_new)],
-            refs: &[("b.py", "f2", 2, "a.py:f2")],
-        },
-    );
+    let k = "\n\ndef k():\n    return f() + 1\n";
+    let b = format!("{G}{k}");
+    let (f2, g2) = renamed_f();
+    let b2 = format!("{g2}{}", k.replace("f()", "f2()"));
+    let ends = |renamed: Renamed| {
+        run_with(
+            &Tree {
+                files: &[("a.py", F), ("b.py", &b)],
+                refs: &[G_CALLS_F],
+            },
+            Some(&Tree {
+                files: &[("a.py", &f2), ("b.py", &b2)],
+                refs: &[("b.py", "f2", 2, "a.py:f2")],
+            }),
+            renamed,
+        )
+    };
+    let r = ends(Renamed::Both);
     assert_eq!(
         r.diff.renames.names.get("f").map(String::as_str),
         Some("f2")
     );
+    r.assert_compared("b.py:g", "b.py:g");
+    r.assert_compared("b.py:k", "b.py:k");
     assert_eq!(r.through, nothing());
+    // Without the renames, `k`'s two texts differ: the renames are what keep it out.
+    assert_eq!(
+        ends(Renamed::Neither).through,
+        Through {
+            total: 1,
+            causes: Vec::new(),
+            unattributed: vec![at("b.py:k", false)],
+        }
+    );
+}
+
+/// A file that did not change holds an unresolved name spelled like the old name of a
+/// renamed definition: its text is the same at both ends, and so must be what is
+/// written for it.
+#[test]
+fn an_unchanged_file_with_a_name_spelled_like_a_renamed_one_lists_nothing() {
+    let other = "def h(x):\n    return x.f()\n";
+    let (f2, g2) = renamed_f();
+    let ends = |renamed: Renamed| {
+        run_with(
+            &Tree {
+                files: &[("a.py", F), ("b.py", G), ("c.py", other)],
+                refs: &[G_CALLS_F],
+            },
+            Some(&Tree {
+                files: &[("a.py", &f2), ("b.py", &g2), ("c.py", other)],
+                refs: &[("b.py", "f2", 2, "a.py:f2")],
+            }),
+            renamed,
+        )
+    };
+    let r = ends(Renamed::Both);
+    assert_eq!(
+        r.diff.renames.names.get("f").map(String::as_str),
+        Some("f2")
+    );
+    r.assert_compared("c.py:h", "c.py:h");
+    assert_eq!(r.through, nothing());
+    // Hashing only the first end under the renames writes `f2` there and `f` here.
+    assert_eq!(
+        ends(Renamed::FirstOnly).through,
+        Through {
+            total: 1,
+            causes: Vec::new(),
+            unattributed: vec![at("c.py:h", false)],
+        }
+    );
 }
 
 #[test]
@@ -370,7 +507,8 @@ fn a_moved_module_lists_nothing() {
             refs: &[("b.py", "f", 2, "c.py:f")],
         },
     );
-    assert!(!r.diff.moved.is_empty(), "{:?}", r.diff);
+    r.assert_compared("a.py:f", "c.py:f");
+    r.assert_compared("b.py:g", "b.py:g");
     assert_eq!(r.through, nothing());
 }
 
@@ -522,7 +660,10 @@ fn the_same_tree_lists_nothing() {
             refs: &[G_CALLS_F],
         },
         None,
+        Renamed::Both,
     );
+    r.assert_compared("a.py:f", "a.py:f");
+    r.assert_compared("b.py:g", "b.py:g");
     assert_eq!(r.through, nothing());
 }
 
@@ -560,6 +701,9 @@ fn a_class_that_gains_a_method_lists_nothing() {
         },
     );
     assert_eq!(r.diff.added, ["a.py:Shape.perimeter"]);
+    r.assert_compared("a.py:Shape", "a.py:Shape");
+    r.assert_compared("a.py:Base", "a.py:Base");
+    r.assert_compared("b.py:make", "b.py:make");
     assert_eq!(r.through, nothing());
 }
 

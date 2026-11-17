@@ -414,9 +414,13 @@ or references updated, and `meaning` different.
 **Names left as text, under renames.** A name the indexer did not resolve is written as
 text. If such a name was renamed between `A` and `B`, the two texts differ though
 nothing changed. So when the diff's rename map is not empty, the `meaning` hashes of
-`A` are computed a second time with the rename map applied to the names written as
-text, and the comparison uses those. This is hashing only; the indexer does not run
-again. As in section 7, a guessed link supplies no rename.
+both ends are computed a second time with the rename map applied to the names written
+as text, and the comparison uses those at both ends. Both, because a file that did not
+change can hold an unresolved name spelled like a renamed definition's old name (a call
+`x.get()` on an unknown receiver, when some function `get` became `fetch`): rewritten
+at `A` alone it would read `fetch` there and `get` at `B`, and be listed though nothing
+about it changed. This is hashing only; the indexer does not run again. As in section
+7, a guessed link supplies no rename.
 
 **Causes.** For a pair changed through a dependency, its causes are found at `B` by
 following its edges breadth first: a target that is in `changed` or `added` is a cause,
@@ -622,6 +626,9 @@ Each differs from section 8 or adds to it, and each is the owner's to overturn.
 16. **A container's `meaning` leaves out its members' holes** (8.5), found while
     building the diff: `shape` counts them, and a count that changes would spread
     through every user.
+17. **Under renames, both ends are hashed again** (8.7), found in review: hashing only
+    the first end lists an unchanged file that holds an unresolved name spelled like a
+    renamed definition's old name.
 
 ## 12. Risks, and the spike that comes first
 

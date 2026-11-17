@@ -5,7 +5,8 @@
 //! The pairs are those of the semantic diff not in its list `changed`, and, for a file
 //! with the same blob at the same path at both ends, each of its definitions with
 //! itself. A container whose members changed is compared like any other pair: its
-//! `meaning` covers its shell alone. The category is an overlay: it reads the diff's lists and changes none.
+//! `meaning` covers its shell alone. The category is an overlay: it reads the diff's
+//! lists and changes none.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -64,7 +65,9 @@ struct Pair {
 /// language.
 ///
 /// A pair is affected when the `meaning` of its definition at `b` differs from that at
-/// `a`, taken from `a.meanings_renamed` when there is one. A definition the diff lists
+/// `a`, each end's taken from its `meanings_renamed` when it has them: both ends are
+/// asked with the diff's renames when there are any, so that a name left as text that
+/// a rename touched is written alike at both. A definition the diff lists
 /// as changed or added is a cause, never affected. The causes of an affected
 /// definition are found at `b`, breadth first along what each definition refers to: a
 /// changed or added target is a cause and the walk stops there; an affected target is
@@ -78,9 +81,10 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
         .collect();
     let is_cause = |d: DefId| causes.contains(b.graph.defs[d as usize].address.as_str());
     let before = a.meanings_renamed.as_ref().unwrap_or(&a.meanings);
+    let after = b.meanings_renamed.as_ref().unwrap_or(&b.meanings);
     let affected: BTreeMap<DefId, Pair> = pairs(a, b, diff)
         .into_iter()
-        .filter(|p| !is_cause(p.to) && b.meanings[p.to as usize] != before[p.from as usize])
+        .filter(|p| !is_cause(p.to) && after[p.to as usize] != before[p.from as usize])
         .map(|p| (p.to, p))
         .collect();
     let entry = |p: &Pair, direct: bool| {
@@ -127,9 +131,8 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
 }
 
 /// The pairs to compare: the diff's pairs not in `changed` whose two addresses the
-/// graphs have; and
-/// each definition of a file with the same blob at both ends, with the definition of
-/// the same address at `a`.
+/// graphs have, and each definition of a file with the same blob at both ends paired
+/// with the definition of the same address at `a`.
 fn pairs(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Vec<Pair> {
     let mut out: Vec<Pair> = diff
         .pairs
