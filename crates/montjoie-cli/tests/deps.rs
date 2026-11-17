@@ -579,12 +579,12 @@ fn a_language_at_one_end_only_runs_once_and_is_ok() {
 }
 
 /// The reason a language gives when the dependency file cannot be used, for a file
-/// that is a lineage store.
+/// that is a lineage store: it names the file without its directory.
 fn foreign_reason(h: &History) -> String {
     format!(
         "the dependency file cannot be used: {} is a database but not a Montjoie store; \
          refusing to touch it",
-        deps_file(h).display()
+        deps_file(h).file_name().unwrap().to_str().unwrap()
     )
 }
 
@@ -657,12 +657,14 @@ fn a_corrupt_stored_entry_gives_the_syntactic_answer_and_the_reason() {
     let entry = &v["dependency_half"]["languages"][0];
     assert_eq!(entry["status"], "unavailable");
     let reason = entry["reason"].as_str().unwrap().to_string();
-    assert!(
-        reason.starts_with(
-            "the dependency file cannot be used: the dependency file beside the store is invalid: "
-        ),
-        "{reason}"
+    let start = format!(
+        "the dependency file cannot be used: the dependency file {} beside the store is \
+         invalid: ",
+        deps_file(&h).file_name().unwrap().to_str().unwrap()
     );
+    assert!(reason.starts_with(&start), "{reason}");
+    // No absolute path reaches the output.
+    assert!(!reason.contains('/'), "{reason}");
     assert_eq!(v["through_dependency"], Value::Null);
     let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
     assert!(
@@ -782,7 +784,14 @@ fn show_without_deps_says_how() {
         human.contains(&format!("flags     none\n{NOT_STORED_LINE}normalised\n")),
         "{human}"
     );
+    // The last line says whose the half is, or why there is none, as `diff`'s does.
+    assert!(
+        human.ends_with("Dependencies: python: not stored for this commit.\n"),
+        "{human}"
+    );
     assert_eq!(h.fake_runs(), 0);
+    // Not asked to run, `show` makes no dependency file.
+    assert!(!deps_file(&h).exists());
     // Another reason is said as it is.
     let missing = run_in_env(&h.store(), &h.r, &["show", "b.py:make", "--deps"], 0, &[]).stdout;
     assert!(
@@ -791,6 +800,21 @@ fn show_without_deps_says_how() {
         )),
         "{missing}"
     );
+    assert!(
+        missing.ends_with(&format!("Dependencies: python: {NOT_FOUND}.\n")),
+        "{missing}"
+    );
+}
+
+/// Without `--deps` and with no dependency file, an indexer that is not found is still
+/// what is said, and the file is not made.
+#[test]
+fn show_without_deps_and_without_the_indexer_says_so() {
+    let h = box_and_make();
+    let out = run_in_env(&h.store(), &h.r, &["show", "b.py:make", "--json"], 0, &[]).stdout;
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["dependency_half"], python_not("unavailable", NOT_FOUND));
+    assert!(!deps_file(&h).exists());
 }
 
 /// What `show b.py:make --json` adds when the half is there.
@@ -868,6 +892,15 @@ fn show_deps_lists_uses_and_users() {
              used by   b.py:main\n\
              names     5, 1 not resolved\n\
              normalised\n"
+        )),
+        "{human}"
+    );
+    let half = &v["dependency_half"];
+    assert!(
+        human.ends_with(&format!(
+            "Dependencies: python by scip-python fake 1.0, isolated; {} of {} names not \
+             resolved.\n",
+            half["unresolved"], half["names"]
         )),
         "{human}"
     );

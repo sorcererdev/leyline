@@ -144,8 +144,12 @@ outside symbols) and `used by`, one per line under the label, `-` when none, the
 `names     5, 1 not resolved`, or `names     5, 2 not resolved (1 by another name)` when
 `distrusted` is not 0. When the half is not there, one line instead:
 `dependencies: not stored for this commit; run montjoie show --deps, or montjoie index
---deps REV`, or `dependencies: <reason>` for any other reason. `--indexer-budget
-SECONDS` is as for `diff`.
+--deps REV`, or `dependencies: <reason>` for any other reason. The last line, after the
+normalised text, is the language's `Dependencies:` line as `diff` writes it, whether the
+half is there or not. A definition the half of its commit does not have is
+`unavailable` with the reason `the definition is not in the dependency half of its
+commit`, its fields from `meaning` to `distrusted` `null`; the command still succeeds.
+`--indexer-budget SECONDS` is as for `diff`.
 
 `TARGET` is tried as an exact address, then as a name (the full name or its last
 `.`-separated segment, each also without a `#2`-style ordinal, so `top` finds `top` and
@@ -158,7 +162,7 @@ definitions exits with code 2 and writes nothing to stdout.
 Indexes the history reachable from the revisions (`HEAD` when none is given) and writes
 one object; the same counts go to stderr as `indexed history: N commits (P processed, D
 already done), E events`, followed by `; the history is shallow` when it is. Without
-`--json` stdout is empty.
+`--json` and without `--deps` stdout is empty.
 
 ```json
 {
@@ -454,8 +458,8 @@ which no definition is in any list.
 
 `dependency_half` says, for each language with a file at `A` or at `B` (in name order),
 whether what each name refers to is known at both ends: what an indexer said about the
-tree, run on an exported copy of its source files and kept beside the store (design 8.2, 8.6). Every
-key is always present, `null` where it does not apply:
+tree, run on an exported copy of its source files and kept beside the store (design
+8.2, 8.6). Every key is always present, `null` where it does not apply:
 
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end
   that has not, `A` first: `none` (the language has no indexer), `skipped` (`--no-deps`)
@@ -469,10 +473,14 @@ key is always present, `null` where it does not apply:
   `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
   .montjoie/ignore, or raise --file-budget`, or, when the file is not known, `the
   definitions took longer than <n> s to analyse; raise --file-budget`; `not stored for
-  this commit` (`show` without `--deps` only); or, when the dependency file cannot be
-  opened, read or written (a database of another kind at its path, an entry that does
-  not decode), `the dependency file cannot be used: <the error>`. None of these fails
-  the command: the syntactic answer is still given.
+  this commit` (`show` without `--deps` only); `the tree could not be exported: <why>`,
+  among them `it holds more than 500,000 files` and `it holds more than 2 GiB`; `the
+  dependency directory cannot be used: <why>` (its lock, or removing what a run
+  leaves); or, when the dependency file cannot be opened, read or written (a database
+  of another kind at its path, an entry that does not decode), `the dependency file
+  cannot be used: <the error>`. A file a reason names is named by its name in the
+  dependency file's directory (`export-<tree id>`, `store.deps.db`), never by an
+  absolute path. None of these fails the command: the syntactic answer is still given.
 - `indexer`, `version`, `mode`: when `ok`, the indexer's name, the version it gives and
   how it was run (`isolated`).
 - `names`, `unresolved`, `distrusted`: when `ok`, over the definitions of `B`: how many

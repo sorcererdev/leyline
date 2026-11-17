@@ -5,7 +5,7 @@ use montjoie_history::DefAt;
 use montjoie_lang::{Idents, address, by_name, normalized_text};
 use montjoie_store::LineageId;
 
-use crate::deps::{DepsArgs, DepsFile, language_half, language_json};
+use crate::deps::{DepsArgs, DepsFile, human_line, language_half, language_json};
 use crate::render::{DefJson, ShowJson, ShowRefs, clean, json, show_human};
 use crate::{Failure, Indexed};
 
@@ -76,7 +76,9 @@ pub fn pick(defs: &[DefAt], target: &str) -> Result<usize, Failure> {
 
 /// `show`: the definition `target` names at the commit, and, from the dependency half
 /// of its language at the commit, what it uses and what uses it. The indexer runs only
-/// when `deps.run` (`--deps`).
+/// when `deps.run` (`--deps`). A half that does not have the definition is unavailable
+/// for it, with the reason. The human output ends with the language's `Dependencies:`
+/// line, as `diff` writes it.
 pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<String, Failure> {
     let d = &ix.defs[pick(&ix.defs, target)?];
     let lineage = ix
@@ -97,12 +99,15 @@ pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<
         deps,
         None,
     )?;
-    let refs = match &half {
-        Ok(tree) => Some(refs(tree, &def.address)?),
-        Err(_) => None,
+    let half = match half {
+        Ok(tree) if tree.graph.id(&def.address).is_none() => Err(Unavailable::Local {
+            reason: "the definition is not in the dependency half of its commit".to_string(),
+        }),
+        other => other,
     };
+    let refs = half.as_ref().ok().map(|tree| refs(tree, &def.address));
+    let dependency_half = language_json(lang.name, &half);
     if as_json {
-        let dependency_half = language_json(lang.name, &half);
         return Ok(json(&ShowJson {
             def,
             normalized,
@@ -125,22 +130,20 @@ pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<
         ),
         Err(why) => why.reason(),
     };
-    Ok(show_human(
+    let mut out = show_human(
         &def,
         &normalized,
         lineage.as_deref(),
         refs.as_ref().ok_or(line.as_str()),
-    ))
+    );
+    out.push_str(&human_line(&dependency_half));
+    Ok(out)
 }
 
-/// What the definition at `address` refers to and what refers to it in `tree`.
-fn refs(tree: &TreeDeps, address: &str) -> Result<ShowRefs, Failure> {
+/// What the definition at `address`, which `tree` has, refers to and what refers to it.
+fn refs(tree: &TreeDeps, address: &str) -> ShowRefs {
     let g = &tree.graph;
-    let id = g.id(address).ok_or_else(|| {
-        Failure::error(format!(
-            "{address} is not among the definitions of the dependency half"
-        ))
-    })? as usize;
+    let id = g.id(address).expect("the half has the definition") as usize;
     let addresses = |ids: &[DefId]| -> Vec<String> {
         let mut out: Vec<String> = ids
             .iter()
@@ -151,7 +154,7 @@ fn refs(tree: &TreeDeps, address: &str) -> Result<ShowRefs, Failure> {
     };
     let mut uses_outside = g.outside[id].clone();
     uses_outside.sort();
-    Ok(ShowRefs {
+    ShowRefs {
         meaning: tree.meanings[id].to_hex(),
         uses: addresses(&g.uses[id]),
         uses_outside,
@@ -159,5 +162,5 @@ fn refs(tree: &TreeDeps, address: &str) -> Result<ShowRefs, Failure> {
         names: g.names[id].names,
         unresolved: g.names[id].unresolved,
         distrusted: g.names[id].distrusted,
-    })
+    }
 }

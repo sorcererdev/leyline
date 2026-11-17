@@ -70,6 +70,7 @@ flags     none
 dependencies: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH
 normalised
   (decorated_definition (decorator "@" (identifier ="staticmethod")) (function_definition "def" $self (parameters (identifier ="x")) ":" (block (return_statement "return" (identifier ="x")))))
+Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
 ```
 
 `show` prints the definition's lineage on the line after its address: the first 12 hex
@@ -84,7 +85,9 @@ names the indexer did not resolve (`names     5, 1 not resolved`). Otherwise the
 after `flags` says why not, as above: the indexer was not found, or `dependencies: not
 stored for this commit; run montjoie show --deps, or montjoie index --deps REV`. `show`
 never runs the indexer unless `--deps` asks it to (`--indexer-budget SECONDS` as for
-`diff`).
+`diff`). Its last line is the `Dependencies:` line `diff` ends with, for the
+definition's language: which indexer said what is shown and how many names it did not
+resolve, or why there is nothing.
 
 `montjoie index [REV...]` indexes the history reachable from the revisions (default
 `HEAD`) and reports on stderr; a second run finds every commit done. With `--deps` it

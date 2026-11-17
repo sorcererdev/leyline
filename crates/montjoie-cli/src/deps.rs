@@ -79,7 +79,9 @@ pub fn half(
 /// The dependency half of `commit` for one language. A line goes to stderr just before
 /// the indexer runs; nothing when what it said is stored. A dependency file that cannot
 /// be opened, read or written makes the half unavailable ([`Unavailable::Store`]), not
-/// the command fail: it is a cache.
+/// the command fail: it is a cache. Not asked to run, with no dependency file, nothing
+/// is opened or created: the half is [`Unavailable::NotStored`], unless the indexer is
+/// not found, which is said first, as when the file is there.
 pub fn language_half(
     env: &Env,
     deps: &mut DepsFile,
@@ -91,6 +93,12 @@ pub fn language_half(
     let Some(config) = config_of(language) else {
         return Ok(Err(Unavailable::NoIndexer));
     };
+    if !args.run && !env.deps_path().exists() {
+        return Ok(Err(match montjoie_deps::find(config) {
+            Ok(_) => Unavailable::NotStored,
+            Err(not_found) => not_found,
+        }));
+    }
     let store = match deps.store() {
         Ok(store) => store,
         Err(reason) => return Ok(Err(Unavailable::Store { reason })),
