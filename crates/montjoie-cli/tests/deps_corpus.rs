@@ -214,6 +214,18 @@ fn assert_ok(languages: &Value) {
 /// The dependency half of `commit`, with the dependency file in `dir` (beside the store
 /// `dir/s.db`, as the command line has it), running the indexer when nothing is stored.
 fn half(repo: &Repo, dir: &Path, commit: &CommitId, renames: Option<&Renames>) -> TreeDeps {
+    try_half(repo, dir, commit, renames)
+        .unwrap()
+        .unwrap_or_else(|why| panic!("the dependency half is not ok: {}", why.reason()))
+}
+
+/// [`half`], or why not.
+fn try_half(
+    repo: &Repo,
+    dir: &Path,
+    commit: &CommitId,
+    renames: Option<&Renames>,
+) -> Result<Result<TreeDeps, montjoie_deps::Unavailable>, montjoie_history::Error> {
     let mut deps = SqliteDepsStore::open(&deps_path(dir)).unwrap();
     let ask = Ask {
         run: true,
@@ -231,8 +243,6 @@ fn half(repo: &Repo, dir: &Path, commit: &CommitId, renames: Option<&Renames>) -
         &Options::default(),
         &ask,
     )
-    .unwrap()
-    .unwrap_or_else(|why| panic!("the dependency half is not ok: {}", why.reason()))
 }
 
 fn deps_path(dir: &Path) -> PathBuf {
@@ -241,8 +251,13 @@ fn deps_path(dir: &Path) -> PathBuf {
 
 /// The key the commit's index is stored under.
 fn key(repo: &Repo, commit: &CommitId, found: &Found) -> DepsKey {
+    key_of_tree(repo.tree_id(commit).unwrap(), found)
+}
+
+/// The key a tree's index is stored under.
+fn key_of_tree(tree: montjoie_store::Oid, found: &Found) -> DepsKey {
     DepsKey {
-        tree: repo.tree_id(commit).unwrap(),
+        tree,
         language: python().name.to_string(),
         indexer: config().indexer.clone(),
         version: found.version.clone(),
@@ -904,6 +919,8 @@ struct Rename {
     def: DefId,
     name: String,
     sites: BTreeMap<String, Vec<Range<usize>>>,
+    /// How many of the occurrences are outside the function's own text: its users'.
+    outside: usize,
 }
 
 /// The first [`PROPERTY_CASES`] functions, in address order, whose own name is at least
@@ -963,10 +980,17 @@ fn renamable(p: &Pinned) -> Vec<Rename> {
             }
         }
         if all_resolved {
+            let own_text = defs[index].start_byte as usize..defs[index].end_byte as usize;
+            let outside = sites
+                .iter()
+                .flat_map(|(at, ranges)| ranges.iter().map(move |r| (at, r)))
+                .filter(|(at, r)| *at != path || !own_text.contains(&r.start))
+                .count();
             out.push(Rename {
                 def: d,
                 name: name.to_string(),
                 sites,
+                outside,
             });
             if out.len() == PROPERTY_CASES {
                 break;
@@ -993,6 +1017,7 @@ fn httpx_rename_changes_no_meaning() {
         def: d,
         name,
         sites,
+        outside,
     } in &cases
     {
         git(&clone, &["checkout", "--quiet", "--detach", HTTPX_COMMIT]);
@@ -1016,6 +1041,28 @@ fn httpx_rename_changes_no_meaning() {
             v["moved"].as_array().unwrap().len(),
             v["references_updated"].as_array().unwrap().len()
         );
+        // The diff saw the rename: the function moved to its new name, its users had
+        // their references updated, and nothing else is listed.
+        let old = p.address(*d);
+        let new = format!("{}{name}_renamed", old.strip_suffix(name.as_str()).unwrap());
+        assert!(
+            v["moved"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["from"] == old && m["to"] == new.as_str()),
+            "renaming {old}: no move to {new} in {}",
+            v["moved"]
+        );
+        if *outside > 0 {
+            assert!(
+                !v["references_updated"].as_array().unwrap().is_empty(),
+                "renaming {old}: {outside} uses, and no references updated"
+            );
+        }
+        for list in ["added", "removed", "changed"] {
+            assert_eq!(v[list], serde_json::json!([]), "renaming {old}: {list}");
+        }
         assert_eq!(
             total,
             0,
@@ -1024,6 +1071,38 @@ fn httpx_rename_changes_no_meaning() {
             v["through_dependency"]
         );
     }
+}
+
+/// The definitions whose `meaning` an edit of `edited` changes, by a plain worklist over
+/// `used_by`: X is reached when there is a path X -> ... -> `edited` along what each
+/// refers to in which no edge goes into a module, except into `edited` itself. A module
+/// whose own code refers to a reached definition is reached, but its users are not
+/// reached through it: a reference to a module carries no `meaning` (design 8.5).
+fn reach(
+    used_by: &[Vec<DefId>],
+    is_module: &dyn Fn(DefId) -> bool,
+    edited: DefId,
+) -> BTreeSet<DefId> {
+    let mut reached: BTreeSet<DefId> = BTreeSet::new();
+    let mut work_list = vec![edited];
+    while let Some(at) = work_list.pop() {
+        for &u in &used_by[at as usize] {
+            if reached.insert(u) && !is_module(u) {
+                work_list.push(u);
+            }
+        }
+    }
+    reached
+}
+
+#[test]
+fn a_module_is_reached_but_its_users_are_not_through_it() {
+    // 0 is edited; 1 is a module whose code uses it; 2 mentions the module.
+    let used_by = vec![vec![1], vec![2], vec![]];
+    let reached = reach(&used_by, &|d| d == 1, 0);
+    assert_eq!(reached, BTreeSet::from([1]));
+    // An edited module's own users are reached.
+    assert_eq!(reach(&used_by, &|d| d == 1, 1), BTreeSet::from([2]));
 }
 
 #[test]
@@ -1036,28 +1115,44 @@ fn httpx_edit_changes_exactly_its_reach() {
     let p = Pinned::new(&found);
     let g = &p.half.graph;
     let parsed = p.parsed();
-    // The first five functions with an integer literal of their own and a user.
-    let mut cases: Vec<(DefId, Range<usize>)> = Vec::new();
-    for d in p.by_address() {
-        let def = &g.defs[d as usize];
-        let file = &parsed[def.file as usize];
-        let index = def.index as usize;
-        let one = &file.defs().defs[index];
-        if one.kind != "function" || !g.used_by[d as usize].iter().any(|&u| u != d) {
-            continue;
-        }
-        let range = one.start_byte as usize..one.end_byte as usize;
-        let literal = integer_literals(file.source())
-            .into_iter()
-            .find(|l| range.contains(&l.start) && file.owner_of(l.start) == Some(index));
-        if let Some(l) = literal {
-            cases.push((d, l));
-            if cases.len() == PROPERTY_CASES {
-                break;
+    let is_module = |d: DefId| g.defs[d as usize].index == 0;
+    // Each function with an integer literal of its own and a user, in address order,
+    // with that literal.
+    let editable: Vec<(DefId, Range<usize>)> = p
+        .by_address()
+        .into_iter()
+        .filter_map(|d| {
+            let def = &g.defs[d as usize];
+            let file = &parsed[def.file as usize];
+            let index = def.index as usize;
+            let one = &file.defs().defs[index];
+            if one.kind != "function" || !g.used_by[d as usize].iter().any(|&u| u != d) {
+                return None;
             }
-        }
-    }
+            let range = one.start_byte as usize..one.end_byte as usize;
+            integer_literals(file.source())
+                .into_iter()
+                .find(|l| range.contains(&l.start) && file.owner_of(l.start) == Some(index))
+                .map(|l| (d, l))
+        })
+        .collect();
+    // The first five; then the first used by a module that is itself used, where the
+    // module's users are not reached through it.
+    let mut cases: Vec<(DefId, Range<usize>)> =
+        editable.iter().take(PROPERTY_CASES).cloned().collect();
     assert_eq!(cases.len(), PROPERTY_CASES, "too few functions to edit");
+    let through_module = editable
+        .iter()
+        .find(|(d, _)| {
+            g.used_by[*d as usize]
+                .iter()
+                .any(|&m| is_module(m) && g.used_by[m as usize].iter().any(|&u| u != m))
+        })
+        .cloned()
+        .expect("a function with a literal, used by a module that is itself used");
+    if !cases.contains(&through_module) {
+        cases.push(through_module);
+    }
     let dir = work("edit");
     let clone = clone_httpx(&dir, false);
     let store = dir.join("s.db");
@@ -1078,24 +1173,22 @@ fn httpx_edit_changes_exactly_its_reach() {
             "{} is not listed as changed: {changed:?}",
             p.address(*d)
         );
-        // The definitions that reach it over `used_by`, by a plain worklist.
-        let mut reach: BTreeSet<DefId> = BTreeSet::new();
-        let mut work_list = vec![*d];
-        while let Some(at) = work_list.pop() {
-            for &u in &g.used_by[at as usize] {
-                if reach.insert(u) {
-                    work_list.push(u);
-                }
-            }
-        }
-        let expected: BTreeSet<String> = reach
+        let reached = reach(&g.used_by, &is_module, *d);
+        let through_modules = reach(&g.used_by, &|_| false, *d).len() - reached.len();
+        let expected: BTreeSet<String> = reached
             .iter()
             .map(|&r| p.address(r).to_string())
             .filter(|a| !changed.contains(a))
             .collect();
+        assert!(
+            !expected.is_empty(),
+            "{} has a user, so something reaches it",
+            p.address(*d)
+        );
         let actual = affected(&v);
         eprintln!(
-            "edited {} ({text} -> {}): {} changed, reach {}, through a dependency {}",
+            "edited {} ({text} -> {}): {} changed, reach {}, through a dependency {}; \
+             {through_modules} more only through a module",
             p.address(*d),
             value + 1,
             changed.len(),
@@ -1148,6 +1241,8 @@ fn httpx_formatting_changes_no_meaning() {
         &["diff", HTTPX_COMMIT, &formatted, "--json"],
     );
     assert_ok(&v["dependency_half"]["languages"]);
+    let reformatted = v["formatting_only_files"].as_u64().unwrap();
+    assert!(reformatted > 0, "the formatter changed no file");
     let changed = changed(&v);
     let t = &v["through_dependency"];
     let causes: Vec<&str> = t["causes"]
@@ -1168,6 +1263,9 @@ fn httpx_formatting_changes_no_meaning() {
         serde_json::json!([]),
         "unattributed: {t}"
     );
+    // On httpx at the pinned commit this formatting changes no definition's shape, so
+    // `changed` is empty and this loop never runs: what the test shows there is that
+    // every byte offset moved and no `meaning` did (the branch below).
     for c in &causes {
         assert!(changed.contains(*c), "the cause {c} is not in changed");
     }
@@ -1300,15 +1398,30 @@ fn second_project_report() {
     );
     let store = out.join("second-store");
     std::fs::create_dir_all(&store).unwrap();
-    let repo = Repo::discover(Path::new(&project)).expect("the second project is a git repository");
-    let commit = repo.resolve(&commit).expect("the second commit resolves");
+    // No message below may name that project's path, a commit, an address or a fact's
+    // text: every failure is a fixed sentence.
+    let repo = Repo::discover(Path::new(&project))
+        .unwrap_or_else(|_| panic!("the second project is not a git repository"));
+    let commit = repo
+        .resolve(&commit)
+        .unwrap_or_else(|_| panic!("the second commit does not resolve"));
+    let tree = repo
+        .tree_id(&commit)
+        .unwrap_or_else(|_| panic!("the second commit's tree cannot be read"));
     let cached = SqliteDepsStore::open(&deps_path(&store))
-        .unwrap()
-        .positions(&key(&repo, &commit, &found))
-        .unwrap()
+        .ok()
+        .and_then(|deps| deps.positions(&key_of_tree(tree, &found)).ok())
+        .unwrap_or_else(|| panic!("the second project's dependency file cannot be read"))
         .is_some();
     let t = Instant::now();
-    let h = half(&repo, &store, &commit, None);
+    let h = match try_half(&repo, &store, &commit, None) {
+        Ok(Ok(h)) => h,
+        Ok(Err(why)) => panic!(
+            "the second project's dependency half is not ok: {}",
+            why.status()
+        ),
+        Err(_) => panic!("the second project cannot be read"),
+    };
     let took = t.elapsed();
     let c = Counts::of(&h.graph);
     eprintln!(
@@ -1325,7 +1438,11 @@ fn second_project_report() {
     const NAME: &str = "second-dependency-facts.toml";
     if let Some((path, _)) = fact_file(NAME, false) {
         check_hash(&path, NAME, &committed_sums());
-        let facts = parse_facts(&std::fs::read_to_string(&path).unwrap());
+        let facts = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| toml::from_str::<FactFile>(&text).ok())
+            .unwrap_or_else(|| panic!("{NAME} is not a fact file"))
+            .fact;
         // Counts only: no address of that project is printed.
         eprintln!(
             "the second project's facts: {}",
@@ -1557,13 +1674,27 @@ fn a_planted_interpreter_is_not_run() {
         }
     }
     let head = r.commit("an interpreter at every place one is looked for");
-    assert_eq!(
-        r.git(&["ls-files", "--stage", "bin/python3"])
-            .split_whitespace()
-            .next(),
-        Some("100755"),
-        "the planted interpreter is committed executable"
-    );
+    for at in ["", "bin/", ".venv/bin/"] {
+        for name in ["python3", "python"] {
+            let rel = format!("{at}{name}");
+            assert_eq!(
+                r.git(&["ls-files", "--stage", &rel])
+                    .split_whitespace()
+                    .next(),
+                Some("100755"),
+                "{rel} is committed executable"
+            );
+        }
+    }
+    // A planted script, run directly, does write its marker: the markers are where the
+    // check below looks.
+    let run = Command::new(r.path().join("bin/python3"))
+        .status()
+        .expect("run a planted script");
+    assert!(run.success());
+    let marker = markers.join("bin-python3");
+    assert!(marker.exists(), "a planted script wrote no marker");
+    std::fs::remove_file(&marker).unwrap();
     let v = mj_json(
         r.path(),
         &dir.join("s.db"),
