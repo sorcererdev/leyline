@@ -118,8 +118,24 @@ with its score. Files in which no definition is in any section are counted as
 formatting, comments and docs. A guessed link is marked with its score, as in `lineage`.
 A class or file that only gained or lost definitions (equal once those are left out) is
 not listed as changed: the definitions themselves are; one whose other text changed too,
-a statement moved across a definition for instance, is. Changes that reach a definition
-through what it depends on are not reported yet; the last line says so. For a repository
+a statement moved across a definition for instance, is.
+
+The diff also lists the definitions **changed through a dependency**: those whose own
+text did not change (or changed only by renamed names) but which use, directly or
+through others, a definition that changed or was added. Each is listed under the changed
+definitions that caused it (`because a.py:f changed: 2 definitions, 1 of them direct`;
+`--all` lists them), or counted under `no changed definition found` when what it used
+was removed or a name in it now means something else. A rename or a module move whose
+users follow it lists nothing here. To know what each name refers to, the diff runs the
+language's indexer on each end's tree, the one the user installed (for Python,
+`scip-python`, found through `MONTJOIE_SCIP_PYTHON` or `PATH`; its helper `node` through
+`MONTJOIE_NODE` or `PATH`), isolated in an exported copy, and keeps what it said beside
+the store, so a tree is indexed once. A line on stderr says when it runs; it may take
+tens of seconds, at most `--indexer-budget SECONDS` (600 by default). `--no-deps` skips
+it. The other sections never depend on it. The last lines say, for each language, which
+indexer was used and how many names it did not resolve, or why there is no dependency
+half: no indexer for the language, `--no-deps`, the indexer not found (as below), failed,
+or over its budget. For a repository
 whose second commit adds a refunds module, removes a function, edits three, swaps two,
 moves a file, renames a helper and updates its caller, moves a function to a new file,
 and reformats a file (the fixture of the history tests):
@@ -147,7 +163,7 @@ Moved or renamed, content identical (3)
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
 Formatting, comments and docs only: 1 file
-Not reported yet: changes through a dependency (part 3).
+Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
 ```
 
 `montjoie dupes [PATH]` (`--at REV`) lists exact copies at a revision: definitions with

@@ -138,8 +138,57 @@ pub struct DiffJson {
     pub moved: Vec<MovedJson>,
     pub references_updated: Vec<UpdatedJson>,
     pub formatting_only_files: u32,
-    /// Whether changes through a dependency were looked for; always false until part 3.
-    pub dependency_half: bool,
+    pub dependency_half: DepsHalfJson,
+    /// Null unless some language has the dependency half at both ends.
+    pub through_dependency: Option<ThroughJson>,
+}
+
+/// The dependency half of a diff: one entry per language with a file at either end, in
+/// name order.
+#[derive(Serialize)]
+pub struct DepsHalfJson {
+    pub languages: Vec<DepLanguageJson>,
+}
+
+/// Whether a language has the dependency half, and when it has, by which indexer and
+/// with how many names, how many of them unresolved.
+#[derive(Serialize)]
+pub struct DepLanguageJson {
+    pub language: String,
+    /// `ok`, `skipped`, `unavailable` or `none`.
+    pub status: String,
+    /// Null when `ok`.
+    pub reason: Option<String>,
+    /// The indexer's name, version and mode: null unless `ok`.
+    pub indexer: Option<String>,
+    pub version: Option<String>,
+    pub mode: Option<String>,
+    /// Null unless `ok`.
+    pub names: Option<u64>,
+    pub unresolved: Option<u64>,
+}
+
+#[derive(Serialize)]
+pub struct ThroughJson {
+    pub total: u32,
+    pub causes: Vec<CauseJson>,
+    pub unattributed: Vec<AffectedJson>,
+}
+
+#[derive(Serialize)]
+pub struct CauseJson {
+    pub cause: String,
+    pub affected: u32,
+    pub direct: u32,
+    pub definitions: Vec<AffectedJson>,
+}
+
+#[derive(Serialize)]
+pub struct AffectedJson {
+    pub address: String,
+    pub from: Option<String>,
+    pub direct: bool,
+    pub guess: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -156,18 +205,47 @@ pub struct DupesJson {
     pub items_duplicated: u64,
 }
 
+/// Whether `c` is a Unicode format character that can hide text or change the order it
+/// is shown in: zero-width spaces and joiners, the marks and overrides of direction, the
+/// invisible operators, and the byte order mark.
+fn hides_or_reorders(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 /// `s` safe to write to a terminal: every control character (C0, including tab and
-/// newline, DEL and C1) is replaced by its `char::escape_default` form, such as `\n` or
-/// `\u{1b}`, so that no value can start a line of its own or send an escape sequence.
-/// Every string written in human output and every stderr message passes through here.
+/// newline, DEL and C1) and every format character that can hide or reorder text (see
+/// [`hides_or_reorders`]) is replaced by its `char::escape_default` form, such as `\n`,
+/// `\u{1b}` or `\u{202e}`, so that no value can start a line of its own, send an
+/// escape sequence, or show other than it is. Every string written in human output and
+/// every stderr message passes through here.
 pub fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if c.is_control() {
+        if c.is_control() || hides_or_reorders(c) {
             out.extend(c.escape_default());
         } else {
             out.push(c);
         }
+    }
+    out
+}
+
+/// `n` with `,` between each group of three digits: `1,234,567`.
+pub fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
     }
     out
 }
@@ -224,4 +302,31 @@ pub fn show_human(d: &DefJson, normalized: &str, lineage: Option<&str>) -> Strin
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_escapes_controls_and_what_hides_or_reorders_text() {
+        assert_eq!(clean("a\nb\u{1b}[31m"), "a\\nb\\u{1b}[31m");
+        assert_eq!(
+            clean("x\u{200B}\u{200F}\u{202A}\u{202E}\u{2060}\u{2064}\u{2066}\u{2069}\u{FEFF}y"),
+            "x\\u{200b}\\u{200f}\\u{202a}\\u{202e}\\u{2060}\\u{2064}\\u{2066}\\u{2069}\\u{feff}y"
+        );
+        // Neighbours of those ranges, and text that is merely not ASCII, are kept.
+        assert_eq!(
+            clean("\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"),
+            "\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"
+        );
+    }
+
+    #[test]
+    fn thousands_groups_by_three() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1000), "1,000");
+        assert_eq!(thousands(1234567), "1,234,567");
+    }
 }

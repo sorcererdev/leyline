@@ -203,12 +203,15 @@ Events of one commit come in the order they were recorded. The human output show
 same events, leaving out `references_updated`, `members_changed` and `moved_with_parent`
 unless `--all`; one of those that carries a `guess` is always shown.
 
-## `montjoie diff A [B] [--all] --json`
+## `montjoie diff A [B] [--all] [--no-deps] [--indexer-budget SECONDS] --json`
 
 Compares revision `A` with revision `B` (default `HEAD`) after indexing the history
 reachable from both. A revision that does not exist, or that names something other than
 a commit, exits with code 1 (`montjoie: unknown revision: REV`). `--all` has no effect on
-JSON, which always lists every definition.
+JSON, which always lists every definition. Unless `--no-deps` is given, it then asks for
+the dependency half of both ends (below); `--indexer-budget` is how long one run of an
+indexer may take, a whole number of seconds of 1 or more (default 600; anything else
+exits with code 2).
 
 ```json
 {
@@ -251,7 +254,62 @@ JSON, which always lists every definition.
     }
   ],
   "formatting_only_files": 1,
-  "dependency_half": false
+  "dependency_half": {
+    "languages": [
+      {
+        "language": "haskell",
+        "status": "none",
+        "reason": "no indexer for this language",
+        "indexer": null,
+        "version": null,
+        "mode": null,
+        "names": null,
+        "unresolved": null
+      },
+      {
+        "language": "python",
+        "status": "ok",
+        "reason": null,
+        "indexer": "scip-python",
+        "version": "0.6.8",
+        "mode": "isolated",
+        "names": 14870,
+        "unresolved": 1204
+      }
+    ]
+  },
+  "through_dependency": {
+    "total": 3,
+    "causes": [
+      {
+        "cause": "src/billing/totals.py:net_total",
+        "affected": 2,
+        "direct": 1,
+        "definitions": [
+          {
+            "address": "src/billing/commands.py:cancel_invoice",
+            "from": null,
+            "direct": true,
+            "guess": null
+          },
+          {
+            "address": "src/billing/voids.py:void_invoice",
+            "from": "src/invoices/service.py:void_invoice",
+            "direct": false,
+            "guess": null
+          }
+        ]
+      }
+    ],
+    "unattributed": [
+      {
+        "address": "src/billing/util.py:describe",
+        "from": null,
+        "direct": false,
+        "guess": null
+      }
+    ]
+  }
 }
 ```
 
@@ -305,8 +363,73 @@ trees, that match. The human output lists the definitions under `references_upda
 only with `--all`, except those with a `guess`, which it always lists, with the score.
 
 `formatting_only_files` counts the language files that differ between `A` and `B` and in
-which no definition is in any list. `dependency_half` is `false`: changes that reach a
-definition through what it depends on are not computed yet.
+which no definition is in any list.
+
+`dependency_half` says, for each language with a file at `A` or at `B` (in name order),
+whether what each name refers to is known at both ends: what an indexer said about the
+tree, run on an exported copy of it and kept beside the store (design 8.2, 8.6). Every
+key is always present, `null` where it does not apply:
+
+- `status`: `ok` when both ends have the dependency half; otherwise the status of the end
+  that has not, `A` first: `none` (the language has no indexer), `skipped` (`--no-deps`)
+  or `unavailable`.
+- `reason`: `null` when `ok`; otherwise one line: `no indexer for this language`;
+  `--no-deps was given`; `<program> was not found; set <PROGRAM_ENV> or put it on PATH`;
+  `<indexer> failed: <the last line of its error output>`;
+  `<indexer> took longer than <n> s (--indexer-budget)`; or, when a file took longer
+  than `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
+  .montjoie/ignore, or raise --file-budget` (without a path when the file is not known).
+- `indexer`, `version`, `mode`: when `ok`, the indexer's name, the version it gives and
+  how it was run (`isolated`).
+- `names`, `unresolved`: when `ok`, over the definitions of `B`: how many identifiers in
+  them are not their own name, and how many of those the index says nothing about.
+
+`through_dependency` is `null` unless some language is `ok`. Then it lists, in the
+languages that are, the definitions **changed through a dependency**: a definition of
+`B` that continues one of `A` (any pair the lists above make, and each definition of a
+file with the same content at the same path at both ends), is not in `changed`, and
+whose `meaning` differs between the two ends. `meaning` hashes a definition's `shape`
+text with each name written by what it refers to, a definition of the repository by its
+own `meaning`; a name the index says nothing about is written as its text.
+When the commits rename something, both ends are hashed with the renames applied to
+the names written as text, so a rename or a module move whose users follow it lists
+nothing. It is an overlay: no list above depends on it, and `--no-deps` leaves them the
+same bytes.
+
+- `total`: how many definitions changed through a dependency, each counted once.
+- `causes`: the definitions in `changed` or `added` that caused them. From a definition
+  changed through a dependency, what it refers to at `B` is followed breadth first: a
+  definition in `changed` or `added` is a cause and the walk stops there; one changed
+  through a dependency itself is walked through. `affected` is how many definitions are
+  under the cause, `direct` how many of them refer to it themselves. A definition with
+  several causes is under each. Sorted by `affected`, most first, then by `cause`.
+- `definitions` (under each cause) and `unattributed` (the definitions for which no cause
+  was found: what they used was removed, or a name in them now refers to something
+  else): `address` at `B`; `from`, the address at `A` when it differs, else `null`;
+  `direct`, always `false` in `unattributed`; `guess` as in the lists above. Sorted by
+  `address`.
+
+The human output gives the same as a section after `Reordered`, printed when some
+language is `ok` and `total` is above 0:
+
+```
+Changed through a dependency (3)
+  because src/billing/totals.py:net_total changed: 2 definitions, 1 of them direct
+  no changed definition found: 1
+```
+
+With `--all`, each cause's definitions and the unattributed ones are listed under it,
+indented four spaces, with `, was <from>` and the guess as elsewhere. The last lines of
+every diff are one per entry of `dependency_half`:
+
+```
+Dependencies: haskell: no indexer for this language.
+Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not resolved.
+```
+
+While an indexer runs, which can take tens of seconds, stderr says so first:
+`running scip-python on <first 12 hex digits of the commit>…`. Nothing is printed when
+what it said about the tree is already kept.
 
 Every list is sorted by address in byte order: `removed` by the address at `A`, `moved`
 by `to`, the others by the address at `B` (`address` for objects).

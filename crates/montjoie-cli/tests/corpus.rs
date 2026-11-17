@@ -358,8 +358,8 @@ const CORPORA: [(&str, &str); 2] = [("httpx", HTTPX_COMMIT), ("olifant", OLIFANT
 /// How many definitions the determinism and timing tests read lineages for.
 const SAMPLE: usize = 50;
 
-/// `montjoie -C <repo> --store <store> <args>` with `threads` worker threads: whether it
-/// succeeded, stdout, and stderr.
+/// `montjoie -C <repo> --store <store> <args>` with `threads` worker threads and no
+/// indexer found: whether it succeeded, stdout, and stderr.
 fn mj_status(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> (bool, Vec<u8>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
         .arg("-C")
@@ -368,6 +368,10 @@ fn mj_status(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> (bool, V
         .arg(store)
         .args(args)
         .env("RAYON_NUM_THREADS", threads.to_string())
+        .env(
+            "MONTJOIE_SCIP_PYTHON",
+            "/nonexistent/montjoie-tests/scip-python",
+        )
         .output()
         .expect("run montjoie");
     (

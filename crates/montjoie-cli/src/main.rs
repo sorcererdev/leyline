@@ -1,6 +1,7 @@
 //! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff` and `dupes`.
 
 mod defs;
+mod deps;
 mod diff;
 mod dupes;
 mod index;
@@ -18,7 +19,7 @@ use montjoie_history::{
     CommitId, DefAt, Error, IgnoreSet, IndexSummary, Options, Repo, defs_at, index_tree,
     lineages_at,
 };
-use montjoie_store::{LineageId, SqliteStore};
+use montjoie_store::{LineageId, SqliteDepsStore, SqliteStore};
 
 #[derive(Parser)]
 #[command(
@@ -96,7 +97,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Compare two revisions: what was added, removed, changed, reordered or moved.
+    /// Compare two revisions: what was added, removed, changed, reordered or moved, and
+    /// what changed through a dependency.
     Diff {
         /// The revision to compare from.
         a: String,
@@ -110,6 +112,13 @@ enum Command {
         /// Write JSON.
         #[arg(long)]
         json: bool,
+        /// Do not look for changes through a dependency: the indexer is not run.
+        #[arg(long)]
+        no_deps: bool,
+        /// Stop the indexer after this many seconds, a whole number of 1 or more.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        indexer_budget: u64,
     },
     /// List exact copies of definitions at a revision.
     Dupes {
@@ -256,6 +265,25 @@ impl Env {
             .collect();
         Ok(SqliteStore::open(&self.store_path, &languages)?)
     }
+
+    /// The dependency file, beside the store.
+    pub fn deps_path(&self) -> PathBuf {
+        SqliteDepsStore::path_beside(&self.store_path)
+    }
+
+    /// The directory that holds the dependency file, where trees are exported for the
+    /// indexer.
+    pub fn deps_dir(&self) -> PathBuf {
+        match self.deps_path().parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+            _ => PathBuf::from("."),
+        }
+    }
+
+    /// Opens or creates the dependency file.
+    pub fn open_deps_store(&self) -> Result<SqliteDepsStore, Failure> {
+        Ok(SqliteDepsStore::open(&self.deps_path())?)
+    }
 }
 
 /// A repository with its commit's definitions, indexed.
@@ -326,7 +354,20 @@ fn run(cli: Cli) -> Result<String, Failure> {
             all,
             json,
         } => lineage::run(&Env::new(&cli)?, target, at, *all, *json),
-        Command::Diff { a, b, all, json } => diff::run(&Env::new(&cli)?, a, b, *all, *json),
+        Command::Diff {
+            a,
+            b,
+            all,
+            json,
+            no_deps,
+            indexer_budget,
+        } => {
+            let deps = (!no_deps).then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+            });
+            diff::run(&Env::new(&cli)?, a, b, *all, *json, deps.as_ref())
+        }
         Command::Dupes { path, at, json } => {
             dupes::run(&Env::new(&cli)?, path.as_deref(), at, *json)
         }

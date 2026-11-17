@@ -25,6 +25,7 @@ fn montjoie(repo: &Path, store: &Path, args: &[&str], threads: u32) -> String {
         .arg(store)
         .args(args)
         .env("RAYON_NUM_THREADS", threads.to_string())
+        .env("MONTJOIE_SCIP_PYTHON", common::NO_INDEXER)
         .output()
         .expect("run montjoie");
     assert!(
@@ -133,7 +134,8 @@ fn mechanical_diff(
             .map(|a| json!({ "address": a, "guess": null }))
             .collect::<Vec<_>>(),
         "formatting_only_files": formatting,
-        "dependency_half": false
+        "dependency_half": { "languages": [common::no_indexer("python")] },
+        "through_dependency": null
     })
 }
 

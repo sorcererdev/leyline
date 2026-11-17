@@ -3,6 +3,7 @@
 //! Each test file uses some of these and not others.
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
@@ -15,9 +16,29 @@ pub struct Out {
     pub stderr: String,
 }
 
+/// A path where no indexer is: what `MONTJOIE_SCIP_PYTHON` names for every run unless a
+/// test names another, so that no test runs an indexer installed on the machine.
+pub const NO_INDEXER: &str = "/nonexistent/montjoie-tests/scip-python";
+
 /// `montjoie -C <repo> --store <store> <args>`, expecting `code`.
 pub fn run_in(store: &Path, r: &TestRepo, args: &[&str], code: i32) -> Out {
+    run_in_env(store, r, args, code, &[])
+}
+
+/// [`run_in`] with these variables set in the child's environment, after
+/// `MONTJOIE_SCIP_PYTHON` set to [`NO_INDEXER`], which they may replace.
+pub fn run_in_env(
+    store: &Path,
+    r: &TestRepo,
+    args: &[&str],
+    code: i32,
+    env: &[(&str, OsString)],
+) -> Out {
     let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER);
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
     cmd.arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -55,6 +76,8 @@ pub struct History {
     pub r: TestRepo,
     pub c: Vec<String>,
     store_dir: tempfile::TempDir,
+    /// The fake indexer, its indexes and its log of runs.
+    tools: tempfile::TempDir,
 }
 
 impl Default for History {
@@ -69,7 +92,44 @@ impl History {
             r: TestRepo::new(),
             c: Vec::new(),
             store_dir: tempfile::tempdir().unwrap(),
+            tools: tempfile::tempdir().unwrap(),
         }
+    }
+
+    /// The directory of the fake indexer, its indexes and its log of runs.
+    pub fn tools(&self) -> &Path {
+        self.tools.path()
+    }
+
+    /// Gives the fake indexer `index` under `key`, and writes `.fake-index` naming it,
+    /// so that the tree of the next commit is indexed with it.
+    #[cfg(unix)]
+    pub fn fake(&self, key: &str, index: Vec<u8>) -> &Self {
+        montjoie_testkit::fake_indexer(self.tools(), &[(key, index)]);
+        self.write(".fake-index", format!("{key}\n"))
+    }
+
+    /// The child's variables that make the fake indexer the one found.
+    pub fn fake_env(&self) -> Vec<(&'static str, OsString)> {
+        vec![
+            (
+                "MONTJOIE_SCIP_PYTHON",
+                self.tools().join("fake-indexer").into_os_string(),
+            ),
+            ("MONTJOIE_NODE", OsString::from("/bin/sh")),
+        ]
+    }
+
+    /// Runs the binary on the shared store with the fake indexer, expecting `code`.
+    pub fn run_fake(&self, args: &[&str], code: i32) -> Out {
+        run_in_env(&self.store(), &self.r, args, code, &self.fake_env())
+    }
+
+    /// How many times the fake indexer has run.
+    pub fn fake_runs(&self) -> usize {
+        std::fs::read_to_string(self.tools().join("runs.log"))
+            .map(|log| log.lines().count())
+            .unwrap_or(0)
     }
 
     pub fn write(&self, rel: &str, contents: impl AsRef<[u8]>) -> &Self {
@@ -256,9 +316,27 @@ pub fn mark_guesses(v: &mut Value) {
     }
 }
 
+/// The `dependency_half` entry of a diff run with no indexer found (see
+/// [`NO_INDEXER`]), for a language with a file at either end: Python's indexer is not
+/// found, and Haskell has none.
+pub fn no_indexer(language: &str) -> Value {
+    let (status, reason) = match language {
+        "python" => (
+            "unavailable",
+            "scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH",
+        ),
+        _ => ("none", "no indexer for this language"),
+    };
+    serde_json::json!({
+        "language": language, "status": status, "reason": reason,
+        "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null
+    })
+}
+
 /// The diff JSON (as [`History::diff`] gives it) of a diff that reports nothing, with
-/// `formatting_only_files` files changed only in formatting.
-pub fn empty_diff(formatting_only_files: u64) -> Value {
+/// `formatting_only_files` files changed only in formatting, between commits with files
+/// of `languages` (in name order) and no indexer found.
+pub fn empty_diff(formatting_only_files: u64, languages: &[&str]) -> Value {
     serde_json::json!({
         "added": [],
         "removed": [],
@@ -267,7 +345,10 @@ pub fn empty_diff(formatting_only_files: u64) -> Value {
         "moved": [],
         "references_updated": [],
         "formatting_only_files": formatting_only_files,
-        "dependency_half": false
+        "dependency_half": {
+            "languages": languages.iter().map(|l| no_indexer(l)).collect::<Vec<_>>()
+        },
+        "through_dependency": null
     })
 }
 

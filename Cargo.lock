@@ -1377,6 +1377,7 @@ version = "0.0.0"
 dependencies = [
  "assert_cmd",
  "clap",
+ "montjoie-deps",
  "montjoie-history",
  "montjoie-lang",
  "montjoie-store",

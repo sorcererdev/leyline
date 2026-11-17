@@ -1,10 +1,19 @@
 //! `montjoie diff`.
 
-use montjoie_history::{ChangedDef, SemanticDiff, semantic_diff};
+use std::cmp::Reverse;
+
+use montjoie_deps::{Affected, Through, TreeDeps, Unavailable, through_dependency};
+use montjoie_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff};
 use montjoie_store::EventKind;
 
+use crate::deps::{
+    DepsArgs, human_line, language_half, languages_at, ok_json, skipped, unavailable_json,
+};
 use crate::index::index_revs;
-use crate::render::{ChangedJson, DiffJson, MovedJson, ReorderedJson, UpdatedJson, clean, json};
+use crate::render::{
+    AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson, MovedJson,
+    ReorderedJson, ThroughJson, UpdatedJson, clean, json,
+};
 use crate::{Env, Failure};
 
 /// `  (guess 0.74)` for a guess, else nothing.
@@ -58,7 +67,52 @@ fn section(out: &mut String, title: &str, rows: &[(String, Option<String>)]) {
     }
 }
 
-fn human(d: &SemanticDiff, all: bool) -> String {
+/// One affected definition's line under `--all`: its address, where it was, and its
+/// guess.
+fn affected_line(out: &mut String, d: &Affected) {
+    let line = format!("{}{}", d.address, was(d.from.as_deref(), d.guess));
+    out.push_str(&format!("    {}\n", clean(&line)));
+}
+
+/// `Changed through a dependency (N)`, a line per cause and one for the definitions
+/// with none; with `all`, each one's definitions under it. Nothing when N is 0.
+fn through_section(out: &mut String, t: &Through, all: bool) {
+    if t.total == 0 {
+        return;
+    }
+    out.push_str(&format!("Changed through a dependency ({})\n", t.total));
+    for c in &t.causes {
+        let noun = match c.affected {
+            1 => "definition",
+            _ => "definitions",
+        };
+        out.push_str(&format!(
+            "  because {} changed: {} {noun}, {} of them direct\n",
+            clean(&c.cause),
+            c.affected,
+            c.direct
+        ));
+        if all {
+            c.definitions.iter().for_each(|d| affected_line(out, d));
+        }
+    }
+    if !t.unattributed.is_empty() {
+        out.push_str(&format!(
+            "  no changed definition found: {}\n",
+            t.unattributed.len()
+        ));
+        if all {
+            t.unattributed.iter().for_each(|d| affected_line(out, d));
+        }
+    }
+}
+
+fn human(
+    d: &SemanticDiff,
+    all: bool,
+    languages: &[DepLanguageJson],
+    through: Option<&Through>,
+) -> String {
     let bare = |list: &[String]| -> Vec<(String, Option<String>)> {
         list.iter().map(|a| (a.clone(), None)).collect()
     };
@@ -80,6 +134,9 @@ fn human(d: &SemanticDiff, all: bool) -> String {
         })
         .collect();
     section(&mut out, "Reordered", &reordered);
+    if let Some(t) = through {
+        through_section(&mut out, t, all);
+    }
     let moved: Vec<_> = d
         .moved
         .iter()
@@ -113,18 +170,140 @@ fn human(d: &SemanticDiff, all: bool) -> String {
         "Formatting, comments and docs only: {} {files}\n",
         d.formatting_only_files
     ));
-    out.push_str("Not reported yet: changes through a dependency (part 3).\n");
+    for entry in languages {
+        out.push_str(&human_line(entry));
+    }
     out
 }
 
-pub fn run(env: &Env, a: &str, b: &str, all: bool, as_json: bool) -> Result<String, Failure> {
+/// Per language, in name order: its dependency half at both ends of a diff, or why one
+/// end has none.
+type Ends = Vec<(&'static str, Result<(TreeDeps, TreeDeps), Unavailable>)>;
+
+/// The dependency half of both ends, for each language with a file at either end: both
+/// halves, or why one is missing, `from`'s first. Both ends are asked with the diff's
+/// renames. When `from` has no half, `to` is not asked. Without `args` (`--no-deps`),
+/// nothing is asked and the dependency file is not opened.
+fn ends(
+    env: &Env,
+    from: &CommitId,
+    to: &CommitId,
+    d: &SemanticDiff,
+    args: Option<&DepsArgs>,
+) -> Result<Ends, Failure> {
+    let mut languages = languages_at(env, from)?;
+    languages.extend(languages_at(env, to)?);
+    let Some(args) = args else {
+        return Ok(languages
+            .into_values()
+            .map(|l| (l.name, Err(skipped(l))))
+            .collect());
+    };
+    let mut deps = env.open_deps_store()?;
+    let renames = Some(&d.renames);
+    languages
+        .into_values()
+        .map(|l| {
+            let both = match language_half(env, &mut deps, from, l, args, renames)? {
+                Err(why) => Err(why),
+                Ok(at_from) => language_half(env, &mut deps, to, l, args, renames)?
+                    .map(|at_to| (at_from, at_to)),
+            };
+            Ok((l.name, both))
+        })
+        .collect()
+}
+
+/// The JSON entry of a language of the diff: `ok` with the second end's indexer and
+/// totals when both ends have the half, else the status and reason of the first end
+/// that has not.
+fn diff_language_json(
+    language: &str,
+    both: &Result<(TreeDeps, TreeDeps), Unavailable>,
+) -> DepLanguageJson {
+    match both {
+        Ok((_, at_to)) => ok_json(language, at_to),
+        Err(why) => unavailable_json(language, why),
+    }
+}
+
+/// What changed through a dependency in every language with the half at both ends,
+/// as one list: causes by definitions affected, most first, then by address; the
+/// definitions with no cause by address. `None` when no language has the half.
+fn through(ends: &Ends, d: &SemanticDiff) -> Option<Through> {
+    let mut merged: Option<Through> = None;
+    for (_, both) in ends {
+        let Ok((at_from, at_to)) = both else {
+            continue;
+        };
+        let t = through_dependency(at_from, at_to, d);
+        let m = merged.get_or_insert_with(|| Through {
+            total: 0,
+            causes: Vec::new(),
+            unattributed: Vec::new(),
+        });
+        m.total += t.total;
+        m.causes.extend(t.causes);
+        m.unattributed.extend(t.unattributed);
+    }
+    if let Some(m) = &mut merged {
+        m.causes
+            .sort_by(|x, y| (Reverse(x.affected), &x.cause).cmp(&(Reverse(y.affected), &y.cause)));
+        m.unattributed.sort_by(|x, y| x.address.cmp(&y.address));
+    }
+    merged
+}
+
+fn affected_json(a: Affected) -> AffectedJson {
+    AffectedJson {
+        address: a.address,
+        from: a.from,
+        direct: a.direct,
+        guess: a.guess,
+    }
+}
+
+fn through_json(t: Through) -> ThroughJson {
+    ThroughJson {
+        total: t.total,
+        causes: t
+            .causes
+            .into_iter()
+            .map(|c| CauseJson {
+                cause: c.cause,
+                affected: c.affected,
+                direct: c.direct,
+                definitions: c.definitions.into_iter().map(affected_json).collect(),
+            })
+            .collect(),
+        unattributed: t.unattributed.into_iter().map(affected_json).collect(),
+    }
+}
+
+/// The diff from `a` to `b`: first the syntactic lists, then, unless `deps` is `None`
+/// (`--no-deps`), the dependency half of both ends and what changed through a
+/// dependency, an overlay that changes none of those lists.
+pub fn run(
+    env: &Env,
+    a: &str,
+    b: &str,
+    all: bool,
+    as_json: bool,
+    deps: Option<&DepsArgs>,
+) -> Result<String, Failure> {
     let from = env.repo.resolve(a)?;
     let to = env.repo.resolve(b)?;
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[a.to_string(), b.to_string()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
+    let ends = ends(env, &from, &to, &d, deps)?;
+    let languages: Vec<DepLanguageJson> = ends
+        .iter()
+        .map(|(language, both)| diff_language_json(language, both))
+        .collect();
+    let through = through(&ends, &d);
     if !as_json {
-        return Ok(human(&d, all));
+        return Ok(human(&d, all, &languages, through.as_ref()));
     }
     Ok(json(&DiffJson {
         from: from.0.to_hex(),
@@ -170,6 +349,7 @@ pub fn run(env: &Env, a: &str, b: &str, all: bool, as_json: bool) -> Result<Stri
             })
             .collect(),
         formatting_only_files: d.formatting_only_files,
-        dependency_half: false,
+        dependency_half: DepsHalfJson { languages },
+        through_dependency: through.map(through_json),
     })?)
 }

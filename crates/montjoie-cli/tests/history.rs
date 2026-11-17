@@ -900,7 +900,7 @@ Moved or renamed, content identical (3)
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
 Formatting, comments and docs only: 1 file
-Not reported yet: changes through a dependency (part 3).
+Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
 ";
 
 #[test]
@@ -946,7 +946,7 @@ References updated only: 2
 ";
     let tail = "\
 Formatting, comments and docs only: 0 files
-Not reported yet: changes through a dependency (part 3).
+Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
 ";
     assert_eq!(run(&r, &["diff", &c1]).stdout, format!("{head}{tail}"));
     assert_eq!(
@@ -1048,7 +1048,21 @@ fn diff_json_matches_the_contract() {
     }}
   ],
   "formatting_only_files": 1,
-  "dependency_half": false
+  "dependency_half": {{
+    "languages": [
+      {{
+        "language": "python",
+        "status": "unavailable",
+        "reason": "scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH",
+        "indexer": null,
+        "version": null,
+        "mode": null,
+        "names": null,
+        "unresolved": null
+      }}
+    ]
+  }},
+  "through_dependency": null
 }}
 "#
     );
@@ -1060,7 +1074,7 @@ fn diff_of_identical_commits_prints_three_lines() {
     let (r, _, c2) = billing_history();
     let expected = "References updated only: 0\n\
                     Formatting, comments and docs only: 0 files\n\
-                    Not reported yet: changes through a dependency (part 3).\n";
+                    Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.\n";
     assert_eq!(run(&r, &["diff", &c2, &c2]).stdout, expected);
     assert_eq!(run(&r, &["diff", "HEAD"]).stdout, expected);
 }
@@ -1139,7 +1153,7 @@ Moved or renamed, content identical (2)
   a.py:user -> z.py:user  (references updated)
 References updated only: 0
 Formatting, comments and docs only: 0 files
-Not reported yet: changes through a dependency (part 3).
+Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
 ";
     assert_eq!(out, expected);
 }

@@ -38,7 +38,7 @@ fn pass_1_rename() {
         h.events("a.py:keep", "HEAD"),
         lines(&["c0 created a.py:keep"])
     );
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["moved"] = json!([{
         "from": "a.py:f", "to": "a.py:h", "references_updated": false, "guess": null
     }]);
@@ -66,7 +66,7 @@ fn pass_1_move() {
             ]
         );
     }
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["moved"] = json!([{
         "from": "src/a.py", "to": "lib/a.py", "references_updated": false, "guess": null
     }]);
@@ -110,7 +110,7 @@ fn pass_2_recursive_rename() {
     // Amendment 4: the renamed function's only other change is its own recursive call,
     // so it is under `moved` flagged `references_updated`; the callers at unchanged
     // addresses are in `references_updated`.
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["moved"] = json!([{
         "from": "a.py:walk", "to": "a.py:descend", "references_updated": true, "guess": null
     }]);
@@ -212,7 +212,7 @@ fn pass_2_module_move() {
         h.events("pkg/b.py:parse", "HEAD"),
         lines(&["c0 created pkg/b.py:parse"])
     );
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["moved"] = json!([{
         "from": "pkg/util.py", "to": "pkg/tools.py", "references_updated": false, "guess": null
     }]);
@@ -261,7 +261,7 @@ fn pass_2_module_move_from_imports() {
         let f = format!("{file}:{name}");
         assert_eq!(h.events(&f, "HEAD"), vec![format!("c0 created {f}")]);
     }
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["moved"] = json!([{
         "from": "pkg/util.py", "to": "pkg/tools.py", "references_updated": false, "guess": null
     }]);
@@ -293,7 +293,7 @@ fn pass_3_rename_and_edit() {
     // Both events rest on the same link, so they carry the same score.
     let g = h.guesses("a.py:handle", "HEAD");
     assert_eq!(g[1], g[2]);
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["changed"] = json!([{
         "address": "a.py:handle", "from": "a.py:process", "kind": "body_changed",
         "renaming": [], "guess": "guess"
@@ -345,7 +345,7 @@ fn pass_3_file_split() {
     // The score is the share of members: 2 of the 4 either module has.
     assert_eq!(h.guesses("b.py", "HEAD"), [None, Some(0.5), Some(0.5)]);
     assert_eq!(h.events("c.py", "HEAD"), lines(&["c1 created c.py"]));
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["added"] = json!(["c.py"]);
     expected["moved"] = json!([
         { "from": "a.py", "to": "b.py", "references_updated": false, "guess": "guess" },
@@ -386,7 +386,7 @@ fn tiny_rule() {
         h.stored_events(lineage_id(&h.c[0], "a.py", "A")),
         lines(&["c0 created a.py:A", "c1 deleted a.py:A"])
     );
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["added"] = json!(["b.py:B"]);
     expected["removed"] = json!(["a.py:A"]);
     assert_eq!(h.diff("HEAD~1", "HEAD"), expected);
@@ -550,7 +550,7 @@ fn delete_and_restore() {
     );
     // Across the whole span the same address holds the same content: nothing for `f`.
     // Only `keep` changed.
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["changed"] = json!([{
         "address": "a.py:keep", "from": null, "kind": "body_changed", "renaming": [], "guess": null
     }]);
@@ -578,7 +578,7 @@ fn reorder() {
         h.events("a.py:two", "HEAD"),
         lines(&["c0 created a.py:two"])
     );
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["python"]);
     expected["reordered"] = json!([{ "address": "a.py", "from": null, "guess": null }]);
     assert_eq!(h.diff("HEAD~1", "HEAD"), expected);
     let human = h.run(&["diff", "HEAD~1"]).stdout;
@@ -586,7 +586,7 @@ fn reorder() {
         human,
         "Reordered (1)\n  a.py  members reordered\nReferences updated only: 0\n\
          Formatting, comments and docs only: 0 files\n\
-         Not reported yet: changes through a dependency (part 3).\n"
+         Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.\n"
     );
 }
 
@@ -637,7 +637,7 @@ fn haskell_draft_to_conjure() {
             ]
         );
     }
-    let mut expected = empty_diff(0);
+    let mut expected = empty_diff(0, &["haskell"]);
     expected["moved"] = json!([{
         "from": "src/Server/Draft.hs", "to": "src/Server/Conjure.hs",
         "references_updated": true, "guess": null
