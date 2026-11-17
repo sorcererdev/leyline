@@ -197,6 +197,90 @@ Recorded by the reviews, judged not to block, and not fixed:
 - **The second project's facts and labels** are not in the repository and never will
   be; only their hash and the counts above are.
 
+## Decisions made while building
+
+Every decision the builder took on the owner's behalf, in the order made, each with
+what it costs if it is wrong. The ten corrections above are among them (17, 21, 22, 26
+to 35).
+
+Before the first task, from reading the plan against itself:
+
+1. What the index says is read for every file of the tree it has a document for,
+   whatever the ignore set and the size limit; those apply only when deriving. *If
+   wrong: a little extra reading of large files.*
+2. The new crate's `TreeFile` keeps its name beside the history crate's. *A rename.*
+3. `TreeDeps.files` is index for index with the files the graph was built from. *A
+   lookup by path.*
+4. The lookup of the indexer takes the environment as a parameter, and `deps_at` takes
+   the lookup, so no test changes the process's environment. *One extra parameter.*
+5. The fake indexer of the tests logs each run and uses absolute paths to system
+   programs. *Tests adjust.*
+6. The test that the core names no language forbids `python` and `haskell`; `scip` is a
+   format's name. *The owner tightens it.*
+7. `doctor` reads a store's state through a read-only probe added to the store crate.
+   *None.*
+8. In the test of the diff's pairs, the engine rules the count: a file's module is a
+   pair too. *None.*
+9. The two report tests assert that the dependency half is there before printing.
+   *None.*
+
+During the tasks:
+
+10. The export writes every file without the executable bit, and a test plants an
+    interpreter in a tree to show it is not run. *None.*
+11. The indexer's helper program (`node`) is data: named in the data file, found on
+    `PATH` or through `MONTJOIE_NODE`, and linked into the child's one-directory
+    `PATH`. *A data-file change.*
+12. The rule that matches a module reference to its file was measured again in a form
+    that needs no syntax tree, since the code that applies it has none. *That code
+    would take syntax from the language crate instead.*
+13. The language-specific parts of that rule are data (`ModuleRule`). *A signature
+    change in three tasks.*
+14. Under a language's `keep_name`, a definition's own name is a name like any other.
+    *One filter.*
+15. `protobuf`, at the version `scip` requires, is a direct dependency of the new
+    crate. *A hand-written reader for the few fields used.*
+16. The count of occurrences that land on no name leaves out files the engine does not
+    read. *A second counter.*
+17. A name's several targets are hashed in the order of their hashes, not of their
+    addresses. *One sort to revert.*
+18. On a run over its budget only the indexer's process is killed. *Something it
+    started could outlive it; under the recipe it starts nothing.*
+19. A file too slow to analyse makes the dependency half unavailable; it does not fail
+    the command. *One variant to remove.*
+20. A version of what the index is turned into is part of the cache key. *None.*
+21. A container's `meaning` leaves out its members. *One walk option to revert.*
+22. Under renames both ends are hashed again; later (25 below) by classes of names.
+    *One flag.*
+23. A damaged or foreign dependency file makes the half unavailable with a reason; it
+    does not fail the command. *Revert to failing.*
+24. A language with files at one end of a diff only is not indexed at the other end.
+    *One more indexer run.*
+25. The line "running the indexer" is printed from the run itself. *None.*
+26. Import statements are left out of `meaning`. *One walk option to revert.*
+27. A reference to a module writes no `meaning`; edges to modules take no part in
+    cycles. *One branch to revert.*
+28. A reference the index points at a definition of another name is not trusted, and
+    is counted. *The names it turns away rightly cost recall: see "Found and left".*
+29. A module is never a cause. This reversed an instruction of the builder's own from
+    the same task, which a run on httpx showed to mislabel 122 definitions. *One
+    condition to revert.*
+30. An alias is two names in one alias node. *The looser rule let the indexer's error
+    through for two names imported side by side.*
+31. Only source files are exported. *More unresolved names in a project that relies on
+    its own indexer configuration; one list of globs to change.*
+32. Names inside imports are not counted. *A count to restore.*
+33. The group without a cause says when a name is resolved differently at the two
+    ends. *One key to drop.*
+34. The export is bounded by two constants, with no flag; the engine's own failures
+    are reported as its own, with no absolute path in a reason; "every reference to a
+    class uses its `__init__`" stays as designed and is measured. *A very large
+    repository's dependency half is unavailable until the constants are raised.*
+35. The defect found after the freeze was fixed before merging, and the engine writes
+    the indexer's configuration under the name the indexer looks for first. *The freeze
+    was broken; the measurement stands only because the engine's outputs were compared
+    before and after and are byte-identical.*
+
 ## Files
 
 - The blind facts: `crates/montjoie-cli/tests/corpus-expected/httpx-dependency-facts.toml`,
