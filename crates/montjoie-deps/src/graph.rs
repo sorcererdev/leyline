@@ -74,9 +74,12 @@ pub struct Graph {
     pub used_by: Vec<Vec<DefId>>,
     /// The outside symbols each refers to: sorted, without duplicates.
     pub outside: Vec<Vec<String>>,
-    /// Occurrences on no name of a definition: those `positions` counted, and those on
-    /// a range that is no name of any definition of the files given.
+    /// Occurrences on no name of a definition: those `positions` counted, and the names
+    /// of `positions` in the files given whose range is no name of any definition of
+    /// the file. Names of `positions` in a file not among those given are not counted.
     pub off_leaf: u32,
+    /// Each definition by address.
+    by_address: BTreeMap<String, DefId>,
 }
 
 /// The graph of `files`, by what `positions` says, in any order of `files`: the
@@ -88,6 +91,8 @@ pub struct Graph {
 /// of `positions` has exactly its range; a local or outside as the index says; for a
 /// symbol defined in the repository, the definitions whose own name is at one of its
 /// places, a module at `0..0` (a file not among `files` has none), else [`Use::Text`].
+/// When several names of `positions` have exactly a leaf's range, the first of them in
+/// the order of `positions` (by what they are) is the one taken.
 /// A reference to a container also refers to its direct members whose own name is in
 /// `implied_members`.
 pub fn graph(
@@ -134,14 +139,6 @@ pub fn graph(
             .filter(|n| !leaves.contains(&(n.range.start, n.range.end)))
             .count() as u32;
     }
-    // Names of files not among `files` are on no name of a definition.
-    let read: BTreeSet<&str> = files.iter().map(|f| f.path).collect();
-    off_leaf += positions
-        .files
-        .iter()
-        .filter(|p| !read.contains(p.path.as_str()))
-        .map(|p| p.names.len() as u32)
-        .sum::<u32>();
     let mut uses = Vec::with_capacity(defs.len());
     let mut outside = Vec::with_capacity(defs.len());
     let mut used_by: Vec<BTreeSet<DefId>> = vec![BTreeSet::new(); defs.len()];
@@ -163,7 +160,13 @@ pub fn graph(
         uses.push(to.into_iter().collect());
         outside.push(out.into_iter().collect());
     }
+    let by_address = defs
+        .iter()
+        .enumerate()
+        .map(|(d, def)| (def.address.clone(), d as DefId))
+        .collect();
     Ok(Graph {
+        by_address,
         defs,
         names,
         uses,
@@ -234,7 +237,8 @@ struct Targets<'a> {
     first: &'a BTreeMap<&'a str, DefId>,
     /// Each definition's own-name range, by path, start and end.
     own: BTreeMap<(&'a str, usize, usize), Vec<DefId>>,
-    /// Each container's members whose own name is implied, in address order.
+    /// Each container's direct members whose own name, without its ordinal, is in
+    /// `implied_members`, in address order.
     implied: BTreeMap<DefId, Vec<DefId>>,
     defs: &'a [GraphDef],
 }
@@ -263,7 +267,7 @@ impl<'a> Targets<'a> {
                 if let Some(c) = container(file_defs, i)
                     && implied_members
                         .iter()
-                        .any(|m| m.as_str() == own_name(file_defs, i))
+                        .any(|m| m.as_str() == without_ordinal(own_name(file_defs, i)))
                 {
                     implied.entry(base + c as DefId).or_default().push(id);
                 }
@@ -280,7 +284,8 @@ impl<'a> Targets<'a> {
         }
     }
 
-    /// What a name defined at `places` is.
+    /// What a name defined at `places` is. A definition is listed once: an implied
+    /// member that is itself among the places is listed where its address puts it.
     fn of_places(&self, places: &[Place]) -> Use {
         let mut found: BTreeSet<DefId> = BTreeSet::new();
         for place in places {
@@ -303,9 +308,10 @@ impl<'a> Targets<'a> {
         let mut found: Vec<DefId> = found.into_iter().collect();
         found.sort_by(|&a, &b| self.address(a).cmp(self.address(b)));
         let mut ids = Vec::new();
-        for d in found {
+        for &d in &found {
             ids.push(d);
-            ids.extend(self.implied.get(&d).into_iter().flatten());
+            let implied = self.implied.get(&d).into_iter().flatten();
+            ids.extend(implied.filter(|m| !found.contains(m)));
         }
         Use::Defs(ids)
     }
@@ -318,10 +324,7 @@ impl<'a> Targets<'a> {
 impl Graph {
     /// The definition at `address`.
     pub fn id(&self, address: &str) -> Option<DefId> {
-        self.defs
-            .iter()
-            .position(|d| d.address == address)
-            .map(|d| d as DefId)
+        self.by_address.get(address).copied()
     }
 
     /// The names of every definition and how many of them are unresolved.
@@ -329,5 +332,13 @@ impl Graph {
         self.names.iter().fold((0, 0), |(n, u), d| {
             (n + u64::from(d.names), u + u64::from(d.unresolved))
         })
+    }
+}
+
+/// `name` without a trailing `#<digits>` ordinal: `__init__#2` is `__init__`.
+fn without_ordinal(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
     }
 }

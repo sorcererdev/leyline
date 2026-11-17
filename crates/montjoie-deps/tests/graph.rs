@@ -4,7 +4,7 @@
 mod common;
 
 use montjoie_deps::testing::{At, FakeIndex};
-use montjoie_deps::{DefId, Graph, TreeFile, Use, graph};
+use montjoie_deps::{DefId, Graph, Place, Positions, TreeFile, Use, What, graph};
 use montjoie_lang::{Budget, parse_file};
 
 use common::{positions_of, python};
@@ -26,7 +26,11 @@ fn implied_members() -> Vec<String> {
 /// The graph of the files of `tree` whose paths are in `read`, in that order, with what
 /// `fake` says about the whole of `tree`.
 fn graph_of(tree: &[(&str, &str)], fake: &FakeIndex, read: &[&str]) -> Graph {
-    let positions = positions_of(&fake.index(), tree);
+    graph_with(tree, &positions_of(&fake.index(), tree), read)
+}
+
+/// The graph of the files of `tree` whose paths are in `read`, by `positions`.
+fn graph_with(tree: &[(&str, &str)], positions: &Positions, read: &[&str]) -> Graph {
     let parsed: Vec<_> = read
         .iter()
         .map(|path| {
@@ -42,7 +46,7 @@ fn graph_of(tree: &[(&str, &str)], fake: &FakeIndex, read: &[&str]) -> Graph {
         .zip(&parsed)
         .map(|(path, parsed)| TreeFile { path, parsed })
         .collect();
-    graph(&files, &positions, &binds(), &implied_members()).expect("unlimited")
+    graph(&files, positions, &binds(), &implied_members()).expect("unlimited")
 }
 
 /// The graph of all of `tree`.
@@ -116,17 +120,34 @@ fn the_referrer_is_the_innermost_definition() {
     let tree = [(
         "a.py",
         "def dec(x):\n    return x\n\nclass B:\n    pass\n\n@dec\ndef f():\n    pass\n\n\
-         class C(B):\n    pass\n\nprint(B)\n",
+         class C(B):\n    y = B\n\n    def m(self):\n        return B\n\nprint(B)\n",
     )];
     let fake = FakeIndex::new(python(), &tree)
         .refer(At("a.py", "dec", 2), "a.py:dec")
         .refer(At("a.py", "B", 2), "a.py:B")
-        .refer(At("a.py", "B", 3), "a.py:B");
+        .refer(At("a.py", "B", 3), "a.py:B")
+        .refer(At("a.py", "B", 4), "a.py:B")
+        .refer(At("a.py", "B", 5), "a.py:B");
     let g = graph_all(&tree, &fake);
     assert_eq!(used_by(&g, "a.py:dec"), strings(&["a.py:f"]));
-    assert_eq!(used_by(&g, "a.py:B"), strings(&["a.py", "a.py:C"]));
+    assert_eq!(
+        used_by(&g, "a.py:B"),
+        strings(&["a.py", "a.py:C", "a.py:C.m"])
+    );
     assert_eq!(uses(&g, "a.py:C"), strings(&["a.py:B"]));
     assert_eq!(uses(&g, "a.py"), strings(&["a.py:B"]));
+    // The base class and the class-level statement are the class's; the method's
+    // `return B` is the method's alone.
+    let (_, source) = tree[0];
+    let of = |address: &str| -> Vec<&str> {
+        g.names[id(&g, address) as usize]
+            .written
+            .iter()
+            .map(|(range, _)| &source[range.clone()])
+            .collect()
+    };
+    assert_eq!(of("a.py:C"), ["B", "y", "B"]);
+    assert_eq!(of("a.py:C.m"), ["self", "B"]);
 }
 
 #[test]
@@ -325,12 +346,17 @@ fn a_hidden_leaf_keeps_its_edge() {
 #[test]
 fn a_reference_into_a_file_not_read_is_text() {
     let tree = [
-        ("a.py", "def f():\n    pass\n"),
+        ("a.py", "def f():\n    pass\n\ndef h():\n    f()\n"),
         ("b.py", "from a import f\n\ndef g():\n    f()\n"),
     ];
-    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "f", 2), "a.py:f");
+    // In the file not read, a name on a leaf and one on no leaf: neither is counted.
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .refer(At("a.py", "f", 1), "a.py:f")
+        .refer(At("a.py", "f", 2), "a.py:f");
     let g = graph_of(&tree, &fake, &["b.py"]);
     assert_eq!(g.id("a.py:f"), None);
+    assert_eq!(g.off_leaf, 0);
     assert_eq!(use_at(&g, &tree, "b.py:g", "f", 1), Use::Text);
     assert!(uses(&g, "b.py:g").is_empty());
 }
@@ -404,5 +430,74 @@ fn the_graph_is_the_same_in_any_file_order() {
     assert_eq!(
         uses(&g2, "b.py:g"),
         strings(&["a.py:f", "a.py:C", "a.py:C.__init__"])
+    );
+}
+
+#[test]
+fn a_redefined_implied_member_is_implied() {
+    let tree = [(
+        "a.py",
+        "class C:\n    def __init__(self):\n        pass\n\n    def __init__(self, a):\n\
+         \x20       pass\n\ndef g():\n    C()\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree).refer(At("a.py", "C", 2), "a.py:C");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "a.py:g", "C", 1)),
+        strings(&["a.py:C", "a.py:C.__init__", "a.py:C.__init__#2"])
+    );
+    assert_eq!(used_by(&g, "a.py:C.__init__#2"), strings(&["a.py:g"]));
+}
+
+#[test]
+fn an_implied_member_among_the_targets_is_listed_once() {
+    let tree = [(
+        "a.py",
+        "class C:\n    def __init__(self):\n        pass\n\ndef g():\n    C()\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree).refer(At("a.py", "C", 2), "a.py:C");
+    let mut positions = positions_of(&fake.index(), &tree);
+    // The index defines the symbol at both own names, of the class and of its member.
+    let (_, source) = tree[0];
+    let own = |text: &str| {
+        let start = source.find(text).expect("in the source") + text.len() - 8;
+        start..start + 8
+    };
+    let places = vec![
+        Place {
+            path: "a.py".to_string(),
+            range: 6..7,
+        },
+        Place {
+            path: "a.py".to_string(),
+            range: own("def __init__"),
+        },
+    ];
+    for name in &mut positions.files[0].names {
+        name.what = What::Defined(places.clone());
+    }
+    let g = graph_with(&tree, &positions, &["a.py"]);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "a.py:g", "C", 1)),
+        strings(&["a.py:C", "a.py:C.__init__"])
+    );
+}
+
+#[test]
+fn a_local_in_an_import_takes_no_number() {
+    let tree = [("a.py", "def g():\n    import os\n    return os.sep + b\n")];
+    let fake = FakeIndex::new(python(), &tree)
+        .local(At("a.py", "os", 1), 5)
+        .local(At("a.py", "os", 2), 5)
+        .local(At("a.py", "b", 1), 3);
+    let g = graph_all(&tree, &fake);
+    let written: Vec<Use> = g.names[id(&g, "a.py:g") as usize]
+        .written
+        .iter()
+        .map(|(_, u)| u.clone())
+        .collect();
+    assert_eq!(
+        written,
+        vec![Use::Binds, Use::Local(1), Use::Unresolved, Use::Local(2)]
     );
 }
