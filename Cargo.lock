@@ -1392,10 +1392,13 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "montjoie-deps",
+ "montjoie-history",
  "montjoie-lang",
+ "montjoie-store",
  "montjoie-testkit",
  "petgraph",
  "protobuf",
+ "rayon",
  "scip",
  "serde",
  "tempfile",

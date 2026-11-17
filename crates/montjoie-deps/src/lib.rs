@@ -8,6 +8,7 @@ mod positions;
 mod runner;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod tree;
 
 pub use config::{DepsConfig, Helper, config_of};
 pub use graph::{DefId, DefNames, Graph, GraphDef, TreeFile, Use, graph};
@@ -15,3 +16,4 @@ pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, re
 pub use meaning::{MEANING_VERSION, meanings};
 pub use positions::{FilePositions, ModuleRule, NameAt, Place, Positions, What, positions};
 pub use runner::{Found, Unavailable, find, find_in, run};
+pub use tree::{Ask, IndexerId, TreeDeps, deps_at};

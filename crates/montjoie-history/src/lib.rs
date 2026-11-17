@@ -22,7 +22,7 @@ pub use matching::{
     match_commit, match_with, match_work_on_this_thread,
 };
 pub use repo::{BlobId, Change, CommitId, Repo, TreeFile, TreeListing, tree_reads_on_this_thread};
-pub use syntactic::{DefAt, IndexSummary, defs_at, index_tree};
+pub use syntactic::{DefAt, IndexSummary, LanguageFiles, defs_at, index_tree, language_files};
 pub use walk::CommitInfo;
 
 use std::path::PathBuf;

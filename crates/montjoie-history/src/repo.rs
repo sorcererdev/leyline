@@ -252,6 +252,11 @@ impl Repo {
         Ok(out)
     }
 
+    /// The id of the commit's root tree.
+    pub fn tree_id(&self, commit: &CommitId) -> Result<Oid, Error> {
+        Ok(from_gix(tree_of(&self.local(), commit)?))
+    }
+
     /// The blob at a path in a commit, if it is a regular file.
     pub fn blob_at(&self, commit: &CommitId, path: &str) -> Result<Option<BlobId>, Error> {
         let repo = self.local();

@@ -10,7 +10,7 @@ use crate::{Holder, Language, SCHEMA_VERSION, Store, StoreError};
 /// recognised whatever its tables or schema version.
 const APPLICATION_ID: u32 = 0x4D4A_4F59;
 
-const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 const SCHEMA: &str = "
 CREATE TABLE languages (
@@ -131,7 +131,7 @@ impl SqliteStore {
 
 /// Switching a fresh file to WAL needs an exclusive lock, and SQLite may report busy
 /// at once instead of waiting when another connection is doing the same, so retry.
-fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
+pub(crate) fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
     let deadline = std::time::Instant::now() + BUSY_TIMEOUT;
     loop {
         match conn.pragma_update(None, "journal_mode", "WAL") {
@@ -212,7 +212,7 @@ pub(crate) fn read_err(e: rusqlite::Error) -> StoreError {
     }
 }
 
-fn remove_store_files(path: &Path) -> Result<(), StoreError> {
+pub(crate) fn remove_store_files(path: &Path) -> Result<(), StoreError> {
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let mut p = path.as_os_str().to_owned();
         p.push(suffix);

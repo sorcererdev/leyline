@@ -95,3 +95,36 @@ index on (path, blob) finds the candidates.
 events in that commit, the kind, the address after the event and before it, the
 identifier pairs of `identifiers_changed`, the lineage a `created` was copied from, and
 the score of a guess. `lineage --json` prints them ([`json.md`](json.md)).
+
+## The dependency file
+
+Beside the store is a second SQLite file: the store's file with the extension `deps.db`
+in place of its own (`.git/montjoie/store.deps.db`; beside the file `--store PATH`
+names, the same: `x/store.db` gives `x/store.deps.db`). It holds what an indexer said
+about a tree (design 8.6), and nothing derived from it.
+
+Its one table, `positions`, has a row for each tree indexed under each language: for
+each file the index has a document for, each name's byte range and what the index says
+it is, encoded as bytes. The key of a row is the commit's root tree id, the language,
+the indexer's name and the version it gives, the mode it was run in (`isolated`), and
+the fingerprint of the language's `deps.toml`. Two commits with the same tree share a
+row. The first row stored for a key is kept.
+
+What the index says depends on the tree and the indexer alone, so only a change to that
+key costs an indexer run. The graph of references and the `meaning` of each definition
+depend also on the ignore set and the size limit, which decide the files the engine
+reads; they are derived again on every command and never stored. A failed run stores
+nothing, and the next command runs the indexer again.
+
+The file has its own `application_id` and schema version (`PRAGMA user_version`, now 1).
+When its version is not the engine's, it is deleted and created again; a database that
+is not a dependency file is never touched: the command fails. Nothing that rebuilds the
+store (a new schema version, a new normalisation version, new data files, new lineage
+parameters, a deepened clone) touches this file, so none of those costs an indexer run.
+
+To run the indexer, the tree is exported to `export-<tree id>` in this file's directory,
+with the indexer's scratch directory `scratch-<tree id>` beside it. Both are removed
+before the run if something is there, and afterwards whatever happened.
+
+Like the store, it is a cache: safe to delete at any time. The next command that asks
+for the dependency half runs the indexer again for each tree it needs.

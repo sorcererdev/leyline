@@ -1,15 +1,20 @@
-//! The store: a per-blob cache of extracted definitions behind the `Store` trait.
+//! The store: a per-blob cache of extracted definitions behind the `Store` trait, and
+//! beside it the cache of what indexers said about trees behind `DepsStore`.
 
+mod deps;
 mod lineage;
 mod oid;
 mod sqlite;
+mod sqlite_deps;
 mod sqlite_lineage;
 
 use montjoie_lang::{FileDefs, Hash};
 
+pub use deps::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore};
 pub use lineage::{CommitRecord, Event, EventKind, FileState, LineageId, LineageStore};
 pub use oid::Oid;
 pub use sqlite::SqliteStore;
+pub use sqlite_deps::SqliteDepsStore;
 
 /// The on-disk schema version. A file with any other version is rebuilt. It moves with
 /// any change to the tables or indexes of `sqlite.rs`.

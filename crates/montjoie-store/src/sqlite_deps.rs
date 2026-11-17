@@ -1,0 +1,119 @@
+//! The dependency cache in its own SQLite file beside the store, so that nothing that
+//! rebuilds the store costs an indexer run.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::sqlite::{BUSY_TIMEOUT, enable_wal, read_err, remove_store_files};
+use crate::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore, StoreError};
+
+/// Stamped into every dependency file (`PRAGMA application_id`, "MJDP"): not the
+/// store's, so neither file is taken for the other.
+const APPLICATION_ID: u32 = 0x4D4A_4450;
+
+const SCHEMA: &str = "
+CREATE TABLE positions (
+    tree BLOB NOT NULL,
+    language TEXT NOT NULL,
+    indexer TEXT NOT NULL,
+    version TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    config BLOB NOT NULL,
+    bytes BLOB NOT NULL,
+    PRIMARY KEY (tree, language, indexer, version, mode, config)
+) WITHOUT ROWID;
+";
+
+/// The dependency cache as a SQLite file.
+pub struct SqliteDepsStore {
+    conn: Connection,
+}
+
+impl SqliteDepsStore {
+    /// `store_path` is the lineage store's file; this one is beside it with the extension `deps.db`.
+    pub fn path_beside(store_path: &Path) -> PathBuf {
+        store_path.with_extension("deps.db")
+    }
+
+    /// Opens or creates the file, creating parent directories. A file with another
+    /// schema version is deleted and created again. A database that is not recognisably
+    /// a dependency file (by `application_id`) is never deleted: it is an error.
+    pub fn open(path: &Path) -> Result<SqliteDepsStore, StoreError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut conn = Connection::open(path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        if !is_current(&conn, path)? {
+            drop(conn);
+            remove_store_files(path)?;
+            conn = Connection::open(path)?;
+            conn.busy_timeout(BUSY_TIMEOUT)?;
+        }
+        enable_wal(&conn)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        let tx = rusqlite::Transaction::new(&mut conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tables: i64 = tx.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+        if tables == 0 {
+            tx.execute_batch(SCHEMA)?;
+            tx.pragma_update(None, "application_id", APPLICATION_ID)?;
+            tx.pragma_update(None, "user_version", DEPS_SCHEMA_VERSION)?;
+        }
+        tx.commit()?;
+        Ok(SqliteDepsStore { conn })
+    }
+}
+
+/// Whether the existing file can be used as is. `Ok(false)` means it is a dependency
+/// file of another version and may be recreated; a foreign database is an error.
+fn is_current(conn: &Connection, path: &Path) -> Result<bool, StoreError> {
+    let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+    let app_id: u32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    if app_id != APPLICATION_ID {
+        if tables == 0 && app_id == 0 {
+            return Ok(true); // brand new or empty; `open` creates the schema
+        }
+        return Err(StoreError::Foreign(path.display().to_string()));
+    }
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version == DEPS_SCHEMA_VERSION)
+}
+
+impl DepsStore for SqliteDepsStore {
+    fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT bytes FROM positions WHERE tree = ?1 AND language = ?2 AND indexer = ?3
+                 AND version = ?4 AND mode = ?5 AND config = ?6",
+                params![
+                    key.tree.0,
+                    key.language,
+                    key.indexer,
+                    key.version,
+                    key.mode,
+                    key.config.as_slice()
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(read_err)
+    }
+
+    fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO positions (tree, language, indexer, version, mode, config, bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                key.tree.0,
+                key.language,
+                key.indexer,
+                key.version,
+                key.mode,
+                key.config.as_slice(),
+                bytes
+            ],
+        )?;
+        Ok(())
+    }
+}

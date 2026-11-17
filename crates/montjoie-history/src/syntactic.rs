@@ -34,8 +34,9 @@ pub struct DefAt {
 }
 
 /// Indexable files in path order, and the summary's counts of skipped entries.
-pub(crate) struct LanguageFiles {
-    pub(crate) files: Vec<(TreeFile, &'static Language)>,
+pub struct LanguageFiles {
+    /// Each file and its language.
+    pub files: Vec<(TreeFile, &'static Language)>,
     large: u32,
     non_utf8: u32,
     symlinks: u32,
@@ -45,7 +46,7 @@ pub(crate) struct LanguageFiles {
 
 /// Language files of the commit within the size limit and not ignored, in path order,
 /// and what was skipped.
-pub(crate) fn language_files(
+pub fn language_files(
     repo: &Repo,
     commit: &CommitId,
     options: &Options,
