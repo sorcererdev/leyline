@@ -327,7 +327,7 @@ name is written by what it is:
 | inside a `binds` node | a fixed placeholder |
 | a local | the index of the local's first occurrence in the definition |
 | a reference to definitions | the `meaning` of each target, in the order of their own bytes, so no address decides |
-| a reference to a container | the container's `meaning`, then each implied member's |
+| a reference to a container | the same: the container's `meaning` and each implied member's are targets like any others |
 | outside | the outside symbol's descriptors, without a version |
 | not a definition, or unresolved | its text, as in `shape` |
 
