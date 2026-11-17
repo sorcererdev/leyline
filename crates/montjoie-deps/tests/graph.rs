@@ -271,6 +271,26 @@ fn nothing_at_the_leaf_is_unresolved() {
     assert_eq!(g.totals(), (3, 1));
 }
 
+/// A name inside an import is never unresolved, so it is not counted (design 8.9): the
+/// module below has `os`, `a`, `f` and `g` in imports, and `g` and `x` outside them.
+#[test]
+fn names_inside_imports_are_not_counted() {
+    let tree = [
+        ("a.py", "def f():\n    return 1\n"),
+        ("b.py", "import os\nfrom a import f as g\n\ny = g(x)\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "g", 2), "a.py:f");
+    let g = graph_all(&tree, &fake);
+    // The module's names are those of its imports: none is counted.
+    let module = &g.names[id(&g, "b.py") as usize];
+    assert!(module.written.iter().any(|(_, u)| *u == Use::Binds));
+    assert_eq!((module.names, module.unresolved), (0, 0));
+    // `y` is a definition of its own: `g` and `x`, of which `x` is unresolved.
+    let y = &g.names[id(&g, "b.py:y") as usize];
+    assert_eq!((y.names, y.unresolved), (2, 1));
+    assert_eq!(g.totals(), (2, 1));
+}
+
 #[test]
 fn locals_are_numbered_by_first_occurrence_and_outside_is_kept() {
     let tree = [("a.py", "def g(a, b):\n    return b + a + b + len(a)\n")];
@@ -499,8 +519,8 @@ fn a_reference_by_another_name_is_not_trusted() {
     let names = &g.names[id(&g, "b.py:g") as usize];
     assert_eq!((names.names, names.unresolved, names.distrusted), (2, 1, 1));
     assert_eq!(g.distrusted, 1);
-    // With the module's `a` of `import a`.
-    assert_eq!(g.totals(), (3, 1));
+    // The module's `a` of `import a` is inside an import: not counted.
+    assert_eq!(g.totals(), (2, 1));
 }
 
 #[test]

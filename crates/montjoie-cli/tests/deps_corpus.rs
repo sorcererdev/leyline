@@ -1342,6 +1342,15 @@ fn httpx_release_diff_shows_causes() {
     for l in &lines {
         eprintln!("  {l}");
     }
+    let unattributed = v["through_dependency"]["unattributed"].as_array().unwrap();
+    eprintln!(
+        "  unattributed with a name resolved differently: {} of {}",
+        unattributed
+            .iter()
+            .filter(|u| u["resolves_differently"] == true)
+            .count(),
+        unattributed.len()
+    );
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/corpus-expected/httpx-through-dependency.txt");
     let text = format!("{DEMONSTRATION_HEADER}{}\n", lines.join("\n"));

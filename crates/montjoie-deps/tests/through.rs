@@ -211,13 +211,23 @@ fn deps(
     .unwrap()
 }
 
-/// An affected definition whose address did not change, paired with certainty.
+/// An affected definition whose address did not change, paired with certainty, whose
+/// names resolve alike at the two ends.
 fn at(address: &str, direct: bool) -> Affected {
     Affected {
         address: address.to_string(),
         from: None,
         direct,
         guess: None,
+        resolves_differently: false,
+    }
+}
+
+/// [`at`], unattributed, a name of which resolves differently at the two ends.
+fn differently(address: &str) -> Affected {
+    Affected {
+        resolves_differently: true,
+        ..at(address, false)
     }
 }
 
@@ -378,12 +388,14 @@ fn a_removed_dependency_is_unattributed() {
             refs: &[],
         },
     );
+    // Nothing else changed, but the index has nothing at the call any more: what was a
+    // reference is unresolved, so the engine says a name resolves differently.
     assert_eq!(
         r.through,
         Through {
             total: 1,
             causes: Vec::new(),
-            unattributed: vec![at("b.py:g", false)],
+            unattributed: vec![differently("b.py:g")],
         }
     );
 }
@@ -748,6 +760,7 @@ fn a_guessed_pair_carries_its_score() {
                     from: Some("pkg/a.py:Alpha.flag".to_string()),
                     direct: true,
                     guess,
+                    resolves_differently: false,
                 }]
             )],
             unattributed: Vec::new(),
@@ -1018,12 +1031,14 @@ fn a_definition_linked_only_by_a_changed_module_is_unattributed() {
         r.diff.changed
     );
     assert_eq!(r.deps_b.graph.distrusted, 1);
+    // `f` is a reference at the first end and unresolved at the second: a name resolves
+    // differently.
     assert_eq!(
         r.through,
         Through {
             total: 1,
             causes: Vec::new(),
-            unattributed: vec![at("b.py:g", false)],
+            unattributed: vec![differently("b.py:g")],
         }
     );
 }

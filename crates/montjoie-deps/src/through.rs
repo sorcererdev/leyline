@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use montjoie_history::SemanticDiff;
 
-use crate::{DefId, Graph, TreeDeps};
+use crate::{DefId, Graph, TreeDeps, Use};
 
 /// A definition changed through a dependency.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +25,9 @@ pub struct Affected {
     pub direct: bool,
     /// The score of the guess its pairing rests on, when it rests on one.
     pub guess: Option<f64>,
+    /// Unattributed only: the kinds of its names differ between the two ends (see
+    /// [`through_dependency`]). Always false under a cause.
+    pub resolves_differently: bool,
 }
 
 /// A changed or added definition and the definitions changed through it.
@@ -76,6 +79,13 @@ struct Pair {
 /// walked through; any other target ends the path. A module (a file's definition 0) is
 /// never a cause and is not walked through: a reference to it writes none of its
 /// `meaning`, so a changed module cannot be why a definition's `meaning` differs.
+///
+/// An unattributed definition [`resolves differently`](Affected::resolves_differently)
+/// when what the index made of its names differs in kind between the two ends: the
+/// sequence of what each of its names is ([`Use`] without what it carries), written
+/// then hidden, at `a` is not the one at `b`. The two definitions of a pair have the
+/// same text up to renames, so their names line up; sequences of different lengths
+/// differ.
 pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Through {
     let causes: BTreeSet<&str> = diff
         .changed
@@ -107,6 +117,7 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
             from: (from != address).then(|| from.clone()),
             direct,
             guess: p.guess,
+            resolves_differently: false,
         }
     };
     let mut under: BTreeMap<&str, Vec<Affected>> = BTreeMap::new();
@@ -114,7 +125,20 @@ pub fn through_dependency(a: &TreeDeps, b: &TreeDeps, diff: &SemanticDiff) -> Th
     for (&d, pair) in &affected {
         let found = causes_of(&b.graph, d, &is_cause, &|t| affected.contains_key(&t));
         if found.is_empty() {
-            unattributed.push(entry(pair, false));
+            let kinds = |deps: &TreeDeps, d: DefId| -> Vec<std::mem::Discriminant<Use>> {
+                let names = &deps.graph.names[d as usize];
+                names
+                    .written
+                    .iter()
+                    .map(|(_, u)| u)
+                    .chain(&names.hidden)
+                    .map(std::mem::discriminant)
+                    .collect()
+            };
+            unattributed.push(Affected {
+                resolves_differently: kinds(a, pair.from) != kinds(b, pair.to),
+                ..entry(pair, false)
+            });
         }
         for (cause, direct) in found {
             let cause = b.graph.defs[cause as usize].address.as_str();

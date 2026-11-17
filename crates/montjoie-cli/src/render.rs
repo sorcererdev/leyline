@@ -212,7 +212,7 @@ pub struct DepLanguageJson {
 pub struct ThroughJson {
     pub total: u32,
     pub causes: Vec<CauseJson>,
-    pub unattributed: Vec<AffectedJson>,
+    pub unattributed: Vec<UnattributedJson>,
 }
 
 #[derive(Serialize)]
@@ -229,6 +229,15 @@ pub struct AffectedJson {
     pub from: Option<String>,
     pub direct: bool,
     pub guess: Option<f64>,
+}
+
+/// An entry of `unattributed`: an affected definition, and whether a name of it resolves
+/// differently at the two ends.
+#[derive(Serialize)]
+pub struct UnattributedJson {
+    #[serde(flatten)]
+    pub affected: AffectedJson,
+    pub resolves_differently: bool,
 }
 
 #[derive(Serialize)]

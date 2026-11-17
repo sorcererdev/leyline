@@ -12,7 +12,7 @@ use crate::deps::{
 use crate::index::index_revs;
 use crate::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson, MovedJson,
-    ReorderedJson, ThroughJson, UpdatedJson, clean, json,
+    ReorderedJson, ThroughJson, UnattributedJson, UpdatedJson, clean, json,
 };
 use crate::{Env, Failure};
 
@@ -67,10 +67,13 @@ fn section(out: &mut String, title: &str, rows: &[(String, Option<String>)]) {
     }
 }
 
-/// One affected definition's line under `--all`: its address, where it was, and its
-/// guess.
+/// One affected definition's line under `--all`: its address, where it was, its guess,
+/// and, when unattributed, whether a name of it resolved differently.
 fn affected_line(out: &mut String, d: &Affected) {
-    let line = format!("{}{}", d.address, was(d.from.as_deref(), d.guess));
+    let mut line = format!("{}{}", d.address, was(d.from.as_deref(), d.guess));
+    if d.resolves_differently {
+        line.push_str("  (a name resolved differently)");
+    }
     out.push_str(&format!("    {}\n", clean(&line)));
 }
 
@@ -97,8 +100,17 @@ fn through_section(out: &mut String, t: &Through, all: bool) {
         }
     }
     if !t.unattributed.is_empty() {
+        let differently = t
+            .unattributed
+            .iter()
+            .filter(|d| d.resolves_differently)
+            .count();
+        let of_them = match differently {
+            0 => String::new(),
+            n => format!(" ({n} of them have a name resolved differently at the two ends)"),
+        };
         out.push_str(&format!(
-            "  no changed definition found: {}\n",
+            "  no changed definition found: {}{of_them}\n",
             t.unattributed.len()
         ));
         if all {
@@ -287,7 +299,14 @@ fn through_json(t: Through) -> ThroughJson {
                 definitions: c.definitions.into_iter().map(affected_json).collect(),
             })
             .collect(),
-        unattributed: t.unattributed.into_iter().map(affected_json).collect(),
+        unattributed: t
+            .unattributed
+            .into_iter()
+            .map(|a| UnattributedJson {
+                resolves_differently: a.resolves_differently,
+                affected: affected_json(a),
+            })
+            .collect(),
     }
 }
 

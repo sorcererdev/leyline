@@ -193,7 +193,7 @@ fn diff_lists_a_caller_with_its_cause() {
             "moved": [],
             "references_updated": [],
             "formatting_only_files": 0,
-            "dependency_half": { "languages": [python_ok(5, 1)] },
+            "dependency_half": { "languages": [python_ok(3, 1)] },
             "through_dependency": {
                 "total": 2,
                 "causes": [{
@@ -216,7 +216,7 @@ fn diff_lists_a_caller_with_its_cause() {
          \x20 because a.py:f changed: 2 definitions, 1 of them direct\n\
          References updated only: 0\n\
          Formatting, comments and docs only: 0 files\n\
-         Dependencies: python by scip-python fake 1.0, isolated; 1 of 5 names not resolved.\n"
+         Dependencies: python by scip-python fake 1.0, isolated; 1 of 3 names not resolved.\n"
     );
 }
 
@@ -254,16 +254,62 @@ fn all_lists_the_definitions_under_each_cause() {
                 \x20 because a.py:f changed: 2 definitions, 1 of them direct\n";
     let tail = "References updated only: 0\n\
                 Formatting, comments and docs only: 0 files\n\
-                Dependencies: python by scip-python fake 1.0, isolated; 2 of 8 names not resolved.\n";
+                Dependencies: python by scip-python fake 1.0, isolated; 2 of 4 names not resolved.\n";
+    // `k`'s call of `e` was a reference and is now unresolved: a name of it resolves
+    // differently, which the group's line and its entry say.
+    let group = "  no changed definition found: 1 (1 of them have a name resolved differently \
+                 at the two ends)\n";
     assert_eq!(
         h.run_fake(&["diff", "HEAD~1"], 0).stdout,
-        format!("{head}  no changed definition found: 1\n{tail}")
+        format!("{head}{group}{tail}")
     );
     assert_eq!(
         h.run_fake(&["diff", "HEAD~1", "--all"], 0).stdout,
         format!(
-            "{head}    b.py:g\n    b.py:h\n  no changed definition found: 1\n    c.py:k\n{tail}"
+            "{head}    b.py:g\n    b.py:h\n{group}    c.py:k  (a name resolved differently)\n\
+             {tail}"
         )
+    );
+    let v = parsed(&h.run_fake(&["diff", "HEAD~1", "--json"], 0));
+    assert_eq!(
+        v["through_dependency"]["unattributed"],
+        json!([{
+            "address": "c.py:k", "from": null, "direct": false, "guess": null,
+            "resolves_differently": true
+        }])
+    );
+    // The key is on unattributed entries only.
+    let under = &v["through_dependency"]["causes"][0]["definitions"][0];
+    assert_eq!(under.get("resolves_differently"), None, "{under}");
+}
+
+/// `k`'s `e` is a reference at both ends, to `a.py:e` and then to `d.py:e`, neither of
+/// which changed: its `meaning` differs with no cause, and no name resolves differently.
+#[test]
+fn an_unattributed_definition_whose_names_resolve_alike() {
+    let e1 = "def e():\n    return 1\n";
+    let e2 = "def e():\n    return 2\n";
+    let k = "from a import e\n\n\ndef k():\n    return e()\n";
+    let files = [("a.py", e1), ("d.py", e2), ("c.py", k)];
+    let mut h = History::new();
+    commit(&mut h, "a", &files, &[], &[("c.py", "e", 2, "a.py:e")]);
+    commit(&mut h, "b", &files, &[], &[("c.py", "e", 2, "d.py:e")]);
+    let v = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0));
+    assert_eq!(
+        v["through_dependency"],
+        json!({
+            "total": 1,
+            "causes": [],
+            "unattributed": [{
+                "address": "c.py:k", "from": null, "direct": false, "guess": null,
+                "resolves_differently": false
+            }]
+        })
+    );
+    let human = h.run_fake(&["diff", "HEAD~1", "--all"], 0).stdout;
+    assert!(
+        human.contains("  no changed definition found: 1\n    c.py:k\n"),
+        "{human}"
     );
 }
 
@@ -564,7 +610,7 @@ fn a_language_at_one_end_only_runs_once_and_is_ok() {
                 "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
                 "distrusted": null
             },
-            python_ok(5, 1)
+            python_ok(3, 1)
         ] })
     );
     assert_eq!(
@@ -709,7 +755,7 @@ fn index_deps_runs_for_the_named_revisions_only() {
     assert_eq!(v["commits"], 2);
     assert_eq!(
         v["dependency_half"],
-        json!([{ "commit": head, "languages": [python_ok(5, 1)] }])
+        json!([{ "commit": head, "languages": [python_ok(3, 1)] }])
     );
     // Stored: the diff runs the indexer on the other end only.
     h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
@@ -717,8 +763,8 @@ fn index_deps_runs_for_the_named_revisions_only() {
     let out = h.run_fake(&["index", "HEAD~1", "HEAD", "--deps"], 0);
     assert_eq!(
         out.stdout,
-        "HEAD~1: Dependencies: python by scip-python fake 1.0, isolated; 1 of 5 names not resolved.\n\
-         HEAD: Dependencies: python by scip-python fake 1.0, isolated; 1 of 5 names not resolved.\n"
+        "HEAD~1: Dependencies: python by scip-python fake 1.0, isolated; 1 of 3 names not resolved.\n\
+         HEAD: Dependencies: python by scip-python fake 1.0, isolated; 1 of 3 names not resolved.\n"
     );
     assert_eq!(h.fake_runs(), 2);
     // Without `--deps`, nothing is asked and the JSON is as it was.
@@ -827,7 +873,7 @@ fn make_refs(meaning: &Value) -> Value {
         "names": 5,
         "unresolved": 1,
         "distrusted": 0,
-        "dependency_half": python_ok(13, 6)
+        "dependency_half": python_ok(11, 6)
     })
 }
 
@@ -1073,12 +1119,12 @@ fn a_reference_by_another_name_is_counted() {
     let v = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0));
     assert_eq!(
         v["dependency_half"],
-        json!({ "languages": [python_ok_distrusted(3, 1, 1)] })
+        json!({ "languages": [python_ok_distrusted(1, 1, 1)] })
     );
     let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
     assert!(
         human.ends_with(
-            "Dependencies: python by scip-python fake 1.0, isolated; 1 of 3 names not \
+            "Dependencies: python by scip-python fake 1.0, isolated; 1 of 1 names not \
              resolved, 1 of them because the index pointed at a definition of another name.\n"
         ),
         "{human}"

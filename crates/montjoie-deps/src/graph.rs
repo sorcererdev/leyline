@@ -54,7 +54,9 @@ pub struct DefNames {
     pub written: Vec<(Range<usize>, Use)>,
     /// The names it does not write, in source order.
     pub hidden: Vec<Use>,
-    /// How many names, written or hidden.
+    /// How many names, written or hidden, outside the nodes that bind (design 8.9): a
+    /// name inside an import is never unresolved, so counting it would flatter the share
+    /// resolved.
     pub names: u32,
     /// How many of them are [`Use::Unresolved`].
     pub unresolved: u32,
@@ -272,7 +274,9 @@ fn classify(
                 }
             }
         };
-        out.names += 1;
+        if u != Use::Binds {
+            out.names += 1;
+        }
         if u == Use::Unresolved {
             out.unresolved += 1;
         }
