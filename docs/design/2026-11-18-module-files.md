@@ -88,8 +88,8 @@ agreed with Python's rules on all 1,484 relative imports of the two projects.
 ## 4. Non-goals
 
 - Places Python looks that the tree does not show: `sys.path` changes, `.pth` files,
-  pytest's handling of `conftest`, a script's own directory. An absolute name is looked
-  for from the tree's root. A project laid out under `src/` is not hurt where the
+  pytest's handling of `conftest`. An absolute name is looked for from the importing
+  file's base directory and from the tree's root (6.3). A project laid out under `src/` is not hurt where the
   indexer resolves its imports itself (those modules are defined in the index).
 - Namespace packages (a directory with no `__init__.py`): a module with no file has no
   definition in the engine to refer to.
