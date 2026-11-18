@@ -60,8 +60,21 @@ const PINNED_MISSING: &[(&str, &str)] = &[(
 )];
 
 /// The facts of the httpx re-export fact file the engine is known to miss, as (from,
-/// to): pinned when the file is read from `corpus-expected/`.
-const PINNED_REEXPORT_MISSING: &[(&str, &str)] = &[];
+/// to): pinned when the file is read from `corpus-expected/`. Both are
+/// `httpx.__version__`, a name that is both a sub-module of the package and a constant
+/// imported from that sub-module by name; the index says the name is the module, the
+/// engine trusts a module, and the edge goes to the module `httpx/__version__.py`
+/// instead of the constant. Measured once at the tag `frozen-star`: 57 of 59 found.
+const PINNED_REEXPORT_MISSING: &[(&str, &str)] = &[
+    (
+        "tests/client/test_client.py:test_raw_client_header",
+        "httpx/__version__.py:__version__",
+    ),
+    (
+        "tests/test_asgi.py:test_asgi_headers",
+        "httpx/__version__.py:__version__",
+    ),
+];
 
 /// The seed of the edge sample (design section 9).
 const SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-1\0";
