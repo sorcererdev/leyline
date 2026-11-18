@@ -25,10 +25,13 @@ the bar being X <= max(2, D / 1000). The exit status is 0 whatever the bar.
 
 Nothing of the tree is imported or executed: files are read with `ast` and
 `tokenize`; the level arithmetic is `importlib.util.resolve_name`; modules are
-looked for with `importlib.machinery.FileFinder`, one directory at a time, from the
-tree's root, with source suffixes only. The tree's root is the one place absolute
-names are looked for. Where Python's machinery alone does not settle the answer,
-the oracle declines (`?`).
+looked for with `importlib.machinery.FileFinder`, one directory at a time, with
+source suffixes only. A file's base directory is the nearest directory at or above
+its own that is not a package (holds no `__init__.py`, or failing a source no
+`__init__.pyi`); package names are made from the directories below it. A relative
+name is looked for from the base directory; an absolute one from the base
+directory, then from the tree's root. Where Python's machinery alone does not
+settle the answer, the oracle declines (`?`).
 """
 
 import ast
@@ -271,40 +274,85 @@ class Tree:
             self._sources[rel] = Source(os.path.join(self.root, rel))
         return self._sources[rel]
 
-    def package_of(self, rel):
-        """The importing file's package, its name made from the directories (a
+    def is_package(self, directory):
+        """A directory holding `__init__.py` (or, failing a source, `__init__.pyi`)."""
+        return exact_entry(directory, "__init__.py") or exact_entry(
+            directory, "__init__.pyi"
+        )
+
+    def base_and_package(self, rel):
+        """The importing file's base directory, the nearest directory at or above
+        its own that is not a package (at most the root), and its package, the
+        name made from the directories between the base and the file (a
         package's `__init__` is in its own package; any other file is in the
         package of its directory: either way, the directories)."""
-        return ".".join(rel.split("/")[:-1])
+        directories = rel.split("/")[:-1]
+        cut = len(directories)
+        while cut > 0 and self.is_package(os.path.join(self.root, *directories[:cut])):
+            cut -= 1
+        base = os.path.join(self.root, *directories[:cut])
+        return base, ".".join(directories[cut:])
 
     def file_of(self, importer, level, dotted):
         """The file of the module at `level` with dotted path `dotted`, imported
         from the file `importer`: a path relative to the root, NO_FILE, or
-        UNDECIDED."""
-        package = self.package_of(importer)
+        UNDECIDED. A relative name is looked for from the importing file's base
+        directory; an absolute one from the base directory, then the root."""
+        base, package = self.base_and_package(importer)
         if level and package and not all(map(is_name, package.split("."))):
             return UNDECIDED  # the importing file's package is not importable
         try:
             name = resolve_name("." * level + dotted, package)
         except ImportError:
-            return NO_FILE  # a level above the tree's root
+            return NO_FILE  # a level above the base directory's top-level package
         if not name:
             return NO_FILE
         components = name.split(".")
         if not all(map(is_name, components)):
             return UNDECIDED
-        if level == 0 and components[0] in sys.stdlib_module_names:
+        first = components[0]
+        if level:
+            starts = [base]
+        else:
+            starts = [d for d in dict.fromkeys([base, self.root]) if not self.is_package(d)]
+        if level == 0 and first in sys.stdlib_module_names:
             # Only an absolute name can reach the interpreter's own module (built
             # in, frozen); a relative one is settled by the package's directory.
-            first = components[0]
-            if self._finder(self.root).find_spec(first) is not None:
-                return UNDECIDED
-            if self._stub(self.root, first) is not None:
-                return UNDECIDED
-        found = self._find(components)
+            for start in starts:
+                if self._finder(start).find_spec(first) is not None:
+                    return UNDECIDED
+                if self._stub(start, first) is not None:
+                    return UNDECIDED
+        start = self._start(starts, first)
+        if start is None or start == UNDECIDED:
+            return NO_FILE if start is None else UNDECIDED
+        found = self._find(components, start)
         if found is None or found == UNDECIDED:
             return NO_FILE if found is None else UNDECIDED
         return os.path.relpath(found, self.root).replace(os.sep, "/")
+
+    def _start(self, starts, first):
+        """The directory, of `starts` in order, the first part is looked for from:
+        the first where it is a module or a regular package (Python prefers one in
+        a later path entry to a namespace portion in an earlier one); else the one
+        place where it is a namespace package or a stub (two such: not decided);
+        else the first, where nothing will be found."""
+        regular, anything = [], []
+        for start in starts:
+            if compiled_beside(start, first):
+                return UNDECIDED
+            spec = self._finder(start).find_spec(first)
+            if spec is not None and spec.has_location:
+                regular.append(start)
+            if spec is not None or self._stub(start, first) is not None:
+                anything.append(start)
+        if regular:
+            return regular[0]
+        if len(anything) > 1:
+            return UNDECIDED
+        if anything:
+            return anything[0]
+        return starts[0] if starts else None
 
     def _finder(self, directory):
         if directory not in self._finders:
@@ -313,10 +361,9 @@ class Tree:
             )
         return self._finders[directory]
 
-    def _find(self, components):
-        """Component by component from the root, one directory at a time: a path,
-        None for no file, or UNDECIDED."""
-        directory = self.root
+    def _find(self, components, directory):
+        """Component by component from `directory`, one directory at a time: a
+        path, None for no file, or UNDECIDED."""
         for index, component in enumerate(components):
             last = index == len(components) - 1
             if compiled_beside(directory, component):
