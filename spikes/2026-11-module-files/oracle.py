@@ -288,9 +288,11 @@ class Tree:
         components = name.split(".")
         if not all(map(is_name, components)):
             return UNDECIDED
-        if components[0] in sys.stdlib_module_names:
+        if level == 0 and components[0] in sys.stdlib_module_names:
+            # Only an absolute name can reach the interpreter's own module (built
+            # in, frozen); a relative one is settled by the package's directory.
             if self._finder(self.root).find_spec(components[0]) is not None:
-                return UNDECIDED  # the interpreter may own it (built in, frozen)
+                return UNDECIDED
         found = self._find(components)
         if found is None or found == UNDECIDED:
             return NO_FILE if found is None else UNDECIDED
