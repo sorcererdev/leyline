@@ -590,3 +590,53 @@ fn alias_groups_are_the_names_of_each_as_clause() {
     let dotted = "import a.b as c\n";
     assert_eq!(alias_texts(dotted, &alias), [["a", "b", "c"]]);
 }
+
+#[test]
+fn import_statements_lists_each_import_once() {
+    let binds: Vec<String> = [
+        "import_statement",
+        "import_from_statement",
+        "future_import_statement",
+    ]
+    .map(String::from)
+    .to_vec();
+    let star = vec!["wildcard_import".to_string()];
+    let src = "import os\nfrom a import f as g, h\nfrom b import *\n\ndef run():\n    import json\n    return json\n\ntry:\n    from c import k\nexcept ImportError:\n    pass\n";
+    let p = parsed(src);
+    let statements = p.import_statements(&binds, &star).unwrap();
+    let ranges: Vec<&str> = statements.iter().map(|s| &src[s.range.clone()]).collect();
+    assert_eq!(
+        ranges,
+        [
+            "import os",
+            "from a import f as g, h",
+            "from b import *",
+            "import json",
+            "from c import k"
+        ]
+    );
+    let stars: Vec<bool> = statements.iter().map(|s| s.star).collect();
+    assert_eq!(stars, [false, false, true, false, false]);
+    let names: Vec<Vec<&str>> = statements
+        .iter()
+        .map(|s| s.names.iter().map(|r| &src[r.clone()]).collect())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            vec!["os"],
+            vec!["a", "f", "g", "h"],
+            vec!["b"],
+            vec!["json"],
+            vec!["c", "k"]
+        ]
+    );
+    let run = index_of(&p, "run");
+    let owners: Vec<usize> = statements.iter().map(|s| s.owner).collect();
+    assert_eq!(owners, [0, 0, 0, run, 0]);
+    assert!(p.import_statements(&[], &star).unwrap().is_empty());
+    // With `star` empty, no statement is a star import.
+    let none = p.import_statements(&binds, &[]).unwrap();
+    assert_eq!(none.len(), 5);
+    assert!(none.iter().all(|s| !s.star));
+}

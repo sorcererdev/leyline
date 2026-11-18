@@ -29,6 +29,20 @@ pub struct ParsedFile<'s> {
     budget: Budget,
 }
 
+/// One node of a file whose kind is in `binds`: an import statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportStatement {
+    /// The bytes of the node.
+    pub range: Range<usize>,
+    /// The innermost definition whose own nodes hold it: 0 for the module's top level,
+    /// wherever it sits there; a function's index for an import inside the function.
+    pub owner: usize,
+    /// It holds a node of a kind in `star`.
+    pub star: bool,
+    /// Its identifier leaves, in source order.
+    pub names: Vec<Range<usize>>,
+}
+
 /// One of a definition's nodes: its id, by which it is found again in the tree, and
 /// its byte range, which says where to look.
 pub(crate) struct NodeAt {
@@ -292,6 +306,43 @@ impl<'s> ParsedFile<'s> {
         Ok(groups)
     }
 
+    /// Every node of the file of a kind in `binds`, in source order, whichever
+    /// definition it belongs to; a node inside another such node is not listed. Empty
+    /// when `binds` is; with `star` empty no statement is a star import.
+    pub fn import_statements(
+        &self,
+        binds: &[String],
+        star: &[String],
+    ) -> Result<Vec<ImportStatement>, OverBudget> {
+        let meter = Meter::new(self.budget.restarted());
+        meter.check()?;
+        let mut statements = Vec::new();
+        if binds.is_empty() {
+            return Ok(statements);
+        }
+        let root = self.tree.root_node();
+        let mut cursor = root.walk();
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            meter.tick()?;
+            if binds.iter().any(|k| k == node.kind()) {
+                let range = node.byte_range();
+                statements.push(ImportStatement {
+                    // A node starts inside the file; were one empty at its end, the
+                    // module's top level holds it.
+                    owner: self.owner_of(range.start).unwrap_or(0),
+                    star: holds_kind(node, star, &meter)?,
+                    names: alias_leaves(node, &self.lang.config.identifiers, &meter)?,
+                    range,
+                });
+                continue;
+            }
+            let children: Vec<Node> = node.children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        Ok(statements)
+    }
+
     /// The byte ranges of definition `index`'s own-name nodes and of the names its
     /// attached nodes give, in source order, whether or not its kind is in `keep_name`;
     /// empty for a module. `None` if there is no
@@ -403,6 +454,23 @@ impl<'s> ParsedFile<'s> {
         };
         f(&walker, &meter).map(Some)
     }
+}
+
+/// Whether `node` or a node inside it has a kind in `kinds`.
+fn holds_kind(node: Node, kinds: &[String], meter: &Meter) -> Result<bool, OverBudget> {
+    if kinds.is_empty() {
+        return Ok(false);
+    }
+    let mut cursor = node.walk();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        meter.tick()?;
+        if kinds.iter().any(|k| k == n.kind()) {
+            return Ok(true);
+        }
+        stack.extend(n.children(&mut cursor));
+    }
+    Ok(false)
 }
 
 /// The byte ranges of the identifier leaves inside `node`, in source order; a leaf the

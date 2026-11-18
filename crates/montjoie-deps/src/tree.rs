@@ -425,13 +425,7 @@ fn derive(
         .map(|((path, _), parsed)| TreeFile { path, parsed })
         .collect();
     let derived = (|| {
-        let graph = graph(
-            &tree,
-            positions,
-            &config.binds,
-            &config.alias,
-            &config.implied_members,
-        )?;
+        let graph = graph(&tree, positions, config.rules())?;
         let plain = meanings(&tree, &graph, &config.binds, None)?;
         // Only names written as text are rewritten: renamed modules alone change no hash.
         let renamed = match renames.filter(|r| !r.names.is_empty()) {

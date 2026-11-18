@@ -90,6 +90,21 @@ pub struct Graph {
     by_address: BTreeMap<String, DefId>,
 }
 
+/// What the language's data says the graph needs.
+#[derive(Clone, Copy, Debug)]
+pub struct Rules<'a> {
+    /// Node kinds that bind names without using them.
+    pub binds: &'a [String],
+    /// Node kinds of an import alias.
+    pub alias: &'a [String],
+    /// Node kinds of a star import.
+    pub star: &'a [String],
+    /// What separates the parts of a module's name (`ModuleRule::separator`).
+    pub separator: &'a str,
+    /// Members a class has without defining them.
+    pub implied_members: &'a [String],
+}
+
 /// The graph of `files`, by what `positions` says, in any order of `files`: the
 /// definitions are ordered by path then index, and [`GraphDef::file`] says where in
 /// `files` each one's file is. Paths are distinct.
@@ -108,14 +123,15 @@ pub struct Graph {
 /// When several names of `positions` have exactly a leaf's range, the first of them in
 /// the order of `positions` (by what they are) is the one taken.
 /// A reference to a container that is kept also refers to its direct members whose own
-/// name is in `implied_members`.
-pub fn graph(
-    files: &[TreeFile],
-    positions: &Positions,
-    binds: &[String],
-    alias: &[String],
-    implied_members: &[String],
-) -> Result<Graph, OverBudget> {
+/// name is in `implied_members`. `binds`, `alias` and `implied_members` are those of
+/// `rules`; its `star` and `separator` are not read.
+pub fn graph(files: &[TreeFile], positions: &Positions, rules: Rules) -> Result<Graph, OverBudget> {
+    let Rules {
+        binds,
+        alias,
+        implied_members,
+        ..
+    } = rules;
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&f| files[f].path);
     let mut defs = Vec::new();

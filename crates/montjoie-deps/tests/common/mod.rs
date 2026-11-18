@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use montjoie_deps::{Columns, Index, ModuleRule, Positions, TreeFile, positions};
+use montjoie_deps::{Columns, Index, ModuleRule, Positions, Rules, TreeFile, positions};
 use montjoie_lang::{Budget, Language, ParsedFile, parse_file};
 
 pub fn python() -> &'static Language {
@@ -67,6 +67,27 @@ pub fn alias() -> Vec<String> {
 /// The members a reference to a container implies, as the Python data file states them.
 pub fn implied_members() -> Vec<String> {
     ["__init__", "__new__"].map(String::from).to_vec()
+}
+
+/// The node kinds of a star import, as the Python data file states them.
+pub fn star() -> Vec<String> {
+    vec!["wildcard_import".to_string()]
+}
+
+/// The lists `graph` reads, as the Python data file states them. They live for the
+/// test binary, so the value can be passed anywhere.
+pub fn rules() -> Rules<'static> {
+    use std::sync::OnceLock;
+    static LISTS: OnceLock<[Vec<String>; 4]> = OnceLock::new();
+    let [binds, alias, star, implied_members] =
+        LISTS.get_or_init(|| [binds(), alias(), star(), implied_members()]);
+    Rules {
+        binds,
+        alias,
+        star,
+        separator: ".",
+        implied_members,
+    }
 }
 
 /// The files of `tree` whose paths are in `read`, in that order, parsed.

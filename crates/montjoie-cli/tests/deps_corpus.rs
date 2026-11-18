@@ -1763,14 +1763,7 @@ fn report_dependency_timings() {
             .collect();
 
         let t = Instant::now();
-        let g = graph(
-            &tree,
-            &positions,
-            &config().binds,
-            &config().alias,
-            &config().implied_members,
-        )
-        .unwrap();
+        let g = graph(&tree, &positions, config().rules()).unwrap();
         build += t.elapsed();
 
         let t = Instant::now();

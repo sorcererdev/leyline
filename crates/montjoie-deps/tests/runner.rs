@@ -88,6 +88,15 @@ fn config_parses_pythons_file() {
     );
     assert_eq!(config.alias, ["aliased_import"]);
     assert_eq!(config.implied_members, ["__init__", "__new__"]);
+    assert_eq!(config.star, ["wildcard_import"]);
+    // `star` is required, like `binds`: left out, the file is refused.
+    let text = montjoie_lang::by_name("python")
+        .unwrap()
+        .deps_toml()
+        .unwrap();
+    let line = "star = [\"wildcard_import\"]\n";
+    assert!(text.contains(line));
+    assert!(DepsConfig::parse(&text.replace(line, "")).is_err());
     let helpers: Vec<(&str, &str)> = config
         .helpers
         .iter()

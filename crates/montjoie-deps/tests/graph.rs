@@ -6,7 +6,7 @@ mod common;
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{DefId, Graph, Place, Positions, Use, What, graph};
 
-use common::{alias, binds, implied_members, parse_read, positions_of, python, tree_files};
+use common::{parse_read, positions_of, python, rules, tree_files};
 
 /// The graph of the files of `tree` whose paths are in `read`, in that order, with what
 /// `fake` says about the whole of `tree`.
@@ -17,14 +17,7 @@ fn graph_of(tree: &[(&str, &str)], fake: &FakeIndex, read: &[&str]) -> Graph {
 /// The graph of the files of `tree` whose paths are in `read`, by `positions`.
 fn graph_with(tree: &[(&str, &str)], positions: &Positions, read: &[&str]) -> Graph {
     let parsed = parse_read(tree, read);
-    graph(
-        &tree_files(&parsed),
-        positions,
-        &binds(),
-        &alias(),
-        &implied_members(),
-    )
-    .expect("unlimited")
+    graph(&tree_files(&parsed), positions, rules()).expect("unlimited")
 }
 
 /// The graph of all of `tree`.

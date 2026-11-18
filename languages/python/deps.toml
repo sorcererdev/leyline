@@ -35,6 +35,9 @@ binds = ["import_statement", "import_from_statement", "future_import_statement"]
 # in `import numpy as np`. Only the two names of one such node are one definition under
 # two names (design 8.3).
 alias = ["aliased_import"]
+# The node kinds of a star import: `*` in `from a import *`. An import statement that
+# holds one binds every name its module exports (star re-exports design, 6.1).
+star = ["wildcard_import"]
 # Members a class has without defining them, called through the class (design 8.4).
 implied_members = ["__init__", "__new__"]
 

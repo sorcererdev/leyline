@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 
-use crate::{Columns, ModuleRule};
+use crate::{Columns, ModuleRule, Rules};
 
 /// What the dependency half knows about one language's indexer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub struct DepsConfig {
     /// Node kinds of an import alias: the two names inside one such node are one
     /// definition under two names (design 8.3).
     pub alias: Vec<String>,
+    /// Node kinds of a star import: an import statement that holds one binds every name
+    /// its module exports. Required, like `binds`.
+    pub star: Vec<String>,
     /// Members a class has without defining them.
     pub implied_members: Vec<String>,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
@@ -79,6 +82,7 @@ struct File {
     export: Vec<String>,
     binds: Vec<String>,
     alias: Vec<String>,
+    star: Vec<String>,
     implied_members: Vec<String>,
     #[serde(default)]
     helpers: Vec<Helper>,
@@ -120,6 +124,7 @@ impl DepsConfig {
             export: file.export,
             binds: file.binds,
             alias: file.alias,
+            star: file.star,
             implied_members: file.implied_members,
             helpers: file.helpers,
             write: file.write,
@@ -129,6 +134,17 @@ impl DepsConfig {
                 files: file.modules.files,
             },
         })
+    }
+
+    /// What the graph needs of this data, borrowed from it.
+    pub fn rules(&self) -> Rules<'_> {
+        Rules {
+            binds: &self.binds,
+            alias: &self.alias,
+            star: &self.star,
+            separator: &self.modules.separator,
+            implied_members: &self.implied_members,
+        }
     }
 
     /// The globs of [`DepsConfig::export`], compiled.

@@ -9,7 +9,7 @@ use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{Place, Positions, TreeFile, What, graph, meanings};
 use montjoie_lang::{Hash, Renames};
 
-use common::{alias, binds, implied_members, parse_read, positions_of, python, tree_files};
+use common::{binds, parse_read, positions_of, python, rules, tree_files};
 
 /// Each definition's address and `meaning`, over the files of `tree` read in the order
 /// `read` gives, under `renames`.
@@ -32,7 +32,7 @@ fn meanings_by(
 ) -> BTreeMap<String, Hash> {
     let parsed = parse_read(tree, read);
     let files = tree_files(&parsed);
-    let g = graph(&files, positions, &binds(), &alias(), &implied_members()).expect("unlimited");
+    let g = graph(&files, positions, rules()).expect("unlimited");
     let hashes = meanings(&files, &g, &binds(), renames).expect("unlimited");
     assert_eq!(hashes.len(), g.defs.len());
     g.defs
@@ -386,14 +386,7 @@ fn other_files_than_the_graphs_are_refused() {
     let fake = FakeIndex::new(python(), &tree);
     let parsed = parse_read(&tree, &["a.py", "b.py"]);
     let files = tree_files(&parsed);
-    let g = graph(
-        &files,
-        &positions_of(&fake.index(), &tree),
-        &binds(),
-        &alias(),
-        &implied_members(),
-    )
-    .expect("unlimited");
+    let g = graph(&files, &positions_of(&fake.index(), &tree), rules()).expect("unlimited");
     let swapped: Vec<TreeFile> = vec![files[1], files[0]];
     let _ = meanings(&swapped, &g, &binds(), None);
 }
