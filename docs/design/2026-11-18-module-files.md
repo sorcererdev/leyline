@@ -1,6 +1,6 @@
 # Which file a module reference means
 
-Design, 18 November 2026. Status: **proposed**, waiting for the owner. It changes
+Design, 18 November 2026. Status: **approved** by the owner on 18 November. It changes
 section 8.3 of `docs/design/2026-11-17-engine-m1-part3-dependency-half.md` (the rule
 that gives a module's symbol a file) and section 13 of
 `docs/design/2026-11-17-star-reexports.md` (items 1, 6 and 10).
@@ -14,10 +14,10 @@ that mentions it, then in each directory above, and failing that takes the one m
 of the tree whose name ends so. It was the best rule available where it lives, in the
 code that reads the index, which has positions and no syntax.
 
-The star re-export review found two wrong answers of that rule, and the owner asked
-for both to be corrected. Measuring them on the two projects found a third, the check
-of this design by a second reader found a fourth, and all four are of one kind: **the name alone does not say where to look.
-The import statement does.**
+The star re-export review found two wrong answers of that rule, and the owner asked for
+both to be corrected. Measuring them on the two projects found a third, the check of
+this design by a second reader found a fourth, and all four are of one kind: **the name
+alone does not say where to look. The import statement does.**
 
 ## 2. What was measured
 
@@ -57,11 +57,11 @@ are looked for):
 | A relative import given the module of that name at the tree's root | 0 | 0 (shown on the probe) |
 
 Out of 814 and 6,270 module references that have no definition in the index and that
-Python's rules decide. The other two rows make no edge today because names inside an import statement
-only bind; they make one as soon as something reads the module there, which the star
-re-export lookup now does, and so does `from .. import models` followed by `models.X`.
-The 25 wrong edges were in the tree part 3 measured; its sample of 100 edges out of
-17,725 did not draw one.
+Python's rules decide. The other two rows make no edge today because names inside an
+import statement only bind; they make one as soon as something reads the module there,
+which the star re-export lookup now does, and so does `from .. import models` followed
+by `models.X`. The 25 wrong edges were in the tree part 3 measured; its sample of 100
+edges out of 17,725 did not draw one.
 
 Where the name is bound by an import statement of the same file, the statement decides
 the file with no exception found: in the part 3 spike a rule that read the statement
@@ -291,11 +291,11 @@ Nothing in the engine changes because of what the comparison shows.
   it; a relative import whose name is also a module the index defines at the root; an
   absolute import the index defines outside the root's reach (it is kept); a local file
   named like a standard-library module, imported absolutely (outside) and relatively
-  (the file); a variable imported from a module of its own name
-  (`from .version import version`); the same name bound by two statements in two
-  functions; a name after a module that is a package, bound by `from . import kit`,
-  with and without a module of that last name defined at the root; a bare name with the star-imported module's symbol; a name nothing binds; a package and
-  a module file of one name.
+  (the file); a variable imported from a module of its own name (`from .version import
+  version`); the same name bound by two statements in two functions; a name after a
+  module that is a package, bound by `from . import kit`, with and without a module of
+  that last name defined at the root; a bare name with the star-imported module's
+  symbol; a name nothing binds; a package and a module file of one name.
 - **The star lookup**: a star import from a parent package with a sibling of the same
   name; the index naming a definition there; every test of that design unchanged.
 - **Stored form**: positions of version 1 are not read as version 2; a module the index
