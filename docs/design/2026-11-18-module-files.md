@@ -162,7 +162,9 @@ separator, levels left out, as the index writes it.
      directory; none, no file. Each as above: by `file` at level 1 or more, and at
      level 0 the index's definition first.
    - It is in a statement with neither (`import a.b.c`): the file the index defines `N`
-     in, else `file(0, the first names of the path, as many as N has)`.
+     in, else `file(0, the first names of the path, as many as N has)`. An alias of such
+     a name (`import a.b.c as d`), reached by following a package's own import, is
+     `file(0, a.b.c)` whatever `N` is (section 13 item 6).
 2. **The name is outside import statements, does not directly follow the separator, and
    its text is bound by an import statement of the file** (an imported name without an
    alias, or an alias; for `import a.b`, `a`): as rule 1 for that imported name. If
@@ -413,4 +415,12 @@ Nothing in the engine changes because of what the comparison shows.
    and its last name found `pkg/utils.py`: the kind of answer this design exists to
    remove. The last name is now taken only where the rest of the name is where the
    package is.
+6. **An alias of a dotted import, re-exported** (from the fix wave's own run). MEASURED:
+   with `import proj.kit.tool as other2` in `proj/reexp.py` and `from .reexp import
+   other2` elsewhere, the index writes at `other2` the symbol of `proj/reexp.py`
+   itself, not of the module the alias names. Following the package's import then
+   reached the dotted case with a name that says nothing about it, and gave
+   `proj/reexp.py`, as the engine before this design did; Python's `other2` is
+   `proj/kit/tool.py`. An alias names the whole dotted path, so that is what it is
+   given.
 
