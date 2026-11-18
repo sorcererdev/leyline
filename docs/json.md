@@ -148,9 +148,10 @@ Then what the dependency half of the definition's language at the revision says 
 The human output gives them after `flags`: `meaning`, then `uses` (definitions, then
 outside symbols) and `used by`, one per line under the label, `-` when none, then
 `names     5, 1 not resolved`, or `names     5, 2 not resolved (1 by another name)` when
-`distrusted` is not 0, `names     5, 1 not resolved (1 resolved by the engine)` when
-`recovered` is not 0, and `(1 by another name, 1 resolved by the engine)` when both are
-not 0. When the half is not there, one line instead:
+`distrusted` is not 0; when `recovered` is not 0, `, 1 resolved by the engine` follows
+(`names     5, 1 not resolved, 1 resolved by the engine`, or `names     5, 2 not
+resolved (1 by another name), 1 resolved by the engine`), outside the brackets, which
+qualify the unresolved count. When the half is not there, one line instead:
 `dependencies: not stored for this commit; run montjoie show --deps, or montjoie index
 --deps REV`, or `dependencies: <reason>` for any other reason. The last line, after the
 normalised text, is the language's `Dependencies:` line as `diff` writes it, whether the

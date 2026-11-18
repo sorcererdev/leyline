@@ -1205,7 +1205,7 @@ fn a_name_the_engine_resolved_is_counted() {
     let human = h.run_fake(&["show", "b.py:g"], 0).stdout;
     assert!(
         human.contains(&format!(
-            "names     {}, {} not resolved (1 resolved by the engine)\n",
+            "names     {}, {} not resolved, 1 resolved by the engine\n",
             show["names"], show["unresolved"]
         )),
         "{human}"

@@ -416,21 +416,19 @@ pub fn show_human(
     out
 }
 
-/// What follows the counts on `show`'s `names` line: ` (1 by another name, 1 resolved
-/// by the engine)`, each part only when its count is not 0, and nothing when both are.
+/// What follows the counts on `show`'s `names` line: ` (1 by another name)` when
+/// `distrusted` is not 0, which qualifies the unresolved count, then `, 1 resolved by
+/// the engine` when `recovered` is not 0, which is not among them; nothing when both
+/// are 0.
 fn names_notes(distrusted: u32, recovered: u32) -> String {
-    let mut notes = Vec::new();
+    let mut notes = String::new();
     if distrusted > 0 {
-        notes.push(format!("{distrusted} by another name"));
+        notes.push_str(&format!(" ({distrusted} by another name)"));
     }
     if recovered > 0 {
-        notes.push(format!("{recovered} resolved by the engine"));
+        notes.push_str(&format!(", {recovered} resolved by the engine"));
     }
-    if notes.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", notes.join(", "))
-    }
+    notes
 }
 
 /// A field whose values go one per line, the first beside the label and the others
@@ -467,13 +465,13 @@ mod tests {
     }
 
     #[test]
-    fn names_notes_follow_the_parenthesis() {
+    fn names_notes_keep_the_engine_s_count_out_of_the_parenthesis() {
         assert_eq!(names_notes(0, 0), "");
         assert_eq!(names_notes(1, 0), " (1 by another name)");
-        assert_eq!(names_notes(0, 1), " (1 resolved by the engine)");
+        assert_eq!(names_notes(0, 1), ", 1 resolved by the engine");
         assert_eq!(
             names_notes(1, 1),
-            " (1 by another name, 1 resolved by the engine)"
+            " (1 by another name), 1 resolved by the engine"
         );
     }
 
