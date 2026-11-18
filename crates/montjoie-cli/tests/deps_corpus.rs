@@ -48,39 +48,26 @@ const SHOWN: usize = 20;
 const PROPERTY_CASES: usize = 5;
 
 /// The facts of the httpx fact file the engine is known to miss, as (from, to): pinned
-/// when the file is read from `corpus-expected/`. These six are the facts the engine
-/// frozen for the measurement of 17 November missed, all of them names that the project
-/// re-exports through a star import and that the indexer points at a definition of
-/// another name (design section 8.3).
-const PINNED_MISSING: &[(&str, &str)] = &[
-    (
-        "tests/models/test_cookies.py:test_cookies_update",
-        "httpx/_models.py:Cookies.set",
-    ),
-    (
-        "tests/test_timeouts.py:test_read_timeout",
-        "httpx/_config.py:Timeout",
-    ),
-    (
-        "tests/models/test_cookies.py:test_cookies",
-        "httpx/_models.py:Cookies",
-    ),
-    (
-        "tests/client/test_queryparams.py:test_client_queryparams_echo",
-        "httpx/_transports/mock.py:MockTransport",
-    ),
-    (
-        "tests/models/test_queryparams.py:test_queryparams",
-        "httpx/_urls.py:QueryParams",
-    ),
-    (
-        "tests/client/test_redirects.py:ConsumeBodyTransport",
-        "httpx/_transports/mock.py:MockTransport",
-    ),
-];
+/// when the file is read from `corpus-expected/`. The engine frozen for the measurement
+/// of 17 November missed six; five of them were names the project re-exports through a
+/// star import, which the indexer points at a definition of another name (design section
+/// 8.3), and are found since the engine looks such names up in the module itself (star
+/// re-export design, section 6). The one left is a method named like a builtin, which
+/// the indexer gives the builtin's symbol.
+const PINNED_MISSING: &[(&str, &str)] = &[(
+    "tests/models/test_cookies.py:test_cookies_update",
+    "httpx/_models.py:Cookies.set",
+)];
+
+/// The facts of the httpx re-export fact file the engine is known to miss, as (from,
+/// to): pinned when the file is read from `corpus-expected/`.
+const PINNED_REEXPORT_MISSING: &[(&str, &str)] = &[];
 
 /// The seed of the edge sample (design section 9).
 const SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-1\0";
+/// The seed of the sample of edges that exist only because of the lookup (star re-export
+/// design, section 8).
+const LOOKUP_SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-2\0";
 const SAMPLE_SIZE: usize = 100;
 
 /// A fixed identity and date for the commits the tests make in their clones.
@@ -377,6 +364,11 @@ struct Counts {
     off_leaf: u32,
     /// Of `unresolved`, the names the index said were definitions of another name.
     distrusted: u32,
+    /// Names the engine resolved itself, and of those the bare names.
+    recovered: u32,
+    recovered_bare: u32,
+    /// Edges that exist only through names the engine resolved itself.
+    lookup_edges: usize,
 }
 
 impl Counts {
@@ -389,6 +381,9 @@ impl Counts {
             unresolved,
             off_leaf: g.off_leaf,
             distrusted: g.distrusted,
+            recovered: g.recovered,
+            recovered_bare: g.recovered_bare,
+            lookup_edges: g.recovered_uses.iter().map(Vec::len).sum(),
         }
     }
 
@@ -396,7 +391,7 @@ impl Counts {
         let share = |n: u64| 100.0 * n as f64 / self.names.max(1) as f64;
         format!(
             "{} definitions, {} edges, {} names, {} unresolved ({:.2}%), off_leaf {} ({:.2}% of names), \
-             distrusted {} ({:.2}% of names)",
+             distrusted {} ({:.2}% of names), recovered {} (bare {}), {} lookup-only edges",
             self.definitions,
             self.edges,
             self.names,
@@ -405,15 +400,29 @@ impl Counts {
             self.off_leaf,
             share(u64::from(self.off_leaf)),
             self.distrusted,
-            share(u64::from(self.distrusted))
+            share(u64::from(self.distrusted)),
+            self.recovered,
+            self.recovered_bare,
+            self.lookup_edges
         )
     }
 }
 
 /// Every edge of the graph, `(from, to)` by address, sorted.
 fn edges(g: &Graph) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = g
-        .uses
+    pairs(g, &g.uses)
+}
+
+/// The edges that exist only through names the engine resolved itself
+/// (`recovered_uses`), `(from, to)` by address, sorted.
+fn lookup_edges(g: &Graph) -> Vec<(String, String)> {
+    pairs(g, &g.recovered_uses)
+}
+
+/// The pairs of `targets` (for each definition, the definitions it uses), by address,
+/// sorted.
+fn pairs(g: &Graph, targets: &[Vec<DefId>]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = targets
         .iter()
         .enumerate()
         .flat_map(|(from, targets)| {
@@ -430,14 +439,14 @@ fn edges(g: &Graph) -> Vec<(String, String)> {
     out
 }
 
-/// The [`SAMPLE_SIZE`] edges with the smallest BLAKE3 hash of the seed, `from`, a zero
+/// The [`SAMPLE_SIZE`] edges with the smallest BLAKE3 hash of `seed`, `from`, a zero
 /// byte and `to`, in that order.
-fn edge_sample(edges: &[(String, String)]) -> Vec<&(String, String)> {
+fn edge_sample<'a>(edges: &'a [(String, String)], seed: &[u8]) -> Vec<&'a (String, String)> {
     let mut hashed: Vec<([u8; 32], &(String, String))> = edges
         .iter()
         .map(|e| {
             let mut h = blake3::Hasher::new();
-            h.update(SAMPLE_SEED);
+            h.update(seed);
             h.update(e.0.as_bytes());
             h.update(b"\0");
             h.update(e.1.as_bytes());
@@ -459,13 +468,13 @@ fn tsv<'a>(edges: impl IntoIterator<Item = &'a (String, String)>) -> String {
         .collect()
 }
 
-/// Writes `<prefix>-edges.tsv` and `<prefix>-edge-sample.tsv` into `dir`.
-fn write_edges(dir: &Path, prefix: &str, g: &Graph) -> usize {
-    let all = edges(g);
-    std::fs::write(dir.join(format!("{prefix}-edges.tsv")), tsv(&all)).unwrap();
+/// Writes `all` as `<prefix>-edges.tsv` and its sample by `seed` as
+/// `<prefix>-edge-sample.tsv` into `dir`: how many edges.
+fn write_edges(dir: &Path, prefix: &str, all: &[(String, String)], seed: &[u8]) -> usize {
+    std::fs::write(dir.join(format!("{prefix}-edges.tsv")), tsv(all)).unwrap();
     std::fs::write(
         dir.join(format!("{prefix}-edge-sample.tsv")),
-        tsv(edge_sample(&all)),
+        tsv(edge_sample(all, seed)),
     )
     .unwrap();
     all.len()
@@ -523,10 +532,11 @@ fn check_hash(path: &Path, name: &str, sums: &str) {
     );
 }
 
-/// The committed hashes of the fact files.
-fn committed_sums() -> String {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected/dependency-facts.sha256");
+/// The committed hashes of fact files: the file `sums` of `corpus-expected/`.
+fn committed_sums(sums: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/corpus-expected")
+        .join(sums);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
@@ -557,6 +567,37 @@ fn fact_report(facts: &[Fact], found: &[bool]) -> Vec<String> {
         })
         .collect();
     lines.push(share_line(found));
+    lines
+}
+
+/// Whether the edge of each fact is among those the graph has only through names the
+/// engine resolved itself (`recovered_uses`).
+fn facts_by_the_engine(g: &Graph, facts: &[Fact]) -> Vec<bool> {
+    facts
+        .iter()
+        .map(|f| match (g.id(&f.from), g.id(&f.to)) {
+            (Some(from), Some(to)) => g.recovered_uses[from as usize].contains(&to),
+            _ => false,
+        })
+        .collect()
+}
+
+/// [`fact_report`] with each fact found by the engine (`by_engine`, a subset of `found`)
+/// marked, then how many of the found are by the engine and how many would be found
+/// without the lookup.
+fn reexport_report(facts: &[Fact], found: &[bool], by_engine: &[bool]) -> Vec<String> {
+    let mut lines = fact_report(facts, found);
+    for (line, &engine) in lines.iter_mut().zip(by_engine) {
+        if engine {
+            line.push_str(", by the engine");
+        }
+    }
+    let n = found.iter().filter(|&&f| f).count();
+    let engine = by_engine.iter().filter(|&&e| e).count();
+    lines.push(format!(
+        "of the {n} found, {engine} by the engine; {} would be found without the lookup",
+        n - engine
+    ));
     lines
 }
 
@@ -683,7 +724,7 @@ fn the_sample_is_the_smallest_hashes_in_order() {
     let edges: Vec<(String, String)> = (0..300)
         .map(|i| (format!("a.py:f{i}"), format!("b.py:g{}", i % 7)))
         .collect();
-    let sample = edge_sample(&edges);
+    let sample = edge_sample(&edges, SAMPLE_SEED);
     assert_eq!(sample.len(), SAMPLE_SIZE);
     let hash = |e: &(String, String)| {
         let mut text = SAMPLE_SEED.to_vec();
@@ -696,6 +737,42 @@ fn the_sample_is_the_smallest_hashes_in_order() {
     all.sort();
     let taken: Vec<[u8; 32]> = sample.iter().map(|e| hash(e)).collect();
     assert_eq!(taken, all[..SAMPLE_SIZE]);
+    // Another seed takes another sample.
+    assert_ne!(edge_sample(&edges, LOOKUP_SAMPLE_SEED), sample);
+}
+
+#[test]
+fn the_reexport_report_tells_the_engines_own_finds() {
+    let facts = parse_facts(MADE_UP_FACTS);
+    let lines = reexport_report(&facts, &[true, true, false], &[true, false, false]);
+    assert_eq!(
+        lines,
+        [
+            "found   httpx/_api.py:get -> httpx/_api.py:request (function called), by the engine",
+            "found   httpx/_client.py:Client.get -> httpx/_client.py:Client.request (method through self)",
+            "MISSING httpx/_api.py:get -> httpx/_api.py:stream (wrong on purpose)",
+            "found 2 of 3 (66.7%); bar 0.90: NOT MET",
+            "of the 2 found, 1 by the engine; 1 would be found without the lookup",
+        ]
+    );
+}
+
+#[test]
+#[should_panic(expected = "the facts missed differ from PINNED_X")]
+fn a_miss_not_pinned_fails() {
+    let facts = parse_facts(MADE_UP_FACTS);
+    assert_missed(&facts, &[true, false, false], &[], "PINNED_X");
+}
+
+#[test]
+fn the_misses_pinned_pass() {
+    let facts = parse_facts(MADE_UP_FACTS);
+    assert_missed(
+        &facts,
+        &[true, true, false],
+        &[("httpx/_api.py:get", "httpx/_api.py:stream")],
+        "PINNED_X",
+    );
 }
 
 /// The fact check on three facts made up for it, two true and one not: `get` calls
@@ -730,7 +807,7 @@ fn dependency_facts_hold() {
         );
         return;
     };
-    check_hash(&path, NAME, &committed_sums());
+    check_hash(&path, NAME, &committed_sums("dependency-facts.sha256"));
     let _lock = heavy();
     let Some(found) = indexer("dependency_facts_hold") else {
         return;
@@ -743,18 +820,236 @@ fn dependency_facts_hold() {
         eprintln!("{l}");
     }
     if committed {
-        let missing: BTreeSet<(&str, &str)> = facts
-            .iter()
-            .zip(&ok)
-            .filter(|(_, ok)| !**ok)
-            .map(|(f, _)| (f.from.as_str(), f.to.as_str()))
-            .collect();
-        let pinned: BTreeSet<(&str, &str)> = PINNED_MISSING.iter().copied().collect();
-        assert_eq!(
-            missing, pinned,
-            "the facts missed differ from PINNED_MISSING"
+        assert_missed(&facts, &ok, PINNED_MISSING, "PINNED_MISSING");
+    }
+}
+
+/// Checks that the facts not found are those of `pinned` (the constant `name`).
+fn assert_missed(facts: &[Fact], found: &[bool], pinned: &[(&str, &str)], name: &str) {
+    let missing: BTreeSet<(&str, &str)> = facts
+        .iter()
+        .zip(found)
+        .filter(|(_, ok)| !**ok)
+        .map(|(f, _)| (f.from.as_str(), f.to.as_str()))
+        .collect();
+    let pinned: BTreeSet<(&str, &str)> = pinned.iter().copied().collect();
+    assert_eq!(missing, pinned, "the facts missed differ from {name}");
+}
+
+#[test]
+#[ignore]
+fn reexport_facts_hold() {
+    const NAME: &str = "httpx-reexport-facts.toml";
+    let Some((path, committed)) = fact_file(NAME, true) else {
+        eprintln!(
+            "reexport_facts_hold: no facts ({NAME} is in neither MONTJOIE_DEPS_FACTS_DIR nor corpus-expected/)"
+        );
+        return;
+    };
+    check_hash(&path, NAME, &committed_sums("reexport-facts.sha256"));
+    let _lock = heavy();
+    let Some(found) = indexer("reexport_facts_hold") else {
+        return;
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
+    let facts = parse_facts(&text);
+    let p = Pinned::new(&found);
+    let ok = facts_found(&p.half.graph, &facts);
+    let by_engine = facts_by_the_engine(&p.half.graph, &facts);
+    for l in reexport_report(&facts, &ok, &by_engine) {
+        eprintln!("{l}");
+    }
+    if committed {
+        assert_missed(
+            &facts,
+            &ok,
+            PINNED_REEXPORT_MISSING,
+            "PINNED_REEXPORT_MISSING",
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// The probe package (star re-export design, section 2)
+
+/// The probe package of the star re-export design, read from the repository.
+fn probe_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spikes/2026-11-star-reexports")
+}
+
+/// Every file under `dir`, by path relative to `root`, in path order.
+fn files_under(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files_under(root, &path, out);
+        } else {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string();
+            out.insert(rel, std::fs::read(&path).unwrap());
+        }
+    }
+}
+
+/// The dependency half of a repository made of the probe package's files, in one commit,
+/// with the repository and the store in `target/deps-corpus/<name>`.
+fn probe_half(name: &str) -> TreeDeps {
+    let dir = work(name);
+    let root = probe_dir();
+    let mut files = BTreeMap::new();
+    files_under(&root, &root, &mut files);
+    assert!(files.contains_key("pkg/__init__.py"), "no probe package");
+    let clone = dir.join("repo");
+    for (path, bytes) in &files {
+        let at = clone.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, bytes).unwrap();
+    }
+    git(&clone, &["init", "--quiet"]);
+    let head = commit_all(&clone, "the probe package");
+    let repo = Repo::discover(&clone).unwrap();
+    let commit = repo.resolve(&head).unwrap();
+    let store = dir.join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    half(&repo, &store, &commit, None)
+}
+
+#[test]
+#[ignore]
+fn the_probe_package_resolves_every_row() {
+    let _lock = heavy();
+    let Some(_) = indexer("the_probe_package_resolves_every_row") else {
+        return;
+    };
+    let h = probe_half("probe");
+    let g = &h.graph;
+    let id = |address: &str| g.id(address).unwrap_or_else(|| panic!("no {address}"));
+    let uses = |address: &str| -> BTreeSet<&str> {
+        g.uses[id(address) as usize]
+            .iter()
+            .map(|&d| g.defs[d as usize].address.as_str())
+            .collect()
+    };
+    let rows: [(&str, &[&str]); 5] = [
+        (
+            "tests/test_attr.py:t",
+            &[
+                "pkg/_a.py:alpha",
+                "pkg/_a.py:beta",
+                "pkg/_a.py:Gamma",
+                "pkg/_a.py:Gamma.run",
+                "pkg/_b.py:delta",
+                "pkg/_b.py:epsilon",
+                "pkg/sub/deep.py:zeta",
+                "pkg/sub/deep.py:eta",
+                "pkg/_c.py:explicit",
+            ],
+        ),
+        (
+            "tests/test_star.py:t",
+            &["pkg/_a.py:beta", "pkg/_b.py:epsilon", "pkg/sub/deep.py:eta"],
+        ),
+        (
+            "tests/test_two_stars.py:t",
+            &[
+                "pkg/_a.py:alpha",
+                "pkg/_a.py:beta",
+                "pkg/_b.py:delta",
+                "pkg/_b.py:epsilon",
+            ],
+        ),
+        (
+            "tests/test_from.py:t",
+            &[
+                "pkg/_a.py:beta",
+                "pkg/_a.py:Gamma",
+                "pkg/_b.py:epsilon",
+                "pkg/sub/deep.py:eta",
+                "pkg/_c.py:explicit",
+            ],
+        ),
+        ("pkg/_d.py:own", &["pkg/_a.py:beta", "pkg/_c.py:explicit"]),
+    ];
+    for (from, expected) in rows {
+        let has = uses(from);
+        let names = &g.names[id(from) as usize];
+        eprintln!(
+            "{from}: uses {has:?}; recovered {} (bare {})",
+            names.recovered, names.recovered_bare
+        );
+        for to in expected {
+            assert!(
+                has.contains(to),
+                "{from} does not use {to}: uses {has:?}; names {names:?}"
+            );
+        }
+    }
+    let star = uses("tests/test_star.py:t");
+    assert!(
+        !star.contains("pkg/__init__.py"),
+        "tests/test_star.py:t uses the module pkg/__init__.py: {star:?}"
+    );
+    let from = &g.names[id("tests/test_from.py:t") as usize];
+    assert_eq!(
+        from.recovered, 0,
+        "tests/test_from.py:t has names the engine resolved itself: {from:?}"
+    );
+    eprintln!(
+        "the probe package: recovered {} (bare {}), {} lookup-only edges",
+        g.recovered,
+        g.recovered_bare,
+        lookup_edges(g).len()
+    );
+}
+
+/// The re-export check on three facts of the probe package made up for it: `beta` used
+/// after `from pkg import *` (the engine resolves it itself), `beta` imported by name
+/// (the index resolves it), and `alpha`, which the star test does not use.
+#[test]
+#[ignore]
+fn the_reexport_check_tells_what_the_engine_resolved() {
+    let _lock = heavy();
+    let Some(_) = indexer("the_reexport_check_tells_what_the_engine_resolved") else {
+        return;
+    };
+    let h = probe_half("probe-facts");
+    let facts = parse_facts(
+        r#"
+[[fact]]
+from = "tests/test_star.py:t"
+to = "pkg/_a.py:beta"
+cite = "tests/test_star.py:5"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/test_from.py:t"
+to = "pkg/_a.py:beta"
+cite = "tests/test_from.py:5"
+kind = "through a re-export or alias"
+
+[[fact]]
+from = "tests/test_star.py:t"
+to = "pkg/_a.py:alpha"
+cite = "tests/test_star.py:5"
+kind = "wrong on purpose"
+"#,
+    );
+    let ok = facts_found(&h.graph, &facts);
+    let by_engine = facts_by_the_engine(&h.graph, &facts);
+    let lines = reexport_report(&facts, &ok, &by_engine);
+    for l in &lines {
+        eprintln!("{l}");
+    }
+    assert_eq!(ok, [true, true, false]);
+    assert_eq!(by_engine, [true, false, false]);
+    assert_eq!(
+        lines[4],
+        "of the 2 found, 1 by the engine; 1 would be found without the lookup"
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1557,9 +1852,31 @@ fn list_edge_sample() {
     };
     let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| work("edges"));
     let p = Pinned::new(&found);
-    let n = write_edges(&out, "httpx", &p.half.graph);
+    let n = write_edges(&out, "httpx", &edges(&p.half.graph), SAMPLE_SEED);
     eprintln!(
         "wrote {n} edges and a sample of {} to {}",
+        SAMPLE_SIZE.min(n),
+        out.display()
+    );
+}
+
+#[test]
+#[ignore]
+fn list_lookup_edge_sample() {
+    let _lock = heavy();
+    let Some(found) = indexer("list_lookup_edge_sample") else {
+        return;
+    };
+    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| work("edges"));
+    let p = Pinned::new(&found);
+    let n = write_edges(
+        &out,
+        "httpx-lookup",
+        &lookup_edges(&p.half.graph),
+        LOOKUP_SAMPLE_SEED,
+    );
+    eprintln!(
+        "wrote {n} lookup-only edges and a sample of {} to {}",
         SAMPLE_SIZE.min(n),
         out.display()
     );
@@ -1621,11 +1938,18 @@ fn second_project_report() {
             "indexed and derived"
         }
     );
-    let n = write_edges(&out, "second", &h.graph);
+    let n = write_edges(&out, "second", &edges(&h.graph), SAMPLE_SEED);
     eprintln!("the second project: wrote {n} edges and a sample");
+    let n = write_edges(
+        &out,
+        "second-lookup",
+        &lookup_edges(&h.graph),
+        LOOKUP_SAMPLE_SEED,
+    );
+    eprintln!("the second project: wrote {n} lookup-only edges and a sample");
     const NAME: &str = "second-dependency-facts.toml";
     if let Some((path, _)) = fact_file(NAME, false) {
-        check_hash(&path, NAME, &committed_sums());
+        check_hash(&path, NAME, &committed_sums("dependency-facts.sha256"));
         let facts = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| toml::from_str::<FactFile>(&text).ok())
