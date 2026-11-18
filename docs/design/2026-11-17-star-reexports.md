@@ -1,6 +1,7 @@
 # The dependency half: names a module re-exports
 
-Date: 17 November 2026. Status: **draft, waiting for the owner's approval**.
+Date: 17 November 2026. Status: **approved by the owner on 17 November 2026**. The plan is
+`docs/plans/2026-11-17-star-reexports.md`.
 
 This is a change to the dependency half described in
 `docs/design/2026-11-17-engine-m1-part3-dependency-half.md` (the part 3 design).
