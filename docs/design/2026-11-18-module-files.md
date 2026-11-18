@@ -36,6 +36,7 @@ MEASURED on 18 November, with `scip-python` 0.6.8 under the engine's recipe.
 | `import celery` (not installed), and `celery` in `celery.thing` | `celery/__init__:`, in the project's own package |
 | `import requests` beside `requests.py`, in a directory that is not a package | a local, not a module |
 | the definition of a `base.py` at the tree's root | `base/__init__:` |
+| `from p import tool`, `from . import tool`, `from .. import tool`, where `p/__init__.py` holds `from .kit import tool`: at `tool`, and at each later `tool` | `` `kit.tool`/__init__: `` in all three files |
 
 So for a relative import the index writes the module's name **without its levels**:
 the parent's `base` and the sibling `base` are the same symbol in one file, and it is
@@ -43,7 +44,9 @@ also the symbol that a module of that name at the tree's root is *defined* under
 module that is not installed is written like a module of the project. And on the Django
 project the reverse also happens: `from .logging import x`, a relative import of the
 project's own file, carries the standard library's symbol. Neither the name nor the
-symbol's package can be relied on.
+symbol's package can be relied on. And a module that a package re-exports by importing
+it carries, wherever it is imported from that package, the name the package's own
+import gave it: a path from the package's directory, not from the importing file's.
 
 **What the engine does with it today**, every module reference of both projects
 compared with Python's import rules (the tree's root as the one place absolute names
@@ -144,9 +147,11 @@ separator, levels left out, as the index writes it.
    - It is an imported name `a` (or its clause with an alias) of a statement that has a
      module or a level. If `N` is the module path followed by `a`, it is the
      sub-module; if `N` is the module path, it is the module (the index writes the
-     module's symbol at a variable imported from it); if `N` is neither, the sub-module
-     if that file exists, else the module. Each as above: by `file` at level 1 or
-     more, and at level 0 the index's definition first.
+     module's symbol at a variable imported from it). If `N` is neither, the module the
+     statement names bound it by an import of its own and the index repeats that
+     import's name (section 13 item 1): the candidate files for `N`, as a path, in the
+     directory of the file the statement's module is; none there, no file. Each as
+     above: by `file` at level 1 or more, and at level 0 the index's definition first.
    - It is in a statement with neither (`import a.b.c`): the file the index defines `N`
      in, else `file(0, the first names of the path, as many as N has)`.
 2. **The name is outside import statements, does not directly follow the separator, and
@@ -156,7 +161,8 @@ separator, levels left out, as the index writes it.
    name's definition or one that contains it; failing that, the first in the file.
 3. **The name directly follows, across the separator, a name that refers to exactly one
    module whose file is a package's, and that package's directory has a candidate file
-   for `N`'s last name** (`kit.tool` after `from . import kit`; `httpx.__version__`):
+   for `N` as a path, or failing that for `N`'s last name** (`kit.tool` after
+   `from . import kit`; `httpx.__version__`; `p.tool` where `p` re-exports `kit.tool`):
    that file. It comes before the index's definition for the reason rule 1 does: the
    index writes such a name without its package.
 4. **The index defines `N`:** that file, as today.
@@ -344,3 +350,20 @@ Nothing in the engine changes because of what the comparison shows.
   of the new data keys.
 - Where in the graph step the six rules sit, and what is computed once per file.
 - How the engine lists its module references for the comparison.
+
+## 13. Corrections made during the build
+
+1. **A module re-exported by a package** (18 November, from the second review of the
+   oracle and a probe). MEASURED: where `p/__init__.py` holds `from .kit import tool`,
+   the index writes `kit.tool` at `tool` in `from p import tool`, in `from . import
+   tool` inside `p`, and in `from .. import tool` below it: the name the package's own
+   import gave the module, a path from the package's directory. Rule 1 as approved
+   gave such a name the package itself, and rule 3 looked only for the last name
+   beside the package. Rule 1's third case and rule 3 now read the name as a path from
+   the package's directory. The rule this design removes (the one module of the tree
+   whose name ends so) happened to find these.
+2. **Where the root is not what Python asks** (from the first review of the oracle). An
+   absolute name that the interpreter owns (`time`, `sys`, `os`) is never the file of
+   that name at the tree's root; rule 1 gives it that file. The oracle declines there.
+   Left: the engine has no list of such names.
+
