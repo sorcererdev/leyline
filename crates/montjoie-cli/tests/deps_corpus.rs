@@ -1536,6 +1536,53 @@ fn the_module_probe_gives_every_row_its_file() {
     }
 }
 
+/// A package that imports its own module by its full name (`from one import utils`),
+/// and a module of it that imports that name from the package, with the real indexer:
+/// the index writes `one.utils` there, a path from no directory, and the package's own
+/// import decides (module-file design, section 13 item 4).
+#[test]
+#[ignore]
+fn a_package_importing_its_own_module_keeps_its_edge() {
+    let _lock = heavy();
+    let Some(found) = indexer("a_package_importing_its_own_module_keeps_its_edge") else {
+        return;
+    };
+    let root = work("own-import-tree");
+    for (path, text) in [
+        ("one/__init__.py", "from one import utils\n"),
+        ("one/utils.py", "def helper():\n    return 1\n"),
+        (
+            "one/a.py",
+            "from . import utils\n\n\ndef f():\n    return utils.helper()\n",
+        ),
+    ] {
+        let at = root.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    let p = probe_repo(&root, &[], "own-import", &[], &found);
+    let refs = module_refs_of(&p.half, &p.files, &p.positions);
+    let rows = listing(&refs, &p.files);
+    for r in &rows {
+        eprint!("{}", r.tsv());
+    }
+    let in_a: Vec<&ListingRow> = rows.iter().filter(|r| r.path == "one/a.py").collect();
+    assert!(
+        !in_a.is_empty(),
+        "no module reference in one/a.py: {rows:?}"
+    );
+    for r in in_a {
+        assert_eq!(r.file, "one/utils.py", "{r:?}");
+    }
+    let g = &p.half.graph;
+    let f = g.id("one/a.py:f").expect("one/a.py:f");
+    let uses: BTreeSet<&str> = g.uses[f as usize]
+        .iter()
+        .map(|&d| g.defs[d as usize].address.as_str())
+        .collect();
+    assert!(uses.contains("one/utils.py"), "one/a.py:f uses {uses:?}");
+}
+
 /// A plain export of httpx's source at the pinned commit, for the oracle: `git archive`
 /// of the corpus clone into `dir`, emptied first.
 fn export_httpx(dir: &Path) {

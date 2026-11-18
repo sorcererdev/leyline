@@ -647,7 +647,7 @@ fn a_module_a_package_re_exports() {
 // Where the old rule walked up the directories, or matched a suffix.
 
 #[test]
-fn an_absolute_name_is_looked_for_from_the_root_only() {
+fn inside_packages_up_to_the_root_an_absolute_name_is_looked_for_from_the_root() {
     // Inside packages up to the root, the base directory is the root.
     let tree = [
         ("pkg/__init__.py", ""),
@@ -673,7 +673,7 @@ fn an_absolute_name_is_looked_for_from_the_root_only() {
 }
 
 #[test]
-fn a_package_is_tried_before_a_module_file_of_its_name() {
+fn a_module_the_index_defines_nowhere_is_a_package_before_a_module_file_of_its_name() {
     let tree = [
         ("k/__init__.py", ""),
         ("k.py", ""),
@@ -682,6 +682,30 @@ fn a_package_is_tried_before_a_module_file_of_its_name() {
     let fake = FakeIndex::new(python(), &tree).outside_module(At("m.py", "k", 2), "k");
     let b = build_all(&tree, &fake);
     assert_eq!(b.targets("m.py:t", "k", 1), strings(&["k/__init__.py"]));
+}
+
+#[test]
+fn a_package_and_a_module_file_of_one_name_the_index_defines_in_both_are_both() {
+    let tree = [
+        ("k/__init__.py", ""),
+        ("k.py", ""),
+        ("m.py", "import k\n\n\ndef t():\n    return k\n"),
+    ];
+    // What the indexer writes when both files exist: `k`, which it defines in both.
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At("m.py", "k", 1), "k")
+        .module(At("m.py", "k", 2), "k");
+    let b = build_all(&tree, &fake);
+    // Today's answer, by the index's definition (rules 1 and 4): both files.
+    let both = strings(&["k.py", "k/__init__.py"]);
+    assert_eq!(b.targets("m.py:t", "k", 1), both);
+    assert_eq!(
+        b.refs_of("m.py"),
+        vec![
+            ("k".to_string(), file("k.py")),
+            ("k".to_string(), file("k.py")),
+        ]
+    );
 }
 
 #[test]
@@ -701,4 +725,333 @@ fn the_graph_is_the_same_in_any_file_order() {
     assert_eq!(edges(&a), edges(&z));
     assert_eq!(a.g.totals(), z.g.totals());
     assert_eq!(a.g.names, z.g.names);
+}
+
+// A package's own import of a name (design 13 items 4 and 5).
+
+#[test]
+fn a_package_imports_its_own_module_by_its_full_name() {
+    let init = "one/__init__.py";
+    let a = "one/a.py";
+    let tree = [
+        (init, "from one import utils\n"),
+        ("one/utils.py", "def helper():\n    return 1\n"),
+        (
+            a,
+            "from . import utils\n\n\ndef f():\n    return utils.helper()\n",
+        ),
+        // What `one.utils` as a path from the package's directory would be.
+        ("one/one/utils.py", "def helper():\n    return 1\n"),
+    ];
+    // The index writes `one.utils`, which it defines in `one/utils.py`, wherever the
+    // package's `utils` is imported.
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At(init, "one", 1), "one")
+        .module(At(init, "utils", 1), "one.utils")
+        .module(At(a, "utils", 1), "one.utils")
+        .module(At(a, "utils", 2), "one.utils")
+        .refer(At(a, "helper", 1), "one/utils.py:helper");
+    let b = build_all(&tree, &fake);
+    assert_eq!(
+        b.refs_of(a),
+        vec![
+            ("utils".to_string(), file("one/utils.py")),
+            ("utils".to_string(), file("one/utils.py")),
+        ]
+    );
+    assert_eq!(
+        b.targets("one/a.py:f", "utils", 1),
+        strings(&["one/utils.py"])
+    );
+    assert_eq!(
+        b.uses("one/a.py:f"),
+        strings(&["one/utils.py", "one/utils.py:helper"])
+    );
+}
+
+#[test]
+fn a_package_re_exports_another_packages_module() {
+    let tree = [
+        ("p/__init__.py", "from q import kit\n"),
+        ("q/__init__.py", ""),
+        ("q/kit.py", "def run():\n    return 1\n"),
+        (
+            "p/user.py",
+            "from . import kit\n\n\ndef f():\n    return kit.run()\n",
+        ),
+        ("p/sub/__init__.py", ""),
+        (
+            "p/sub/deep.py",
+            "from .. import kit\n\n\ndef f():\n    return kit.run()\n",
+        ),
+        // What `q.kit` as a path from the package's directory would be.
+        ("p/q/kit.py", "def run():\n    return 1\n"),
+    ];
+    // The index writes `q.kit`, which it defines in `q/kit.py`.
+    let mut fake = FakeIndex::new(python(), &tree)
+        .module(At("p/__init__.py", "q", 1), "q")
+        .module(At("p/__init__.py", "kit", 1), "q.kit");
+    for path in ["p/user.py", "p/sub/deep.py"] {
+        fake = fake
+            .module(At(path, "kit", 1), "q.kit")
+            .module(At(path, "kit", 2), "q.kit")
+            .refer(At(path, "run", 1), "q/kit.py:run");
+    }
+    let b = build_all(&tree, &fake);
+    for path in ["p/user.py", "p/sub/deep.py"] {
+        assert_eq!(
+            b.refs_of(path),
+            vec![
+                ("kit".to_string(), file("q/kit.py")),
+                ("kit".to_string(), file("q/kit.py")),
+            ],
+            "{path}"
+        );
+        let f = format!("{path}:f");
+        assert_eq!(b.targets(&f, "kit", 1), strings(&["q/kit.py"]));
+        assert_eq!(b.uses(&f), strings(&["q/kit.py", "q/kit.py:run"]));
+    }
+}
+
+#[test]
+fn a_project_below_the_root_re_exports_another_packages_module() {
+    let manage = "backend/manage.py";
+    let tree = [
+        ("backend/p/__init__.py", "from q import kit\n"),
+        ("backend/q/__init__.py", ""),
+        ("backend/q/kit.py", "def run():\n    return 1\n"),
+        (
+            manage,
+            "import p\nfrom p import kit\n\n\ndef m():\n    return p.kit.run(), kit.run()\n",
+        ),
+        // What `q.kit` as a path from the package's directory would be.
+        ("backend/p/q/kit.py", "def run():\n    return 1\n"),
+    ];
+    // The index writes `q.kit`, which it defines nowhere (it defines `backend.q.kit`).
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At(manage, "p", 1), "backend/p/__init__.py")
+        .refer(At(manage, "p", 2), "backend/p/__init__.py")
+        .refer(At(manage, "p", 3), "backend/p/__init__.py")
+        .module(At(manage, "kit", 1), "q.kit")
+        .module(At(manage, "kit", 2), "q.kit")
+        .module(At(manage, "kit", 3), "q.kit");
+    let b = build_all(&tree, &fake);
+    let kit = strings(&["backend/q/kit.py"]);
+    // After the package (rule 3), and imported from it (rule 1).
+    assert_eq!(b.targets("backend/manage.py:m", "kit", 1), kit);
+    assert_eq!(b.targets("backend/manage.py:m", "kit", 2), kit);
+    for (text, file) in b.refs_of(manage) {
+        if text == "kit" {
+            assert_eq!(file.as_deref(), Some("backend/q/kit.py"));
+        }
+    }
+}
+
+#[test]
+fn a_package_re_exports_a_parents_module() {
+    let c = "mypkg/sub/c.py";
+    let d = "mypkg/d.py";
+    let tree = [
+        ("mypkg/__init__.py", ""),
+        ("mypkg/util/__init__.py", ""),
+        ("mypkg/util/helper_mod.py", "def hm():\n    return 1\n"),
+        ("mypkg/sub/__init__.py", "from ..util import helper_mod\n"),
+        (
+            c,
+            "from . import helper_mod\n\n\ndef f():\n    return helper_mod.hm()\n",
+        ),
+        (
+            d,
+            "from .sub import helper_mod\nfrom . import sub\n\n\n\
+             def f():\n    return helper_mod.hm()\n\n\n\
+             def g():\n    return sub.helper_mod.hm()\n",
+        ),
+        // What `util.helper_mod` as a path from the package's directory would be.
+        ("mypkg/sub/util/__init__.py", ""),
+        ("mypkg/sub/util/helper_mod.py", "def hm():\n    return 1\n"),
+    ];
+    // The index writes `util.helper_mod`, the name the package's own import gave the
+    // module, which it defines nowhere; and `sub` without its level.
+    let mut fake = FakeIndex::new(python(), &tree)
+        .module(
+            At("mypkg/sub/__init__.py", "helper_mod", 1),
+            "util.helper_mod",
+        )
+        .module(At(c, "helper_mod", 1), "util.helper_mod")
+        .module(At(c, "helper_mod", 2), "util.helper_mod");
+    for n in 1..=3 {
+        fake = fake
+            .module(At(d, "helper_mod", n), "util.helper_mod")
+            .module(At(d, "sub", n), "sub");
+    }
+    let b = build_all(&tree, &fake);
+    let helper = strings(&["mypkg/util/helper_mod.py"]);
+    assert_eq!(b.targets("mypkg/sub/c.py:f", "helper_mod", 1), helper);
+    assert_eq!(b.targets("mypkg/d.py:f", "helper_mod", 1), helper);
+    // After the package (rule 3).
+    assert_eq!(
+        b.targets("mypkg/d.py:g", "sub", 1),
+        strings(&["mypkg/sub/__init__.py"])
+    );
+    assert_eq!(b.targets("mypkg/d.py:g", "helper_mod", 1), helper);
+    for path in [c, d] {
+        for (text, file) in b.refs_of(path) {
+            if text == "helper_mod" {
+                assert_eq!(file.as_deref(), Some("mypkg/util/helper_mod.py"), "{path}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chain_of_two_re_exports() {
+    let tree = [
+        ("a/__init__.py", "from b import tool\n"),
+        ("b/__init__.py", "from .kit import tool\n"),
+        ("b/kit/__init__.py", ""),
+        ("b/kit/tool.py", ""),
+        (
+            "u.py",
+            "from a import tool\nimport a\n\n\ndef t():\n    return tool, a.tool\n",
+        ),
+        // What `kit.tool` as a path from the first package's directory would be.
+        ("a/kit/__init__.py", ""),
+        ("a/kit/tool.py", ""),
+    ];
+    // The index writes the name the last package's import gave the module.
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("u.py", "a", 2), "a/__init__.py")
+        .refer(At("u.py", "a", 3), "a/__init__.py")
+        .module(At("u.py", "tool", 1), "kit.tool")
+        .module(At("u.py", "tool", 2), "kit.tool")
+        .module(At("u.py", "tool", 3), "kit.tool");
+    let b = build_all(&tree, &fake);
+    let tool = strings(&["b/kit/tool.py"]);
+    assert_eq!(b.targets("u.py:t", "tool", 1), tool);
+    // After the package (rule 3).
+    assert_eq!(b.targets("u.py:t", "tool", 2), tool);
+    for (text, file) in b.refs_of("u.py") {
+        if text == "tool" {
+            assert_eq!(file.as_deref(), Some("b/kit/tool.py"));
+        }
+    }
+}
+
+#[test]
+fn a_cycle_of_re_exports_has_no_file() {
+    let tree = [
+        ("a/__init__.py", "from b import tool\n"),
+        ("b/__init__.py", "from a import tool\n"),
+        (
+            "u.py",
+            "from a import tool\nimport a\n\n\ndef t():\n    return tool, a.tool\n",
+        ),
+        // What `kit.tool` as a path from either package's directory would be.
+        ("a/kit/__init__.py", ""),
+        ("a/kit/tool.py", ""),
+        ("b/kit/__init__.py", ""),
+        ("b/kit/tool.py", ""),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("u.py", "a", 2), "a/__init__.py")
+        .refer(At("u.py", "a", 3), "a/__init__.py")
+        .module(At("u.py", "tool", 1), "kit.tool")
+        .module(At("u.py", "tool", 2), "kit.tool")
+        .module(At("u.py", "tool", 3), "kit.tool");
+    let b = build_all(&tree, &fake);
+    assert_eq!(b.use_at("u.py:t", "tool", 1), outside(HERE, "kit.tool"));
+    // After the package: its own import decides, though it gives no file, and the
+    // package's directory is not asked.
+    assert_eq!(b.use_at("u.py:t", "tool", 2), outside(HERE, "kit.tool"));
+    assert_eq!(b.uses("u.py:t"), strings(&["a/__init__.py"]));
+    for (text, file) in b.refs_of("u.py") {
+        if text == "tool" {
+            assert_eq!(file, None);
+        }
+    }
+}
+
+/// `pkg`, with a `utils.py` and a `futures.py` of its own, binds `utils` and `futures`
+/// by `binds`; a user reads `pkg.utils`, `pkg.futures` and an imported `utils`, at
+/// which the index writes the standard library's `email.utils` and
+/// `concurrent.futures`.
+fn standard_library_in_a_package(binds: &'static str) -> Built<'static> {
+    let user = "user.py";
+    let tree = vec![
+        ("pkg/__init__.py", binds),
+        ("pkg/futures.py", "def mine_too():\n    return 1\n"),
+        ("pkg/utils.py", "def mine():\n    return 1\n"),
+        (
+            user,
+            "import pkg\nfrom pkg import utils\n\n\n\
+             def a():\n    return pkg.utils.formatdate()\n\n\n\
+             def b():\n    return pkg.futures.Future()\n\n\n\
+             def c():\n    return utils.formatdate()\n",
+        ),
+    ];
+    let mut fake = FakeIndex::new(python(), &tree)
+        .outside_module(At(user, "futures", 1), "concurrent.futures");
+    for n in 1..=3 {
+        fake = fake
+            .refer(At(user, "pkg", n), "pkg/__init__.py")
+            .outside_module(At(user, "utils", n), "email.utils");
+    }
+    build_all(&tree, &fake)
+}
+
+#[test]
+fn a_standard_library_sub_module_is_not_a_package_file() {
+    // With the package's import (its own import decides: rule 3's first step), and
+    // with the names bound by something that is no import (rule 3's last name is not
+    // taken across packages).
+    for binds in [
+        "from email import utils\nfrom concurrent import futures\n",
+        "utils = None\nfutures = None\n",
+    ] {
+        let b = standard_library_in_a_package(binds);
+        let utils = outside(ELSEWHERE, "email.utils");
+        assert_eq!(b.use_at("user.py:a", "utils", 1), utils, "{binds}");
+        assert_eq!(
+            b.use_at("user.py:b", "futures", 1),
+            outside(ELSEWHERE, "concurrent.futures"),
+            "{binds}"
+        );
+        assert_eq!(b.use_at("user.py:c", "utils", 1), utils, "{binds}");
+        for f in ["user.py:a", "user.py:b", "user.py:c"] {
+            let uses = b.uses(f);
+            assert!(
+                !uses
+                    .iter()
+                    .any(|u| u.starts_with("pkg/utils.py") || u.starts_with("pkg/futures.py")),
+                "{binds}: {f} uses {uses:?}"
+            );
+        }
+        for (text, file) in b.refs_of("user.py") {
+            if text == "utils" || text == "futures" {
+                assert_eq!(file, None, "{binds}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_last_name_is_taken_where_the_rest_of_the_name_is_the_package() {
+    // `apps.y` after the package `backend/apps`, which binds no `y`: the rest of the
+    // name, `apps`, is where the package is.
+    let views = "backend/views.py";
+    let tree = [
+        ("backend/apps/__init__.py", ""),
+        ("backend/apps/y.py", "def z():\n    pass\n"),
+        (views, "import apps\n\n\ndef t():\n    return apps.y.z()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At(views, "apps", 1), "backend/apps/__init__.py")
+        .refer(At(views, "apps", 2), "backend/apps/__init__.py")
+        .module(At(views, "y", 1), "apps.y")
+        .refer(At(views, "z", 1), "backend/apps/y.py:z");
+    let b = build_all(&tree, &fake);
+    assert_eq!(
+        b.targets("backend/views.py:t", "y", 1),
+        strings(&["backend/apps/y.py"])
+    );
 }

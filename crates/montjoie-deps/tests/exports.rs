@@ -953,7 +953,8 @@ const JSON_BESIDE: [(&str, &str); 3] = [
 
 #[test]
 fn a_star_imported_module_outside_the_repository_is_not_a_local_file() {
-    // An absolute name the index does not define is looked for from the root only.
+    // An absolute name the index does not define is looked for from the base directory,
+    // here the root, and then the root: not beside the importing file.
     let l = through_pkg(
         &JSON_BESIDE,
         "T",

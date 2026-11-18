@@ -303,15 +303,6 @@ fn build<'a>(
             });
         }
     }
-    let targets = Targets::of(
-        files,
-        &order,
-        &first,
-        &defs,
-        implied_members,
-        separator,
-        module_files,
-    );
     let by_path: BTreeMap<&str, &[NameAt]> = positions
         .files
         .iter()
@@ -325,12 +316,28 @@ fn build<'a>(
         let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, file.parsed.source());
         of_files.push((statements, aliases));
     }
-    // What each file's import statements name, once per file.
+    // What each file's import statements name, once per file, every file's before any
+    // is asked: rule 1 follows a module's own import of a name into another file.
     let imports: Vec<Imports> = order
         .iter()
         .zip(&of_files)
         .map(|(&f, (statements, _))| Imports::of(statements, files[f].parsed.source(), separator))
         .collect();
+    let imports_by_path: BTreeMap<&str, &Imports> = order
+        .iter()
+        .zip(&imports)
+        .map(|(&f, imports)| (files[f].path, imports))
+        .collect();
+    let targets = Targets::of(
+        files,
+        &order,
+        &first,
+        &defs,
+        implied_members,
+        separator,
+        module_files,
+        &imports_by_path,
+    );
     let mut exports = Exports::new();
     for ((&f, (statements, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
         let file = files[f];
@@ -550,17 +557,35 @@ impl FileContext<'_, '_> {
         if let Some(module) = follows
             && let Some(dir) = package_dir(targets.path(module), targets.candidates)
         {
-            let last = n.rsplit(targets.separator).next().unwrap_or(n);
-            let found = file_in(dir, n, targets.separator, targets.candidates, |p| {
-                targets.module(p)
-            })
-            .or_else(|| {
-                file_in(dir, last, targets.separator, targets.candidates, |p| {
-                    targets.module(p)
-                })
-            });
-            if let Some(found) = found {
-                return BTreeSet::from([found]);
+            let package = targets.path(module);
+            match targets.top_level_binding(package, text) {
+                // The package's own import of the name decides (section 13 item 4). One
+                // that gives no file ends this rule: the package's directory is not
+                // asked for a name the package imports from elsewhere.
+                Some(named) => {
+                    let found = targets.resolved(&named, n, defined, package);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                }
+                None => {
+                    let has = |p: &str| targets.module(p);
+                    let (separator, candidates) = (targets.separator, targets.candidates);
+                    // `n` as a path in the package's directory, else its last name
+                    // there, only where the rest of `n` is where the package is (section
+                    // 13 item 5; a name of one name is its own last name, asked first).
+                    // This is what stops `email.utils` after a package that has a
+                    // `utils.py` and binds `utils` other than by an import.
+                    let found = file_in(dir, n, separator, candidates, has).or_else(|| {
+                        let (rest, last) = n.rsplit_once(separator)?;
+                        let rest = rest.replace(separator, "/");
+                        let here = dir == rest || dir.ends_with(&format!("/{rest}"));
+                        here.then(|| file_in(dir, last, separator, candidates, has))?
+                    });
+                    if let Some(found) = found {
+                        return BTreeSet::from([found]);
+                    }
+                }
             }
         }
         if !defined.is_empty() {
@@ -768,9 +793,12 @@ pub(crate) struct Targets<'a> {
     pub(crate) separator: &'a str,
     /// The candidate files of a module, with `{name}` for its name as a path.
     pub(crate) candidates: &'a [String],
+    /// What each file's import statements name, by path.
+    imports: &'a BTreeMap<&'a str, &'a Imports<'a>>,
 }
 
 impl<'a> Targets<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn of(
         files: &[TreeFile<'a>],
         order: &[usize],
@@ -779,6 +807,7 @@ impl<'a> Targets<'a> {
         implied_members: &[String],
         separator: &'a str,
         candidates: &'a [String],
+        imports: &'a BTreeMap<&'a str, &'a Imports<'a>>,
     ) -> Targets<'a> {
         let mut own: BTreeMap<(&'a str, usize, usize), Vec<DefId>> = BTreeMap::new();
         let mut implied: BTreeMap<DefId, Vec<DefId>> = BTreeMap::new();
@@ -816,6 +845,7 @@ impl<'a> Targets<'a> {
             paths: first.iter().map(|(&path, &id)| (id, path)).collect(),
             separator,
             candidates,
+            imports,
         }
     }
 
@@ -872,8 +902,10 @@ impl<'a> Targets<'a> {
 
     /// The modules `named`, a part of an import statement of the file `from`, refers to
     /// for a module's symbol named `n` that the index defines in `defined` (rule 1):
-    /// the file the statement means, or, where the index's definition decides, the
-    /// modules of `defined` among the files given; empty for none.
+    /// the file the statement means, following the statement's module's own import of
+    /// the name into its file, or, where the index's definition decides, the modules of
+    /// `defined` among the files given; empty for none. Every caller of rule 1 asks
+    /// here.
     pub(crate) fn resolved(
         &self,
         named: &Named,
@@ -882,6 +914,7 @@ impl<'a> Targets<'a> {
         from: &str,
     ) -> BTreeSet<DefId> {
         let has = |path: &str| self.module(path);
+        let bound_in = |file: &str, name: &str| self.top_level_binding(file, name.as_bytes());
         match resolve(
             named,
             n,
@@ -890,11 +923,18 @@ impl<'a> Targets<'a> {
             self.separator,
             self.candidates,
             has,
+            bound_in,
         ) {
             Resolved::AsDefined => self.defined_modules(defined),
             Resolved::File(module) => BTreeSet::from([module]),
             Resolved::None => BTreeSet::new(),
         }
+    }
+
+    /// What the last top-level import statement of the file at `path` that binds
+    /// `text` names; none when the file is not among those given.
+    fn top_level_binding(&self, path: &str, text: &[u8]) -> Option<Named<'a>> {
+        self.imports.get(path)?.top_level_binding(text)
     }
 
     /// The path of the file whose module is `module`.

@@ -2,7 +2,7 @@
 //! bind (module-file design, 6.3). Only statements, source bytes and strings: no tree
 //! and no index.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use montjoie_lang::ImportStatement;
@@ -264,6 +264,17 @@ impl<'s> Imports<'s> {
         self.named(i, j)
     }
 
+    /// What the last top-level import statement binding `text` names (rule 1's third
+    /// case, rule 3): a statement inside a definition is not one, nor is a star import.
+    pub(crate) fn top_level_binding(&self, text: &[u8]) -> Option<Named<'s>> {
+        let bound = self.bound.get(text)?;
+        let &(i, j) = bound
+            .iter()
+            .rev()
+            .find(|&&(i, _)| self.statements[i].owner == 0)?;
+        self.named(i, j)
+    }
+
     /// The top-level star imports whose module path is `name`, the last first; rule 5
     /// takes the first of them.
     pub(crate) fn stars_named(&self, name: &str) -> impl Iterator<Item = Named<'s>> + '_ {
@@ -329,14 +340,34 @@ pub(crate) enum Resolved<T> {
     None,
 }
 
+/// How many times rule 1 follows a module's own import of a name (design 6.3, rule 1's
+/// third case): a name still bound by an import after that many has no file.
+const FOLLOWED: usize = 8;
+
+/// What one import statement gives by rule 1: an answer, or, in the third case, the
+/// file of the statement's module and the imported name, whose meaning that file's own
+/// import of the name decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step<T> {
+    Resolved(Resolved<T>),
+    Bound { file: String, name: String },
+}
+
 /// The file `named` is, for a module the index names `n`; `defined` says whether the
 /// index defines that module anywhere: design 6.3 rule 1, each of its three cases.
+/// `bound_in` gives, for a file and a name's text, what the last top-level import
+/// statement of that file that binds the text names ([`Imports::top_level_binding`]).
 ///
-/// At level 0 a module the index defines is `AsDefined`, and the root is not asked; at
-/// a level of 1 or more `defined` is not asked. An imported name for which `n` is
-/// neither the module path followed by the name nor the module path is `n`, as a path,
-/// in the directory of the file the statement's module is; never that module's file.
-pub(crate) fn resolve<T>(
+/// At level 0 a module the index defines is `AsDefined`, and neither the base
+/// directory nor the root is asked; at a level of 1 or more `defined` is not asked. An
+/// imported name for which `n` is neither the module path followed by the name nor the
+/// module path was bound in the statement's module by an import of its own (section 13
+/// items 1 and 4): the answer is this rule applied to that import from the module's
+/// file, with the same `n` and `defined`, and so on, at most [`FOLLOWED`] times, a file
+/// and name met twice giving no file. Where the module's file has no such import, `n`,
+/// as a path, in that file's directory; never that module's file.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve<'b, T>(
     named: &Named,
     n: &str,
     defined: bool,
@@ -344,13 +375,45 @@ pub(crate) fn resolve<T>(
     separator: &str,
     candidates: &[String],
     has: impl Fn(&str) -> Option<T>,
+    bound_in: impl Fn(&str, &str) -> Option<Named<'b>>,
 ) -> Resolved<T> {
+    let mut step = resolve_one(named, n, defined, from, separator, candidates, &has);
+    let mut met: BTreeSet<(String, String)> = BTreeSet::new();
+    loop {
+        let (file, name) = match step {
+            Step::Resolved(resolved) => return resolved,
+            Step::Bound { file, name } => (file, name),
+        };
+        if met.len() == FOLLOWED || !met.insert((file.clone(), name.clone())) {
+            return Resolved::None;
+        }
+        step = match bound_in(&file, &name) {
+            Some(next) => resolve_one(&next, n, defined, &file, separator, candidates, &has),
+            None => Step::Resolved(
+                file_in(directory_of(&file), n, separator, candidates, &has)
+                    .map_or(Resolved::None, Resolved::File),
+            ),
+        };
+    }
+}
+
+/// Rule 1 for the one statement `named` of the file `from`: [`resolve`] without
+/// following the statement's module's own import.
+fn resolve_one<T>(
+    named: &Named,
+    n: &str,
+    defined: bool,
+    from: &str,
+    separator: &str,
+    candidates: &[String],
+    has: impl Fn(&str) -> Option<T>,
+) -> Step<T> {
     let file = |level: usize, path: &str| file_of(level, path, from, separator, candidates, &has);
-    let found = |file: Option<T>| file.map_or(Resolved::None, Resolved::File);
+    let found = |file: Option<T>| Step::Resolved(file.map_or(Resolved::None, Resolved::File));
     match named {
         Named::Module { level, path } => {
             if *level == 0 && defined {
-                return Resolved::AsDefined;
+                return Step::Resolved(Resolved::AsDefined);
             }
             found(file(*level, path))
         }
@@ -360,7 +423,7 @@ pub(crate) fn resolve<T>(
             name,
         } => {
             if *level == 0 && defined {
-                return Resolved::AsDefined;
+                return Step::Resolved(Resolved::AsDefined);
             }
             let sub = if module.is_empty() {
                 name.to_string()
@@ -373,19 +436,22 @@ pub(crate) fn resolve<T>(
                 found(file(*level, module))
             } else {
                 // The statement's module bound the name by an import of its own, and the
-                // index repeats that import's name (section 13 item 1): `n` as a path in
-                // the directory of the module's file.
+                // index repeats that import's name (section 13 items 1 and 4).
                 let module_file = file_of(*level, module, from, separator, candidates, |p| {
                     has(p).map(|_| p.to_string())
                 });
-                found(module_file.and_then(|module_file| {
-                    file_in(directory_of(&module_file), n, separator, candidates, &has)
-                }))
+                match module_file {
+                    Some(file) => Step::Bound {
+                        file,
+                        name: name.to_string(),
+                    },
+                    None => Step::Resolved(Resolved::None),
+                }
             }
         }
         Named::Dotted { path } => {
             if defined {
-                return Resolved::AsDefined;
+                return Step::Resolved(Resolved::AsDefined);
             }
             let names = n.split(separator).count();
             let end = path
@@ -1116,6 +1182,8 @@ mod tests {
 
     // resolve
 
+    /// What `resolve` gives, the tree's files being `files`, none of which binds a name
+    /// by an import.
     fn resolved(
         named: &Named,
         n: &str,
@@ -1123,9 +1191,34 @@ mod tests {
         from: &str,
         files: &[&str],
     ) -> Resolved<String> {
-        resolve(named, n, defined, from, ".", &candidates(), |p| {
-            files.contains(&p).then(|| p.to_string())
-        })
+        resolved_bound(named, n, defined, from, files, &[])
+    }
+
+    /// The same, `bound` giving, for a file and a name, what that file's last top-level
+    /// import of the name names.
+    fn resolved_bound(
+        named: &Named,
+        n: &str,
+        defined: bool,
+        from: &str,
+        files: &[&str],
+        bound: &[(&str, &str, Named<'static>)],
+    ) -> Resolved<String> {
+        resolve(
+            named,
+            n,
+            defined,
+            from,
+            ".",
+            &candidates(),
+            |p| files.contains(&p).then(|| p.to_string()),
+            |file, name| {
+                bound
+                    .iter()
+                    .find(|(f, t, _)| *f == file && *t == name)
+                    .map(|(_, _, named)| named.clone())
+            },
+        )
     }
 
     fn found(path: &str) -> Resolved<String> {
@@ -1336,5 +1429,143 @@ mod tests {
             resolved(&dotted("a.b"), "a.b.c.d", false, "proj/m.py", &files),
             found("a/b/__init__.py")
         );
+    }
+
+    // resolve, following a module's own import
+
+    #[test]
+    fn a_name_neither_follows_the_import_of_the_module_that_binds_it() {
+        // `one/__init__.py` holds `from one import utils`; `one/a.py` `from . import utils`.
+        let files = ["one/__init__.py", "one/utils.py", "one/one/utils.py"];
+        let bound = [("one/__init__.py", "utils", imported(0, "one", "utils"))];
+        let named = imported(1, "", "utils");
+        assert_eq!(
+            resolved_bound(&named, "one.utils", true, "one/a.py", &files, &bound),
+            Resolved::AsDefined
+        );
+        assert_eq!(
+            resolved_bound(&named, "one.utils", false, "one/a.py", &files, &bound),
+            found("one/utils.py")
+        );
+        // Not bound by an import there: `n` as a path in the module's directory.
+        assert_eq!(
+            resolved(&named, "one.utils", false, "one/a.py", &files),
+            found("one/one/utils.py")
+        );
+    }
+
+    #[test]
+    fn an_import_followed_that_gives_no_file_is_no_file() {
+        // `pkg/__init__.py` holds `from email import utils`, beside a `pkg/utils.py`.
+        let files = ["pkg/__init__.py", "pkg/utils.py", "pkg/email/utils.py"];
+        let bound = [("pkg/__init__.py", "utils", imported(0, "email", "utils"))];
+        assert_eq!(
+            resolved_bound(
+                &imported(0, "pkg", "utils"),
+                "email.utils",
+                false,
+                "user.py",
+                &files,
+                &bound
+            ),
+            Resolved::None
+        );
+    }
+
+    /// Packages `p0` to `p<count>`, each but the last binding `tool` by `from p<k+1>
+    /// import tool`, the last by `from .kit import tool`; what `from p0 import tool`
+    /// gives for `kit.tool`.
+    fn through_packages(count: usize) -> Resolved<String> {
+        let inits: Vec<String> = (0..=count).map(|k| format!("p{k}/__init__.py")).collect();
+        let modules: Vec<String> = (1..=count).map(|k| format!("p{k}")).collect();
+        let mut bound: Vec<(&str, &str, Named<'static>)> = (0..count)
+            .map(|k| (inits[k].as_str(), "tool", imported(0, &modules[k], "tool")))
+            .collect();
+        bound.push((inits[count].as_str(), "tool", imported(1, "kit", "tool")));
+        let last = format!("p{count}/kit/tool.py");
+        let mut files: Vec<&str> = inits.iter().map(String::as_str).collect();
+        files.push(&last);
+        let named = imported(0, "p0", "tool");
+        resolved_bound(&named, "kit.tool", false, "u.py", &files, &bound)
+    }
+
+    #[test]
+    fn a_name_is_followed_through_eight_imports_and_no_more() {
+        assert_eq!(through_packages(1), found("p1/kit/tool.py"));
+        // Eight imports followed, of `p0` to `p7`: the eighth answers.
+        assert_eq!(through_packages(7), found("p7/kit/tool.py"));
+        // A ninth is not followed.
+        assert_eq!(through_packages(8), Resolved::None);
+    }
+
+    #[test]
+    fn a_cycle_of_imports_followed_is_no_file() {
+        let files = [
+            "a/__init__.py",
+            "b/__init__.py",
+            "a/kit/tool.py",
+            "b/kit/tool.py",
+        ];
+        let bound = [
+            ("a/__init__.py", "tool", imported(0, "b", "tool")),
+            ("b/__init__.py", "tool", imported(0, "a", "tool")),
+        ];
+        let named = imported(0, "a", "tool");
+        assert_eq!(
+            resolved_bound(&named, "kit.tool", false, "u.py", &files, &bound),
+            Resolved::None
+        );
+    }
+
+    // Imports::top_level_binding
+
+    #[test]
+    fn the_last_top_level_import_of_a_name() {
+        let source = "from .one import tool\n\
+                      def f():\n    from .two import tool\n\
+                      from .three import tool as tool\n\
+                      def g():\n    from .four import other\n";
+        let statements = [
+            statement(
+                source,
+                "from .one import tool",
+                0,
+                1,
+                &["one"],
+                &[(&["tool"], None)],
+            ),
+            statement(
+                source,
+                "from .two import tool",
+                1,
+                1,
+                &["two"],
+                &[(&["tool"], None)],
+            ),
+            statement(
+                source,
+                "from .three import tool as tool",
+                0,
+                1,
+                &["three"],
+                &[(&["tool"], Some("tool"))],
+            ),
+            statement(
+                source,
+                "from .four import other",
+                2,
+                1,
+                &["four"],
+                &[(&["other"], None)],
+            ),
+        ];
+        let imports = Imports::of(&statements, source.as_bytes(), ".");
+        assert_eq!(
+            imports.top_level_binding(b"tool"),
+            Some(imported(1, "three", "tool"))
+        );
+        // Bound only inside a definition: no top-level import binds it.
+        assert_eq!(imports.top_level_binding(b"other"), None);
+        assert_eq!(imports.top_level_binding(b"gone"), None);
     }
 }
