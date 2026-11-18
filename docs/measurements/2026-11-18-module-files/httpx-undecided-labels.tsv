@@ -1,0 +1,30 @@
+httpx/__init__.py:26:8	sys	-	right	`sys` is imported locally from the standard library in the fallback `main` and no project file is named sys.
+httpx/_config.py:101:52	typing	-	right	`typing` here (in a type comment / annotation) is the standard-library module imported at the top of the file.
+httpx/_config.py:102:46	typing	-	right	`typing` here (in a type comment / annotation) is the standard-library module imported at the top of the file.
+httpx/_config.py:103:48	typing	-	right	`typing` here (in a type comment / annotation) is the standard-library module imported at the top of the file.
+httpx/_config.py:104:46	typing	-	right	`typing` here (in a type comment / annotation) is the standard-library module imported at the top of the file.
+httpx/_main.py:177:23	json	-	right	`json` is the standard-library module imported at the top of httpx/_main.py, not rebound in this scope.
+httpx/_main.py:282:15	json	-	right	`json` is the standard-library module imported at the top of httpx/_main.py, not rebound in this scope.
+httpx/_main.py:283:11	json	-	right	`json` is the standard-library module imported at the top of httpx/_main.py, not rebound in this scope.
+httpx/_models.py:88:10	email.message	-	right	`email.message` is the standard-library module from `import email.message`.
+httpx/_models.py:149:33	typing	-	right	`typing` here (in a type comment / annotation) is the standard-library module imported at the top of the file.
+httpx/_models.py:149:45	typing	-	right	`typing` here (in a type comment / annotation) is the standard-library module imported at the top of the file.
+httpx/_models.py:1243:31	urllib.request	-	right	`urllib.request` is the standard-library module from `import urllib.request`.
+tests/client/test_client.py:362:45	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_event_hooks.py:37:52	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_event_hooks.py:88:52	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_event_hooks.py:145:52	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_event_hooks.py:160:52	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_event_hooks.py:202:52	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_event_hooks.py:217:52	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_headers.py:41:48	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_headers.py:84:48	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_headers.py:106:48	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_headers.py:206:48	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/client/test_headers.py:229:48	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/models/test_cookies.py:56:10	http	-	right	`http` is the standard-library package from `import http`; no project module of that name exists.
+tests/test_asgi.py:162:49	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/test_main.py:134:42	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/test_main.py:159:42	__version__	httpx/__version__.py	right-file	`httpx.__version__` is the version string bound in httpx/__init__.py by `from .__version__ import __version__`, a variable defined in httpx/__version__.py, not the submodule.
+tests/test_utils.py:34:28	decoder	-	right	`json.decoder` is the standard-library submodule json.decoder, not a project file.
+tests/test_wsgi.py:30:11	wsgiref.validate	-	right	`wsgiref.validate` is the standard-library module from `import wsgiref.validate`.

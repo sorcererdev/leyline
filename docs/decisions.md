@@ -105,9 +105,32 @@ count as a use of its `__init__`; and whether exporting only source files is rig
   on the source.
 
 Waiting for the owner, from that outcome: the bare-name rule is unmeasured on real
-code; whether to honour `__all__`; two wrong answers of part 3's rule for a module's
-file (a parent-relative import, an outside module with a local namesake); a name that
-is both a sub-module and a name imported from it.
+code; whether to honour `__all__`; a name that is both a sub-module and a name imported
+from it.
+
+- **Which file a module reference means is decided by the import statement**, the
+  owner's choice of all the wrong answers of part 3's rule at once, designed, approved
+  and built on 18 November: design `docs/design/2026-11-18-module-files.md`. A relative
+  import is the file the statement means; an absolute one is the file the index defines
+  it in, else a file of that name from the importing file's base directory or the
+  root; a module a package re-exports is what the package's own import means. The
+  positions keep what the index said, so every store indexes once more.
+- **It was judged by an oracle built on Python's own import machinery**, not by blind
+  facts, since httpx holds one instance of what it corrects. **The result**,
+  `docs/plans/2026-11-18-module-files-outcome.md`: no disagreement among 1,945 decided
+  references on httpx nor among 8,299 on a 582-file Django project; httpx's edges
+  unchanged; on the Django project the 25 edges that gave a standard-library module a
+  project file are gone, and nothing else moved.
+- **The build changed the approved design in six places**, each from a run with the
+  real indexer (that design's section 13). One reverses a call the owner approved: an
+  absolute name is looked for from the importing file's base directory and then the
+  root, not from the root only, because a project that does not sit at the root would
+  otherwise have lost every module reference.
+
+Waiting for the owner, from that outcome: whether imports written script-style from
+inside a directory that is a package should be found again, at the price of an
+uninstalled package being given a sibling's file; and the base-directory rule itself,
+which stands unless reversed.
 
 ## Proposed, not yet confirmed
 

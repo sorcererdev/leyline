@@ -301,6 +301,18 @@ The probe tree gives, with the real indexer, the right file for every row of sec
 Before the freeze the engine is run once from the default store on a working tree.
 Nothing in the engine changes because of what the comparison shows.
 
+**MEASURED (18 November).** The engine was frozen at `c5d19b9` (tag `frozen-modules`),
+after one run from the default store of a working tree, and compared once. Agreement:
+httpx, 0 of 1,945 decided references disagree (30 undecided), **met**; the Django
+project, 0 of 8,299 (414 undecided), **met**. Edges: httpx byte for byte the same, with
+both fact results and the release diff as they were, **met**; the Django project, 25
+edges left and none joined, all 25 read and found right to remove, **met**. Of the
+undecided references read (all 30 of httpx, 90 of the Django project's 414) one is
+wrong: a setting assigned in a file that also imports it by name. The oracle was
+corrected in five rounds against Python itself before it judged, and the design in six
+places during the build (section 13). The whole is in
+`docs/plans/2026-11-18-module-files-outcome.md`.
+
 ## 9. Tests
 
 - **The language crate**: level, module and imported names for each shape of import
