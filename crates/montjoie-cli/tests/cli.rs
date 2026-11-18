@@ -300,7 +300,7 @@ fn show_json_carries_the_normalised_text() {
     let raw = stdout_of(&r, &["show", "src/shop.py:Shop.open", "--json"]);
     let v: Value = serde_json::from_str(&raw).unwrap();
     assert_in_order(&raw, &["address", "partial", "normalized", "lineage"]);
-    assert_eq!(v.as_object().unwrap().len(), 24);
+    assert_eq!(v.as_object().unwrap().len(), 25);
     assert_in_order(&raw, &["partial", "tree", "size", "normalized", "lineage"]);
     assert_in_order(
         &raw,
@@ -313,6 +313,7 @@ fn show_json_carries_the_normalised_text() {
             "names",
             "unresolved",
             "distrusted",
+            "recovered",
             "dependency_half",
         ],
     );

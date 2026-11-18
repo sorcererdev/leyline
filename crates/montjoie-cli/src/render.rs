@@ -66,7 +66,7 @@ pub struct ShowJson {
     pub normalized: String,
     /// The lineage's 32 hex digits; null when the history is not indexed.
     pub lineage: Option<String>,
-    /// From here to `distrusted`: null unless the dependency half is there.
+    /// From here to `recovered`: null unless the dependency half is there.
     pub meaning: Option<String>,
     pub uses: Option<Vec<String>>,
     pub uses_outside: Option<Vec<String>>,
@@ -75,6 +75,8 @@ pub struct ShowJson {
     pub unresolved: Option<u32>,
     /// Of `unresolved`, how many the index said were definitions of another name.
     pub distrusted: Option<u32>,
+    /// Of `names`, how many the engine resolved itself where the index was wrong.
+    pub recovered: Option<u32>,
     /// The definition's language: its entry.
     pub dependency_half: DepLanguageJson,
 }
@@ -93,6 +95,8 @@ pub struct ShowRefs {
     pub unresolved: u32,
     /// Of `unresolved`, how many the index said were definitions of another name.
     pub distrusted: u32,
+    /// Of `names`, how many the engine resolved itself where the index was wrong.
+    pub recovered: u32,
 }
 
 #[derive(Serialize)]
@@ -189,8 +193,9 @@ pub struct DepsHalfJson {
 }
 
 /// Whether a language has the dependency half, and when it has, by which indexer and
-/// with how many names, how many of them unresolved, and how many of those because the
-/// index said they were definitions of another name.
+/// with how many names, how many of them unresolved, how many of those because the
+/// index said they were definitions of another name, and how many the engine resolved
+/// itself where the index was wrong.
 #[derive(Serialize)]
 pub struct DepLanguageJson {
     pub language: String,
@@ -206,6 +211,7 @@ pub struct DepLanguageJson {
     pub names: Option<u64>,
     pub unresolved: Option<u64>,
     pub distrusted: Option<u64>,
+    pub recovered: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -391,13 +397,12 @@ pub fn show_human(
             let uses: Vec<&String> = r.uses.iter().chain(&r.uses_outside).collect();
             list(&mut out, "uses", &uses);
             list(&mut out, "used by", &r.used_by.iter().collect::<Vec<_>>());
-            let by_another_name = match r.distrusted {
-                0 => String::new(),
-                n => format!(" ({n} by another name)"),
-            };
             out.push_str(&format!(
-                "{:<10}{}, {} not resolved{by_another_name}\n",
-                "names", r.names, r.unresolved
+                "{:<10}{}, {} not resolved{}\n",
+                "names",
+                r.names,
+                r.unresolved,
+                names_notes(r.distrusted, r.recovered)
             ));
         }
         Err(line) => out.push_str(&format!("dependencies: {}\n", clean(line))),
@@ -409,6 +414,23 @@ pub fn show_human(
         out.push('\n');
     }
     out
+}
+
+/// What follows the counts on `show`'s `names` line: ` (1 by another name, 1 resolved
+/// by the engine)`, each part only when its count is not 0, and nothing when both are.
+fn names_notes(distrusted: u32, recovered: u32) -> String {
+    let mut notes = Vec::new();
+    if distrusted > 0 {
+        notes.push(format!("{distrusted} by another name"));
+    }
+    if recovered > 0 {
+        notes.push(format!("{recovered} resolved by the engine"));
+    }
+    if notes.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", notes.join(", "))
+    }
 }
 
 /// A field whose values go one per line, the first beside the label and the others
@@ -441,6 +463,17 @@ mod tests {
         assert_eq!(
             clean("\u{061B}\u{061D}\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"),
             "\u{061B}\u{061D}\u{200A}\u{2010}\u{202F}\u{2065}\u{206A}\u{FEFE}é名"
+        );
+    }
+
+    #[test]
+    fn names_notes_follow_the_parenthesis() {
+        assert_eq!(names_notes(0, 0), "");
+        assert_eq!(names_notes(1, 0), " (1 by another name)");
+        assert_eq!(names_notes(0, 1), " (1 resolved by the engine)");
+        assert_eq!(
+            names_notes(1, 1),
+            " (1 by another name, 1 resolved by the engine)"
         );
     }
 

@@ -322,6 +322,8 @@ text, or the two names are the two sides of one import alias of the same file
 (`from a import f as g`). A leaf all of whose definitions were turned away is
 unresolved, and is counted (`distrusted`).
 
+A name turned away, or left empty, that follows a module is then looked up in that module by the engine: `docs/design/2026-11-17-star-reexports.md`.
+
 A module is found by its file, not by its symbol string, since the index writes a
 module's symbol two ways (section 2). How a reference to a module is matched to its
 file is the builder's, checked by the spike. MEASURED (spike of 17 November,

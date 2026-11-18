@@ -161,7 +161,7 @@ fn python_ok_distrusted(names: u64, unresolved: u64, distrusted: u64) -> Value {
     json!({
         "language": "python", "status": "ok", "reason": null,
         "indexer": "scip-python", "version": "fake 1.0", "mode": "isolated",
-        "names": names, "unresolved": unresolved, "distrusted": distrusted
+        "names": names, "unresolved": unresolved, "distrusted": distrusted, "recovered": 0
     })
 }
 
@@ -170,7 +170,7 @@ fn python_not(status: &str, reason: &str) -> Value {
     json!({
         "language": "python", "status": status, "reason": reason,
         "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
-        "distrusted": null
+        "distrusted": null, "recovered": null
     })
 }
 
@@ -517,7 +517,7 @@ fn no_file_of_an_indexed_language() {
         json!({ "languages": [{
             "language": "haskell", "status": "none", "reason": "no indexer for this language",
             "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
-            "distrusted": null
+            "distrusted": null, "recovered": null
         }] })
     );
     assert_eq!(v["through_dependency"], Value::Null);
@@ -608,7 +608,7 @@ fn a_language_at_one_end_only_runs_once_and_is_ok() {
             {
                 "language": "haskell", "status": "none", "reason": "no indexer for this language",
                 "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
-                "distrusted": null
+                "distrusted": null, "recovered": null
             },
             python_ok(3, 1)
         ] })
@@ -818,6 +818,7 @@ fn show_without_deps_says_how() {
         "names",
         "unresolved",
         "distrusted",
+        "recovered",
     ] {
         assert_eq!(v[key], Value::Null, "{key}");
     }
@@ -873,12 +874,13 @@ fn make_refs(meaning: &Value) -> Value {
         "names": 5,
         "unresolved": 1,
         "distrusted": 0,
+        "recovered": 0,
         "dependency_half": python_ok(11, 6)
     })
 }
 
 /// The keys `show` adds after `lineage`, in that order.
-const REF_KEYS: [&str; 8] = [
+const REF_KEYS: [&str; 9] = [
     "meaning",
     "uses",
     "uses_outside",
@@ -886,6 +888,7 @@ const REF_KEYS: [&str; 8] = [
     "names",
     "unresolved",
     "distrusted",
+    "recovered",
     "dependency_half",
 ];
 
@@ -1138,6 +1141,73 @@ fn a_reference_by_another_name_is_counted() {
     let human = h.run_fake(&["show", "b.py:g"], 0).stdout;
     assert!(
         human.contains("names     1, 1 not resolved (1 by another name)\n"),
+        "{human}"
+    );
+}
+
+const STAR_INIT: &str = "from ._a import *\n";
+const ALPHA_BETA: &str = "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n";
+const USES_PKG_BETA: &str = "import pkg\n\n\ndef g():\n    return pkg.beta()\n";
+
+/// Two commits, the second adding a file; at both, `pkg/__init__.py` star-imports `_a`
+/// and the index says `g`'s `pkg.beta` is `alpha`.
+fn through_a_star_import() -> History {
+    let files = [
+        ("pkg/__init__.py", STAR_INIT),
+        ("pkg/_a.py", ALPHA_BETA),
+        ("b.py", USES_PKG_BETA),
+    ];
+    let mut h = History::new();
+    for (key, extra) in [("a", None), ("b", Some(("c.py", "x = 1\n")))] {
+        let mut tree = files.to_vec();
+        tree.extend(extra);
+        for (path, text) in &tree {
+            h.write(path, text);
+        }
+        let index = FakeIndex::new(python(), &tree)
+            .refer(At("b.py", "pkg", 2), "pkg/__init__.py")
+            .refer(At("b.py", "beta", 1), "pkg/_a.py:alpha")
+            .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+            .scip();
+        h.fake(key, index);
+        h.commit(key);
+    }
+    h
+}
+
+#[test]
+fn a_name_the_engine_resolved_is_counted() {
+    let h = through_a_star_import();
+    let v = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0));
+    let entry = &v["dependency_half"]["languages"][0];
+    assert_eq!(entry["status"], "ok");
+    assert_eq!(
+        (&entry["recovered"], &entry["distrusted"]),
+        (&json!(1), &json!(0))
+    );
+    let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
+    assert!(
+        human.ends_with(&format!(
+            "Dependencies: python by scip-python fake 1.0, isolated; {} of {} names not \
+             resolved; 1 resolved by the engine where the index was wrong.\n",
+            entry["unresolved"], entry["names"]
+        )),
+        "{human}"
+    );
+    let show = show_json(&h, &["b.py:g", "--deps"]);
+    // `pkg` is the module; `beta` is the definition the engine found in `_a`.
+    assert_eq!(show["uses"], json!(["pkg/__init__.py", "pkg/_a.py:beta"]));
+    assert_eq!(
+        (&show["recovered"], &show["distrusted"]),
+        (&json!(1), &json!(0))
+    );
+    assert_eq!(show["dependency_half"], *entry);
+    let human = h.run_fake(&["show", "b.py:g"], 0).stdout;
+    assert!(
+        human.contains(&format!(
+            "names     {}, {} not resolved (1 resolved by the engine)\n",
+            show["names"], show["unresolved"]
+        )),
         "{human}"
     );
 }

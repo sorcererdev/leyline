@@ -1061,7 +1061,8 @@ fn diff_json_matches_the_contract() {
         "mode": null,
         "names": null,
         "unresolved": null,
-        "distrusted": null
+        "distrusted": null,
+        "recovered": null
       }}
     ]
   }},

@@ -96,7 +96,9 @@ resolve, or why there is nothing.
 also runs the dependency half (below) for each revision named, not its history, and
 prints one `Dependencies:` line per revision and language, prefixed by the revision as
 given (`HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870
-names not resolved.`). `montjoie lineage
+names not resolved.`); when the engine resolved names itself where the index was wrong,
+`; 712 resolved by the engine where the index was wrong` comes before the full stop
+([`docs/json.md`](docs/json.md)). `montjoie lineage
 TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the events in
 the life of one definition, oldest first: the author date in UTC, the commit, and what
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.

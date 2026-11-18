@@ -110,8 +110,11 @@ Then what the dependency half of the definition's language at the revision says 
 - `distrusted`: of `unresolved`, how many the index pointed at definitions of another
   name only (a reference by another name is not trusted, unless the two names are the
   two sides of one import alias of the same file (`from a import f as g`)).
+- `recovered`: of `names`, how many the engine resolved itself where the index was
+  wrong (see `recovered` under `diff` below). Such a name is in neither `unresolved` nor
+  `distrusted`.
 - `dependency_half`: always present: the language's entry, as an entry of `diff`'s
-  `dependency_half.languages`, its `names`, `unresolved` and `distrusted` over every
+  `dependency_half.languages`, its `names`, `unresolved`, `distrusted` and `recovered` over every
   definition of the revision. Without `--deps` the indexer is not run, and a revision whose half is not
   stored is `unavailable` with the reason `not stored for this commit`.
 
@@ -126,6 +129,7 @@ Then what the dependency half of the definition's language at the revision says 
   "names": 5,
   "unresolved": 1,
   "distrusted": 0,
+  "recovered": 0,
   "dependency_half": {
     "language": "python",
     "status": "ok",
@@ -135,7 +139,8 @@ Then what the dependency half of the definition's language at the revision says 
     "mode": "isolated",
     "names": 13,
     "unresolved": 6,
-    "distrusted": 0
+    "distrusted": 0,
+    "recovered": 0
   }
 }
 ```
@@ -143,13 +148,15 @@ Then what the dependency half of the definition's language at the revision says 
 The human output gives them after `flags`: `meaning`, then `uses` (definitions, then
 outside symbols) and `used by`, one per line under the label, `-` when none, then
 `names     5, 1 not resolved`, or `names     5, 2 not resolved (1 by another name)` when
-`distrusted` is not 0. When the half is not there, one line instead:
+`distrusted` is not 0, `names     5, 1 not resolved (1 resolved by the engine)` when
+`recovered` is not 0, and `(1 by another name, 1 resolved by the engine)` when both are
+not 0. When the half is not there, one line instead:
 `dependencies: not stored for this commit; run montjoie show --deps, or montjoie index
 --deps REV`, or `dependencies: <reason>` for any other reason. The last line, after the
 normalised text, is the language's `Dependencies:` line as `diff` writes it, whether the
 half is there or not. A definition the half of its commit does not have is
 `unavailable` with the reason `the definition is not in the dependency half of its
-commit`, its fields from `meaning` to `distrusted` `null`; the command still succeeds.
+commit`, its fields from `meaning` to `recovered` `null`; the command still succeeds.
 `--indexer-budget SECONDS` is as for `diff`.
 
 `TARGET` is tried as an exact address, then as a name (the full name or its last
@@ -204,7 +211,8 @@ without `--deps`:
           "mode": "isolated",
           "names": 14870,
           "unresolved": 1204,
-          "distrusted": 31
+          "distrusted": 31,
+          "recovered": 0
         }
       ]
     }
@@ -212,11 +220,12 @@ without `--deps`:
 ```
 
 `languages` has one entry per language with a file at the commit, in name order, as in
-`diff`, `names`, `unresolved` and `distrusted` over the definitions of that commit. Without `--json`,
+`diff`, `names`, `unresolved`, `distrusted` and `recovered` over the definitions of that commit. Without `--json`,
 stdout then has one line per revision and language, the revision as given first:
 `HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not
 resolved, 31 of them because the index pointed at a definition of another name.` (the
-end from `, 31 of them` only when `distrusted` is not 0).
+end from `, 31 of them` only when `distrusted` is not 0; and, when `recovered` is not 0,
+`; 712 resolved by the engine where the index was wrong` before the full stop).
 
 ## `montjoie lineage TARGET [--at REV] [--all] --json`
 
@@ -355,7 +364,8 @@ exits with code 2).
         "mode": null,
         "names": null,
         "unresolved": null,
-        "distrusted": null
+        "distrusted": null,
+        "recovered": null
       },
       {
         "language": "python",
@@ -366,7 +376,8 @@ exits with code 2).
         "mode": "isolated",
         "names": 14870,
         "unresolved": 1204,
-        "distrusted": 31
+        "distrusted": 31,
+        "recovered": 0
       }
     ]
   },
@@ -493,6 +504,15 @@ tree, run on an exported copy of its source files and kept beside the store (des
   points at is not trusted, unless the definition is a module or the two names are the
   two sides of one import alias of the same file (`from a import f as g`): the index
   resolves names re-exported through a star import to the wrong definition.
+- `recovered`: when `ok`, over the definitions of `B`: how many names the engine
+  resolved itself where the index was wrong. A name that follows a module (`pkg.beta`)
+  and that the index left empty, or pointed only at definitions turned away by the rule
+  above, is looked up by the engine in that module: its top-level definitions, its
+  imports by name and its star imports, the last binding first. A bare
+  name the index says is a module, though its file binds no such name, is looked up in
+  the star imports of its own file. A name found this way refers to what was found and
+  is counted here, in `names` and in neither `unresolved` nor `distrusted`
+  ([`design/2026-11-17-star-reexports.md`](design/2026-11-17-star-reexports.md)).
 
 `through_dependency` is `null` unless some language is `ok`. Then it lists, in the
 languages that are, the definitions **changed through a dependency**: a definition of
@@ -548,7 +568,13 @@ Dependencies: haskell: no indexer for this language.
 Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not resolved, 31 of them because the index pointed at a definition of another name.
 ```
 
-The end from `, 31 of them` is there only when `distrusted` is not 0.
+The end from `, 31 of them` is there only when `distrusted` is not 0. When `recovered`
+is not 0, `; <recovered> resolved by the engine where the index was wrong` comes before
+the full stop, after the clause about another name when there is one:
+
+```
+Dependencies: python by scip-python 0.6.8, isolated; 4,998 of 24,750 names not resolved; 712 resolved by the engine where the index was wrong.
+```
 
 While an indexer runs, which can take tens of seconds, stderr says so first:
 `running scip-python on <first 12 hex digits of the commit>…`. Nothing is printed when
