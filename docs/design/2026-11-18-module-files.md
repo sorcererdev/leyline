@@ -35,6 +35,8 @@ MEASURED on 18 November, with `scip-python` 0.6.8 under the engine's recipe.
 | `import json`, and `json` in `json.dumps` | the standard library's `json/__init__:` |
 | `import celery` (not installed), and `celery` in `celery.thing` | `celery/__init__:`, in the project's own package |
 | `import requests` beside `requests.py`, in a directory that is not a package | a local, not a module |
+| `from apps.y import z` and `import apps.y` in `backend/apps/x/views.py`, the project living in `backend/` | `` `apps.y`/__init__: ``, not the `` `backend.apps.y`/__init__: `` the module is defined under; `z` is resolved |
+| `import helper` in `tools/run.py`, beside `tools/helper.py`, `tools/` not a package | `helper/__init__:`; its members are resolved |
 | the definition of a `base.py` at the tree's root | `base/__init__:` |
 | `from p import tool`, `from . import tool`, `from .. import tool`, where `p/__init__.py` holds `from .kit import tool`: at `tool`, and at each later `tool` | `` `kit.tool`/__init__: `` in all three files |
 
@@ -75,7 +77,8 @@ agreed with Python's rules on all 1,484 relative imports of the two projects.
 1. A module named through a relative import is the file that import statement means,
    whatever the index says of it.
 2. A module named through an absolute import is the file the index defines it in, if
-   it defines it; otherwise the file of that name from the tree's root, or an outside
+   it defines it; otherwise the file of that name from the importing file's base
+   directory or from the tree's root (6.3), or an outside
    reference. It is never given a project file because one deeper in the tree has its
    name.
 3. Nothing changes for a module the index defines that no relative import of the file
@@ -134,7 +137,10 @@ and the field `name`.
 `file(L, path)`: for a level `L` of 1 or more, the directory of the importing file, gone
 up `L − 1` times, then the candidate files of the data file for `path`, in the data
 file's order (below), the first that is a file of the tree. For level 0, the same from
-the tree's root. An empty path at level 1 or more is the package itself
+the importing file's base directory, then from the tree's root; the base directory is
+the nearest directory at or above the importing file's that is not a package (holds no
+candidate package file), which is where the file's own top-level package or module is
+importable from (section 13 item 3). An empty path at level 1 or more is the package itself
 (`from . import x`: the `__init__` file of that directory). No such file: none.
 
 A name at which the index says "a module named `N`" is resolved by the first of these
@@ -246,7 +252,8 @@ the designer's proposal.
 **The oracle, written first.** A script, standard library only, that for each file of a
 tree finds its import statements with Python's own parser and resolves each one with
 Python's own import machinery (the level arithmetic of `importlib`, its file finder
-given one directory at a time, from the tree's root), without importing or running
+given one directory at a time; for an absolute name from the importing file's base
+directory and then the tree's root, as 6.3), without importing or running
 anything of the tree. For a module reference at a position it answers: this file, no
 file, or "not decided here". It is committed, with its output on the probe, before any
 code of section 6. Where Python's machinery alone does not settle the answer the
@@ -316,9 +323,10 @@ Nothing in the engine changes because of what the comparison shows.
    wrong in both directions. **For a relative import it also decides against the
    index's own definition**, which may be another module's of the same name; for an
    absolute import the index's definition is kept.
-2. **An absolute name is looked for from the tree's root only.** Not beside the
-   importing file: the probe shows the indexer writes no module there when the
-   directory is not a package, and inside a package Python does not look there.
+2. **An absolute name is looked for from the importing file's base directory, then from
+   the tree's root** (corrected during the build, section 13 item 3; as approved it was
+   the root only). Never from a directory that is a package: inside a package Python
+   does not look beside the importing file.
 3. **The suffix match goes** (6.3), and **a package is tried before a module file of
    the same name**, as Python does.
 4. **Of several statements binding a name, the nearest enclosing earlier one** (rule 2).
@@ -366,4 +374,20 @@ Nothing in the engine changes because of what the comparison shows.
    absolute name that the interpreter owns (`time`, `sys`, `os`) is never the file of
    that name at the tree's root; rule 1 gives it that file. The oracle declines there.
    Left: the engine has no list of such names.
+3. **Where an absolute name is looked for** (18 November, from a probe before the final
+   review). MEASURED: for a project that lives in a directory below the tree's root
+   (`backend/apps/...`, imported as `apps.y`), and for a script importing its sibling
+   in a directory that is not a package, the indexer resolves the import (the names
+   reached through it carry their definitions) and writes the module under the name as
+   written, which is not the name the module is defined under. Looked for from the
+   root only, as approved, such a module has no file: every module reference of a
+   project not at the root would become an outside reference, where the rule this
+   design replaces found the file. That is the anti-goal "a right answer lost". An
+   absolute name is now looked for from the importing file's base directory first: the
+   nearest directory that is not a package, which is the directory that must be on
+   Python's path for the file's own package to have its name. It is the convention of
+   Python's type checkers and test runners for finding a file's module name. The
+   rule this design replaces looked in every directory from the importing file's up,
+   packages included, which is what gave an uninstalled package the file of a sibling
+   module. The oracle looks in the same two places.
 
