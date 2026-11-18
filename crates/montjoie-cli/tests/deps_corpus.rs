@@ -25,8 +25,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use montjoie_deps::{
-    Ask, DefId, DepsConfig, Found, Graph, POSITIONS_VERSION, Positions, TreeDeps, Use, What,
-    config_of, deps_at, graph, key_config, meanings, through_dependency,
+    Ask, DefId, DepsConfig, Found, Graph, ModuleRef, POSITIONS_VERSION, Positions, TreeDeps,
+    TreeFile, Use, What, config_of, deps_at, graph, key_config, meanings, module_references,
+    through_dependency,
 };
 use montjoie_history::{
     CommitId, ExportLimits, IgnoreSet, Options, Repo, language_files, semantic_diff,
@@ -350,14 +351,7 @@ impl Pinned {
 
     /// The files of the half, parsed, index for index with `half.files`.
     fn parsed(&self) -> Vec<ParsedFile<'_>> {
-        self.half
-            .files
-            .iter()
-            .map(|(path, _)| {
-                let source = self.py.get(path).expect("a file of the half is a .py file");
-                parse_file(python(), source, Budget::unlimited()).expect("unlimited")
-            })
-            .collect()
+        parsed_of(&self.half, &self.py)
     }
 
     /// The definitions in address order.
@@ -374,6 +368,20 @@ impl Pinned {
     fn path(&self, d: DefId) -> &str {
         &self.half.files[self.half.graph.defs[d as usize].file as usize].0
     }
+}
+
+/// The files of `half`, parsed from `sources` (by path), index for index with
+/// `half.files`.
+fn parsed_of<'s>(half: &TreeDeps, sources: &'s BTreeMap<String, Vec<u8>>) -> Vec<ParsedFile<'s>> {
+    half.files
+        .iter()
+        .map(|(path, _)| {
+            let source = sources
+                .get(path)
+                .expect("a file of the half has its source");
+            parse_file(python(), source, Budget::unlimited()).expect("unlimited")
+        })
+        .collect()
 }
 
 /// The counts the measurement reports.
@@ -965,15 +973,37 @@ fn files_under(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
     }
 }
 
-/// The dependency half of a repository made of the probe package's files and `extra`
-/// (path and text), in one commit, with the repository and the store in
-/// `target/deps-corpus/<name>`.
-fn probe_half(name: &str, extra: &[(&str, &str)]) -> TreeDeps {
+/// A probe repository: the dependency half of its one commit, the index's positions
+/// and every file, by path.
+struct Probe {
+    half: TreeDeps,
+    positions: Positions,
+    files: BTreeMap<String, Vec<u8>>,
+    /// The repository's working tree.
+    tree: PathBuf,
+}
+
+/// A repository made of the files under `root` except those of `leave_out` (paths
+/// relative to `root`), and `extra` (path and text), in one commit, with the repository
+/// and the store in `target/deps-corpus/<name>`, indexed with `found`.
+fn probe_repo(
+    root: &Path,
+    leave_out: &[&str],
+    name: &str,
+    extra: &[(&str, &str)],
+    found: &Found,
+) -> Probe {
     let dir = work(name);
-    let root = probe_dir();
     let mut files = BTreeMap::new();
-    files_under(&root, &root, &mut files);
-    assert!(files.contains_key("pkg/__init__.py"), "no probe package");
+    files_under(root, root, &mut files);
+    for path in leave_out {
+        assert!(
+            files.remove(*path).is_some(),
+            "{path} is not in {}",
+            root.display()
+        );
+    }
+    assert!(!files.is_empty(), "no probe in {}", root.display());
     for &(path, text) in extra {
         files.insert(path.to_string(), text.as_bytes().to_vec());
     }
@@ -984,22 +1014,37 @@ fn probe_half(name: &str, extra: &[(&str, &str)]) -> TreeDeps {
         std::fs::write(at, bytes).unwrap();
     }
     git(&clone, &["init", "--quiet"]);
-    let head = commit_all(&clone, "the probe package");
+    let head = commit_all(&clone, "the probe");
     let repo = Repo::discover(&clone).unwrap();
     let commit = repo.resolve(&head).unwrap();
     let store = dir.join("store");
     std::fs::create_dir_all(&store).unwrap();
-    half(&repo, &store, &commit, None)
+    let half = half(&repo, &store, &commit, None);
+    let positions = Positions::decode(&stored(&repo, &store, &commit, found)).unwrap();
+    Probe {
+        half,
+        positions,
+        files,
+        tree: clone,
+    }
+}
+
+/// The dependency half of a repository made of the probe package's files and `extra`
+/// (path and text), as [`probe_repo`] makes it.
+fn probe_half(name: &str, extra: &[(&str, &str)], found: &Found) -> TreeDeps {
+    let p = probe_repo(&probe_dir(), &[], name, extra, found);
+    assert!(p.files.contains_key("pkg/__init__.py"), "no probe package");
+    p.half
 }
 
 #[test]
 #[ignore]
 fn the_probe_package_resolves_every_row() {
     let _lock = heavy();
-    let Some(_) = indexer("the_probe_package_resolves_every_row") else {
+    let Some(found) = indexer("the_probe_package_resolves_every_row") else {
         return;
     };
-    let h = probe_half("probe", &[]);
+    let h = probe_half("probe", &[], &found);
     assert_probe_rows(&h.graph);
 }
 
@@ -1011,11 +1056,11 @@ fn the_probe_package_resolves_every_row() {
 #[ignore]
 fn the_probe_package_resolves_when_a_user_sorts_first() {
     let _lock = heavy();
-    let Some(_) = indexer("the_probe_package_resolves_when_a_user_sorts_first") else {
+    let Some(found) = indexer("the_probe_package_resolves_when_a_user_sorts_first") else {
         return;
     };
     let user = "import pkg\n\n\ndef t():\n    pkg.eta()\n    pkg.epsilon()\n    pkg.alpha()\n    return pkg.beta()\n";
-    let h = probe_half("probe-sorted-first", &[("aa/t.py", user)]);
+    let h = probe_half("probe-sorted-first", &[("aa/t.py", user)], &found);
     let g = &h.graph;
     let t = g.id("aa/t.py:t").expect("aa/t.py:t");
     let has: BTreeSet<&str> = g.uses[t as usize]
@@ -1126,10 +1171,10 @@ fn assert_probe_rows(g: &Graph) {
 #[ignore]
 fn the_reexport_check_tells_what_the_engine_resolved() {
     let _lock = heavy();
-    let Some(_) = indexer("the_reexport_check_tells_what_the_engine_resolved") else {
+    let Some(found) = indexer("the_reexport_check_tells_what_the_engine_resolved") else {
         return;
     };
-    let h = probe_half("probe-facts", &[]);
+    let h = probe_half("probe-facts", &[], &found);
     let facts = parse_facts(
         r#"
 [[fact]]
@@ -1162,6 +1207,386 @@ kind = "wrong on purpose"
     assert_eq!(
         lines[4],
         "of the 2 found, 1 by the engine; 1 would be found without the lookup"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// The module probe and the listing (module-file design, sections 2 and 8)
+
+/// The probe of the module-file design, read from the repository.
+fn module_probe_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spikes/2026-11-module-files")
+}
+
+/// The files beside the module probe that are not the probe.
+const NOT_THE_MODULE_PROBE: &[&str] = &[
+    "README.md",
+    "expected-module-refs.tsv",
+    "oracle-on-probe.txt",
+    "oracle.py",
+];
+
+/// Every module reference of `half`'s files, by [`module_references`] on `positions`,
+/// the files parsed from `sources` (by path).
+fn module_refs_of(
+    half: &TreeDeps,
+    sources: &BTreeMap<String, Vec<u8>>,
+    positions: &Positions,
+) -> Vec<ModuleRef> {
+    let parsed = parsed_of(half, sources);
+    let tree: Vec<TreeFile> = half
+        .files
+        .iter()
+        .zip(&parsed)
+        .map(|((path, _), parsed)| TreeFile { path, parsed })
+        .collect();
+    module_references(&tree, positions, config().rules()).expect("unlimited")
+}
+
+/// A row of the listing (plan, "The listing"): one module reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ListingRow {
+    path: String,
+    /// From 1.
+    line: usize,
+    /// Bytes from the start of the line, from 0; the end exclusive.
+    column: usize,
+    end_column: usize,
+    name: String,
+    /// `-` for none.
+    file: String,
+}
+
+impl ListingRow {
+    /// The row of `r`, whose file's bytes are `source`. Lines end at `\n`: a `\r`
+    /// before it belongs to the line, and a byte-order mark is on line 1.
+    fn of(r: &ModuleRef, source: &[u8]) -> ListingRow {
+        let before = &source[..r.range.start];
+        let line_start = before
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        ListingRow {
+            path: r.path.clone(),
+            line: before.iter().filter(|&&b| b == b'\n').count() + 1,
+            column: r.range.start - line_start,
+            end_column: r.range.end - line_start,
+            name: r.name.clone(),
+            file: r.file.clone().unwrap_or_else(|| "-".to_string()),
+        }
+    }
+
+    /// A line of a listing file, without its newline.
+    fn parse(line: &str) -> ListingRow {
+        let cols: Vec<&str> = line.split('\t').collect();
+        assert_eq!(cols.len(), 6, "not a row of a listing: {line:?}");
+        let n = |s: &str| -> usize {
+            s.parse()
+                .unwrap_or_else(|_| panic!("not a number in {line:?}"))
+        };
+        ListingRow {
+            path: cols[0].to_string(),
+            line: n(cols[1]),
+            column: n(cols[2]),
+            end_column: n(cols[3]),
+            name: cols[4].to_string(),
+            file: cols[5].to_string(),
+        }
+    }
+
+    fn tsv(&self) -> String {
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            self.path, self.line, self.column, self.end_column, self.name, self.file
+        )
+    }
+
+    /// Whether this row holds `expected`: the same path, line and start column, a range
+    /// that covers the expected one, the same file, and the same name unless the
+    /// expected one is `*`.
+    fn holds(&self, expected: &ListingRow) -> bool {
+        self.path == expected.path
+            && self.line == expected.line
+            && self.column == expected.column
+            && self.end_column >= expected.end_column
+            && self.file == expected.file
+            && (expected.name == "*" || self.name == expected.name)
+    }
+}
+
+/// The listing of `refs`, the files' bytes in `sources` (by path): sorted by path, line,
+/// column.
+fn listing(refs: &[ModuleRef], sources: &BTreeMap<String, Vec<u8>>) -> Vec<ListingRow> {
+    let mut rows: Vec<ListingRow> = refs
+        .iter()
+        .map(|r| {
+            let source = sources
+                .get(&r.path)
+                .expect("a module reference is in a file of the tree");
+            ListingRow::of(r, source)
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        (&a.path, a.line, a.column, a.end_column, &a.name, &a.file).cmp(&(
+            &b.path,
+            b.line,
+            b.column,
+            b.end_column,
+            &b.name,
+            &b.file,
+        ))
+    });
+    rows
+}
+
+/// Writes the listing of `refs` as `<prefix>-module-refs.tsv` into `dir`, replacing that
+/// file and touching no other: how many rows.
+fn write_module_refs(
+    dir: &Path,
+    prefix: &str,
+    refs: &[ModuleRef],
+    sources: &BTreeMap<String, Vec<u8>>,
+) -> usize {
+    let rows = listing(refs, sources);
+    let text: String = rows.iter().map(ListingRow::tsv).collect();
+    std::fs::write(dir.join(format!("{prefix}-module-refs.tsv")), text).unwrap();
+    rows.len()
+}
+
+/// The directory the listings are written to: `MONTJOIE_MODULES_OUT`, else
+/// `target/deps-corpus/modules`.
+fn modules_out() -> PathBuf {
+    target_dir_from_env("MONTJOIE_MODULES_OUT").unwrap_or_else(|| kept("modules"))
+}
+
+/// How many rows of `rows` have a file, and how many have none.
+fn with_and_without_file(rows: &[ListingRow]) -> (usize, usize) {
+    let none = rows.iter().filter(|r| r.file == "-").count();
+    (rows.len() - none, none)
+}
+
+fn module_ref(path: &str, range: Range<usize>, name: &str, file: Option<&str>) -> ModuleRef {
+    ModuleRef {
+        path: path.to_string(),
+        range,
+        name: name.to_string(),
+        file: file.map(str::to_string),
+    }
+}
+
+/// A made-up file: a byte-order mark, a line with a two-byte character before the
+/// name, and a line ending in CRLF before the last.
+const MADE_UP_SOURCE: &[u8] =
+    b"\xEF\xBB\xBFimport a\n# \xC3\xA9\nx = '\xC3\xA9'; import b.c\r\nimport d\n";
+
+#[test]
+fn a_row_counts_bytes_from_the_start_of_its_line() {
+    let src = MADE_UP_SOURCE;
+    let row = |range, name, file| ListingRow::of(&module_ref("m.py", range, name, file), src);
+    // `a` on line 1, after the byte-order mark's three bytes and `import `.
+    let a = row(10..11, "a", Some("a.py"));
+    assert_eq!((a.line, a.column, a.end_column), (1, 10, 11));
+    // `b.c` on line 3, at byte 34 of the file, after `x = '`, the two bytes of `é` and
+    // `'; import `.
+    let b = row(34..37, "b.c", None);
+    assert_eq!((b.line, b.column, b.end_column), (3, 17, 20));
+    assert_eq!(b.file, "-");
+    // The line after a CRLF starts after its `\n`: `d` at byte 46.
+    let d = row(46..47, "d", Some("d/__init__.py"));
+    assert_eq!((d.line, d.column, d.end_column), (4, 7, 8));
+    assert_eq!(d.tsv(), "m.py\t4\t7\t8\td\td/__init__.py\n");
+    assert_eq!(ListingRow::parse(d.tsv().trim_end_matches('\n')), d);
+}
+
+#[test]
+fn the_listing_is_written_sorted_by_path_line_and_column() {
+    let sources = BTreeMap::from([
+        ("m.py".to_string(), MADE_UP_SOURCE.to_vec()),
+        ("a.py".to_string(), b"import m\n".to_vec()),
+    ]);
+    let refs = [
+        module_ref("m.py", 46..47, "d", Some("d/__init__.py")),
+        module_ref("m.py", 10..11, "a", Some("a.py")),
+        module_ref("a.py", 7..8, "m", Some("m.py")),
+    ];
+    let dir = work("module-refs-unit");
+    std::fs::write(dir.join("t-module-refs.tsv"), "old\n").unwrap();
+    std::fs::write(dir.join("other.tsv"), "kept\n").unwrap();
+    assert_eq!(write_module_refs(&dir, "t", &refs, &sources), 3);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("t-module-refs.tsv")).unwrap(),
+        "a.py\t1\t7\t8\tm\tm.py\nm.py\t1\t10\t11\ta\ta.py\nm.py\t4\t7\t8\td\td/__init__.py\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("other.tsv")).unwrap(),
+        "kept\n"
+    );
+}
+
+#[test]
+fn an_expected_row_is_held_by_a_row_that_covers_it() {
+    let expected = ListingRow::parse("p.py\t8\t4\t10\tcelery\t-");
+    let longer = ListingRow::parse("p.py\t8\t4\t16\tcelery\t-");
+    assert!(expected.holds(&expected));
+    assert!(longer.holds(&expected));
+    assert!(!expected.holds(&longer));
+    assert!(!ListingRow::parse("p.py\t8\t5\t16\tcelery\t-").holds(&expected));
+    assert!(!ListingRow::parse("p.py\t8\t4\t10\tcelery\tcelery.py").holds(&expected));
+    assert!(!ListingRow::parse("p.py\t8\t4\t10\tjson\t-").holds(&expected));
+    let any = ListingRow::parse("p.py\t8\t4\t10\t*\t-");
+    assert!(ListingRow::parse("p.py\t8\t4\t10\tjson\t-").holds(&any));
+}
+
+/// The rows of `expected-module-refs.tsv`: the probe's module references, with their
+/// right files, written by hand.
+fn expected_module_refs() -> Vec<ListingRow> {
+    let text = std::fs::read_to_string(module_probe_dir().join("expected-module-refs.tsv"))
+        .expect("expected-module-refs.tsv");
+    text.lines().map(ListingRow::parse).collect()
+}
+
+/// The module probe with the real indexer: every row of `expected-module-refs.tsv` is
+/// held, with its file, and the graph's edges follow (module-file design, section 8).
+/// Its listing is written as `probe-module-refs.tsv` beside the others, for the oracle.
+#[test]
+#[ignore]
+fn the_module_probe_gives_every_row_its_file() {
+    let _lock = heavy();
+    let Some(found) = indexer("the_module_probe_gives_every_row_its_file") else {
+        return;
+    };
+    let p = probe_repo(
+        &module_probe_dir(),
+        NOT_THE_MODULE_PROBE,
+        "module-probe",
+        &[],
+        &found,
+    );
+    let refs = module_refs_of(&p.half, &p.files, &p.positions);
+    let rows = listing(&refs, &p.files);
+    for r in &rows {
+        eprint!("{}", r.tsv());
+    }
+    let n = write_module_refs(&modules_out(), "probe", &refs, &p.files);
+    let (with, without) = with_and_without_file(&rows);
+    eprintln!(
+        "the module probe: {n} module references ({with} with a file, {without} without), \
+         its tree at {}",
+        p.tree.display()
+    );
+    let mut missing = Vec::new();
+    for e in expected_module_refs() {
+        if !rows.iter().any(|r| r.holds(&e)) {
+            let on_line: Vec<&ListingRow> = rows
+                .iter()
+                .filter(|r| r.path == e.path && r.line == e.line)
+                .collect();
+            let source = &p.files[&e.path];
+            let names: Vec<String> = p
+                .positions
+                .files
+                .iter()
+                .filter(|f| f.path == e.path)
+                .flat_map(|f| &f.names)
+                .filter(|n| {
+                    ListingRow::of(&module_ref(&e.path, n.range.clone(), "", None), source).line
+                        == e.line
+                })
+                .map(|n| format!("{:?} {:?}", n.range, n.what))
+                .collect();
+            missing.push(format!(
+                "{} is not held: on that line the listing has {on_line:?}, the index {names:?}",
+                e.tsv().trim_end()
+            ));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+
+    let g = &p.half.graph;
+    let uses = |address: &str| -> BTreeSet<&str> {
+        let id = g.id(address).unwrap_or_else(|| panic!("no {address}"));
+        g.uses[id as usize]
+            .iter()
+            .map(|&d| g.defs[d as usize].address.as_str())
+            .collect()
+    };
+    let rows: [(&str, &[&str], &[&str]); 3] = [
+        (
+            "proj/sub/user.py:t",
+            &["proj/base.py", "proj/sub/base.py"],
+            &["base.py"],
+        ),
+        ("proj/tasks.py:t", &[], &["proj/json.py", "proj/celery.py"]),
+        (
+            "proj/usekit.py:t",
+            &["proj/kit/tool.py", "proj/logging.py"],
+            &["proj/tool.py"],
+        ),
+    ];
+    for (from, used, not_used) in rows {
+        let has = uses(from);
+        eprintln!("{from}: uses {has:?}");
+        for to in used {
+            assert!(has.contains(to), "{from} does not use {to}: uses {has:?}");
+        }
+        for to in not_used {
+            assert!(!has.contains(to), "{from} uses {to}: uses {has:?}");
+        }
+    }
+}
+
+/// A plain export of httpx's source at the pinned commit, for the oracle: `git archive`
+/// of the corpus clone into `dir`, emptied first.
+fn export_httpx(dir: &Path) {
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    std::fs::create_dir_all(dir).unwrap();
+    let tar = dir.with_extension("tar");
+    git(
+        &corpus("httpx"),
+        &[
+            "archive",
+            "--format=tar",
+            "--output",
+            tar.to_str().unwrap(),
+            HTTPX_COMMIT,
+        ],
+    );
+    let out = Command::new("tar")
+        .arg("-xf")
+        .arg(&tar)
+        .arg("-C")
+        .arg(dir)
+        .output()
+        .expect("run tar");
+    assert!(
+        out.status.success(),
+        "tar failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_file(&tar).unwrap();
+}
+
+/// The listing of httpx at the pinned commit, `httpx-module-refs.tsv`, and beside it the
+/// export of its source the oracle reads, `httpx-source/`.
+#[test]
+#[ignore]
+fn list_module_references() {
+    let _lock = heavy();
+    let Some(found) = indexer("list_module_references") else {
+        return;
+    };
+    let out = modules_out();
+    let p = Pinned::new(&found);
+    let refs = module_refs_of(&p.half, &p.py, &p.positions);
+    let n = write_module_refs(&out, "httpx", &refs, &p.py);
+    let (with, without) = with_and_without_file(&listing(&refs, &p.py));
+    export_httpx(&out.join("httpx-source"));
+    eprintln!(
+        "wrote {n} module references ({with} with a file, {without} without) and the source \
+         to {}",
+        out.display()
     );
 }
 
@@ -2026,9 +2451,10 @@ fn second_project_report() {
     let tree = repo
         .tree_id(&commit)
         .unwrap_or_else(|_| panic!("the second commit's tree cannot be read"));
+    let key = key_of_tree(tree, &found);
     let cached = SqliteDepsStore::open(&deps_path(&store))
         .ok()
-        .and_then(|deps| deps.positions(&key_of_tree(tree, &found)).ok())
+        .and_then(|deps| deps.positions(&key).ok())
         .unwrap_or_else(|| panic!("the second project's dependency file cannot be read"))
         .is_some();
     let t = Instant::now();
@@ -2060,6 +2486,24 @@ fn second_project_report() {
         LOOKUP_SAMPLE_SEED,
     );
     eprintln!("the second project: wrote {n} lookup-only edges and a sample");
+    let positions = SqliteDepsStore::open(&deps_path(&store))
+        .ok()
+        .and_then(|deps| deps.positions(&key).ok().flatten())
+        .and_then(|bytes| Positions::decode(&bytes).ok())
+        .unwrap_or_else(|| panic!("the second project's positions cannot be read"));
+    let sources: BTreeMap<String, Vec<u8>> = h
+        .files
+        .iter()
+        .map(|(path, blob)| {
+            let bytes = repo
+                .read_blob(blob)
+                .unwrap_or_else(|_| panic!("a file of the second project cannot be read"));
+            (path.clone(), bytes)
+        })
+        .collect();
+    let refs = module_refs_of(&h, &sources, &positions);
+    let n = write_module_refs(&out, "second", &refs, &sources);
+    eprintln!("the second project: wrote {n} module references");
     // The second project's facts are optional, and never committed: read only from the
     // directory `MONTJOIE_DEPS_FACTS_DIR` names, when they are there.
     const NAME: &str = "second-dependency-facts.toml";
