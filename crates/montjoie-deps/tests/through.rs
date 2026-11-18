@@ -1041,7 +1041,7 @@ fn a_definition_linked_only_by_a_changed_module_is_unattributed() {
         r.diff.changed
     );
     assert_eq!(r.deps_b.graph.distrusted, 1);
-    // `f` is a reference at the first end and unresolved at the second: a name resolves
+    // `k` is a reference at the first end and unresolved at the second: a name resolves
     // differently.
     assert_eq!(
         r.through,

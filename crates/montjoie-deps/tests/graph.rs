@@ -1190,6 +1190,40 @@ fn recovered_uses_are_those_no_other_name_gives() {
 }
 
 #[test]
+fn a_recovered_class_brings_its_implied_members_among_the_recovered_uses() {
+    // `t` reaches `K` only through a recovered name; `s` also through a trusted one.
+    let tree = [
+        ("pkg/__init__.py", "from ._a import *\n"),
+        (
+            "pkg/_a.py",
+            "class K:\n    def __init__(self):\n        pass\n",
+        ),
+        (
+            "u.py",
+            "import pkg\n\n\ndef t():\n    pkg.K()\n\n\n\
+             def s():\n    from pkg._a import K\n    pkg.K()\n    K()\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+        .refer(At("u.py", "pkg", 2), "pkg/__init__.py")
+        .refer(At("u.py", "pkg", 4), "pkg/__init__.py")
+        .refer(At("u.py", "K", 4), "pkg/_a.py:K");
+    let g = graph_all(&tree, &fake);
+    let (t, s) = (id(&g, "u.py:t") as usize, id(&g, "u.py:s") as usize);
+    assert_eq!((g.names[t].recovered, g.names[s].recovered), (1, 1));
+    assert_eq!(
+        addresses(&g, &g.recovered_uses[t]),
+        strings(&["pkg/_a.py:K", "pkg/_a.py:K.__init__"])
+    );
+    assert_eq!(
+        uses(&g, "u.py:s"),
+        strings(&["pkg/__init__.py", "pkg/_a.py:K", "pkg/_a.py:K.__init__"])
+    );
+    assert!(g.recovered_uses[s].is_empty());
+}
+
+#[test]
 fn the_graph_is_the_same_in_any_file_order_with_recovered_names() {
     let user = "from pkg import *\nimport pkg\n\n\ndef t():\n    pkg.beta()\n    epsilon()\n";
     let (tree, fake) = probe(&[("u.py", user)]);

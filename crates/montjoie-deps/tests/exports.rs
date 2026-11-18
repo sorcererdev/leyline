@@ -458,3 +458,53 @@ fn a_star_imported_module_not_among_the_files() {
     assert_eq!(l.use_of("beta"), &Use::Unresolved);
     assert_eq!(l.recovered(), 0);
 }
+
+/// A cycle in which `b` defines `beta` before it star-imports `a`: asking `b.beta`
+/// first walks into `a`, where `b` is skipped and `a` has no answer. That answer holds
+/// only inside `b`'s lookup; `a.beta` asked on its own is `b`'s `beta`, whichever is
+/// asked first.
+#[test]
+fn a_cycle_asked_from_inside_is_not_remembered_wrongly() {
+    let answers = |exprs: [&str; 2]| {
+        let user = format!(
+            "import a\nimport b\n\n\ndef t():\n    return {}\n",
+            exprs.join(", ")
+        );
+        let tree = [
+            ("a.py", "from b import *\n"),
+            ("b.py", "def beta(): pass\nfrom a import *\n"),
+            ("u.py", user.as_str()),
+        ];
+        let fake = FakeIndex::new(python(), &tree)
+            .refer(At("a.py", "b", 1), "b.py")
+            .refer(At("b.py", "a", 1), "a.py")
+            .refer(At("u.py", "a", 2), "a.py")
+            .refer(At("u.py", "b", 2), "b.py");
+        let g = graph_of(&tree, &fake, &["a.py", "b.py", "u.py"]);
+        let t = g.id("u.py:t").expect("t") as usize;
+        let mut found: Vec<(String, Vec<String>)> = g.names[t]
+            .written
+            .iter()
+            .filter(|(r, _)| &user[r.clone()] == "beta")
+            .map(|(r, u)| {
+                let module = &user[r.start - 2..r.start - 1];
+                let targets = match u {
+                    Use::Defs(ids) => ids
+                        .iter()
+                        .map(|&d| g.defs[d as usize].address.clone())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                (format!("{module}.beta"), targets)
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let expected = vec![
+        ("a.beta".to_string(), strings(&["b.py:beta"])),
+        ("b.beta".to_string(), strings(&["b.py:beta"])),
+    ];
+    assert_eq!(answers(["b.beta", "a.beta"]), expected);
+    assert_eq!(answers(["a.beta", "b.beta"]), expected);
+}
