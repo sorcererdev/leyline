@@ -74,14 +74,19 @@ pub fn star() -> Vec<String> {
     vec!["wildcard_import".to_string()]
 }
 
+/// The node kinds whose text is levels, as the Python data file states them.
+pub fn level() -> Vec<String> {
+    vec!["import_prefix".to_string()]
+}
+
 /// The lists `graph` reads, as the Python data file states them. They live for the
 /// test binary, so the value can be passed anywhere.
 pub fn rules() -> Rules<'static> {
     use std::sync::OnceLock;
-    static LISTS: OnceLock<([Vec<String>; 4], ModuleRule)> = OnceLock::new();
-    let ([binds, alias, star, implied_members], modules) = LISTS.get_or_init(|| {
+    static LISTS: OnceLock<([Vec<String>; 5], ModuleRule)> = OnceLock::new();
+    let ([binds, alias, star, implied_members, level], modules) = LISTS.get_or_init(|| {
         (
-            [binds(), alias(), star(), implied_members()],
+            [binds(), alias(), star(), implied_members(), level()],
             python_modules(),
         )
     });
@@ -92,6 +97,9 @@ pub fn rules() -> Rules<'static> {
         separator: &modules.separator,
         module_files: &modules.files,
         implied_members,
+        level,
+        module_field: "module_name",
+        name_field: "name",
     }
 }
 

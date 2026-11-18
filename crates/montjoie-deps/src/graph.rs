@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use montjoie_lang::{OverBudget, ParsedFile, address, container, own_name};
+use montjoie_lang::{ImportShape, OverBudget, ParsedFile, address, container, own_name};
 
 use crate::exports::{Exports, ModuleFile};
 use crate::positions::{NameAt, Place, Positions, What};
@@ -119,6 +119,27 @@ pub struct Rules<'a> {
     pub module_files: &'a [String],
     /// Members a class has without defining them.
     pub implied_members: &'a [String],
+    /// Node kinds whose text is levels of an import statement.
+    pub level: &'a [String],
+    /// The field of an import statement that holds its module.
+    pub module_field: &'a str,
+    /// The field of an import statement that holds each imported name.
+    pub name_field: &'a str,
+}
+
+impl Rules<'_> {
+    /// Where the parts of an import statement are, by these rules.
+    pub fn import_shape(&self) -> ImportShape<'_> {
+        ImportShape {
+            binds: self.binds,
+            star: self.star,
+            alias: self.alias,
+            level: self.level,
+            separator: self.separator,
+            module_field: self.module_field,
+            name_field: self.name_field,
+        }
+    }
 }
 
 /// The graph of `files`, by what `positions` says, in any order of `files`: the
@@ -162,13 +183,17 @@ pub fn graph<'a>(
     positions: &Positions,
     rules: Rules,
 ) -> Result<Graph, OverBudget> {
+    let shape = rules.import_shape();
     let Rules {
         binds,
         alias,
-        star,
+        star: _,
         separator,
         module_files: _,
         implied_members,
+        level: _,
+        module_field: _,
+        name_field: _,
     } = rules;
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&f| files[f].path);
@@ -196,7 +221,7 @@ pub fn graph<'a>(
     let mut of_files = Vec::with_capacity(order.len());
     for &f in &order {
         let file = files[f];
-        let statements = file.parsed.import_statements(binds, star)?;
+        let statements = file.parsed.import_statements(shape)?;
         let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, file.parsed.source());
         of_files.push((statements, aliases));
     }

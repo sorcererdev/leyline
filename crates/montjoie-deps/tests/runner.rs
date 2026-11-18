@@ -97,6 +97,21 @@ fn config_parses_pythons_file() {
     let line = "star = [\"wildcard_import\"]\n";
     assert!(text.contains(line));
     assert!(DepsConfig::parse(&text.replace(line, "")).is_err());
+    // Where an import statement's level, module and names are: required, like `star`.
+    assert_eq!(config.level, ["import_prefix"]);
+    assert_eq!(config.module_field, "module_name");
+    assert_eq!(config.name_field, "name");
+    for line in [
+        "level = [\"import_prefix\"]\n",
+        "module_field = \"module_name\"\n",
+        "name_field = \"name\"\n",
+    ] {
+        assert!(text.contains(line), "{line:?}");
+        assert!(
+            DepsConfig::parse(&text.replace(line, "")).is_err(),
+            "{line:?}"
+        );
+    }
     let helpers: Vec<(&str, &str)> = config
         .helpers
         .iter()

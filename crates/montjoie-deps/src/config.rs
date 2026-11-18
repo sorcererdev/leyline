@@ -36,6 +36,13 @@ pub struct DepsConfig {
     /// Node kinds of a star import: an import statement that holds one binds every name
     /// its module exports. Required, like `binds`.
     pub star: Vec<String>,
+    /// Node kinds whose text is levels of an import statement: one for each separator
+    /// in it. Required, like `star`.
+    pub level: Vec<String>,
+    /// The field of an import statement that holds its module. Required.
+    pub module_field: String,
+    /// The field of an import statement that holds each imported name. Required.
+    pub name_field: String,
     /// Members a class has without defining them.
     pub implied_members: Vec<String>,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
@@ -83,6 +90,9 @@ struct File {
     binds: Vec<String>,
     alias: Vec<String>,
     star: Vec<String>,
+    level: Vec<String>,
+    module_field: String,
+    name_field: String,
     implied_members: Vec<String>,
     #[serde(default)]
     helpers: Vec<Helper>,
@@ -125,6 +135,9 @@ impl DepsConfig {
             binds: file.binds,
             alias: file.alias,
             star: file.star,
+            level: file.level,
+            module_field: file.module_field,
+            name_field: file.name_field,
             implied_members: file.implied_members,
             helpers: file.helpers,
             write: file.write,
@@ -145,6 +158,9 @@ impl DepsConfig {
             separator: &self.modules.separator,
             module_files: &self.modules.files,
             implied_members: &self.implied_members,
+            level: &self.level,
+            module_field: &self.module_field,
+            name_field: &self.name_field,
         }
     }
 

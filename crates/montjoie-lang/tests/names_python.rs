@@ -3,7 +3,10 @@
 
 use std::ops::Range;
 
-use montjoie_lang::{Budget, Idents, Language, ParsedFile, Written, for_test, parse_file};
+use montjoie_lang::{
+    Budget, Idents, ImportShape, ImportStatement, Language, ParsedFile, Written, for_test,
+    parse_file,
+};
 
 fn py() -> &'static Language {
     montjoie_lang::by_name("python").unwrap()
@@ -593,17 +596,9 @@ fn alias_groups_are_the_names_of_each_as_clause() {
 
 #[test]
 fn import_statements_lists_each_import_once() {
-    let binds: Vec<String> = [
-        "import_statement",
-        "import_from_statement",
-        "future_import_statement",
-    ]
-    .map(String::from)
-    .to_vec();
-    let star = vec!["wildcard_import".to_string()];
     let src = "import os\nfrom a import f as g, h\nfrom b import *\n\ndef run():\n    import json\n    return json\n\ntry:\n    from c import k\nexcept ImportError:\n    pass\n";
     let p = parsed(src);
-    let statements = p.import_statements(&binds, &star).unwrap();
+    let statements = p.import_statements(shape()).unwrap();
     let ranges: Vec<&str> = statements.iter().map(|s| &src[s.range.clone()]).collect();
     assert_eq!(
         ranges,
@@ -634,9 +629,17 @@ fn import_statements_lists_each_import_once() {
     let run = index_of(&p, "run");
     let owners: Vec<usize> = statements.iter().map(|s| s.owner).collect();
     assert_eq!(owners, [0, 0, 0, run, 0]);
-    assert!(p.import_statements(&[], &star).unwrap().is_empty());
+    let no_binds = ImportShape {
+        binds: &[],
+        ..shape()
+    };
+    assert!(p.import_statements(no_binds).unwrap().is_empty());
     // With `star` empty, no statement is a star import.
-    let none = p.import_statements(&binds, &[]).unwrap();
+    let no_star = ImportShape {
+        star: &[],
+        ..shape()
+    };
+    let none = p.import_statements(no_star).unwrap();
     assert_eq!(none.len(), 5);
     assert!(none.iter().all(|s| !s.star));
 }
@@ -644,7 +647,6 @@ fn import_statements_lists_each_import_once() {
 #[test]
 fn an_import_in_a_class_body_is_the_class_s() {
     let binds = vec!["import_from_statement".to_string()];
-    let star = vec!["wildcard_import".to_string()];
     let src = "from a import f
 
 class K:
@@ -654,7 +656,171 @@ class K:
         from c import h
 ";
     let p = parsed(src);
-    let statements = p.import_statements(&binds, &star).unwrap();
+    let only_from = ImportShape {
+        binds: &binds,
+        ..shape()
+    };
+    let statements = p.import_statements(only_from).unwrap();
     let owners: Vec<usize> = statements.iter().map(|s| s.owner).collect();
     assert_eq!(owners, [0, index_of(&p, "K"), index_of(&p, "K.m")]);
+}
+
+/// Where the parts of an import statement are, as the Python data file states them.
+/// The lists live for the test binary.
+fn shape() -> ImportShape<'static> {
+    use std::sync::OnceLock;
+    static LISTS: OnceLock<[Vec<String>; 4]> = OnceLock::new();
+    let [binds, star, alias, level] = LISTS.get_or_init(|| {
+        let list = |kinds: &[&str]| kinds.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        [
+            list(&[
+                "import_statement",
+                "import_from_statement",
+                "future_import_statement",
+            ]),
+            list(&["wildcard_import"]),
+            list(&["aliased_import"]),
+            list(&["import_prefix"]),
+        ]
+    });
+    ImportShape {
+        binds,
+        star,
+        alias,
+        level,
+        separator: ".",
+        module_field: "module_name",
+        name_field: "name",
+    }
+}
+
+/// What an import statement says, as text: its level, the names of its module, and
+/// for each imported name the names of its path, its alias and the whole clause.
+type Said<'s> = (
+    usize,
+    Vec<&'s str>,
+    Vec<(Vec<&'s str>, Option<&'s str>, &'s str)>,
+);
+
+fn said<'s>(src: &'s str, statement: &ImportStatement) -> Said<'s> {
+    let text = |r: &Range<usize>| &src[r.clone()];
+    (
+        statement.level,
+        statement.module.iter().map(text).collect(),
+        statement
+            .imported
+            .iter()
+            .map(|i| {
+                (
+                    i.path.iter().map(text).collect(),
+                    i.alias.as_ref().map(text),
+                    text(&i.range),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// The one import statement of `src`.
+fn the_statement(src: &str) -> ImportStatement {
+    let statements = parsed(src).import_statements(shape()).unwrap();
+    assert_eq!(statements.len(), 1, "{src:?}");
+    statements.into_iter().next().unwrap()
+}
+
+#[test]
+fn an_import_statement_says_its_level_module_and_names() {
+    type Name<'s> = (Vec<&'s str>, Option<&'s str>, &'s str);
+    let plain = |path: &[&'static str], clause: &'static str| -> Name<'static> {
+        (path.to_vec(), None, clause)
+    };
+    let cases: [(&str, Said<'static>, bool); 9] = [
+        ("import os", (0, vec![], vec![plain(&["os"], "os")]), false),
+        (
+            "import a.b.c",
+            (0, vec![], vec![plain(&["a", "b", "c"], "a.b.c")]),
+            false,
+        ),
+        (
+            "import a.b as c",
+            (0, vec![], vec![(vec!["a", "b"], Some("c"), "a.b as c")]),
+            false,
+        ),
+        (
+            "from a.b import f, g as h",
+            (
+                0,
+                vec!["a", "b"],
+                vec![plain(&["f"], "f"), (vec!["g"], Some("h"), "g as h")],
+            ),
+            false,
+        ),
+        (
+            "from . import x",
+            (1, vec![], vec![plain(&["x"], "x")]),
+            false,
+        ),
+        (
+            "from .kit import tool",
+            (1, vec!["kit"], vec![plain(&["tool"], "tool")]),
+            false,
+        ),
+        (
+            "from ..base import alpha",
+            (2, vec!["base"], vec![plain(&["alpha"], "alpha")]),
+            false,
+        ),
+        (
+            "from ... import y as z",
+            (3, vec![], vec![(vec!["y"], Some("z"), "y as z")]),
+            false,
+        ),
+        ("from .a import *", (1, vec!["a"], vec![]), true),
+    ];
+    for (src, expected, star) in cases {
+        let src = format!("{src}\n");
+        let statement = the_statement(&src);
+        assert_eq!(said(&src, &statement), expected, "{src:?}");
+        assert_eq!(statement.star, star, "{src:?}");
+    }
+    // The grammar gives a future import no module field: `__future__` is a keyword of
+    // the statement, not a name.
+    let src = "from __future__ import annotations\n";
+    let statement = the_statement(src);
+    assert_eq!(
+        said(src, &statement),
+        (0, vec![], vec![plain(&["annotations"], "annotations")])
+    );
+    assert!(!statement.star);
+}
+
+#[test]
+fn an_import_over_several_lines_is_the_same() {
+    let cases = [
+        (
+            "from .kit import (\n    tool,  # one\n    other as o,\n)\n",
+            "from .kit import tool, other as o\n",
+        ),
+        ("from . \\\n    import x\n", "from . import x\n"),
+    ];
+    for (several, one) in cases {
+        let expected = said(one, &the_statement(one));
+        assert_eq!(
+            said(several, &the_statement(several)),
+            expected,
+            "{several:?}"
+        );
+    }
+    let one = "from .kit import tool, other as o\n";
+    assert_eq!(
+        said(one, &the_statement(one)),
+        (
+            1,
+            vec!["kit"],
+            vec![
+                (vec!["tool"], None, "tool"),
+                (vec!["other"], Some("o"), "other as o")
+            ]
+        )
+    );
 }

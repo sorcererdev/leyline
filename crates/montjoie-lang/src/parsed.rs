@@ -41,6 +41,42 @@ pub struct ImportStatement {
     pub star: bool,
     /// Its identifier leaves, in source order.
     pub names: Vec<Range<usize>>,
+    /// How many levels up its module starts; 0 for an absolute one.
+    pub level: usize,
+    /// The identifier leaves of its module, in order; empty when it has none.
+    pub module: Vec<Range<usize>>,
+    /// Its imported names, in order; empty for a star import.
+    pub imported: Vec<Imported>,
+}
+
+/// One name an import statement imports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    /// The whole clause: `a.b`, or `a.b as c`.
+    pub range: Range<usize>,
+    /// The identifier leaves of the name's path.
+    pub path: Vec<Range<usize>>,
+    /// The alias leaf, if it has one.
+    pub alias: Option<Range<usize>>,
+}
+
+/// Where the parts of an import statement are, from the language's data.
+#[derive(Clone, Copy, Debug)]
+pub struct ImportShape<'a> {
+    /// Node kinds of an import statement.
+    pub binds: &'a [String],
+    /// Node kinds of a star import.
+    pub star: &'a [String],
+    /// Node kinds of an import alias: its last identifier leaf is the alias.
+    pub alias: &'a [String],
+    /// Node kinds whose text is levels: one for each separator in it.
+    pub level: &'a [String],
+    /// What separates the parts of a module's name.
+    pub separator: &'a str,
+    /// The field of a statement that holds its module.
+    pub module_field: &'a str,
+    /// The field of a statement that holds each imported name.
+    pub name_field: &'a str,
 }
 
 /// One of a definition's nodes: its id, by which it is found again in the tree, and
@@ -306,33 +342,56 @@ impl<'s> ParsedFile<'s> {
         Ok(groups)
     }
 
-    /// Every node of the file of a kind in `binds`, in source order, whichever
+    /// Every node of the file of a kind in `shape.binds`, in source order, whichever
     /// definition it belongs to; a node inside another such node is not listed. Empty
     /// when `binds` is; with `star` empty no statement is a star import.
+    ///
+    /// A statement's level is the number of occurrences of `separator` in the text of
+    /// its nodes of a kind in `level`; 0 with none. Its module is the identifier leaves
+    /// under its `module_field` node, none without one. Its imported names are its
+    /// `name_field` nodes: one of a kind in `alias` has its last identifier leaf as its
+    /// alias and those before as its path; any other has all its leaves as its path.
     pub fn import_statements(
         &self,
-        binds: &[String],
-        star: &[String],
+        shape: ImportShape,
     ) -> Result<Vec<ImportStatement>, OverBudget> {
         let meter = Meter::new(self.budget.restarted());
         meter.check()?;
         let mut statements = Vec::new();
-        if binds.is_empty() {
+        if shape.binds.is_empty() {
             return Ok(statements);
         }
+        let identifiers = &self.lang.config.identifiers;
         let root = self.tree.root_node();
         let mut cursor = root.walk();
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             meter.tick()?;
-            if binds.iter().any(|k| k == node.kind()) {
+            if shape.binds.iter().any(|k| k == node.kind()) {
                 let range = node.byte_range();
+                let module = match field_node(node, shape.module_field) {
+                    Some(module) => alias_leaves(module, identifiers, &meter)?,
+                    None => Vec::new(),
+                };
+                let mut imported = Vec::new();
+                if !shape.name_field.is_empty() {
+                    let names: Vec<Node> = node
+                        .children_by_field_name(shape.name_field, &mut cursor)
+                        .collect();
+                    for name in names {
+                        meter.tick()?;
+                        imported.push(self.imported(name, shape.alias, &meter)?);
+                    }
+                }
                 statements.push(ImportStatement {
                     // Unreachable in practice: a node starts inside the file. Were one
                     // empty at its end, the module's top level would hold it.
                     owner: self.owner_of(range.start).unwrap_or(0),
-                    star: holds_kind(node, star, &meter)?,
-                    names: alias_leaves(node, &self.lang.config.identifiers, &meter)?,
+                    star: holds_kind(node, shape.star, &meter)?,
+                    names: alias_leaves(node, identifiers, &meter)?,
+                    level: self.levels(node, shape.level, shape.separator, &meter)?,
+                    module,
+                    imported,
                     range,
                 });
                 continue;
@@ -341,6 +400,55 @@ impl<'s> ParsedFile<'s> {
             stack.extend(children.into_iter().rev());
         }
         Ok(statements)
+    }
+
+    /// The imported name `node`: of a kind in `alias`, its last identifier leaf is the
+    /// alias and those before it the path; otherwise all its leaves are the path.
+    fn imported(
+        &self,
+        node: Node,
+        alias: &[String],
+        meter: &Meter,
+    ) -> Result<Imported, OverBudget> {
+        let mut path = alias_leaves(node, &self.lang.config.identifiers, meter)?;
+        let alias = if alias.iter().any(|k| k == node.kind()) {
+            path.pop()
+        } else {
+            None
+        };
+        Ok(Imported {
+            range: node.byte_range(),
+            path,
+            alias,
+        })
+    }
+
+    /// The number of occurrences of `separator` in the text of the nodes of `node`
+    /// (itself included) of a kind in `kinds`; a node of such a kind is not looked into.
+    /// 0 when `kinds` or `separator` is empty.
+    fn levels(
+        &self,
+        node: Node,
+        kinds: &[String],
+        separator: &str,
+        meter: &Meter,
+    ) -> Result<usize, OverBudget> {
+        if kinds.is_empty() || separator.is_empty() {
+            return Ok(0);
+        }
+        let separator = separator.as_bytes();
+        let mut count = 0;
+        let mut cursor = node.walk();
+        let mut stack = vec![node];
+        while let Some(n) = stack.pop() {
+            meter.tick()?;
+            if kinds.iter().any(|k| k == n.kind()) {
+                count += occurrences(&self.source[n.byte_range()], separator);
+                continue;
+            }
+            stack.extend(n.children(&mut cursor));
+        }
+        Ok(count)
     }
 
     /// The byte ranges of definition `index`'s own-name nodes and of the names its
@@ -454,6 +562,30 @@ impl<'s> ParsedFile<'s> {
         };
         f(&walker, &meter).map(Some)
     }
+}
+
+/// The number of non-overlapping occurrences of `needle`, not empty, in `text`.
+fn occurrences(text: &[u8], needle: &[u8]) -> usize {
+    let mut count = 0;
+    let mut at = 0;
+    while at + needle.len() <= text.len() {
+        if &text[at..at + needle.len()] == needle {
+            count += 1;
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    count
+}
+
+/// The child of `node` in field `field`; none when `field` is empty or `node` has no
+/// such child.
+fn field_node<'t>(node: Node<'t>, field: &str) -> Option<Node<'t>> {
+    if field.is_empty() {
+        return None;
+    }
+    node.child_by_field_name(field)
 }
 
 /// Whether `node` or a node inside it has a kind in `kinds`.
