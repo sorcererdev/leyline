@@ -127,10 +127,15 @@ from it.
   root, not from the root only, because a project that does not sit at the root would
   otherwise have lost every module reference.
 
-Waiting for the owner, from that outcome: whether imports written script-style from
-inside a directory that is a package should be found again, at the price of an
-uninstalled package being given a sibling's file; and the base-directory rule itself,
-which stands unless reversed.
+- **Imports written script-style from inside a directory that is a package stay
+  outside references**, the owner's choice on 18 November when shown the cost (a
+  project below the root with a stray `__init__.py`, a test importing a sibling helper
+  from inside a `tests` package). Finding them again would mean looking in every
+  directory above the importing file, which gives an uninstalled package a sibling's
+  file: a missing edge was preferred to a wrong one.
+
+Waiting for the owner, from that outcome: the base-directory rule, which reverses an
+approved call and stands unless reversed.
 
 ## Proposed, not yet confirmed
 

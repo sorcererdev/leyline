@@ -150,6 +150,7 @@ occurs on httpx; the oracle's verdict shows none on the Django project.
   above the importing file as before. It brings those references back and, with them,
   the uninstalled package given a sibling's file (four imports and no edge on the two
   projects). The build kept the stricter rule: a missing edge over a wrong one.
+  **Decided by the owner on 18 November: it stays strict.**
 - From the earlier outcomes, unchanged: whether every reference to a class is a use of
   its `__init__`; whether to honour `__all__`; a name that is both a sub-module and a
   name imported from it (`httpx.__version__`, which the engine still gives the module's
