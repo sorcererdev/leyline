@@ -640,3 +640,21 @@ fn import_statements_lists_each_import_once() {
     assert_eq!(none.len(), 5);
     assert!(none.iter().all(|s| !s.star));
 }
+
+#[test]
+fn an_import_in_a_class_body_is_the_class_s() {
+    let binds = vec!["import_from_statement".to_string()];
+    let star = vec!["wildcard_import".to_string()];
+    let src = "from a import f
+
+class K:
+    from b import g
+
+    def m(self):
+        from c import h
+";
+    let p = parsed(src);
+    let statements = p.import_statements(&binds, &star).unwrap();
+    let owners: Vec<usize> = statements.iter().map(|s| s.owner).collect();
+    assert_eq!(owners, [0, index_of(&p, "K"), index_of(&p, "K.m")]);
+}

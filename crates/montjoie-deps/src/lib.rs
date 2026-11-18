@@ -1,6 +1,7 @@
 //! The dependency half: what an outside indexer says each name of a tree refers to.
 
 mod config;
+mod exports;
 mod graph;
 mod index;
 mod meaning;

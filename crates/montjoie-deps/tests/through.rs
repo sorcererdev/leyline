@@ -1007,22 +1007,32 @@ fn a_changed_module_is_no_cause_beside_the_definition_that_affected() {
     );
 }
 
-/// `g` mentions the module `a`, whose top-level code changed, and its `a.f` resolves
-/// at the first end and is a reference by another name at the second: its `meaning`
-/// differs because a name resolves differently, the changed module is no cause, and it
-/// is unattributed.
+/// `g` mentions the module `a`, whose top-level code changed, and its `k`, imported
+/// from `a` by name, resolves at the first end and is a reference by another name at
+/// the second: its `meaning` differs because a name resolves differently, the changed
+/// module is no cause, and it is unattributed. (`k` is a bare name, not `a.k`: after
+/// the module, the engine would look `k` up in `a` and find it.)
 #[test]
 fn a_definition_linked_only_by_a_changed_module_is_unattributed() {
     let a = |top: &str| format!("{}\n\ndef k():\n    return 1\n", module_a(top, "1"));
     let (a1, a2) = (a("1"), a("2"));
+    let user = "import a\nfrom a import k\n\n\ndef g():\n    return a.f(k)\n";
     let r = run(
         &Tree {
-            files: &[("a.py", &a1), ("b.py", G_THROUGH_A)],
-            refs: &G_THROUGH_A_REFS,
+            files: &[("a.py", &a1), ("b.py", user)],
+            refs: &[
+                ("b.py", "a", 3, "a.py"),
+                ("b.py", "f", 1, "a.py:f"),
+                ("b.py", "k", 2, "a.py:k"),
+            ],
         },
         &Tree {
-            files: &[("a.py", &a2), ("b.py", G_THROUGH_A)],
-            refs: &[("b.py", "a", 2, "a.py"), ("b.py", "f", 1, "a.py:k")],
+            files: &[("a.py", &a2), ("b.py", user)],
+            refs: &[
+                ("b.py", "a", 3, "a.py"),
+                ("b.py", "f", 1, "a.py:f"),
+                ("b.py", "k", 2, "a.py:f"),
+            ],
         },
     );
     assert!(
@@ -1078,4 +1088,38 @@ fn ends_asked_differently_are_refused() {
     let mut a = r.deps_a.clone();
     a.meanings_renamed = Some(a.meanings.clone());
     through_dependency(&a, &r.deps_b, &r.diff);
+}
+
+#[test]
+fn a_recovered_name_carries_a_change() {
+    let init = "from ._a import *\n";
+    let a1 = "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n";
+    let a2 = "def alpha():\n    return 1\n\n\ndef beta():\n    return 3\n";
+    let user = "import pkg\n\n\ndef g():\n    return pkg.beta()\n";
+    // The star-imported module is named in its statement; the index says `g`'s `beta`
+    // is `alpha`.
+    let refs = [
+        ("pkg/__init__.py", "_a", 1, "pkg/_a.py"),
+        ("b.py", "pkg", 2, "pkg/__init__.py"),
+        ("b.py", "beta", 1, "pkg/_a.py:alpha"),
+    ];
+    let r = run(
+        &Tree {
+            files: &[("pkg/__init__.py", init), ("pkg/_a.py", a1), ("b.py", user)],
+            refs: &refs,
+        },
+        &Tree {
+            files: &[("pkg/__init__.py", init), ("pkg/_a.py", a2), ("b.py", user)],
+            refs: &refs,
+        },
+    );
+    assert_eq!(r.deps_b.graph.recovered, 1);
+    assert_eq!(
+        r.through,
+        Through {
+            total: 1,
+            causes: vec![cause("pkg/_a.py:beta", vec![at("b.py:g", true)])],
+            unattributed: Vec::new(),
+        }
+    );
 }

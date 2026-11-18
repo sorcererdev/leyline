@@ -78,14 +78,18 @@ pub fn star() -> Vec<String> {
 /// test binary, so the value can be passed anywhere.
 pub fn rules() -> Rules<'static> {
     use std::sync::OnceLock;
-    static LISTS: OnceLock<[Vec<String>; 4]> = OnceLock::new();
-    let [binds, alias, star, implied_members] =
-        LISTS.get_or_init(|| [binds(), alias(), star(), implied_members()]);
+    static LISTS: OnceLock<([Vec<String>; 4], String)> = OnceLock::new();
+    let ([binds, alias, star, implied_members], separator) = LISTS.get_or_init(|| {
+        (
+            [binds(), alias(), star(), implied_members()],
+            python_modules().separator,
+        )
+    });
     Rules {
         binds,
         alias,
         star,
-        separator: ".",
+        separator,
         implied_members,
     }
 }

@@ -498,8 +498,10 @@ const REQUEST_RESPONSE: &str = "class Request:\n    pass\n\nclass Response:\n   
 
 #[test]
 fn a_reference_by_another_name_is_not_trusted() {
+    // `a` defines no `Response`, so looking the name up in the module finds nothing:
+    // the index's answer is the only one, and it is turned away.
     let tree = [
-        ("a.py", REQUEST_RESPONSE),
+        ("a.py", "class Request:\n    pass\n"),
         ("b.py", "import a\n\ndef g():\n    return a.Response()\n"),
     ];
     let fake = FakeIndex::new(python(), &tree)
@@ -726,4 +728,482 @@ fn an_alias_is_trusted_both_ways() {
         strings(&["a.py:g"])
     );
     assert_eq!(g.distrusted, 0);
+}
+
+/// The probe package of the star re-exports design (section 2): `pkg` star-imports
+/// `_a`, `_b` and the sub-package `sub` (which star-imports `deep`), and imports
+/// `explicit` from `_c` by name. Each star-imported module is named in its statement.
+const PROBE: [(&str, &str); 7] = [
+    (
+        "pkg/__init__.py",
+        "from ._a import *\nfrom ._b import *\nfrom .sub import *\nfrom ._c import explicit\n",
+    ),
+    (
+        "pkg/_a.py",
+        "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n\n\n\
+         class Gamma:\n    def run(self):\n        return 3\n",
+    ),
+    (
+        "pkg/_b.py",
+        "def delta():\n    return 4\n\n\ndef epsilon():\n    return 5\n",
+    ),
+    ("pkg/_c.py", "def explicit():\n    return 6\n"),
+    ("pkg/sub/__init__.py", "from .deep import *\n"),
+    (
+        "pkg/sub/deep.py",
+        "def zeta():\n    return 7\n\n\ndef eta():\n    return 8\n",
+    ),
+    (
+        "pkg/_d.py",
+        "from ._a import *\nfrom ._c import explicit as shown\n\n\n\
+         def own():\n    return beta() + shown()\n",
+    ),
+];
+
+/// The probe package and `user`, with what the index says inside the package.
+fn probe<'a>(user: &[(&'a str, &'a str)]) -> (Vec<(&'a str, &'a str)>, FakeIndex) {
+    let mut tree: Vec<(&str, &str)> = PROBE.to_vec();
+    tree.extend_from_slice(user);
+    let fake = FakeIndex::new(python(), &tree)
+        .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+        .refer_text("pkg/__init__.py", "._b", 1, "pkg/_b.py")
+        .refer_text("pkg/__init__.py", ".sub", 1, "pkg/sub/__init__.py")
+        .refer_text("pkg/__init__.py", "._c", 1, "pkg/_c.py")
+        .refer(At("pkg/__init__.py", "explicit", 1), "pkg/_c.py:explicit")
+        .refer_text("pkg/sub/__init__.py", ".deep", 1, "pkg/sub/deep.py")
+        .refer_text("pkg/_d.py", "._a", 1, "pkg/_a.py")
+        .refer_text("pkg/_d.py", "._c", 1, "pkg/_c.py")
+        .refer_text("pkg/_d.py", "explicit as shown", 1, "pkg/_c.py:explicit");
+    (tree, fake)
+}
+
+/// The rows of the design's section 2, each as the index gives it.
+mod the_probe_rows {
+    use super::*;
+
+    /// A user file writing `pkg.<name>` for each name, in `t`, the index saying the
+    /// `n`th name is `said[n]`.
+    fn attributes(written: &[(&str, &str)]) -> (String, Graph) {
+        let body: Vec<String> = written.iter().map(|(n, _)| format!("pkg.{n}()")).collect();
+        let user = format!("import pkg\n\n\ndef t():\n    {}\n", body.join("\n    "));
+        let (tree, mut fake) = probe(&[("u.py", &user)]);
+        for (k, &(name, said)) in written.iter().enumerate() {
+            fake = fake.refer(At("u.py", "pkg", k + 2), "pkg/__init__.py");
+            fake = fake.refer(At("u.py", name, 1), said);
+        }
+        let g = graph_all(&tree, &fake);
+        (user, g)
+    }
+
+    #[test]
+    fn the_first_definition_of_its_module_is_itself() {
+        let (user, g) = attributes(&[
+            ("alpha", "pkg/_a.py:alpha"),
+            ("delta", "pkg/_b.py:delta"),
+            ("zeta", "pkg/sub/deep.py:zeta"),
+        ]);
+        let tree = [("u.py", user.as_str())];
+        for (name, to) in [
+            ("alpha", "pkg/_a.py:alpha"),
+            ("delta", "pkg/_b.py:delta"),
+            ("zeta", "pkg/sub/deep.py:zeta"),
+        ] {
+            assert_eq!(
+                targets(&g, &use_at(&g, &tree, "u.py:t", name, 1)),
+                strings(&[to])
+            );
+        }
+        // The `pkg` in front of each is the module.
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "pkg", 1)),
+            strings(&["pkg/__init__.py"])
+        );
+        assert_eq!(g.names[id(&g, "u.py:t") as usize].recovered, 0);
+        assert_eq!(g.recovered, 0);
+    }
+
+    #[test]
+    fn another_name_of_the_first_module_is_its_own() {
+        let (user, g) = attributes(&[("beta", "pkg/_a.py:alpha"), ("Gamma", "pkg/_a.py:alpha")]);
+        let tree = [("u.py", user.as_str())];
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+            strings(&["pkg/_a.py:beta"])
+        );
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "Gamma", 1)),
+            strings(&["pkg/_a.py:Gamma"])
+        );
+        let names = &g.names[id(&g, "u.py:t") as usize];
+        assert_eq!(
+            (
+                names.recovered,
+                names.recovered_bare,
+                names.unresolved,
+                names.distrusted
+            ),
+            (2, 0, 0, 0)
+        );
+        assert_eq!((g.recovered, g.distrusted), (2, 0));
+    }
+
+    #[test]
+    fn another_name_of_the_second_module_is_its_own() {
+        let (user, g) = attributes(&[("epsilon", "pkg/_b.py:delta")]);
+        let tree = [("u.py", user.as_str())];
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "epsilon", 1)),
+            strings(&["pkg/_b.py:epsilon"])
+        );
+        assert_eq!((g.recovered, g.distrusted), (1, 0));
+    }
+
+    #[test]
+    fn a_name_through_the_sub_package_is_its_own() {
+        let (user, g) = attributes(&[("eta", "pkg/sub/deep.py:zeta")]);
+        let tree = [("u.py", user.as_str())];
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "eta", 1)),
+            strings(&["pkg/sub/deep.py:eta"])
+        );
+        assert_eq!((g.recovered, g.distrusted), (1, 0));
+    }
+
+    #[test]
+    fn a_name_imported_by_name_is_itself() {
+        let (user, g) = attributes(&[("explicit", "pkg/_c.py:explicit")]);
+        let tree = [("u.py", user.as_str())];
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "explicit", 1)),
+            strings(&["pkg/_c.py:explicit"])
+        );
+        assert_eq!(g.recovered, 0);
+    }
+
+    #[test]
+    fn names_imported_from_the_package_by_name_are_themselves() {
+        let user = "from pkg import beta, Gamma, epsilon, eta\n\n\n\
+                    def t():\n    beta()\n    Gamma()\n    epsilon()\n    eta()\n";
+        let (tree, mut fake) = probe(&[("u.py", user)]);
+        fake = fake.refer(At("u.py", "pkg", 1), "pkg/__init__.py");
+        for (name, to) in [
+            ("beta", "pkg/_a.py:beta"),
+            ("Gamma", "pkg/_a.py:Gamma"),
+            ("epsilon", "pkg/_b.py:epsilon"),
+            ("eta", "pkg/sub/deep.py:eta"),
+        ] {
+            fake = fake
+                .refer(At("u.py", name, 1), to)
+                .refer(At("u.py", name, 2), to);
+        }
+        let g = graph_all(&tree, &fake);
+        assert_eq!(
+            uses(&g, "u.py:t"),
+            strings(&[
+                "pkg/_a.py:beta",
+                "pkg/_a.py:Gamma",
+                "pkg/_b.py:epsilon",
+                "pkg/sub/deep.py:eta"
+            ])
+        );
+        assert_eq!(g.recovered, 0);
+    }
+
+    /// A user file whose first lines are `imports`, then `t` calling each of `calls`,
+    /// the index saying the `n`th call is the module `said[n]`, and each star-imported
+    /// module named in its statement as `modules` says.
+    fn bare(imports: &str, modules: &[(&str, &str)], calls: &[(&str, &str)]) -> (String, Graph) {
+        let body: Vec<String> = calls.iter().map(|(n, _)| format!("{n}()")).collect();
+        let user = format!("{imports}\n\n\ndef t():\n    {}\n", body.join("\n    "));
+        let (tree, mut fake) = probe(&[("u.py", &user)]);
+        for &(text, module) in modules {
+            fake = fake.refer_text("u.py", text, 1, module);
+        }
+        for &(name, said) in calls {
+            fake = fake.refer(At("u.py", name, 1), said);
+        }
+        let g = graph_all(&tree, &fake);
+        (user, g)
+    }
+
+    #[test]
+    fn a_bare_name_after_a_star_import_of_the_package_is_its_own() {
+        let (user, g) = bare(
+            "from pkg import *",
+            &[("pkg", "pkg/__init__.py")],
+            &[("beta", "pkg/__init__.py")],
+        );
+        let tree = [("u.py", user.as_str())];
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+            strings(&["pkg/_a.py:beta"])
+        );
+        let names = &g.names[id(&g, "u.py:t") as usize];
+        assert_eq!((names.recovered, names.recovered_bare), (1, 1));
+        assert_eq!((g.recovered, g.recovered_bare), (1, 1));
+        // No edge to the module.
+        assert_eq!(uses(&g, "u.py:t"), strings(&["pkg/_a.py:beta"]));
+    }
+
+    #[test]
+    fn a_bare_name_after_a_star_import_of_a_module_is_its_own() {
+        let (user, g) = bare(
+            "from pkg._a import *",
+            &[("pkg._a", "pkg/_a.py")],
+            &[("beta", "pkg/_a.py")],
+        );
+        let tree = [("u.py", user.as_str())];
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+            strings(&["pkg/_a.py:beta"])
+        );
+        assert_eq!((g.recovered, g.recovered_bare), (1, 1));
+    }
+
+    #[test]
+    fn bare_names_after_two_star_imports_are_their_own() {
+        let (user, g) = bare(
+            "from pkg._a import *\nfrom pkg._b import *",
+            &[("pkg._a", "pkg/_a.py"), ("pkg._b", "pkg/_b.py")],
+            &[("beta", "pkg/_a.py"), ("epsilon", "pkg/_b.py")],
+        );
+        let tree = [("u.py", user.as_str())];
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+            strings(&["pkg/_a.py:beta"])
+        );
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "epsilon", 1)),
+            strings(&["pkg/_b.py:epsilon"])
+        );
+        assert_eq!((g.recovered, g.recovered_bare), (2, 2));
+        assert_eq!(
+            uses(&g, "u.py:t"),
+            strings(&["pkg/_a.py:beta", "pkg/_b.py:epsilon"])
+        );
+    }
+
+    #[test]
+    fn a_method_through_a_typed_local_is_itself() {
+        let user = "import pkg\n\n\ndef t():\n    g = pkg.Gamma()\n    g.run()\n";
+        let (tree, fake) = probe(&[("u.py", user)]);
+        let fake = fake
+            .refer(At("u.py", "pkg", 2), "pkg/__init__.py")
+            .refer(At("u.py", "Gamma", 1), "pkg/_a.py:Gamma")
+            .local(At("u.py", "g", 1), 1)
+            .local(At("u.py", "g", 2), 1)
+            .refer(At("u.py", "run", 1), "pkg/_a.py:Gamma.run");
+        let g = graph_all(&tree, &fake);
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "u.py:t", "run", 1)),
+            strings(&["pkg/_a.py:Gamma.run"])
+        );
+        assert_eq!(g.recovered, 0);
+    }
+
+    #[test]
+    fn an_alias_is_itself() {
+        let (tree, fake) = probe(&[]);
+        let fake = fake
+            .refer(At("pkg/_d.py", "shown", 2), "pkg/_c.py:explicit")
+            .refer(At("pkg/_d.py", "beta", 1), "pkg/_a.py:beta");
+        let g = graph_all(&tree, &fake);
+        assert_eq!(
+            targets(&g, &use_at(&g, &tree, "pkg/_d.py:own", "shown", 1)),
+            strings(&["pkg/_c.py:explicit"])
+        );
+        assert_eq!(g.recovered, 0);
+    }
+}
+
+#[test]
+fn a_trusted_answer_is_untouched() {
+    // The package defines its own `beta` after the star import; the index says the
+    // name is `_a`'s `beta`, which the engine trusts: the lookup is not asked.
+    let tree = [
+        (
+            "pkg/__init__.py",
+            "from ._a import *\n\n\ndef beta():\n    pass\n",
+        ),
+        ("pkg/_a.py", "def beta():\n    pass\n"),
+        ("u.py", "import pkg\n\n\ndef t():\n    pkg.beta()\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+        .refer(At("u.py", "pkg", 2), "pkg/__init__.py")
+        .refer(At("u.py", "beta", 1), "pkg/_a.py:beta");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+        strings(&["pkg/_a.py:beta"])
+    );
+    assert_eq!(g.recovered, 0);
+}
+
+#[test]
+fn a_module_is_not_rewritten() {
+    let tree = [
+        ("a.py", "def a():\n    pass\n\n\ndef f():\n    pass\n"),
+        (
+            "b.py",
+            "from a import *\nimport a\n\n\ndef g():\n    a.f()\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("b.py", "a", 1), "a.py")
+        .refer(At("b.py", "a", 2), "a.py")
+        .refer(At("b.py", "a", 3), "a.py")
+        .refer(At("b.py", "f", 1), "a.py:f");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "b.py:g", "a", 1)),
+        strings(&["a.py"])
+    );
+    assert_eq!(uses(&g, "b.py:g"), strings(&["a.py", "a.py:f"]));
+    assert_eq!(g.recovered, 0);
+}
+
+/// A user file that star-imports the probe package, has `extra` at its top, and calls
+/// `beta()` in `t`, which the index says is the package's module.
+fn bare_beta(extra: &str) -> (String, Graph) {
+    let user = format!("from pkg import *\n{extra}\n\ndef t():\n    beta()\n");
+    let (tree, fake) = probe(&[("u.py", &user)]);
+    let n = user.matches("beta").count();
+    let fake = fake
+        .refer(At("u.py", "pkg", 1), "pkg/__init__.py")
+        .refer(At("u.py", "beta", n), "pkg/__init__.py");
+    let g = graph_all(&tree, &fake);
+    (user, g)
+}
+
+#[test]
+fn a_bare_name_bound_by_an_import_is_not_rewritten() {
+    // An import in another definition binds the text: no import of the file may.
+    let (user, g) = bare_beta("\ndef s():\n    from pkg import beta\n");
+    let tree = [("u.py", user.as_str())];
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+        strings(&["pkg/__init__.py"])
+    );
+    assert_eq!((g.recovered, g.recovered_bare), (0, 0));
+    // Without that import, the same name is rewritten.
+    let (user, g) = bare_beta("");
+    let tree = [("u.py", user.as_str())];
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+        strings(&["pkg/_a.py:beta"])
+    );
+}
+
+#[test]
+fn a_bare_name_the_file_defines_is_not_rewritten() {
+    let (user, g) = bare_beta("\ndef beta():\n    pass\n");
+    let tree = [("u.py", user.as_str())];
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+        strings(&["pkg/__init__.py"])
+    );
+    assert_eq!((g.recovered, g.recovered_bare), (0, 0));
+}
+
+#[test]
+fn a_name_after_a_module_with_nothing_at_it_is_looked_up() {
+    let user = "import pkg\n\n\ndef t():\n    pkg.beta()\n";
+    let (tree, fake) = probe(&[("u.py", user)]);
+    let fake = fake.refer(At("u.py", "pkg", 2), "pkg/__init__.py");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+        strings(&["pkg/_a.py:beta"])
+    );
+    let names = &g.names[id(&g, "u.py:t") as usize];
+    assert_eq!(
+        (
+            names.names,
+            names.unresolved,
+            names.distrusted,
+            names.recovered
+        ),
+        (2, 0, 0, 1)
+    );
+}
+
+#[test]
+fn not_directly_after_the_separator() {
+    let user = "import pkg\n\n\ndef t():\n    pkg . beta()\n    (pkg.\n        beta())\n";
+    let (tree, fake) = probe(&[("u.py", user)]);
+    let fake = fake
+        .refer(At("u.py", "pkg", 2), "pkg/__init__.py")
+        .refer(At("u.py", "pkg", 3), "pkg/__init__.py")
+        .refer(At("u.py", "beta", 1), "pkg/_a.py:alpha")
+        .refer(At("u.py", "beta", 2), "pkg/_a.py:alpha");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(use_at(&g, &tree, "u.py:t", "beta", 1), Use::Unresolved);
+    assert_eq!(use_at(&g, &tree, "u.py:t", "beta", 2), Use::Unresolved);
+    let names = &g.names[id(&g, "u.py:t") as usize];
+    assert_eq!((names.recovered, names.distrusted), (0, 2));
+}
+
+#[test]
+fn a_hidden_name_is_looked_up() {
+    let user = "import pkg\n\n\ndef t():\n    return f'{pkg.beta()=}'\n";
+    let (tree, fake) = probe(&[("u.py", user)]);
+    let fake = fake
+        .refer(At("u.py", "pkg", 2), "pkg/__init__.py")
+        .refer(At("u.py", "beta", 1), "pkg/_a.py:alpha");
+    let g = graph_all(&tree, &fake);
+    let names = &g.names[id(&g, "u.py:t") as usize];
+    assert!(names.written.is_empty());
+    assert_eq!(names.hidden.len(), 2);
+    assert_eq!(targets(&g, &names.hidden[1]), strings(&["pkg/_a.py:beta"]));
+    assert_eq!((names.recovered, names.distrusted), (1, 0));
+}
+
+#[test]
+fn recovered_uses_are_those_no_other_name_gives() {
+    let user = "import pkg\n\n\ndef t():\n    from pkg import beta\n    pkg.beta()\n    beta()\n    pkg.Gamma()\n";
+    let (tree, fake) = probe(&[("u.py", user)]);
+    let fake = fake
+        .refer(At("u.py", "pkg", 2), "pkg/__init__.py")
+        .refer(At("u.py", "pkg", 3), "pkg/__init__.py")
+        .refer(At("u.py", "pkg", 4), "pkg/__init__.py")
+        .refer(At("u.py", "beta", 2), "pkg/_a.py:alpha")
+        .refer(At("u.py", "beta", 3), "pkg/_a.py:beta")
+        .refer(At("u.py", "Gamma", 1), "pkg/_a.py:alpha");
+    let g = graph_all(&tree, &fake);
+    let t = id(&g, "u.py:t") as usize;
+    assert_eq!(g.names[t].recovered, 2);
+    assert_eq!(
+        uses(&g, "u.py:t"),
+        strings(&["pkg/__init__.py", "pkg/_a.py:beta", "pkg/_a.py:Gamma"])
+    );
+    assert_eq!(
+        addresses(&g, &g.recovered_uses[t]),
+        strings(&["pkg/_a.py:Gamma"])
+    );
+    assert!(
+        g.recovered_uses
+            .iter()
+            .enumerate()
+            .all(|(d, r)| r.iter().all(|x| g.uses[d].contains(x)))
+    );
+}
+
+#[test]
+fn the_graph_is_the_same_in_any_file_order_with_recovered_names() {
+    let user = "from pkg import *\nimport pkg\n\n\ndef t():\n    pkg.beta()\n    epsilon()\n";
+    let (tree, fake) = probe(&[("u.py", user)]);
+    let fake = fake
+        .refer(At("u.py", "pkg", 1), "pkg/__init__.py")
+        .refer(At("u.py", "pkg", 2), "pkg/__init__.py")
+        .refer(At("u.py", "pkg", 3), "pkg/__init__.py")
+        .refer(At("u.py", "beta", 1), "pkg/_a.py:alpha")
+        .refer(At("u.py", "epsilon", 1), "pkg/__init__.py");
+    let forward: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
+    let mut backward = forward.clone();
+    backward.reverse();
+    let g1 = graph_of(&tree, &fake, &forward);
+    let g2 = graph_of(&tree, &fake, &backward);
+    assert_eq!(by_path(&g1, &forward), by_path(&g2, &backward));
+    assert_eq!((g1.recovered, g1.recovered_bare), (2, 1));
 }

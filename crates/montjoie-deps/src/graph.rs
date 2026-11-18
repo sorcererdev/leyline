@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use montjoie_lang::{OverBudget, ParsedFile, address, container, own_name};
 
+use crate::exports::{Exports, ModuleFile};
 use crate::positions::{NameAt, Place, Positions, What};
 
 /// A file of the tree, parsed.
@@ -62,6 +63,11 @@ pub struct DefNames {
     pub unresolved: u32,
     /// How many of the unresolved the index said were definitions of another name.
     pub distrusted: u32,
+    /// Names the engine resolved by the module lookup (design 6.2): not unresolved,
+    /// not distrusted.
+    pub recovered: u32,
+    /// Of those, bare names the index said were a module.
+    pub recovered_bare: u32,
 }
 
 /// Every definition of a tree and what each refers to. The default is the graph of a
@@ -86,6 +92,13 @@ pub struct Graph {
     /// How many names the index said were definitions of another name, and which are
     /// unresolved for it.
     pub distrusted: u32,
+    /// How many names the engine resolved by the module lookup, over the definitions.
+    pub recovered: u32,
+    /// Of those, bare names the index said were a module.
+    pub recovered_bare: u32,
+    /// For each definition, the definitions it uses only through recovered names:
+    /// sorted, a subset of `uses`.
+    pub recovered_uses: Vec<Vec<DefId>>,
     /// Each definition by address.
     by_address: BTreeMap<String, DefId>,
 }
@@ -123,14 +136,33 @@ pub struct Rules<'a> {
 /// When several names of `positions` have exactly a leaf's range, the first of them in
 /// the order of `positions` (by what they are) is the one taken.
 /// A reference to a container that is kept also refers to its direct members whose own
-/// name is in `implied_members`. `binds`, `alias` and `implied_members` are those of
-/// `rules`; its `star` and `separator` are not read.
-pub fn graph(files: &[TreeFile], positions: &Positions, rules: Rules) -> Result<Graph, OverBudget> {
+/// name is in `implied_members`.
+///
+/// Two names the index gets wrong are then looked up in a module (star re-exports
+/// design, 6.2), by what the module's top level binds ([`crate::exports`]):
+/// - a name that is [`Use::Unresolved`] and that directly follows, across exactly
+///   `separator`, a name of the same definition referring to exactly one module, when
+///   that module exports its text;
+/// - a bare name the index says is exactly one module, that follows no name across
+///   `separator`, whose text no import statement of its file other than a star import
+///   names and no direct member of its file's module has as its own name: the first
+///   star import of its file's top level, the last first, whose module exports
+///   definitions other than modules under that text gives those.
+///
+/// Such a name is counted in [`DefNames::recovered`] (and the second kind also in
+/// [`DefNames::recovered_bare`]), not in `unresolved` nor in `distrusted`. The lists and
+/// the separator are those of `rules`.
+pub fn graph<'a>(
+    files: &[TreeFile<'a>],
+    positions: &Positions,
+    rules: Rules,
+) -> Result<Graph, OverBudget> {
     let Rules {
         binds,
         alias,
+        star,
+        separator,
         implied_members,
-        ..
     } = rules;
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&f| files[f].path);
@@ -149,15 +181,39 @@ pub fn graph(files: &[TreeFile], positions: &Positions, rules: Rules) -> Result<
         }
     }
     let targets = Targets::of(files, &order, &first, &defs, implied_members);
-    let mut names = Vec::with_capacity(defs.len());
-    let mut off_leaf = positions.off_leaf;
-    let mut distrusted = 0;
     let by_path: BTreeMap<&str, &[NameAt]> = positions
         .files
         .iter()
         .map(|p| (p.path.as_str(), p.names.as_slice()))
         .collect();
+    // Each file's import statements and aliases, in the order of `order`.
+    let mut of_files = Vec::with_capacity(order.len());
     for &f in &order {
+        let file = files[f];
+        let statements = file.parsed.import_statements(binds, star)?;
+        let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, file.parsed.source());
+        of_files.push((statements, aliases));
+    }
+    let mut exports = Exports::new();
+    for (&f, (statements, aliases)) in order.iter().zip(&of_files) {
+        let file = files[f];
+        exports.add(
+            ModuleFile {
+                module: first[file.path],
+                parsed: file.parsed,
+                at: by_path.get(file.path).copied().unwrap_or_default(),
+                statements,
+                aliases,
+            },
+            &targets,
+        );
+    }
+    exports.seal();
+    let mut names = Vec::with_capacity(defs.len());
+    let mut recovered_uses = Vec::with_capacity(defs.len());
+    let mut off_leaf = positions.off_leaf;
+    let (mut distrusted, mut recovered, mut recovered_bare) = (0, 0, 0);
+    for (&f, (_, aliases)) in order.iter().zip(&of_files) {
         let file = files[f];
         let at: &[NameAt] = by_path.get(file.path).copied().unwrap_or_default();
         let source = file.parsed.source();
@@ -168,11 +224,21 @@ pub fn graph(files: &[TreeFile], positions: &Positions, rules: Rules) -> Result<
             leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
             of_defs.push(leaf_names);
         }
-        let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, source);
+        let context = FileContext {
+            at,
+            source,
+            aliases,
+            module: first[file.path],
+            separator: separator.as_bytes(),
+        };
         for leaf_names in &of_defs {
-            let def_names = classify(leaf_names, at, &targets, source, &aliases);
+            let (def_names, only_recovered) =
+                classify(leaf_names, &context, &targets, &mut exports);
             distrusted += def_names.distrusted;
+            recovered += def_names.recovered;
+            recovered_bare += def_names.recovered_bare;
             names.push(def_names);
+            recovered_uses.push(only_recovered);
         }
         off_leaf += at
             .iter()
@@ -217,6 +283,9 @@ pub fn graph(files: &[TreeFile], positions: &Positions, rules: Rules) -> Result<
         outside,
         off_leaf,
         distrusted,
+        recovered,
+        recovered_bare,
+        recovered_uses,
     })
 }
 
@@ -229,7 +298,7 @@ impl DefNames {
 
 /// Two texts of one alias node of a file, the lesser first: the two names of one
 /// definition under an import alias.
-type AliasPairs<'s> = BTreeSet<(&'s [u8], &'s [u8])>;
+pub(crate) type AliasPairs<'s> = BTreeSet<(&'s [u8], &'s [u8])>;
 
 /// The pairs of distinct texts that share a group of `groups`, ranges of `source`. A
 /// dotted name on the left of an alias (`a.b as c`) pairs every two of its leaves; that
@@ -251,29 +320,52 @@ fn alias_pairs<'s>(groups: &[Vec<Range<usize>>], source: &'s [u8]) -> AliasPairs
     pairs
 }
 
-/// What the names of one definition are; `at` is what the index says by position in
-/// its file, `source` the file's bytes and `aliases` the import aliases of the file.
-fn classify(
+/// What one file gives the classification of its definitions' names.
+struct FileContext<'c, 'a> {
+    /// What the index says by position in the file.
+    at: &'c [NameAt],
+    /// The file's bytes.
+    source: &'a [u8],
+    /// The file's import aliases.
+    aliases: &'c AliasPairs<'a>,
+    /// The id of the file's module.
+    module: DefId,
+    /// What separates the parts of a module's name.
+    separator: &'c [u8],
+}
+
+/// What the names of one definition are, in source order, and the definitions it uses
+/// only through recovered names, sorted.
+fn classify<'a>(
     leaf_names: &[montjoie_lang::Name],
-    at: &[NameAt],
+    file: &FileContext<'_, 'a>,
     targets: &Targets,
-    source: &[u8],
-    aliases: &AliasPairs,
-) -> DefNames {
+    exports: &mut Exports<'a>,
+) -> (DefNames, Vec<DefId>) {
     let mut out = DefNames {
         written: Vec::new(),
         hidden: Vec::new(),
         names: 0,
         unresolved: 0,
         distrusted: 0,
+        recovered: 0,
+        recovered_bare: 0,
     };
+    let source = file.source;
     // The index's number of each local, and its number in this definition.
     let mut locals: BTreeMap<u32, u32> = BTreeMap::new();
+    // The definitions reached through recovered names, and through the others.
+    let mut through_recovered: BTreeSet<DefId> = BTreeSet::new();
+    let mut through_others: BTreeSet<DefId> = BTreeSet::new();
+    // The previous name: where it ends, and the module it is, if exactly one.
+    let mut previous: Option<(usize, Option<DefId>)> = None;
     for name in leaf_names {
-        let u = if name.binds {
+        let text = &source[name.range.clone()];
+        let mut turned_away = false;
+        let mut u = if name.binds {
             Use::Binds
         } else {
-            match name_at(at, &name.range) {
+            match name_at(file.at, &name.range) {
                 None => Use::Unresolved,
                 Some(What::Local(n)) => {
                     let next = locals.len() as u32 + 1;
@@ -281,15 +373,48 @@ fn classify(
                 }
                 Some(What::Outside(s)) => Use::Outside(s.clone()),
                 Some(What::Defined(places)) => {
-                    let text = &source[name.range.clone()];
-                    let (u, turned_away) = targets.of_places(places, text, aliases);
-                    if turned_away {
-                        out.distrusted += 1;
-                    }
+                    let (u, t) = targets.of_places(places, text, file.aliases);
+                    turned_away = t;
                     u
                 }
             }
         };
+        // The module the name follows across the separator, if any name of this
+        // definition ends exactly there; `Some(None)` when that name is not one module.
+        let follows = previous.and_then(|(end, module)| {
+            let gap = source.get(end..name.range.start)?;
+            (gap == file.separator).then_some(module)
+        });
+        let mut recovered = false;
+        if u == Use::Unresolved
+            && let Some(Some(module)) = follows
+        {
+            let found = exports.lookup(module, text);
+            if !found.is_empty() {
+                u = targets.defs_use(found.into_iter().collect());
+                recovered = true;
+                turned_away = false;
+                out.recovered += 1;
+            }
+        } else if follows.is_none()
+            && targets.one_module(&u).is_some()
+            && let Some(found) = exports.through_stars(file.module, text, |d| targets.is_module(d))
+        {
+            u = targets.defs_use(found.into_iter().collect());
+            recovered = true;
+            out.recovered += 1;
+            out.recovered_bare += 1;
+        }
+        if turned_away {
+            out.distrusted += 1;
+        }
+        if let Use::Defs(ids) = &u {
+            match recovered {
+                true => through_recovered.extend(ids),
+                false => through_others.extend(ids),
+            }
+        }
+        previous = Some((name.range.end, targets.one_module(&u)));
         if u != Use::Binds {
             out.names += 1;
         }
@@ -302,18 +427,22 @@ fn classify(
             out.hidden.push(u);
         }
     }
-    out
+    let only_recovered = through_recovered
+        .difference(&through_others)
+        .copied()
+        .collect();
+    (out, only_recovered)
 }
 
 /// What the index says at exactly `range`: the first of the names there, if several.
-fn name_at<'p>(at: &'p [NameAt], range: &Range<usize>) -> Option<&'p What> {
+pub(crate) fn name_at<'p>(at: &'p [NameAt], range: &Range<usize>) -> Option<&'p What> {
     let from = at.partition_point(|n| (n.range.start, n.range.end) < (range.start, range.end));
     at.get(from).filter(|n| n.range == *range).map(|n| &n.what)
 }
 
 /// Which definitions a place of the index is, and which members a reference to each
 /// also refers to.
-struct Targets<'a> {
+pub(crate) struct Targets<'a> {
     /// Each file among those given, by path: its first definition.
     first: &'a BTreeMap<&'a str, DefId>,
     /// Each definition's own-name range, by path, start and end.
@@ -376,6 +505,24 @@ impl<'a> Targets<'a> {
     /// implied member that is itself among the places is listed where its address puts
     /// it.
     fn of_places(&self, places: &[Place], text: &[u8], aliases: &AliasPairs) -> (Use, bool) {
+        let (found, turned_away) = self.found(places, text, aliases);
+        if found.is_empty() {
+            return match turned_away {
+                true => (Use::Unresolved, true),
+                false => (Use::Text, false),
+            };
+        }
+        (self.defs_use(found), false)
+    }
+
+    /// The definitions among `places` believed for a leaf whose text is `text`
+    /// ([`Targets::trusted`]), and whether any was turned away.
+    pub(crate) fn found(
+        &self,
+        places: &[Place],
+        text: &[u8],
+        aliases: &AliasPairs,
+    ) -> (BTreeSet<DefId>, bool) {
         let mut found: BTreeSet<DefId> = BTreeSet::new();
         let mut turned_away = false;
         for place in places {
@@ -398,12 +545,12 @@ impl<'a> Targets<'a> {
                 }
             }
         }
-        if found.is_empty() {
-            return match turned_away {
-                true => (Use::Unresolved, true),
-                false => (Use::Text, false),
-            };
-        }
+        (found, turned_away)
+    }
+
+    /// A reference to the definitions `found`, not empty: in address order, each
+    /// container followed by its implied members, a definition listed once.
+    fn defs_use(&self, found: BTreeSet<DefId>) -> Use {
         let mut found: Vec<DefId> = found.into_iter().collect();
         found.sort_by(|&a, &b| self.address(a).cmp(self.address(b)));
         let mut ids = Vec::new();
@@ -412,7 +559,26 @@ impl<'a> Targets<'a> {
             let implied = self.implied.get(&d).into_iter().flatten();
             ids.extend(implied.filter(|m| !found.contains(m)));
         }
-        (Use::Defs(ids), false)
+        Use::Defs(ids)
+    }
+
+    /// The module of the file at `path`, if it is among the files given.
+    pub(crate) fn module(&self, path: &str) -> Option<DefId> {
+        self.first.get(path).copied()
+    }
+
+    /// Whether definition `id` is a module.
+    fn is_module(&self, id: DefId) -> bool {
+        self.defs[id as usize].index == 0
+    }
+
+    /// The module `u` refers to, if it refers to exactly one definition and that is a
+    /// module.
+    fn one_module(&self, u: &Use) -> Option<DefId> {
+        match u {
+            Use::Defs(ids) if ids.len() == 1 && self.is_module(ids[0]) => Some(ids[0]),
+            _ => None,
+        }
     }
 
     /// Whether a leaf whose text is `text` is believed to refer to definition `id`: a
@@ -420,7 +586,7 @@ impl<'a> Targets<'a> {
     /// or by another name when the two are the two sides of one import alias of the
     /// leaf's file.
     fn trusted(&self, id: DefId, text: &[u8], aliases: &AliasPairs) -> bool {
-        if self.defs[id as usize].index == 0 {
+        if self.is_module(id) {
             return true;
         }
         let name = self.bare[id as usize].as_bytes();
@@ -447,7 +613,7 @@ impl Graph {
 }
 
 /// `name` without a trailing `#<digits>` ordinal: `__init__#2` is `__init__`.
-fn without_ordinal(name: &str) -> &str {
+pub(crate) fn without_ordinal(name: &str) -> &str {
     match name.rsplit_once('#') {
         Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
         _ => name,

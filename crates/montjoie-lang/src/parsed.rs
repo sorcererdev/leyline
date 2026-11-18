@@ -328,8 +328,8 @@ impl<'s> ParsedFile<'s> {
             if binds.iter().any(|k| k == node.kind()) {
                 let range = node.byte_range();
                 statements.push(ImportStatement {
-                    // A node starts inside the file; were one empty at its end, the
-                    // module's top level holds it.
+                    // Unreachable in practice: a node starts inside the file. Were one
+                    // empty at its end, the module's top level would hold it.
                     owner: self.owner_of(range.start).unwrap_or(0),
                     star: holds_kind(node, star, &meter)?,
                     names: alias_leaves(node, &self.lang.config.identifiers, &meter)?,

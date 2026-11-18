@@ -96,6 +96,31 @@ impl FakeIndex {
         self.with(at, symbol(to_address), false)
     }
 
+    /// The `nth` (1-based) place where `text` occurs in the file's source, whatever
+    /// its nodes (`._a`, `explicit as shown`), refers to `to_address`. Panics when the
+    /// file has fewer occurrences: a fixture that names a place it does not have is
+    /// broken.
+    pub fn refer_text(mut self, path: &str, text: &str, nth: usize, to_address: &str) -> Self {
+        let file = self
+            .files
+            .iter_mut()
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("no file {path}"));
+        let (start, _) = file
+            .text
+            .match_indices(text)
+            .nth(nth.checked_sub(1).expect("occurrences are counted from 1"))
+            .unwrap_or_else(|| panic!("no occurrence {nth} of {text:?} in {path}"));
+        let o = occurrence(
+            &file.text,
+            start..start + text.len(),
+            symbol(to_address),
+            false,
+        );
+        file.occurrences.push(o);
+        self
+    }
+
     /// `at` is the local numbered `id`.
     pub fn local(self, at: At, id: u32) -> Self {
         self.with(at, format!("local {id}"), false)
