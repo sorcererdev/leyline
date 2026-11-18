@@ -89,7 +89,7 @@ agreed with Python's rules on all 1,484 relative imports of the two projects.
 
 - Places Python looks that the tree does not show: `sys.path` changes, `.pth` files,
   pytest's handling of `conftest`. An absolute name is looked for from the importing
-  file's base directory and from the tree's root (6.3). A project laid out under `src/` is not hurt where the
+  file's base directory and from the tree's root (6.3). A project laid out under `src/` is found by its base directory (section 13 item 3), and is not hurt where the
   indexer resolves its imports itself (those modules are defined in the index).
 - Namespace packages (a directory with no `__init__.py`): a module with no file has no
   definition in the engine to refer to.
@@ -155,9 +155,12 @@ separator, levels left out, as the index writes it.
      sub-module; if `N` is the module path, it is the module (the index writes the
      module's symbol at a variable imported from it). If `N` is neither, the module the
      statement names bound it by an import of its own and the index repeats that
-     import's name (section 13 item 1): the candidate files for `N`, as a path, in the
-     directory of the file the statement's module is; none there, no file. Each as
-     above: by `file` at level 1 or more, and at level 0 the index's definition first.
+     import's name (section 13 items 1 and 4): the answer is what that import means,
+     found by applying this rule to the last top-level import statement that binds `a`
+     in the file the statement's module is, and so on to a depth of eight; where that
+     file has no such statement, the candidate files for `N`, as a path, in its
+     directory; none, no file. Each as above: by `file` at level 1 or more, and at
+     level 0 the index's definition first.
    - It is in a statement with neither (`import a.b.c`): the file the index defines `N`
      in, else `file(0, the first names of the path, as many as N has)`.
 2. **The name is outside import statements, does not directly follow the separator, and
@@ -166,11 +169,15 @@ separator, levels left out, as the index writes it.
    several statements bind the text: the last one before the name whose owner is the
    name's definition or one that contains it; failing that, the first in the file.
 3. **The name directly follows, across the separator, a name that refers to exactly one
-   module whose file is a package's, and that package's directory has a candidate file
-   for `N` as a path, or failing that for `N`'s last name** (`kit.tool` after
-   `from . import kit`; `httpx.__version__`; `p.tool` where `p` re-exports `kit.tool`):
-   that file. It comes before the index's definition for the reason rule 1 does: the
-   index writes such a name without its package.
+   module whose file is a package's** (`kit.tool` after `from . import kit`;
+   `httpx.__version__`; `p.tool` where `p` re-exports `kit.tool`). The file is the
+   first of: what the package's own last top-level import of that name means, by rule
+   1 from the package's file (section 13 item 4); the candidate for `N`, as a path, in
+   the package's directory; the candidate there for `N`'s last name, but only when the
+   rest of `N` is the end of the package's directory's path or `N` is one name
+   (section 13 item 5). None of them: the next rule. It comes before the index's
+   definition for the reason rule 1 does: the index writes such a name without its
+   package.
 4. **The index defines `N`:** that file, as today.
 5. **The file has a top-level star import whose module path is `N`** (a bare name the
    index gives the star-imported module's symbol): that statement's module by rule 1;
@@ -390,4 +397,20 @@ Nothing in the engine changes because of what the comparison shows.
    rule this design replaces looked in every directory from the importing file's up,
    packages included, which is what gave an uninstalled package the file of a sibling
    module. The oracle looks in the same two places.
+4. **A package's own import is followed** (18 November, from the whole-branch review).
+   MEASURED with the real indexer: item 1's reading (the name as a path from the
+   package's directory) fits only a package that imports the module as `from .x import
+   y`. A package that writes `from one import utils` (its own full name), `from q
+   import kit`, or `from ..util import helper_mod` gives a name that is no path from
+   its directory, and at a level the index's definition is not asked: the module had
+   no file, where the rule this design replaces found it. Rule 1's third case and rule
+   3 now follow the package's own import statement, which is what "the statement
+   decides" means one step on; item 1's path is kept for a package that binds the name
+   without an import statement.
+5. **Rule 3's last name is not taken across packages** (from the whole-branch review).
+   MEASURED: with `pkg/__init__.py` holding `from email import utils` and a
+   `pkg/utils.py` beside it, `pkg.utils` carries the standard library's `email.utils`,
+   and its last name found `pkg/utils.py`: the kind of answer this design exists to
+   remove. The last name is now taken only where the rest of the name is where the
+   package is.
 
