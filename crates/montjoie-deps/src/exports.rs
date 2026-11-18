@@ -291,8 +291,12 @@ fn said_at<'p>(
 
 /// The module of the star import `statement` of `file`, a module of a file among those
 /// given (design 13 item 1): the one module the names of the index inside the statement
-/// refer to; when they refer to none, the module the statement spells
-/// ([`spelled_module`]); none when they refer to several.
+/// refer to; none when they refer to several. When they name no module at all (nothing
+/// there, or only definitions of the tree), the module the statement spells
+/// ([`spelled_module`]). A module the index names that the engine cannot use (outside
+/// the repository, or of a file not among those given) is still a module named: the
+/// statement is not spelled then, and has no module, nor does it when the index
+/// gives a definition with no place at all.
 fn star_module(
     file: &ModuleFile,
     statement: &ImportStatement,
@@ -300,18 +304,24 @@ fn star_module(
     rules: &Rules,
 ) -> Option<DefId> {
     let mut modules = BTreeSet::new();
+    let mut named = false;
     for name in inside(file.at, &statement.range) {
-        if let What::Defined(places) = &name.what {
-            modules.extend(
-                places
-                    .iter()
-                    .filter(|p| p.range == (0..0))
-                    .filter_map(|p| targets.module(&p.path)),
-            );
+        match &name.what {
+            What::Defined(places) => {
+                named |= places.is_empty() || places.iter().any(|p| p.range == (0..0));
+                modules.extend(
+                    places
+                        .iter()
+                        .filter(|p| p.range == (0..0))
+                        .filter_map(|p| targets.module(&p.path)),
+                );
+            }
+            What::Outside(_) => named = true,
+            What::Local(_) => {}
         }
     }
     match modules.len() {
-        0 => spelled_module(file, &statement.names, targets, rules),
+        0 if !named => spelled_module(file, &statement.names, targets, rules),
         1 => modules.pop_first(),
         _ => None,
     }

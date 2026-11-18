@@ -882,3 +882,39 @@ fn a_name_after_a_name_that_is_two_modules_is_not_looked_up() {
     assert_eq!(l.use_of("beta"), &Use::Unresolved);
     assert_eq!(l.recovered(), 0);
 }
+
+// No spelled module where the index named one the engine cannot use.
+
+/// `pkg` star-imports `json`; the tree has a `pkg/json.py` beside it that defines `T`,
+/// and a `lib/json.py`, which is not read.
+const JSON_BESIDE: [(&str, &str); 3] = [
+    ("pkg/__init__.py", "from json import *\n"),
+    ("pkg/json.py", "def T():\n    pass\n"),
+    ("lib/json.py", "def T():\n    pass\n"),
+];
+
+#[test]
+fn a_star_imported_module_outside_the_repository_is_not_spelled_again() {
+    let l = through_pkg(
+        &JSON_BESIDE,
+        "T",
+        // Not a module's descriptors: a module's would be matched to `pkg/json.py` by
+        // `positions` itself, before the graph sees it.
+        |f| f.outside(At("pkg/__init__.py", "json", 1), "json/"),
+        &["lib/json.py"],
+    );
+    assert_eq!(l.use_of("T"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+}
+
+#[test]
+fn a_star_imported_module_not_given_is_not_spelled_again() {
+    let l = through_pkg(
+        &JSON_BESIDE,
+        "T",
+        |f| f.refer(At("pkg/__init__.py", "json", 1), "lib/json.py"),
+        &["lib/json.py"],
+    );
+    assert_eq!(l.use_of("T"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+}
