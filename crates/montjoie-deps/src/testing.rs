@@ -35,6 +35,8 @@ const HERE: &str = "fake . repo 0";
 const ELSEWHERE: &str = "fake . elsewhere 1.0";
 /// The end of a module's symbol.
 const MODULE: &str = "/__init__:";
+/// The stem of a package's own file: its module is named after its directory.
+const PACKAGE: &str = "__init__";
 /// The symbol roles of a definition and of a read.
 const DEFINITION: i32 = 1;
 const READ: i32 = 8;
@@ -44,7 +46,8 @@ impl FakeIndex {
     ///
     /// A definition's symbol is its address with the `#<n>` that tells apart
     /// definitions of the same name removed, so that they share it. A module's is the
-    /// file's path without its extension, `/` written `.`, then [`MODULE`]; it is
+    /// file's path without its extension, `/` written `.`, then [`MODULE`]; a package's
+    /// own file ([`PACKAGE`]) below the root is named after its directory; it is
     /// defined at line 0, column 0.
     pub fn new(language: &'static Language, files: &[(&str, &str)]) -> FakeIndex {
         let files = files
@@ -100,7 +103,13 @@ impl FakeIndex {
     /// its nodes (`._a`, `explicit as shown`), refers to `to_address`. Panics when the
     /// file has fewer occurrences: a fixture that names a place it does not have is
     /// broken.
-    pub fn refer_text(mut self, path: &str, text: &str, nth: usize, to_address: &str) -> Self {
+    pub fn refer_text(self, path: &str, text: &str, nth: usize, to_address: &str) -> Self {
+        self.with_text(path, text, nth, symbol(to_address))
+    }
+
+    /// Adds an occurrence of `symbol` at the `nth` (1-based) place `text` occurs in the
+    /// file's source.
+    fn with_text(mut self, path: &str, text: &str, nth: usize, symbol: String) -> Self {
         let file = self
             .files
             .iter_mut()
@@ -111,14 +120,28 @@ impl FakeIndex {
             .match_indices(text)
             .nth(nth.checked_sub(1).expect("occurrences are counted from 1"))
             .unwrap_or_else(|| panic!("no occurrence {nth} of {text:?} in {path}"));
-        let o = occurrence(
-            &file.text,
-            start..start + text.len(),
-            symbol(to_address),
-            false,
-        );
+        let o = occurrence(&file.text, start..start + text.len(), symbol, false);
         file.occurrences.push(o);
         self
+    }
+
+    /// The leaf refers to a module the index names `name` and defines nowhere: the
+    /// symbol of a module of the files written `name`, so defined only if one of the
+    /// files is that module (the index names a relative import's module without its
+    /// levels, which may be another module's name).
+    pub fn module(self, at: At, name: &str) -> Self {
+        self.with(at, named_module_symbol(HERE, name), false)
+    }
+
+    /// The same at the `nth` (1-based) place `text` occurs in the file's source
+    /// (`..base`, `base as sib`), whatever its nodes.
+    pub fn module_text(self, path: &str, text: &str, nth: usize, name: &str) -> Self {
+        self.with_text(path, text, nth, named_module_symbol(HERE, name))
+    }
+
+    /// The same, in another package (a standard-library module).
+    pub fn outside_module(self, at: At, name: &str) -> Self {
+        self.with(at, named_module_symbol(ELSEWHERE, name), false)
     }
 
     /// `at` is the local numbered `id`.
@@ -226,12 +249,18 @@ fn symbol(address: &str) -> String {
 fn module_symbol(path: &str) -> String {
     let (dir, file) = path.rsplit_once('/').map_or(("", path), |(d, f)| (d, f));
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-    let name = if dir.is_empty() {
-        stem.to_string()
-    } else {
-        format!("{}.{stem}", dir.replace('/', "."))
+    let name = match (dir, stem) {
+        ("", _) => stem.to_string(),
+        (_, PACKAGE) => dir.replace('/', "."),
+        _ => format!("{}.{stem}", dir.replace('/', ".")),
     };
-    format!("{HERE} `{name}`{MODULE}")
+    named_module_symbol(HERE, &name)
+}
+
+/// The symbol of the module named `name` in the package `package` (scheme, manager,
+/// package and version).
+fn named_module_symbol(package: &str, name: &str) -> String {
+    format!("{package} `{name}`{MODULE}")
 }
 
 /// An occurrence at the bytes `range` of `text`, within one line.

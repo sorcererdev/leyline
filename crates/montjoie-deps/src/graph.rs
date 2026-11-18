@@ -8,6 +8,7 @@ use std::ops::Range;
 use montjoie_lang::{ImportShape, OverBudget, ParsedFile, address, container, own_name};
 
 use crate::exports::{Exports, ModuleFile};
+use crate::modules::{Imports, Named, Resolved, file_in, package_dir, resolve};
 use crate::positions::{NameAt, Place, Positions, What};
 
 /// A file of the tree, parsed.
@@ -68,6 +69,41 @@ pub struct DefNames {
     pub recovered: u32,
     /// Of those, bare names the index said were a module.
     pub recovered_bare: u32,
+}
+
+/// A name the index says is a module, and the file the engine gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleRef {
+    pub path: String,
+    pub range: Range<usize>,
+    pub name: String,
+    pub file: Option<String>,
+}
+
+/// By path, then start, then end, then name, then file.
+impl Ord for ModuleRef {
+    fn cmp(&self, other: &ModuleRef) -> std::cmp::Ordering {
+        (
+            &self.path,
+            self.range.start,
+            self.range.end,
+            &self.name,
+            &self.file,
+        )
+            .cmp(&(
+                &other.path,
+                other.range.start,
+                other.range.end,
+                &other.name,
+                &other.file,
+            ))
+    }
+}
+
+impl PartialOrd for ModuleRef {
+    fn partial_cmp(&self, other: &ModuleRef) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// Every definition of a tree and what each refers to. The default is the graph of a
@@ -149,14 +185,36 @@ impl Rules<'_> {
 /// Each name of each definition (`ParsedFile::names` under `binds`) is, in this order:
 /// [`Use::Binds`] inside a node of a kind in `binds`; [`Use::Unresolved`] when no name
 /// of `positions` has exactly its range; a local or outside as the index says; for a
+/// module's symbol, the module of the file the import statements of its file give it
+/// ([`module_references`] lists them), else outside under the symbol's own name; for a
 /// symbol defined in the repository, the definitions whose own name is at one of its
-/// places, a module at `0..0` (a file not among `files` has none), else [`Use::Text`].
+/// places (a file not among `files` has none), else [`Use::Text`].
 /// A reference by another name is not trusted (design 8.3): a definition other than a
 /// module is kept only when its own name without its ordinal is the leaf's text, or
 /// when both are texts of identifier leaves inside one same node of a kind in `alias`
 /// in the leaf's file (an import alias, `from a import f as g`). A leaf all of whose
 /// definitions are turned away is [`Use::Unresolved`], and counted in
 /// [`DefNames::distrusted`] and [`Graph::distrusted`].
+///
+/// The file of a module's symbol `N` at a name outside import statements is the first
+/// of these that gives one (module-file design, 6.3), the candidate files and the
+/// separator being those of `rules`:
+/// 2. when the bytes just before the name are not `separator`, and an import statement
+///    of the file binds its text: the file that statement means at that imported name.
+///    Of several statements, the last one before the name whose owner is the name's
+///    definition or one that contains it, else the first in the file. This decides,
+///    a file or none;
+/// 3. when the name directly follows, across exactly `separator`, a name of the same
+///    definition that refers to exactly one module whose file is a package's: the
+///    candidate file of `N` as a path in that package's directory, else of `N`'s last
+///    name;
+/// 4. when the index defines `N`: the files it defines it in that are among `files`,
+///    all of them; none among them, none;
+/// 5. when the bytes just before the name are not `separator`: the module of the last
+///    top-level star import of the file whose module path is `N` that gives a file;
+/// 6. none.
+///
+/// The index's definition is asked by 2 and 5 only for a statement with no level.
 /// When several names of `positions` have exactly a leaf's range, the first of them in
 /// the order of `positions` (by what they are) is the one taken.
 /// A reference to a container that is kept also refers to its direct members whose own
@@ -167,7 +225,8 @@ impl Rules<'_> {
 /// - a name that is [`Use::Unresolved`] and that directly follows, across exactly
 ///   `separator`, a name of the same definition referring to exactly one module, when
 ///   that module exports its text;
-/// - a bare name the index says is exactly one module, whose bytes just before are not
+/// - a bare name the index says is a module, which refers to exactly one module or to
+///   none (the six rules gave it no file), whose bytes just before are not
 ///   `separator`, whose text no import statement of its file other than a star import
 ///   names, no direct member of its file's module has as its own name, and no name of
 ///   its file's own top level (definition 0) has without directly following
@@ -183,13 +242,45 @@ pub fn graph<'a>(
     positions: &Positions,
     rules: Rules,
 ) -> Result<Graph, OverBudget> {
+    build(files, positions, rules, None)
+}
+
+/// Every name of `positions`, in the files given, that the index says is a module,
+/// inside import statements and outside, with the file the six rules give it: by
+/// path, then range.
+///
+/// A name of a definition outside import statements has the file [`graph`] decided for
+/// it, before the bare-name lookup of the star re-exports (which may make it another
+/// definition); of several files, the first by path. A name inside an import statement
+/// has the file rule 1 gives at its range: the file the statement means there, or, at
+/// a statement with no level whose module the index defines, the first by path of the
+/// files it defines it in that are given. Any other name (on no name of a definition
+/// and in no statement, or a second name of the index at the range of one taken) has
+/// the first such file by rule 4, else none. Each name is listed once.
+pub fn module_references(
+    files: &[TreeFile],
+    positions: &Positions,
+    rules: Rules,
+) -> Result<Vec<ModuleRef>, OverBudget> {
+    let mut refs = BTreeSet::new();
+    build(files, positions, rules, Some(&mut refs))?;
+    Ok(refs.into_iter().collect())
+}
+
+/// [`graph`], and when `refs` is given, [`module_references`] into it.
+fn build<'a>(
+    files: &[TreeFile<'a>],
+    positions: &Positions,
+    rules: Rules,
+    mut refs: Option<&mut BTreeSet<ModuleRef>>,
+) -> Result<Graph, OverBudget> {
     let shape = rules.import_shape();
     let Rules {
         binds,
         alias,
         star: _,
         separator,
-        module_files: _,
+        module_files,
         implied_members,
         level: _,
         module_field: _,
@@ -211,7 +302,15 @@ pub fn graph<'a>(
             });
         }
     }
-    let targets = Targets::of(files, &order, &first, &defs, implied_members);
+    let targets = Targets::of(
+        files,
+        &order,
+        &first,
+        &defs,
+        implied_members,
+        separator,
+        module_files,
+    );
     let by_path: BTreeMap<&str, &[NameAt]> = positions
         .files
         .iter()
@@ -225,8 +324,14 @@ pub fn graph<'a>(
         let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, file.parsed.source());
         of_files.push((statements, aliases));
     }
+    // What each file's import statements name, once per file.
+    let imports: Vec<Imports> = order
+        .iter()
+        .zip(&of_files)
+        .map(|(&f, (statements, _))| Imports::of(statements, files[f].parsed.source(), separator))
+        .collect();
     let mut exports = Exports::new();
-    for (&f, (statements, aliases)) in order.iter().zip(&of_files) {
+    for ((&f, (statements, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
         let file = files[f];
         exports.add(
             ModuleFile {
@@ -235,10 +340,10 @@ pub fn graph<'a>(
                 parsed: file.parsed,
                 at: by_path.get(file.path).copied().unwrap_or_default(),
                 statements,
+                imports,
                 aliases,
             },
             &targets,
-            &rules,
         );
     }
     exports.seal();
@@ -246,8 +351,9 @@ pub fn graph<'a>(
     let mut recovered_uses = Vec::with_capacity(defs.len());
     let mut off_leaf = positions.off_leaf;
     let (mut distrusted, mut recovered, mut recovered_bare) = (0, 0, 0);
-    for (&f, (_, aliases)) in order.iter().zip(&of_files) {
+    for ((&f, (_, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
         let file = files[f];
+        let defs_of_file = &file.parsed.defs().defs;
         let at: &[NameAt] = by_path.get(file.path).copied().unwrap_or_default();
         let source = file.parsed.source();
         let mut leaves: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -257,27 +363,47 @@ pub fn graph<'a>(
             leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
             of_defs.push(leaf_names);
         }
-        let separator = separator.as_bytes();
+        let separator_bytes = separator.as_bytes();
         // The texts the file's own top level writes, other than right after the
         // separator: a bare name of one of them is not rewritten.
         let top = of_defs
             .first()
             .into_iter()
             .flatten()
-            .filter(|n| !after_separator(source, n.range.start, separator))
+            .filter(|n| !after_separator(source, n.range.start, separator_bytes))
             .map(|n| &source[n.range.clone()])
             .collect();
         let context = FileContext {
             at,
+            path: file.path,
             source,
             aliases,
+            imports,
             module: first[file.path],
-            separator,
+            separator: separator_bytes,
             top,
         };
-        for leaf_names in &of_defs {
-            let (def_names, only_recovered) =
-                classify(leaf_names, &context, &targets, &mut exports);
+        // The file each module's symbol outside import statements was given, by range.
+        let mut decided: BTreeMap<(usize, usize), Option<DefId>> = BTreeMap::new();
+        for (i, leaf_names) in of_defs.iter().enumerate() {
+            let mut ancestors = Vec::new();
+            let mut up = container(defs_of_file, i);
+            while let Some(c) = up {
+                ancestors.push(c);
+                up = container(defs_of_file, c);
+            }
+            let owner = Owner {
+                def: i,
+                ancestors: &ancestors,
+            };
+            let (def_names, only_recovered) = classify(
+                leaf_names,
+                &context,
+                owner,
+                &targets,
+                &mut exports,
+                &mut decided,
+            );
             distrusted += def_names.distrusted;
             recovered += def_names.recovered;
             recovered_bare += def_names.recovered_bare;
@@ -288,6 +414,9 @@ pub fn graph<'a>(
             .iter()
             .filter(|n| !leaves.contains(&(n.range.start, n.range.end)))
             .count() as u32;
+        if let Some(refs) = refs.as_deref_mut() {
+            refs.extend(file_module_refs(&context, &decided, &targets));
+        }
     }
     let mut uses = Vec::with_capacity(defs.len());
     let mut outside = Vec::with_capacity(defs.len());
@@ -368,10 +497,14 @@ fn alias_pairs<'s>(groups: &[Vec<Range<usize>>], source: &'s [u8]) -> AliasPairs
 struct FileContext<'c, 'a> {
     /// What the index says by position in the file.
     at: &'c [NameAt],
+    /// The file's path.
+    path: &'c str,
     /// The file's bytes.
     source: &'a [u8],
     /// The file's import aliases.
     aliases: &'c AliasPairs<'a>,
+    /// What the file's import statements name.
+    imports: &'c Imports<'c>,
     /// The id of the file's module.
     module: DefId,
     /// What separates the parts of a module's name.
@@ -379,6 +512,103 @@ struct FileContext<'c, 'a> {
     /// The texts of the names of the module's own top level (definition 0, written or
     /// hidden, binding or not) that do not directly follow the separator.
     top: BTreeSet<&'a [u8]>,
+}
+
+/// The definition whose names are classified, and the definitions that contain it,
+/// nearest first, the module (0) last; none for the module itself.
+#[derive(Clone, Copy)]
+struct Owner<'o> {
+    def: usize,
+    ancestors: &'o [usize],
+}
+
+impl FileContext<'_, '_> {
+    /// The modules a module's symbol named `n`, at a name of `owner` starting at `start`
+    /// whose text is `text`, refers to, by rules 2 to 6 ([`graph`]); empty for none.
+    /// `follows` is the module the name follows across the separator, if it follows
+    /// exactly one.
+    #[allow(clippy::too_many_arguments)]
+    fn module_of(
+        &self,
+        text: &[u8],
+        start: usize,
+        n: &str,
+        defined: &[String],
+        owner: Owner,
+        follows: Option<DefId>,
+        targets: &Targets,
+    ) -> BTreeSet<DefId> {
+        let bare = !after_separator(self.source, start, self.separator);
+        if bare
+            && let Some(named) = self
+                .imports
+                .binding(text, start, owner.def, owner.ancestors)
+        {
+            return targets.resolved(&named, n, defined, self.path);
+        }
+        if let Some(module) = follows
+            && let Some(dir) = package_dir(targets.path(module), targets.candidates)
+        {
+            let last = n.rsplit(targets.separator).next().unwrap_or(n);
+            let found = file_in(dir, n, targets.separator, targets.candidates, |p| {
+                targets.module(p)
+            })
+            .or_else(|| {
+                file_in(dir, last, targets.separator, targets.candidates, |p| {
+                    targets.module(p)
+                })
+            });
+            if let Some(found) = found {
+                return BTreeSet::from([found]);
+            }
+        }
+        if !defined.is_empty() {
+            return targets.defined_modules(defined);
+        }
+        if bare {
+            for named in self.imports.stars_named(n) {
+                let found = targets.resolved(&named, n, defined, self.path);
+                if !found.is_empty() {
+                    return found;
+                }
+            }
+        }
+        BTreeSet::new()
+    }
+}
+
+/// The module references of one file ([`module_references`]); `decided` holds the
+/// module each name of a definition outside import statements was given, by range.
+fn file_module_refs(
+    file: &FileContext,
+    decided: &BTreeMap<(usize, usize), Option<DefId>>,
+    targets: &Targets,
+) -> Vec<ModuleRef> {
+    let mut refs = Vec::new();
+    for at in file.at {
+        let What::Module { name, defined, .. } = &at.what else {
+            continue;
+        };
+        let key = (at.range.start, at.range.end);
+        let taken = name_at(file.at, &at.range).is_some_and(|w| std::ptr::eq(w, &at.what));
+        let module = match decided.get(&key) {
+            Some(&module) if taken => module,
+            _ => {
+                let found = match file.imports.at(&at.range) {
+                    Some(named) => targets.resolved(&named, name, defined, file.path),
+                    None => targets.defined_modules(defined),
+                };
+                found.first().copied()
+            }
+        };
+        refs.push(ModuleRef {
+            path: file.path.to_string(),
+            range: at.range.clone(),
+            name: name.clone(),
+            file: module.map(|m| targets.path(m).to_string()),
+        });
+    }
+    refs
 }
 
 /// Whether the bytes of `source` just before `start` are `separator`.
@@ -390,11 +620,15 @@ fn after_separator(source: &[u8], start: usize, separator: &[u8]) -> bool {
 
 /// What the names of one definition are, in source order, and the definitions it uses
 /// only through recovered names, sorted.
+/// `decided` receives the module each module's symbol was given by rules 2 to 6, by
+/// range.
 fn classify<'a>(
     leaf_names: &[montjoie_lang::Name],
     file: &FileContext<'_, 'a>,
+    owner: Owner,
     targets: &Targets,
     exports: &mut Exports<'a>,
+    decided: &mut BTreeMap<(usize, usize), Option<DefId>>,
 ) -> (DefNames, Vec<DefId>) {
     let mut out = DefNames {
         written: Vec::new(),
@@ -416,6 +650,14 @@ fn classify<'a>(
     for name in leaf_names {
         let text = &source[name.range.clone()];
         let mut turned_away = false;
+        // The module the name follows across the separator, if any name of this
+        // definition ends exactly there; `Some(None)` when that name is not one module.
+        let follows = previous.and_then(|(end, module)| {
+            let gap = source.get(end..name.range.start)?;
+            (gap == file.separator).then_some(module)
+        });
+        // Whether the index says the name is a module, and the six rules gave it none.
+        let mut module_without_file = false;
         let mut u = if name.binds {
             Use::Binds
         } else {
@@ -431,14 +673,30 @@ fn classify<'a>(
                     turned_away = t;
                     u
                 }
+                Some(What::Module {
+                    name: n,
+                    defined,
+                    outside,
+                }) => {
+                    let found = file.module_of(
+                        text,
+                        name.range.start,
+                        n,
+                        defined,
+                        owner,
+                        follows.flatten(),
+                        targets,
+                    );
+                    decided.insert((name.range.start, name.range.end), found.first().copied());
+                    if found.is_empty() {
+                        module_without_file = true;
+                        Use::Outside(outside.clone())
+                    } else {
+                        targets.defs_use(found)
+                    }
+                }
             }
         };
-        // The module the name follows across the separator, if any name of this
-        // definition ends exactly there; `Some(None)` when that name is not one module.
-        let follows = previous.and_then(|(end, module)| {
-            let gap = source.get(end..name.range.start)?;
-            (gap == file.separator).then_some(module)
-        });
         let mut recovered = false;
         if u == Use::Unresolved
             && let Some(Some(module)) = follows
@@ -452,7 +710,7 @@ fn classify<'a>(
             }
         } else if !after_separator(source, name.range.start, file.separator)
             && !file.top.contains(text)
-            && targets.one_module(&u).is_some()
+            && (targets.one_module(&u).is_some() || module_without_file)
             && let Some(found) = exports.through_stars(file.module, text, |d| targets.is_module(d))
         {
             u = targets.defs_use(found.into_iter().collect());
@@ -508,6 +766,12 @@ pub(crate) struct Targets<'a> {
     /// Each definition's own name without its ordinal, by id.
     bare: Vec<&'a str>,
     defs: &'a [GraphDef],
+    /// The path of each file among those given, by its module.
+    paths: BTreeMap<DefId, &'a str>,
+    /// What separates the parts of a module's name.
+    pub(crate) separator: &'a str,
+    /// The candidate files of a module, with `{name}` for its name as a path.
+    pub(crate) candidates: &'a [String],
 }
 
 impl<'a> Targets<'a> {
@@ -517,6 +781,8 @@ impl<'a> Targets<'a> {
         first: &'a BTreeMap<&'a str, DefId>,
         defs: &'a [GraphDef],
         implied_members: &[String],
+        separator: &'a str,
+        candidates: &'a [String],
     ) -> Targets<'a> {
         let mut own: BTreeMap<(&'a str, usize, usize), Vec<DefId>> = BTreeMap::new();
         let mut implied: BTreeMap<DefId, Vec<DefId>> = BTreeMap::new();
@@ -551,6 +817,9 @@ impl<'a> Targets<'a> {
             implied,
             bare,
             defs,
+            paths: first.iter().map(|(&path, &id)| (id, path)).collect(),
+            separator,
+            candidates,
         }
     }
 
@@ -581,17 +850,11 @@ impl<'a> Targets<'a> {
         let mut found: BTreeSet<DefId> = BTreeSet::new();
         let mut turned_away = false;
         for place in places {
-            let ids: &[DefId] = if place.range == (0..0) {
-                self.first
-                    .get(place.path.as_str())
-                    .map(std::slice::from_ref)
-                    .unwrap_or_default()
-            } else {
-                self.own
-                    .get(&(place.path.as_str(), place.range.start, place.range.end))
-                    .map(Vec::as_slice)
-                    .unwrap_or_default()
-            };
+            let ids: &[DefId] = self
+                .own
+                .get(&(place.path.as_str(), place.range.start, place.range.end))
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             for &id in ids {
                 if self.trusted(id, text, aliases) {
                     found.insert(id);
@@ -601,6 +864,46 @@ impl<'a> Targets<'a> {
             }
         }
         (found, turned_away)
+    }
+
+    /// The modules of the files of `defined` that are among the files given.
+    pub(crate) fn defined_modules(&self, defined: &[String]) -> BTreeSet<DefId> {
+        defined
+            .iter()
+            .filter_map(|path| self.module(path))
+            .collect()
+    }
+
+    /// The modules `named`, a part of an import statement of the file `from`, refers to
+    /// for a module's symbol named `n` that the index defines in `defined` (rule 1):
+    /// the file the statement means, or, where the index's definition decides, the
+    /// modules of `defined` among the files given; empty for none.
+    pub(crate) fn resolved(
+        &self,
+        named: &Named,
+        n: &str,
+        defined: &[String],
+        from: &str,
+    ) -> BTreeSet<DefId> {
+        let has = |path: &str| self.module(path);
+        match resolve(
+            named,
+            n,
+            !defined.is_empty(),
+            from,
+            self.separator,
+            self.candidates,
+            has,
+        ) {
+            Resolved::AsDefined => self.defined_modules(defined),
+            Resolved::File(module) => BTreeSet::from([module]),
+            Resolved::None => BTreeSet::new(),
+        }
+    }
+
+    /// The path of the file whose module is `module`.
+    fn path(&self, module: DefId) -> &'a str {
+        self.paths[&module]
     }
 
     /// A reference to the definitions `found`, not empty: in address order, each

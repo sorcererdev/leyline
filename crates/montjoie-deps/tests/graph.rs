@@ -1332,7 +1332,8 @@ fn a_bare_name_stops_at_the_first_star_import_that_exports_it() {
     let fake = FakeIndex::new(python(), &tree)
         .refer(At("t4.py", "other4", 1), "other4.py")
         .refer(At("t4.py", "p4", 1), "p4/__init__.py")
-        .refer(At("p4/__init__.py", "utils", 1), "p4/utils.py")
+        // The index names a relative import's module without its levels.
+        .module(At("p4/__init__.py", "utils", 1), "utils")
         .refer(At("t4.py", "utils", 1), "p4/utils.py")
         .refer(At("t4.py", "helper", 1), "p4/utils.py:helper");
     let g = graph_all(&tree, &fake);

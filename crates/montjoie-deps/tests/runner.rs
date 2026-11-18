@@ -123,10 +123,10 @@ fn config_parses_pythons_file() {
     assert_eq!(
         config.modules.files,
         [
-            "{name}.py",
-            "{name}.pyi",
             "{name}/__init__.py",
-            "{name}/__init__.pyi"
+            "{name}.py",
+            "{name}/__init__.pyi",
+            "{name}.pyi"
         ]
     );
     let write: Vec<(&str, &str)> = config

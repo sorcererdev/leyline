@@ -62,17 +62,6 @@ fn a_reference_is_defined_at_its_target() {
 }
 
 #[test]
-fn a_module_is_the_empty_range() {
-    let files = [("a.py", "x = 1\n"), ("b.py", "import a\n")];
-    let fake = FakeIndex::new(python(), &files).refer(At("b.py", "a", 1), "a.py");
-    let p = positions_of(&fake.index(), &files);
-    assert_eq!(
-        what_at(&p, &files, "b.py", "a", 1),
-        defined_at(&[place("a.py", 0..0)])
-    );
-}
-
-#[test]
 fn a_name_defined_twice_has_two_places() {
     let files = [("a.py", "x = 1\nx = 2\n"), ("b.py", "from a import x\n")];
     let fake = FakeIndex::new(python(), &files).refer(At("b.py", "x", 1), "a.py:x");
@@ -324,116 +313,100 @@ fn read_scip_reads_typed_ranges() {
     );
 }
 
-// The module rule, for a module's symbol with no definition occurrence (design 8.3).
+// A module's symbol is kept as the index names it (module-file design, 6.1).
 
-/// What the first name `text` in `path` is, the reference to it having the module
-/// symbol `descriptors` with no definition occurrence.
-fn module_reference(files: &[(&str, &str)], path: &str, text: &str, descriptors: &str) -> What {
-    let fake = FakeIndex::new(python(), files).outside(At(path, text, 1), descriptors);
-    let p = positions_of(&fake.index(), files);
-    what_at(&p, files, path, text, 1)
+/// What a module's symbol named `name`, defined in `defined`, is stored as: `package`
+/// is the package of its symbol.
+fn module(name: &str, defined: &[&str], package: &str) -> What {
+    What::Module {
+        name: name.to_string(),
+        defined: defined.iter().map(|p| p.to_string()).collect(),
+        outside: format!("{package} `{name}`/__init__:"),
+    }
 }
 
 #[test]
-fn a_module_is_found_beside_the_referring_file() {
-    let files = [("pkg/b.py", "x = 1\n"), ("pkg/c.py", "import b\n")];
-    assert_eq!(
-        module_reference(&files, "pkg/c.py", "b", "b/__init__:"),
-        defined_at(&[place("pkg/b.py", 0..0)])
-    );
-}
-
-#[test]
-fn a_module_is_found_one_and_two_directories_up() {
-    // Two modules end in `b`, so only looking up from the referring file finds one.
+fn a_module_is_stored_as_the_index_names_it() {
     let files = [
-        ("b.py", "x = 1\n"),
-        ("other/b.py", "x = 1\n"),
-        ("pkg/c.py", "import b\n"),
-        ("pkg/sub/d.py", "import b\n"),
+        (
+            "a.py", "x = 1
+",
+        ),
+        (
+            "pkg/__init__.py",
+            "x = 1
+",
+        ),
+        (
+            "lib.py", "x = 1
+",
+        ),
+        (
+            "b.py",
+            "import a
+import pkg
+import b.e
+import json
+import lib
+",
+        ),
     ];
-    let found = defined_at(&[place("b.py", 0..0)]);
-    assert_eq!(
-        module_reference(&files, "pkg/c.py", "b", "b/__init__:"),
-        found
+    let fake = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "a", 1), "a.py")
+        .refer(At("b.py", "pkg", 1), "pkg/__init__.py")
+        .module(At("b.py", "e", 1), "b.e")
+        .outside_module(At("b.py", "json", 1), "json")
+        .refer(At("b.py", "lib", 1), "lib.py");
+    // The tree has no `lib.py`: the index defines `lib` there all the same.
+    let tree: Vec<(&str, &str)> = files
+        .iter()
+        .copied()
+        .filter(|(p, _)| *p != "lib.py")
+        .collect();
+    let source = sources(&tree);
+    let p = positions(
+        &fake.index(),
+        &|path| source.get(path).cloned(),
+        Columns::Utf16,
+        &python_modules(),
     );
-    assert_eq!(
-        module_reference(&files, "pkg/sub/d.py", "b", "b/__init__:"),
-        found
-    );
+    let at = |text: &str| what_at(&p, &tree, "b.py", text, 1);
+    // Defined: its name and the file defining it. No file is chosen here, even where
+    // the tree has one of the name: the graph decides.
+    assert_eq!(at("a"), module("a", &["a.py"], "repo"));
+    assert_eq!(at("pkg"), module("pkg", &["pkg/__init__.py"], "repo"));
+    // Not defined: its name without backticks, no file, and its outside form.
+    assert_eq!(at("e"), module("b.e", &[], "repo"));
+    assert_eq!(at("json"), module("json", &[], OUTSIDE));
+    // Defined in a file the tree does not have: the path is kept.
+    assert_eq!(at("lib"), module("lib", &["lib.py"], "repo"));
 }
 
 #[test]
-fn a_nearer_file_wins_over_a_farther_one() {
+fn a_module_defined_in_two_files_keeps_both() {
+    // A module and its stub share the module's symbol.
     let files = [
-        ("b.py", "x = 1\n"),
-        ("pkg/b.py", "x = 1\n"),
-        ("pkg/c.py", "import b\n"),
-        ("d.py", "import b\n"),
+        (
+            "k/__init__.py",
+            "x = 1
+",
+        ),
+        (
+            "k/__init__.pyi",
+            "x: int
+",
+        ),
+        (
+            "b.py",
+            "import k
+",
+        ),
     ];
+    let fake = FakeIndex::new(python(), &files).refer(At("b.py", "k", 1), "k/__init__.py");
+    let p = positions_of(&fake.index(), &files);
     assert_eq!(
-        module_reference(&files, "pkg/c.py", "b", "b/__init__:"),
-        defined_at(&[place("pkg/b.py", 0..0)])
-    );
-    assert_eq!(
-        module_reference(&files, "d.py", "b", "b/__init__:"),
-        defined_at(&[place("b.py", 0..0)])
-    );
-}
-
-#[test]
-fn the_candidate_files_are_tried_in_order() {
-    let files = [
-        ("pkg/b/__init__.py", "x = 1\n"),
-        ("pkg/b.pyi", "x: int\n"),
-        ("pkg/c.py", "import b\n"),
-    ];
-    assert_eq!(
-        module_reference(&files, "pkg/c.py", "b", "b/__init__:"),
-        defined_at(&[place("pkg/b.pyi", 0..0)])
-    );
-    let files = [("pkg/b/__init__.py", "x = 1\n"), ("pkg/c.py", "import b\n")];
-    assert_eq!(
-        module_reference(&files, "pkg/c.py", "b", "b/__init__:"),
-        defined_at(&[place("pkg/b/__init__.py", 0..0)])
-    );
-    // A dotted name is a path, and backticks are not part of it.
-    let files = [("pkg/b/e.py", "x = 1\n"), ("pkg/c.py", "import b\n")];
-    assert_eq!(
-        module_reference(&files, "pkg/c.py", "b", "`b.e`/__init__:"),
-        defined_at(&[place("pkg/b/e.py", 0..0)])
-    );
-}
-
-#[test]
-fn a_module_is_found_by_a_unique_suffix() {
-    let files = [("lib/deep/mod.py", "x = 1\n"), ("app/c.py", "import mod\n")];
-    let found = defined_at(&[place("lib/deep/mod.py", 0..0)]);
-    assert_eq!(
-        module_reference(&files, "app/c.py", "mod", "mod/__init__:"),
-        found
-    );
-    assert_eq!(
-        module_reference(&files, "app/c.py", "mod", "`deep.mod`/__init__:"),
-        found
-    );
-    // A suffix ends at a separator.
-    assert_eq!(
-        module_reference(&files, "app/c.py", "mod", "od/__init__:"),
-        What::Outside(format!("{OUTSIDE} od/__init__:"))
-    );
-}
-
-#[test]
-fn a_module_ambiguous_by_suffix_is_outside() {
-    let files = [
-        ("lib/mod.py", "x = 1\n"),
-        ("other/mod.py", "x = 1\n"),
-        ("app/c.py", "import mod\n"),
-    ];
-    assert_eq!(
-        module_reference(&files, "app/c.py", "mod", "mod/__init__:"),
-        What::Outside(format!("{OUTSIDE} mod/__init__:"))
+        what_at(&p, &files, "b.py", "k", 1),
+        module("k", &["k/__init__.py", "k/__init__.pyi"], "repo")
     );
 }
 
@@ -467,14 +440,47 @@ fn positions_encode_round_trips() {
     let odd = Positions {
         files: vec![montjoie_deps::FilePositions {
             path: "\u{e9}.py".to_string(),
-            names: vec![NameAt {
-                range: 0..usize::MAX,
-                what: What::Defined(vec![]),
-            }],
+            names: vec![
+                NameAt {
+                    range: 0..usize::MAX,
+                    what: What::Defined(vec![]),
+                },
+                NameAt {
+                    range: 1..2,
+                    what: What::Module {
+                        name: String::new(),
+                        defined: vec!["\u{e9}/__init__.py".to_string(), String::new()],
+                        outside: "o".to_string(),
+                    },
+                },
+            ],
         }],
         off_leaf: u32::MAX,
     };
     assert_eq!(Positions::decode(&odd.encode()).unwrap(), odd);
+}
+
+#[test]
+fn positions_round_trip_with_a_module() {
+    let p = sample_positions();
+    assert!(
+        p.files
+            .iter()
+            .flat_map(|f| &f.names)
+            .any(|n| matches!(n.what, What::Module { .. }))
+    );
+    assert_eq!(Positions::decode(&p.encode()).unwrap(), p);
+}
+
+#[test]
+fn positions_of_the_old_encoding_are_refused() {
+    let mut bytes = sample_positions().encode();
+    assert_eq!(bytes[0], 2);
+    bytes[0] = 1;
+    assert!(matches!(
+        Positions::decode(&bytes),
+        Err(IndexError::Unreadable(_))
+    ));
 }
 
 #[test]

@@ -340,6 +340,8 @@ occurrence whose symbol's descriptor ends in `/__init__:`:
    or ending with `.` + this name, that module's file;
 4. otherwise unmatched: an outside reference.
 
+This rule is replaced: a module is given the file the import statement that binds its name means, `docs/design/2026-11-18-module-files.md`.
+
 Outside imports, it gives the same file as Python's own import rules for every
 reference on httpx 0.23.0, 0.25.0 and 0.28.1, and for 1,597 of 1,602 on the Django
 project. The 5 are names re-assigned after `from .x import *`, which the index labels

@@ -6,8 +6,9 @@ use std::ops::Range;
 
 use montjoie_lang::{ImportStatement, ParsedFile, container, own_name};
 
-use crate::graph::{AliasPairs, DefId, Rules, Targets, name_at, without_ordinal};
-use crate::positions::{NameAt, What, nearest_module_file};
+use crate::graph::{AliasPairs, DefId, Targets, without_ordinal};
+use crate::modules::{Imports, Named};
+use crate::positions::{NameAt, What};
 
 /// The last binding of a name at a module's top level other than a star import.
 enum Bound {
@@ -78,6 +79,8 @@ pub(crate) struct ModuleFile<'f, 'a> {
     pub at: &'f [NameAt],
     /// The file's import statements.
     pub statements: &'f [ImportStatement],
+    /// What they name.
+    pub imports: &'f Imports<'f>,
     /// The file's import aliases.
     pub aliases: &'f AliasPairs<'a>,
 }
@@ -92,9 +95,8 @@ impl<'a> Exports<'a> {
     }
 
     /// Adds the top level of one file; [`Exports::seal`] is called once every file is
-    /// added, before the first lookup. `rules` gives the separator and the candidate
-    /// files of a module.
-    pub(crate) fn add(&mut self, file: ModuleFile<'_, 'a>, targets: &Targets, rules: &Rules) {
+    /// added, before the first lookup.
+    pub(crate) fn add(&mut self, file: ModuleFile<'_, 'a>, targets: &Targets) {
         let source = file.parsed.source();
         let defs = &file.parsed.defs().defs;
         let mut shell = Shell {
@@ -120,7 +122,7 @@ impl<'a> Exports<'a> {
         for statement in file.statements {
             if statement.star {
                 if statement.owner == 0
-                    && let Some(m) = star_module(&file, statement, targets, rules)
+                    && let Some(m) = star_module(&file, statement, targets)
                 {
                     shell.stars.push((statement.range.start, m));
                 }
@@ -133,7 +135,19 @@ impl<'a> Exports<'a> {
                     continue;
                 }
                 let found = match said_at(file.at, leaf, &statement.range) {
-                    Some(What::Defined(places)) => targets.found(places, text, file.aliases).0,
+                    Some(NameAt {
+                        what: What::Defined(places),
+                        ..
+                    }) => targets.found(places, text, file.aliases).0,
+                    // A module: the file the statement means there (module-file design,
+                    // 6.3 rule 1).
+                    Some(NameAt {
+                        range,
+                        what: What::Module { name, defined, .. },
+                    }) => match file.imports.at(range) {
+                        Some(named) => targets.resolved(&named, name, defined, file.path),
+                        None => BTreeSet::new(),
+                    },
                     _ => BTreeSet::new(),
                 };
                 bindings.push((statement.range.start, text, Bound::Imported(found)));
@@ -279,82 +293,56 @@ fn said_at<'p>(
     at: &'p [NameAt],
     leaf: &Range<usize>,
     statement: &Range<usize>,
-) -> Option<&'p What> {
-    if let Some(what) = name_at(at, leaf) {
-        return Some(what);
+) -> Option<&'p NameAt> {
+    let from = at.partition_point(|n| (n.range.start, n.range.end) < (leaf.start, leaf.end));
+    if let Some(name) = at.get(from).filter(|n| n.range == *leaf) {
+        return Some(name);
     }
     inside(at, statement)
         .filter(|n| n.range.start <= leaf.start && leaf.end <= n.range.end)
         .min_by_key(|n| n.range.len())
-        .map(|n| &n.what)
 }
 
 /// The module of the star import `statement` of `file`, a module of a file among those
-/// given (design 13 item 1): the one module the names of the index inside the statement
-/// refer to; none when they refer to several. When they name no module at all (nothing
-/// there, or only definitions of the tree), the module the statement spells
-/// ([`spelled_module`]). A module the index names that the engine cannot use (outside
-/// the repository, or of a file not among those given) is still a module named: the
-/// statement is not spelled then, and has no module, nor does it when the index
-/// gives a definition with no place at all.
-fn star_module(
-    file: &ModuleFile,
-    statement: &ImportStatement,
-    targets: &Targets,
-    rules: &Rules,
-) -> Option<DefId> {
-    let mut modules = BTreeSet::new();
-    let mut named = false;
+/// given: the file the statement's module means (module-file design, 6.4, by rule 1 of
+/// 6.3). The index's definition is asked only at a statement with no level, and only
+/// when the names of the index inside the statement are exactly one module's symbol,
+/// which it defines: that module then, if it is defined in one file and that file is
+/// given. Two different modules' symbols there, at a statement with no level, are no
+/// module.
+fn star_module(file: &ModuleFile, statement: &ImportStatement, targets: &Targets) -> Option<DefId> {
+    let named = match (statement.module.first(), statement.module.last()) {
+        (Some(first), Some(last)) => file.imports.at(&(first.start..last.end))?,
+        _ => Named::Module {
+            level: statement.level,
+            path: String::new(),
+        },
+    };
+    // The modules' symbols the index names inside the statement, by how each is
+    // reported, which tells two symbols apart.
+    let mut symbols: BTreeMap<&str, (&str, &[String])> = BTreeMap::new();
     for name in inside(file.at, &statement.range) {
-        match &name.what {
-            What::Defined(places) => {
-                named |= places.is_empty() || places.iter().any(|p| p.range == (0..0));
-                modules.extend(
-                    places
-                        .iter()
-                        .filter(|p| p.range == (0..0))
-                        .filter_map(|p| targets.module(&p.path)),
-                );
-            }
-            What::Outside(_) => named = true,
-            What::Local(_) => {}
+        if let What::Module {
+            name,
+            defined,
+            outside,
+        } = &name.what
+        {
+            symbols.insert(outside, (name, defined));
         }
     }
-    match modules.len() {
-        0 if !named => spelled_module(file, &statement.names, targets, rules),
-        1 => modules.pop_first(),
+    if statement.level == 0 && symbols.len() > 1 {
+        return None;
+    }
+    let (n, defined) = match symbols.len() {
+        1 => symbols.into_values().next()?,
+        _ => ("", &[][..]),
+    };
+    let mut found = targets.resolved(&named, n, defined, file.path).into_iter();
+    match (found.next(), found.next()) {
+        (Some(module), None) => Some(module),
         _ => None,
     }
-}
-
-/// The module the name leaves `leaves` of an import statement of `file` spell: their
-/// texts joined by the separator, each leaf following the previous across exactly the
-/// separator, and its file found by the first half of the module-file rule
-/// ([`nearest_module_file`]) among the files given. None when there is no leaf, when
-/// two leaves are apart by anything else, or when no such file is given.
-fn spelled_module(
-    file: &ModuleFile,
-    leaves: &[Range<usize>],
-    targets: &Targets,
-    rules: &Rules,
-) -> Option<DefId> {
-    let source = file.parsed.source();
-    let separator = rules.separator.as_bytes();
-    let (first, rest) = leaves.split_first()?;
-    let mut name = source.get(first.clone())?.to_vec();
-    let mut end = first.end;
-    for leaf in rest {
-        if source.get(end..leaf.start)? != separator {
-            return None;
-        }
-        name.extend_from_slice(separator);
-        name.extend_from_slice(source.get(leaf.clone())?);
-        end = leaf.end;
-    }
-    let name = std::str::from_utf8(&name).ok()?;
-    nearest_module_file(name, file.path, rules.separator, rules.module_files, |f| {
-        targets.module(f)
-    })
 }
 
 /// The names of `at` (sorted by start, then end) whose ranges lie inside `range`.

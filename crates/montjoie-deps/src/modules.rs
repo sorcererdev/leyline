@@ -555,6 +555,25 @@ mod tests {
     }
 
     #[test]
+    fn the_edges_of_the_root() {
+        // Up to the root itself: its package file.
+        let root_package = ["__init__.py", "a/__init__.py"];
+        assert_eq!(
+            file(3, "", "a/b/c.py", &root_package).as_deref(),
+            Some("__init__.py")
+        );
+        // One level from a file at the root is the root.
+        assert_eq!(file(1, "x", "m.py", &["x.py"]).as_deref(), Some("x.py"));
+        assert_eq!(
+            file(1, "", "m.py", &["__init__.py"]).as_deref(),
+            Some("__init__.py")
+        );
+        // Two levels from a file at the root are above it.
+        assert_eq!(file(2, "x", "m.py", &["x.py", "__init__.py"]), None);
+        assert_eq!(file(2, "", "m.py", &["x.py", "__init__.py"]), None);
+    }
+
+    #[test]
     fn every_path_asked_is_inside_the_tree() {
         let asked = RefCell::new(Vec::new());
         for level in 0..6 {
@@ -828,6 +847,54 @@ mod tests {
         );
         assert_eq!(
             imports.binding(b"tool", second, 2, &[0]),
+            Some(imported(1, "two", "tool"))
+        );
+    }
+
+    #[test]
+    fn a_name_bound_by_the_enclosing_function() {
+        let source = "def outer():\n    from .kit import tool\n\n    def inner():\n        tool\n";
+        let statements = [statement(
+            source,
+            "from .kit import tool",
+            1,
+            1,
+            &["kit"],
+            &[(&["tool"], None)],
+        )];
+        let imports = Imports::of(&statements, source.as_bytes(), ".");
+        let start = span(source, "tool", "def inner").start;
+        assert_eq!(
+            imports.binding(b"tool", start, 2, &[1, 0]),
+            Some(imported(1, "kit", "tool"))
+        );
+    }
+
+    #[test]
+    fn two_bindings_in_one_function_before_the_use() {
+        let source = "def f():\n    from .one import tool\n    from .two import tool\n    tool\n";
+        let statements = [
+            statement(
+                source,
+                "from .one import tool",
+                1,
+                1,
+                &["one"],
+                &[(&["tool"], None)],
+            ),
+            statement(
+                source,
+                "from .two import tool",
+                1,
+                1,
+                &["two"],
+                &[(&["tool"], None)],
+            ),
+        ];
+        let imports = Imports::of(&statements, source.as_bytes(), ".");
+        let start = source.len() - "tool\n".len();
+        assert_eq!(
+            imports.binding(b"tool", start, 1, &[0]),
             Some(imported(1, "two", "tool"))
         );
     }
@@ -1173,6 +1240,15 @@ mod tests {
         assert_eq!(
             resolved(&named, "a.b", true, "proj/m.py", &files),
             Resolved::AsDefined
+        );
+    }
+
+    #[test]
+    fn a_dotted_path_shorter_than_n_is_taken_whole() {
+        let files = ["a/__init__.py", "a/b/__init__.py", "a/b/c.py"];
+        assert_eq!(
+            resolved(&dotted("a.b"), "a.b.c.d", false, "proj/m.py", &files),
+            found("a/b/__init__.py")
         );
     }
 }

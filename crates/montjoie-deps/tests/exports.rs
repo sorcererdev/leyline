@@ -396,7 +396,8 @@ fn a_module_exported_by_name() {
     let l = through_pkg(
         &files,
         "sub.eta",
-        |f| f.refer(At("pkg/__init__.py", "sub", 1), "pkg/sub/__init__.py"),
+        // The index names a relative import's module without its levels.
+        |f| f.module(At("pkg/__init__.py", "sub", 1), "sub"),
         &[],
     );
     assert_eq!(l.targets("sub"), strings(&["pkg/sub/__init__.py"]));
@@ -509,7 +510,8 @@ fn a_cycle_asked_from_inside_is_not_remembered_wrongly() {
     assert_eq!(answers(["a.beta", "b.beta"]), expected);
 }
 
-// The star-imported module when the index names none (design 13 item 1).
+// The star-imported module (module-file design, 6.4): the statement's module, the
+// index's definition asked only at a statement with no level.
 
 #[test]
 fn a_definition_at_the_module_name_of_a_star_import_is_not_its_module() {
@@ -550,11 +552,31 @@ fn an_absolute_star_import_with_nothing_at_it_is_the_module_it_spells() {
 }
 
 #[test]
-fn two_modules_at_a_star_import_are_no_module() {
+fn two_modules_at_an_absolute_star_import_are_no_module() {
+    let files = [
+        ("pkg/__init__.py", "from pkg._a import *\n"),
+        ("pkg/_a.py", AB),
+        ("pkg/_b.py", AB),
+    ];
+    let l = through_pkg(
+        &files,
+        "beta",
+        |f| {
+            f.refer_text("pkg/__init__.py", "pkg._a", 1, "pkg/_a.py")
+                .refer(At("pkg/__init__.py", "_a", 1), "pkg/_b.py")
+        },
+        &[],
+    );
+    assert_eq!(l.use_of("beta"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+}
+
+#[test]
+fn two_modules_at_a_relative_star_import_are_the_statements_module() {
     let files = [
         ("pkg/__init__.py", "from ._a import *\n"),
         ("pkg/_a.py", AB),
-        ("pkg/_b.py", AB),
+        ("pkg/_b.py", BETA),
     ];
     let l = through_pkg(
         &files,
@@ -565,8 +587,8 @@ fn two_modules_at_a_star_import_are_no_module() {
         },
         &[],
     );
-    assert_eq!(l.use_of("beta"), &Use::Unresolved);
-    assert_eq!(l.recovered(), 0);
+    assert_eq!(l.targets("beta"), strings(&["pkg/_a.py:beta"]));
+    assert_eq!(l.recovered(), 1);
 }
 
 #[test]
@@ -581,23 +603,59 @@ fn a_spelled_module_that_is_no_file_of_the_tree_is_no_module() {
 }
 
 #[test]
-fn leaves_not_joined_by_exactly_the_separator_spell_no_module() {
+fn the_module_of_a_star_import_is_its_leaves_however_spaced() {
+    // The statement's module is its leaves, whatever lies between them.
+    for init in ["from pkg . _a import *\n", "from pkg._a import *\n"] {
+        let files = [("pkg/__init__.py", init), ("pkg/_a.py", AB)];
+        assert_eq!(
+            through_pkg(&files, "beta", |f| f, &[]).targets("beta"),
+            strings(&["pkg/_a.py:beta"]),
+            "{init:?}"
+        );
+    }
+}
+
+#[test]
+fn a_star_import_from_a_parent_package() {
+    // The index names `..base` without its levels; the sibling `pkg/sub/base.py` is
+    // not the module.
     let files = [
-        ("pkg/__init__.py", "from pkg . _a import *\n"),
-        ("pkg/_a.py", AB),
+        ("pkg/__init__.py", "from .sub import *\n"),
+        ("pkg/base.py", AB),
+        ("pkg/sub/__init__.py", "from ..base import *\n"),
+        ("pkg/sub/base.py", "def alpha():\n    pass\n"),
     ];
-    let l = through_pkg(&files, "beta", |f| f, &[]);
-    assert_eq!(l.use_of("beta"), &Use::Unresolved);
-    assert_eq!(l.recovered(), 0);
-    // Joined by exactly the separator, the same leaves spell the module.
-    let files = [
-        ("pkg/__init__.py", "from pkg._a import *\n"),
-        ("pkg/_a.py", AB),
-    ];
-    assert_eq!(
-        through_pkg(&files, "beta", |f| f, &[]).targets("beta"),
-        strings(&["pkg/_a.py:beta"])
+    let l = through_pkg(
+        &files,
+        "alpha",
+        |f| {
+            f.refer_text("pkg/__init__.py", ".sub", 1, "pkg/sub/__init__.py")
+                .module_text("pkg/sub/__init__.py", "..base", 1, "base")
+        },
+        &[],
     );
+    assert_eq!(l.targets("alpha"), strings(&["pkg/base.py:alpha"]));
+    assert_eq!(l.recovered(), 1);
+}
+
+#[test]
+fn a_star_import_the_index_poisoned() {
+    // At the module of a relative star import the index names a definition, or
+    // another module: the statement decides.
+    let files = [
+        ("pkg/__init__.py", "from ._a import *\n"),
+        ("pkg/_a.py", AB),
+        ("pkg/_b.py", BETA),
+    ];
+    let poisons: [fn(FakeIndex) -> FakeIndex; 2] = [
+        |f| f.refer_text("pkg/__init__.py", "._a", 1, "pkg/_b.py:beta"),
+        |f| f.refer_text("pkg/__init__.py", "._a", 1, "pkg/_b.py"),
+    ];
+    for poison in poisons {
+        let l = through_pkg(&files, "beta", poison, &[]);
+        assert_eq!(l.targets("beta"), strings(&["pkg/_a.py:beta"]));
+        assert_eq!(l.recovered(), 1);
+    }
 }
 
 // The lookup does not enter again a module it has finished (design 13, last paragraph).
@@ -883,7 +941,7 @@ fn a_name_after_a_name_that_is_two_modules_is_not_looked_up() {
     assert_eq!(l.recovered(), 0);
 }
 
-// No spelled module where the index named one the engine cannot use.
+// A module the index names that the engine cannot use.
 
 /// `pkg` star-imports `json`; the tree has a `pkg/json.py` beside it that defines `T`,
 /// and a `lib/json.py`, which is not read.
@@ -894,13 +952,12 @@ const JSON_BESIDE: [(&str, &str); 3] = [
 ];
 
 #[test]
-fn a_star_imported_module_outside_the_repository_is_not_spelled_again() {
+fn a_star_imported_module_outside_the_repository_is_not_a_local_file() {
+    // An absolute name the index does not define is looked for from the root only.
     let l = through_pkg(
         &JSON_BESIDE,
         "T",
-        // Not a module's descriptors: a module's would be matched to `pkg/json.py` by
-        // `positions` itself, before the graph sees it.
-        |f| f.outside(At("pkg/__init__.py", "json", 1), "json/"),
+        |f| f.outside_module(At("pkg/__init__.py", "json", 1), "json"),
         &["lib/json.py"],
     );
     assert_eq!(l.use_of("T"), &Use::Unresolved);

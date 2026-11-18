@@ -69,8 +69,10 @@ program_env = "MONTJOIE_NODE"
 path = "scip-pyrightconfig.json"
 text = '{"pythonPlatform": "All"}'
 
-# How a module's symbol is recognised and matched to a file (design 8.3).
+# How a module's symbol is recognised, and the candidate files of a module, in the order
+# the language tries them: a package before a module file of the same name (module-file
+# design, 6.3).
 [modules]
 symbol_suffix = "/__init__:"
 separator = "."
-files = ["{name}.py", "{name}.pyi", "{name}/__init__.py", "{name}/__init__.pyi"]
+files = ["{name}/__init__.py", "{name}.py", "{name}/__init__.pyi", "{name}.pyi"]

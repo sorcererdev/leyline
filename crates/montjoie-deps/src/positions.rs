@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::index::{Columns, Index, IndexError, Lines};
 
-/// Where a symbol is defined: a byte range of a file. `0..0` is the file's module.
+/// Where a symbol is defined: a byte range of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub path: String,
@@ -38,11 +38,21 @@ pub enum What {
     /// A local of its file, by the index's number for it.
     Local(u32),
     /// A symbol defined in the tree, at each of these places, by path then start. Empty
-    /// when the index defines it only where the tree has no such file or position.
+    /// when the index defines it only where the tree has no such file or position. Never
+    /// a module's symbol.
     Defined(Vec<Place>),
     /// A symbol the index does not define: its package and descriptors, without the
     /// package's version.
     Outside(String),
+    /// A module's symbol: its name as the index writes it; the files the index defines
+    /// it in, by path (a path the tree does not have is kept); and how it is reported
+    /// when it has no file (what `Outside` holds for any other symbol). Which file it
+    /// is, the graph decides (module-file design, 6.3).
+    Module {
+        name: String,
+        defined: Vec<String>,
+        outside: String,
+    },
 }
 
 /// A name of a file, by its byte range, and what it is.
@@ -70,7 +80,8 @@ pub struct Positions {
     pub off_leaf: u32,
 }
 
-/// How a module's symbol is recognised and matched to a file (design 8.3).
+/// How a module's symbol is recognised and matched to a file (design 8.3; module-file
+/// design, 6.3). [`positions`] reads only the suffix; the graph reads the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleRule {
     /// The end of a module symbol's descriptors.
@@ -83,15 +94,15 @@ pub struct ModuleRule {
 
 /// The version of what [`positions`] computes: part of the key of a cached index, it
 /// moves with any change to what `positions` computes for some index.
-pub const POSITIONS_VERSION: u32 = 1;
+pub const POSITIONS_VERSION: u32 = 2;
 
 /// What `index` says each name of the tree is, a name being an occurrence that is not a
 /// definition. `source(path)` is the file's bytes at the tree, None if the tree has no
 /// such file. Columns are counted in `unit`.
 ///
-/// A symbol is, in this order: a local (`local <n>`); defined where the index has its
-/// definition occurrences, a module's at `0..0`; for a module's symbol with none, the
-/// file `modules` finds for it (design 8.3); else outside.
+/// A symbol is, in this order: a local (`local <n>`); a module's, as the index names it
+/// and with the files it defines it in, if any ([`What::Module`]); defined where the
+/// index has its definition occurrences; else outside.
 pub fn positions(
     index: &Index,
     source: &dyn Fn(&str) -> Option<Vec<u8>>,
@@ -127,7 +138,7 @@ pub fn positions(
                 off_leaf += 1;
                 continue;
             };
-            let Some(what) = symbols.what(&o.symbol, &document.path) else {
+            let Some(what) = symbols.what(&o.symbol) else {
                 off_leaf += 1;
                 continue;
             };
@@ -159,12 +170,12 @@ pub fn positions(
 /// What the whole index says about its global symbols.
 struct Symbols<'a> {
     modules: &'a ModuleRule,
-    /// Each symbol with a definition occurrence, and the places of those the tree has.
+    /// Each symbol other than a module's with a definition occurrence, and the places of
+    /// those the tree has.
     defined: BTreeMap<&'a str, BTreeSet<Place>>,
-    /// The paths of the documents.
-    documents: BTreeSet<&'a str>,
-    /// Each module the index defines, by name, and the files defining it.
-    module_files: BTreeMap<String, BTreeSet<&'a str>>,
+    /// Each module's symbol with a definition occurrence, and the documents that have
+    /// one.
+    module_files: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 impl<'a> Symbols<'a> {
@@ -177,7 +188,6 @@ impl<'a> Symbols<'a> {
         let mut symbols = Symbols {
             modules,
             defined: BTreeMap::new(),
-            documents: index.documents.iter().map(|d| d.path.as_str()).collect(),
             module_files: BTreeMap::new(),
         };
         for document in &index.documents {
@@ -186,16 +196,15 @@ impl<'a> Symbols<'a> {
                 if !o.definition || o.symbol.is_empty() || local_id(&o.symbol).is_some() {
                     continue;
                 }
-                let module = symbols.module_name(&o.symbol);
-                let places = symbols.defined.entry(&o.symbol).or_default();
-                if let Some(name) = module {
-                    places.insert(Place {
-                        path: path.to_string(),
-                        range: 0..0,
-                    });
-                    symbols.module_files.entry(name).or_default().insert(path);
+                if symbols.module_name(&o.symbol).is_some() {
+                    symbols
+                        .module_files
+                        .entry(&o.symbol)
+                        .or_default()
+                        .insert(path);
                     continue;
                 }
+                let places = symbols.defined.entry(&o.symbol).or_default();
                 let range = lines[path]
                     .as_ref()
                     .and_then(|text| text.byte_range(o.line, o.start, o.end, unit));
@@ -210,23 +219,21 @@ impl<'a> Symbols<'a> {
         symbols
     }
 
-    /// What `symbol`, occurring in the document `path`, is; `None` for a local the
-    /// index does not number.
-    fn what(&self, symbol: &str, path: &str) -> Option<What> {
+    /// What `symbol` is; `None` for a local the index does not number.
+    fn what(&self, symbol: &str) -> Option<What> {
         if symbol.starts_with(LOCAL) {
             return local_id(symbol).map(What::Local);
         }
+        if let Some(name) = self.module_name(symbol) {
+            let defined = self.module_files.get(symbol).into_iter().flatten();
+            return Some(What::Module {
+                name,
+                defined: defined.map(|path| path.to_string()).collect(),
+                outside: outside(symbol),
+            });
+        }
         if let Some(places) = self.defined.get(symbol) {
             return Some(What::Defined(places.iter().cloned().collect()));
-        }
-        if let Some(file) = self
-            .module_name(symbol)
-            .and_then(|name| self.module_file(&name, path))
-        {
-            return Some(What::Defined(vec![Place {
-                path: file.to_string(),
-                range: 0..0,
-            }]));
         }
         Some(What::Outside(outside(symbol)))
     }
@@ -238,63 +245,6 @@ impl<'a> Symbols<'a> {
         let name = descriptors.strip_suffix(self.modules.symbol_suffix.as_str())?;
         Some(name.replace('`', ""))
     }
-
-    /// The file of the module `name` that has no definition occurrence, referred to from
-    /// the document `from`: the first candidate file among the documents in `from`'s
-    /// directory or the nearest above it; else the one module the index defines whose
-    /// name is `name` or ends with it after a separator.
-    fn module_file(&self, name: &str, from: &str) -> Option<&'a str> {
-        if name.is_empty() {
-            return None;
-        }
-        let (separator, files) = (&self.modules.separator, &self.modules.files);
-        let near = nearest_module_file(name, from, separator, files, |file| {
-            self.documents.get(file).copied()
-        });
-        if near.is_some() {
-            return near;
-        }
-        let ending = format!("{}{name}", self.modules.separator);
-        let mut matches = self
-            .module_files
-            .iter()
-            .filter(|(module, _)| *module == name || module.ends_with(&ending))
-            .flat_map(|(_, files)| files.iter().copied());
-        match (matches.next(), matches.next()) {
-            (Some(file), None) => Some(file),
-            _ => None,
-        }
-    }
-}
-
-/// The first half of the module-file rule (design 8.3): what `found` gives for the
-/// first candidate file of the module `name` (a candidate of `files`, `{name}` replaced
-/// by `name` with each `separator` written `/`) for which it gives anything, in the
-/// directory of the file `from`, then in each directory above it up to the root.
-pub(crate) fn nearest_module_file<T>(
-    name: &str,
-    from: &str,
-    separator: &str,
-    files: &[String],
-    mut found: impl FnMut(&str) -> Option<T>,
-) -> Option<T> {
-    let as_path = name.replace(separator, "/");
-    let mut directory = Some(from.rsplit_once('/').map_or("", |(d, _)| d));
-    while let Some(dir) = directory {
-        for candidate in files {
-            let file = candidate.replace("{name}", &as_path);
-            let file = if dir.is_empty() {
-                file
-            } else {
-                format!("{dir}/{file}")
-            };
-            if let Some(f) = found(&file) {
-                return Some(f);
-            }
-        }
-        directory = (!dir.is_empty()).then(|| dir.rsplit_once('/').map_or("", |(d, _)| d));
-    }
-    None
 }
 
 const LOCAL: &str = "local ";
@@ -337,7 +287,7 @@ fn outside(symbol: &str) -> String {
 }
 
 /// The first byte of an encoding: which encoding it is.
-const ENCODING: u8 = 1;
+const ENCODING: u8 = 2;
 
 impl Positions {
     /// A deterministic encoding, versioned by its first byte.
@@ -366,6 +316,19 @@ impl Positions {
                     What::Outside(s) => {
                         out.push(2);
                         put_str(&mut out, s);
+                    }
+                    What::Module {
+                        name,
+                        defined,
+                        outside,
+                    } => {
+                        out.push(3);
+                        put_str(&mut out, name);
+                        put(&mut out, defined.len() as u64);
+                        for path in defined {
+                            put_str(&mut out, path);
+                        }
+                        put_str(&mut out, outside);
                     }
                 }
             }
@@ -402,6 +365,18 @@ impl Positions {
                         What::Defined(places)
                     }
                     2 => What::Outside(r.string()?),
+                    3 => {
+                        let name = r.string()?;
+                        let mut defined = Vec::new();
+                        for _ in 0..r.count()? {
+                            defined.push(r.string()?);
+                        }
+                        What::Module {
+                            name,
+                            defined,
+                            outside: r.string()?,
+                        }
+                    }
                     tag => return Err(r.error(&format!("no kind of name {tag}"))),
                 };
                 names.push(NameAt { range, what });

@@ -14,16 +14,17 @@ pub fn python() -> &'static Language {
     montjoie_lang::by_name("python").expect("python is registered")
 }
 
-/// The module rule as the Python data file states it (design 8.3).
+/// The module rule as the Python data file states it (design 8.3; module-file design,
+/// 6.3).
 pub fn python_modules() -> ModuleRule {
     ModuleRule {
         symbol_suffix: "/__init__:".to_string(),
         separator: ".".to_string(),
         files: [
-            "{name}.py",
-            "{name}.pyi",
             "{name}/__init__.py",
+            "{name}.py",
             "{name}/__init__.pyi",
+            "{name}.pyi",
         ]
         .map(String::from)
         .to_vec(),

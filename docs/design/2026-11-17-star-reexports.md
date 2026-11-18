@@ -341,6 +341,7 @@ to 10 are limits found and left. None changes a number on httpx.
    importing file's directory, then in each directory above it; the first that is a
    file of the tree). No leaves, or no such file: no module, as before. So the lookup
    no longer depends on the indexer's visiting order.
+   Replaced by `docs/design/2026-11-18-module-files.md`, 6.4, which also removes items 6 and 10.
 2. **A bare name the file's own top level also writes is not rewritten.** The engine
    does not see every way a file binds a name at its top level (an assignment, `for`,
    `with`, a definition inside `if` or `try`), and the index says "module" at every
