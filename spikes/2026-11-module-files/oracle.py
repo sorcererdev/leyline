@@ -124,6 +124,11 @@ class Source:
                 )
         return tokens
 
+    def top_level(self):
+        if not hasattr(self, "_top_level"):
+            self._top_level = TopLevel(self.module)
+        return self._top_level
+
     def tokens_between(self, start, end):
         """The NAME and OP tokens lying within [start, end)."""
         return [t for t in self.tokens if start <= t.start and t.end <= end]
@@ -291,7 +296,10 @@ class Tree:
         if level == 0 and components[0] in sys.stdlib_module_names:
             # Only an absolute name can reach the interpreter's own module (built
             # in, frozen); a relative one is settled by the package's directory.
-            if self._finder(self.root).find_spec(components[0]) is not None:
+            first = components[0]
+            if self._finder(self.root).find_spec(first) is not None:
+                return UNDECIDED
+            if self._stub(self.root, first) is not None:
                 return UNDECIDED
         found = self._find(components)
         if found is None or found == UNDECIDED:
@@ -339,25 +347,6 @@ class Tree:
             return os.path.join(directory, component + ".pyi")
         return None
 
-    # ----------------------------------------------------------------------
-    # What a module's top level binds
-    # ----------------------------------------------------------------------
-
-    def binding(self, rel, name):
-        """How the top level of the file `rel` binds `name`: "none", "self" (only
-        by `from . import name` in a package's `__init__`, which binds that
-        sub-module), "other", or None when the parser alone cannot tell."""
-        if rel == NO_FILE:
-            return "none"
-        source = self.source(rel)
-        if not source.ok:
-            return None
-        is_init = os.path.basename(rel).startswith("__init__.")
-        kinds, open_ended = top_level_bindings(source.module, is_init)
-        if name in kinds:
-            return "self" if kinds[name] == {"self"} else "other"
-        return None if open_ended else "none"
-
 
 def exact_entry(directory, entry):
     """`entry` exists in `directory` with that exact case (the file system may
@@ -390,60 +379,56 @@ def compiled_beside(directory, component):
     return False
 
 
-def top_level_bindings(module, is_init):
-    """The names the module's top level binds, read with `ast`, each with the
-    kinds of its bindings ("self" for `from . import name` in an `__init__`, else
-    "other"): assignment, `def`, `class`, `import`, `for` and `with` targets, and
-    the other binding targets (`except ... as`, `:=`, `match` captures, `global`
-    in a function). Statements nested in `if`, `try`, loops and `with` count;
-    bodies of functions and classes do not. Also says whether the module may bind
-    names that cannot be listed (`from x import *`, a module `__getattr__`)."""
-    kinds = {}
-    open_ended = False
+class TopLevel:
+    """How a module's top level binds names, read with `ast`.
 
-    def add(name, kind="other"):
-        kinds.setdefault(name, set()).add(kind)
+    - `names`: name -> its bindings, each an import clause `(statement, alias)`
+      or None for any other binding (assignment, `def`, `class`, `for` and `with`
+      targets, `except ... as`, `:=`, `match` captures, `global` in a function);
+    - `stars`: the star imports;
+    - `getattr`: whether the module defines `__getattr__`.
 
-    def visit(node):
-        nonlocal open_ended
+    Statements nested in `if`, `try`, loops and `with` count; bodies of functions
+    and classes do not."""
+
+    def __init__(self, module):
+        self.names = {}
+        self.stars = []
+        self.getattr = False
+        self.visit(module)
+        for node in ast.walk(module):  # a function may assign a global
+            if isinstance(node, ast.Global):
+                for name in node.names:
+                    self.add(name, None)
+
+    def add(self, name, clause):
+        self.names.setdefault(name, []).append(clause)
+
+    def visit(self, node):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (*FUNCTIONS, ast.ClassDef)):
-                add(child.name)
+                self.add(child.name, None)
                 if child.name == "__getattr__" and isinstance(child, FUNCTIONS):
-                    open_ended = True
+                    self.getattr = True
                 continue  # its body is another scope
             if isinstance(child, ast.Lambda):
                 continue
-            if isinstance(child, ast.Import):
-                for alias in child.names:
-                    add(alias.asname or alias.name.split(".")[0])
-            elif isinstance(child, ast.ImportFrom):
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
                 for alias in child.names:
                     if alias.name == "*":
-                        open_ended = True
-                        continue
-                    own = (
-                        is_init
-                        and child.level == 1
-                        and not child.module
-                        and alias.asname in (None, alias.name)
-                    )
-                    add(alias.asname or alias.name, "self" if own else "other")
+                        self.stars.append(child)
+                    elif isinstance(child, ast.Import):
+                        self.add(alias.asname or alias.name.split(".")[0], (child, alias))
+                    else:
+                        self.add(alias.asname or alias.name, (child, alias))
             elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
-                add(child.id)
+                self.add(child.id, None)
             elif isinstance(child, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
                 if child.name:
-                    add(child.name)
+                    self.add(child.name, None)
             elif isinstance(child, ast.MatchMapping) and child.rest:
-                add(child.rest)
-            visit(child)
-
-    visit(module)
-    for node in ast.walk(module):  # a function may assign a global
-        if isinstance(node, ast.Global):
-            for name in node.names:
-                add(name)
-    return kinds, open_ended
+                self.add(child.rest, None)
+            self.visit(child)
 
 
 # --------------------------------------------------------------------------
@@ -462,12 +447,29 @@ def from_import_module_part(source, statement):
     return part
 
 
-def imported_name_answer(tree, importer, statement, alias):
-    """`from <L><M> import a`, at `a`: the sub-module `M.a` if its file exists and
-    `M`'s top level binds no `a` (or binds it only by importing that sub-module);
-    the module `M` if only a binding exists; else not decided."""
-    if alias.name == "*":
+MAX_FOLLOW = 8
+
+
+def imported_name_answer(tree, importer, statement, alias, trail=()):
+    """`from <L><M> import a`, at `a`, by how the top level of `M`'s file binds `a`:
+
+    - no binding: the sub-module `M.a` if its file exists, else not decided;
+    - only bindings that are not imports: the module `M` (a name of it) if no
+      sub-module file `M.a` exists, else not decided;
+    - import clauses only: follow them, as if the row were on each in `M`'s file
+      (a package's `from . import a` thus gives its sub-module); they must all
+      give one answer; a cycle, or more than MAX_FOLLOW steps: not decided;
+    - imports and other bindings: not decided;
+    - a star import or a module `__getattr__`: not decided, unless exactly one
+      import clause and nothing else binds `a`, after every star import.
+
+    `trail` is the clauses followed so far."""
+    if alias.name == "*" or len(trail) >= MAX_FOLLOW:
         return UNDECIDED
+    here = (importer, start_of(alias))
+    if here in trail:
+        return UNDECIDED  # a cycle
+    trail += (here,)
     level, module = statement.level, statement.module or ""
     module_file = tree.file_of(importer, level, module)
     dotted = module + "." + alias.name if module else alias.name
@@ -475,12 +477,35 @@ def imported_name_answer(tree, importer, statement, alias):
     if UNDECIDED in (module_file, sub_file):
         return UNDECIDED
     sub_exists = sub_file != NO_FILE
-    binding = tree.binding(module_file, alias.name)
-    if sub_exists and binding in ("none", "self"):
-        return sub_file
-    if not sub_exists and binding == "other":
-        return module_file
-    return UNDECIDED  # both, neither, or a binding that cannot be read
+    if module_file == NO_FILE:  # a namespace package binds nothing
+        return sub_file if sub_exists else UNDECIDED
+    source = tree.source(module_file)
+    if not source.ok:
+        return UNDECIDED
+    top = source.top_level()
+    # In a package's own `from . import a`, the clause itself is not yet a
+    # binding of `a` when it runs.
+    bindings = [
+        b
+        for b in top.names.get(alias.name, [])
+        if not (module_file == importer and b is not None and b[1] is alias)
+    ]
+    clauses = [b for b in bindings if b is not None]
+    others = len(bindings) - len(clauses)
+    if top.stars or top.getattr:
+        last_star = max((start_of(s) for s in top.stars), default=(0, 0))
+        if not (len(clauses) == 1 and not others and start_of(clauses[0][0]) > last_star):
+            return UNDECIDED
+    if not bindings:
+        return sub_file if sub_exists else UNDECIDED
+    if clauses and others:
+        return UNDECIDED
+    if others:
+        return UNDECIDED if sub_exists else module_file
+    answers = {
+        clause_binding(tree, module_file, clause, a, trail)[1] for clause, a in clauses
+    }
+    return answers.pop() if len(answers) == 1 else UNDECIDED
 
 
 def path_components(source, alias):
@@ -528,7 +553,7 @@ def answer_inside(tree, importer, source, statement, start, end):
 # --------------------------------------------------------------------------
 
 
-def clause_binding(tree, importer, statement, alias):
+def clause_binding(tree, importer, statement, alias, trail=()):
     """The name an import clause binds, and its answer."""
     if isinstance(statement, ast.Import):
         if alias.asname:
@@ -536,12 +561,13 @@ def clause_binding(tree, importer, statement, alias):
         first = alias.name.split(".")[0]
         return first, tree.file_of(importer, 0, first)
     name = alias.asname or alias.name
-    return name, imported_name_answer(tree, importer, statement, alias)
+    return name, imported_name_answer(tree, importer, statement, alias, trail)
 
 
 def answer_outside(tree, importer, source, start, end):
     """Only a row that is exactly an `ast.Name` in load position is answered, and
-    only when import statements alone bind that name where the row is."""
+    only when import statements alone bind that name in the file; it is answered
+    from the imports whose scope encloses the row, which must give one file."""
     scan = source.scan
     found = scan.loads.get((start, end))
     if found is None:
@@ -557,12 +583,11 @@ def answer_outside(tree, importer, source, start, end):
             name, given = clause_binding(tree, importer, statement, alias)
             if name != node.id:
                 continue
-            if not encloses(chain, row_chain):
-                return UNDECIDED  # bound by an import the row cannot see
-            answers.append(given)
+            if encloses(chain, row_chain):  # an import the row cannot see is ignored
+                answers.append(given)
     if answers and len(set(answers)) == 1:
         return answers[0]
-    return UNDECIDED  # bound by no import, or by several meaning different files
+    return UNDECIDED  # no import the row sees, or several giving different files
 
 
 # --------------------------------------------------------------------------
