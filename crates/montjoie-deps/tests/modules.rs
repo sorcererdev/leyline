@@ -1055,3 +1055,70 @@ fn the_last_name_is_taken_where_the_rest_of_the_name_is_the_package() {
         strings(&["backend/apps/y.py"])
     );
 }
+
+#[test]
+fn a_package_re_exports_an_alias_of_a_dotted_import() {
+    let a = "mypkg/a.py";
+    let tree = [
+        ("mypkg/__init__.py", "import mypkg.core.other as other2\n"),
+        ("mypkg/core/__init__.py", ""),
+        ("mypkg/core/other.py", "def run():\n    return 1\n"),
+        (
+            a,
+            "from . import other2\n\n\ndef g():\n    return other2.run()\n",
+        ),
+    ];
+    // The index writes the package's own symbol, `mypkg`, which it defines, at both
+    // `other2`.
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At(a, "other2", 1), "mypkg")
+        .module(At(a, "other2", 2), "mypkg")
+        .refer(At(a, "run", 1), "mypkg/core/other.py:run");
+    let b = build_all(&tree, &fake);
+    let other = strings(&["mypkg/core/other.py"]);
+    assert_eq!(b.targets("mypkg/a.py:g", "other2", 1), other);
+    assert_eq!(
+        b.refs_of(a),
+        vec![
+            ("other2".to_string(), file("mypkg/core/other.py")),
+            ("other2".to_string(), file("mypkg/core/other.py")),
+        ]
+    );
+    let uses = b.uses("mypkg/a.py:g");
+    assert!(
+        uses.contains(&"mypkg/core/other.py".to_string()),
+        "{uses:?}"
+    );
+    assert!(!uses.contains(&"mypkg/__init__.py".to_string()), "{uses:?}");
+}
+
+#[test]
+fn a_module_file_re_exports_an_alias_of_a_dotted_import() {
+    let user = "proj/user.py";
+    let tree = [
+        ("proj/__init__.py", ""),
+        ("proj/kit/__init__.py", ""),
+        ("proj/kit/tool.py", "def run():\n    return 1\n"),
+        ("proj/reexp.py", "import proj.kit.tool as other2\n"),
+        (
+            user,
+            "from .reexp import other2\n\n\ndef g():\n    return other2.run()\n",
+        ),
+    ];
+    // The index writes the symbol of the file that holds the aliased import.
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At(user, "other2", 1), "proj.reexp")
+        .module(At(user, "other2", 2), "proj.reexp");
+    let b = build_all(&tree, &fake);
+    assert_eq!(
+        b.targets("proj/user.py:g", "other2", 1),
+        strings(&["proj/kit/tool.py"])
+    );
+    assert_eq!(
+        b.refs_of(user),
+        vec![
+            ("other2".to_string(), file("proj/kit/tool.py")),
+            ("other2".to_string(), file("proj/kit/tool.py")),
+        ]
+    );
+}

@@ -144,8 +144,11 @@ pub(crate) enum Named<'s> {
         module: String,
         name: &'s str,
     },
-    /// A name of a statement with neither: its whole dotted path.
-    Dotted { path: String },
+    /// A name of a statement with neither: its whole dotted path. `aliased` when it is
+    /// what a use of the statement's alias (`import a.b.c as d`, at `d`) names, as
+    /// [`Imports::binding`] and [`Imports::top_level_binding`] give it; not inside the
+    /// statement itself.
+    Dotted { path: String, aliased: bool },
 }
 
 /// The import statements of one file, for the rules of design 6.3.
@@ -241,7 +244,7 @@ impl<'s> Imports<'s> {
                 || imported.path.contains(range)
                 || imported.alias.as_ref() == Some(range)
         })?;
-        self.named(i, j)
+        self.named(i, j, false)
     }
 
     /// Rule 2: what binds `text` for a name starting at `start` whose definition is
@@ -261,7 +264,7 @@ impl<'s> Imports<'s> {
                 && (statement.owner == owner || ancestors.contains(&statement.owner))
         });
         let &(i, j) = own.or(bound.first())?;
-        self.named(i, j)
+        self.named(i, j, true)
     }
 
     /// What the last top-level import statement binding `text` names (rule 1's third
@@ -272,7 +275,7 @@ impl<'s> Imports<'s> {
             .iter()
             .rev()
             .find(|&&(i, _)| self.statements[i].owner == 0)?;
-        self.named(i, j)
+        self.named(i, j, true)
     }
 
     /// The top-level star imports whose module path is `name`, the last first; rule 5
@@ -291,13 +294,16 @@ impl<'s> Imports<'s> {
         })
     }
 
-    /// What the imported name `j` of the statement `i` names.
-    fn named(&self, i: usize, j: usize) -> Option<Named<'s>> {
+    /// What the imported name `j` of the statement `i` names; `bound` when it is what
+    /// binds a use of the name, not a part of the statement.
+    fn named(&self, i: usize, j: usize, bound: bool) -> Option<Named<'s>> {
         let statement = &self.statements[i];
-        let path = &statement.imported[j].path;
+        let imported = &statement.imported[j];
+        let path = &imported.path;
         if statement.module.is_empty() && statement.level == 0 {
             return Some(Named::Dotted {
                 path: self.joined(path)?,
+                aliased: bound && imported.alias.is_some(),
             });
         }
         // One name in practice; were there several, the bytes from the first to the last.
@@ -449,7 +455,19 @@ fn resolve_one<T>(
                 }
             }
         }
-        Named::Dotted { path } => {
+        Named::Dotted {
+            path,
+            aliased: true,
+        } => {
+            // An alias names the whole dotted path, whatever the index writes at it: at a
+            // use reached through a module's own import, the symbol of the file holding
+            // that import (section 13 item 6).
+            found(file(0, path))
+        }
+        Named::Dotted {
+            path,
+            aliased: false,
+        } => {
             if defined {
                 return Step::Resolved(Resolved::AsDefined);
             }
@@ -578,6 +596,15 @@ mod tests {
     fn dotted(path: &str) -> Named<'static> {
         Named::Dotted {
             path: path.to_string(),
+            aliased: false,
+        }
+    }
+
+    /// What binds a use of the alias of `import <path> as ...`.
+    fn aliased(path: &str) -> Named<'static> {
+        Named::Dotted {
+            path: path.to_string(),
+            aliased: true,
         }
     }
 
@@ -951,7 +978,7 @@ mod tests {
         assert_eq!(bind("y"), None);
         // `import a.b.c` binds `a`; `import a.b as c` binds `c` only.
         assert_eq!(bind("a"), Some(dotted("a.b.c")));
-        assert_eq!(bind("c"), Some(dotted("a.b")));
+        assert_eq!(bind("c"), Some(aliased("a.b")));
         assert_eq!(bind("b"), None);
         // A statement's module binds nothing, and neither does a star import.
         assert_eq!(bind("kit"), None);
@@ -1419,6 +1446,38 @@ mod tests {
         assert_eq!(
             resolved(&named, "a.b", true, "proj/m.py", &files),
             Resolved::AsDefined
+        );
+    }
+
+    #[test]
+    fn an_alias_of_a_dotted_path_is_the_whole_path() {
+        let files = ["a/__init__.py", "a/b/__init__.py", "a/b/c.py", "proj/m.py"];
+        let named = aliased("a.b.c");
+        // Whatever `n` is, and whether or not the index defines it.
+        for n in ["a", "a.b", "proj.m", "unrelated"] {
+            for defined in [false, true] {
+                assert_eq!(
+                    resolved(&named, n, defined, "proj/m.py", &files),
+                    found("a/b/c.py"),
+                    "{n} {defined}"
+                );
+            }
+        }
+        assert_eq!(
+            resolved(&aliased("a.gone"), "a", true, "proj/m.py", &files),
+            Resolved::None
+        );
+        // Reached by following a package's own import of the name.
+        let bound = [("p/__init__.py", "d", aliased("a.b.c"))];
+        let files = [
+            "p/__init__.py",
+            "a/__init__.py",
+            "a/b/__init__.py",
+            "a/b/c.py",
+        ];
+        assert_eq!(
+            resolved_bound(&imported(1, "", "d"), "p", true, "p/u.py", &files, &bound),
+            found("a/b/c.py")
         );
     }
 
