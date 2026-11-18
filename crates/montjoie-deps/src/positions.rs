@@ -247,21 +247,12 @@ impl<'a> Symbols<'a> {
         if name.is_empty() {
             return None;
         }
-        let as_path = name.replace(self.modules.separator.as_str(), "/");
-        let mut directory = Some(from.rsplit_once('/').map_or("", |(d, _)| d));
-        while let Some(dir) = directory {
-            for candidate in &self.modules.files {
-                let file = candidate.replace("{name}", &as_path);
-                let file = if dir.is_empty() {
-                    file
-                } else {
-                    format!("{dir}/{file}")
-                };
-                if let Some(&found) = self.documents.get(file.as_str()) {
-                    return Some(found);
-                }
-            }
-            directory = (!dir.is_empty()).then(|| dir.rsplit_once('/').map_or("", |(d, _)| d));
+        let (separator, files) = (&self.modules.separator, &self.modules.files);
+        let near = nearest_module_file(name, from, separator, files, |file| {
+            self.documents.get(file).copied()
+        });
+        if near.is_some() {
+            return near;
         }
         let ending = format!("{}{name}", self.modules.separator);
         let mut matches = self
@@ -274,6 +265,36 @@ impl<'a> Symbols<'a> {
             _ => None,
         }
     }
+}
+
+/// The first half of the module-file rule (design 8.3): what `found` gives for the
+/// first candidate file of the module `name` (a candidate of `files`, `{name}` replaced
+/// by `name` with each `separator` written `/`) for which it gives anything, in the
+/// directory of the file `from`, then in each directory above it up to the root.
+pub(crate) fn nearest_module_file<T>(
+    name: &str,
+    from: &str,
+    separator: &str,
+    files: &[String],
+    mut found: impl FnMut(&str) -> Option<T>,
+) -> Option<T> {
+    let as_path = name.replace(separator, "/");
+    let mut directory = Some(from.rsplit_once('/').map_or("", |(d, _)| d));
+    while let Some(dir) = directory {
+        for candidate in files {
+            let file = candidate.replace("{name}", &as_path);
+            let file = if dir.is_empty() {
+                file
+            } else {
+                format!("{dir}/{file}")
+            };
+            if let Some(f) = found(&file) {
+                return Some(f);
+            }
+        }
+        directory = (!dir.is_empty()).then(|| dir.rsplit_once('/').map_or("", |(d, _)| d));
+    }
+    None
 }
 
 const LOCAL: &str = "local ";

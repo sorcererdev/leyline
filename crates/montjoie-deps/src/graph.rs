@@ -114,6 +114,9 @@ pub struct Rules<'a> {
     pub star: &'a [String],
     /// What separates the parts of a module's name (`ModuleRule::separator`).
     pub separator: &'a str,
+    /// The candidate files of a module, with `{name}` for its name as a path
+    /// (`ModuleRule::files`).
+    pub module_files: &'a [String],
     /// Members a class has without defining them.
     pub implied_members: &'a [String],
 }
@@ -143,11 +146,13 @@ pub struct Rules<'a> {
 /// - a name that is [`Use::Unresolved`] and that directly follows, across exactly
 ///   `separator`, a name of the same definition referring to exactly one module, when
 ///   that module exports its text;
-/// - a bare name the index says is exactly one module, that follows no name across
+/// - a bare name the index says is exactly one module, whose bytes just before are not
 ///   `separator`, whose text no import statement of its file other than a star import
-///   names and no direct member of its file's module has as its own name: the first
-///   star import of its file's top level, the last first, whose module exports
-///   definitions other than modules under that text gives those.
+///   names, no direct member of its file's module has as its own name, and no name of
+///   its file's own top level (definition 0) has without directly following
+///   `separator`: the first star import of its file's top level, the last first, whose
+///   module exports anything under that text decides; its definitions other than
+///   modules are the answer, and if it exports only modules the name is left as it is.
 ///
 /// Such a name is counted in [`DefNames::recovered`] (and the second kind also in
 /// [`DefNames::recovered_bare`]), not in `unresolved` nor in `distrusted`. The lists and
@@ -162,6 +167,7 @@ pub fn graph<'a>(
         alias,
         star,
         separator,
+        module_files: _,
         implied_members,
     } = rules;
     let mut order: Vec<usize> = (0..files.len()).collect();
@@ -200,12 +206,14 @@ pub fn graph<'a>(
         exports.add(
             ModuleFile {
                 module: first[file.path],
+                path: file.path,
                 parsed: file.parsed,
                 at: by_path.get(file.path).copied().unwrap_or_default(),
                 statements,
                 aliases,
             },
             &targets,
+            &rules,
         );
     }
     exports.seal();
@@ -224,12 +232,23 @@ pub fn graph<'a>(
             leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
             of_defs.push(leaf_names);
         }
+        let separator = separator.as_bytes();
+        // The texts the file's own top level writes, other than right after the
+        // separator: a bare name of one of them is not rewritten.
+        let top = of_defs
+            .first()
+            .into_iter()
+            .flatten()
+            .filter(|n| !after_separator(source, n.range.start, separator))
+            .map(|n| &source[n.range.clone()])
+            .collect();
         let context = FileContext {
             at,
             source,
             aliases,
             module: first[file.path],
-            separator: separator.as_bytes(),
+            separator,
+            top,
         };
         for leaf_names in &of_defs {
             let (def_names, only_recovered) =
@@ -332,6 +351,16 @@ struct FileContext<'c, 'a> {
     module: DefId,
     /// What separates the parts of a module's name.
     separator: &'c [u8],
+    /// The texts of the names of the module's own top level (definition 0, written or
+    /// hidden, binding or not) that do not directly follow the separator.
+    top: BTreeSet<&'a [u8]>,
+}
+
+/// Whether the bytes of `source` just before `start` are `separator`.
+fn after_separator(source: &[u8], start: usize, separator: &[u8]) -> bool {
+    start
+        .checked_sub(separator.len())
+        .is_some_and(|from| &source[from..start] == separator)
 }
 
 /// What the names of one definition are, in source order, and the definitions it uses
@@ -396,7 +425,8 @@ fn classify<'a>(
                 turned_away = false;
                 out.recovered += 1;
             }
-        } else if follows.is_none()
+        } else if !after_separator(source, name.range.start, file.separator)
+            && !file.top.contains(text)
             && targets.one_module(&u).is_some()
             && let Some(found) = exports.through_stars(file.module, text, |d| targets.is_module(d))
         {

@@ -143,6 +143,7 @@ impl DepsConfig {
             alias: &self.alias,
             star: &self.star,
             separator: &self.modules.separator,
+            module_files: &self.modules.files,
             implied_members: &self.implied_members,
         }
     }

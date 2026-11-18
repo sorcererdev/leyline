@@ -6,8 +6,8 @@ use std::ops::Range;
 
 use montjoie_lang::{ImportStatement, ParsedFile, container, own_name};
 
-use crate::graph::{AliasPairs, DefId, Targets, name_at, without_ordinal};
-use crate::positions::{NameAt, What};
+use crate::graph::{AliasPairs, DefId, Rules, Targets, name_at, without_ordinal};
+use crate::positions::{NameAt, What, nearest_module_file};
 
 /// The last binding of a name at a module's top level other than a star import.
 enum Bound {
@@ -47,14 +47,19 @@ struct Frame {
 /// The walk over a chain of star imports keeps the modules being looked up on an
 /// explicit stack, not the call stack, so a chain of any length is walked. A module
 /// being looked up is skipped inside its own lookup, which ends a cycle of star imports.
+/// So is a module the same lookup has already finished: it finished without an answer,
+/// since any answer anywhere ends the lookup, and it has none to give later in that
+/// lookup either. A dense ring of star imports then costs one visit a module, not one
+/// for every path through the ring.
 ///
 /// Answers are memoised per module and name, and a memoised answer is the one a fresh
 /// lookup of that module gives. A module on a cycle of star imports (its strongly
 /// connected component has more than one module) can answer differently inside another
-/// module's lookup, as the modules on the way are skipped; its memoised answer is
-/// therefore used only when it is the module asked, never inside another lookup. Every
-/// other module answers alike wherever it is asked, since no module above it on the
-/// stack can be reached from it.
+/// module's lookup, as the modules that lookup has entered are skipped; its memoised
+/// answer is therefore used only when it is the module asked, never inside another
+/// lookup. Every other module answers alike wherever it is asked, since no module above
+/// it on the stack can be reached from it, and a finished module it reaches had no
+/// answer to give.
 pub(crate) struct Exports<'a> {
     shells: BTreeMap<DefId, Shell<'a>>,
     /// The modules on a cycle of star imports.
@@ -66,6 +71,8 @@ pub(crate) struct Exports<'a> {
 pub(crate) struct ModuleFile<'f, 'a> {
     /// The id of the file's module.
     pub module: DefId,
+    /// The file's path.
+    pub path: &'f str,
     pub parsed: &'a ParsedFile<'a>,
     /// What the index says by position in the file.
     pub at: &'f [NameAt],
@@ -85,8 +92,9 @@ impl<'a> Exports<'a> {
     }
 
     /// Adds the top level of one file; [`Exports::seal`] is called once every file is
-    /// added, before the first lookup.
-    pub(crate) fn add(&mut self, file: ModuleFile<'_, 'a>, targets: &Targets) {
+    /// added, before the first lookup. `rules` gives the separator and the candidate
+    /// files of a module.
+    pub(crate) fn add(&mut self, file: ModuleFile<'_, 'a>, targets: &Targets, rules: &Rules) {
         let source = file.parsed.source();
         let defs = &file.parsed.defs().defs;
         let mut shell = Shell {
@@ -112,7 +120,7 @@ impl<'a> Exports<'a> {
         for statement in file.statements {
             if statement.star {
                 if statement.owner == 0
-                    && let Some(m) = star_module(file.at, &statement.range, targets)
+                    && let Some(m) = star_module(&file, statement, targets, rules)
                 {
                     shell.stars.push((statement.range.start, m));
                 }
@@ -150,7 +158,9 @@ impl<'a> Exports<'a> {
             return answer.clone();
         }
         let mut stack = vec![self.frame(module, text)];
-        let mut on_stack: BTreeSet<DefId> = BTreeSet::from([module]);
+        // The modules this lookup has entered: those on the stack, and those it has
+        // finished, without an answer. Neither is entered again.
+        let mut entered: BTreeSet<DefId> = BTreeSet::from([module]);
         let mut returned: Option<Vec<DefId>> = None;
         loop {
             let top = stack.last_mut().expect("a module is being looked up");
@@ -162,7 +172,7 @@ impl<'a> Exports<'a> {
                     break;
                 };
                 top.next += 1;
-                if on_stack.contains(&n) {
+                if entered.contains(&n) {
                     continue;
                 }
                 match self.memo.get(&(n, text)) {
@@ -175,14 +185,13 @@ impl<'a> Exports<'a> {
                 }
             }
             if let Some(n) = descend {
-                on_stack.insert(n);
+                entered.insert(n);
                 let frame = self.frame(n, text);
                 stack.push(frame);
                 continue;
             }
             let answer = answer.unwrap_or_default();
             let done = stack.pop().expect("the top");
-            on_stack.remove(&done.module);
             if stack.is_empty() || !self.cyclic.contains(&done.module) {
                 self.memo.insert((done.module, text), answer.clone());
             }
@@ -194,11 +203,12 @@ impl<'a> Exports<'a> {
     }
 
     /// The lookup of a bare name in the star imports of the top level of `module`'s
-    /// file, the last first (design 6.2): the definitions other than modules of the
-    /// first answer that has any, by id. None when the file's import statements other
-    /// than star imports have a name written `text`, when the module has a direct member
-    /// of that name, or when no star import answers so. `is_module` says which
-    /// definitions are modules.
+    /// file, the last first (design 6.2, 13 item 3): the first star import whose module
+    /// exports anything under `text` decides, and the answer is its definitions other
+    /// than modules, by id. None when the file's import statements other than star
+    /// imports have a name written `text`, when the module has a direct member of that
+    /// name, when no star import exports it, or when the one that decides exports only
+    /// modules. `is_module` says which definitions are modules.
     pub(crate) fn through_stars(
         &mut self,
         module: DefId,
@@ -211,14 +221,12 @@ impl<'a> Exports<'a> {
         }
         let stars: Vec<DefId> = shell.stars.iter().rev().map(|&(_, m)| m).collect();
         for star in stars {
-            let found: Vec<DefId> = self
-                .lookup(star, text)
-                .into_iter()
-                .filter(|&d| !is_module(d))
-                .collect();
-            if !found.is_empty() {
-                return Some(found);
+            let exported = self.lookup(star, text);
+            if exported.is_empty() {
+                continue;
             }
+            let found: Vec<DefId> = exported.into_iter().filter(|&d| !is_module(d)).collect();
+            return (!found.is_empty()).then_some(found);
         }
         None
     }
@@ -281,11 +289,18 @@ fn said_at<'p>(
         .map(|n| &n.what)
 }
 
-/// The one module the names of `at` inside the star import at `statement` refer to, a
-/// module of a file among those given; none if they refer to no module or to several.
-fn star_module(at: &[NameAt], statement: &Range<usize>, targets: &Targets) -> Option<DefId> {
+/// The module of the star import `statement` of `file`, a module of a file among those
+/// given (design 13 item 1): the one module the names of the index inside the statement
+/// refer to; when they refer to none, the module the statement spells
+/// ([`spelled_module`]); none when they refer to several.
+fn star_module(
+    file: &ModuleFile,
+    statement: &ImportStatement,
+    targets: &Targets,
+    rules: &Rules,
+) -> Option<DefId> {
     let mut modules = BTreeSet::new();
-    for name in inside(at, statement) {
+    for name in inside(file.at, &statement.range) {
         if let What::Defined(places) = &name.what {
             modules.extend(
                 places
@@ -296,9 +311,40 @@ fn star_module(at: &[NameAt], statement: &Range<usize>, targets: &Targets) -> Op
         }
     }
     match modules.len() {
+        0 => spelled_module(file, &statement.names, targets, rules),
         1 => modules.pop_first(),
         _ => None,
     }
+}
+
+/// The module the name leaves `leaves` of an import statement of `file` spell: their
+/// texts joined by the separator, each leaf following the previous across exactly the
+/// separator, and its file found by the first half of the module-file rule
+/// ([`nearest_module_file`]) among the files given. None when there is no leaf, when
+/// two leaves are apart by anything else, or when no such file is given.
+fn spelled_module(
+    file: &ModuleFile,
+    leaves: &[Range<usize>],
+    targets: &Targets,
+    rules: &Rules,
+) -> Option<DefId> {
+    let source = file.parsed.source();
+    let separator = rules.separator.as_bytes();
+    let (first, rest) = leaves.split_first()?;
+    let mut name = source.get(first.clone())?.to_vec();
+    let mut end = first.end;
+    for leaf in rest {
+        if source.get(end..leaf.start)? != separator {
+            return None;
+        }
+        name.extend_from_slice(separator);
+        name.extend_from_slice(source.get(leaf.clone())?);
+        end = leaf.end;
+    }
+    let name = std::str::from_utf8(&name).ok()?;
+    nearest_module_file(name, file.path, rules.separator, rules.module_files, |f| {
+        targets.module(f)
+    })
 }
 
 /// The names of `at` (sorted by start, then end) whose ranges lie inside `range`.

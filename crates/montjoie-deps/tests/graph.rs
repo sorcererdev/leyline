@@ -1241,3 +1241,127 @@ fn the_graph_is_the_same_in_any_file_order_with_recovered_names() {
     assert_eq!(by_path(&g1, &forward), by_path(&g2, &backward));
     assert_eq!((g1.recovered, g1.recovered_bare), (2, 1));
 }
+
+/// A package `p3` that star-imports `_a`, which defines `beta`; and a user file that
+/// star-imports `p3`, has `extra` at its top, and calls `beta()` in `t`. The index says
+/// every `beta` of the user file is the package's module, the binding sites included.
+fn rebound_beta(extra: &str) -> (String, Graph) {
+    let user = format!("from p3 import *\n{extra}\n\ndef t():\n    beta()\n");
+    let tree = [
+        ("p3/__init__.py", "from ._a import *\n"),
+        ("p3/_a.py", "def beta():\n    pass\n"),
+        ("u.py", user.as_str()),
+    ];
+    let mut fake = FakeIndex::new(python(), &tree)
+        .refer_text("p3/__init__.py", "._a", 1, "p3/_a.py")
+        .refer(At("u.py", "p3", 1), "p3/__init__.py");
+    for n in 1..=user.matches("beta").count() {
+        fake = fake.refer(At("u.py", "beta", n), "p3/__init__.py");
+    }
+    let g = graph_all(&tree, &fake);
+    (user, g)
+}
+
+/// The call `beta()` in `t` after `extra` is the module the index gave, not rewritten.
+fn assert_beta_not_rewritten(extra: &str) {
+    let (user, g) = rebound_beta(extra);
+    let tree = [("u.py", user.as_str())];
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+        strings(&["p3/__init__.py"]),
+        "after {extra:?}"
+    );
+    assert_eq!((g.recovered, g.recovered_bare), (0, 0), "after {extra:?}");
+    assert_eq!(uses(&g, "u.py:t"), strings(&["p3/__init__.py"]));
+}
+
+#[test]
+fn a_bare_name_the_file_binds_in_a_for_loop_is_not_rewritten() {
+    assert_beta_not_rewritten("for beta in [1, 2]:\n    pass\n");
+}
+
+#[test]
+fn a_bare_name_the_file_binds_in_a_with_is_not_rewritten() {
+    assert_beta_not_rewritten("with open(\"x\") as beta:\n    pass\n");
+}
+
+#[test]
+fn a_bare_name_the_file_assigns_in_a_tuple_is_not_rewritten() {
+    assert_beta_not_rewritten("beta, other = 1, 2\n");
+}
+
+#[test]
+fn a_bare_name_the_file_assigns_in_an_except_is_not_rewritten() {
+    assert_beta_not_rewritten("try:\n    import json\nexcept ImportError:\n    beta = None\n");
+}
+
+#[test]
+fn a_bare_name_the_file_defines_inside_an_if_is_not_rewritten() {
+    assert_beta_not_rewritten("import sys\nif sys.argv:\n\n    def beta():\n        pass\n");
+}
+
+#[test]
+fn a_bare_name_the_file_uses_at_its_top_level_is_not_rewritten() {
+    assert_beta_not_rewritten("beta()\n");
+}
+
+#[test]
+fn a_bare_name_the_file_does_not_rebind_is_rewritten() {
+    // The same files with nothing at the top: the name is rewritten.
+    let (user, g) = rebound_beta("");
+    let tree = [("u.py", user.as_str())];
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "beta", 1)),
+        strings(&["p3/_a.py:beta"])
+    );
+    assert_eq!((g.recovered, g.recovered_bare), (1, 1));
+}
+
+#[test]
+fn a_bare_name_stops_at_the_first_star_import_that_exports_it() {
+    // `p4` exports `utils` as its sub-module; the earlier `other4` as a function.
+    let tree = [
+        ("other4.py", "def utils():\n    pass\n"),
+        ("p4/__init__.py", "from . import utils\n"),
+        ("p4/utils.py", "def helper():\n    pass\n"),
+        (
+            "t4.py",
+            "from other4 import *\nfrom p4 import *\n\n\ndef t():\n    return utils.helper()\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("t4.py", "other4", 1), "other4.py")
+        .refer(At("t4.py", "p4", 1), "p4/__init__.py")
+        .refer(At("p4/__init__.py", "utils", 1), "p4/utils.py")
+        .refer(At("t4.py", "utils", 1), "p4/utils.py")
+        .refer(At("t4.py", "helper", 1), "p4/utils.py:helper");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "t4.py:t", "utils", 1)),
+        strings(&["p4/utils.py"])
+    );
+    assert!(!uses(&g, "t4.py:t").contains(&"other4.py:utils".to_string()));
+    assert_eq!((g.recovered, g.recovered_bare), (0, 0));
+}
+
+#[test]
+fn a_name_after_the_separator_behind_a_call_is_not_bare() {
+    let tree = [
+        ("m.py", "def sub():\n    pass\n"),
+        ("sub.py", "def x():\n    pass\n"),
+        (
+            "u.py",
+            "from m import *\n\n\ndef f():\n    pass\n\n\ndef t():\n    return f().sub\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("u.py", "m", 1), "m.py")
+        .refer(At("u.py", "f", 2), "u.py:f")
+        .refer(At("u.py", "sub", 1), "sub.py");
+    let g = graph_all(&tree, &fake);
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "u.py:t", "sub", 1)),
+        strings(&["sub.py"])
+    );
+    assert_eq!((g.recovered, g.recovered_bare), (0, 0));
+}

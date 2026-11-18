@@ -508,3 +508,377 @@ fn a_cycle_asked_from_inside_is_not_remembered_wrongly() {
     assert_eq!(answers(["b.beta", "a.beta"]), expected);
     assert_eq!(answers(["a.beta", "b.beta"]), expected);
 }
+
+// The star-imported module when the index names none (design 13 item 1).
+
+#[test]
+fn a_definition_at_the_module_name_of_a_star_import_is_not_its_module() {
+    let files = [
+        ("pkg/__init__.py", "from ._a import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    let l = through_pkg(
+        &files,
+        "beta",
+        |f| f.refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py:alpha"),
+        &[],
+    );
+    assert_eq!(l.targets("beta"), strings(&["pkg/_a.py:beta"]));
+    assert_eq!(l.recovered(), 1);
+}
+
+#[test]
+fn nothing_at_the_module_name_of_a_star_import_is_the_module_it_spells() {
+    let files = [
+        ("pkg/__init__.py", "from ._a import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    let l = through_pkg(&files, "beta", |f| f, &[]);
+    assert_eq!(l.targets("beta"), strings(&["pkg/_a.py:beta"]));
+    assert_eq!(l.recovered(), 1);
+}
+
+#[test]
+fn an_absolute_star_import_with_nothing_at_it_is_the_module_it_spells() {
+    let files = [
+        ("pkg/__init__.py", "from pkg._a import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    let l = through_pkg(&files, "beta", |f| f, &[]);
+    assert_eq!(l.targets("beta"), strings(&["pkg/_a.py:beta"]));
+    assert_eq!(l.recovered(), 1);
+}
+
+#[test]
+fn two_modules_at_a_star_import_are_no_module() {
+    let files = [
+        ("pkg/__init__.py", "from ._a import *\n"),
+        ("pkg/_a.py", AB),
+        ("pkg/_b.py", AB),
+    ];
+    let l = through_pkg(
+        &files,
+        "beta",
+        |f| {
+            f.refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+                .refer(At("pkg/__init__.py", "_a", 1), "pkg/_b.py")
+        },
+        &[],
+    );
+    assert_eq!(l.use_of("beta"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+}
+
+#[test]
+fn a_spelled_module_that_is_no_file_of_the_tree_is_no_module() {
+    let files = [
+        ("pkg/__init__.py", "from ._z import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    let l = through_pkg(&files, "beta", |f| f, &[]);
+    assert_eq!(l.use_of("beta"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+}
+
+#[test]
+fn leaves_not_joined_by_exactly_the_separator_spell_no_module() {
+    let files = [
+        ("pkg/__init__.py", "from pkg . _a import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    let l = through_pkg(&files, "beta", |f| f, &[]);
+    assert_eq!(l.use_of("beta"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+    // Joined by exactly the separator, the same leaves spell the module.
+    let files = [
+        ("pkg/__init__.py", "from pkg._a import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    assert_eq!(
+        through_pkg(&files, "beta", |f| f, &[]).targets("beta"),
+        strings(&["pkg/_a.py:beta"])
+    );
+}
+
+// The lookup does not enter again a module it has finished (design 13, last paragraph).
+
+#[test]
+fn a_dense_ring_is_walked_once() {
+    const N: usize = 12;
+    let mut sources: Vec<(String, String)> = (0..N)
+        .map(|i| {
+            let stars: String = (0..N)
+                .filter(|&j| j != i)
+                .map(|j| format!("from m{j} import *\n"))
+                .collect();
+            (format!("m{i}.py"), stars)
+        })
+        .collect();
+    let imports: String = (0..N).map(|i| format!("import m{i}\n")).collect();
+    let asks: Vec<String> = (0..N).map(|i| format!("m{i}.nothing")).collect();
+    sources.push((
+        "u.py".to_string(),
+        format!("{imports}\n\ndef t():\n    return {}\n", asks.join(", ")),
+    ));
+    let tree: Vec<(&str, &str)> = sources
+        .iter()
+        .map(|(p, s)| (p.as_str(), s.as_str()))
+        .collect();
+    let mut fake = FakeIndex::new(python(), &tree);
+    for i in 0..N {
+        let module = format!("m{i}");
+        let file = format!("{module}.py");
+        fake = fake
+            .refer(At("u.py", &module, 1), &file)
+            .refer(At("u.py", &module, 2), &file);
+        for j in (0..N).filter(|&j| j != i) {
+            fake = fake.refer(At(&file, &format!("m{j}"), 1), &format!("m{j}.py"));
+        }
+    }
+    let read: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
+    let g = graph_of(&tree, &fake, &read);
+    let t = g.id("u.py:t").expect("t") as usize;
+    let nothing: Vec<&Use> = g.names[t]
+        .written
+        .iter()
+        .filter(|(r, _)| &tree[N].1[r.clone()] == "nothing")
+        .map(|(_, u)| u)
+        .collect();
+    assert_eq!(nothing, vec![&Use::Unresolved; N]);
+    assert_eq!(g.names[t].recovered, 0);
+}
+
+/// A top-level binding of a generated module: a definition of one of [`NAMES`], or a
+/// star import of a module, itself included.
+#[derive(Clone, Copy, Debug)]
+enum Binding {
+    Def(usize),
+    Star(usize),
+}
+
+/// The names the generated modules define; the last none defines.
+const NAMES: [&str; 4] = ["a", "b", "c", "d"];
+
+/// SplitMix64: a generator of the test's own, so that the trees are the same on every
+/// run.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number in `0..n`.
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// `exports(m, name)` as design 6.1 states it, by plain recursion: the bindings of `m`,
+/// the last first; a definition of the name answers with every definition of it in
+/// `m`, a star import of a module not being looked up answers with that module's
+/// answer when it has one. `on` holds the modules being looked up. The answer is the
+/// addresses, sorted.
+fn exports_by_definition(
+    modules: &[Vec<Binding>],
+    m: usize,
+    name: usize,
+    on: &mut Vec<bool>,
+) -> Vec<String> {
+    for binding in modules[m].iter().rev() {
+        match *binding {
+            Binding::Def(n) if n == name => {
+                let count = modules[m]
+                    .iter()
+                    .filter(|b| matches!(b, Binding::Def(k) if *k == name))
+                    .count();
+                let mut all: Vec<String> = (1..=count)
+                    .map(|k| match k {
+                        1 => format!("m{m}.py:{}", NAMES[name]),
+                        _ => format!("m{m}.py:{}#{k}", NAMES[name]),
+                    })
+                    .collect();
+                all.sort();
+                return all;
+            }
+            Binding::Def(_) => {}
+            Binding::Star(n) => {
+                if on[n] {
+                    continue;
+                }
+                on[n] = true;
+                let found = exports_by_definition(modules, n, name, on);
+                on[n] = false;
+                if !found.is_empty() {
+                    return found;
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
+#[test]
+fn random_graphs_match_the_definition() {
+    let mut random = Random(0x5eed_0001);
+    for case in 0..300 {
+        let k = 3 + random.below(5);
+        let modules: Vec<Vec<Binding>> = (0..k)
+            .map(|_| {
+                (0..random.below(6))
+                    .map(|_| match random.below(2) {
+                        0 => Binding::Def(random.below(3)),
+                        _ => Binding::Star(random.below(k)),
+                    })
+                    .collect()
+            })
+            .collect();
+        // Every `m.name`, in a shuffled order.
+        let mut asks: Vec<(usize, usize)> = (0..k)
+            .flat_map(|m| (0..NAMES.len()).map(move |n| (m, n)))
+            .collect();
+        for i in (1..asks.len()).rev() {
+            asks.swap(i, random.below(i + 1));
+        }
+        let mut sources: Vec<(String, String)> = modules
+            .iter()
+            .enumerate()
+            .map(|(m, bindings)| {
+                let text: String = bindings
+                    .iter()
+                    .map(|b| match *b {
+                        Binding::Def(n) => format!("def {}():\n    pass\n", NAMES[n]),
+                        Binding::Star(n) => format!("from m{n} import *\n"),
+                    })
+                    .collect();
+                (format!("m{m}.py"), text)
+            })
+            .collect();
+        let imports: String = (0..k).map(|m| format!("import m{m}\n")).collect();
+        let written: Vec<String> = asks
+            .iter()
+            .map(|&(m, n)| format!("m{m}.{}", NAMES[n]))
+            .collect();
+        sources.push((
+            "u.py".to_string(),
+            format!("{imports}\n\ndef t():\n    return {}\n", written.join(", ")),
+        ));
+        let tree: Vec<(&str, &str)> = sources
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        let mut fake = FakeIndex::new(python(), &tree);
+        for (m, bindings) in modules.iter().enumerate() {
+            let file = format!("m{m}.py");
+            let module = format!("m{m}");
+            let asked = asks.iter().filter(|&&(a, _)| a == m).count();
+            for n in 1..=asked + 1 {
+                fake = fake.refer(At("u.py", &module, n), &file);
+            }
+            let mut seen = vec![0; k];
+            for b in bindings {
+                if let Binding::Star(n) = *b {
+                    seen[n] += 1;
+                    fake = fake.refer(At(&file, &format!("m{n}"), seen[n]), &format!("m{n}.py"));
+                }
+            }
+        }
+        let read: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
+        let g = graph_of(&tree, &fake, &read);
+        let t = g.id("u.py:t").expect("t") as usize;
+        let names = &g.names[t].written;
+        assert_eq!(names.len(), 2 * asks.len(), "case {case}");
+        for (pair, &(m, n)) in names.chunks(2).zip(&asks) {
+            let mut found: Vec<String> = match &pair[1].1 {
+                Use::Defs(ids) => ids
+                    .iter()
+                    .map(|&d| g.defs[d as usize].address.clone())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            found.sort();
+            let mut on = vec![false; k];
+            on[m] = true;
+            let expected = exports_by_definition(&modules, m, n, &mut on);
+            assert_eq!(
+                found, expected,
+                "case {case}: m{m}.{} in {modules:?}, asked {asks:?}",
+                NAMES[n]
+            );
+        }
+    }
+}
+
+// What does not bind a name for the lookup.
+
+#[test]
+fn an_import_by_name_inside_a_function_or_a_class_does_not_bind_the_name() {
+    for inner in [
+        "def f():\n    from ._x import T\n",
+        "class C:\n    from ._x import T\n",
+    ] {
+        let init = format!("from ._a import *\n\n\n{inner}");
+        let files = [
+            ("pkg/__init__.py", init.as_str()),
+            ("pkg/_a.py", "def T():\n    pass\n"),
+            ("pkg/_x.py", "def T():\n    pass\n"),
+        ];
+        let l = through_pkg(
+            &files,
+            "T",
+            |f| {
+                f.refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+                    .refer(At("pkg/__init__.py", "T", 1), "pkg/_x.py:T")
+            },
+            &[],
+        );
+        assert_eq!(l.targets("T"), strings(&["pkg/_a.py:T"]), "{inner}");
+        assert_eq!(l.recovered(), 1);
+    }
+}
+
+#[test]
+fn a_star_import_inside_a_function_is_not_the_modules() {
+    let files = [
+        ("pkg/__init__.py", "def f():\n    from ._a import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    let l = through_pkg(
+        &files,
+        "beta",
+        |f| f.refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py"),
+        &[],
+    );
+    assert_eq!(l.use_of("beta"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+}
+
+#[test]
+fn a_name_after_a_name_that_is_two_modules_is_not_looked_up() {
+    // A module and its stub share the module's symbol: the user's `pkg` is both.
+    let files = [
+        ("pkg/__init__.py", "from ._a import *\n"),
+        ("pkg/__init__.pyi", "from ._a import *\n"),
+        ("pkg/_a.py", AB),
+    ];
+    let index = |f: FakeIndex| {
+        f.refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+            .refer_text("pkg/__init__.pyi", "._a", 1, "pkg/_a.py")
+    };
+    let l = through_pkg(&files, "beta", index, &[]);
+    let pkg = l.g.names[l.t as usize]
+        .written
+        .iter()
+        .find(|(r, _)| user("beta")[r.clone()] == *"pkg")
+        .map(|(_, u)| u.clone());
+    let both: Vec<DefId> = ["pkg/__init__.py", "pkg/__init__.pyi"]
+        .map(|a| l.g.id(a).expect("a module"))
+        .to_vec();
+    assert_eq!(pkg, Some(Use::Defs(both)));
+    assert_eq!(l.use_of("beta"), &Use::Unresolved);
+    assert_eq!(l.recovered(), 0);
+}

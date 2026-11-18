@@ -114,9 +114,10 @@ Then what the dependency half of the definition's language at the revision says 
   wrong (see `recovered` under `diff` below). Such a name is in neither `unresolved` nor
   `distrusted`.
 - `dependency_half`: always present: the language's entry, as an entry of `diff`'s
-  `dependency_half.languages`, its `names`, `unresolved`, `distrusted` and `recovered` over every
-  definition of the revision. Without `--deps` the indexer is not run, and a revision whose half is not
-  stored is `unavailable` with the reason `not stored for this commit`.
+  `dependency_half.languages`, its `names`, `unresolved`, `distrusted` and `recovered`
+  over every definition of the revision. Without `--deps` the indexer is not run, and a
+  revision whose half is not stored is `unavailable` with the reason
+  `not stored for this commit`.
 
 ```json
 {
@@ -221,8 +222,9 @@ without `--deps`:
 ```
 
 `languages` has one entry per language with a file at the commit, in name order, as in
-`diff`, `names`, `unresolved`, `distrusted` and `recovered` over the definitions of that commit. Without `--json`,
-stdout then has one line per revision and language, the revision as given first:
+`diff`, `names`, `unresolved`, `distrusted` and `recovered` over the definitions of that
+commit. Without `--json`, stdout then has one line per revision and language, the
+revision as given first:
 `HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not
 resolved, 31 of them because the index pointed at a definition of another name.` (the
 end from `, 31 of them` only when `distrusted` is not 0; and, when `recovered` is not 0,
@@ -510,9 +512,13 @@ tree, run on an exported copy of its source files and kept beside the store (des
   and that the index left empty, or pointed only at definitions turned away by the rule
   above, is looked up by the engine in that module: its top-level definitions, its
   imports by name and its star imports, the last binding first. A bare
-  name the index says is a module, though its file binds no such name, is looked up in
-  the star imports of its own file. A name found this way refers to what was found and
-  is counted here, in `names` and in neither `unresolved` nor `distrusted`
+  name the index says is a module is looked up in the star imports of its own file, the
+  last first, when no import of the file names it and the file's own top level neither
+  defines nor writes it (an assignment, a loop, a use: any name of that text there not
+  right after a `.`): the first star import that exports the name decides, and if it
+  exports only modules the name is left as the index gave it. A name found this way
+  refers to what was found and is counted here, in `names` and in neither `unresolved`
+  nor `distrusted`
   ([`design/2026-11-17-star-reexports.md`](design/2026-11-17-star-reexports.md)).
 
 `through_dependency` is `null` unless some language is `ok`. Then it lists, in the

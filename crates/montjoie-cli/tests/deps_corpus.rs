@@ -133,6 +133,14 @@ fn work(name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+/// `target/deps-corpus/<name>`, made if missing and not emptied: for outputs that
+/// several tests write side by side, each its own files.
+fn kept(name: &str) -> PathBuf {
+    let dir = target_dir().join("deps-corpus").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
 /// The directory of the store shared by the tests that only read httpx at the pinned
 /// commit: emptied once per run, so the indexer runs on that tree once per run.
 fn pinned_dir() -> PathBuf {
@@ -469,8 +477,18 @@ fn tsv<'a>(edges: impl IntoIterator<Item = &'a (String, String)>) -> String {
 }
 
 /// Writes `all` as `<prefix>-edges.tsv` and its sample by `seed` as
-/// `<prefix>-edge-sample.tsv` into `dir`: how many edges.
+/// `<prefix>-edge-sample.tsv` into `dir`, removing those two files first and touching no
+/// other: how many edges.
 fn write_edges(dir: &Path, prefix: &str, all: &[(String, String)], seed: &[u8]) -> usize {
+    for file in [
+        format!("{prefix}-edges.tsv"),
+        format!("{prefix}-edge-sample.tsv"),
+    ] {
+        let path = dir.join(file);
+        if path.exists() {
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
     std::fs::write(dir.join(format!("{prefix}-edges.tsv")), tsv(all)).unwrap();
     std::fs::write(
         dir.join(format!("{prefix}-edge-sample.tsv")),
@@ -613,16 +631,55 @@ fn share_line(found: &[bool]) -> String {
 }
 
 /// The fact file `name`: from the directory `MONTJOIE_DEPS_FACTS_DIR` names when set,
-/// else, when `committed`, from `corpus-expected/`. With whether it is the committed one.
-fn fact_file(name: &str, committed: bool) -> Option<(PathBuf, bool)> {
-    if let Some(dir) = std::env::var_os("MONTJOIE_DEPS_FACTS_DIR") {
-        let path = PathBuf::from(dir).join(name);
-        return path.exists().then_some((path, false));
+/// where it must be ([`fact_file_in`]), else from `corpus-expected/`.
+fn fact_file(name: &str) -> Option<(PathBuf, bool)> {
+    let dir = std::env::var_os("MONTJOIE_DEPS_FACTS_DIR").map(PathBuf::from);
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
+    fact_file_in(dir.as_deref(), &committed, name)
+}
+
+/// The fact file `name`: in `dir` when given, and then it must be there (a missing one
+/// fails, saying which file is missing where); else the copy in `committed`, if there
+/// is one. With whether it is the committed one.
+fn fact_file_in(dir: Option<&Path>, committed: &Path, name: &str) -> Option<(PathBuf, bool)> {
+    if let Some(dir) = dir {
+        let path = dir.join(name);
+        assert!(
+            path.exists(),
+            "the fact file {name} is not in {} (MONTJOIE_DEPS_FACTS_DIR)",
+            dir.display()
+        );
+        return Some((path, false));
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/corpus-expected")
-        .join(name);
-    (committed && path.exists()).then_some((path, true))
+    let path = committed.join(name);
+    path.exists().then_some((path, true))
+}
+
+#[test]
+fn a_fact_file_is_taken_from_the_directory_given_else_the_committed_one() {
+    let given = tempfile::tempdir().unwrap();
+    let committed = tempfile::tempdir().unwrap();
+    let name = "x-facts.toml";
+    std::fs::write(given.path().join(name), "").unwrap();
+    assert_eq!(
+        fact_file_in(Some(given.path()), committed.path(), name),
+        Some((given.path().join(name), false))
+    );
+    assert_eq!(fact_file_in(None, committed.path(), name), None);
+    std::fs::write(committed.path().join(name), "").unwrap();
+    assert_eq!(
+        fact_file_in(None, committed.path(), name),
+        Some((committed.path().join(name), true))
+    );
+}
+
+#[test]
+#[should_panic(expected = "the fact file y-facts.toml is not in")]
+fn a_fact_file_missing_from_the_directory_given_fails() {
+    let given = tempfile::tempdir().unwrap();
+    let committed = tempfile::tempdir().unwrap();
+    std::fs::write(committed.path().join("y-facts.toml"), "").unwrap();
+    fact_file_in(Some(given.path()), committed.path(), "y-facts.toml");
 }
 
 const MADE_UP_FACTS: &str = r#"
@@ -801,9 +858,9 @@ fn the_fact_check_finds_true_facts_and_misses_a_wrong_one() {
 #[ignore]
 fn dependency_facts_hold() {
     const NAME: &str = "httpx-dependency-facts.toml";
-    let Some((path, committed)) = fact_file(NAME, true) else {
+    let Some((path, committed)) = fact_file(NAME) else {
         eprintln!(
-            "dependency_facts_hold: no facts ({NAME} is in neither MONTJOIE_DEPS_FACTS_DIR nor corpus-expected/)"
+            "dependency_facts_hold: no facts (MONTJOIE_DEPS_FACTS_DIR is not set and {NAME} is not in corpus-expected/)"
         );
         return;
     };
@@ -840,9 +897,9 @@ fn assert_missed(facts: &[Fact], found: &[bool], pinned: &[(&str, &str)], name: 
 #[ignore]
 fn reexport_facts_hold() {
     const NAME: &str = "httpx-reexport-facts.toml";
-    let Some((path, committed)) = fact_file(NAME, true) else {
+    let Some((path, committed)) = fact_file(NAME) else {
         eprintln!(
-            "reexport_facts_hold: no facts ({NAME} is in neither MONTJOIE_DEPS_FACTS_DIR nor corpus-expected/)"
+            "reexport_facts_hold: no facts (MONTJOIE_DEPS_FACTS_DIR is not set and {NAME} is not in corpus-expected/)"
         );
         return;
     };
@@ -895,14 +952,18 @@ fn files_under(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
     }
 }
 
-/// The dependency half of a repository made of the probe package's files, in one commit,
-/// with the repository and the store in `target/deps-corpus/<name>`.
-fn probe_half(name: &str) -> TreeDeps {
+/// The dependency half of a repository made of the probe package's files and `extra`
+/// (path and text), in one commit, with the repository and the store in
+/// `target/deps-corpus/<name>`.
+fn probe_half(name: &str, extra: &[(&str, &str)]) -> TreeDeps {
     let dir = work(name);
     let root = probe_dir();
     let mut files = BTreeMap::new();
     files_under(&root, &root, &mut files);
     assert!(files.contains_key("pkg/__init__.py"), "no probe package");
+    for &(path, text) in extra {
+        files.insert(path.to_string(), text.as_bytes().to_vec());
+    }
     let clone = dir.join("repo");
     for (path, bytes) in &files {
         let at = clone.join(path);
@@ -925,8 +986,47 @@ fn the_probe_package_resolves_every_row() {
     let Some(_) = indexer("the_probe_package_resolves_every_row") else {
         return;
     };
-    let h = probe_half("probe");
+    let h = probe_half("probe", &[]);
+    assert_probe_rows(&h.graph);
+}
+
+/// A file that sorts before the package and reaches names through its star imports:
+/// the indexer, visiting it first, writes at the module name of a star import the
+/// symbol of a name reached through it, not the module (star re-export design, section
+/// 13 item 1). The rows of the probe package hold all the same.
+#[test]
+#[ignore]
+fn the_probe_package_resolves_when_a_user_sorts_first() {
+    let _lock = heavy();
+    let Some(_) = indexer("the_probe_package_resolves_when_a_user_sorts_first") else {
+        return;
+    };
+    let user = "import pkg\n\n\ndef t():\n    pkg.eta()\n    pkg.epsilon()\n    pkg.alpha()\n    return pkg.beta()\n";
+    let h = probe_half("probe-sorted-first", &[("aa/t.py", user)]);
     let g = &h.graph;
+    let t = g.id("aa/t.py:t").expect("aa/t.py:t");
+    let has: BTreeSet<&str> = g.uses[t as usize]
+        .iter()
+        .map(|&d| g.defs[d as usize].address.as_str())
+        .collect();
+    eprintln!("aa/t.py:t: uses {has:?}; names {:?}", g.names[t as usize]);
+    for to in [
+        "pkg/sub/deep.py:eta",
+        "pkg/_b.py:epsilon",
+        "pkg/_a.py:alpha",
+        "pkg/_a.py:beta",
+    ] {
+        assert!(
+            has.contains(to),
+            "aa/t.py:t does not use {to}: uses {has:?}"
+        );
+    }
+    assert_probe_rows(g);
+}
+
+/// The rows of the star re-export design's section 2 hold in `g`, a graph of a tree
+/// holding the probe package.
+fn assert_probe_rows(g: &Graph) {
     let id = |address: &str| g.id(address).unwrap_or_else(|| panic!("no {address}"));
     let uses = |address: &str| -> BTreeSet<&str> {
         g.uses[id(address) as usize]
@@ -1016,7 +1116,7 @@ fn the_reexport_check_tells_what_the_engine_resolved() {
     let Some(_) = indexer("the_reexport_check_tells_what_the_engine_resolved") else {
         return;
     };
-    let h = probe_half("probe-facts");
+    let h = probe_half("probe-facts", &[]);
     let facts = parse_facts(
         r#"
 [[fact]]
@@ -1850,7 +1950,7 @@ fn list_edge_sample() {
     let Some(found) = indexer("list_edge_sample") else {
         return;
     };
-    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| work("edges"));
+    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| kept("edges"));
     let p = Pinned::new(&found);
     let n = write_edges(&out, "httpx", &edges(&p.half.graph), SAMPLE_SEED);
     eprintln!(
@@ -1867,7 +1967,7 @@ fn list_lookup_edge_sample() {
     let Some(found) = indexer("list_lookup_edge_sample") else {
         return;
     };
-    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| work("edges"));
+    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| kept("edges"));
     let p = Pinned::new(&found);
     let n = write_edges(
         &out,
@@ -1947,8 +2047,13 @@ fn second_project_report() {
         LOOKUP_SAMPLE_SEED,
     );
     eprintln!("the second project: wrote {n} lookup-only edges and a sample");
+    // The second project's facts are optional, and never committed: read only from the
+    // directory `MONTJOIE_DEPS_FACTS_DIR` names, when they are there.
     const NAME: &str = "second-dependency-facts.toml";
-    if let Some((path, _)) = fact_file(NAME, false) {
+    let facts_path = std::env::var_os("MONTJOIE_DEPS_FACTS_DIR")
+        .map(|dir| PathBuf::from(dir).join(NAME))
+        .filter(|path| path.exists());
+    if let Some(path) = facts_path {
         check_hash(&path, NAME, &committed_sums("dependency-facts.sha256"));
         let facts = std::fs::read_to_string(&path)
             .ok()
