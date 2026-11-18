@@ -5,6 +5,9 @@ mod exports;
 mod graph;
 mod index;
 mod meaning;
+// Used only by its tests until Task 4 wires it in, which removes this allowance.
+#[allow(dead_code)]
+mod modules;
 mod positions;
 mod runner;
 #[cfg(feature = "testing")]
