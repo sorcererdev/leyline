@@ -1,9 +1,7 @@
 agree	backend/apps/x/views.py:1:5	apps.y	backend/apps/y.py	backend/apps/y.py
 agree	backend/apps/x/views.py:2:7	apps.y	backend/apps/y.py	backend/apps/y.py
 agree	backend/apps/x/views.py:3:5	*	backend/apps/__init__.py	backend/apps/__init__.py
-undecided	backend/apps/x/views.py:9:11	apps.y	backend/apps/y.py	?
 agree	backend/manage.py:2:7	apps.y	backend/apps/y.py	backend/apps/y.py
-undecided	backend/manage.py:6:11	apps.y	backend/apps/y.py	?
 agree	proj/deep/x.py:1:15	base	proj/base.py	proj/base.py
 agree	proj/sub/user.py:1:5	base	proj/base.py	proj/base.py
 agree	proj/sub/user.py:2:15	base	proj/base.py	proj/base.py
@@ -24,4 +22,4 @@ agree	tools/run.py:1:7	helper	tools/helper.py	tools/helper.py
 agree	tools/run.py:2:5	helper	tools/helper.py	tools/helper.py
 agree	tools/run.py:6:4	helper	tools/helper.py	tools/helper.py
 agree	top.py:1:7	*	proj/base.py	proj/base.py
-decided 24, agree 24, disagree 0, undecided 2; bar: MET
+decided 24, agree 24, disagree 0, undecided 0; bar: MET

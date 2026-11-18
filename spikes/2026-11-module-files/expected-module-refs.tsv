@@ -1,9 +1,7 @@
 backend/apps/x/views.py	1	5	11	apps.y	backend/apps/y.py
 backend/apps/x/views.py	2	7	13	apps.y	backend/apps/y.py
 backend/apps/x/views.py	3	5	9	*	backend/apps/__init__.py
-backend/apps/x/views.py	9	11	17	apps.y	backend/apps/y.py
 backend/manage.py	2	7	13	apps.y	backend/apps/y.py
-backend/manage.py	6	11	17	apps.y	backend/apps/y.py
 proj/deep/x.py	1	15	19	base	proj/base.py
 proj/sub/user.py	1	5	11	base	proj/base.py
 proj/sub/user.py	2	15	19	base	proj/base.py
