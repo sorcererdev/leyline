@@ -458,7 +458,9 @@ def imported_name_answer(tree, importer, statement, alias, trail=()):
       sub-module file `M.a` exists, else not decided;
     - import clauses only: follow them, as if the row were on each in `M`'s file
       (a package's `from . import a` thus gives its sub-module); they must all
-      give one answer; a cycle, or more than MAX_FOLLOW steps: not decided;
+      give one answer; a cycle, or more than MAX_FOLLOW steps: not decided; and
+      if a sub-module file `M.a` exists, the answer must be that file, else not
+      decided (loading the sub-module rebinds the package's `a`);
     - imports and other bindings: not decided;
     - a star import or a module `__getattr__`: not decided, unless exactly one
       import clause and nothing else binds `a`, after every star import.
@@ -505,7 +507,14 @@ def imported_name_answer(tree, importer, statement, alias, trail=()):
     answers = {
         clause_binding(tree, module_file, clause, a, trail)[1] for clause, a in clauses
     }
-    return answers.pop() if len(answers) == 1 else UNDECIDED
+    if len(answers) != 1:
+        return UNDECIDED
+    followed = answers.pop()
+    if sub_exists and followed != sub_file:
+        # Once the sub-module `M.a` has been loaded, by whatever ran before, the
+        # package's attribute `a` is that sub-module: what ran decides.
+        return UNDECIDED
+    return followed
 
 
 def path_components(source, alias):
@@ -566,8 +575,10 @@ def clause_binding(tree, importer, statement, alias, trail=()):
 
 def answer_outside(tree, importer, source, start, end):
     """Only a row that is exactly an `ast.Name` in load position is answered, and
-    only when import statements alone bind that name in the file; it is answered
-    from the imports whose scope encloses the row, which must give one file."""
+    only when import statements alone bind that name in the file. Among the
+    scopes enclosing the row that import it, the innermost decides (a class
+    body's imports enclose only rows in that body); its imports must give one
+    file."""
     scan = source.scan
     found = scan.loads.get((start, end))
     if found is None:
@@ -575,19 +586,24 @@ def answer_outside(tree, importer, source, start, end):
     node, row_chain = found
     if node.id in scan.bound or scan.star:
         return UNDECIDED  # another binding, or a star import, may give it
-    answers = []
+    by_scope = {}  # the scope chain of each import the row sees -> its answers
     for statement, chain in scan.imports:
+        if not encloses(chain, row_chain):
+            continue  # an import the row cannot see is ignored
         for alias in statement.names:
             if alias.name == "*":
                 continue
             name, given = clause_binding(tree, importer, statement, alias)
-            if name != node.id:
-                continue
-            if encloses(chain, row_chain):  # an import the row cannot see is ignored
-                answers.append(given)
-    if answers and len(set(answers)) == 1:
-        return answers[0]
-    return UNDECIDED  # no import the row sees, or several giving different files
+            if name == node.id:
+                by_scope.setdefault(chain, []).append(given)
+    if not by_scope:
+        return UNDECIDED  # no import the row sees
+    # The innermost scope that imports the name decides: a name a function
+    # binds is local to the whole function.
+    answers = set(by_scope[max(by_scope, key=len)])
+    if len(answers) == 1:
+        return answers.pop()
+    return UNDECIDED  # several imports in that scope, giving different files
 
 
 # --------------------------------------------------------------------------
