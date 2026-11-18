@@ -322,7 +322,7 @@ text, or the two names are the two sides of one import alias of the same file
 (`from a import f as g`). A leaf all of whose definitions were turned away is
 unresolved, and is counted (`distrusted`).
 
-A name turned away, or left empty, that follows a module is then looked up in that module by the engine: `docs/design/2026-11-17-star-reexports.md`.
+A name turned away, or left empty, that follows a module is then looked up in that module by the engine: `docs/design/2026-11-17-star-reexports.md`. The same design changes one answer of the index that this section's rules took as it came: a bare name the index says is a module, in a file that star-imports and does not otherwise bind that name, is looked up in the file's star imports.
 
 A module is found by its file, not by its symbol string, since the index writes a
 module's symbol two ways (section 2). How a reference to a module is matched to its

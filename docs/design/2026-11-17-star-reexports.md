@@ -76,7 +76,8 @@ One miss of part 3's measurement is something else and is not addressed here:
 
 - `__all__`. The lookup takes every definition of a star-imported module as exported.
   Python would not export a name `__all__` leaves out; code that uses such a name
-  through the package does not run.
+  through the package does not run. (Corrected in review, section 13 item 5: it can
+  also cost a wrong definition in code that runs.)
 - Names bound at run time: a module's `__getattr__`, `globals()`, an import inside a
   function that a caller relies on.
 - Methods on a value whose type the indexer got wrong, and the builtin-named method
@@ -114,14 +115,17 @@ One miss of part 3's measurement is something else and is not addressed here:
      otherwise the answer is empty. The walk never goes past a statement that binds
      the name to look for an earlier binding;
    - a star import (a `binds` node holding a `star` node) whose module, `N`, the index
-     names inside the statement: if `exports(N, T)` is not empty, that is the answer.
+     names inside the statement, or, where the index names no module there, the module
+     the statement spells (section 13 item 1): if `exports(N, T)` is not empty, that is
+     the answer.
 2. The first that answers wins. If none does, the answer is empty.
 
 A module being looked up is not looked up again inside its own lookup (a cycle of star
 imports ends). The bindings are those of the module's top level: the import statements
 of its shell, which includes what is inside a top-level `try` or `if`, and the
-definitions that are direct members of the module, which the engine already extracts
-wherever they sit at that level. A function nested in a function is not a definition
+definitions that are direct members of the module. (Corrected in review, section 13
+item 2: a definition inside a top-level `if` or `try` is not extracted, so it is not
+seen.) A function nested in a function is not a definition
 (main design 5.1) and is not found.
 
 The last binding wins because that is the language's rule for statements that all run.
@@ -150,7 +154,8 @@ any import statement of its own file other than a star import, and its file has 
 definition of that name at its top level. The name is then looked up in the star
 imports of its own file, the last first: the first module `N` among them for which
 `exports(N, T)` holds a definition that is not a module gives the answer, and the name
-refers to those definitions and not to the module. The module the index named is only
+refers to those definitions and not to the module (narrowed in review, section 13
+items 2 to 4). The module the index named is only
 what sets this off; it is not where the engine looks, since the index's choice of
 module is not always the right one (section 2). The guard is what keeps `import a` then
 `a.f()` as it is: there the text `a` is bound by an import of the file.
@@ -288,7 +293,7 @@ Nothing in the engine or its data changes because of what the measurement shows.
 
 | Risk | What happens if it bites | Answer |
 |---|---|---|
-| The index does not name the star-imported module inside the import statement in some form | The chain stops there and the name stays unresolved | The probe and httpx show the module is named for `from .x import *` and `from pkg.x import *`; a test with the real indexer covers both |
+| The index does not name the star-imported module inside the import statement in some form | The chain stops there and the name stays unresolved | The probe and httpx show the module is named for `from .x import *` and `from pkg.x import *`; a test with the real indexer covers both. This answer was wrong: section 13 item 1 |
 | A module binds the name in a way the lookup does not see (conditional, dynamic) | The name stays unresolved, or resolves to an earlier binding | Counted; the first is today's behaviour, the second is what the wrong-edge bar measures |
 | The lookup resolves a name Python would not export | An edge for code that does not run | Section 4 |
 | The gain is small outside httpx | Little changes on the Django project | Reported; it has 2 names turned away today |
@@ -300,3 +305,62 @@ Nothing in the engine or its data changes because of what the measurement shows.
 - Whether `exports` is memoised per module and name.
 - The exact wording of the human line, within 6.3.
 - The seed of the new sample.
+
+## 13. Corrections found in the whole-branch review
+
+The review before the freeze ran the engine with the real indexer on packages made to
+break it. Items 1 to 4 change the rules above and were built before the freeze; items 5
+to 9 are limits found and left. None changes a number on httpx.
+
+1. **The star-imported module, when the index does not name it.** MEASURED: what the
+   index writes at the module name of a star import depends on the order in which the
+   indexer visits files. If a file visited earlier (a root-level file, or a directory
+   that sorts before the package) reaches a name through that star import, the index
+   writes that name's definition at the module name, not the module: `from ._a import *`
+   carries `beta`'s symbol, and `from .sub import *` carries the symbol of a definition
+   in a module `sub` itself star-imports. The lookup then found no module and dropped
+   the star import. Rule: if the names inside the statement refer to exactly one
+   module, that is the module, as before. If they refer to no module, it is the module
+   the statement spells: the statement's name leaves, which must follow one another
+   across exactly the separator, joined by the separator, and given to the first half
+   of the main design's module-file rule (the candidate files of that name in the
+   importing file's directory, then in each directory above it; the first that is a
+   file of the tree). No leaves, or no such file: no module, as before. So the lookup
+   no longer depends on the indexer's visiting order.
+2. **A bare name the file's own top level also writes is not rewritten.** The engine
+   does not see every way a file binds a name at its top level (an assignment, `for`,
+   `with`, a definition inside `if` or `try`), and the index says "module" at every
+   occurrence of a star-imported name the file rebinds. A bare name is rewritten only
+   if, besides the guards of 6.2, no name of the file's own top-level code (the
+   module's names, those inside its definitions left out) has the same text without
+   directly following the separator. This loses right answers for names a file both
+   star-imports and uses at its top level; they stay as they were before this change.
+3. **A bare name stops at the first star import that exports it.** Of the file's star
+   imports, the last first, the first whose module exports the name at all decides: its
+   definitions that are not modules are the answer; if it exports only a module, the
+   name is not rewritten. Before, the search went on to an earlier star import.
+4. **"Does not follow a separator"** is tested on the source: the bytes just before
+   the name are not the separator.
+5. **`__all__` (left).** Two star-imported modules that both define a name, of which
+   the later leaves it out of `__all__`: the lookup takes the later, Python the
+   earlier. A wrong definition in code that runs. A private name (`_x`) of a
+   star-imported module is also found, where Python skips it. On httpx every target of
+   a lookup-only edge is in the `__all__` of the module Python takes it from (checked
+   statically in the review).
+6. **A star import from a parent package (left).** For `from ..base import *` the index
+   writes the module's last name without the levels, and the main design's module-file
+   rule looks in the importing file's own directory first: a sibling `base.py` is taken
+   for the parent's. The correction belongs to that rule.
+7. **A name of an import statement that Python does not bind (left).** Every name leaf
+   of a non-star import counts as bound (6.1), so `from .deep.config import load` binds
+   `config` for the lookup and hides a `config` an earlier star import exports.
+8. **A wrong module in front of the separator (left).** After `import pkg.sub` the
+   index says the bare `pkg` is the module `pkg.sub`; a name looked up after it is
+   looked up there.
+9. **A name bound through `global` inside a function (left)** is not seen by item 2.
+
+The lookup's walk also marks each module it has finished within one lookup and does
+not enter it again: answers are the same (a module finished without an answer has none
+to give later in the same lookup), and a dense ring of star imports costs one visit a
+module, not every path through the ring.
+
