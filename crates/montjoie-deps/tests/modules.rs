@@ -459,6 +459,87 @@ fn a_bare_name_with_the_star_imported_modules_symbol() {
 }
 
 #[test]
+fn of_two_star_imports_of_one_name_the_last_decides() {
+    let tree = [
+        ("proj/__init__.py", ""),
+        ("proj/sub/__init__.py", ""),
+        ("proj/sub/base.py", "def alpha():\n    pass\n"),
+        (
+            "proj/sub/settings.py",
+            "from .base import *\nfrom ..base import *\n\nDEBUG = LEVEL\n",
+        ),
+    ];
+    // The later star import's module, `proj/base.py`, is no file of the tree.
+    let fake = FakeIndex::new(python(), &tree)
+        .module_text("proj/sub/settings.py", ".base", 1, "base")
+        .module_text("proj/sub/settings.py", "..base", 1, "base")
+        .module(At("proj/sub/settings.py", "LEVEL", 1), "base");
+    let b = build_all(&tree, &fake);
+    assert_eq!(
+        b.use_at("proj/sub/settings.py:DEBUG", "LEVEL", 1),
+        outside(HERE, "base")
+    );
+}
+
+#[test]
+fn a_project_below_the_root() {
+    let views = "from apps.y import z\nimport apps.y\n\n\ndef t():\n    return z\n";
+    let tree = [
+        ("backend/apps/__init__.py", ""),
+        ("backend/apps/x/__init__.py", ""),
+        ("backend/apps/x/views.py", views),
+        ("backend/apps/y.py", "def z():\n    pass\n"),
+    ];
+    // The index writes `apps.y`, which it defines nowhere (it defines `backend.apps.y`).
+    let path = "backend/apps/x/views.py";
+    let fake = FakeIndex::new(python(), &tree)
+        .module_text(path, "apps.y", 1, "apps.y")
+        .module_text(path, "apps.y", 2, "apps.y")
+        .refer(At(path, "z", 1), "backend/apps/y.py:z")
+        .refer(At(path, "z", 2), "backend/apps/y.py:z");
+    let b = build_all(&tree, &fake);
+    assert_eq!(
+        b.refs_of(path),
+        vec![
+            ("apps.y".to_string(), file("backend/apps/y.py")),
+            ("apps.y".to_string(), file("backend/apps/y.py")),
+        ]
+    );
+}
+
+#[test]
+fn a_script_imports_its_sibling() {
+    let tree = [
+        ("tools/helper.py", "def h():\n    pass\n"),
+        (
+            "tools/run.py",
+            "import helper\n\n\ndef t():\n    return helper.h()\n",
+        ),
+    ];
+    // The index writes `helper`, which it defines nowhere (it defines `tools.helper`).
+    let fake = FakeIndex::new(python(), &tree)
+        .module(At("tools/run.py", "helper", 1), "helper")
+        .module(At("tools/run.py", "helper", 2), "helper")
+        .refer(At("tools/run.py", "h", 1), "tools/helper.py:h");
+    let b = build_all(&tree, &fake);
+    assert_eq!(
+        b.refs_of("tools/run.py"),
+        vec![
+            ("helper".to_string(), file("tools/helper.py")),
+            ("helper".to_string(), file("tools/helper.py")),
+        ]
+    );
+    assert_eq!(
+        b.targets("tools/run.py:t", "helper", 1),
+        strings(&["tools/helper.py"])
+    );
+    assert!(
+        b.uses("tools/run.py:t")
+            .contains(&"tools/helper.py".to_string())
+    );
+}
+
+#[test]
 fn a_name_nothing_binds_is_outside() {
     let tree = [
         ("proj/__init__.py", ""),
@@ -567,7 +648,10 @@ fn a_module_a_package_re_exports() {
 
 #[test]
 fn an_absolute_name_is_looked_for_from_the_root_only() {
+    // Inside packages up to the root, the base directory is the root.
     let tree = [
+        ("pkg/__init__.py", ""),
+        ("pkg/sub/__init__.py", ""),
         ("b.py", ""),
         ("pkg/b.py", ""),
         ("pkg/c.py", "import b\n\n\ndef t():\n    return b\n"),

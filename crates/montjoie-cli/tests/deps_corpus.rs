@@ -1510,7 +1510,7 @@ fn the_module_probe_gives_every_row_its_file() {
             .map(|&d| g.defs[d as usize].address.as_str())
             .collect()
     };
-    let rows: [(&str, &[&str], &[&str]); 3] = [
+    let rows: [(&str, &[&str], &[&str]); 4] = [
         (
             "proj/sub/user.py:t",
             &["proj/base.py", "proj/sub/base.py"],
@@ -1522,6 +1522,7 @@ fn the_module_probe_gives_every_row_its_file() {
             &["proj/kit/tool.py", "proj/logging.py"],
             &["proj/tool.py"],
         ),
+        ("tools/run.py:t", &["tools/helper.py"], &[]),
     ];
     for (from, used, not_used) in rows {
         let has = uses(from);

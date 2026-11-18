@@ -14,10 +14,12 @@ const NAME: &str = "{name}";
 /// from the file `from`, in the order of `candidates`: design 6.3. `has` says whether
 /// a path is a file of the tree and gives what the caller wants for it.
 ///
-/// At level 0 the files are looked for from the tree's root; at a level of 1 or more,
-/// from the directory of `from` gone up `level - 1` times, and a level that goes above
-/// the root gives nothing, with nothing asked. An empty path at a level is the package
-/// of that directory; at level 0 it is nothing.
+/// At level 0 the files are looked for from the base directory of `from` ([`base_dir`])
+/// and, when none of the candidates is a file there, from the tree's root; no directory
+/// between the two is asked. At a level of 1 or more, from the directory of `from` gone
+/// up `level - 1` times, and a level that goes above the root gives nothing, with
+/// nothing asked. An empty path at a level is the package of that directory; at level 0
+/// it is nothing.
 pub(crate) fn file_of<T>(
     level: usize,
     path: &str,
@@ -29,6 +31,12 @@ pub(crate) fn file_of<T>(
     if level == 0 {
         if path.is_empty() {
             return None;
+        }
+        let base = base_dir(from, candidates, &has);
+        if !base.is_empty()
+            && let Some(found) = file_in(base, path, separator, candidates, &has)
+        {
+            return Some(found);
         }
         return file_in("", path, separator, candidates, has);
     }
@@ -78,6 +86,29 @@ pub(crate) fn file_in<T>(
     candidates
         .iter()
         .find_map(|c| in_directory(&c.replace(NAME, &as_path)))
+}
+
+/// The base directory of the file `from`: the nearest directory at or above the one
+/// that holds it that is not a package, `""` for the tree's root. A directory is a
+/// package when `has` gives anything for one of the candidates beginning with
+/// `{name}/`, without that beginning, in it. Where the file's own top-level package or
+/// module is found from.
+pub(crate) fn base_dir<'p, T>(
+    from: &'p str,
+    candidates: &[String],
+    has: impl Fn(&str) -> Option<T>,
+) -> &'p str {
+    let inside = format!("{NAME}/");
+    let mut directory = directory_of(from);
+    while !directory.is_empty()
+        && candidates
+            .iter()
+            .filter_map(|c| c.strip_prefix(&inside))
+            .any(|file| has(&format!("{directory}/{file}")).is_some())
+    {
+        directory = directory_of(directory);
+    }
+    directory
 }
 
 /// The directory that holds `path`: `""` for a file at the tree's root.
@@ -233,7 +264,8 @@ impl<'s> Imports<'s> {
         self.named(i, j)
     }
 
-    /// Rule 5: the top-level star imports whose module path is `name`, the last first.
+    /// The top-level star imports whose module path is `name`, the last first; rule 5
+    /// takes the first of them.
     pub(crate) fn stars_named(&self, name: &str) -> impl Iterator<Item = Named<'s>> + '_ {
         // The iterator outlives `name`, so it holds its own copy.
         let name = name.to_string();
@@ -519,7 +551,7 @@ mod tests {
 
     #[test]
     fn a_path_of_several_names_is_a_path_of_directories() {
-        let files = ["a/kit/tool/__init__.py", "kit/tool.py"];
+        let files = ["a/__init__.py", "a/kit/tool/__init__.py", "kit/tool.py"];
         assert_eq!(
             file(1, "kit.tool", "a/m.py", &files).as_deref(),
             Some("a/kit/tool/__init__.py")
@@ -531,12 +563,65 @@ mod tests {
     }
 
     #[test]
-    fn level_zero_is_from_the_root_whatever_the_file() {
-        let files = ["a/b/x.py", "x.py"];
+    fn level_zero_inside_packages_is_from_the_root() {
+        let files = [
+            "a/__init__.py",
+            "a/b/__init__.py",
+            "a/b/c/__init__.py",
+            "a/b/c/d/__init__.py",
+            "a/b/x.py",
+            "x.py",
+        ];
         for from in ["m.py", "a/m.py", "a/b/m.py", "a/b/c/d/m.py"] {
             assert_eq!(file(0, "x", from, &files).as_deref(), Some("x.py"));
         }
         assert_eq!(file(0, "y", "a/b/m.py", &files), None);
+    }
+
+    /// The base directory of `from`, the tree's files being `files`.
+    fn base(from: &str, files: &[&str]) -> String {
+        base_dir(from, &candidates(), |p| files.contains(&p).then_some(())).to_string()
+    }
+
+    #[test]
+    fn the_base_directory_of_a_file() {
+        // Three packages deep, below a directory that is none.
+        let deep = [
+            "top/a/__init__.py",
+            "top/a/b/__init__.pyi",
+            "top/a/b/c/__init__.py",
+        ];
+        assert_eq!(base("top/a/b/c/m.py", &deep), "top");
+        // In a directory that is no package: that directory.
+        assert_eq!(base("tools/run.py", &["tools/helper.py"]), "tools");
+        // Packages up to the root: the root.
+        assert_eq!(base("a/b/m.py", &["a/__init__.py", "a/b/__init__.py"]), "");
+        // A file at the root.
+        assert_eq!(base("m.py", &["__init__.py"]), "");
+    }
+
+    #[test]
+    fn level_zero_is_from_the_base_then_the_root() {
+        let packages = ["app/a/__init__.py", "app/a/x/__init__.py"];
+        let from = "app/a/x/m.py";
+        let with = |more: &[&'static str]| -> Vec<&'static str> {
+            packages.iter().chain(more).copied().collect()
+        };
+        // Found at the base, not at the root.
+        let files = with(&["app/y.py"]);
+        assert_eq!(file(0, "y", from, &files).as_deref(), Some("app/y.py"));
+        // Found only at the root, from a file whose base is deeper.
+        let files = with(&["y.py"]);
+        assert_eq!(file(0, "y", from, &files).as_deref(), Some("y.py"));
+        // At both: the base's wins.
+        let files = with(&["app/y.py", "y.py"]);
+        assert_eq!(file(0, "y", from, &files).as_deref(), Some("app/y.py"));
+        // A sibling inside a package is not found.
+        let files = with(&["app/a/x/y.py", "app/a/y.py"]);
+        assert_eq!(file(0, "y", from, &files), None);
+        // A directory between the base and the root is not asked.
+        let files = ["deep/app/a/__init__.py", "deep/y.py"];
+        assert_eq!(file(0, "y", "deep/app/a/m.py", &files), None);
     }
 
     #[test]
@@ -1023,6 +1108,7 @@ mod tests {
         ];
         let imports = Imports::of(&statements, source.as_bytes(), ".");
         let stars: Vec<_> = imports.stars_named("base").collect();
+        // Rule 5 takes the first: the last in the file.
         assert_eq!(stars, vec![module(2, "base"), module(1, "base")]);
         assert_eq!(imports.stars_named("other").count(), 0);
         assert_eq!(imports.stars_named("missing").count(), 0);
@@ -1063,7 +1149,7 @@ mod tests {
 
     #[test]
     fn an_absolute_module_is_as_defined_else_the_roots() {
-        let files = ["proj/base.py", "base.py"];
+        let files = ["proj/__init__.py", "proj/base.py", "base.py"];
         let named = module(0, "base");
         assert_eq!(
             resolved(&named, "base", true, "proj/m.py", &files),

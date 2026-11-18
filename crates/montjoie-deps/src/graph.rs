@@ -210,8 +210,9 @@ impl Rules<'_> {
 ///    name;
 /// 4. when the index defines `N`: the files it defines it in that are among `files`,
 ///    all of them; none among them, none;
-/// 5. when the bytes just before the name are not `separator`: the module of the last
-///    top-level star import of the file whose module path is `N` that gives a file;
+/// 5. when the bytes just before the name are not `separator`, and the file has a
+///    top-level star import whose module path is `N`: the module of the last of them,
+///    a file or none;
 /// 6. none.
 ///
 /// The index's definition is asked by 2 and 5 only for a statement with no level.
@@ -565,13 +566,8 @@ impl FileContext<'_, '_> {
         if !defined.is_empty() {
             return targets.defined_modules(defined);
         }
-        if bare {
-            for named in self.imports.stars_named(n) {
-                let found = targets.resolved(&named, n, defined, self.path);
-                if !found.is_empty() {
-                    return found;
-                }
-            }
+        if bare && let Some(named) = self.imports.stars_named(n).next() {
+            return targets.resolved(&named, n, defined, self.path);
         }
         BTreeSet::new()
     }
