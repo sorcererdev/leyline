@@ -16,6 +16,9 @@ environment, `PATH` holding only a link to `node`, the engine's own
 - `proj/deep/x.py` imports from the parent where no sibling of that name exists;
   `proj/deep/y.py` uses `json.decoder`; `other/use.py` imports a sibling in a directory
   that is not a package; `top.py` imports by the full name.
+- `backend/` is a project that lives below the tree's root: `backend/apps/x/views.py` and
+  `backend/manage.py` import `apps.y` by the name it has from `backend/`. `tools/run.py`
+  imports its sibling `tools/helper.py` in a directory that is not a package.
 
 To run it again, export this directory somewhere, write the configuration file, and
 index it as `docs/spikes/2026-11-17-engine-m1-part3.md` section 1 describes; then print
