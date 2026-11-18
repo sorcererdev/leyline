@@ -1,0 +1,17 @@
+proj/deep/x.py	1	15	19	base	proj/base.py
+proj/sub/user.py	1	5	11	base	proj/base.py
+proj/sub/user.py	2	15	19	base	proj/base.py
+proj/sub/user.py	3	14	25	base	proj/sub/base.py
+proj/sub/user.py	8	4	8	base	proj/base.py
+proj/sub/user.py	9	11	14	base	proj/sub/base.py
+proj/tasks.py	1	7	11	json	-
+proj/tasks.py	2	7	13	celery	-
+proj/tasks.py	7	4	8	json	-
+proj/tasks.py	8	4	10	celery	-
+proj/usekit.py	1	5	9	*	proj/kit/__init__.py
+proj/usekit.py	1	17	21	kit.tool	proj/kit/tool.py
+proj/usekit.py	3	7	20	proj.kit.tool	proj/kit/tool.py
+proj/usekit.py	4	7	14	*	-
+proj/usekit.py	5	14	30	*	proj/logging.py
+proj/usekit.py	11	11	15	kit.tool	proj/kit/tool.py
+top.py	1	7	16	*	proj/base.py

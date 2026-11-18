@@ -1,0 +1,18 @@
+agree	proj/deep/x.py:1:15	base	proj/base.py	proj/base.py
+agree	proj/sub/user.py:1:5	base	proj/base.py	proj/base.py
+agree	proj/sub/user.py:2:15	base	proj/base.py	proj/base.py
+agree	proj/sub/user.py:3:14	base	proj/sub/base.py	proj/sub/base.py
+agree	proj/sub/user.py:8:4	base	proj/base.py	proj/base.py
+agree	proj/sub/user.py:9:11	base	proj/sub/base.py	proj/sub/base.py
+agree	proj/tasks.py:1:7	json	-	-
+agree	proj/tasks.py:2:7	celery	-	-
+agree	proj/tasks.py:7:4	json	-	-
+agree	proj/tasks.py:8:4	celery	-	-
+agree	proj/usekit.py:1:5	*	proj/kit/__init__.py	proj/kit/__init__.py
+agree	proj/usekit.py:1:17	kit.tool	proj/kit/tool.py	proj/kit/tool.py
+agree	proj/usekit.py:3:7	proj.kit.tool	proj/kit/tool.py	proj/kit/tool.py
+agree	proj/usekit.py:4:7	*	-	-
+agree	proj/usekit.py:5:14	*	proj/logging.py	proj/logging.py
+agree	proj/usekit.py:11:11	kit.tool	proj/kit/tool.py	proj/kit/tool.py
+agree	top.py:1:7	*	proj/base.py	proj/base.py
+decided 17, agree 17, disagree 0, undecided 0; bar: MET
