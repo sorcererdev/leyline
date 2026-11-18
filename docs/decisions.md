@@ -83,10 +83,31 @@ Still waiting for the owner: the other items listed in
   are exported, within limits, and the engine writes the indexer's configuration
   itself.
 
-Waiting for the owner, from that outcome: what to do about names re-exported through a
-star import, which the indexer resolves to the wrong definition; whether every
-reference to a class should count as a use of its `__init__`; and whether exporting
-only source files is right.
+Waiting for the owner, from that outcome: whether every reference to a class should
+count as a use of its `__init__`; and whether exporting only source files is right.
+
+- **Names a module re-exports are resolved by the engine**, the owner's choice among
+  the three that outcome offered, designed, approved and built on 17 November: design
+  `docs/design/2026-11-17-star-reexports.md`. A name the index gets wrong after a
+  module is looked up in that module's own top-level bindings, star imports included;
+  a bare name the index calls a module is looked up in its file's star imports. What
+  the engine resolved itself is counted and shown apart from what the indexer resolved.
+- **It was judged on fresh httpx facts**, the owner's choice, written blind and with
+  part 3's removed. **The result**, `docs/plans/2026-11-17-star-reexports-outcome.md`:
+  57 of 59 found (34 without the lookup); none of 100 sampled edges of the lookup wrong,
+  nor any of all 1,089 by a script; part 3's facts go from 54 to 59 of 60; the release
+  diff's group with no cause from 125 to 4.
+- **The review before the freeze changed four rules**, each from a run with the real
+  indexer (that design's section 13): the star-imported module is read from the
+  statement where the index does not name it, so the result no longer depends on the
+  order the indexer visits files; a bare name the file's own top level writes is left
+  alone; a bare name stops at the first star import that exports it; "bare" is tested
+  on the source.
+
+Waiting for the owner, from that outcome: the bare-name rule is unmeasured on real
+code; whether to honour `__all__`; two wrong answers of part 3's rule for a module's
+file (a parent-relative import, an outside module with a local namesake); a name that
+is both a sub-module and a name imported from it.
 
 ## Proposed, not yet confirmed
 

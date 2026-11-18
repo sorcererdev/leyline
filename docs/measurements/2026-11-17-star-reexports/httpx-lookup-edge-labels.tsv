@@ -1,0 +1,100 @@
+tests/models/test_cookies.py:test_cookies_repr	httpx/_models.py:Cookies.__init__	right	tests/models/test_cookies.py:91	call
+tests/client/test_client.py:test_server_extensions	httpx/_client.py:Client.__init__	right	tests/client/test_client.py:404	call
+tests/client/test_proxies.py:test_socks_proxy	httpx/_transports/default.py:HTTPTransport	right	tests/client/test_proxies.py:22	
+tests/models/test_responses.py:test_response_content	httpx/_models.py:Response	right	tests/models/test_responses.py:47	
+tests/models/test_requests.py:test_request_generator_content_picklable	httpx/_exceptions.py:RequestNotRead	right	tests/models/test_requests.py:220	
+tests/client/test_event_hooks.py:test_event_hooks	httpx/_client.py:Client	right	tests/client/test_event_hooks.py:27	
+tests/test_wsgi.py:test_wsgi_exc	httpx/_transports/wsgi.py:WSGITransport.__init__	right	tests/test_wsgi.py:119	call
+tests/test_decoders.py:test_invalid_content_encoding_header	httpx/_models.py:Response.__init__	right	tests/test_decoders.py:350	call
+tests/test_config.py:test_timeout_from_one_none_value	httpx/_config.py:Timeout.__init__	right	tests/test_config.py:127	call
+tests/models/test_responses.py:test_iter_text	httpx/_models.py:Response	right	tests/models/test_responses.py:601	
+tests/models/test_queryparams.py:test_queryparam_set	httpx/_urls.py:QueryParams	right	tests/models/test_queryparams.py:103	
+tests/test_config.py:test_timeout_from_none	httpx/_config.py:Timeout.__init__	right	tests/test_config.py:122	call
+tests/client/test_redirects.py:test_same_domain_https_redirect_with_auth_header	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_redirects.py:302	call
+tests/test_wsgi.py:test_wsgi_server_protocol	httpx/_transports/wsgi.py:WSGITransport.__init__	right	tests/test_wsgi.py:197	call
+tests/client/test_redirects.py:test_sync_too_many_redirects	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_redirects.py:253	call
+tests/client/test_redirects.py:test_head_redirect	httpx/_client.py:Client	right	tests/client/test_redirects.py:173	
+tests/client/test_client.py:test_head	httpx/_client.py:Client	right	tests/client/test_client.py:157	
+tests/test_wsgi.py:test_wsgi_server_protocol	httpx/_client.py:Client	right	tests/test_wsgi.py:198	
+tests/test_decoders.py:test_empty_content	httpx/_models.py:Response.__init__	right	tests/test_decoders.py:207	call
+tests/test_multipart.py:test_multipart_rewinds_files	httpx/_client.py:Client	right	tests/test_multipart.py:428	
+tests/client/test_proxies.py:test_transport_for_request	httpx/_client.py:Client	right	tests/client/test_proxies.py:90	
+tests/models/test_responses.py:test_json_with_specified_charset	httpx/_models.py:Response.__init__	right	tests/models/test_responses.py:855	call
+tests/test_wsgi.py:test_wsgi_server_port	httpx/_client.py:Client.__init__	right	tests/test_wsgi.py:181	call
+tests/client/test_auth.py:ResponseBodyAuth.auth_flow	httpx/_models.py:Response	right	tests/client/test_auth.py:129	
+tests/models/test_responses.py:test_raise_for_status	httpx/_exceptions.py:HTTPStatusError.__init__	right	tests/models/test_responses.py:101	mention
+tests/models/test_responses.py:test_response_async_streaming_picklable	httpx/_exceptions.py:StreamClosed.__init__	right	tests/models/test_responses.py:982	mention
+tests/test_content.py:test_response_iterator_content	httpx/_models.py:Response	right	tests/test_content.py:452	
+tests/test_content.py:test_response_bytes_content	httpx/_models.py:Response	right	tests/test_content.py:434	
+tests/client/test_client.py:test_stream_iterator	httpx/_client.py:Client	right	tests/client/test_client.py:103	
+tests/client/test_redirects.py:test_cross_domain_https_redirect_with_auth_header	httpx/_client.py:Client.__init__	right	tests/client/test_redirects.py:276	call
+tests/models/test_requests.py:test_request_generator_content_picklable	httpx/_exceptions.py:StreamClosed.__init__	right	tests/models/test_requests.py:222	mention
+tests/models/test_responses.py:test_generator_with_content_length_header	httpx/_models.py:Response.__init__	right	tests/models/test_responses.py:954	call
+tests/client/test_headers.py:test_client_header	httpx/_client.py:Client.__init__	right	tests/client/test_headers.py:30	call
+tests/test_multipart.py:test_multipart_file_tuple	httpx/_client.py:Client	right	tests/test_multipart.py:125	
+tests/client/test_client.py:test_get_invalid_url	httpx/_exceptions.py:UnsupportedProtocol	right	tests/client/test_client.py:43	
+tests/test_auth.py:test_digest_auth_rfc_2069	httpx/_auth.py:DigestAuth	right	tests/test_auth.py:150	
+tests/client/test_async_client.py:test_cancellation_during_stream	httpx/_transports/mock.py:MockTransport	right	tests/client/test_async_client.py:361	
+tests/models/test_responses.py:test_aiter_text	httpx/_models.py:Response.__init__	right	tests/models/test_responses.py:636	call
+tests/test_content.py:test_response_bytes_content	httpx/_models.py:Response.__init__	right	tests/test_content.py:434	call
+tests/client/test_auth.py:ResponseBodyAuth.auth_flow	httpx/_models.py:Response.__init__	right	tests/client/test_auth.py:129	mention
+tests/client/test_auth.py:RepeatAuth.auth_flow	httpx/_models.py:Response.__init__	right	tests/client/test_auth.py:102	mention
+tests/models/test_responses.py:test_cannot_aread_after_stream_consumed	httpx/_models.py:Response.__init__	right	tests/models/test_responses.py:733	call
+tests/models/test_responses.py:test_iter_raw_on_async	httpx/_models.py:Response.__init__	right	tests/models/test_responses.py:442	call
+tests/client/test_client.py:test_merge_absolute_url	httpx/_client.py:Client.__init__	right	tests/client/test_client.py:193	call
+tests/models/test_responses.py:test_async_streaming_response	httpx/_models.py:Response.__init__	right	tests/models/test_responses.py:702	call
+tests/client/test_properties.py:test_client_base_url	httpx/_client.py:Client.__init__	right	tests/client/test_properties.py:5	call
+tests/client/test_event_hooks.py:test_event_hooks_with_redirect	httpx/_transports/mock.py:MockTransport	right	tests/client/test_event_hooks.py:135	
+tests/test_config.py:test_timeout_from_one_value_and_default	httpx/_config.py:Timeout.__init__	right	tests/test_config.py:137	call
+tests/test_timeouts.py:test_pool_timeout	httpx/_exceptions.py:PoolTimeout	right	tests/test_timeouts.py:42	
+tests/client/test_properties.py:test_client_headers	httpx/_models.py:Headers.__init__	right	tests/client/test_properties.py:28	mention
+tests/test_wsgi.py:test_wsgi	httpx/_transports/wsgi.py:WSGITransport.__init__	right	tests/test_wsgi.py:95	call
+tests/models/test_responses.py:test_response_set_explicit_encoding	httpx/_models.py:Response	right	tests/models/test_responses.py:279	
+tests/models/test_url.py:test_url_invalid_ipv6	httpx/_exceptions.py:InvalidURL.__init__	right	tests/models/test_url.py:835	mention
+tests/test_config.py:test_timeout_missing_default	httpx/_config.py:Timeout.__init__	right	tests/test_config.py:143	call
+tests/client/test_auth.py:test_auth_disable_per_request	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_auth.py:295	call
+tests/client/test_redirects.py:test_same_domain_https_redirect_with_auth_header	httpx/_client.py:Client	right	tests/client/test_redirects.py:302	
+tests/models/test_headers.py:test_sensitive_headers	httpx/_models.py:Headers.__init__	right	tests/models/test_headers.py:175	call
+tests/test_wsgi.py:test_wsgi_exc	httpx/_client.py:Client.__init__	right	tests/test_wsgi.py:120	call
+tests/test_utils.py:test_bad_utf_like_encoding	httpx/_models.py:Response	right	tests/test_utils.py:33	
+tests/models/test_headers.py:test_multiple_headers	httpx/_models.py:Headers	right	tests/models/test_headers.py:162	
+tests/test_utils.py:test_logging_request	httpx/_client.py:Client	right	tests/test_utils.py:55	
+tests/client/test_redirects.py:test_cross_domain_redirect_with_auth	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_redirects.py:285	call
+tests/client/test_client.py:test_context_managed_transport	httpx/_client.py:Client	right	tests/client/test_client.py:253	
+tests/test_wsgi.py:test_wsgi_server_protocol	httpx/_client.py:Client.__init__	right	tests/test_wsgi.py:198	call
+tests/test_decoders.py:test_line_decoder_nl	httpx/_models.py:Response.__init__	right	tests/test_decoders.py:304	call
+tests/client/test_event_hooks.py:test_event_hooks_raising_exception	httpx/_client.py:Client	right	tests/client/test_event_hooks.py:57	
+tests/test_exceptions.py:test_request_attribute	httpx/_exceptions.py:ReadTimeout	right	tests/test_exceptions.py:56	
+tests/client/test_client.py:test_all_mounted_transport	httpx/_client.py:Client.__init__	right	tests/client/test_client.py:395	call
+tests/models/test_url.py:test_url_invalid_ipv6	httpx/_exceptions.py:InvalidURL	right	tests/models/test_url.py:835	
+tests/client/test_redirects.py:test_async_invalid_redirect	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_redirects.py:443	call
+tests/client/test_client.py:test_mounted_transport	httpx/_transports/mock.py:MockTransport	right	tests/client/test_client.py:378	
+tests/models/test_responses.py:test_aiter_lines	httpx/_models.py:Response.__init__	right	tests/models/test_responses.py:673	call
+tests/test_decoders.py:test_brotli	httpx/_models.py:Response	right	tests/test_decoders.py:70	
+tests/test_timeouts.py:test_connect_timeout	httpx/_config.py:Timeout	right	tests/test_timeouts.py:28	
+tests/test_content.py:test_allow_nan_false	httpx/_models.py:Response.__init__	right	tests/test_content.py:514	call
+tests/models/test_responses.py:test_iter_raw	httpx/_models.py:Response	right	tests/models/test_responses.py:387	
+tests/client/test_auth.py:test_digest_auth_qop_must_be_auth_or_auth_int	httpx/_auth.py:DigestAuth	right	tests/client/test_auth.py:518	
+tests/client/test_auth.py:test_netrc_auth_credentials_exist	httpx/_client.py:Client.__init__	right	tests/client/test_auth.py:247	call
+tests/test_decoders.py:test_line_decoder_cr	httpx/_models.py:Response.__init__	right	tests/test_decoders.py:318	call
+tests/test_multipart.py:test_multipart_file_tuple	httpx/_client.py:Client.__init__	right	tests/test_multipart.py:125	call
+tests/test_auth.py:test_digest_auth_setting_cookie_in_request	httpx/_transports/mock.py:MockTransport	right	tests/test_auth.py:122	
+tests/client/test_auth.py:test_netrc_auth_credentials_do_not_exist	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_auth.py:266	call
+tests/test_wsgi.py:test_wsgi_generator	httpx/_client.py:Client.__init__	right	tests/test_wsgi.py:135	call
+tests/client/test_redirects.py:test_redirect_custom_scheme	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_redirects.py:435	call
+tests/client/test_auth.py:test_digest_auth_200_response_including_digest_auth_header	httpx/_transports/mock.py:MockTransport	right	tests/client/test_auth.py:391	
+tests/models/test_responses.py:test_aiter_bytes_with_chunk_size	httpx/_models.py:Response	right	tests/models/test_responses.py:587	
+tests/test_decoders.py:test_gzip	httpx/_models.py:Response	right	tests/test_decoders.py:57	
+tests/test_multipart.py:test_multipart_invalid_key	httpx/_client.py:Client.__init__	right	tests/test_multipart.py:99	call
+tests/client/test_auth.py:test_digest_auth_qop_including_spaces_and_auth_returns_auth	httpx/_auth.py:DigestAuth	right	tests/client/test_auth.py:494	
+tests/test_timeouts.py:test_read_timeout	httpx/_exceptions.py:ReadTimeout	right	tests/test_timeouts.py:11	
+tests/models/test_queryparams.py:test_queryparam_merge	httpx/_urls.py:QueryParams	right	tests/models/test_queryparams.py:121	
+tests/client/test_auth.py:test_digest_auth_qop_auth_int_not_implemented	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_auth.py:510	call
+tests/models/test_responses.py:test_response_no_charset_with_utf8_content	httpx/_models.py:Response	right	tests/models/test_responses.py:224	
+tests/client/test_headers.py:test_header_repeated_multi_items	httpx/_transports/mock.py:MockTransport	right	tests/client/test_headers.py:141	
+tests/test_wsgi.py:test_wsgi_exc	httpx/_client.py:Client	right	tests/test_wsgi.py:120	
+tests/client/test_cookies.py:test_set_cookie_with_cookiejar	httpx/_transports/mock.py:MockTransport	right	tests/client/test_cookies.py:78	
+tests/client/test_headers.py:test_header_update	httpx/_transports/mock.py:MockTransport.__init__	right	tests/client/test_headers.py:92	call
+tests/client/test_cookies.py:test_cookie_persistence	httpx/_client.py:Client	right	tests/client/test_cookies.py:155	
+tests/test_wsgi.py:test_logging	httpx/_client.py:Client	right	tests/test_wsgi.py:153	
+tests/client/test_headers.py:echo_repeated_headers_multi_items	httpx/_models.py:Response.__init__	right	tests/client/test_headers.py:15	call

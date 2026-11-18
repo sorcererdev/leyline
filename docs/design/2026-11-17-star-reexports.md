@@ -248,6 +248,20 @@ working tree, since that is how part 3's last defect was found.
 
 Nothing in the engine or its data changes because of what the measurement shows.
 
+**MEASURED (17 November).** The engine was frozen at `d450cc4` (tag `frozen-star`),
+after one run from the default store of a working tree, and measured once. There are 59
+facts, not 60, and none of the kind "imported from the package by name", which httpx's
+tests never write. Found: 57 of 59 (0.966), **met**; 23 of them rest on a name the
+engine resolved itself, and without the lookup the same facts stand at 34 of 59
+(0.576). The two misses are `httpx.__version__`, a name that is both a sub-module and a
+constant imported from it, which the index says is the module. Wrong: of the 1,089
+edges the lookup alone makes, the 100 sampled were all judged right, **met**; a script
+then checked all 1,089 against the source and none fails. The sample is of one shape
+(a test writing `httpx.Name`); httpx has no bare name resolved by the engine, and the
+Django project has no name resolved by the engine at all. The release diff's group with
+no cause went from 125 to 4. The whole is in
+`docs/plans/2026-11-17-star-reexports-outcome.md`.
+
 ## 9. Tests
 
 - **The lookup**, with hand-made indexes: a definition of the module; a name imported
@@ -310,7 +324,7 @@ Nothing in the engine or its data changes because of what the measurement shows.
 
 The review before the freeze ran the engine with the real indexer on packages made to
 break it. Items 1 to 4 change the rules above and were built before the freeze; items 5
-to 9 are limits found and left. None changes a number on httpx.
+to 10 are limits found and left. None changes a number on httpx.
 
 1. **The star-imported module, when the index does not name it.** MEASURED: what the
    index writes at the module name of a star import depends on the order in which the
@@ -358,6 +372,11 @@ to 9 are limits found and left. None changes a number on httpx.
    index says the bare `pkg` is the module `pkg.sub`; a name looked up after it is
    looked up there.
 9. **A name bound through `global` inside a function (left)** is not seen by item 2.
+10. **An outside module with the name of a local file (left).** The main design's
+    module-file rule gives an outside module's symbol the same-named file of the tree
+    before the graph sees it, so a standard-library star import beside such a file is
+    bound to the local one. The spelled module of item 1 is not taken where the index
+    named a module the engine cannot use; this case never reaches that test.
 
 The lookup's walk also marks each module it has finished within one lookup and does
 not enter it again: answers are the same (a module finished without an answer has none
