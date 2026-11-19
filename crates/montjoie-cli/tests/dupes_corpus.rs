@@ -454,11 +454,13 @@ fn exact_listing(r: &Read) -> String {
             set_of.insert(m, n + 1);
         }
     }
+    // A function in a set is listed whatever its own size: a set is taken whole, and
+    // may hold one under the floor (design 13, item 5).
     let mut rows: Vec<(&str, u32, String)> = (0..r.defs.len())
         .filter(|&i| {
             r.defs[i].kind == "function"
                 && r.paths[i].ends_with(".py")
-                && whole[i] >= u64::from(DUPES_MIN_SIZE)
+                && (whole[i] >= u64::from(DUPES_MIN_SIZE) || set_of.contains_key(&i))
         })
         .map(|i| {
             let (first, last) = r.lines[i];

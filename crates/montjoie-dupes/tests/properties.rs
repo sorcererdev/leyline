@@ -47,11 +47,13 @@ fn owns(rng: &mut Rng) -> Vec<Own> {
             })
             .collect();
         runs.sort_unstable();
-        let (size, identifiers, values) = (
-            10 + rng.below(60) as u64,
-            rng.below(6) as u32,
-            rng.below(6) as u32,
-        );
+        // Now and then just under a floor, so that an item more crosses it.
+        let size = match rng.below(4) {
+            0 => 19,
+            1 => 49,
+            _ => 10 + rng.below(60) as u64,
+        };
+        let (identifiers, values) = (rng.below(6) as u32, rng.below(6) as u32);
         for s in 0..1 + rng.below(2) {
             for t in 0..1 + rng.below(2) {
                 out.push(Own {
@@ -95,7 +97,8 @@ fn generate(seed: u64) -> Vec<Def> {
                 tree: hash(&own.tree),
                 skeleton: hash(&own.skeleton),
                 frame: hash(&own.frame),
-                size: own.size,
+                // Definitions of one frame can differ by an item (`''` and `'x'`).
+                size: own.size + rng.below(2) as u64,
                 lines: 1 + rng.below(80) as u32,
                 runs: own.runs.clone(),
                 identifiers: own.identifiers,
@@ -193,6 +196,31 @@ fn input_order_does_not_matter() {
             assert_eq!(got, expected, "seed {seed}, {loosest:?}");
         }
     }
+}
+
+#[test]
+fn a_definition_is_in_one_family_at_most() {
+    let params = Params::new(20);
+    let mut shared = 0;
+    for seed in 0..SEEDS {
+        let defs = generate(seed);
+        for loosest in [Level::Identical, Level::Names, Level::Values, Level::Alike] {
+            let r = report(&defs, loosest, &params);
+            let mut seen = vec![false; defs.len()];
+            for f in r.code.families.iter().chain(&r.tests.families) {
+                for m in &f.members {
+                    assert!(
+                        !seen[m.def],
+                        "seed {seed}, {loosest:?}: {} in two families",
+                        defs[m.def].address
+                    );
+                    seen[m.def] = true;
+                }
+            }
+            shared += r.code.definitions + r.tests.definitions;
+        }
+    }
+    assert!(shared >= 1000, "only {shared} definitions in families");
 }
 
 /// The pairs of `units` at or above `threshold`, by scoring every pair.

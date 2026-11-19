@@ -1,5 +1,5 @@
 //! The families listed, their lines repeated, the two sections and the order (design
-//! 6.3 to 6.6).
+//! 6.3 to 6.6, and 13).
 
 use std::collections::BTreeMap;
 
@@ -24,8 +24,9 @@ pub struct Family {
     pub likeness: Option<f64>,
     /// In address order.
     pub members: Vec<Member>,
-    /// The lines of its members less its longest member, those inside a member of
-    /// another family counting as one.
+    /// The lines of its members that count less the longest of them: those with no
+    /// definition around them in another family, and for each other family around some
+    /// of them, those inside the one member of it that holds the most (design 13, item 3).
     pub lines_repeated: u64,
 }
 
@@ -127,34 +128,54 @@ pub fn report(defs: &[Def], loosest: Level, params: &Params) -> Report {
         });
     }
 
-    // Families inside families (design 6.5): a member is nested when a definition around
-    // it, at any depth, is a member of another family.
+    // Families inside families (design 13, item 3). A member's cover is the nearest
+    // definition around it, at any depth, that is a member of another family. A family
+    // around others says that its members are copies, and so that the things inside them,
+    // one in each, are copies; it says nothing of two things inside one member.
     let mut family_of: Vec<Vec<usize>> = vec![Vec::new(); defs.len()];
     for (f, family) in families.iter().enumerate() {
         for m in &family.members {
             family_of[m.def].push(f);
         }
     }
-    let nested = |f: usize, m: usize| {
-        w.containers(m)
-            .any(|c| family_of[c].iter().any(|&other| other != f))
-    };
+    // The other family of a definition, the first when there were more than one.
+    let other = |f: usize, c: usize| family_of[c].iter().copied().find(|&g| g != f);
     let mut listed: Vec<Family> = Vec::new();
     for (f, mut family) in families.into_iter().enumerate() {
-        let (inside, outside): (Vec<&Member>, Vec<&Member>) =
-            family.members.iter().partition(|m| nested(f, m.def));
-        if outside.is_empty() {
+        // Those with no cover count; for each other family, those under the one cover
+        // that holds the most of them, on a tie the cover whose address comes first.
+        let mut count: Vec<usize> = Vec::new();
+        let mut under: BTreeMap<usize, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
+        for m in &family.members {
+            let cover = w
+                .containers(m.def)
+                .find_map(|c| other(f, c).map(|g| (g, c)));
+            match cover {
+                None => count.push(m.def),
+                Some((g, c)) => under
+                    .entry(g)
+                    .or_default()
+                    .entry(c)
+                    .or_default()
+                    .push(m.def),
+            }
+        }
+        for covers in under.into_values() {
+            let most = covers
+                .into_iter()
+                .max_by(|(a, x), (b, y)| {
+                    x.len().cmp(&y.len()).then_with(|| by_address(defs, *b, *a))
+                })
+                .map(|(_, members)| members)
+                .unwrap_or_default();
+            count.extend(most);
+        }
+        if count.len() < 2 {
             continue;
         }
-        // Those inside count as one, the longest of them.
-        let lines = |m: &&Member| u64::from(defs[m.def].lines);
-        let counted: Vec<u64> = outside
-            .iter()
-            .map(lines)
-            .chain(inside.iter().map(lines).max())
-            .collect();
-        let longest = counted.iter().copied().max().unwrap_or(0);
-        family.lines_repeated = counted.iter().sum::<u64>() - longest;
+        let lines: Vec<u64> = count.iter().map(|&m| u64::from(defs[m].lines)).collect();
+        let longest = lines.iter().copied().max().unwrap_or(0);
+        family.lines_repeated = lines.iter().sum::<u64>() - longest;
         listed.push(family);
     }
 

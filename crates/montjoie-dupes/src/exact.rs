@@ -45,7 +45,7 @@ enum Key {
 pub(crate) fn sets(defs: &[Def], w: &Wholes, loosest: Level, params: &Params) -> Vec<ExactSet> {
     let mut by_key: BTreeMap<(&str, Key), Vec<usize>> = BTreeMap::new();
     for (i, d) in defs.iter().enumerate() {
-        if d.kind == "module" || w.size[i] < params.min_size {
+        if d.kind == "module" {
             continue;
         }
         let key = match loosest {
@@ -59,9 +59,11 @@ pub(crate) fn sets(defs: &[Def], w: &Wholes, loosest: Level, params: &Params) ->
         };
         by_key.entry((&d.kind, key)).or_default().push(i);
     }
+    // A set is taken whole (design 13, item 5): equal definitions can differ by an item
+    // (an empty string has one fewer than a full one), so the floor is on the largest.
     let mut out: Vec<ExactSet> = by_key
         .into_values()
-        .filter(|v| v.len() >= 2)
+        .filter(|v| v.len() >= 2 && v.iter().any(|&i| w.size[i] >= params.min_size))
         .map(|mut members| {
             members.sort_by(|&a, &b| by_address(defs, a, b));
             let all = |same: &dyn Fn(usize) -> bool| members.iter().all(|&m| same(m));

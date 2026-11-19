@@ -565,3 +565,473 @@ fn the_level_cut() {
         [Level::Identical, Level::Names, Level::Values]
     );
 }
+
+/// `d` placed in `file` at `index`, inside the definition at `parent`.
+fn at(file: u32, index: u32, parent: Option<u32>, d: Def) -> Def {
+    Def {
+        file,
+        index,
+        parent,
+        ..d
+    }
+}
+
+/// `d` as a class.
+fn class(d: Def) -> Def {
+    Def {
+        kind: "class".to_string(),
+        ..d
+    }
+}
+
+/// The lines repeated of each family of a section, in order.
+fn repeated(section: &Section) -> Vec<u64> {
+    section.families.iter().map(|f| f.lines_repeated).collect()
+}
+
+#[test]
+fn a_method_of_two_copied_classes_is_not_listed() {
+    // (a) Two classes that are copies, one method each side: the class family says it.
+    let (a, b) = (new_file(), new_file());
+    let defs = vec![
+        at(
+            a,
+            0,
+            None,
+            class(Def {
+                size: 5,
+                lines: 20,
+                ..def("a:C", "C", "Cs", "Cv")
+            }),
+        ),
+        at(a, 1, Some(0), def("a:C.m", "m", "m", "m")),
+        at(
+            b,
+            0,
+            None,
+            class(Def {
+                size: 5,
+                lines: 20,
+                ..def("b:C", "C", "Cs", "Cv")
+            }),
+        ),
+        at(b, 1, Some(0), def("b:C.m", "m", "m", "m")),
+    ];
+    for loosest in [Level::Identical, Level::Alike] {
+        let r = report(&defs, loosest, &params());
+        assert_eq!(
+            listed(&r.code, &defs),
+            [family(Level::Identical, &["a:C", "b:C"])]
+        );
+        assert_eq!(repeated(&r.code), [20]);
+    }
+
+    // With a copy outside, of the two under equal covers the one in the cover whose
+    // address comes first counts: `a:C.m`, of 10 lines, not `b:C.m`, of 14.
+    let mut defs = defs;
+    defs[3].lines = 14;
+    defs.push(Def {
+        lines: 12,
+        ..def("z:m", "m", "m", "m")
+    });
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [
+            family(Level::Identical, &["a:C", "b:C"]),
+            family(Level::Identical, &["a:C.m", "b:C.m", "z:m"]),
+        ]
+    );
+    assert_eq!(repeated(&r.code), [20, 10]);
+}
+
+/// A class of `post` and `put`, which differ only in a value, with its own runs `own`,
+/// its methods of frame `frame`, in a file of its own.
+fn client(name: &str, file: u32, from: u32, own: Vec<u64>, frame: &str) -> Vec<Def> {
+    let method = |m: &str| Def {
+        runs: vec![900, 901],
+        ..def(
+            &format!("x:{name}.{m}"),
+            &format!("{name}{m}"),
+            &format!("{name}{m}"),
+            frame,
+        )
+    };
+    vec![
+        at(
+            file,
+            from,
+            None,
+            class(Def {
+                size: 5,
+                lines: 30,
+                runs: own,
+                ..def(&format!("x:{name}"), name, name, name)
+            }),
+        ),
+        at(file, from + 1, Some(from), method("post")),
+        at(file, from + 2, Some(from), method("put")),
+    ]
+}
+
+#[test]
+fn copies_inside_one_member_of_an_alike_family_are_listed() {
+    // (b) The two client classes are alike; inside each, `post` is `put`. The alike
+    // family says nothing of two things inside one of its members.
+    let file = new_file();
+    let mut defs = client("Client", file, 0, runs(20, &[11]), "sync");
+    defs.extend(client("AsyncClient", file, 3, runs(20, &[12]), "async"));
+    let values = [
+        family(Level::Values, &["x:AsyncClient.post", "x:AsyncClient.put"]),
+        family(Level::Values, &["x:Client.post", "x:Client.put"]),
+    ];
+    let r = report(&defs, Level::Values, &params());
+    assert_eq!(listed(&r.code, &defs), values);
+    assert_eq!(repeated(&r.code), [10, 10]);
+
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [
+            family(Level::Alike, &["x:AsyncClient", "x:Client"]),
+            values[0].clone(),
+            values[1].clone(),
+        ]
+    );
+    assert_eq!(repeated(&r.code), [30, 10, 10]);
+    assert_eq!((r.code.definitions, r.code.lines_repeated), (6, 50));
+}
+
+#[test]
+fn copies_inside_members_of_two_families_count_once_for_each() {
+    // (c) A and A2 are renamed copies, B and B2 too, and all four hold one method.
+    let mut defs = Vec::new();
+    for (name, tree, skeleton) in [
+        ("A", "A1", "As"),
+        ("A2", "A2", "As"),
+        ("B", "B1", "Bs"),
+        ("B2", "B2", "Bs"),
+    ] {
+        let f = new_file();
+        defs.push(at(
+            f,
+            0,
+            None,
+            class(Def {
+                size: 5,
+                lines: 20,
+                ..def(&format!("x{name}:{name}"), tree, skeleton, "Cv")
+            }),
+        ));
+        defs.push(at(
+            f,
+            1,
+            Some(0),
+            def(&format!("x{name}:{name}.shared"), "sh", "sh", "sh"),
+        ));
+    }
+    let shared = family(
+        Level::Identical,
+        &[
+            "xA2:A2.shared",
+            "xA:A.shared",
+            "xB2:B2.shared",
+            "xB:B.shared",
+        ],
+    );
+    // Cut at identical, no family is around them.
+    let r = report(&defs, Level::Identical, &params());
+    assert_eq!(listed(&r.code, &defs), std::slice::from_ref(&shared));
+    assert_eq!(repeated(&r.code), [30]);
+    // Cut at names, each class family says one is a copy of the other: two count.
+    let r = report(&defs, Level::Names, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [
+            family(Level::Names, &["xA2:A2", "xA:A"]),
+            family(Level::Names, &["xB2:B2", "xB:B"]),
+            shared.clone(),
+        ]
+    );
+    assert_eq!(repeated(&r.code), [20, 20, 10]);
+    assert_eq!(r.code.definitions, 8);
+}
+
+/// Two classes alike but not equal, `a:C` holding `inner_a` and `b:C` holding
+/// `inner_b`, each in a file of its own.
+fn alike_classes(inner_a: Def, inner_b: Def) -> Vec<Def> {
+    let (a, b) = (new_file(), new_file());
+    vec![
+        at(
+            a,
+            0,
+            None,
+            class(Def {
+                lines: 40,
+                ..alike("a:C", "Ca", runs(20, &[11]))
+            }),
+        ),
+        at(a, 1, Some(0), inner_a),
+        at(
+            b,
+            0,
+            None,
+            class(Def {
+                lines: 40,
+                ..alike("b:C", "Cb", runs(20, &[12]))
+            }),
+        ),
+        at(b, 1, Some(0), inner_b),
+    ]
+}
+
+#[test]
+fn a_member_under_a_cover_and_one_outside_both_count() {
+    // (d) `a:C.m` lies in a member of the class family, `z:m` in none.
+    let mut defs = alike_classes(def("a:C.m", "m", "m", "m"), def("b:C.k", "k", "k", "k"));
+    defs.push(Def {
+        lines: 12,
+        ..def("z:m", "m", "m", "m")
+    });
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [
+            family(Level::Alike, &["a:C", "b:C"]),
+            family(Level::Identical, &["a:C.m", "z:m"]),
+        ]
+    );
+    assert_eq!(repeated(&r.code), [40, 10]);
+}
+
+#[test]
+fn an_alike_family_around_an_exact_family() {
+    // (f) One method in each of two alike classes: the alike family says it.
+    let defs = alike_classes(def("a:C.m", "m", "m", "m"), def("b:C.m", "m", "m", "m"));
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [family(Level::Alike, &["a:C", "b:C"])]
+    );
+    assert_eq!(repeated(&r.code), [40]);
+}
+
+/// An outer class, an inner class in it and a method in that, in a file of its own.
+fn three_deep(path: &str, outer: Def, inner: Def) -> Vec<Def> {
+    let f = new_file();
+    vec![
+        at(
+            f,
+            0,
+            None,
+            class(Def {
+                address: format!("{path}:O"),
+                ..outer
+            }),
+        ),
+        at(
+            f,
+            1,
+            Some(0),
+            class(Def {
+                address: format!("{path}:O.I"),
+                ..inner
+            }),
+        ),
+        at(f, 2, Some(1), def(&format!("{path}:O.I.m"), "m", "m", "m")),
+    ]
+}
+
+#[test]
+fn nested_three_deep() {
+    // (e) Equal all the way down: the outer family alone.
+    let outer = || Def {
+        size: 5,
+        lines: 30,
+        ..def("", "O", "O", "O")
+    };
+    let inner = || Def {
+        size: 5,
+        lines: 20,
+        ..def("", "I", "I", "I")
+    };
+    let mut defs = three_deep("a", outer(), inner());
+    defs.extend(three_deep("b", outer(), inner()));
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [family(Level::Identical, &["a:O", "b:O"])]
+    );
+    assert_eq!(repeated(&r.code), [30]);
+
+    // One more copy of the method, outside: the nearest cover is the inner class, and
+    // the inner family says one of the two inside it.
+    defs.push(Def {
+        lines: 12,
+        ..def("c:m", "m", "m", "m")
+    });
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [
+            family(Level::Identical, &["a:O", "b:O"]),
+            family(Level::Identical, &["a:O.I.m", "b:O.I.m", "c:m"]),
+        ]
+    );
+    assert_eq!(repeated(&r.code), [30, 10]);
+
+    // Alike outer classes around inner classes that are no copies: the cover of each
+    // method is two steps out.
+    let outer = |frame: &str, extra: u64| Def {
+        size: 30,
+        lines: 30,
+        ..alike("", frame, runs(20, &[extra]))
+    };
+    let mut defs = three_deep(
+        "a",
+        outer("Oa", 11),
+        Def {
+            size: 5,
+            ..def("", "Ia", "Ia", "Ia")
+        },
+    );
+    defs.extend(three_deep(
+        "b",
+        outer("Ob", 12),
+        Def {
+            size: 5,
+            ..def("", "Ib", "Ib", "Ib")
+        },
+    ));
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [family(Level::Alike, &["a:O", "b:O"])]
+    );
+}
+
+#[test]
+fn a_class_is_never_alike_to_a_class_inside_it() {
+    // One file: `Shop` holds `Till`, which holds three methods; nothing is repeated.
+    let shop = |path: &str, file: u32, shop_frame: &str, till_frame: &str, till_extra: u64| {
+        let mut defs = vec![
+            at(
+                file,
+                0,
+                None,
+                class(Def {
+                    size: 5,
+                    lines: 19,
+                    runs: (1000..1005).collect(),
+                    ..def(&format!("{path}:Shop"), shop_frame, shop_frame, shop_frame)
+                }),
+            ),
+            at(
+                file,
+                1,
+                Some(0),
+                class(Def {
+                    size: 5,
+                    lines: 17,
+                    runs: vec![till_extra],
+                    ..def(
+                        &format!("{path}:Shop.Till"),
+                        till_frame,
+                        till_frame,
+                        till_frame,
+                    )
+                }),
+            ),
+        ];
+        for (i, m) in ["open", "count", "close"].into_iter().enumerate() {
+            defs.push(at(
+                file,
+                2 + i as u32,
+                Some(1),
+                Def {
+                    runs: (i as u64 * 20..i as u64 * 20 + 13).collect(),
+                    ..def(
+                        &format!("{path}:Shop.Till.{m}"),
+                        m,
+                        m,
+                        &format!("{m}{path}"),
+                    )
+                },
+            ));
+        }
+        defs
+    };
+    let defs = shop("shop.py", new_file(), "S", "T", 2000);
+    assert_eq!(whole_sizes(&defs)[..2], [100, 95]);
+    assert!(code(&defs, Level::Alike).is_empty());
+
+    // Two files, each a class in a class, copies of each other: the outer ones pair.
+    let mut defs = shop("a.py", new_file(), "Sa", "Ta", 2000);
+    defs.extend(shop("b.py", new_file(), "Sb", "Tb", 3000));
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [family(Level::Alike, &["a.py:Shop", "b.py:Shop"])]
+    );
+    assert_eq!(r.code.families[0].likeness, Some(44.0 / 46.0));
+}
+
+#[test]
+fn a_set_of_equal_definitions_is_taken_whole() {
+    // `f` and `g` have one frame and differ by an item; `h` is alike to them. They are
+    // one unit: one family, each definition once.
+    let defs = vec![
+        Def {
+            size: 49,
+            skeleton: hash("f"),
+            tree: hash("f"),
+            ..alike("x:f", "v", runs(10, &[11]))
+        },
+        Def {
+            size: 50,
+            skeleton: hash("g"),
+            tree: hash("g"),
+            ..alike("x:g", "v", runs(10, &[11]))
+        },
+        alike("x:h", "w", runs(10, &[12])),
+    ];
+    let r = report(&defs, Level::Alike, &params());
+    assert_eq!(
+        listed(&r.code, &defs),
+        [family(Level::Alike, &["x:f", "x:g", "x:h"])]
+    );
+    let exact: Vec<_> = r.code.families[0].members.iter().map(|m| m.exact).collect();
+    assert_eq!(
+        exact,
+        [Some((1, Level::Values)), Some((1, Level::Values)), None]
+    );
+    assert_eq!(r.code.definitions, 3);
+
+    // At the exact floor: 19 and 20 items of one frame are one set.
+    let defs = vec![
+        Def {
+            size: 19,
+            ..def("x:a", "a", "a", "v")
+        },
+        Def {
+            size: 20,
+            ..def("x:b", "b", "b", "v")
+        },
+    ];
+    assert_eq!(
+        code(&defs, Level::Values),
+        [family(Level::Values, &["x:a", "x:b"])]
+    );
+    // Both under it: none.
+    let defs = vec![
+        Def {
+            size: 19,
+            ..def("x:a", "a", "a", "v")
+        },
+        Def {
+            size: 18,
+            ..def("x:b", "b", "b", "v")
+        },
+    ];
+    assert!(code(&defs, Level::Values).is_empty());
+}

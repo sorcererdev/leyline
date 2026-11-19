@@ -322,6 +322,17 @@ fn runs_of_a_short_definition() {
 }
 
 #[test]
+fn a_class_of_members_only() {
+    // Its own text is its header and the place of its member: one run, and no value.
+    let src = "class C:\n    def a(self): pass\n";
+    let i = index(py(), "C", src);
+    let p = parse_file(py(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let l = p.likeness(i, RUN).unwrap().unwrap();
+    assert_eq!(l.runs.len(), 1, "{:?}", blank("C", src).1);
+    assert_eq!(l.values, 0);
+}
+
+#[test]
 fn runs_are_sorted_and_keep_repeats() {
     let src = "def f():\n    a = 1\n    a = 1\n    a = 1\n    a = 1\n";
     let (runs, _) = blank("f", src);

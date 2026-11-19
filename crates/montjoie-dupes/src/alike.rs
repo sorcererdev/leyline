@@ -284,19 +284,18 @@ pub(crate) struct Group {
 /// The alike groups of `defs`, each of more than one unit.
 pub(crate) fn groups(defs: &[Def], w: &Wholes, params: &Params) -> Vec<Group> {
     // Units: the definitions that take part, those of one kind and one whole values hash
-    // taken as one (they have the same runs).
+    // taken as one (they have the same runs). A unit is taken whole (design 13, item 5):
+    // it takes part when its largest definition is large enough.
     let mut by_frame: BTreeMap<(&str, u32), Vec<usize>> = BTreeMap::new();
     for (i, d) in defs.iter().enumerate() {
-        if d.kind != "module"
-            && !w.mostly_values(i, params.values_share)
-            && w.size[i] >= params.alike_min_size
-        {
+        if d.kind != "module" && !w.mostly_values(i, params.values_share) {
             by_frame.entry((&d.kind, w.frames[i])).or_default().push(i);
         }
     }
     // Numbered in the order of their first addresses.
     let mut units: Vec<Vec<usize>> = by_frame
         .into_values()
+        .filter(|v| v.iter().any(|&i| w.size[i] >= params.alike_min_size))
         .map(|mut v| {
             v.sort_by(|&a, &b| by_address(defs, a, b));
             v
@@ -309,12 +308,34 @@ pub(crate) fn groups(defs: &[Def], w: &Wholes, params: &Params) -> Vec<Group> {
     for (u, unit) in units.iter().enumerate() {
         of_kind.entry(&defs[unit[0]].kind).or_default().push(u);
     }
+    // A definition is never alike to a definition inside it (design 13, item 4): two
+    // units of which a definition of one lies inside a definition of the other, at any
+    // depth, are no pair, whatever their score. Every pair passes here before it is
+    // scored, joined or looked up.
+    let mut unit_of: Vec<Option<usize>> = vec![None; defs.len()];
+    for (u, unit) in units.iter().enumerate() {
+        for &i in unit {
+            unit_of[i] = Some(u);
+        }
+    }
+    // Looked up only, never walked.
+    let mut nested: HashSet<(usize, usize)> = HashSet::new();
+    for (v, unit) in units.iter().enumerate() {
+        for &i in unit {
+            for u in w.containers(i).filter_map(|c| unit_of[c]) {
+                nested.insert((u.min(v), u.max(v)));
+            }
+        }
+    }
     let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
     for kind in of_kind.values() {
         let runs: Vec<Vec<u64>> = kind.iter().map(|&u| w.runs[units[u][0]].clone()).collect();
         for (i, j, s) in alike_pairs(&runs, params.threshold) {
             // `kind` is in unit order, so the first of a pair is the lower unit.
-            pairs.push((kind[i], kind[j], s));
+            let (u, v) = (kind[i], kind[j]);
+            if !nested.contains(&(u, v)) {
+                pairs.push((u, v, s));
+            }
         }
     }
 
