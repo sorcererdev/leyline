@@ -1,0 +1,68 @@
+0.5-1	copies	AsyncClient is Client in async form: same methods in the same order, differing in await/async transports and docstrings.
+0.5-2	copies	All verb methods forward to self.request with the method name; post/put/patch also pass content/data/files/json, async forms add await.
+0.5-3	not copies	post/put/patch are thin wrappers calling request(); request and stream do not belong, as they open a Client and call client.request/client.stream.
+0.5-4	copies	AsyncHTTPTransport is HTTPTransport in async form, using httpcore Async* pools, await and AsyncResponseStream.
+0.5-5	copies	get/options/head/delete each forward the same arguments to request(), differing only in the method name.
+0.5-6	copies	request and stream both build_request then send; stream adds stream=True and a try/yield/finally close, request adds the cookies warning, async forms add await.
+0.5-8	copies	aiter_raw is iter_raw in async form (async for, AsyncByteStream check, await aclose).
+0.5-9	copies	async_auth_flow is sync_auth_flow with await request.aread()/response.aread() in place of read().
+0.5-10	copies	AsyncIteratorByteStream is IteratorByteStream in async form (isasyncgen, aread, async for).
+0.5-12	copies	aiter_bytes is iter_bytes in async form, iterating aiter_raw with async for.
+0.5-13	copies	AsyncBaseTransport is BaseTransport in async form; only the long docstring on handle_request differs.
+0.5-14	copies	BoundAsyncStream is BoundSyncStream in async form (async for, aclose with await).
+0.5-15	copies	GZipDecoder is DeflateDecoder minus the first-attempt raw-deflate fallback and with a different wbits value.
+0.5-16	copies	Both dispatch on their arguments to encode_content/encode_x/encode_json and fall back to an empty ByteStream; encode_request adds the data-as-bytes warning and different branches.
+0.5-17	copies	_init_transport and _init_proxy_transport build the same HTTPTransport/AsyncHTTPTransport; one adds the early return of a given transport, the other passes proxy=.
+0.5-18	copies	aiter_text is iter_text in async form, iterating aiter_bytes with async for.
+0.5-19	copies	Request.aread is Request.read with an async comprehension over the stream.
+0.5-20	copies	Same encode-length-content-type-headers steps; values differ, and encode_json serialises with json_dumps first.
+0.5-21	copies	AsyncResponseStream is ResponseStream in async form (async for, aclose with await).
+0.5-22	not copies	WSGITransport.__init__ and the test DigestApp.__init__ only share the idiom of assigning constructor arguments to attributes; the fields are unrelated.
+0.5-23	copies	items and values have identical bodies, differing only in returning .items() or .values().
+0.5-25	copies	netloc is authority without the userinfo element.
+0.5-27	copies	Same console/syntax/print steps; only the formatting call and its arguments differ.
+0.7-1	copies	AsyncClient is Client in async form: same methods in the same order, differing in await/async transports and docstrings.
+0.7-2	not copies	post/put/patch are thin wrappers calling request(); request and stream do not belong, as they open a Client and call client.request/client.stream.
+0.7-3	copies	AsyncHTTPTransport is HTTPTransport in async form, using httpcore Async* pools, await and AsyncResponseStream.
+0.7-4	copies	get/options/head/delete each forward the same arguments to request(), differing only in the method name.
+0.7-5	copies	get/options/head/delete forward the same arguments to self.request, differing only in the method name and async/await.
+0.7-6	copies	post/put/patch forward the same arguments to self.request, differing only in the method name and async/await.
+0.7-8	copies	aiter_raw is iter_raw in async form (async for, AsyncByteStream check, await aclose).
+0.7-9	copies	AsyncIteratorByteStream is IteratorByteStream in async form (isasyncgen, aread, async for).
+0.7-11	copies	aiter_bytes is iter_bytes in async form, iterating aiter_raw with async for.
+0.7-12	copies	AsyncBaseTransport is BaseTransport in async form; only the long docstring on handle_request differs.
+0.7-13	copies	BoundAsyncStream is BoundSyncStream in async form (async for, aclose with await).
+0.7-14	copies	aiter_text is iter_text in async form, iterating aiter_bytes with async for.
+0.7-15	copies	items and values have identical bodies, differing only in returning .items() or .values().
+0.7-17	copies	netloc is authority without the userinfo element.
+0.6-1	copies	AsyncClient is Client in async form: same methods in the same order, differing in await/async transports and docstrings.
+0.6-2	not copies	post/put/patch are thin wrappers calling request(); request and stream do not belong, as they open a Client and call client.request/client.stream.
+0.6-3	not copies	post/put/patch only forward to self.request; request and stream (sync and async) do not belong, as they call build_request and send themselves.
+0.6-4	copies	AsyncHTTPTransport is HTTPTransport in async form, using httpcore Async* pools, await and AsyncResponseStream.
+0.6-5	copies	get/options/head/delete each forward the same arguments to request(), differing only in the method name.
+0.6-6	copies	get/options/head/delete forward the same arguments to self.request, differing only in the method name and async/await.
+0.6-8	copies	aiter_raw is iter_raw in async form (async for, AsyncByteStream check, await aclose).
+0.6-9	copies	async_auth_flow is sync_auth_flow with await request.aread()/response.aread() in place of read().
+0.6-10	copies	AsyncIteratorByteStream is IteratorByteStream in async form (isasyncgen, aread, async for).
+0.6-12	copies	aiter_bytes is iter_bytes in async form, iterating aiter_raw with async for.
+0.6-13	copies	AsyncBaseTransport is BaseTransport in async form; only the long docstring on handle_request differs.
+0.6-14	copies	BoundAsyncStream is BoundSyncStream in async form (async for, aclose with await).
+0.6-15	copies	_init_transport and _init_proxy_transport build the same HTTPTransport/AsyncHTTPTransport; one adds the early return of a given transport, the other passes proxy=.
+0.6-16	copies	aiter_text is iter_text in async form, iterating aiter_bytes with async for.
+0.6-17	copies	Request.aread is Request.read with an async comprehension over the stream.
+0.6-18	copies	Same encode-length-content-type-headers steps; values differ, and encode_json serialises with json_dumps first.
+0.6-19	copies	AsyncResponseStream is ResponseStream in async form (async for, aclose with await).
+0.6-20	copies	items and values have identical bodies, differing only in returning .items() or .values().
+0.6-22	copies	netloc is authority without the userinfo element.
+0.8-1	copies	AsyncClient is Client in async form: same methods in the same order, differing in await/async transports and docstrings.
+0.8-2	copies	AsyncHTTPTransport is HTTPTransport in async form, using httpcore Async* pools, await and AsyncResponseStream.
+0.8-3	copies	get/options/head/delete each forward the same arguments to request(), differing only in the method name.
+0.8-4	copies	The async get/options/head/delete each await self.request with the same arguments, differing only in the method name.
+0.8-5	copies	get/options/head/delete each forward the same arguments to self.request, differing only in the method name.
+0.8-7	copies	post/put/patch forward the same arguments to self.request, differing only in the method name and async/await.
+0.8-8	copies	Both open the same Client and pass the same arguments on; stream calls client.stream inside a with block and yields the response, request returns client.request.
+0.8-10	copies	aiter_raw is iter_raw in async form (async for, AsyncByteStream check, await aclose).
+0.8-12	copies	aiter_bytes is iter_bytes in async form, iterating aiter_raw with async for.
+0.8-13	copies	AsyncBaseTransport is BaseTransport in async form; only the long docstring on handle_request differs.
+0.8-14	copies	aiter_text is iter_text in async form, iterating aiter_bytes with async for.
+0.8-15	copies	items and values have identical bodies, differing only in returning .items() or .values().
