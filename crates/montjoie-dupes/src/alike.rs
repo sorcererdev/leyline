@@ -1,6 +1,6 @@
 //! Alike families: units, their scores and the joining of units (design 6.4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use montjoie_lang::similarity;
 use rayon::prelude::*;
@@ -309,42 +309,20 @@ pub(crate) fn groups(defs: &[Def], w: &Wholes, params: &Params) -> Vec<Group> {
     for (u, unit) in units.iter().enumerate() {
         of_kind.entry(&defs[unit[0]].kind).or_default().push(u);
     }
-    let mut score: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
     for kind in of_kind.values() {
         let runs: Vec<Vec<u64>> = kind.iter().map(|&u| w.runs[units[u][0]].clone()).collect();
         for (i, j, s) in alike_pairs(&runs, params.threshold) {
             // `kind` is in unit order, so the first of a pair is the lower unit.
-            score.insert((kind[i], kind[j]), s);
+            pairs.push((kind[i], kind[j], s));
         }
     }
 
-    // Joining: in descending score, ties by the first address of each unit.
-    let mut pairs: Vec<(usize, usize, f64)> = score.iter().map(|(&(u, v), &s)| (u, v, s)).collect();
-    pairs.sort_by(|a, b| b.2.total_cmp(&a.2).then((a.0, a.1).cmp(&(b.0, b.1))));
+    // Looked up only, never walked: its order decides nothing.
+    let score: HashMap<(usize, usize), f64> = pairs.iter().map(|&(u, v, s)| ((u, v), s)).collect();
     let scored = |u: usize, v: usize| score.get(&(u.min(v), u.max(v))).copied();
-    let mut group_of: Vec<usize> = (0..units.len()).collect();
-    let mut groups: Vec<Vec<usize>> = (0..units.len()).map(|u| vec![u]).collect();
-    for (u, v, _) in pairs {
-        let (g, h) = (group_of[u], group_of[v]);
-        if g == h {
-            continue;
-        }
-        let every = groups[g]
-            .iter()
-            .all(|&a| groups[h].iter().all(|&b| scored(a, b).is_some()));
-        if every {
-            let (keep, gone) = (g.min(h), g.max(h));
-            let moved = std::mem::take(&mut groups[gone]);
-            for &m in &moved {
-                group_of[m] = keep;
-            }
-            groups[keep].extend(moved);
-        }
-    }
-
-    groups
+    join(units.len(), pairs, |a, b| scored(a, b).is_some())
         .into_iter()
-        .filter(|g| g.len() > 1)
         .map(|g| {
             let mut likeness = f64::INFINITY;
             for (i, &a) in g.iter().enumerate() {
@@ -359,9 +337,77 @@ pub(crate) fn groups(defs: &[Def], w: &Wholes, params: &Params) -> Vec<Group> {
         .collect()
 }
 
+/// The groups of more than one unit that joining makes of `n` units, given each pair
+/// `(u, v, score)`, `u < v`, at or above the threshold, each unordered pair at most
+/// once, and `scored(a, b)`, whether `a` and `b` are among them. Pairs are taken in
+/// descending score, ties by the lower unit and then the higher (units are numbered by
+/// first address); two groups are joined when every unit of one scores at least the
+/// threshold with every unit of the other. Each group's units are sorted; the groups
+/// come in the order of their first units.
+///
+/// A refusal is remembered. Groups only grow, so once two groups are refused (some unit
+/// of one is not scored with some unit of the other), every two groups that hold them
+/// would be refused too: a group made by a join keeps the refusals of both its parts,
+/// and two groups that are refused are never checked again. A check that succeeds puts
+/// the units it checked together, so no two units are checked in two that succeed.
+fn join(
+    n: usize,
+    mut pairs: Vec<(usize, usize, f64)>,
+    scored: impl Fn(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
+    pairs.sort_by(|a, b| b.2.total_cmp(&a.2).then((a.0, a.1).cmp(&(b.0, b.1))));
+    let mut group_of: Vec<usize> = (0..n).collect();
+    let mut units: Vec<Vec<usize>> = (0..n).map(|u| vec![u]).collect();
+    // For each group, the groups it has been refused with.
+    let mut refused: Vec<HashSet<usize>> = vec![HashSet::new(); n];
+    for &(u, v, _) in &pairs {
+        let (g, h) = (group_of[u], group_of[v]);
+        if g == h || refused[g].contains(&h) {
+            continue;
+        }
+        let every = units[g]
+            .iter()
+            .all(|&a| units[h].iter().all(|&b| scored(a, b)));
+        if !every {
+            refused[g].insert(h);
+            refused[h].insert(g);
+            continue;
+        }
+        // The smaller group goes into the larger.
+        let (keep, gone) = if units[g].len() >= units[h].len() {
+            (g, h)
+        } else {
+            (h, g)
+        };
+        let moved = std::mem::take(&mut units[gone]);
+        for &m in &moved {
+            group_of[m] = keep;
+        }
+        units[keep].extend(moved);
+        // Walked only to add to sets, which no order changes.
+        for r in std::mem::take(&mut refused[gone]) {
+            refused[r].remove(&gone);
+            refused[r].insert(keep);
+            refused[keep].insert(r);
+        }
+    }
+    let mut out: Vec<Vec<usize>> = units
+        .into_iter()
+        .filter(|g| g.len() > 1)
+        .map(|mut g| {
+            g.sort_unstable();
+            g
+        })
+        .collect();
+    out.sort_unstable_by_key(|g| g[0]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{every_pair, filtered_pairs};
+    use std::collections::BTreeMap;
+
+    use super::{every_pair, filtered_pairs, join};
 
     /// A small deterministic generator (xorshift64*).
     fn below(state: &mut u64, n: u64) -> u64 {
@@ -404,5 +450,85 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The rule as written: pairs in descending score, ties by the lower unit and then
+    /// the higher; two groups join when every unit of one is scored with every unit of
+    /// the other, checked unit by unit at every pair.
+    fn join_as_written(n: usize, score: &BTreeMap<(usize, usize), f64>) -> Vec<Vec<usize>> {
+        let mut pairs: Vec<(usize, usize, f64)> =
+            score.iter().map(|(&(u, v), &s)| (u, v, s)).collect();
+        pairs.sort_by(|a, b| b.2.total_cmp(&a.2).then((a.0, a.1).cmp(&(b.0, b.1))));
+        let scored = |u: usize, v: usize| score.contains_key(&(u.min(v), u.max(v)));
+        let mut group_of: Vec<usize> = (0..n).collect();
+        let mut groups: Vec<Vec<usize>> = (0..n).map(|u| vec![u]).collect();
+        for (u, v, _) in pairs {
+            let (g, h) = (group_of[u], group_of[v]);
+            if g == h {
+                continue;
+            }
+            if groups[g]
+                .iter()
+                .all(|&a| groups[h].iter().all(|&b| scored(a, b)))
+            {
+                let (keep, gone) = (g.min(h), g.max(h));
+                let moved = std::mem::take(&mut groups[gone]);
+                for &m in &moved {
+                    group_of[m] = keep;
+                }
+                groups[keep].extend(moved);
+            }
+        }
+        groups
+            .into_iter()
+            .filter(|g| g.len() > 1)
+            .map(|mut g| {
+                g.sort_unstable();
+                g
+            })
+            .collect()
+    }
+
+    #[test]
+    fn joining_is_the_rule_as_written() {
+        // Scores from a short list around the threshold, so that ties are many.
+        let near = [0.6, 0.6, 0.61, 0.62, 0.65, 0.7, 0.75, 0.8, 0.9, 1.0];
+        let (mut joined, mut refused) = (0, 0);
+        for seed in 0..400u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let n = 2 + below(&mut state, 60) as usize;
+            // A density from sparse to nearly every pair.
+            let density = 1 + below(&mut state, 9);
+            let mut score = BTreeMap::new();
+            for u in 0..n {
+                for v in u + 1..n {
+                    if below(&mut state, 10) < density {
+                        let s = near[below(&mut state, near.len() as u64) as usize];
+                        score.insert((u, v), s);
+                    }
+                }
+            }
+            let expected = join_as_written(n, &score);
+            let given = score.iter().map(|(&(u, v), &s)| (u, v, s)).collect();
+            let scored = |a: usize, b: usize| score.contains_key(&(a.min(b), a.max(b)));
+            assert_eq!(join(n, given, scored), expected, "seed {seed}");
+            // The scored pairs left apart: each was refused at least once.
+            let mut group = vec![usize::MAX; n];
+            for (g, units) in expected.iter().enumerate() {
+                for &u in units {
+                    group[u] = g;
+                }
+            }
+            let apart = score
+                .keys()
+                .filter(|&&(u, v)| group[u] == usize::MAX || group[u] != group[v])
+                .count();
+            joined += score.len() - apart;
+            refused += apart;
+        }
+        assert!(
+            joined > 10_000 && refused > 10_000,
+            "{joined} pairs together, {refused} apart"
+        );
     }
 }

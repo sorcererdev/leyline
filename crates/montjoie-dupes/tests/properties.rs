@@ -374,6 +374,73 @@ fn two_thousand_of_one_frame_are_one_unit() {
     assert!(took.as_secs() < 10, "{took:?}");
 }
 
+/// Two thousand functions of 100 runs, each with 12 of a shared list's 100 runs
+/// changed, or one in ten with 13. Two keep at least 75 runs in common, and so score at
+/// least 0.6, unless both have 13 changed and none in the same place: then they score
+/// just under. Large groups form, and a function outside one, alike to all of it but
+/// one or two, is refused by it again at each of its pairs with the group.
+fn near_the_threshold() -> Vec<Def> {
+    let mut rng = Rng::new(2000);
+    (0..2000u32)
+        .map(|i| {
+            let mut runs: Vec<u64> = (0..100).collect();
+            let mut changed = 0;
+            // One in ten has 13 changed: only a pair of those can fall under the threshold.
+            let changes = if rng.below(10) == 0 { 13 } else { 12 };
+            while changed < changes {
+                let at = rng.below(100);
+                if runs[at] < 100 {
+                    runs[at] = 1_000 + u64::from(i) * 100 + at as u64;
+                    changed += 1;
+                }
+            }
+            runs.sort_unstable();
+            Def {
+                address: format!("gen.py:near_{i:04}"),
+                kind: "function".to_string(),
+                file: 0,
+                index: i,
+                parent: None,
+                tree: hash(&format!("t{i}")),
+                skeleton: hash(&format!("s{i}")),
+                frame: hash(&format!("f{i}")),
+                size: 100,
+                lines: 20,
+                runs,
+                identifiers: 9,
+                values: 2,
+                test: false,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn two_thousand_near_the_threshold_join_in_seconds() {
+    let defs = near_the_threshold();
+    let runs: Vec<Vec<u64>> = defs.iter().map(|d| d.runs.clone()).collect();
+    let pairs = alike_pairs(&runs, ALIKE_THRESHOLD);
+    let all = defs.len() * (defs.len() - 1) / 2;
+    // Nearly every pair is alike, and a few thousand are not.
+    let under = all - pairs.len();
+    assert!((1000..20_000).contains(&under), "{under} of {all} under");
+    let start = Instant::now();
+    let r = report(&defs, Level::Alike, &Params::new(20));
+    let took = start.elapsed();
+    println!("report on 2,000 functions near the threshold: {took:?}");
+    let f = &r.code.families;
+    println!(
+        "{} families, the largest of {}",
+        f.len(),
+        f[0].members.len()
+    );
+    assert!(f.len() >= 2 && f.iter().all(|f| f.level == Level::Alike));
+    assert!(f[0].members.len() > 1000);
+    // 0.6 s in a release build, 4.5 s in a debug one; checking each refusal again,
+    // unit by unit, took 185 s in a release build.
+    assert!(took.as_secs_f64() < 10.0, "{took:?}");
+}
+
 /// A small deterministic generator (splitmix64 seeding, xorshift64*).
 struct Rng(u64);
 
