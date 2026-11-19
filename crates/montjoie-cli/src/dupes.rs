@@ -53,6 +53,15 @@ fn label(level: Level) -> &'static str {
     }
 }
 
+/// An alike family's likeness as the report says it: rounded down, so that "or more"
+/// holds, and exactly 100 without it (design 13, item 6).
+fn alike_label(likeness: f64) -> String {
+    if likeness >= 1.0 {
+        return "alike, 100%".to_string();
+    }
+    format!("alike, {}% or more", (likeness * 100.0).floor() as u64)
+}
+
 /// `n` with `,` between groups of three digits.
 fn thousands(n: u64) -> String {
     let digits = n.to_string();
@@ -182,10 +191,7 @@ fn write_section(out: &mut String, heading: &str, s: &Section, defs: &[Def]) {
 /// first, under its level and one step further in, then the others.
 fn write_family(out: &mut String, f: &Family, defs: &[Def]) {
     let level = match f.likeness {
-        // Rounded down, so that "or more" holds.
-        Some(likeness) if f.level == Level::Alike => {
-            format!("alike, {}% or more", (likeness * 100.0).floor() as u64)
-        }
+        Some(likeness) if f.level == Level::Alike => alike_label(likeness),
         _ => label(f.level).to_string(),
     };
     let lines: Vec<u64> = f
@@ -223,7 +229,16 @@ fn write_family(out: &mut String, f: &Family, defs: &[Def]) {
 
 #[cfg(test)]
 mod tests {
-    use super::thousands;
+    use super::{alike_label, thousands};
+
+    #[test]
+    fn the_alike_label() {
+        assert_eq!(alike_label(0.6), "alike, 60% or more");
+        assert_eq!(alike_label(0.9375), "alike, 93% or more");
+        assert_eq!(alike_label(0.999), "alike, 99% or more");
+        // Exactly 1, and only then, without "or more".
+        assert_eq!(alike_label(1.0), "alike, 100%");
+    }
 
     #[test]
     fn thousands_separators() {

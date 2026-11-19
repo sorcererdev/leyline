@@ -195,8 +195,8 @@ Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put
 ```
 
 `montjoie dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a
-revision: two or more definitions of the same kind, not modules, each at least 20 items
-long counting everything inside it. It indexes the history first, then parses the files
+revision: two or more definitions of the same kind, not modules, the largest at least 20
+items long counting everything inside it. It indexes the history first, then parses the files
 of the revision under the same ignore file and file budget; a file whose parse does not
 give the definitions the store has, or that runs over the budget, stops it with the
 file's path and no report. A family is at one of four levels, each line saying which:
@@ -206,7 +206,12 @@ file's path and no report. A family is at one of four levels, each line saying w
 - `same but for names and values`: identical once literal values are blanked too (a
   definition that is mostly values, such as a table of constants, stops at names);
 - `alike, P% or more`: definitions of at least 50 items whose runs of five blanked items
-  are shared at a likeness of at least 0.6, every pair of the family at `P`% or more.
+  are shared at a likeness of at least 0.6, every pair of the family at `P`% or more;
+  `alike, 100%` when every pair shares all its runs. Definitions that are the same but
+  for names and values are taken together, as one, when the largest of them is 50 items
+  long, and a definition is never alike to one inside it.
+
+A definition is in one family at most.
 
 `--level` is the loosest level reported: `identical`, `names`, `values` or `alike`, the
 default; it is applied before families are formed, so `--level identical` lists only
@@ -214,11 +219,17 @@ exact copies. In an alike family, the members that are also exact copies of one 
 are listed together under their level, four spaces in; the others follow, two spaces in.
 
 A family's line gives its copies, their lines (`7 lines`, or `32 to 35 lines` when they
-differ) and its lines repeated: the lines of its members less its longest member. A
-family whose every member lies inside a member of another family is not listed, so an
-identical class is one family, not one per method; one that also has a member outside
-lists them all, and its members inside other families count as one, the longest. Families
-come by lines repeated, largest first, then by first address. Test code, the files that a
+differ) and its lines repeated. Two copied classes already say that the method in one is
+a copy of the method in the other, so a family around others is trusted for one member
+inside each of its members, and for nothing else: not for two members inside one class,
+nor for members inside classes of different families. So the members of a family that
+count are those inside no member of another family and, for each other family around some
+of them, those inside the one member of it that holds the most of them (the first by
+address on a tie). A family is listed when at least two of its members count, so an
+identical class is one family, not one per method, while two methods that are copies
+inside one class are listed even when the class has a copy; listed, it shows all its
+members. Its lines repeated are the lines of the members that count less the longest of
+them. Families come by lines repeated, largest first, then by first address. Test code, the files that a
 language's `tests.toml` names (for Python, `tests/` and `test/` directories, `test_*.py`,
 `*_test.py`, `tests.py`, `conftest.py`), is reported apart: a family whose every member is
 test code is under `Tests`, any other under `Outside tests`. Both headings are always

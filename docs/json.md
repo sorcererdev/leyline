@@ -648,8 +648,8 @@ at PATH, version V` or `LANGUAGE: INDEXER REASON`.
 
 Indexes the history reachable from `REV` (default `HEAD`), parses the files at it, then
 lists the families of copies at it, as the human report does (see the README): two or
-more definitions of the same kind, none of them a module, each of a whole size of at
-least 20 items, at the levels `identical`, `names` (the same but for names), `values`
+more definitions of the same kind, none of them a module, the largest of a whole size of
+at least 20 items, at the levels `identical`, `names` (the same but for names), `values`
 (the same but for names and values) and `alike`. `--level` is the loosest level
 reported, `alike` by default; it is applied before families are formed. A file whose
 parse does not give the definitions the store has for it, or that runs over the file
@@ -692,9 +692,14 @@ example, with two of its four families shown:
   `lines_repeated` (theirs, summed).
 - A family's `level` is `identical`, `names`, `values` or `alike`. `likeness` is present
   for `alike` only: the lowest likeness between two of its members, from 0.6 to 1.
-- `lines_repeated` is the lines of its members less its longest member, the members that
-  lie inside a member of another family counting as one, the longest of them. A family
-  whose every member lies inside a member of another family is not listed.
+- A family around others says that the things inside its members, one in each, are
+  copies, and nothing else. So the members of a family that count are those inside no
+  member of another family and, for each other family around some of them, those inside
+  the one member of it that holds the most of them (the first by address on a tie). A
+  family is listed when at least two of its members count, and then lists them all.
+  `lines_repeated` is the lines of the members that count less the longest of them.
+- A definition is in one family at most. The human report prints a `likeness` of exactly
+  1 as `alike, 100%`, and any other as `alike, P% or more`, `P` rounded down.
 - `definitions` are in address order. `lines` is `end_line - start_line + 1`; `size` is
   the whole size in items: the definition's own `size` (as in `defs`) and that of every
   definition inside it, at any depth.
