@@ -30,9 +30,21 @@ pub fn similarity(a: &[u64], b: &[u64]) -> f64 {
 /// byte; an item, a piece of normalised text, never holds a zero byte (JSON escapes
 /// control characters), so different runs are different input.
 pub(crate) fn shingle_hashes(items: &[String]) -> Vec<u64> {
+    window_hashes(items, SHINGLE, b"montjoie\0shingle\0")
+}
+
+/// The runs of a blank text's items: as [`shingle_hashes`], with runs of `run` items
+/// (at least 1) and a header of their own, so that no run is ever a shingle.
+pub(crate) fn run_hashes(items: &[String], run: usize) -> Vec<u64> {
+    window_hashes(items, run.max(1), b"montjoie\0run\0")
+}
+
+/// A hash of each `width` consecutive items, or of all of them when there are fewer,
+/// sorted, with repeats; each hash after `header`.
+fn window_hashes(items: &[String], width: usize, header: &[u8]) -> Vec<u64> {
     let hash = |run: &[String]| {
         let mut h = blake3::Hasher::new();
-        h.update(b"montjoie\0shingle\0");
+        h.update(header);
         for item in run {
             h.update(item.as_bytes());
             h.update(&[0]);
@@ -41,13 +53,13 @@ pub(crate) fn shingle_hashes(items: &[String]) -> Vec<u64> {
         let first: [u8; 8] = bytes.as_bytes()[..8].try_into().expect("32 bytes");
         u64::from_le_bytes(first)
     };
-    let mut shingles: Vec<u64> = if items.len() < SHINGLE {
+    let mut hashes: Vec<u64> = if items.len() < width {
         vec![hash(items)]
     } else {
-        items.windows(SHINGLE).map(hash).collect()
+        items.windows(width).map(hash).collect()
     };
-    shingles.sort_unstable();
-    shingles
+    hashes.sort_unstable();
+    hashes
 }
 
 #[cfg(test)]

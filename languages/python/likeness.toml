@@ -1,0 +1,20 @@
+# What a literal is, for the frame: a node of a listed kind is one value, written as a
+# mark naming its kind, then the children of its `keep` kinds as the `shape` text
+# writes them. Node kinds are those of tree-sitter-python 0.25.0.
+#
+# A string keeps its prefix letters (`b'a'` is not `'a'`) and its interpolations,
+# which are code; its pieces of text, escapes included, are its one value, so
+# `f"{x}"` is `f"x={x}"` but for values. An empty string has no `string_content`, so
+# the mark is the string's. Two strings side by side are a `concatenated_string` of
+# two values. `True`, `False` and `None` are not values: they stay as they are.
+# `1j` is an `integer` in this grammar.
+
+[[literals]]
+node = "string"
+keep = ["string_start", "interpolation"]
+
+[[literals]]
+node = "integer"
+
+[[literals]]
+node = "float"

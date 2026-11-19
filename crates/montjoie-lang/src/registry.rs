@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
 use crate::attach::{self, AttachRule};
-use crate::config::LanguageConfig;
+use crate::config::{LanguageConfig, LikenessConfig, TestsConfig};
 use crate::rules::check_config;
 
 pub struct Language {
@@ -17,6 +17,8 @@ pub struct Language {
     attach: Vec<AttachRule>,
     data: [u8; 32],
     deps: Option<&'static str>,
+    likeness: LikenessConfig,
+    test_paths: Vec<String>,
 }
 
 impl Language {
@@ -32,6 +34,26 @@ impl Language {
     /// knows about the language. Not part of [`Language::data_fingerprint`].
     pub fn deps_toml(&self) -> Option<&'static str> {
         self.deps
+    }
+
+    /// The patterns of `tests.toml`; empty when the language has none. They are in
+    /// gitignore syntax: a path one of them matches is test code. Not part of
+    /// [`Language::data_fingerprint`].
+    pub fn test_paths(&self) -> &[String] {
+        &self.test_paths
+    }
+
+    /// For tests of the generic machinery: this language with the given
+    /// `likeness.toml`. Panics, as loading does, if the text is not a valid one.
+    #[doc(hidden)]
+    pub fn with_likeness(mut self, likeness_toml: &str) -> Language {
+        self.likeness = parse_likeness(self.name, &self.grammar, likeness_toml);
+        self
+    }
+
+    /// What a literal is: the data of `likeness.toml`, empty when the language has none.
+    pub(crate) fn likeness(&self) -> &LikenessConfig {
+        &self.likeness
     }
 
     /// The tree-sitter grammar.
@@ -55,6 +77,8 @@ struct Entry {
     config_toml: &'static str,
     tags_scm: &'static str,
     deps_toml: Option<&'static str>,
+    likeness_toml: Option<&'static str>,
+    tests_toml: Option<&'static str>,
 }
 
 const ENTRIES: &[(&str, Entry)] = &[
@@ -65,6 +89,8 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../languages/haskell/language.toml"),
             tags_scm: include_str!("../../../languages/haskell/tags.scm"),
             deps_toml: None,
+            likeness_toml: Some(include_str!("../../../languages/haskell/likeness.toml")),
+            tests_toml: Some(include_str!("../../../languages/haskell/tests.toml")),
         },
     ),
     (
@@ -74,17 +100,52 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../languages/python/language.toml"),
             tags_scm: include_str!("../../../languages/python/tags.scm"),
             deps_toml: Some(include_str!("../../../languages/python/deps.toml")),
+            likeness_toml: Some(include_str!("../../../languages/python/likeness.toml")),
+            tests_toml: Some(include_str!("../../../languages/python/tests.toml")),
         },
     ),
 ];
 
-fn build(
-    name: &'static str,
-    grammar: tree_sitter::Language,
-    config_toml: &str,
-    tags_scm: &str,
+/// The data files of one language, as they were read.
+struct Files<'a> {
+    config_toml: &'a str,
+    tags_scm: &'a str,
     deps: Option<&'static str>,
-) -> Language {
+    likeness_toml: Option<&'a str>,
+    tests_toml: Option<&'a str>,
+}
+
+/// The `likeness.toml` of language `name`; panics if it is not valid or names a node
+/// kind the grammar does not have.
+fn parse_likeness(name: &str, grammar: &tree_sitter::Language, text: &str) -> LikenessConfig {
+    let likeness: LikenessConfig =
+        toml::from_str(text).unwrap_or_else(|e| panic!("languages/{name}/likeness.toml: {e}"));
+    for literal in &likeness.literals {
+        for kind in std::iter::once(&literal.node).chain(&literal.keep) {
+            let known = grammar.id_for_node_kind(kind, true) != 0
+                || grammar.id_for_node_kind(kind, false) != 0;
+            assert!(
+                known,
+                "languages/{name}/likeness.toml: literals: the grammar has no node kind {kind:?}"
+            );
+        }
+    }
+    likeness
+}
+
+/// The `tests.toml` of language `name`; panics if it is not valid.
+fn parse_tests(name: &str, text: &str) -> TestsConfig {
+    toml::from_str(text).unwrap_or_else(|e| panic!("languages/{name}/tests.toml: {e}"))
+}
+
+fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> Language {
+    let Files {
+        config_toml,
+        tags_scm,
+        deps,
+        likeness_toml,
+        tests_toml,
+    } = files;
     let config: LanguageConfig = toml::from_str(config_toml)
         .unwrap_or_else(|e| panic!("languages/{name}/language.toml: {e}"));
     assert_eq!(
@@ -104,6 +165,12 @@ fn build(
     let files = files
         .build()
         .unwrap_or_else(|e| panic!("languages/{name}/language.toml: files: {e}"));
+    let likeness = likeness_toml
+        .map(|text| parse_likeness(name, &grammar, text))
+        .unwrap_or_default();
+    let test_paths = tests_toml
+        .map(|text| parse_tests(name, text).paths)
+        .unwrap_or_default();
     let mut data = blake3::Hasher::new();
     for file in [config_toml, tags_scm] {
         data.update(&(file.len() as u64).to_le_bytes());
@@ -118,6 +185,8 @@ fn build(
         attach,
         data: data.finalize().into(),
         deps,
+        likeness,
+        test_paths,
     }
 }
 
@@ -128,7 +197,8 @@ pub(crate) const TEST_GRAMMAR: &str = "python";
 
 /// A language that is not registered, for tests of the generic machinery, in this
 /// crate and in the others: the grammar of the registered language `grammar_of` with
-/// its own config and tags query. Nothing finds it by name or by path; a test hands it
+/// its own config and tags query, and no `likeness.toml` or `tests.toml` (see
+/// [`Language::with_likeness`]). Nothing finds it by name or by path; a test hands it
 /// to the functions that take a language.
 #[doc(hidden)]
 pub fn for_test(
@@ -141,7 +211,14 @@ pub fn for_test(
         .unwrap_or_else(|| panic!("no registered language {grammar_of}"))
         .grammar()
         .clone();
-    build(name, grammar, config_toml, tags_scm, None)
+    let files = Files {
+        config_toml,
+        tags_scm,
+        deps: None,
+        likeness_toml: None,
+        tests_toml: None,
+    };
+    build(name, grammar, files)
 }
 
 /// All languages, sorted by name.
@@ -150,7 +227,16 @@ pub fn all() -> &'static [Language] {
     ALL.get_or_init(|| {
         let mut languages: Vec<Language> = ENTRIES
             .iter()
-            .map(|(n, e)| build(n, (e.grammar)(), e.config_toml, e.tags_scm, e.deps_toml))
+            .map(|(n, e)| {
+                let files = Files {
+                    config_toml: e.config_toml,
+                    tags_scm: e.tags_scm,
+                    deps: e.deps_toml,
+                    likeness_toml: e.likeness_toml,
+                    tests_toml: e.tests_toml,
+                };
+                build(n, (e.grammar)(), files)
+            })
             .collect();
         languages.sort_by_key(|l| l.name);
         languages

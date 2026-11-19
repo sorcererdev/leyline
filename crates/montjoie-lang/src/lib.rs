@@ -18,15 +18,17 @@ mod similarity;
 
 pub use address::{address, parse_address};
 pub use budget::{Budget, OverBudget};
-pub use config::{Attach, LanguageConfig, ModulePath, Rule};
+pub use config::{Attach, LanguageConfig, LikenessConfig, Literal, ModulePath, Rule, TestsConfig};
 pub use extract::{Definition, FileDefs, analyze, analyze_within};
 pub use hash::Hash;
 pub use members::{container, container_name, own_name, whole_sizes};
 pub use names::{Name, Written};
-pub use normalize::{Idents, held_bytes_on_this_thread, normalized_text};
+pub use normalize::{
+    Idents, LikenessText, held_bytes_on_this_thread, likeness_text, normalized_text,
+};
 pub use parsed::{
-    ImportShape, ImportStatement, Imported, ParsedFile, node_finding_steps_on_this_thread,
-    parse_file,
+    ImportShape, ImportStatement, Imported, Likeness, ParsedFile,
+    node_finding_steps_on_this_thread, parse_file,
 };
 pub use registry::{Language, all, by_name, for_path, for_test};
 pub use renames::{Renames, module_names};

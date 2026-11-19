@@ -167,6 +167,37 @@ pub struct Attach {
     pub name: String,
 }
 
+/// What a literal is, parsed from `languages/<name>/likeness.toml`: what the frame
+/// writes as a value. Not part of [`Language::data_fingerprint`](crate::Language::data_fingerprint).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LikenessConfig {
+    #[serde(default)]
+    pub literals: Vec<Literal>,
+}
+
+/// One kind of literal; see [`LikenessConfig`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Literal {
+    /// A node of this kind is one value.
+    pub node: String,
+    /// The kinds of its children that are still written, as the `shape` text writes
+    /// them; the rest of it is not written.
+    #[serde(default)]
+    pub keep: Vec<String>,
+}
+
+/// Where test code lives, parsed from `languages/<name>/tests.toml`. Not part of
+/// [`Language::data_fingerprint`](crate::Language::data_fingerprint).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestsConfig {
+    /// Patterns in gitignore syntax: a path one of them matches is test code.
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use crate::registry::{Language, TEST_GRAMMAR, for_test};

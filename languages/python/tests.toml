@@ -1,0 +1,2 @@
+# Where test code lives, in gitignore syntax: a path one of these matches is test code.
+paths = ["tests/", "test/", "test_*.py", "*_test.py", "tests.py", "conftest.py"]

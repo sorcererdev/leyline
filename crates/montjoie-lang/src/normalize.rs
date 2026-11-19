@@ -64,6 +64,16 @@
 //! ` @` json `)`, a form no source text is written as. Sort keys stay those of the
 //! `shape` text.
 //!
+//! The frame (see [`LikenessText`]) is the `skeleton` text with each node of a kind the
+//! language's `likeness.toml` lists as a literal written as a mark: `(` kind ` @`, then
+//! each of its children of that literal's `keep` kinds preceded by a space, written as
+//! the walk writes any node, then `)`. Nothing else of the literal is written, not even
+//! text no child covers. The mark, `(` kind ` @`, is one item; no source text is written
+//! as it, since an item never starts with `@`. The blank text is the frame with each
+//! identifier the `skeleton` text numbers written as `$_`, a placeholder, one and the
+//! same for all; the definition's own name stays `$self`. With no literal kinds the
+//! frame is the `skeleton` text. Neither text is stored.
+//!
 //! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
 
 use std::cell::{Cell, RefCell};
@@ -74,13 +84,15 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use crate::budget::{Budget, Meter, OverBudget};
+use crate::config::Literal;
 use crate::extract::FileDefs;
 use crate::hash::{Flavor, Hash, hasher};
 use crate::names::Written;
-use crate::parsed::{DefIds, parse_file};
+use crate::parsed::{DefIds, Likeness, parse_file};
 use crate::registry::Language;
 use crate::renames::Renamer;
 use crate::rules::{Decision, Rules};
+use crate::similarity::run_hashes;
 
 /// How identifiers other than the definition's own name are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,6 +101,31 @@ pub enum Idents {
     Keep,
     /// As `$1`, `$2`, ... by first occurrence: the `skeleton` text.
     Indexed,
+}
+
+/// Which of the two texts `dupes` reads a definition by; see the module's documentation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LikenessText {
+    /// The `skeleton` text with each literal written as a mark naming its kind.
+    Frame,
+    /// The frame with every identifier written as one and the same mark.
+    Blank,
+}
+
+/// The text of definition `index`, or None if out of range. For tests and for reading.
+pub fn likeness_text(
+    lang: &Language,
+    source: &[u8],
+    index: usize,
+    which: LikenessText,
+) -> Option<String> {
+    match parse_file(lang, source, Budget::unlimited()) {
+        Ok(parsed) => match parsed.likeness_text(index, which) {
+            Ok(text) => text,
+            Err(OverBudget) => unreachable!("an unlimited budget is never exceeded"),
+        },
+        Err(OverBudget) => unreachable!("an unlimited budget is never exceeded"),
+    }
 }
 
 /// The text that is hashed for definition `index` of this file, or None if out of range.
@@ -129,6 +166,10 @@ trait Sink {
     fn close_node(&mut self) {}
     /// The hole of a left-out member was met, and nothing was written for it.
     fn left_out(&mut self) {}
+    /// Under [`Idents::Indexed`], an identifier has been written: each occurrence.
+    fn identifier_written(&mut self) {}
+    /// A literal's mark has been written.
+    fn value_written(&mut self) {}
     /// Whether the sink wants no more: the walk then stops early.
     fn is_full(&self) -> bool {
         false
@@ -161,6 +202,31 @@ impl<S: Sink> Sink for Counter<S> {
 
     fn is_full(&self) -> bool {
         self.inner.is_full()
+    }
+}
+
+/// A sink that forwards to `inner` and counts the identifiers and literal marks written.
+struct Tally<S> {
+    inner: S,
+    identifiers: u64,
+    values: u64,
+}
+
+impl<S: Sink> Sink for Tally<S> {
+    fn put(&mut self, s: &str) {
+        self.inner.put(s);
+    }
+
+    fn put_leaf(&mut self, bytes: &[u8]) {
+        self.inner.put_leaf(bytes);
+    }
+
+    fn identifier_written(&mut self) {
+        self.identifiers += 1;
+    }
+
+    fn value_written(&mut self) {
+        self.values += 1;
     }
 }
 
@@ -493,6 +559,9 @@ struct Frame<'t> {
     verbatim: bool,
     /// Ids of its children that `KeepLoneTrailing` keeps.
     keep: Vec<usize>,
+    /// Whether it is a literal written as a mark: only its kept children are written,
+    /// and no text between them.
+    literal: bool,
 }
 
 /// A file's definitions, as a walker needs them.
@@ -672,13 +741,38 @@ impl<'a, 't> Walker<'a, 't> {
 
     /// Writes the normalised form to `sink`.
     fn walk(&self, idents: Idents, sink: &mut impl Sink) {
-        self.walk_nodes(&self.tops, None, &[], idents, None, 0, sink);
+        self.walk_nodes(&self.tops, None, &[], idents, None, None, 0, sink);
     }
 
     /// Writes the `shape` text to `sink` with each identifier leaf written as `write`
     /// says; sort keys stay those of the `shape` text.
     fn walk_writing(&self, write: Write, sink: &mut impl Sink) {
-        self.walk_nodes(&self.tops, None, &[], Idents::Keep, Some(write), 0, sink);
+        self.walk_nodes(
+            &self.tops,
+            None,
+            &[],
+            Idents::Keep,
+            Some(write),
+            None,
+            0,
+            sink,
+        );
+    }
+
+    /// Writes the frame or the blank text to `sink`; sort keys stay those of the
+    /// `shape` text.
+    fn walk_likeness(&self, which: LikenessText, sink: &mut impl Sink) {
+        let tops = &self.tops;
+        self.walk_nodes(tops, None, &[], Idents::Indexed, None, Some(which), 0, sink);
+    }
+
+    /// The literal kind of `node`, if the language lists its kind.
+    fn literal(&self, node: Node) -> Option<&'a Literal> {
+        self.lang
+            .likeness()
+            .literals
+            .iter()
+            .find(|l| l.node == node.kind())
     }
 
     /// The nodes of the definition.
@@ -821,10 +915,38 @@ impl<'a, 't> Walker<'a, 't> {
         self.spent().map(|()| items.items)
     }
 
+    /// The frame or the blank text.
+    pub(crate) fn likeness_text(&self, which: LikenessText) -> Result<String, OverBudget> {
+        let mut text = String::new();
+        self.walk_likeness(which, &mut text);
+        self.spent().map(|()| text)
+    }
+
+    /// The frame's hash and counts, and the runs of `run` items of the blank text.
+    pub(crate) fn likeness(&self, run: usize) -> Result<Likeness, OverBudget> {
+        let config = &self.lang.config;
+        let mut frame = Tally {
+            inner: hasher(&config.name, config.normalization_version, Flavor::Frame),
+            identifiers: 0,
+            values: 0,
+        };
+        self.walk_likeness(LikenessText::Frame, &mut frame);
+        let mut blank = Items::default();
+        self.walk_likeness(LikenessText::Blank, &mut blank);
+        self.spent()?;
+        Ok(Likeness {
+            frame: frame.inner.finalize().into(),
+            runs: run_hashes(&blank.items, run),
+            identifiers: u32::try_from(frame.identifiers).unwrap_or(u32::MAX),
+            values: u32::try_from(frame.values).unwrap_or(u32::MAX),
+        })
+    }
+
     /// Writes `tops` joined by spaces, iteratively so that depth costs no stack.
     /// `parent` and `keep` are those of the node the tops are children of, if any;
     /// `nesting` is how many sort keys are being computed around this walk. With
-    /// `write`, each identifier leaf is written as it says.
+    /// `write`, each identifier leaf is written as it says; with `likeness`, the walk
+    /// writes that text.
     #[allow(clippy::too_many_arguments)]
     fn walk_nodes(
         &self,
@@ -833,12 +955,14 @@ impl<'a, 't> Walker<'a, 't> {
         keep: &[usize],
         idents: Idents,
         write: Option<Write>,
+        likeness: Option<LikenessText>,
         nesting: usize,
         sink: &mut impl Sink,
     ) {
         let mut state = State {
             idents,
             write,
+            likeness,
             holes_written: BTreeSet::new(),
             identifiers: BTreeMap::new(),
         };
@@ -857,13 +981,16 @@ impl<'a, 't> Walker<'a, 't> {
                     return;
                 }
                 if let Some((node, parent)) = open.take() {
-                    frames.push(self.open(node, parent, nesting));
+                    let literals = state.likeness.is_some();
+                    frames.push(self.open(node, parent, nesting, literals));
                 }
                 let Some(frame) = frames.last_mut() else {
                     break;
                 };
                 let Some(&slot) = frame.children.get(frame.next) else {
-                    self.write_gap(frame.from, frame.node.end_byte(), frame.verbatim, sink);
+                    if !frame.literal {
+                        self.write_gap(frame.from, frame.node.end_byte(), frame.verbatim, sink);
+                    }
                     sink.put(")");
                     sink.close_node();
                     frames.pop();
@@ -871,7 +998,9 @@ impl<'a, 't> Walker<'a, 't> {
                 };
                 let child = frame.children[frame.order[frame.next]];
                 frame.next += 1;
-                self.write_gap(frame.from, slot.start_byte(), frame.verbatim, sink);
+                if !frame.literal {
+                    self.write_gap(frame.from, slot.start_byte(), frame.verbatim, sink);
+                }
                 frame.from = slot.end_byte().max(frame.from);
                 open = self.visit(child, Some(frame.node), &frame.keep, true, &mut state, sink);
             }
@@ -879,11 +1008,25 @@ impl<'a, 't> Walker<'a, 't> {
     }
 
     /// The frame of a node whose children are to be written; `parent` is its parent.
-    fn open(&self, node: Node<'t>, parent: Option<Node<'t>>, nesting: usize) -> Frame<'t> {
+    /// With `literals`, a node of a literal kind has only its kept children.
+    fn open(
+        &self,
+        node: Node<'t>,
+        parent: Option<Node<'t>>,
+        nesting: usize,
+        literals: bool,
+    ) -> Frame<'t> {
         let mut cursor = node.walk();
-        let children: Vec<Node<'t>> = node.children(&mut cursor).collect();
+        let mut children: Vec<Node<'t>> = node.children(&mut cursor).collect();
         let keep = self.rules.kept_tokens(node);
-        let order = self.order(node, parent, &children, &keep, nesting);
+        let literal = literals.then(|| self.literal(node)).flatten();
+        let order = match literal {
+            Some(literal) => {
+                children.retain(|c| literal.keep.iter().any(|k| k == c.kind()));
+                (0..children.len()).collect()
+            }
+            None => self.order(node, parent, &children, &keep, nesting),
+        };
         Frame {
             node,
             children,
@@ -892,6 +1035,7 @@ impl<'a, 't> Walker<'a, 't> {
             from: node.start_byte(),
             verbatim: self.is_verbatim(node),
             keep,
+            literal: literal.is_some(),
         }
     }
 
@@ -951,6 +1095,7 @@ impl<'a, 't> Walker<'a, 't> {
             Some(parent),
             keep,
             Idents::Keep,
+            None,
             None,
             nesting + 1,
             &mut key,
@@ -1023,9 +1168,14 @@ impl<'a, 't> Walker<'a, 't> {
                 if n == next {
                     sink.identifier(text);
                 }
+                sink.identifier_written();
                 sink.item();
                 sink.put(space);
-                sink.put(&format!("${n}"));
+                if state.likeness == Some(LikenessText::Blank) {
+                    sink.put("$_");
+                } else {
+                    sink.put(&format!("${n}"));
+                }
                 sink.item_end();
             }
             Step::Source => {
@@ -1065,7 +1215,25 @@ impl<'a, 't> Walker<'a, 't> {
             Step::Node(kind) => {
                 sink.open_node();
                 sink.put(space);
-                if let Some(span) = self.own_spans.get(&node.id())
+                let literal = state.likeness.and_then(|_| self.literal(node));
+                if let Some(literal) = literal {
+                    sink.item();
+                    sink.put("(");
+                    put_kind(node, kind, sink);
+                    sink.put(" @");
+                    sink.item_end();
+                    sink.value_written();
+                    let mut cursor = node.walk();
+                    if node
+                        .children(&mut cursor)
+                        .any(|c| literal.keep.iter().any(|k| k == c.kind()))
+                    {
+                        // Its kept children are written, and it is closed, when its
+                        // frame is.
+                        return Some((node, parent));
+                    }
+                    sink.put(")");
+                } else if let Some(span) = self.own_spans.get(&node.id())
                     && node.child_count() == 0
                     && node.is_named()
                 {
@@ -1292,6 +1460,8 @@ struct State<'s, 'w> {
     idents: Idents,
     /// How the `meaning` walk writes each identifier leaf.
     write: Option<Write<'w>>,
+    /// The frame or the blank text, when the walk writes one.
+    likeness: Option<LikenessText>,
     holes_written: BTreeSet<u32>,
     /// Identifier text to its number, under [`Idents::Indexed`].
     identifiers: BTreeMap<&'s [u8], usize>,

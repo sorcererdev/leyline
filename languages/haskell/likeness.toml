@@ -1,0 +1,16 @@
+# What a literal is, for the frame: a node of a listed kind is one value, written as a
+# mark naming its kind. Node kinds are those of tree-sitter-haskell 0.24.1, where each
+# of these sits in a `literal` node; listing them, not `literal`, keeps an integer and
+# a float different marks. A quasiquote is code, not a value.
+
+[[literals]]
+node = "integer"
+
+[[literals]]
+node = "float"
+
+[[literals]]
+node = "char"
+
+[[literals]]
+node = "string"

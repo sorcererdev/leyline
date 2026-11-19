@@ -1,6 +1,6 @@
 //! One parse of a file, kept so that several questions about its definitions are each
 //! one walk: the normalised text, the `shape` under renames, the identifier table and
-//! the shingles.
+//! the shingles, the frame and the runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -11,7 +11,7 @@ use crate::budget::{Budget, Meter, OverBudget};
 use crate::extract::{DefNodes, FileDefs, extract, fill_trees, parse};
 use crate::hash::Hash;
 use crate::names::{Leaves, Name, Written, names};
-use crate::normalize::{File, Idents, Walker};
+use crate::normalize::{File, Idents, LikenessText, Walker};
 use crate::registry::Language;
 use crate::renames::{Renamer, Renames};
 use crate::similarity::shingle_hashes;
@@ -27,6 +27,23 @@ pub struct ParsedFile<'s> {
     /// The budget the file was parsed under: each later walk runs under a fresh deadline
     /// of its duration.
     budget: Budget,
+}
+
+/// What `dupes` needs of a definition beyond its stored hashes: its own, not its
+/// members'. Computed on demand from the frame and the blank text (see
+/// [`LikenessText`]); never stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Likeness {
+    /// The hash of the frame text, under the flavour `frame`.
+    pub frame: Hash,
+    /// A hash of every `run` consecutive items of the blank text, sorted, with repeats;
+    /// one hash of all its items when it has fewer. Their header is their own, so no
+    /// run is ever one of [`ParsedFile::shingles`].
+    pub runs: Vec<u64>,
+    /// The identifier leaves the skeleton numbers, each occurrence.
+    pub identifiers: u32,
+    /// The literal marks.
+    pub values: u32,
 }
 
 /// One node of a file whose kind is in `binds`: an import statement.
@@ -268,6 +285,21 @@ impl<'s> ParsedFile<'s> {
     pub fn shingles(&self, index: usize) -> Result<Option<Vec<u64>>, OverBudget> {
         let items = self.with_walker(index, &Renames::default(), |w| w.items())?;
         Ok(items.map(|items| shingle_hashes(&items)))
+    }
+
+    /// The frame's hash and counts, and the runs of `run` items (at least 1) of the
+    /// blank text, of definition `index`; see [`Likeness`].
+    pub fn likeness(&self, index: usize, run: usize) -> Result<Option<Likeness>, OverBudget> {
+        self.with_walker(index, &Renames::default(), |w| w.likeness(run))
+    }
+
+    /// The frame or the blank text of definition `index`.
+    pub(crate) fn likeness_text(
+        &self,
+        index: usize,
+        which: LikenessText,
+    ) -> Result<Option<String>, OverBudget> {
+        self.with_walker(index, &Renames::default(), |w| w.likeness_text(which))
     }
 
     /// The identifier leaves of definition `index` other than its own name, in source
@@ -689,7 +721,7 @@ mod tests {
     use super::parse_file;
     use crate::budget::{Budget, OverBudget};
     use crate::names::Written;
-    use crate::normalize::Idents;
+    use crate::normalize::{Idents, LikenessText};
     use crate::registry::{TEST_GRAMMAR, by_name};
     use crate::renames::Renames;
 
@@ -714,6 +746,8 @@ mod tests {
             );
             assert_eq!(p.identifiers(1), Err(OverBudget));
             assert_eq!(p.shingles(1), Err(OverBudget));
+            assert_eq!(p.likeness(1, 5), Err(OverBudget));
+            assert_eq!(p.likeness_text(1, LikenessText::Frame), Err(OverBudget));
             assert_eq!(p.names(1, &[]), Err(OverBudget));
             let keep = &mut |_| Written::Keep;
             assert_eq!(p.meaning_text(1, &[], keep), Err(OverBudget));
