@@ -1,0 +1,71 @@
+# What the probe tree must give (design section 8, plan Task 1). Tab-separated.
+#   together LEVEL a b ...   these and no others are one family, at this level
+#   apart a b                these two are in no family together
+#   unlisted a               in no listed family
+#   section code|tests a     its family is under this heading
+#   inside LEVEL a b ...     within an alike family, these are one exact set at this level
+# Rows at the alike level hold for any threshold from 0.5 to 0.8.
+
+# a verbatim copy
+together	identical	src/verbatim_a.py:merge_rows	src/verbatim_b.py:merge_rows
+# every name changed
+together	names	src/renamed_a.py:total_price	src/renamed_b.py:sum_weight
+# a string and a number changed
+together	values	src/valued_a.py:greet	src/valued_b.py:greet
+# a class copied with its methods renamed: one family, its methods not listed
+together	names	src/klass_a.py:Ledger	src/klass_b.py:Journal
+unlisted	src/klass_a.py:Ledger.__init__
+unlisted	src/klass_a.py:Ledger.post
+unlisted	src/klass_a.py:Ledger.balance
+unlisted	src/klass_b.py:Journal.__init__
+unlisted	src/klass_b.py:Journal.record
+unlisted	src/klass_b.py:Journal.weight
+# the same class with its methods in another order: alike, not exact
+together	alike	src/order_a.py:Queue	src/order_b.py:Queue
+unlisted	src/order_a.py:Queue.push
+unlisted	src/order_b.py:Queue.drain
+# three statements added to thirty
+together	alike	src/added_a.py:load_east	src/added_b.py:load_west
+# one statement removed and one changed
+together	alike	src/changed_a.py:sync_north	src/changed_b.py:sync_south
+# the async form
+together	alike	src/twin_async.py:fetch_all	src/twin_sync.py:fetch_all
+# half the statements different
+apart	src/half_a.py:report_sales	src/half_b.py:report_stock
+# a chain: the first and the last share a third
+apart	src/chain_a.py:step_one	src/chain_c.py:step_three
+# set-up two tools share only because the library asks for it
+apart	src/cli_a.py:add_arguments	src/cli_b.py:add_arguments
+# data: tables of one shape with other values are not copies; equal ones are
+apart	src/table_a.py:RATES	src/table_b.py:LIMITS
+together	identical	src/table_a.py:RATES	src/table_c.py:RATES
+unlisted	src/table_b.py:LIMITS
+apart	src/words_a.py:COLOURS	src/words_b.py:FRUITS
+unlisted	src/words_a.py:COLOURS
+unlisted	src/words_b.py:FRUITS
+apart	src/nums_a.py:PRIMES	src/nums_b.py:SQUARES
+unlisted	src/nums_a.py:PRIMES
+unlisted	src/nums_b.py:SQUARES
+# under the floor: equal and not listed
+unlisted	src/tiny_a.py:ident
+unlisted	src/tiny_b.py:ident
+# where a family is reported
+together	identical	src/helper.py:normalise	tests/test_helper.py:normalise
+section	code	src/helper.py:normalise
+together	identical	tests/test_one.py:test_roundtrip	tests/test_two.py:test_roundtrip
+section	tests	tests/test_one.py:test_roundtrip
+section	code	src/verbatim_a.py:merge_rows
+# not the values level: a flag, a bytes literal, an interpolated expression
+together	alike	src/flag_a.py:run_job	src/flag_b.py:run_job
+together	alike	src/bytes_a.py:encode_frame	src/bytes_b.py:encode_frame
+together	alike	src/interp_a.py:describe	src/interp_b.py:describe
+# the values level: an empty string against a full one
+together	values	src/empty_a.py:join_parts	src/empty_b.py:join_parts
+# a function that calls itself, copied under another name
+together	names	src/recur_a.py:walk_tree	src/recur_b.py:visit_node
+# an exact set inside an alike family
+together	alike	src/inside_a.py:export_rows	src/inside_b.py:export_rows	src/inside_c.py:export_table
+inside	values	src/inside_a.py:export_rows	src/inside_b.py:export_rows
+# the second language
+together	names	hs/NamesA.hs:total	hs/NamesB.hs:summed
+together	values	hs/ValuesA.hs:greeting	hs/ValuesB.hs:greeting

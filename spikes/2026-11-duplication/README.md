@@ -16,3 +16,22 @@ evidence for that section, not as a model for the engine.
 
 Run as `python3 -I script.py ...`. What counts as test code is a guess by path, written
 into each script.
+
+## The probe and the oracle (plan Task 1)
+
+Written before any code of the design, and committed first.
+
+- `probe/`: planted copies and decoys, as `make_probe.py` wrote them. The tree is what
+  the tests read; nothing in it is meant to run.
+- `expected-families.tsv`: what `montjoie dupes` must give for the probe.
+- `oracle.py TREE LISTING [--names]`: which listed Python functions are the same but for
+  names and values, by `ast` and `tokenize`, standard library only. It never imports or
+  runs what it reads, and declines (`?`) where the design does not settle the answer.
+- `probe-listing.tsv`: the listing the expectations imply for the probe's Python
+  functions; `oracle-on-probe.txt` is the oracle's answer to it.
+- `probe.sha256`: the hashes of the expectations and of the oracle as committed.
+
+The oracle was tested by a second reader over two rounds (153 cases of its own making).
+Left as they are: under `data` = 1 a quote character at the end of a triple-quoted
+f-string piece is declined; two spellings of one path through letter case or a symbolic
+link are not caught.
