@@ -221,10 +221,10 @@ definitions equal at the names level.
 $ montjoie dupes
 Outside tests: 3 families, 13 definitions, 251 lines repeated
 alike, 65% or more: 4 copies, 46 to 70 lines, 174 repeated
-  seed/east.py:seed_east
-  seed/north.py:seed_north
-  seed/south.py:seed_south
-  seed/west.py:seed_west
+  importers/east.py:load_east
+  importers/north.py:load_north
+  importers/south.py:load_south
+  importers/west.py:load_west
 same but for names and values: 7 copies, 9 lines, 54 repeated
   sources/a.py:closes_at
   ...
@@ -258,7 +258,7 @@ with each family as
   "level": "alike",
   "likeness": 0.65,
   "lines_repeated": 174,
-  "definitions": [ { "address": "seed/east.py:seed_east", "lines": 70, "size": 512 } ]
+  "definitions": [ { "address": "importers/east.py:load_east", "lines": 70, "size": 512 } ]
 }
 ```
 
