@@ -6,3 +6,5 @@ publish.workspace = true
 
 [dependencies]
 montjoie-lang = { path = "../montjoie-lang" }
+# Probing the lists for alike pairs in parallel.
+rayon = "1.12"

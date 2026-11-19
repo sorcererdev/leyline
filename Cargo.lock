@@ -1415,6 +1415,7 @@ name = "montjoie-dupes"
 version = "0.0.0"
 dependencies = [
  "montjoie-lang",
+ "rayon",
 ]
 
 [[package]]

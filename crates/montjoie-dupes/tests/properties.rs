@@ -195,44 +195,152 @@ fn input_order_does_not_matter() {
     }
 }
 
-#[test]
-fn pairs_equal_brute_force() {
-    let (mut found, mut at_threshold) = (0, 0);
-    for seed in 0..SEEDS {
-        let mut rng = Rng::new(seed);
-        // Short lists over a small alphabet, some empty: many ties, and pairs whose sizes
-        // alone put them exactly at the threshold (3 of 5, 6 of 10) and still reach it.
-        let alphabet = 2 + rng.below(6);
-        let units: Vec<Vec<u64>> = (0..2 + rng.below(40))
-            .map(|_| {
-                let mut r: Vec<u64> = (0..rng.below(11))
-                    .map(|_| rng.below(alphabet) as u64)
-                    .collect();
-                r.sort_unstable();
-                r
-            })
-            .collect();
-        let mut brute = Vec::new();
-        for i in 0..units.len() {
-            for j in i + 1..units.len() {
-                let score = similarity(&units[i], &units[j]);
-                if score >= ALIKE_THRESHOLD {
-                    brute.push((i, j, score));
-                }
-                let (short, long) = (
-                    units[i].len().min(units[j].len()),
-                    units[i].len().max(units[j].len()),
-                );
-                if score == ALIKE_THRESHOLD && short as f64 / long as f64 == ALIKE_THRESHOLD {
-                    at_threshold += 1;
-                }
+/// The pairs of `units` at or above `threshold`, by scoring every pair.
+fn every_pair(units: &[Vec<u64>], threshold: f64) -> Vec<(usize, usize, f64)> {
+    let mut out = Vec::new();
+    for i in 0..units.len() {
+        for j in i + 1..units.len() {
+            let score = similarity(&units[i], &units[j]);
+            if score >= threshold {
+                out.push((i, j, score));
             }
         }
-        found += brute.len();
-        assert_eq!(alike_pairs(&units, ALIKE_THRESHOLD), brute, "seed {seed}");
     }
-    assert!(found >= 1000, "only {found} pairs");
-    assert!(at_threshold >= 20, "only {at_threshold} pairs at the bound");
+    out
+}
+
+/// `base` with about one element in `1 / every` replaced, dropped or added.
+fn mutated(rng: &mut Rng, base: &[u64], every: usize, alphabet: usize) -> Vec<u64> {
+    let mut r: Vec<u64> = Vec::new();
+    for &v in base {
+        match rng.below(every * 3) {
+            0 => r.push(rng.below(alphabet) as u64),
+            1 => {}
+            2 => r.extend([v, rng.below(alphabet) as u64]),
+            _ => r.push(v),
+        }
+    }
+    r.sort_unstable();
+    r
+}
+
+/// Short lists over a small alphabet, some empty: many ties, and many pairs exactly at
+/// a threshold.
+fn short_lists(rng: &mut Rng) -> Vec<Vec<u64>> {
+    let alphabet = 2 + rng.below(6);
+    (0..2 + rng.below(40))
+        .map(|_| {
+            let mut r: Vec<u64> = (0..rng.below(11))
+                .map(|_| rng.below(alphabet) as u64)
+                .collect();
+            r.sort_unstable();
+            r
+        })
+        .collect()
+}
+
+/// Longer lists over a larger alphabet, in families of near copies: most pairs share
+/// little, so the filters drop them, and some sit near any threshold.
+fn long_lists(rng: &mut Rng) -> Vec<Vec<u64>> {
+    let alphabet = 50 + rng.below(400);
+    let mut out = Vec::new();
+    for _ in 0..1 + rng.below(8) {
+        let mut base: Vec<u64> = (0..10 + rng.below(50))
+            .map(|_| rng.below(alphabet) as u64)
+            .collect();
+        base.sort_unstable();
+        for _ in 0..1 + rng.below(6) {
+            let every = 1 + rng.below(8);
+            out.push(mutated(rng, &base, every, alphabet));
+        }
+    }
+    // In no particular order.
+    for i in (1..out.len()).rev() {
+        out.swap(i, rng.below(i + 1));
+    }
+    out
+}
+
+#[test]
+fn pairs_equal_brute_force() {
+    let thresholds = [
+        ALIKE_THRESHOLD,
+        1.0,
+        0.9,
+        0.75,
+        0.7,
+        0.5,
+        1.0 / 3.0,
+        0.3,
+        0.05,
+    ];
+    let (mut found, mut at_threshold, mut at_bound) = (0, 0, 0);
+    for seed in 0..SEEDS {
+        let mut rng = Rng::new(seed);
+        for units in [short_lists(&mut rng), long_lists(&mut rng)] {
+            for &t in &thresholds {
+                let brute = every_pair(&units, t);
+                found += brute.len();
+                for &(i, j, score) in &brute {
+                    let (a, b) = (units[i].len(), units[j].len());
+                    if score == t {
+                        at_threshold += 1;
+                        // Its sizes alone put it at the threshold (3 of 5, 6 of 10).
+                        if a.min(b) as f64 / a.max(b) as f64 == t {
+                            at_bound += 1;
+                        }
+                    }
+                }
+                assert_eq!(alike_pairs(&units, t), brute, "seed {seed}, threshold {t}");
+            }
+        }
+    }
+    assert!(found >= 10_000, "only {found} pairs");
+    assert!(
+        at_threshold >= 500,
+        "only {at_threshold} pairs at a threshold"
+    );
+    assert!(
+        at_bound >= 100,
+        "only {at_bound} pairs at the bound of their sizes"
+    );
+}
+
+/// 3,500 distinct units of 150 to 250 runs each, and the pairs planted among them.
+fn many_units() -> (Vec<Vec<u64>>, Vec<(usize, usize)>) {
+    let mut rng = Rng::new(3500);
+    let alphabet = 5000;
+    let mut units: Vec<Vec<u64>> = (0..3500)
+        .map(|_| {
+            let mut r: Vec<u64> = (0..150 + rng.below(101))
+                .map(|_| rng.below(alphabet) as u64)
+                .collect();
+            r.sort_unstable();
+            r
+        })
+        .collect();
+    // Forty near copies: one in about twenty runs changed.
+    let mut planted = Vec::new();
+    for k in 0..40 {
+        let (from, to) = (k * 80, k * 80 + 40);
+        units[to] = mutated(&mut rng, &units[from], 20, alphabet);
+        planted.push((from, to));
+    }
+    (units, planted)
+}
+
+#[test]
+fn three_thousand_five_hundred_distinct_units_in_seconds() {
+    let (units, planted) = many_units();
+    let start = Instant::now();
+    let pairs = alike_pairs(&units, ALIKE_THRESHOLD);
+    let took = start.elapsed();
+    println!("alike_pairs on 3,500 units of 150 to 250 runs: {took:?}");
+    // Random lists of this size share a few runs: the planted pairs, and only they.
+    let found: Vec<(usize, usize)> = pairs.iter().map(|&(i, j, _)| (i, j)).collect();
+    assert_eq!(found, planted);
+    // About 0.1 s in a release build, 1 s in a debug one; scoring every pair took 4 s.
+    assert!(took.as_secs_f64() < 3.0, "{took:?}");
 }
 
 #[test]
