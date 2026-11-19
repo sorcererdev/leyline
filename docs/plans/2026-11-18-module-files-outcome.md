@@ -144,7 +144,7 @@ occurs on httpx; the oracle's verdict shows none on the Django project.
 ## Left for the owner
 
 - **The base-directory rule replaces the approved "from the root only".** It was
-  reported when it was made; it stands unless reversed.
+  reported when it was made. **Accepted by the owner on 19 November.**
 - **Script-style imports from inside a package** (first item above). The alternative is
   to look, for a name the index does not mark as standard library, in every directory
   above the importing file as before. It brings those references back and, with them,
