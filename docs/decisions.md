@@ -134,8 +134,8 @@ from it.
   directory above the importing file, which gives an uninstalled package a sibling's
   file: a missing edge was preferred to a wrong one.
 
-Waiting for the owner, from that outcome: the base-directory rule, which reverses an
-approved call and stands unless reversed.
+The base-directory rule, which reversed an approved call, was accepted by the owner on
+19 November. Nothing from that outcome is waiting.
 
 ## Proposed, not yet confirmed
 
