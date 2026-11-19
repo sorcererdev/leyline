@@ -266,7 +266,7 @@ two or more are listed together, one step further in, under a line that gives th
 level:
 
 ```console
-alike, 83% or more: 6 copies, 28 to 36 lines, 160 repeated
+alike, 83% or more: 6 copies, 36 lines, 180 repeated
   same but for names and values:
     httpx/_client.py:AsyncClient.patch
     httpx/_client.py:AsyncClient.post
