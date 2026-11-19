@@ -246,18 +246,49 @@ pub struct UnattributedJson {
     pub resolves_differently: bool,
 }
 
-#[derive(Serialize)]
-pub struct DupeGroupJson {
-    pub tree: String,
-    pub size: u64,
-    pub definitions: Vec<String>,
-}
-
+/// `dupes --json` (design 6.7).
 #[derive(Serialize)]
 pub struct DupesJson {
     pub commit: String,
-    pub groups: Vec<DupeGroupJson>,
-    pub items_duplicated: u64,
+    pub code: DupeSectionJson,
+    pub tests: DupeSectionJson,
+}
+
+/// The families under one heading.
+#[derive(Serialize)]
+pub struct DupeSectionJson {
+    pub families: Vec<DupeFamilyJson>,
+    pub definitions: usize,
+    pub lines_repeated: u64,
+}
+
+#[derive(Serialize)]
+pub struct DupeFamilyJson {
+    /// `identical`, `names`, `values` or `alike`.
+    pub level: &'static str,
+    /// For an alike family only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likeness: Option<f64>,
+    pub lines_repeated: u64,
+    pub definitions: Vec<DupeDefJson>,
+}
+
+#[derive(Serialize)]
+pub struct DupeDefJson {
+    pub address: String,
+    pub lines: u32,
+    /// The whole size, in items.
+    pub size: u64,
+    /// In an alike family, for a member of an exact set with others of the family.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exact: Option<DupeExactJson>,
+}
+
+#[derive(Serialize)]
+pub struct DupeExactJson {
+    /// The same for the members of one set, from 1.
+    pub set: u32,
+    pub level: &'static str,
 }
 
 #[derive(Serialize)]

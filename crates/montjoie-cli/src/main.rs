@@ -138,14 +138,17 @@ enum Command {
               value_parser = clap::value_parser!(u64).range(1..))]
         indexer_budget: u64,
     },
-    /// List exact copies of definitions at a revision.
+    /// List copies and near copies of definitions at a revision.
     Dupes {
-        /// Only groups with a member in this file or under this directory, relative to
-        /// the directory the command runs from (`-C DIR`, or the current directory).
+        /// Only families with a member in this file or under this directory, relative
+        /// to the directory the command runs from (`-C DIR`, or the current directory).
         path: Option<String>,
         /// The revision to read.
         #[arg(long, default_value = "HEAD")]
         at: String,
+        /// The loosest level reported.
+        #[arg(long, value_enum, default_value = "alike")]
+        level: dupes::LevelArg,
         /// Write JSON.
         #[arg(long)]
         json: bool,
@@ -419,9 +422,12 @@ fn run(cli: Cli) -> Result<String, Failure> {
             });
             diff::run(&Env::new(&cli)?, a, b, *all, *json, deps.as_ref())
         }
-        Command::Dupes { path, at, json } => {
-            dupes::run(&Env::new(&cli)?, path.as_deref(), at, *json)
-        }
+        Command::Dupes {
+            path,
+            at,
+            level,
+            json,
+        } => dupes::run(&Env::new(&cli)?, path.as_deref(), at, *level, *json),
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&cli))?;
             doctor::run(&repo, &store_path(&cli, &repo), *json)

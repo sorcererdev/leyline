@@ -1,37 +1,56 @@
-//! `montjoie dupes`.
+//! `montjoie dupes`: families of copies at a revision, at four levels (design 6.7).
 
-use std::collections::{BTreeMap, BTreeSet};
-
+use montjoie_dupes::{
+    ALIKE_RUN, Def, Family, GatherError, Level, Member, Params, Section, definitions, report,
+    whole_sizes,
+};
+use montjoie_history::Error;
 use montjoie_history::params::DUPES_MIN_SIZE;
-use montjoie_history::{DefAt, lineages_at};
-use montjoie_lang::{address, whole_sizes};
 
 use crate::defs::{repo_path, within};
 use crate::index::index_revs;
-use crate::render::{DupeGroupJson, DupesJson, clean, json};
+use crate::render::{
+    DupeDefJson, DupeExactJson, DupeFamilyJson, DupeSectionJson, DupesJson, clean, json,
+};
 use crate::{Env, Failure};
 
-/// A set of definitions with one `tree`, listed by address.
-struct Group<'a> {
-    /// The whole size of each copy: its own size and everything inside it.
-    size: u64,
-    /// Address, definition, and whether a container of it is itself in a group.
-    members: Vec<(String, &'a DefAt, bool)>,
+/// `--level`: the loosest level reported.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum LevelArg {
+    Identical,
+    Names,
+    Values,
+    Alike,
 }
 
-impl Group<'_> {
-    /// The items that the copies repeat: `size * (copies - 1)`, where the copies inside
-    /// grouped containers count as one (their containers' groups already count them).
-    fn duplicated(&self) -> u64 {
-        let nested = self.members.iter().filter(|m| m.2).count();
-        let copies = self.members.len() - nested + usize::from(nested > 0);
-        self.size * (copies as u64 - 1)
+impl From<LevelArg> for Level {
+    fn from(l: LevelArg) -> Level {
+        match l {
+            LevelArg::Identical => Level::Identical,
+            LevelArg::Names => Level::Names,
+            LevelArg::Values => Level::Values,
+            LevelArg::Alike => Level::Alike,
+        }
     }
 }
 
-/// `1 item` or `1,204 items`.
-fn count_items(n: u64) -> String {
-    format!("{} item{}", thousands(n), if n == 1 { "" } else { "s" })
+/// A level as the JSON names it.
+fn key(level: Level) -> &'static str {
+    match level {
+        Level::Identical => "identical",
+        Level::Names => "names",
+        Level::Values => "values",
+        Level::Alike => "alike",
+    }
+}
+
+/// An exact level as the report says it.
+fn label(level: Level) -> &'static str {
+    match level {
+        Level::Identical => "identical",
+        Level::Names => "same but for names",
+        Level::Values | Level::Alike => "same but for names and values",
+    }
 }
 
 /// `n` with `,` between groups of three digits.
@@ -47,133 +66,159 @@ fn thousands(n: u64) -> String {
     out
 }
 
-/// `1 word` or `n words`.
-fn count(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+/// `1 line` or `1,204 lines`.
+fn count(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n), if n == 1 { one } else { many })
 }
 
-/// The groups of exact copies among `defs` (sorted by path, index), ordered. A group
-/// whose every member is inside a grouped container is left out: that container's group
-/// says it.
-fn groups(defs: &[DefAt]) -> Vec<Group<'_>> {
-    // Whole sizes, a file at a time: `defs` holds each file's definitions together, in
-    // index order.
-    let mut whole: BTreeMap<(&str, u32), u64> = BTreeMap::new();
-    for file in defs.chunk_by(|a, b| a.path == b.path) {
-        let sizes = whole_sizes(file.iter().map(|d| &d.def));
-        whole.extend(
-            file.iter()
-                .zip(sizes)
-                .map(|(d, size)| ((d.path.as_str(), d.index), size)),
-        );
-    }
-    let mut by_tree: BTreeMap<(String, &str), Vec<&DefAt>> = BTreeMap::new();
-    for d in defs {
-        if d.def.kind != "module" && whole[&(d.path.as_str(), d.index)] >= u64::from(DUPES_MIN_SIZE)
-        {
-            by_tree
-                .entry((d.def.tree.to_hex(), d.def.kind.as_str()))
-                .or_default()
-                .push(d);
+/// The failure of a gather, a budget said as the index says it.
+fn gather_failure(e: GatherError, env: &Env) -> Failure {
+    match e {
+        GatherError::History(e) => e.into(),
+        GatherError::OverBudget { path } => Error::OverBudget {
+            path,
+            seconds: env.options.file_budget_seconds,
         }
+        .into(),
+        e @ GatherError::Differs { .. } => e.into(),
     }
-    by_tree.retain(|_, v| v.len() >= 2);
-    let grouped: BTreeSet<(&str, u32)> = by_tree
-        .values()
-        .flatten()
-        .map(|d| (d.path.as_str(), d.index))
-        .collect();
-    let by_place: BTreeMap<(&str, u32), &DefAt> = defs
-        .iter()
-        .map(|d| ((d.path.as_str(), d.index), d))
-        .collect();
-    // Whether a container, at any depth, is in a group.
-    let inside_group = |d: &DefAt| {
-        let mut up = d.def.parent;
-        while let Some(i) = up {
-            if grouped.contains(&(d.path.as_str(), i)) {
-                return true;
-            }
-            up = by_place
-                .get(&(d.path.as_str(), i))
-                .and_then(|p| p.def.parent);
-        }
-        false
-    };
-    let mut out: Vec<Group> = by_tree
-        .into_values()
-        .map(|v| {
-            let size = whole[&(v[0].path.as_str(), v[0].index)];
-            let mut members: Vec<(String, &DefAt, bool)> = v
-                .into_iter()
-                .map(|d| (address(&d.path, &d.def.name), d, inside_group(d)))
-                .collect();
-            members.sort_by(|a, b| a.0.cmp(&b.0));
-            Group { size, members }
-        })
-        .filter(|g| g.members.iter().any(|m| !m.2))
-        .collect();
-    out.sort_by(|a, b| {
-        b.duplicated()
-            .cmp(&a.duplicated())
-            .then_with(|| a.members[0].0.cmp(&b.members[0].0))
-    });
-    out
 }
 
-pub fn run(env: &Env, path: Option<&str>, at: &str, as_json: bool) -> Result<String, Failure> {
+pub fn run(
+    env: &Env,
+    path: Option<&str>,
+    at: &str,
+    level: LevelArg,
+    as_json: bool,
+) -> Result<String, Failure> {
     let wanted = path.map(|p| repo_path(env, p)).transpose()?;
     let commit = env.repo.resolve(at)?;
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[at.to_string()])?;
-    let defs: Vec<DefAt> = lineages_at(&env.repo, &store, &commit, &env.options)?
-        .into_iter()
-        .map(|t| t.def)
-        .collect();
+    let defs = definitions(&env.repo, &store, &commit, &env.options, ALIKE_RUN)
+        .map_err(|e| gather_failure(e, env))?;
+    // The path of each file is the address of its module, its first definition.
+    let mut paths: Vec<&str> = Vec::new();
+    for d in defs.iter().filter(|d| d.index == 0) {
+        paths.resize(d.file as usize + 1, "");
+        paths[d.file as usize] = &d.address;
+    }
     let under = |p: &str| wanted.as_deref().is_none_or(|w| within(p, w));
     if let Some(path) = path
-        && !defs.iter().any(|d| under(&d.path))
+        && !paths.iter().any(|p| under(p))
     {
         eprintln!("montjoie: no indexed file matches {}", clean(path));
     }
-    let mut found = groups(&defs);
-    found.retain(|g| g.members.iter().any(|(_, d, _)| under(&d.path)));
-    let items: u64 = found.iter().map(Group::duplicated).sum();
-
-    if as_json {
-        return Ok(json(&DupesJson {
-            commit: commit.0.to_hex(),
-            groups: found
-                .iter()
-                .map(|g| DupeGroupJson {
-                    tree: g.members[0].1.def.tree.to_hex(),
-                    size: g.size,
-                    definitions: g.members.iter().map(|(a, _, _)| a.clone()).collect(),
+    let found = report(&defs, level.into(), &Params::new(u64::from(DUPES_MIN_SIZE)));
+    // The families with a member under `PATH`, counted again.
+    let kept = |s: Section| {
+        Section::of(
+            s.families
+                .into_iter()
+                .filter(|f| {
+                    f.members
+                        .iter()
+                        .any(|m| under(paths[defs[m.def].file as usize]))
                 })
                 .collect(),
-            items_duplicated: items,
+        )
+    };
+    let (code, tests) = (kept(found.code), kept(found.tests));
+
+    if as_json {
+        let whole = whole_sizes(&defs);
+        let section = |s: &Section| DupeSectionJson {
+            families: s
+                .families
+                .iter()
+                .map(|f| DupeFamilyJson {
+                    level: key(f.level),
+                    likeness: f.likeness,
+                    lines_repeated: f.lines_repeated,
+                    definitions: f
+                        .members
+                        .iter()
+                        .map(|m| DupeDefJson {
+                            address: defs[m.def].address.clone(),
+                            lines: defs[m.def].lines,
+                            size: whole[m.def],
+                            exact: m.exact.map(|(set, level)| DupeExactJson {
+                                set,
+                                level: key(level),
+                            }),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            definitions: s.definitions,
+            lines_repeated: s.lines_repeated,
+        };
+        return Ok(json(&DupesJson {
+            commit: commit.0.to_hex(),
+            code: section(&code),
+            tests: section(&tests),
         })?);
     }
     let mut out = String::new();
-    for g in &found {
-        out.push_str(&format!(
-            "{} copies, size {}  {}\n",
-            g.members.len(),
-            g.size,
-            &g.members[0].1.def.tree.to_hex()[..12]
-        ));
-        for (a, _, _) in &g.members {
-            out.push_str(&format!("  {}\n", clean(a)));
+    write_section(&mut out, "Outside tests", &code, &defs);
+    write_section(&mut out, "Tests", &tests, &defs);
+    Ok(out)
+}
+
+/// A heading and its families.
+fn write_section(out: &mut String, heading: &str, s: &Section, defs: &[Def]) {
+    out.push_str(&format!(
+        "{heading}: {}, {}, {} repeated\n",
+        count(s.families.len() as u64, "family", "families"),
+        count(s.definitions as u64, "definition", "definitions"),
+        count(s.lines_repeated, "line", "lines"),
+    ));
+    for f in &s.families {
+        write_family(out, f, defs);
+    }
+}
+
+/// A family's line and its members: in an alike family, each exact set of two or more
+/// first, under its level and one step further in, then the others.
+fn write_family(out: &mut String, f: &Family, defs: &[Def]) {
+    let level = match f.likeness {
+        // Rounded down, so that "or more" holds.
+        Some(likeness) if f.level == Level::Alike => {
+            format!("alike, {}% or more", (likeness * 100.0).floor() as u64)
+        }
+        _ => label(f.level).to_string(),
+    };
+    let lines: Vec<u64> = f
+        .members
+        .iter()
+        .map(|m| u64::from(defs[m.def].lines))
+        .collect();
+    let min = lines.iter().copied().min().unwrap_or(0);
+    let max = lines.iter().copied().max().unwrap_or(0);
+    let lines = if min == max {
+        count(min, "line", "lines")
+    } else {
+        format!("{} to {} lines", thousands(min), thousands(max))
+    };
+    out.push_str(&format!(
+        "{level}: {} copies, {lines}, {} repeated\n",
+        thousands(f.members.len() as u64),
+        thousands(f.lines_repeated),
+    ));
+    let address = |m: &Member| clean(&defs[m.def].address);
+    // Sets are numbered in the order of their first members.
+    let mut sets: Vec<(u32, Level)> = f.members.iter().filter_map(|m| m.exact).collect();
+    sets.sort_unstable();
+    sets.dedup();
+    for set in sets {
+        out.push_str(&format!("  {}:\n", label(set.1)));
+        for m in f.members.iter().filter(|m| m.exact == Some(set)) {
+            out.push_str(&format!("    {}\n", address(m)));
         }
     }
-    let copies: usize = found.iter().map(|g| g.members.len()).sum();
-    out.push_str(&format!(
-        "{}, {}, {} duplicated\n",
-        count(found.len(), "group"),
-        count(copies, "definition"),
-        count_items(items)
-    ));
-    Ok(out)
+    for m in f.members.iter().filter(|m| m.exact.is_none()) {
+        out.push_str(&format!("  {}\n", address(m)));
+    }
 }
 
 #[cfg(test)]

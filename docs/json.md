@@ -644,38 +644,68 @@ The human output has a line for each: `repository: PATH`, `store: STATE (PATH)`,
 `dependency file: STATE (PATH)`, then `LANGUAGE: no indexer`, `LANGUAGE: INDEXER found
 at PATH, version V` or `LANGUAGE: INDEXER REASON`.
 
-## `montjoie dupes [PATH] [--at REV] --json`
+## `montjoie dupes [PATH] [--at REV] [--level LEVEL] --json`
 
-Indexes the history reachable from `REV` (default `HEAD`), then lists the groups of
-exact copies at it. A group is two or more definitions with the same `tree`, of the same
-kind, none of them a module, each of at least 20 items. `size` is a definition's whole
-size: its own `size` (as in `defs`) plus the whole size of every definition inside it, at
-any depth. A group whose every definition is inside a container that is itself in a group
-is not listed; otherwise all its definitions are. `PATH` is read as for `defs` and keeps
-the groups with at least one definition under it; a `PATH` that
-matches no indexed file writes the same line to stderr and gives an empty `groups`.
+Indexes the history reachable from `REV` (default `HEAD`), parses the files at it, then
+lists the families of copies at it, as the human report does (see the README): two or
+more definitions of the same kind, none of them a module, each of a whole size of at
+least 20 items, at the levels `identical`, `names` (the same but for names), `values`
+(the same but for names and values) and `alike`. `--level` is the loosest level
+reported, `alike` by default; it is applied before families are formed. A file whose
+parse does not give the definitions the store has for it, or that runs over the file
+budget, is an error naming it, and nothing is written to stdout. For the README's
+example, with two of its four families shown:
 
 ```json
 {
   "commit": "<full commit id>",
-  "groups": [
-    {
-      "tree": "<64 hex digits>",
-      "size": 41,
-      "definitions": [
-        "src/importers/north.py:parse_row",
-        "src/importers/south.py:parse_row"
-      ]
-    }
-  ],
-  "items_duplicated": 41
+  "code": {
+    "families": [
+      {
+        "level": "alike",
+        "likeness": 0.9105691056910569,
+        "lines_repeated": 32,
+        "definitions": [
+          { "address": "importers/east.py:load_east", "lines": 32, "size": 240 },
+          { "address": "importers/west.py:load_west", "lines": 35, "size": 261 }
+        ]
+      },
+      {
+        "level": "identical",
+        "lines_repeated": 7,
+        "definitions": [
+          { "address": "src/east.py:merge_rows", "lines": 7, "size": 39 },
+          { "address": "src/far.py:merge_rows", "lines": 7, "size": 39 }
+        ]
+      }
+    ],
+    "definitions": 8,
+    "lines_repeated": 53
+  },
+  "tests": { "families": [], "definitions": 0, "lines_repeated": 0 }
 }
 ```
 
-`groups` are ordered by `size * (copies - 1)`, largest first, then by the first address;
-`definitions` are in address order. `copies` is the number of definitions, with those
-inside a grouped container counted as one in all (their container's group already counts
-them). `items_duplicated` is the sum of `size * (copies - 1)` over `groups`.
+- `code` holds the families with a member outside test code, `tests` those whose every
+  member is test code: a file the language's `tests.toml` names. Both are always
+  present. Each has its `families`, `definitions` (the members of its families) and
+  `lines_repeated` (theirs, summed).
+- A family's `level` is `identical`, `names`, `values` or `alike`. `likeness` is present
+  for `alike` only: the lowest likeness between two of its members, from 0.6 to 1.
+- `lines_repeated` is the lines of its members less its longest member, the members that
+  lie inside a member of another family counting as one, the longest of them. A family
+  whose every member lies inside a member of another family is not listed.
+- `definitions` are in address order. `lines` is `end_line - start_line + 1`; `size` is
+  the whole size in items: the definition's own `size` (as in `defs`) and that of every
+  definition inside it, at any depth.
+- In an `alike` family, a definition that is in an exact set with others of the family
+  also has `"exact": { "set": 1, "level": "values" }`: `set` is the same number for the
+  members of one set, numbered from 1 in the order of their first members, and `level` is
+  the set's, `identical`, `names` or `values`. It is absent everywhere else.
+- Families are ordered by `lines_repeated`, largest first, then by the first address.
+  `PATH` is read as for `defs` and keeps the families with at least one definition under
+  it, and the counts are of what is kept; a `PATH` that matches no indexed file writes
+  the same line to stderr and gives empty `families`.
 
 ## Hash input
 

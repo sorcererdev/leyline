@@ -1,7 +1,8 @@
 //! Families of copies among the definitions of one revision, at four levels: identical,
 //! the same but for names, the same but for names and values, and alike.
 //!
-//! Plain values in, families out: this crate reads no file and no store.
+//! Plain values in, families out; [`definitions`] reads them from the store and a parse
+//! of each file.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -10,10 +11,12 @@ use montjoie_lang::Hash;
 
 mod alike;
 mod exact;
+mod gather;
 mod report;
 
 pub use alike::alike_pairs;
 pub use exact::{ExactSet, exact_sets, mostly_values, whole_sizes};
+pub use gather::{GatherError, definitions, definitions_with, join};
 pub use report::{Family, Member, Report, Section, report};
 
 /// How many consecutive items of a blank text make one run.

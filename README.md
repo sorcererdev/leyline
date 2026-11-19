@@ -194,29 +194,57 @@ Formatting, comments and docs only: 1 file
 Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
 ```
 
-`montjoie dupes [PATH]` (`--at REV`) lists exact copies at a revision: definitions with
-the same `tree` (the same code all the way down, members included), of the same kind, at
-least 20 items long, not modules. A definition's size here is its whole size: its own
-items and everything inside it. It indexes the history first. A group whose copies all lie
-inside copied containers is not listed, so an identical class is one group, not one per
-method; a group that also has a copy outside such containers lists them all. Groups come
-largest first (items repeated: size times copies less one, copies inside copied containers
-counting as one); the number after `size` is the length of one copy, then the first 12 hex
-digits of the `tree`. `PATH` keeps the groups with a copy under it, read as `defs` reads
-it. The last line is always printed. For a repository with a function copied into three
-files and another copied into two:
+`montjoie dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a
+revision: two or more definitions of the same kind, not modules, each at least 20 items
+long counting everything inside it. It indexes the history first, then parses the files
+of the revision under the same ignore file and file budget; a file whose parse does not
+give the definitions the store has, or that runs over the budget, stops it with the
+file's path and no report. A family is at one of four levels, each line saying which:
+
+- `identical`: the same code all the way down, members included;
+- `same but for names`: identical once every identifier is numbered in order;
+- `same but for names and values`: identical once literal values are blanked too (a
+  definition that is mostly values, such as a table of constants, stops at names);
+- `alike, P% or more`: definitions of at least 50 items whose runs of five blanked items
+  are shared at a likeness of at least 0.6, every pair of the family at `P`% or more.
+
+`--level` is the loosest level reported: `identical`, `names`, `values` or `alike`, the
+default; it is applied before families are formed, so `--level identical` lists only
+exact copies. In an alike family, the members that are also exact copies of one another
+are listed together under their level, four spaces in; the others follow, two spaces in.
+
+A family's line gives its copies, their lines (`7 lines`, or `32 to 35 lines` when they
+differ) and its lines repeated: the lines of its members less its longest member. A
+family whose every member lies inside a member of another family is not listed, so an
+identical class is one family, not one per method; one that also has a member outside
+lists them all, and its members inside other families count as one, the longest. Families
+come by lines repeated, largest first, then by first address. Test code, the files that a
+language's `tests.toml` names (for Python, `tests/` and `test/` directories, `test_*.py`,
+`*_test.py`, `tests.py`, `conftest.py`), is reported apart: a family whose every member is
+test code is under `Tests`, any other under `Outside tests`. Both headings are always
+printed, each with its families, definitions and lines repeated. `PATH` keeps the
+families with a member under it, read as `defs` reads it, and the headings count what is
+kept. For a repository with a function copied verbatim, one copied with its names
+changed, one with a string changed, and a 30-statement function copied with three
+statements added:
 
 ```console
 $ montjoie dupes
-indexed history: 1 commits (1 processed, 0 already done), 10 events
-2 copies, size 78  dece3be63ac9
+indexed history: 1 commits (1 processed, 0 already done), 16 events
+Outside tests: 4 families, 8 definitions, 53 lines repeated
+alike, 91% or more: 2 copies, 32 to 35 lines, 32 repeated
+  importers/east.py:load_east
+  importers/west.py:load_west
+identical: 2 copies, 7 lines, 7 repeated
   src/east.py:merge_rows
   src/far.py:merge_rows
-3 copies, size 33  d70db7a4edcb
+same but for names: 2 copies, 7 lines, 7 repeated
   src/north.py:parse_row
-  src/south.py:parse_row
-  src/west.py:parse_row
-2 groups, 5 definitions, 144 items duplicated
+  src/south.py:read_row
+same but for names and values: 2 copies, 7 lines, 7 repeated
+  src/orders.py:describe
+  src/sales.py:describe
+Tests: 0 families, 0 definitions, 0 lines repeated
 ```
 
 `montjoie doctor` says what montjoie finds, and creates and changes nothing: the

@@ -13,6 +13,8 @@ mod common;
 use std::path::Path;
 
 use common::run_in;
+use montjoie_dupes::{ALIKE_RUN, Level, Params, definitions_with, report};
+use montjoie_history::params::DUPES_MIN_SIZE;
 use montjoie_history::{Options, Repo, index_history};
 use montjoie_lang::{Language, analyze};
 use montjoie_store::{Oid, SqliteStore, Store};
@@ -69,8 +71,8 @@ fn history() -> (TestRepo, Vec<String>, Vec<(String, String)>) {
 
 /// The store a binary with the old data files left at `path`: each blob's definitions
 /// as `old` extracts them, recorded under `old`'s fingerprint, and the history indexed
-/// with those definitions in the cache.
-fn store_built_under(old: &Language, path: &Path, r: &TestRepo, blobs: &[(String, String)]) {
+/// with those definitions in the cache. Gives the number of commits processed.
+fn store_built_under(old: &Language, path: &Path, r: &TestRepo, blobs: &[(String, String)]) -> u32 {
     let languages: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
         .iter()
         .map(|l| {
@@ -95,7 +97,7 @@ fn store_built_under(old: &Language, path: &Path, r: &TestRepo, blobs: &[(String
     let repo = Repo::discover(r.path()).unwrap();
     let head = repo.resolve("HEAD").unwrap();
     let summary = index_history(&repo, &mut store, &[head], &Options::default()).unwrap();
-    assert_eq!(summary.processed, 3);
+    summary.processed
 }
 
 #[test]
@@ -128,7 +130,7 @@ fn a_store_built_under_other_language_data_answers_as_a_fresh_one() {
     for (n, args) in commands.iter().enumerate() {
         let fresh = run_in(&dir.path().join(format!("fresh{n}.db")), &r, args, 0);
         let stale = dir.path().join(format!("stale{n}.db"));
-        store_built_under(&old, &stale, &r, &blobs);
+        assert_eq!(store_built_under(&old, &stale, &r, &blobs), 3);
         let answer = run_in(&stale, &r, args, 0);
         assert_eq!(answer.stdout, fresh.stdout, "{args:?}");
         assert_eq!(answer.stderr, fresh.stderr, "{args:?}");
@@ -169,4 +171,69 @@ fn a_store_built_under_the_same_language_data_is_kept() {
         let warm = run_in(&store, &r, &["index"], 0).stderr;
         assert!(warm.contains("(0 processed, 3 already done)"), "{warm}");
     }
+}
+
+/// `dupes` for a language with no `likeness.toml` and no `tests.toml`: no literal is a
+/// value and no file is test code, so a copy under `tests/` is reported as code, and a
+/// copy with one number changed is no copy at the values level.
+#[test]
+fn dupes_runs_for_a_language_with_no_likeness_or_tests_data() {
+    let old: &'static Language = Box::leak(Box::new(old_language()));
+    assert!(old.test_paths().is_empty());
+    let (r, _, blobs) = history();
+    r.write("tests/test_c.py", TOTAL);
+    r.write("d.py", TOTAL.replace("result = 0", "result = 1"));
+    r.commit("c3");
+    let mut blobs = blobs;
+    for path in ["tests/test_c.py", "d.py"] {
+        let blob = r.git(&["rev-parse", &format!("HEAD:{path}")]);
+        let contents = std::fs::read_to_string(r.path().join(path)).unwrap();
+        blobs.push((blob, contents));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    assert_eq!(store_built_under(old, &path, &r, &blobs), 4);
+    let languages: Vec<(&str, u32, [u8; 32])> = montjoie_lang::all()
+        .iter()
+        .map(|l| {
+            let data = if l.name == old.name {
+                old.data_fingerprint()
+            } else {
+                l.data_fingerprint()
+            };
+            (l.name, l.config.normalization_version, data)
+        })
+        .collect();
+    let store = SqliteStore::open(&path, &languages).unwrap();
+    let repo = Repo::discover(r.path()).unwrap();
+    let head = repo.resolve("HEAD").unwrap();
+    let defs = definitions_with(
+        &repo,
+        &store,
+        &head,
+        &Options::default(),
+        ALIKE_RUN,
+        &|name| (name == old.name).then_some(old),
+    )
+    .unwrap();
+    assert!(defs.iter().all(|d| !d.test));
+    assert!(defs.iter().any(|d| d.kind == "routine"));
+    let found = report(&defs, Level::Alike, &Params::new(u64::from(DUPES_MIN_SIZE)));
+    assert!(found.tests.families.is_empty());
+    let families: Vec<(Level, Vec<&str>)> = found
+        .code
+        .families
+        .iter()
+        .map(|f| {
+            let members = f.members.iter().map(|m| defs[m.def].address.as_str());
+            (f.level, members.collect())
+        })
+        .collect();
+    assert_eq!(
+        families,
+        [(
+            Level::Identical,
+            vec!["a.py:total", "c.py:total", "tests/test_c.py:total"]
+        )]
+    );
 }

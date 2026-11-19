@@ -1187,30 +1187,22 @@ fn class_of(methods: &[(&str, usize)]) -> String {
     s
 }
 
-/// (size, first 12 hex of the tree) of the definition at `address`, from `defs --json`.
-fn size_and_tree(r: &TestRepo, address: &str) -> (u64, String) {
+/// The whole size of the definition at `address`, from `defs --json`: its own, for a
+/// definition with nothing inside it.
+fn size_of(r: &TestRepo, address: &str) -> u64 {
     let v: Value = serde_json::from_str(&run(r, &["defs", "--json"]).stdout).unwrap();
-    let d = v["definitions"]
+    v["definitions"]
         .as_array()
         .unwrap()
         .iter()
         .find(|d| d["address"] == address)
-        .unwrap();
-    (
-        d["size"].as_u64().unwrap(),
-        d["tree"].as_str().unwrap()[..12].to_string(),
-    )
+        .unwrap()["size"]
+        .as_u64()
+        .unwrap()
 }
 
-/// The size of a class with its methods: the sum of the stored sizes of each.
-fn whole_size(r: &TestRepo, class: &str, methods: &[&str]) -> u64 {
-    let (own, _) = size_and_tree(r, class);
-    methods
-        .iter()
-        .map(|m| size_and_tree(r, &format!("{class}.{m}")).0)
-        .sum::<u64>()
-        + own
-}
+/// The headings of an empty section.
+const NO_TESTS: &str = "Tests: 0 families, 0 definitions, 0 lines repeated\n";
 
 fn copies_repo() -> TestRepo {
     let r = TestRepo::new();
@@ -1224,21 +1216,26 @@ fn copies_repo() -> TestRepo {
     r
 }
 
+/// `montjoie dupes --level identical` and `args`.
+fn identical(r: &TestRepo, args: &[&str]) -> String {
+    let mut all = vec!["dupes", "--level", "identical"];
+    all.extend_from_slice(args);
+    run(r, &all).stdout
+}
+
 #[test]
 fn copies_are_grouped_and_ordered() {
     let r = copies_repo();
-    let (small, small_tree) = size_and_tree(&r, "src/north.py:parse_row");
-    let (big, big_tree) = size_and_tree(&r, "src/east.py:merge_rows");
-    assert!(small >= 20 && big > 2 * small, "{small} {big}");
-    let out = run(&r, &["dupes"]);
-    let items = big + 2 * small;
+    let out = run(&r, &["dupes", "--level", "identical"]);
+    // 10 lines a copy against 5: one repeated, against two; equal, so by first address.
     assert_eq!(
         out.stdout,
         format!(
-            "2 copies, size {big}  {big_tree}\n  src/east.py:merge_rows\n  src/far.py:merge_rows\n\
-             3 copies, size {small}  {small_tree}\n  src/north.py:parse_row\n  \
-             src/south.py:parse_row\n  src/west.py:parse_row\n\
-             2 groups, 5 definitions, {items} items duplicated\n"
+            "Outside tests: 2 families, 5 definitions, 20 lines repeated\n\
+             identical: 2 copies, 10 lines, 10 repeated\n  src/east.py:merge_rows\n  \
+             src/far.py:merge_rows\n\
+             identical: 3 copies, 5 lines, 10 repeated\n  src/north.py:parse_row\n  \
+             src/south.py:parse_row\n  src/west.py:parse_row\n{NO_TESTS}"
         )
     );
     assert!(out.stderr.starts_with("indexed history:"), "{}", out.stderr);
@@ -1250,10 +1247,9 @@ fn small_definitions_are_not_reported() {
     r.write("a.py", "def f(x):\n    return x + 1\n");
     r.write("b.py", "def f(x):\n    return x + 1\n");
     r.commit("small");
-    assert_eq!(
-        run(&r, &["dupes"]).stdout,
-        "0 groups, 0 definitions, 0 items duplicated\n"
-    );
+    let empty = format!("Outside tests: 0 families, 0 definitions, 0 lines repeated\n{NO_TESTS}");
+    assert_eq!(identical(&r, &[]), empty);
+    assert_eq!(run(&r, &["dupes"]).stdout, empty);
 }
 
 #[test]
@@ -1262,12 +1258,12 @@ fn classes_with_the_same_shell_and_different_methods_are_not_copies() {
     r.write("a.py", class_of(&[("load", 3), ("save", 4)]));
     r.write("b.py", class_of(&[("load", 3), ("save", 5)]));
     r.commit("shells");
-    let (size, tree) = size_and_tree(&r, "a.py:Importer.load");
     assert_eq!(
-        run(&r, &["dupes"]).stdout,
+        identical(&r, &[]),
         format!(
-            "2 copies, size {size}  {tree}\n  a.py:Importer.load\n  b.py:Importer.load\n\
-             1 group, 2 definitions, {size} items duplicated\n"
+            "Outside tests: 1 family, 2 definitions, 5 lines repeated\n\
+             identical: 2 copies, 5 lines, 5 repeated\n  a.py:Importer.load\n  \
+             b.py:Importer.load\n{NO_TESTS}"
         )
     );
 }
@@ -1278,15 +1274,13 @@ fn an_identical_class_is_one_group_not_one_per_method() {
     r.write("a.py", class_of(&[("load", 3), ("save", 4)]));
     r.write("b.py", class_of(&[("load", 3), ("save", 4)]));
     r.commit("twins");
-    let (own, tree) = size_and_tree(&r, "a.py:Importer");
-    assert!(own < 20);
-    let size = whole_size(&r, "a.py:Importer", &["load", "save"]);
-    assert!(size >= 20);
+    assert!(size_of(&r, "a.py:Importer") < 20);
     assert_eq!(
-        run(&r, &["dupes"]).stdout,
+        identical(&r, &[]),
         format!(
-            "2 copies, size {size}  {tree}\n  a.py:Importer\n  b.py:Importer\n\
-             1 group, 2 definitions, {size} items duplicated\n"
+            "Outside tests: 1 family, 2 definitions, 12 lines repeated\n\
+             identical: 2 copies, 12 lines, 12 repeated\n  a.py:Importer\n  b.py:Importer\n\
+             {NO_TESTS}"
         )
     );
 }
@@ -1301,18 +1295,14 @@ fn a_group_with_a_free_member_lists_the_nested_ones_and_counts_them_once() {
         "class Other:\n".to_string() + &class_of(&[("load", 3), ("zap", 6)])[16..],
     );
     r.commit("one free copy");
-    let class = whole_size(&r, "a.py:Importer", &["load", "save"]);
-    let (load, load_tree) = size_and_tree(&r, "a.py:Importer.load");
-    let (_, class_tree) = size_and_tree(&r, "a.py:Importer");
-    assert!(class > load);
+    // The two copies of `load` inside the copied class count as one: 5 + 5 - 5.
     assert_eq!(
-        run(&r, &["dupes"]).stdout,
+        identical(&r, &[]),
         format!(
-            "2 copies, size {class}  {class_tree}\n  a.py:Importer\n  a2.py:Importer\n\
-             3 copies, size {load}  {load_tree}\n  a.py:Importer.load\n  a2.py:Importer.load\n  \
-             b.py:Other.load\n\
-             2 groups, 5 definitions, {} items duplicated\n",
-            class + load
+            "Outside tests: 2 families, 5 definitions, 17 lines repeated\n\
+             identical: 2 copies, 12 lines, 12 repeated\n  a.py:Importer\n  a2.py:Importer\n\
+             identical: 3 copies, 5 lines, 5 repeated\n  a.py:Importer.load\n  \
+             a2.py:Importer.load\n  b.py:Other.load\n{NO_TESTS}"
         )
     );
 }
@@ -1323,12 +1313,12 @@ fn modules_are_not_reported() {
     r.write("a.py", func("parse_row", 3));
     r.write("b.py", func("parse_row", 3));
     r.commit("twin files");
-    let (size, tree) = size_and_tree(&r, "a.py:parse_row");
     assert_eq!(
-        run(&r, &["dupes"]).stdout,
+        identical(&r, &[]),
         format!(
-            "2 copies, size {size}  {tree}\n  a.py:parse_row\n  b.py:parse_row\n\
-             1 group, 2 definitions, {size} items duplicated\n"
+            "Outside tests: 1 family, 2 definitions, 5 lines repeated\n\
+             identical: 2 copies, 5 lines, 5 repeated\n  a.py:parse_row\n  b.py:parse_row\n\
+             {NO_TESTS}"
         )
     );
 }
@@ -1338,38 +1328,30 @@ fn the_path_filter_keeps_groups_touching_it() {
     let r = copies_repo();
     r.write("docs/x.py", func("merge_rows", 8));
     r.commit("more");
-    let (small, small_tree) = size_and_tree(&r, "src/north.py:parse_row");
-    let (big, big_tree) = size_and_tree(&r, "src/east.py:merge_rows");
-    let small_group = format!(
-        "3 copies, size {small}  {small_tree}\n  src/north.py:parse_row\n  \
-         src/south.py:parse_row\n  src/west.py:parse_row\n"
-    );
-    let big_group = format!(
-        "3 copies, size {big}  {big_tree}\n  docs/x.py:merge_rows\n  src/east.py:merge_rows\n  \
-         src/far.py:merge_rows\n"
-    );
-    let line = |groups: u64, defs: u64, items: u64| {
-        let g = if groups == 1 { "group" } else { "groups" };
-        format!("{groups} {g}, {defs} definitions, {items} items duplicated\n")
+    let small = "identical: 3 copies, 5 lines, 10 repeated\n  src/north.py:parse_row\n  \
+                 src/south.py:parse_row\n  src/west.py:parse_row\n";
+    let big = "identical: 3 copies, 10 lines, 20 repeated\n  docs/x.py:merge_rows\n  \
+               src/east.py:merge_rows\n  src/far.py:merge_rows\n";
+    let heading = |families: &str, defs: u64, lines: u64| {
+        format!("Outside tests: {families}, {defs} definitions, {lines} lines repeated\n")
     };
-    // Group size is size * (members - 1): 2 * big against 2 * small.
     assert_eq!(
-        run(&r, &["dupes"]).stdout,
-        format!(
-            "{big_group}{small_group}{}",
-            line(2, 6, 2 * big + 2 * small)
-        )
+        identical(&r, &[]),
+        format!("{}{big}{small}{NO_TESTS}", heading("2 families", 6, 30))
     );
     assert_eq!(
-        run(&r, &["dupes", "src/north.py"]).stdout,
-        format!("{small_group}{}", line(1, 3, 2 * small))
+        identical(&r, &["src/north.py"]),
+        format!("{}{small}{NO_TESTS}", heading("1 family", 3, 10))
     );
     assert_eq!(
-        run(&r, &["dupes", "docs"]).stdout,
-        format!("{big_group}{}", line(1, 3, 2 * big))
+        identical(&r, &["docs"]),
+        format!("{}{big}{NO_TESTS}", heading("1 family", 3, 20))
     );
-    let none = run(&r, &["dupes", "nowhere"]);
-    assert_eq!(none.stdout, "0 groups, 0 definitions, 0 items duplicated\n");
+    let none = run(&r, &["dupes", "nowhere", "--level", "identical"]);
+    assert_eq!(
+        none.stdout,
+        format!("{}{NO_TESTS}", heading("0 families", 0, 0))
+    );
     assert!(
         none.stderr
             .contains("montjoie: no indexed file matches nowhere\n"),
@@ -1377,60 +1359,379 @@ fn the_path_filter_keeps_groups_touching_it() {
         none.stderr
     );
     let v: Value = serde_json::from_str(&run(&r, &["dupes", "nowhere", "--json"]).stdout).unwrap();
-    assert_eq!(v["groups"], serde_json::json!([]));
+    assert_eq!(v["code"]["families"], serde_json::json!([]));
+    assert_eq!(v["tests"]["families"], serde_json::json!([]));
+}
+
+/// A copy of `merge_rows`, 7 lines, too small to be compared for likeness.
+const MERGE_ROWS: &str = "def merge_rows(left, right):\n    out = {}\n    for key in left:\n        \
+                          out[key] = left[key]\n    for key in right:\n        \
+                          out[key] = right[key]\n    return out\n";
+/// `parse_row`, and a copy with every name changed.
+const PARSE_ROW: &str = "def parse_row(line):\n    parts = line.strip().split(\",\")\n    \
+                         if not parts:\n        return None\n    first = parts[0]\n    \
+                         rest = parts[1:]\n    return first, rest\n";
+const READ_ROW: &str = "def read_row(text):\n    bits = text.strip().split(\",\")\n    \
+                        if not bits:\n        return None\n    head = bits[0]\n    \
+                        tail = bits[1:]\n    return head, tail\n";
+
+/// `describe`, whose first label is `large`.
+fn describe(large: &str) -> String {
+    format!(
+        "def describe(order):\n    total = order.price * order.count\n    if total > 100:\n        \
+         label = \"{large} order\"\n    else:\n        label = \"small order\"\n    \
+         return label + \" of \" + str(total)\n"
+    )
+}
+
+/// The `i`-th statement of a long function: one of three kinds, in turn.
+fn statement(i: usize) -> String {
+    match i % 3 {
+        0 => format!("    total += row.get({i})\n"),
+        1 => format!("    names.append(row.name + \"{i}\")\n"),
+        _ => format!("    seen.add(row.key({i}))\n"),
+    }
+}
+
+/// A function of 30 statements, with `extra` more of another kind after the 15th.
+fn long_load(name: &str, extra: usize) -> String {
+    let mut s = format!("def {name}(row, total, names, seen, log):\n");
+    for i in 0..30 {
+        s.push_str(&statement(i));
+        if i == 14 {
+            for j in 0..extra {
+                s.push_str(&format!("    log.write(\"checked\", {j})\n"));
+            }
+        }
+    }
+    s.push_str("    return total\n");
+    s
+}
+
+/// A copy at each level: verbatim, renamed, with a string changed, and a long function
+/// with three statements added.
+fn four_levels_repo() -> TestRepo {
+    let r = TestRepo::new();
+    r.write("src/east.py", MERGE_ROWS);
+    r.write("src/far.py", MERGE_ROWS);
+    r.write("src/north.py", PARSE_ROW);
+    r.write("src/south.py", READ_ROW);
+    r.write("src/orders.py", describe("large"));
+    r.write("src/sales.py", describe("big"));
+    r.write("importers/east.py", long_load("load_east", 0));
+    r.write("importers/west.py", long_load("load_west", 3));
+    r.commit("copies at four levels");
+    r
+}
+
+const FOUR_LEVELS: &str = "Outside tests: 4 families, 8 definitions, 53 lines repeated\n\
+                           alike, 91% or more: 2 copies, 32 to 35 lines, 32 repeated\n  \
+                           importers/east.py:load_east\n  importers/west.py:load_west\n\
+                           identical: 2 copies, 7 lines, 7 repeated\n  \
+                           src/east.py:merge_rows\n  src/far.py:merge_rows\n\
+                           same but for names: 2 copies, 7 lines, 7 repeated\n  \
+                           src/north.py:parse_row\n  src/south.py:read_row\n\
+                           same but for names and values: 2 copies, 7 lines, 7 repeated\n  \
+                           src/orders.py:describe\n  src/sales.py:describe\n\
+                           Tests: 0 families, 0 definitions, 0 lines repeated\n";
+
+#[test]
+fn dupes_reports_the_four_levels() {
+    let r = four_levels_repo();
+    // Each small copy is of at least the size listed and under the size compared for
+    // likeness; the long ones are compared.
+    for a in [
+        "src/east.py:merge_rows",
+        "src/north.py:parse_row",
+        "src/orders.py:describe",
+    ] {
+        let size = size_of(&r, a);
+        assert!((20..50).contains(&size), "{a}: {size}");
+    }
+    assert!(size_of(&r, "importers/east.py:load_east") >= 50);
+    assert_eq!(run(&r, &["dupes"]).stdout, FOUR_LEVELS);
+    assert_eq!(run(&r, &["dupes", "--level", "alike"]).stdout, FOUR_LEVELS);
+}
+
+#[test]
+fn dupes_level_cuts_before_families() {
+    let r = four_levels_repo();
+    assert_eq!(
+        run(&r, &["dupes", "--level", "names"]).stdout,
+        "Outside tests: 2 families, 4 definitions, 14 lines repeated\n\
+         identical: 2 copies, 7 lines, 7 repeated\n  src/east.py:merge_rows\n  \
+         src/far.py:merge_rows\n\
+         same but for names: 2 copies, 7 lines, 7 repeated\n  src/north.py:parse_row\n  \
+         src/south.py:read_row\n\
+         Tests: 0 families, 0 definitions, 0 lines repeated\n"
+    );
+    let values = run(&r, &["dupes", "--level", "values"]).stdout;
+    assert!(values.starts_with("Outside tests: 3 families,"), "{values}");
+    assert!(!values.contains("alike"), "{values}");
+    let bad = run_in(
+        &tempfile::tempdir().unwrap().path().join("s.db"),
+        &r,
+        &["dupes", "--level", "loose"],
+        2,
+    );
+    assert!(bad.stderr.contains("loose"), "{}", bad.stderr);
+}
+
+/// A request function of 34 statements for `verb`, with `extra` more after the 17th.
+fn request(name: &str, verb: &str, extra: usize) -> String {
+    let mut s = format!("def {name}(client, url, data):\n");
+    for i in 0..34 {
+        s.push_str(&match i % 2 {
+            0 => format!("    client.headers.set(\"x-{i}\", data.get({i}))\n"),
+            _ => format!("    client.check(url, {i})\n"),
+        });
+        if i == 16 {
+            for _ in 0..extra {
+                s.push_str("    await client.wait()\n");
+            }
+        }
+    }
+    s.push_str(&format!("    return client.send(\"{verb}\", url, data)\n"));
+    s
+}
+
+/// Three requests that differ by their names and verbs, in two modules: the second's
+/// with three statements added.
+fn requests_repo() -> TestRepo {
+    let r = TestRepo::new();
+    for (file, extra) in [("sync.py", 0), ("aio.py", 3)] {
+        let file_text = [("patch", "PATCH"), ("post", "POST"), ("put", "PUT")]
+            .iter()
+            .map(|(name, verb)| request(name, verb, extra))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        r.write(file, file_text);
+    }
+    r.commit("requests");
+    r
+}
+
+#[test]
+fn dupes_lists_an_exact_set_inside_an_alike_family() {
+    let r = requests_repo();
+    // 36 and 39 lines: three of each, less the longest.
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        "Outside tests: 1 family, 6 definitions, 186 lines repeated\n\
+         alike, 93% or more: 6 copies, 36 to 39 lines, 186 repeated\n  \
+         same but for names and values:\n    aio.py:patch\n    aio.py:post\n    aio.py:put\n  \
+         same but for names and values:\n    sync.py:patch\n    sync.py:post\n    sync.py:put\n\
+         Tests: 0 families, 0 definitions, 0 lines repeated\n"
+    );
+}
+
+#[test]
+fn dupes_puts_test_code_apart() {
+    let r = TestRepo::new();
+    let check = func("check_rows", 4);
+    let load = func("load_rows", 6);
+    r.write("src/a.py", &load);
+    r.write("tests/test_a.py", format!("{check}\n\n{load}"));
+    r.write("tests/test_b.py", &check);
+    r.commit("tests");
+    assert_eq!(
+        run(&r, &["dupes"]).stdout,
+        "Outside tests: 1 family, 2 definitions, 8 lines repeated\n\
+         identical: 2 copies, 8 lines, 8 repeated\n  src/a.py:load_rows\n  \
+         tests/test_a.py:load_rows\n\
+         Tests: 1 family, 2 definitions, 6 lines repeated\n\
+         identical: 2 copies, 6 lines, 6 repeated\n  tests/test_a.py:check_rows\n  \
+         tests/test_b.py:check_rows\n"
+    );
+    let v: Value = serde_json::from_str(&run(&r, &["dupes", "--json"]).stdout).unwrap();
+    assert_eq!(v["tests"]["definitions"], 2);
+    assert_eq!(v["tests"]["lines_repeated"], 6);
+}
+
+/// The keys of a JSON object, sorted.
+fn keys(v: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// Whether the first object of `text` at `indent` spaces after `from` has `keys` in
+/// this order.
+fn keys_in_order(text: &str, from: &str, indent: usize, keys: &[&str]) -> bool {
+    let text = &text[text.find(from).unwrap()..];
+    let at: Vec<usize> = keys
+        .iter()
+        .map(|k| {
+            text.find(&format!("\n{}\"{k}\":", " ".repeat(indent)))
+                .unwrap_or(usize::MAX)
+        })
+        .collect();
+    at.windows(2).all(|w| w[0] < w[1]) && at.iter().all(|&i| i != usize::MAX)
 }
 
 #[test]
 fn dupes_json_matches_the_contract() {
-    let r = copies_repo();
+    let r = four_levels_repo();
     let out = run(&r, &["dupes", "--json"]).stdout;
+    assert!(out.starts_with("{\n  \"commit\""), "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
-    let at = |key: &str| out.find(&format!("\n  \"{key}\":")).unwrap();
+    assert_eq!(keys(&v), ["code", "commit", "tests"]);
     assert!(
-        at("commit") < at("groups") && at("groups") < at("items_duplicated"),
+        keys_in_order(&out, "{", 2, &["commit", "code", "tests"]),
+        "{out}"
+    );
+    assert!(
+        keys_in_order(
+            &out,
+            "\"code\"",
+            4,
+            &["families", "definitions", "lines_repeated"]
+        ),
+        "{out}"
+    );
+    assert!(
+        keys_in_order(
+            &out,
+            "\"families\"",
+            8,
+            &["level", "likeness", "lines_repeated", "definitions"]
+        ),
+        "{out}"
+    );
+    assert!(
+        keys_in_order(
+            &out,
+            "\"definitions\": [",
+            12,
+            &["address", "lines", "size"]
+        ),
         "{out}"
     );
     assert_eq!(v["commit"], r.git(&["rev-parse", "HEAD"]).trim());
-    let g = v["groups"].as_array().unwrap();
-    assert_eq!(g.len(), 2);
-    let first = &out[out.find("\"groups\"").unwrap()..];
-    let in_group = |key: &str| first.find(&format!("\n      \"{key}\":")).unwrap();
+    for section in ["code", "tests"] {
+        assert_eq!(
+            keys(&v[section]),
+            ["definitions", "families", "lines_repeated"]
+        );
+    }
+    assert_eq!(v["code"]["definitions"], 8);
+    assert_eq!(v["code"]["lines_repeated"], 53);
+    assert_eq!(v["tests"]["families"], serde_json::json!([]));
+    assert_eq!(v["tests"]["definitions"], 0);
+    assert_eq!(v["tests"]["lines_repeated"], 0);
+
+    let families = v["code"]["families"].as_array().unwrap();
+    let levels: Vec<&str> = families
+        .iter()
+        .map(|f| f["level"].as_str().unwrap())
+        .collect();
+    assert_eq!(levels, ["alike", "identical", "names", "values"]);
+    // `likeness` for the alike family only; no `exact` where no set has two members.
+    let alike = &families[0];
+    assert_eq!(
+        keys(alike),
+        ["definitions", "level", "likeness", "lines_repeated"]
+    );
+    let likeness = alike["likeness"].as_f64().unwrap();
+    assert!((0.91..0.92).contains(&likeness), "{likeness}");
+    assert_eq!(alike["lines_repeated"], 32);
+    let east = &alike["definitions"][0];
+    assert_eq!(keys(east), ["address", "lines", "size"]);
+    assert_eq!(east["address"], "importers/east.py:load_east");
+    assert_eq!(east["lines"], 32);
+    assert_eq!(east["size"], size_of(&r, "importers/east.py:load_east"));
+    for f in &families[1..] {
+        assert_eq!(keys(f), ["definitions", "level", "lines_repeated"]);
+        for d in f["definitions"].as_array().unwrap() {
+            assert_eq!(keys(d), ["address", "lines", "size"]);
+            assert_eq!(d["lines"], 7);
+        }
+    }
+    assert_eq!(
+        families[2]["definitions"],
+        serde_json::json!([
+            {"address": "src/north.py:parse_row", "lines": 7,
+             "size": size_of(&r, "src/north.py:parse_row")},
+            {"address": "src/south.py:read_row", "lines": 7,
+             "size": size_of(&r, "src/south.py:read_row")},
+        ])
+    );
+
+    // `exact` in an alike family, numbered by set.
+    let r = requests_repo();
+    let out = run(&r, &["dupes", "--json"]).stdout;
     assert!(
-        in_group("tree") < in_group("size") && in_group("size") < in_group("definitions"),
+        keys_in_order(
+            &out,
+            "\"definitions\": [",
+            12,
+            &["address", "lines", "size", "exact"]
+        ),
         "{out}"
     );
-    assert_eq!(g[0]["tree"].as_str().unwrap().len(), 64);
-    assert_eq!(
-        g[0]["definitions"],
-        serde_json::json!(["src/east.py:merge_rows", "src/far.py:merge_rows"])
-    );
-    assert_eq!(g[1]["definitions"].as_array().unwrap().len(), 3);
-    let total: u64 = g
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let family = &v["code"]["families"][0];
+    assert_eq!(family["level"], "alike");
+    let exact: Vec<(&str, &Value)> = family["definitions"]
+        .as_array()
+        .unwrap()
         .iter()
-        .map(|g| {
-            g["size"].as_u64().unwrap() * (g["definitions"].as_array().unwrap().len() as u64 - 1)
+        .map(|d| {
+            assert_eq!(keys(d), ["address", "exact", "lines", "size"]);
+            (d["address"].as_str().unwrap(), &d["exact"])
         })
-        .sum();
-    assert_eq!(v["items_duplicated"], total);
-    assert!(out.starts_with("{\n  \"commit\""), "{out}");
+        .collect();
+    let set = |n: u32| serde_json::json!({"set": n, "level": "values"});
+    assert_eq!(
+        exact,
+        [
+            ("aio.py:patch", &set(1)),
+            ("aio.py:post", &set(1)),
+            ("aio.py:put", &set(1)),
+            ("sync.py:patch", &set(2)),
+            ("sync.py:post", &set(2)),
+            ("sync.py:put", &set(2)),
+        ]
+    );
+}
+
+/// A file over its budget when `dupes` parses it, the history already indexed: the run
+/// fails naming it, as the index does, and prints no report.
+#[test]
+fn dupes_over_the_file_budget_fails_naming_the_file() {
+    let r = copies_repo();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    run_in(&store, &r, &["index"], 0);
+    // A budget of 0 is no limit; a nanosecond is spent before any file is parsed.
+    let out = run_in(&store, &r, &["dupes", "--file-budget", "0.000000001"], 1);
+    assert_eq!(out.stdout, "");
+    assert!(
+        out.stderr
+            .contains("montjoie: src/east.py took longer than 0.000000001 s to analyse"),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
-fn the_summary_line_is_always_printed() {
+fn dupes_of_an_empty_report_prints_both_headings() {
     let r = TestRepo::new();
     r.write("a.py", "x = 1\n");
     r.commit("nothing");
     assert_eq!(
         run(&r, &["dupes"]).stdout,
-        "0 groups, 0 definitions, 0 items duplicated\n"
+        format!("Outside tests: 0 families, 0 definitions, 0 lines repeated\n{NO_TESTS}")
     );
     let v: Value = serde_json::from_str(&run(&r, &["dupes", "--json"]).stdout).unwrap();
-    assert_eq!(v["items_duplicated"], 0);
+    let empty = serde_json::json!({"families": [], "definitions": 0, "lines_repeated": 0});
+    assert_eq!(v["code"], empty);
+    assert_eq!(v["tests"], empty);
 }
 
 #[test]
 fn the_readme_dupes_example_is_real_output() {
-    let r = copies_repo();
+    let r = four_levels_repo();
     let out = run(&r, &["dupes"]);
     let readme =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
