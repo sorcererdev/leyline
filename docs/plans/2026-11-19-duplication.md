@@ -140,7 +140,7 @@ impl Language {
 A language with no `likeness.toml` has no literal kinds: its frame text is its `skeleton` text. Neither new file enters `data_fingerprint`. A literal's mark and the blank identifier mark are written in a form no source text is written as, and each is one item. The definition's own name stays `$self` in both texts. Hashing of runs has its own header, so no run of length 3 equals a `shingles` hash.
 
 - [ ] **Step 1: Write the failing tests** in `likeness_python.rs`, as rows of (definition name, source, source) in the manner of `rules_python.rs`:
-  - `FRAME_EQUAL`: every local renamed; `'a'` against `'b'`; `""` against `"a"`; `1` against `22`; `1.5` against `2.5`; `b'a'` against `b'bb'`; `f"{x} a"` against `f"{x} b"`; a string holding `\n` and `'` against a plain one; `1_000` against `7`.
+  - `FRAME_EQUAL`: every local renamed; `'a'` against `'b'`; `""` against `"a"`; `1` against `22`; `1.5` against `2.5`; `b'a'` against `b'bb'`; `f"{x} a"` against `f"{x} b"`; `f"{x}"` against `f"x={x}"`; `f"{x}{y}"` against `f"{x} {y}"`; a string holding `\n` and `'` against a plain one; `1_000` against `7`.
   - `FRAME_DIFFERENT`: `'a'` against `b'a'`; `1` against `1.0`; `True` against `False`; `None` against `0`; `f"{x}"` against `f"{y.z}"`; `'a' 'b'` against `'ab'`; `x + 1` against `x - 1`; a renaming that merges two names (`a + b` against `a + a`).
   - `BLANK_EQUAL`: `a + b` against `a + a`; and every row of `FRAME_EQUAL`.
   - `BLANK_DIFFERENT`: `x + 1` against `x - 1`; `True` against `False`.

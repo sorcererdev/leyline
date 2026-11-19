@@ -128,8 +128,9 @@ not written. The frame changes nothing else. For Python this must give:
   its text's);
 - a string's prefix letters stay, as the `shape` text has them: a bytes literal is not
   a text literal;
-- an expression interpolated in a string stays code, and the pieces of text around it
-  are values;
+- an expression interpolated in a string stays code; the text around the expressions
+  is part of the string's one value, so how many pieces of text there are, and where,
+  does not matter (`f"{x}"` and `f"x={x}"` are the same but for values);
 - two strings written side by side are two values, not the one string they make;
 - `True`, `False` and `None` stay as they are (call 2);
 - an integer and a float are different marks (call 3).
@@ -374,10 +375,12 @@ Written before any code of this design, and committed first:
   parameters, keyword names, imported names; the function's own name in its `def` line
   is one fixed mark, and a call to itself is a name like any other), every number
   written as its type, every string as its prefix letters in lower case in the order
-  written (read from the tokens) and nothing else, the constant pieces of an f-string
-  likewise and its expressions as code, `True`, `False` and `None` kept. A function in
+  written (read from the tokens) and nothing else, an f-string as its prefix letters
+  and its expressions as code, its pieces of text left out, `True`, `False` and `None` kept. A function in
   which two string literals stand side by side is declined. The listing marks the functions the
-  engine holds to be mostly values; for those the oracle keeps every constant as it is.
+  engine holds to be mostly values; for those the oracle keeps every constant as it is
+  written (a number as its token, a string as its prefix letters and the text between
+  its quotes).
   It declines where this section does not settle the answer. A second reader tests it
   before it judges. It judges functions only; classes are the probe's. What it is
   compared with is the exact sets of 6.3, written out by a test, not the report.
