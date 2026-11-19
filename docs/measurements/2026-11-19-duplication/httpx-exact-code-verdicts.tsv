@@ -1,0 +1,12 @@
+E6	copies	Identical wrappers forwarding all arguments to request(), differing only in the method string.
+E9	copies	Same chunking class line for line, differing only in BytesIO/StringIO and bytes/str types.
+E11	copies	Same exception class building a message and calling super, differing only in the message text.
+E17	copies	Same property partitioning userinfo on ':' and unquoting, differing only in the index taken.
+E18	copies	Same constructor storing stream, response and start, in sync and async forms.
+E19	copies	Same encode steps, differing only in the content-type value.
+E20	copies	Same try/parse/return-bool steps, differing only in IPv4Address vs IPv6Address.
+E22	copies	Same property raising RuntimeError when _request is None, differing only in docstring and message.
+E23	copies	Same property raising when _content is unset, differing only in the exception raised.
+E25	copies	Same constructor, differing in iterable type and isgenerator vs isasyncgen (sync/async forms).
+E26	copies	Same three-line generator yielding from a wrapped iterable, differing only in names.
+E27	copies	Same one-line method, differing only in params.add vs params.set.

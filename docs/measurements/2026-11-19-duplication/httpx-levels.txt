@@ -1,0 +1,18 @@
+# cut	section	families	definitions	lines_repeated
+identical	code	3	6	19
+identical	tests	5	10	70
+names	code	13	26	132
+names	tests	18	40	176
+values	code	23	53	575
+values	tests	45	114	553
+alike	code	27	66	1528
+alike	tests	68	169	1004
+# at the default cut (alike): level	section	families
+identical	code	3
+identical	tests	3
+names	code	7
+names	tests	12
+values	code	5
+values	tests	26
+alike	code	12
+alike	tests	27

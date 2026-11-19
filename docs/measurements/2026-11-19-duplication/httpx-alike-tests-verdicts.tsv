@@ -1,0 +1,27 @@
+T1	copies	Same request-stream test, differing only in the payload and expected headers/content.
+T4	copies	Same multipart stream test; one adds a data field and its expected part.
+T6	copies	Same async client auth test, differing in the auth object and expected header.
+T8	copies	Same auth-history test in async and sync forms.
+T9	copies	Same digest-auth test, differing in the app's header/status and expected status.
+T10	copies	Same decode test with different encodings; the utf-8 one drops autodetect and checks encoding instead.
+T11	copies	Same parametrized JSON decode test, differing only in the Content-Type header.
+T13	copies	Same header-merge test, differing in header values and expected result.
+T14	copies	Same redirect-headers test, differing in URLs and in/not-in assertion.
+T15	copies	Same decode-text test, differing in the encoding used.
+T16	copies	Same multipart encode test, differing only in bytes vs str content.
+T17	copies	Same ASGI path test, differing in app, URL and expected JSON.
+T20	copies	Same response construction test, differing in the content kind and expected headers.
+T23	copies	Same netrc auth test, differing in URL and expected auth value.
+T25	copies	Same aread test, differing only in the content (empty vs Hello).
+T26	copies	Same sync client auth test, differing in the auth object and expected header.
+T27	copies	Same build_request test, differing in method; one adds a Content-length assertion.
+T30	copies	Same CLI invocation test, differing in path, arguments and expected output.
+T31	copies	Same encode-then-json test; one prefixes a BOM and takes an extra unused parameter.
+T33	copies	Same empty request stream test, differing in constructor arguments and isinstance types.
+T34	copies	Same CLI invocation test, differing in path, exit code and expected output.
+T35	copies	Same redirect body test, differing in URL and expected body/header assertions.
+T42	copies	Same two DecodingError checks with and without a request, in swapped order and different body.
+T45	copies	Same digest qop test, differing in qop value and expected exception.
+T46	copies	Same origin test, differing in request URL and expected Host source.
+T55	copies	Same ASGI echo app, differing only in which scope field is echoed.
+T56	copies	Same ASGI hello app; one adds a raise after the response.

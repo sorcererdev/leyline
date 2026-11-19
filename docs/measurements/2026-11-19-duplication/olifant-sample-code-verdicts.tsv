@@ -1,0 +1,30 @@
+O1	copies	Identical CreateBooking class copied across fixtures and generator test trees.
+O2	copies	Same composition-root wiring; variants add an adapter, command or router.
+O4	copies	Identical make_booking view copied across snapshots.
+O6	copies	Identical seat_party view; the switch snapshot adds a guard block at the top.
+O8	copies	Identical SQLite repository class in both packs.
+O10	copies	Identical cancel_booking view copied across snapshots.
+O12	copies	Same match on failure to status code, differing only in the module alias.
+O14	copies	Identical export_rows generator copied across snapshots.
+O16	copies	Identical DaySchedule dataclass copied verbatim across fixture trees.
+O18	copies	Identical tables_view copied across snapshots.
+O20	copies	Same create_app, differing only in the app title.
+O22	copies	Identical booking view copied across snapshots.
+O24	unclear	Three identical cancel_booking_status; web.py:status is a different fixture sharing the one-arm match-to-status shape.
+O26	boilerplate	Rote constructor-to-text tables for two unrelated enums.
+O28	boilerplate	Constructors that only assign injected dependencies to fields (CreateBooking, CancelBooking, GetDaySchedule).
+O30	copies	Same locked read-modify-write, with claims and joins roles swapped.
+O32	copies	Identical Booking dataclass copied verbatim in both packs.
+O34	boilerplate	Rote text-to-constructor parse tables for two unrelated enums.
+O36	copies	Identical GetDaySchedule class in both packs.
+O38	copies	Same body; differs in a function called (actionsAt vs completionsAt).
+O40	copies	Identical regex-groups helper in two modules.
+O42	boilerplate	Unrelated three-field record declarations deriving Eq and Show.
+O44	boilerplate	Unrelated three-field record declarations deriving Eq and Show.
+O46	copies	Identical UuidIdGenerator class in both packs.
+O48	boilerplate	Unrelated three-field record declarations deriving Eq and Show.
+O50	copies	Same regex-escaping concatMap, differing only in the order of the special-character string.
+O52	boilerplate	Unrelated two-field record declarations deriving Eq and Show.
+O54	copies	Identical regex match helper in two modules.
+O56	boilerplate	Unrelated record declarations deriving Eq and Show.
+O58	copies	Same path builder, differing only in the directory name value.

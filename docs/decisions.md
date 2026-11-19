@@ -137,6 +137,27 @@ from it.
 The base-directory rule, which reversed an approved call, was accepted by the owner on
 19 November. Nothing from that outcome is waiting.
 
+## After part 4a of the engine, 19 November 2026
+
+- **Copies and near copies are built** (`docs/design/2026-11-19-duplication.md`, the
+  owner's choice of both tiers among three approaches): `dupes` reports families at
+  four levels, identical, the same but for names, the same but for names and values,
+  and alike, by the lines they repeat, with test code apart. Nothing is stored and no
+  existing hash moved.
+- **The result**, `docs/plans/2026-11-19-duplication-outcome.md`: the probe holds (44
+  of 44), the exact levels agree with an independent oracle on every function it
+  decides on both projects, and `dupes` takes half a second on the 582-file Django
+  project. The bar on the alike level is **not met** there: a blind reader found 3 of
+  14 families outside tests not copies (migration files and argument set-up), against
+  a bar of 10 percent.
+- **The alike threshold is 0.8**, settled on httpx alone by a reader's judgement at
+  four thresholds.
+- **A rule the owner approved was replaced during the build**: which families inside
+  other families are listed (design section 13, item 3).
+
+Waiting for the owner, from that outcome: whether to merge with that bar missed; what
+to do about code written by rote; the replaced nesting rule.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational
