@@ -1411,6 +1411,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "montjoie-dupes"
+version = "0.0.0"
+dependencies = [
+ "montjoie-lang",
+]
+
+[[package]]
 name = "montjoie-history"
 version = "0.0.0"
 dependencies = [
