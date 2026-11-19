@@ -70,7 +70,7 @@ inside<TAB>LEVEL<TAB>address<TAB>address...       within an alike family, these 
 path<TAB>first_line<TAB>last_line<TAB>data<TAB>set
 ```
 
-Every definition of kind `function` with a whole size of at least `DUPES_MIN_SIZE`. `data` is `1` when the engine holds it mostly values, else `0`. `set` is a number shared by the functions of one exact set (design 6.3, with the levels cut at `values`), or `-` for a function in none.
+Every definition of kind `function` with a whole size of at least `DUPES_MIN_SIZE`, and every function in an exact set even when it is smaller (design 13 item 5). `data` is `1` when the engine holds it mostly values, else `0`. `set` is a number shared by the functions of one exact set (design 6.3, with the levels cut at `values`), or `-` for a function in none.
 
 ---
 
