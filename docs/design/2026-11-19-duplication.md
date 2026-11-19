@@ -95,8 +95,8 @@ These would make it a failure even if it runs:
 
 - A family that chains unlike things: A like B, B like C, so A and C are listed
   together though they are not alike.
-- A report whose top is boilerplate: data tables of one shape, lists of field
-  declarations, argument set-up.
+- A report whose top is data or boilerplate: tables of one shape, argument set-up
+  that two tools share only because the framework asks for it.
 - An alike family shown as if it were a fact, or an exact family shown with a score.
 - A language's name in the engine's source, or an existing hash that moves.
 
@@ -118,12 +118,19 @@ stored, and neither is shown.
   blank text, with repeats; one hash of all its items when it has fewer.
 
 What a literal is comes from a new data file per language,
-`languages/<name>/likeness.toml`, as a list of node kinds: a node of a listed kind is
-written as the mark, whatever is inside it. For Python the list holds the kinds of a
-number and of the text inside a string, so that:
+`languages/<name>/likeness.toml`: a list of node kinds, each with the kinds of its
+children that are still written. A node of a listed kind is written as a mark naming
+the kind, followed by those children as the `shape` text writes them; the rest of it is
+not written. The frame changes nothing else. For Python this must give:
 
-- a string's prefix and quotes stay (a bytes literal is not a text literal);
-- an expression interpolated in a string stays code;
+- two strings that differ only in their text are equal, the empty string included
+  (the grammar gives an empty string no text node, so the mark is the string's, not
+  its text's);
+- a string's prefix letters stay, as the `shape` text has them: a bytes literal is not
+  a text literal;
+- an expression interpolated in a string stays code, and the pieces of text around it
+  are values;
+- two strings written side by side are two values, not the one string they make;
 - `True`, `False` and `None` stay as they are (call 2);
 - an integer and a float are different marks (call 3).
 
@@ -137,17 +144,29 @@ directly inside it, in source order. The same combination over `skeleton` and ov
 frame gives, for each definition, three whole hashes: identical, names, values. They
 are values of one run and are not stored.
 
+Numbering starts again in each definition, as in `skeleton` today, and a definition's
+own name is the same mark in every definition. So the names level holds two classes
+equal when each member of one is a renaming of the member in its place in the other,
+even if the two members were renamed differently (call 13).
+
 A definition's whole size is its own items and those of everything inside it, as in
 `dupes` today. Its whole runs are its own runs together with the runs of every
 definition inside it (a union with repeats; no run straddles two definitions). Its
 lines are `end_line - start_line + 1`.
 
-A definition is **mostly values** when at least `VALUES_SHARE` of its whole items are
-literal marks. It is data: a table, a list of declarations. Data of one shape is not a
-copy, so a definition that is mostly values takes part at the identical and names
-levels only.
+A definition is **mostly values** when, of the identifiers and literal marks in it and
+in everything inside it, at least `VALUES_SHARE` are literal marks: it holds more
+values than names. It is data, a table or a list of constants. Data of one shape is
+not a copy, so a definition that is mostly values takes part at the identical and
+names levels only. (Punctuation does not count: a string is three items of which one
+is the mark, so a share of all items would never call a table of strings data.)
 
 ### 6.3 Exact families
+
+The definitions, with their addresses, kinds, `tree`, `skeleton`, sizes and lines, are
+those the store gives for the revision, as `dupes` reads them today. The parse adds to
+each its frame, its runs and its counts of identifiers and literal marks, matched by
+file and by position in the file. A file the index left out is not parsed.
 
 Among the definitions that are not modules and have a whole size of at least
 `DUPES_MIN_SIZE` (20 items, as today):
@@ -160,6 +179,8 @@ Among the definitions that are not modules and have a whole size of at least
    hash is one, otherwise **values**.
 
 With the levels cut at identical, the families are exactly today's groups.
+
+These sets are the **exact sets**. They are kept whatever 6.4 does with their members.
 
 ### 6.4 Alike families
 
@@ -178,20 +199,22 @@ size of at least `ALIKE_MIN_SIZE`.
    prevents chains: every two members of a family are at least the threshold alike.
 4. **Families.** A group holding more than one unit is an **alike** family of all the
    definitions of its units; its likeness is the lowest score between two of its units.
-   A group of one unit is the exact family of 6.3, if it is one.
+   A group of one unit is the exact family of 6.3, if it is one. Inside an alike
+   family, the members of one exact set stay marked as such (6.7): that they are equal
+   is still a fact.
 
 A definition that is alike to some members of a family and not to all is left out of
 it. It may head another family or be listed in none (section 11).
 
 The four constants start from the spike (`ALIKE_RUN = 5`, `ALIKE_THRESHOLD = 0.6`,
-`ALIKE_MIN_SIZE = 50`, `VALUES_SHARE` one third) and are settled on httpx during the
+`ALIKE_MIN_SIZE = 50`, `VALUES_SHARE` one half) and are settled on httpx during the
 build, before the freeze (section 8). They live with the new code, not in the matcher's
 parameters.
 
 ### 6.5 Families inside families
 
-As today: a family whose every member lies inside a member of some other listed family
-is not listed (an identical class is one family, not one for each method). A family
+As today: a family whose every member lies inside a member of some other family, at any
+depth, is not listed (an identical class is one family, not one for each method). A family
 with a member outside lists them all.
 
 A family's **lines repeated** is the lines of its members less its longest member,
@@ -238,7 +261,22 @@ same but for names: 2 copies, 12 lines, 12 repeated
 ```
 
 Under each heading, families come by lines repeated, largest first, then by first
-address; members in address order. Both headings are always printed. `PATH` keeps the
+address; members in address order. In an alike family, the members of an exact set of
+two or more are listed together, one step further in, under a line that gives their
+level:
+
+```console
+alike, 83% or more: 6 copies, 28 to 36 lines, 160 repeated
+  same but for names and values:
+    httpx/_client.py:AsyncClient.patch
+    httpx/_client.py:AsyncClient.post
+    httpx/_client.py:AsyncClient.put
+  same but for names and values:
+    httpx/_client.py:Client.patch
+    httpx/_client.py:Client.post
+    httpx/_client.py:Client.put
+```
+ Both headings are always printed. `PATH` keeps the
 families with a member under it, as today.
 
 `--json` changes shape (call 9): `groups` and `items_duplicated` give way to
@@ -262,7 +300,10 @@ with each family as
 }
 ```
 
-`likeness` is present for `alike` only. `size` is the whole size in items.
+`likeness` is present for `alike` only. `size` is the whole size in items. In an alike
+family, a definition that is in an exact set with others of the family also has
+`"exact": { "set": 1, "level": "values" }`, the number being the same for the members
+of one set.
 `docs/json.md` and the README are rewritten for it.
 
 ### 6.8 What this touches
@@ -272,8 +313,8 @@ with each family as
   any file the matcher reads.
 - A new crate for the families (pure: definitions with their hashes, runs, sizes and
   lines in; families out).
-- `montjoie-cli`: `dupes` parses the files of the revision under the same ignore file
-  and file budget as the index, and prints the report.
+- `montjoie-cli`: `dupes` indexes and reads the store as today, then parses the files
+  of the revision under the same ignore file and file budget, and prints the report.
 - Two new data files for each language. Nothing in the store.
 
 ## 7. Approaches
@@ -320,19 +361,26 @@ Written before any code of this design, and committed first:
   which the first and the last are plainly unlike (not one family); a copy in the
   source and one in a test file (main heading) and two in test files (Tests); a
   `True` against a `False`, a bytes literal against text, a different interpolated
-  expression (none of them the values level); and the names and values levels in
-  Haskell. Rows that depend on the threshold are written with wide margins.
+  expression (none of them the values level); an empty string against a full one (the
+  values level); a function that calls itself, copied under another name (names); a
+  table of strings and a table of numbers, each against one of the same shape with
+  other values (not together); and the names and values levels in Haskell. Rows that depend on the threshold are written with wide margins.
 - **An oracle for the exact levels** (`oracle.py`, standard library only, never
   executes the tree), by a writer who has read none of the engine and nothing of this
   design but this section and 6.1. Given the engine's listing of the functions it
   compared (path, first and last line), it says which are the same but for names and
   values, by Python's own `ast`: decorators included, docstrings and other bare string
   statements left out, every name numbered by first occurrence (variables, attributes,
-  parameters, keyword names, imported names), every number and string constant written
-  as its type, `True`, `False` and `None` kept. The listing marks the functions the
+  parameters, keyword names, imported names; the function's own name in its `def` line
+  is one fixed mark, and a call to itself is a name like any other), every number
+  written as its type, every string as its prefix letters in lower case in the order
+  written (read from the tokens) and nothing else, the constant pieces of an f-string
+  likewise and its expressions as code, `True`, `False` and `None` kept. A function in
+  which two string literals stand side by side is declined. The listing marks the functions the
   engine holds to be mostly values; for those the oracle keeps every constant as it is.
   It declines where this section does not settle the answer. A second reader tests it
-  before it judges. It judges functions only; classes are the probe's.
+  before it judges. It judges functions only; classes are the probe's. What it is
+  compared with is the exact sets of 6.3, written out by a test, not the report.
 
 Then the build, in which the four constants are settled on httpx alone and recorded
 with the reason; then the engine is frozen (a local tag), run once on each project from
@@ -351,7 +399,9 @@ values, in a few steps added, removed or changed, or in being the `async` form. 
 **not copies** when one member is not that to the others, or when they share only an
 idiom or a framework's set-up. Otherwise **unclear**, counted and listed.
 
-Reported without a bar: the same reading on httpx (where the constants were set, so it
+Reported without a bar: every family at the names and values levels outside tests on
+each project, read by the same reader for boilerplate (call 14); the same reading of
+alike families on httpx (where the constants were set, so it
 is not independent); 30 alike families under Tests on each project; Olifant's families
 counted and 30 read; for each project the families, definitions and lines repeated at
 each level; a tree of 2,000 mutually alike generated definitions, timed.
@@ -390,8 +440,10 @@ Each says what it costs if wrong.
    measures it.*
 5. **Every pair of a family must be alike.** *A definition between two families is in
    one or neither, and a long gradual chain is cut where the order of scores cuts it.*
-6. **Mostly values is data.** *A function that is mostly literal arguments (a long
-   call with constants) is not compared at the values and alike levels.*
+6. **Mostly values is data**, told by values outnumbering names. *A function that is
+   mostly literal arguments (a long call with constants) is not compared at the values
+   and alike levels; a list of declarations that names a type for each value is not
+   data by this rule, and is compared.*
 7. **Families are formed over all code; Tests holds the families that are all test
    code.** *A family of one source helper and nine test copies sits under the main
    heading.*
@@ -407,6 +459,18 @@ Each says what it costs if wrong.
 12. **A class is compared whole**, by its own runs and its members'. *Two classes that
     share most methods and differ in their shells are one family, and their methods
     are not listed.*
+
+13. **Names are numbered in each definition apart.** It is what `skeleton` does, and a
+    numbering that ran across a class's members would be a second normaliser. *Two
+    classes whose members were renamed inconsistently (a field called one thing in one
+    method and another in the next) are equal at the names level.*
+14. **The exact levels have no bar for boilerplate.** Two classes that declare the
+    same fields in the same order are the same but for names and values, and are
+    listed. They are read and counted (section 8), not held to a number. *Declarative
+    code written by rote sits among the exact families.*
+15. **The store's definitions and a parse are joined by position.** The index and the
+    parse are the same code on the same bytes. *If they ever differ for a file, `dupes`
+    fails on it and says so, and does not guess.*
 
 ## 11. Risks
 
