@@ -498,3 +498,48 @@ Each says what it costs if wrong.
   the result is the same.
 - The final values of `ALIKE_RUN`, `ALIKE_THRESHOLD`, `ALIKE_MIN_SIZE` and
   `VALUES_SHARE`, settled on httpx before the freeze and recorded with the reason.
+
+## 13. Corrections made during the build
+
+Each is a change to a section above, made by the builder's controller. Where a section
+above and this one disagree, this one holds.
+
+1. **An f-string is one value whatever its pieces of text** (6.1, section 8). The first
+   wording did not say whether the number of pieces mattered. Found by the oracle's
+   second reader, before any code.
+2. **Where the parsing lives** (6.8). In the new crate, not in the command, so that the
+   corpus tests and the command share it.
+3. **Families inside families** (6.5), from the whole-branch review. The approved rule
+   hid a family whenever every member lay inside a member of some other family. That
+   is right when the other family says so: two classes that are copies say that the
+   method in one is a copy of the method in the other. It is wrong otherwise, and it hid
+   true copies: on httpx, the client's `post`, `put` and `patch`, which are one function
+   three times inside one class, vanished from the default report because the two
+   client classes are alike. The rule is now:
+
+   - A member's **cover** is the nearest definition around it that is a member of
+     another family. A member with no such definition has none.
+   - The members of a family that **count** are those with no cover and, for each
+     other family that covers some of them, the members under the one cover that holds
+     the most (on a tie, the cover whose address comes first).
+   - A family is listed when at least two of its members count. Listed, it shows all
+     its members.
+   - Its lines repeated are the lines of the members that count, less the longest of
+     them.
+
+   A family around others says that its members are copies, and so that the things
+   inside them, one in each, are copies. It says nothing of two things inside one
+   member, nor of things inside members of different families.
+
+   With the levels cut at identical this lists today's groups and, besides, the few
+   that today's rule hides though no group around them says so (6.3).
+4. **A definition is never alike to a definition inside it** (6.4), from the same
+   review. A class's runs hold those of a class nested in it, so a thin outer class
+   scored 94 percent with its own inner class. Such a pair is not a pair.
+5. **A set of equal definitions is taken whole** (6.3, 6.4), from the same review.
+   Definitions with one frame can differ by an item (an empty string has one fewer
+   than a full one), so a floor could fall between them, and one definition could
+   stand in two families. A set meets a floor when its largest member does. A
+   definition is in one family at most.
+6. **A score of 1 is printed `alike, 100%`**, without "or more" (6.7).
+
