@@ -206,7 +206,7 @@ file's path and no report. A family is at one of four levels, each line saying w
 - `same but for names and values`: identical once literal values are blanked too (a
   definition that is mostly values, such as a table of constants, stops at names);
 - `alike, P% or more`: definitions of at least 50 items whose runs of five blanked items
-  are shared at a likeness of at least 0.6, every pair of the family at `P`% or more;
+  are shared at a likeness of at least 0.8, every pair of the family at `P`% or more;
   `alike, 100%` when every pair shares all its runs. Definitions that are the same but
   for names and values are taken together, as one, when the largest of them is 50 items
   long, and a definition is never alike to one inside it.

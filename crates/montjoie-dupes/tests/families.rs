@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use montjoie_dupes::{
-    ALIKE_THRESHOLD, Def, Level, Params, Report, Section, VALUES_SHARE, exact_sets, mostly_values,
-    report, whole_sizes,
+    Def, Level, Params, Report, Section, VALUES_SHARE, exact_sets, mostly_values, report,
+    whole_sizes,
 };
 use montjoie_lang::{Hash, similarity};
 
@@ -60,8 +60,15 @@ fn alike(address: &str, frame: &str, runs: Vec<u64>) -> Def {
     }
 }
 
+/// The threshold these tests were written for: their scores (3 of 5, 0.7 against 0.4,
+/// 59 of 100) are placed around it, whatever the crate ships.
+const THRESHOLD: f64 = 0.6;
+
 fn params() -> Params {
-    Params::new(20)
+    Params {
+        threshold: THRESHOLD,
+        ..Params::new(20)
+    }
 }
 
 /// Each family of a section: its level and its members' addresses.
@@ -337,7 +344,7 @@ fn alike_needs_every_pair() {
     let c = runs(0, &[bc.as_slice(), &abc].concat());
     assert_eq!(similarity(&a, &b), 0.7);
     assert_eq!(similarity(&b, &c), 0.8);
-    assert!(similarity(&a, &c) < ALIKE_THRESHOLD);
+    assert!(similarity(&a, &c) < THRESHOLD);
     let defs = vec![
         alike("x:a", "a", a),
         alike("x:b", "b", b),
@@ -377,21 +384,21 @@ fn the_likeness_is_the_lowest_pair() {
 fn exactly_at_the_threshold_joins() {
     // 3 in common of 5.
     let (a, b) = (runs(3, &[]), runs(5, &[]));
-    assert_eq!(similarity(&a, &b), ALIKE_THRESHOLD);
+    assert_eq!(similarity(&a, &b), THRESHOLD);
     let defs = vec![alike("x:a", "a", a), alike("x:b", "b", b)];
     let r = report(&defs, Level::Alike, &params());
     assert_eq!(
         listed(&r.code, &defs),
         [family(Level::Alike, &["x:a", "x:b"])]
     );
-    assert_eq!(r.code.families[0].likeness, Some(ALIKE_THRESHOLD));
+    assert_eq!(r.code.families[0].likeness, Some(THRESHOLD));
 }
 
 #[test]
 fn just_under_does_not() {
     // 59 in common of 100.
     let (a, b) = (runs(59, &[]), runs(100, &[]));
-    assert!(similarity(&a, &b) < ALIKE_THRESHOLD);
+    assert!(similarity(&a, &b) < THRESHOLD);
     let defs = vec![alike("x:a", "a", a), alike("x:b", "b", b)];
     assert!(code(&defs, Level::Alike).is_empty());
 }

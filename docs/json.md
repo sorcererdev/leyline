@@ -691,7 +691,7 @@ example, with two of its four families shown:
   present. Each has its `families`, `definitions` (the members of its families) and
   `lines_repeated` (theirs, summed).
 - A family's `level` is `identical`, `names`, `values` or `alike`. `likeness` is present
-  for `alike` only: the lowest likeness between two of its members, from 0.6 to 1.
+  for `alike` only: the lowest likeness between two of its members, from 0.8 to 1.
 - A family around others says that the things inside its members, one in each, are
   copies, and nothing else. So the members of a family that count are those inside no
   member of another family and, for each other family around some of them, those inside

@@ -2,8 +2,19 @@
 
 use std::time::Instant;
 
-use montjoie_dupes::{ALIKE_THRESHOLD, Def, Level, Params, Report, Section, alike_pairs, report};
+use montjoie_dupes::{Def, Level, Params, Report, Section, alike_pairs, report};
 use montjoie_lang::{Hash, similarity};
+
+/// The threshold these tests were written for: the generators place their copies, and
+/// `near_the_threshold` its pairs, around it, whatever the crate ships.
+const THRESHOLD: f64 = 0.6;
+
+fn params() -> Params {
+    Params {
+        threshold: THRESHOLD,
+        ..Params::new(20)
+    }
+}
 
 /// A hash named by `label`: its bytes, padded with zeros.
 fn hash(label: &str) -> Hash {
@@ -154,7 +165,7 @@ const SEEDS: u64 = 400;
 
 #[test]
 fn every_pair_of_an_alike_family_is_alike() {
-    let params = Params::new(20);
+    let params = params();
     let mut families = 0;
     for seed in 0..SEEDS {
         let defs = generate(seed);
@@ -170,7 +181,7 @@ fn every_pair_of_an_alike_family_is_alike() {
             for (i, a) in f.members.iter().enumerate() {
                 for b in &f.members[i + 1..] {
                     let score = similarity(&runs[a.def], &runs[b.def]);
-                    assert!(score >= ALIKE_THRESHOLD, "seed {seed}: {score}");
+                    assert!(score >= THRESHOLD, "seed {seed}: {score}");
                     lowest = lowest.min(score);
                 }
             }
@@ -182,7 +193,7 @@ fn every_pair_of_an_alike_family_is_alike() {
 
 #[test]
 fn input_order_does_not_matter() {
-    let params = Params::new(20);
+    let params = params();
     for seed in 0..SEEDS {
         let defs = generate(seed);
         for loosest in [Level::Identical, Level::Names, Level::Values, Level::Alike] {
@@ -200,7 +211,7 @@ fn input_order_does_not_matter() {
 
 #[test]
 fn a_definition_is_in_one_family_at_most() {
-    let params = Params::new(20);
+    let params = params();
     let mut shared = 0;
     for seed in 0..SEEDS {
         let defs = generate(seed);
@@ -291,17 +302,7 @@ fn long_lists(rng: &mut Rng) -> Vec<Vec<u64>> {
 
 #[test]
 fn pairs_equal_brute_force() {
-    let thresholds = [
-        ALIKE_THRESHOLD,
-        1.0,
-        0.9,
-        0.75,
-        0.7,
-        0.5,
-        1.0 / 3.0,
-        0.3,
-        0.05,
-    ];
+    let thresholds = [THRESHOLD, 1.0, 0.9, 0.75, 0.7, 0.5, 1.0 / 3.0, 0.3, 0.05];
     let (mut found, mut at_threshold, mut at_bound) = (0, 0, 0);
     for seed in 0..SEEDS {
         let mut rng = Rng::new(seed);
@@ -361,7 +362,7 @@ fn many_units() -> (Vec<Vec<u64>>, Vec<(usize, usize)>) {
 fn three_thousand_five_hundred_distinct_units_in_seconds() {
     let (units, planted) = many_units();
     let start = Instant::now();
-    let pairs = alike_pairs(&units, ALIKE_THRESHOLD);
+    let pairs = alike_pairs(&units, THRESHOLD);
     let took = start.elapsed();
     println!("alike_pairs on 3,500 units of 150 to 250 runs: {took:?}");
     // Random lists of this size share a few runs: the planted pairs, and only they.
@@ -393,7 +394,7 @@ fn two_thousand_of_one_frame_are_one_unit() {
         })
         .collect();
     let start = Instant::now();
-    let r = report(&defs, Level::Alike, &Params::new(20));
+    let r = report(&defs, Level::Alike, &params());
     let took = start.elapsed();
     assert_eq!(r.code.families.len(), 1);
     let f = &r.code.families[0];
@@ -447,13 +448,13 @@ fn near_the_threshold() -> Vec<Def> {
 fn two_thousand_near_the_threshold_join_in_seconds() {
     let defs = near_the_threshold();
     let runs: Vec<Vec<u64>> = defs.iter().map(|d| d.runs.clone()).collect();
-    let pairs = alike_pairs(&runs, ALIKE_THRESHOLD);
+    let pairs = alike_pairs(&runs, THRESHOLD);
     let all = defs.len() * (defs.len() - 1) / 2;
     // Nearly every pair is alike, and a few thousand are not.
     let under = all - pairs.len();
     assert!((1000..20_000).contains(&under), "{under} of {all} under");
     let start = Instant::now();
-    let r = report(&defs, Level::Alike, &Params::new(20));
+    let r = report(&defs, Level::Alike, &params());
     let took = start.elapsed();
     println!("report on 2,000 functions near the threshold: {took:?}");
     let f = &r.code.families;

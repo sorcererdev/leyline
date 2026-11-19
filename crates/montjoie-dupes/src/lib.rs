@@ -19,10 +19,14 @@ pub use exact::{ExactSet, exact_sets, mostly_values, whole_sizes};
 pub use gather::{GatherError, definitions, definitions_with, join};
 pub use report::{Family, Member, Report, Section, report};
 
+// The threshold was settled on one project, httpx, by a reader's judgement of its
+// families at 0.5, 0.6, 0.7 and 0.8: 0.8 was the only one at which no family was judged
+// not to be copies. The other three are the values the design started from.
+
 /// How many consecutive items of a blank text make one run.
 pub const ALIKE_RUN: usize = 5;
 /// The lowest likeness at which two definitions are alike.
-pub const ALIKE_THRESHOLD: f64 = 0.6;
+pub const ALIKE_THRESHOLD: f64 = 0.8;
 /// The smallest whole size of a definition compared for likeness.
 pub const ALIKE_MIN_SIZE: u64 = 50;
 /// The share of literal marks, among identifiers and marks, from which a definition is

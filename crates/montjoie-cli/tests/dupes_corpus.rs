@@ -495,7 +495,7 @@ fn list_exact_sets() {
 fn tuning() -> Option<(usize, Params)> {
     let value = std::env::var("MONTJOIE_DUPES_PARAMS").ok()?;
     let form = "MONTJOIE_DUPES_PARAMS must be run,threshold,min_size,share: four numbers \
-                such as 5,0.6,50,0.5, the run a whole number of at least 1, the min_size \
+                such as 5,0.8,50,0.5, the run a whole number of at least 1, the min_size \
                 a whole number, the threshold and the share from 0 to 1";
     let parts: Vec<&str> = value.split(',').map(str::trim).collect();
     let [run, threshold, min_size, share] = parts[..] else {
