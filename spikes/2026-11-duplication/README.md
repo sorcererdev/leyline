@@ -35,3 +35,12 @@ The oracle was tested by a second reader over two rounds (153 cases of its own m
 Left as they are: under `data` = 1 a quote character at the end of a triple-quoted
 f-string piece is declined; two spellings of one path through letter case or a symbolic
 link are not caught.
+
+After the freeze the oracle was changed once, in how it finds a function and not in how
+it judges one: a listed last line may run past the function's own last line over blank
+and comment lines, which the engine counts as the function's (a comment at the end of a
+body). Before that change a listing of real code stopped at the first such row. The
+second reader's 153 cases and the probe give the same answers before and after. The
+oracle as it stood at the freeze had the SHA-256
+`de7e120edf23498710d7cd4329abb777471821c70af4fb7717a7002b912661da`;
+`probe.sha256` holds the hash of the oracle as it judged.

@@ -125,7 +125,20 @@ class SourceFile:
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 first = node.decorator_list[0].lineno if node.decorator_list else node.lineno
-                self.functions.setdefault((first, node.end_lineno), node)
+                self.functions.setdefault(first, node)
+
+    def ends_at(self, fn, last):
+        """The listed last line is the function's last line by `ast`, or later
+        with only blank or comment-only lines in between."""
+        if last == fn.end_lineno:
+            return True
+        if last < fn.end_lineno or last > len(self.lines):
+            return False
+        for line in self.lines[fn.end_lineno:last]:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                return False
+        return True
 
     def byte_col(self, pos):
         line, col = pos
@@ -401,10 +414,14 @@ def main(argv):
             if src.error:
                 r["undecided"] = src.error
                 continue
-            fn = src.functions.get((r["first"], r["last"]))
+            fn = src.functions.get(r["first"])
             if fn is None:
-                raise InputError("listing row %d: no function at %s lines %d-%d"
-                                 % (r["row"], r["path"], r["first"], r["last"]))
+                raise InputError("listing row %d: no function at %s line %d"
+                                 % (r["row"], r["path"], r["first"]))
+            if not src.ends_at(fn, r["last"]):
+                raise InputError("listing row %d: the function at %s line %d ends at line %d,"
+                                 " not %d" % (r["row"], r["path"], r["first"],
+                                             fn.end_lineno, r["last"]))
             try:
                 check_tokens(src.tokens_between(r["first"], fn.end_lineno))
                 r["key"] = Canon(src, r["data"]).function(fn)
