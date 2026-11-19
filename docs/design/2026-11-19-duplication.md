@@ -1,6 +1,6 @@
 # Engine milestone 1, part 4a: copies and near copies
 
-Status: proposed, 19 November 2026. Not approved, not planned.
+Status: approved by the owner, 19 November 2026. The plan is `docs/plans/2026-11-19-duplication.md`.
 
 This is the duplication half of part 4 (section 15.2 of
 `docs/design/2026-11-14-engine-m1-lineage-and-diff.md`). The test half (what each test
