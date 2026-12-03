@@ -1,6 +1,6 @@
 # The dependency half fails loudly, and `montjoie setup`
 
-Status: proposed, 3 December 2026. Not approved, not planned.
+Status: approved by the owner, 3 December 2026. The plan is `docs/plans/2026-12-03-setup-and-fail-loudly.md`.
 
 Two changes that belong together: what the commands do when the dependency half cannot
 run, and how its indexer gets onto a machine. They change, in
