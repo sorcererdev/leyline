@@ -5,8 +5,11 @@ use montjoie_history::DefAt;
 use montjoie_lang::{Idents, address, by_name, normalized_text};
 use montjoie_store::LineageId;
 
-use crate::deps::{DepsArgs, DepsFile, human_line, language_half, language_json};
-use crate::render::{DefJson, ShowJson, ShowRefs, clean, json, show_human};
+use crate::deps::{
+    DepsArgs, DepsFile, Without, human_line, language_half, needed, ok_json, unavailable_json,
+    without_json,
+};
+use crate::render::{DefJson, DepLanguageJson, ShowJson, ShowRefs, clean, json, show_human};
 use crate::{Failure, Indexed};
 
 fn is_hex_prefix(s: &str) -> bool {
@@ -74,12 +77,66 @@ pub fn pick(defs: &[DefAt], target: &str) -> Result<usize, Failure> {
     }
 }
 
-/// `show`: the definition `target` names at the commit, and, from the dependency half
-/// of its language at the commit, what it uses and what uses it. The indexer runs only
-/// when `deps.run` (`--deps`). A half that does not have the definition is unavailable
-/// for it, with the reason. The human output ends with the language's `Dependencies:`
-/// line, as `diff` writes it.
-pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<String, Failure> {
+/// What `show` has of the dependency half for its definition.
+enum ForDef {
+    /// The half, which has the definition.
+    Has(Box<TreeDeps>),
+    /// No half, and why.
+    Without(Unavailable),
+    /// The half was had and does not have the definition: an answer, not a failure.
+    NotHeld,
+}
+
+/// The reason given for [`ForDef::NotHeld`].
+const NOT_HELD: &str = "the definition is not in the dependency half of its commit";
+
+impl ForDef {
+    /// What the half of the definition's language, or why there is none, gives the
+    /// definition at `address`.
+    fn of(half: Result<TreeDeps, Unavailable>, address: &str) -> ForDef {
+        match half {
+            Ok(tree) if tree.graph.id(address).is_none() => ForDef::NotHeld,
+            Ok(tree) => ForDef::Has(Box::new(tree)),
+            Err(why) => ForDef::Without(why),
+        }
+    }
+
+    /// The language's JSON entry: `unavailable` with [`NOT_HELD`] when not held.
+    fn json(&self, language: &str) -> DepLanguageJson {
+        match self {
+            ForDef::Has(tree) => ok_json(language, tree),
+            ForDef::Without(why) => unavailable_json(language, why),
+            ForDef::NotHeld => without_json(language, "unavailable", NOT_HELD.to_string()),
+        }
+    }
+
+    /// The line said instead of what the definition uses, when it is not had.
+    fn line(&self) -> String {
+        match self {
+            ForDef::Has(_) => String::new(),
+            ForDef::Without(why @ Unavailable::NotStored) => format!(
+                "{}; run montjoie show --deps, or montjoie index --deps REV",
+                why.reason()
+            ),
+            ForDef::Without(why) => why.reason(),
+            ForDef::NotHeld => NOT_HELD.to_string(),
+        }
+    }
+}
+
+/// `show`: the definition `target` names at the commit `at` (as written), and, from the
+/// dependency half of its language at the commit, what it uses and what uses it. The
+/// indexer runs only when `deps.run` (`--deps`), and then the half is needed: when it
+/// cannot be had, the command fails. A half that does not have the definition is an
+/// answer: unavailable for it, with the reason, and the command succeeds. The human
+/// output ends with the language's `Dependencies:` line, as `diff` writes it.
+pub fn run(
+    ix: Indexed,
+    target: &str,
+    at: &str,
+    as_json: bool,
+    deps: &DepsArgs,
+) -> Result<String, Failure> {
     let d = &ix.defs[pick(&ix.defs, target)?];
     let lineage = ix
         .lineages
@@ -99,14 +156,17 @@ pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<
         deps,
         None,
     )?;
-    let half = match half {
-        Ok(tree) if tree.graph.id(&def.address).is_none() => Err(Unavailable::Local {
-            reason: "the definition is not in the dependency half of its commit".to_string(),
-        }),
-        other => other,
+    let half = if deps.run {
+        needed(lang.name, at, Without::LeaveOutDeps, half)?
+    } else {
+        half
     };
-    let refs = half.as_ref().ok().map(|tree| refs(tree, &def.address));
-    let dependency_half = language_json(lang.name, &half);
+    let half = ForDef::of(half, &def.address);
+    let refs = match &half {
+        ForDef::Has(tree) => Some(refs(tree, &def.address)),
+        _ => None,
+    };
+    let dependency_half = half.json(lang.name);
     if as_json {
         return Ok(json(&ShowJson {
             def,
@@ -123,14 +183,7 @@ pub fn run(ix: Indexed, target: &str, as_json: bool, deps: &DepsArgs) -> Result<
             dependency_half,
         })?);
     }
-    let line = match &half {
-        Ok(_) => String::new(),
-        Err(why @ Unavailable::NotStored) => format!(
-            "{}; run montjoie show --deps, or montjoie index --deps REV",
-            why.reason()
-        ),
-        Err(why) => why.reason(),
-    };
+    let line = half.line();
     let mut out = show_human(
         &def,
         &normalized,
@@ -164,5 +217,40 @@ fn refs(tree: &TreeDeps, address: &str) -> ShowRefs {
         unresolved: g.names[id].unresolved,
         distrusted: g.names[id].distrusted,
         recovered: g.names[id].recovered,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use montjoie_deps::IndexerId;
+
+    /// A half that was had and holds no definition: from the binary this cannot be
+    /// reached (the half holds every definition of its language's files), so the
+    /// classification is checked here.
+    #[test]
+    fn show_deps_for_a_definition_outside_the_half_succeeds() {
+        let indexer = IndexerId {
+            name: "scip-x".to_string(),
+            version: "1.0".to_string(),
+            mode: "isolated".to_string(),
+        };
+        let had = Ok(TreeDeps::empty("lang", indexer));
+        // Needed (`--deps`), a half that was had is never a failure.
+        let half = match needed("lang", "HEAD", Without::LeaveOutDeps, had) {
+            Ok(half) => half,
+            Err(f) => panic!("a failure: {}", f.message),
+        };
+        let for_def = ForDef::of(half, "a.x:f");
+        assert!(matches!(for_def, ForDef::NotHeld));
+        let entry = for_def.json("lang");
+        assert_eq!(entry.status, "unavailable");
+        assert_eq!(entry.reason.as_deref(), Some(NOT_HELD));
+        assert_eq!(entry.indexer, None);
+        assert_eq!(for_def.line(), NOT_HELD);
+        assert_eq!(
+            human_line(&entry),
+            "Dependencies: lang: the definition is not in the dependency half of its commit.\n"
+        );
     }
 }

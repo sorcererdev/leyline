@@ -119,8 +119,8 @@ nothing, and the next command runs the indexer again.
 
 The file has its own `application_id` and schema version (`PRAGMA user_version`, now 1).
 When its version is not the engine's, it is deleted and created again; a database that
-is not a dependency file is never touched: the dependency half is unavailable, with the
-reason, and the command still gives its syntactic answer. Nothing that rebuilds the
+is not a dependency file is never touched: the dependency half cannot be had, and a
+command that needs it fails, saying why ([`json.md`](json.md), `diff`). Nothing that rebuilds the
 store (a new schema version, a new normalisation version, new data files, new lineage
 parameters, a deepened clone) touches this file, so none of those costs an indexer run.
 

@@ -7,7 +7,8 @@ use montjoie_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff};
 use montjoie_store::EventKind;
 
 use crate::deps::{
-    DepsArgs, DepsFile, human_line, language_half, languages_at, ok_json, skipped, unavailable_json,
+    DepsArgs, DepsFile, Without, human_line, language_half, languages_at, needed, ok_json, skipped,
+    unavailable_json,
 };
 use crate::index::index_revs;
 use crate::render::{
@@ -119,9 +120,15 @@ fn through_section(out: &mut String, t: &Through, all: bool) {
     }
 }
 
+/// The first line of a diff without the dependency half (`--no-deps`).
+const WITHOUT_LINE: &str =
+    "Without the dependency half (--no-deps): changes through a dependency are not looked for.\n";
+
+/// The diff in text; `no_deps` begins it with [`WITHOUT_LINE`].
 fn human(
     d: &SemanticDiff,
     all: bool,
+    no_deps: bool,
     languages: &[DepLanguageJson],
     through: Option<&Through>,
 ) -> String {
@@ -129,6 +136,9 @@ fn human(
         list.iter().map(|a| (a.clone(), None)).collect()
     };
     let mut out = String::new();
+    if no_deps {
+        out.push_str(WITHOUT_LINE);
+    }
     section(&mut out, "Added", &bare(&d.added));
     section(&mut out, "Removed", &bare(&d.removed));
     let changed: Vec<_> = d
@@ -196,11 +206,13 @@ type Ends = Vec<(&'static str, Result<(TreeDeps, TreeDeps), Unavailable>)>;
 /// halves, or why one is missing, `from`'s first. Both ends are asked with the diff's
 /// renames. When `from` has no half, `to` is not asked. An end with no file of the
 /// language is not asked either: it is an empty half, with the other end's indexer.
+/// The half is needed: the first end, in that order, whose half cannot be had fails the
+/// command, naming its revision as written (`a` or `b`), and nothing more is asked.
 /// Without `args` (`--no-deps`), nothing is asked and the dependency file is not opened.
 fn ends(
     env: &Env,
-    from: &CommitId,
-    to: &CommitId,
+    (from, a): (&CommitId, &str),
+    (to, b): (&CommitId, &str),
     d: &SemanticDiff,
     args: Option<&DepsArgs>,
 ) -> Result<Ends, Failure> {
@@ -220,17 +232,20 @@ fn ends(
     languages
         .into_values()
         .map(|l| {
-            let mut ask = |commit| language_half(env, &mut deps, commit, l, args, renames);
+            let mut ask = |commit, revision| {
+                let half = language_half(env, &mut deps, commit, l, args, renames)?;
+                needed(l.name, revision, Without::NoDeps, half)
+            };
             let both = match (at_from.contains_key(l.name), at_to.contains_key(l.name)) {
-                (true, true) => match ask(from)? {
+                (true, true) => match ask(from, a)? {
                     Err(why) => Err(why),
-                    Ok(at_from) => ask(to)?.map(|at_to| (at_from, at_to)),
+                    Ok(at_from) => ask(to, b)?.map(|at_to| (at_from, at_to)),
                 },
-                (true, false) => ask(from)?.map(|at_from| {
+                (true, false) => ask(from, a)?.map(|at_from| {
                     let at_to = empty(&at_from);
                     (at_from, at_to)
                 }),
-                (false, _) => ask(to)?.map(|at_to| (empty(&at_to), at_to)),
+                (false, _) => ask(to, b)?.map(|at_to| (empty(&at_to), at_to)),
             };
             Ok((l.name, both))
         })
@@ -312,7 +327,8 @@ fn through_json(t: Through) -> ThroughJson {
 
 /// The diff from `a` to `b`: first the syntactic lists, then, unless `deps` is `None`
 /// (`--no-deps`), the dependency half of both ends and what changed through a
-/// dependency, an overlay that changes none of those lists.
+/// dependency, an overlay that changes none of those lists. A half that is needed and
+/// cannot be had fails the diff, which then writes nothing on stdout.
 pub fn run(
     env: &Env,
     a: &str,
@@ -326,14 +342,14 @@ pub fn run(
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[a.to_string(), b.to_string()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
-    let ends = ends(env, &from, &to, &d, deps)?;
+    let ends = ends(env, (&from, a), (&to, b), &d, deps)?;
     let languages: Vec<DepLanguageJson> = ends
         .iter()
         .map(|(language, both)| diff_language_json(language, both))
         .collect();
     let through = through(&ends, &d);
     if !as_json {
-        return Ok(human(&d, all, &languages, through.as_ref()));
+        return Ok(human(&d, all, deps.is_none(), &languages, through.as_ref()));
     }
     Ok(json(&DiffJson {
         from: from.0.to_hex(),

@@ -87,7 +87,10 @@ resolved`). Otherwise the line
 after `flags` says why not, as above: the indexer was not found, or `dependencies: not
 stored for this commit; run montjoie show --deps, or montjoie index --deps REV`. `show`
 never runs the indexer unless `--deps` asks it to (`--indexer-budget SECONDS` as for
-`diff`). Its last line is the `Dependencies:` line `diff` ends with, for the
+`diff`); with `--deps` it needs the dependency half, and when the half cannot be had it
+fails as `diff` does (below), its advice ending `leave out --deps`. A definition the
+half, once had, does not hold is an answer, not a failure: the line after `flags` is
+`dependencies: the definition is not in the dependency half of its commit`. Its last line is the `Dependencies:` line `diff` ends with, for the
 definition's language: which indexer said what is shown and how many names it did not
 resolve, or why there is nothing.
 
@@ -98,7 +101,9 @@ prints one `Dependencies:` line per revision and language, prefixed by the revis
 given (`HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870
 names not resolved.`); when the engine resolved names itself where the index was wrong,
 `; 712 resolved by the engine where the index was wrong` comes before the full stop
-([`docs/json.md`](docs/json.md)). `montjoie lineage
+([`docs/json.md`](docs/json.md)). When the half of a revision cannot be had, `index
+--deps` fails as `diff` does (below), at the first revision and language that cannot,
+its advice ending `leave out --deps`; the history it indexed stays. `montjoie lineage
 TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the events in
 the life of one definition, oldest first: the author date in UTC, the commit, and what
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
@@ -158,19 +163,43 @@ language's indexer on each end's tree, the one the user installed (for Python,
 `MONTJOIE_NODE` or `PATH`), isolated in an exported copy of the source files (never the
 project's own indexer configuration), and keeps what it said beside
 the store, so a tree is indexed once. A line on stderr says when it runs; it may take
-tens of seconds, at most `--indexer-budget SECONDS` (600 by default). `--no-deps` skips
-it. The other sections never depend on it. The last lines say, for each language, which
-indexer was used and how many names it did not resolve, or why there is no dependency
-half: no indexer for the language, `--no-deps`, the indexer not found (as below), failed,
-or over its budget, or the dependency file damaged (it is a cache: delete it). A
-language with files at one end only runs the indexer on that end alone. For a repository
-whose second commit adds a refunds module, removes a function, edits three, swaps two,
-moves a file, renames a helper and updates its caller, moves a function to a new file,
-and reformats a file (the fixture of the history tests):
+tens of seconds, at most `--indexer-budget SECONDS` (600 by default). The other
+sections never depend on it. The last lines say, for each language, which indexer was
+used and how many names it did not resolve, or why there is no dependency half: no
+indexer for the language, or `--no-deps`. A language with files at one end only runs the
+indexer on that end alone.
+
+The dependency half is needed for every language that has an indexer and a file at
+either end. When it cannot be had (the indexer not installed, a variable that names
+something that cannot be run, a helper not found, the indexer failed or ran past its
+budget, a file over the file budget, or the dependency file damaged: it is a cache,
+delete it), the diff fails at the first end that cannot, in the order asked: nothing on
+stdout, exit status 1, and on stderr, after the lines that say what was done, what could
+not be had and why, then what to do:
 
 ```console
-$ montjoie diff HEAD~1
+$ montjoie diff 0.27.0 0.28.1
+montjoie: the dependency half cannot be had for python at 0.27.0: scip-python is not installed.
+Run `montjoie setup`, or pass --no-deps to compare without it.
+```
+
+The second line says what would supply the half: `Correct or unset
+MONTJOIE_SCIP_PYTHON` for a variable that names nothing usable, `Install node or set
+MONTJOIE_NODE` for a missing helper, `Raise --indexer-budget` for the budget; for any
+other reason it is only the way to go without. What was done before the failure stays:
+the indexed history, and the half of an end already kept. A repository with no file of
+a language that has an indexer never fails for it.
+
+`--no-deps` goes without the dependency half: the indexer is not run, and the output
+begins with a line that says so. For a repository whose second commit adds a refunds
+module, removes a function, edits three, swaps two, moves a file, renames a helper and
+updates its caller, moves a function to a new file, and reformats a file (the fixture of
+the history tests):
+
+```console
+$ montjoie diff HEAD~1 --no-deps
 indexed history: 2 commits (2 processed, 0 already done), 38 events
+Without the dependency half (--no-deps): changes through a dependency are not looked for.
 Added (5)
   src/billing/refunds.py
   src/billing/refunds.py:RefundPolicy
@@ -191,7 +220,7 @@ Moved or renamed, content identical (3)
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
 Formatting, comments and docs only: 1 file
-Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
+Dependencies: python: --no-deps was given.
 ```
 
 `montjoie dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a

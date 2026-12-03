@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 /// `montjoie -C <repo> --store <store> <args>` with `threads` worker threads; stdout.
 fn montjoie(repo: &Path, store: &Path, args: &[&str], threads: u32) -> String {
+    let home = common::empty_home();
     let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
         .arg("-C")
         .arg(repo)
@@ -26,6 +27,7 @@ fn montjoie(repo: &Path, store: &Path, args: &[&str], threads: u32) -> String {
         .args(args)
         .env("RAYON_NUM_THREADS", threads.to_string())
         .env("MONTJOIE_SCIP_PYTHON", common::NO_INDEXER)
+        .env("MONTJOIE_HOME", home.path())
         .output()
         .expect("run montjoie");
     assert!(
@@ -78,10 +80,15 @@ fn replace_word(text: &str, old: &str, new: &str) -> String {
     out
 }
 
-/// The `diff --json` of two commits, parsed, with `from` and `to` removed.
+/// The `diff --json --no-deps` of two commits, parsed, with `from` and `to` removed.
 fn diff(repo: &Path, store: &Path, a: &str, b: &str) -> Value {
-    let mut v: Value =
-        serde_json::from_str(&montjoie(repo, store, &["diff", a, b, "--json"], 8)).unwrap();
+    let mut v: Value = serde_json::from_str(&montjoie(
+        repo,
+        store,
+        &["diff", a, b, "--json", "--no-deps"],
+        8,
+    ))
+    .unwrap();
     let o = v.as_object_mut().unwrap();
     o.remove("from");
     o.remove("to");
@@ -666,8 +673,12 @@ fn output_is_identical_across_threads_and_indexing_orders() {
                         montjoie(repo, &store, &["index", rev], threads);
                     }
                     let lineages = every_lineage(repo, &store, threads);
-                    let diff =
-                        montjoie(repo, &store, &["diff", &ids[0], "HEAD", "--json"], threads);
+                    let diff = montjoie(
+                        repo,
+                        &store,
+                        &["diff", &ids[0], "HEAD", "--json", "--no-deps"],
+                        threads,
+                    );
                     (lineages, diff)
                 })
             })

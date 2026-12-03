@@ -22,13 +22,23 @@ pub struct Out {
 /// test names another, so that no test runs an indexer installed on the machine.
 pub const NO_INDEXER: &str = "/nonexistent/montjoie-tests/scip-python";
 
+/// The binary, with `MONTJOIE_SCIP_PYTHON` set to [`NO_INDEXER`] and `MONTJOIE_HOME` set
+/// to `home`, so that no copy of an indexer installed on the machine is ever found.
+fn montjoie(home: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
+        .env("MONTJOIE_HOME", home);
+    cmd
+}
+
 /// `montjoie -C <repo> --store <store> <args>`, expecting `code`.
 pub fn run_in(store: &Path, r: &TestRepo, args: &[&str], code: i32) -> Out {
     run_in_env(store, r, args, code, &[])
 }
 
 /// [`run_in`] with these variables set in the child's environment, after
-/// `MONTJOIE_SCIP_PYTHON` set to [`NO_INDEXER`], which they may replace.
+/// `MONTJOIE_SCIP_PYTHON` set to [`NO_INDEXER`] and `MONTJOIE_HOME` to an empty folder of
+/// this run's own, which they may replace.
 pub fn run_in_env(
     store: &Path,
     r: &TestRepo,
@@ -36,11 +46,39 @@ pub fn run_in_env(
     code: i32,
     env: &[(&str, OsString)],
 ) -> Out {
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
-    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER);
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = montjoie(home.path());
     for (name, value) in env {
         cmd.env(name, value);
     }
+    finish(cmd, store, r, args, code)
+}
+
+/// `montjoie -C <repo> --store <store> <args>` as on a machine where no indexer is
+/// installed, expecting `code`: `MONTJOIE_SCIP_PYTHON` and `MONTJOIE_NODE` unset,
+/// `MONTJOIE_HOME` an empty folder of this run's own, and `PATH` an empty folder; then
+/// these variables, which may replace them.
+pub fn run_not_installed(
+    store: &Path,
+    r: &TestRepo,
+    args: &[&str],
+    code: i32,
+    env: &[(&str, OsString)],
+) -> Out {
+    let home = tempfile::tempdir().unwrap();
+    let path = tempfile::tempdir().unwrap();
+    let mut cmd = montjoie(home.path());
+    cmd.env_remove("MONTJOIE_SCIP_PYTHON")
+        .env_remove("MONTJOIE_NODE")
+        .env("PATH", path.path());
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    finish(cmd, store, r, args, code)
+}
+
+/// Runs `cmd -C <repo> --store <store> <args>`, expecting `code`.
+fn finish(mut cmd: Command, store: &Path, r: &TestRepo, args: &[&str], code: i32) -> Out {
     cmd.arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -55,15 +93,21 @@ pub fn run_in_env(
 
 /// `montjoie -C <repo> <args>` with the store where it goes by default, in the
 /// repository's git directory, and these variables after `MONTJOIE_SCIP_PYTHON` set to
-/// [`NO_INDEXER`], expecting success: stdout.
+/// [`NO_INDEXER`] and `MONTJOIE_HOME` to an empty folder of this run's own, expecting
+/// success: stdout.
 pub fn run_default_store(r: &TestRepo, args: &[&str], env: &[(&str, OsString)]) -> String {
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
-    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER);
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = montjoie(home.path());
     for (name, value) in env {
         cmd.env(name, value);
     }
     cmd.arg("-C").arg(r.path()).args(args);
     String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap()
+}
+
+/// An empty folder for `MONTJOIE_HOME`, for a test that runs the binary itself.
+pub fn empty_home() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
 }
 
 /// [`run_in`] with a fresh store, expecting success.
@@ -295,11 +339,11 @@ impl History {
             .collect()
     }
 
-    /// `diff A B --json`, parsed, with `from` and `to` checked against the two commits
+    /// `diff A B --json --no-deps`, parsed, with `from` and `to` checked against the two commits
     /// and removed, and every `guess` that is a number checked to be in (0, 1] and
     /// replaced by the string `"guess"`.
     pub fn diff(&self, a: &str, b: &str) -> Value {
-        let out = self.run(&["diff", a, b, "--json"]);
+        let out = self.run(&["diff", a, b, "--json", "--no-deps"]);
         let mut v: Value =
             serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout));
         let resolve = |rev: &str| self.r.git(&["rev-parse", &format!("{rev}^{{commit}}")]);
@@ -331,15 +375,11 @@ pub fn mark_guesses(v: &mut Value) {
     }
 }
 
-/// The `dependency_half` entry of a diff run with no indexer found (see
-/// [`NO_INDEXER`]), for a language with a file at either end: Python's indexer is not
-/// found, and Haskell has none.
+/// The `dependency_half` entry of a diff run with `--no-deps`, for a language with a
+/// file at either end: Python's indexer is skipped, and Haskell has none.
 pub fn no_indexer(language: &str) -> Value {
     let (status, reason) = match language {
-        "python" => (
-            "unavailable",
-            "MONTJOIE_SCIP_PYTHON names a file that cannot be run",
-        ),
+        "python" => ("skipped", "--no-deps was given"),
         _ => ("none", "no indexer for this language"),
     };
     serde_json::json!({
@@ -351,7 +391,7 @@ pub fn no_indexer(language: &str) -> Value {
 
 /// The diff JSON (as [`History::diff`] gives it) of a diff that reports nothing, with
 /// `formatting_only_files` files changed only in formatting, between commits with files
-/// of `languages` (in name order) and no indexer found.
+/// of `languages` (in name order), run with `--no-deps`.
 pub fn empty_diff(formatting_only_files: u64, languages: &[&str]) -> Value {
     serde_json::json!({
         "added": [],

@@ -117,7 +117,13 @@ Then what the dependency half of the definition's language at the revision says 
   `dependency_half.languages`, its `names`, `unresolved`, `distrusted` and `recovered`
   over every definition of the revision. Without `--deps` the indexer is not run, and a
   revision whose half is not stored is `unavailable` with the reason
-  `not stored for this commit`.
+  `not stored for this commit`, or with any other reason of `diff`'s list (the indexer
+  not found, the dependency file unusable): without `--deps` the half is not needed, and
+  the command succeeds. With `--deps` the half is needed: when it cannot be had, the
+  command fails as `diff` does (below), with no JSON, its advice ending `leave out
+  --deps`; when it is had and does not hold the definition, the entry is `unavailable`
+  with the reason `the definition is not in the dependency half of its commit`, and the
+  command succeeds.
 
 ```json
 {
@@ -196,7 +202,9 @@ already done), E events`, followed by `; the history is shallow` when it is. Wit
 
 With `--deps`, the dependency half (see `diff` below) is then asked of each revision
 named, the revision itself and not its history, in the order given, a commit named twice
-once; the indexer runs where nothing is stored. The object then has one more key, absent
+once; the indexer runs where nothing is stored. The half is needed: at the first
+revision and language whose half cannot be had, the command fails as `diff` does, with
+no JSON, its advice ending `leave out --deps`; the history it indexed stays. The object then has one more key, absent
 without `--deps`:
 
 ```json
@@ -314,6 +322,30 @@ JSON, which always lists every definition. Unless `--no-deps` is given, it then 
 the dependency half of both ends (below); `--indexer-budget` is how long one run of an
 indexer may take, a whole number of seconds of 1 or more (default 600; anything else
 exits with code 2).
+
+The half is needed, unless `--no-deps` is given, for every language that has an indexer
+and a file at either end. When the half of an end cannot be had, for any reason of the
+list under `reason` below but `no indexer for this language` and `--no-deps was given`,
+the command fails at the first end that cannot, languages in name order and `A` before
+`B`: it writes nothing on stdout, JSON or text, exits with code 1, and writes on stderr,
+after the lines that say what was done:
+
+```
+montjoie: the dependency half cannot be had for <language> at <revision as written>: <reason>.
+<advice>
+```
+
+`<advice>` is one line: what would supply the half, then the way to go without it
+(`pass --no-deps to compare without it`; `leave out --deps` for `show` and `index`):
+``Run `montjoie setup`, or …`` when the indexer is not installed; `Correct or unset
+<PROGRAM_ENV>, or …` when its variable names something that cannot be run; `Install
+<program> or set <PROGRAM_ENV>, or …` when a helper (or an indexer with no setup recipe)
+is not found; `Raise --indexer-budget, or …` when the indexer ran past its budget; for
+any other reason, only the way to go without, capitalised (`Pass --no-deps to compare
+without it.`). What was done before stays: the indexed history, and the half of an end
+already kept. With `--no-deps` the JSON is as below with `skipped`; the text begins with
+the line `Without the dependency half (--no-deps): changes through a dependency are not
+looked for.`
 
 ```json
 {
@@ -478,8 +510,9 @@ tree, run on an exported copy of its source files and kept beside the store (des
 8.2, 8.6). Every key is always present, `null` where it does not apply:
 
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end
-  that has not, `A` first: `none` (the language has no indexer), `skipped` (`--no-deps`)
-  or `unavailable`. An end with no file of the language is not asked: its half is empty,
+  that has not, `A` first: `none` (the language has no indexer) or `skipped`
+  (`--no-deps`). A half that is needed and cannot be had fails the command (above), so
+  `diff` never writes `unavailable`; `show` does (see `show`). An end with no file of the language is not asked: its half is empty,
   so a language added or removed by the diff is `ok` when the other end is, and the
   indexer runs on that end alone.
 - `reason`: `null` when `ok`; otherwise one line: `no indexer for this language`;
@@ -499,7 +532,12 @@ tree, run on an exported copy of its source files and kept beside the store (des
   of another kind at its path, an entry that does not decode), `the dependency file
   cannot be used: <the error>`. A file a reason names is named by its name in the
   dependency file's directory (`export-<tree id>`, `store.deps.db`), never by an
-  absolute path. None of these fails the command: the syntactic answer is still given.
+  absolute path. Where the half is needed (`diff` without `--no-deps`, `index --deps`,
+  `show --deps`), every reason but `no indexer for this language` and `--no-deps was
+  given` fails the command, which then writes no JSON (above). `unavailable` can still
+  appear in `show`: without `--deps`, which does not need the half, with one of these
+  reasons; and with `--deps`, for a definition the half does not hold, with the reason
+  `the definition is not in the dependency half of its commit`.
 - `indexer`, `version`, `mode`: when `ok`, the indexer's name, the version it gives and
   how it was run (`isolated`).
 - `names`, `unresolved`, `distrusted`: when `ok`, over the definitions of `B`: how many

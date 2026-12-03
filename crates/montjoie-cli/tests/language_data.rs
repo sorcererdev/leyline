@@ -122,8 +122,8 @@ fn a_store_built_under_other_language_data_answers_as_a_fresh_one() {
         &["lineage", "c.py:total"],
         &["lineage", "c.py:total", "--json"],
         &["lineage", "b.py:another", "--all"],
-        &["diff", c0],
-        &["diff", c0, "--json"],
+        &["diff", c0, "--no-deps"],
+        &["diff", c0, "--json", "--no-deps"],
         &["dupes"],
         &["dupes", "--json"],
     ];

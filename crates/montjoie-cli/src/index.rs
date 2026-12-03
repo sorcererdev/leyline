@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use montjoie_history::{HistorySummary, index_history};
 use montjoie_store::SqliteStore;
 
-use crate::deps::{DepsArgs, DepsFile, half, human_line, language_json};
+use crate::deps::{DepsArgs, DepsFile, Without, half, human_line, language_json};
 use crate::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
 use crate::{Env, Failure};
 
@@ -43,7 +43,8 @@ pub fn index_revs(
 
 /// Indexes the history reachable from `revs` (`HEAD` when none); with `deps`
 /// (`--deps`), then asks the dependency half of each revision itself, once each, in the
-/// order given.
+/// order given. The half is needed: the first that cannot be had fails the command,
+/// and the history indexed stays.
 pub fn run(
     env: &Env,
     revs: &[String],
@@ -100,7 +101,7 @@ fn halves<'r>(env: &Env, revs: &'r [String], args: &DepsArgs) -> Result<Vec<RevH
         if !seen.insert(hex.clone()) {
             continue;
         }
-        let languages = half(env, &mut deps, &commit, args, None)?
+        let languages = half(env, &mut deps, &commit, rev, args, Without::LeaveOutDeps)?
             .iter()
             .map(|(language, half)| language_json(language, half))
             .collect();

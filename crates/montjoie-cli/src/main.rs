@@ -388,7 +388,7 @@ fn run(cli: Cli) -> Result<String, Failure> {
                 run: *deps,
                 budget_seconds: *indexer_budget,
             };
-            show::run(load(&cli, at, true)?, target, *json, &deps)
+            show::run(load(&cli, at, true)?, target, at, *json, &deps)
         }
         Command::Index {
             revs,

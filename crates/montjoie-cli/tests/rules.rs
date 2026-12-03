@@ -581,12 +581,14 @@ fn reorder() {
     let mut expected = empty_diff(0, &["python"]);
     expected["reordered"] = json!([{ "address": "a.py", "from": null, "guess": null }]);
     assert_eq!(h.diff("HEAD~1", "HEAD"), expected);
-    let human = h.run(&["diff", "HEAD~1"]).stdout;
+    let human = h.run(&["diff", "HEAD~1", "--no-deps"]).stdout;
     assert_eq!(
         human,
-        "Reordered (1)\n  a.py  members reordered\nReferences updated only: 0\n\
+        "Without the dependency half (--no-deps): changes through a dependency are not looked \
+         for.\n\
+         Reordered (1)\n  a.py  members reordered\nReferences updated only: 0\n\
          Formatting, comments and docs only: 0 files\n\
-         Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.\n"
+         Dependencies: python: --no-deps was given.\n"
     );
 }
 

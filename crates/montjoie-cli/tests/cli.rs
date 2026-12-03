@@ -43,12 +43,14 @@ fn shop_repo() -> (TestRepo, String) {
 /// indexer installed on the machine.
 const NO_INDEXER: &str = "/nonexistent/montjoie-tests/scip-python";
 
-/// `montjoie -C <repo> --store <fresh> <args>`, with no indexer to be found; the
-/// returned dir holds the store.
+/// `montjoie -C <repo> --store <fresh> <args>`, with no indexer to be found: none named
+/// by its variable, and `MONTJOIE_HOME` a folder of the run's own that holds nothing.
+/// The returned dir holds the store.
 fn run(r: &TestRepo, args: &[&str]) -> (Command, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = Command::cargo_bin("montjoie").unwrap();
     cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
+        .env("MONTJOIE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -563,6 +565,7 @@ fn run_in(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     let out = Command::cargo_bin("montjoie")
         .unwrap()
         .env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
+        .env("MONTJOIE_HOME", store.path().join("home"))
         .arg("-C")
         .arg(dir)
         .arg("--store")

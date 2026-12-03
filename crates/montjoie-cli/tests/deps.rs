@@ -345,30 +345,15 @@ fn the_syntactic_lists_do_not_depend_on_the_half() {
             0,
             &[],
         ));
-        let missing = parsed(&run_in_env(
-            &store("missing"),
-            &h.r,
-            &args,
-            0,
-            &[
-                ("MONTJOIE_SCIP_PYTHON", OsString::from(NO_INDEXER)),
-                ("PATH", OsString::from("/usr/bin:/bin")),
-            ],
-        ));
         let with = parsed(&run_in_env(&store("with"), &h.r, &args, 0, &h.fake_env()));
         assert_eq!(
             no_deps["dependency_half"]["languages"][0]["status"], "skipped",
             "{name}"
         );
         assert_eq!(
-            missing["dependency_half"]["languages"][0]["status"], "unavailable",
-            "{name}"
-        );
-        assert_eq!(
             with["dependency_half"]["languages"][0]["status"], "ok",
             "{name}"
         );
-        assert_eq!(syntactic(&no_deps), syntactic(&missing), "{name}");
         assert_eq!(syntactic(&no_deps), syntactic(&with), "{name}");
         if name != "an edit with callers" {
             assert_eq!(with["through_dependency"]["total"], 0, "{name}");
@@ -398,25 +383,103 @@ fn no_deps_says_skipped() {
     assert!(!deps_file(&h).exists());
 }
 
-#[test]
-fn a_missing_indexer_says_how_to_get_it() {
-    let h = edit_with_callers();
-    let v = h.diff("HEAD~1", "HEAD");
-    assert_eq!(
-        v["dependency_half"],
-        json!({ "languages": [python_not("unavailable", NOT_FOUND)] })
-    );
-    assert_eq!(v["through_dependency"], Value::Null);
-    let human = h.run(&["diff", "HEAD~1"]).stdout;
-    assert!(!human.contains("Changed through a dependency"), "{human}");
+/// The lines `out` wrote on stderr after those that say what is being done (`indexed
+/// ...`, `running ...`), which are checked to come first.
+fn after_progress(out: &Out) -> String {
+    let progress = |line: &str| line.starts_with("indexed ") || line.starts_with("running ");
+    let lines: Vec<&str> = out.stderr.lines().collect();
+    let first = lines
+        .iter()
+        .position(|l| !progress(l))
+        .unwrap_or(lines.len());
     assert!(
-        human.ends_with(&format!("Dependencies: python: {NOT_FOUND}.\n")),
-        "{human}"
+        lines[first..].iter().all(|l| !progress(l)),
+        "progress after the failure: {}",
+        out.stderr
     );
+    lines[first..].iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// What a command that cannot have the half writes on stderr after its progress lines.
+fn cannot(revision: &str, reason: &str, advice: &str) -> String {
+    format!(
+        "montjoie: the dependency half cannot be had for python at {revision}: {reason}.\n\
+         {advice}\n"
+    )
+}
+
+/// Checks that `out` is a failure of the half: nothing on stdout, and on stderr, after
+/// the progress lines, exactly `expected`.
+fn fails_with(out: &Out, expected: &str) {
+    assert_eq!(out.stdout, "", "stdout of a failure");
+    assert_eq!(after_progress(out), expected, "stderr: {}", out.stderr);
+}
+
+const WITHOUT: &str = "pass --no-deps to compare without it";
+
+#[test]
+fn diff_without_the_indexer_fails_and_says_setup() {
+    let h = edit_with_callers();
+    let expected = cannot(
+        "HEAD~1",
+        "scip-python is not installed",
+        &format!("Run `montjoie setup`, or {WITHOUT}."),
+    );
+    for args in [
+        &["diff", "HEAD~1", "HEAD"][..],
+        &["diff", "HEAD~1", "HEAD", "--json"][..],
+    ] {
+        let out = common::run_not_installed(&h.store(), &h.r, args, 1, &[]);
+        fails_with(&out, &expected);
+    }
 }
 
 #[test]
-fn a_failing_indexer_gives_the_syntactic_answer_and_the_reason() {
+fn diff_with_an_unusable_variable_says_so() {
+    let h = edit_with_callers();
+    let expected = cannot(
+        "HEAD~1",
+        NOT_FOUND,
+        &format!("Correct or unset MONTJOIE_SCIP_PYTHON, or {WITHOUT}."),
+    );
+    for args in [&["diff", "HEAD~1"][..], &["diff", "HEAD~1", "--json"][..]] {
+        fails_with(&run_in_env(&h.store(), &h.r, args, 1, &[]), &expected);
+    }
+    // Set, it is not passed over for a copy found another way.
+    let out = common::run_not_installed(
+        &h.store(),
+        &h.r,
+        &["diff", "HEAD~1"],
+        1,
+        &[("MONTJOIE_SCIP_PYTHON", OsString::from(NO_INDEXER))],
+    );
+    fails_with(&out, &expected);
+}
+
+#[test]
+fn diff_without_node_says_to_install_it() {
+    let h = edit_with_callers();
+    let fake = h.tools().join("fake-indexer");
+    let out = common::run_not_installed(
+        &h.store(),
+        &h.r,
+        &["diff", "HEAD~1", "--json"],
+        1,
+        &[("MONTJOIE_SCIP_PYTHON", fake.into_os_string())],
+    );
+    fails_with(
+        &out,
+        &cannot(
+            "HEAD~1",
+            "node was not found",
+            &format!("Install node or set MONTJOIE_NODE, or {WITHOUT}."),
+        ),
+    );
+    assert_eq!(h.fake_runs(), 0);
+}
+
+#[test]
+fn diff_with_a_failing_indexer_fails() {
     let h = edit_with_callers();
     let failing = script(
         h.tools(),
@@ -424,51 +487,355 @@ fn a_failing_indexer_gives_the_syntactic_answer_and_the_reason() {
         "echo 'first line' >&2\necho 'cannot read the project' >&2\nexit 3",
     );
     let env = indexer_env(&failing);
-    let v = parsed(&run_in_env(
+    let expected = cannot(
+        "HEAD~1",
+        "scip-python failed: cannot read the project",
+        "Pass --no-deps to compare without it.",
+    );
+    for args in [
+        &["diff", "HEAD~1", "HEAD", "--json"][..],
+        &["diff", "HEAD~1"][..],
+    ] {
+        fails_with(&run_in_env(&h.store(), &h.r, args, 1, &env), &expected);
+    }
+}
+
+#[test]
+fn diff_over_the_indexer_budget_says_which_option() {
+    let h = edit_with_callers();
+    let sleeping = script(h.tools(), "sleeping", "exec /bin/sleep 30");
+    let started = std::time::Instant::now();
+    let out = run_in_env(
         &h.store(),
         &h.r,
-        &["diff", "HEAD~1", "HEAD", "--json"],
-        0,
-        &env,
-    ));
-    assert_eq!(v["changed"][0]["address"], "a.py:f");
-    assert_eq!(
-        v["dependency_half"],
-        json!({ "languages": [python_not(
-            "unavailable",
-            "scip-python failed: cannot read the project"
-        )] })
+        &["diff", "HEAD~1", "HEAD", "--json", "--indexer-budget", "1"],
+        1,
+        &indexer_env(&sleeping),
     );
-    assert_eq!(v["through_dependency"], Value::Null);
-    let human = run_in_env(&h.store(), &h.r, &["diff", "HEAD~1"], 0, &env).stdout;
-    assert!(human.starts_with("Changed (1)\n"), "{human}");
-    assert!(
-        human.ends_with("Dependencies: python: scip-python failed: cannot read the project.\n"),
-        "{human}"
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    fails_with(
+        &out,
+        &cannot(
+            "HEAD~1",
+            "scip-python took longer than 1 s (--indexer-budget)",
+            &format!("Raise --indexer-budget, or {WITHOUT}."),
+        ),
     );
 }
 
 #[test]
-fn an_indexer_over_budget() {
+fn diff_with_a_foreign_dependency_file_fails() {
     let h = edit_with_callers();
-    let sleeping = script(h.tools(), "sleeping", "exec /bin/sleep 30");
-    let started = std::time::Instant::now();
-    let v = parsed(&run_in_env(
+    foreign_dependency_file(&h);
+    let reason = foreign_reason(&h);
+    for args in [
+        &["diff", "HEAD~1", "HEAD", "--json"][..],
+        &["diff", "HEAD~1"][..],
+    ] {
+        fails_with(
+            &h.run_fake(args, 1),
+            &cannot("HEAD~1", &reason, "Pass --no-deps to compare without it."),
+        );
+    }
+    // `show --deps` and `index --deps` the same, with their own way to go without.
+    fails_with(
+        &h.run_fake(&["show", "b.py:g", "--deps", "--json"], 1),
+        &cannot("HEAD", &reason, "Leave out --deps."),
+    );
+    fails_with(
+        &h.run_fake(&["index", "HEAD", "--deps", "--json"], 1),
+        &cannot("HEAD", &reason, "Leave out --deps."),
+    );
+    // `show` without `--deps` does not need the half, and says why it has none.
+    let show = show_json(&h, &["b.py:g"]);
+    assert_eq!(show["address"], "b.py:g");
+    assert_eq!(show["meaning"], Value::Null);
+    assert_eq!(show["dependency_half"], python_not("unavailable", &reason));
+    assert_eq!(h.fake_runs(), 0);
+}
+
+#[test]
+fn diff_with_a_corrupt_stored_entry_fails() {
+    use montjoie_store::DepsStore;
+    let h = edit_with_callers();
+    h.run_fake(&["diff", "HEAD~1", "HEAD", "--json", "--no-deps"], 0);
+    montjoie_store::SqliteDepsStore::open(&deps_file(&h))
+        .unwrap()
+        .put_positions(&key_of(&h, "HEAD~1"), b"\xffnot positions")
+        .unwrap();
+    // `show` without `--deps` gives the reason, which names the file without its
+    // directory.
+    let show = show_json(&h, &["b.py:g", "--at", "HEAD~1"]);
+    assert_eq!(show["dependency_half"]["status"], "unavailable");
+    let reason = show["dependency_half"]["reason"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let start = format!(
+        "the dependency file cannot be used: the dependency file {} beside the store is \
+         invalid: ",
+        deps_file(&h).file_name().unwrap().to_str().unwrap()
+    );
+    assert!(reason.starts_with(&start), "{reason}");
+    assert!(!reason.contains('/'), "{reason}");
+    let pass = "Pass --no-deps to compare without it.";
+    fails_with(
+        &h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 1),
+        &cannot("HEAD~1", &reason, pass),
+    );
+    fails_with(
+        &h.run_fake(&["diff", "HEAD~1"], 1),
+        &cannot("HEAD~1", &reason, pass),
+    );
+    fails_with(
+        &h.run_fake(&["index", "HEAD~1", "--deps"], 1),
+        &cannot("HEAD~1", &reason, "Leave out --deps."),
+    );
+    assert_eq!(h.fake_runs(), 0);
+}
+
+#[test]
+fn diff_fails_when_one_end_cannot_be_had() {
+    let h = edit_with_callers();
+    // The first end is cached by an earlier run.
+    h.run_fake(&["index", "HEAD~1", "--deps"], 0);
+    assert_eq!(h.fake_runs(), 1);
+    // The indexer removed, the cached end cannot be read either: its version is part of
+    // the key. The first end asked is the one named.
+    std::fs::remove_file(h.tools().join("fake-indexer")).unwrap();
+    fails_with(
+        &h.run_fake(&["diff", "HEAD~1", "HEAD"], 1),
+        &cannot(
+            "HEAD~1",
+            NOT_FOUND,
+            &format!("Correct or unset MONTJOIE_SCIP_PYTHON, or {WITHOUT}."),
+        ),
+    );
+    // An indexer of the same version that fails: the first end is had from the cache,
+    // and the second, which must run, cannot be had.
+    let failing = script(h.tools(), "failing", "echo 'no' >&2\nexit 3");
+    let out = run_in_env(
         &h.store(),
         &h.r,
-        &["diff", "HEAD~1", "HEAD", "--json", "--indexer-budget", "1"],
+        &["diff", "HEAD~1", "--json"],
+        1,
+        &indexer_env(&failing),
+    );
+    let head = h.r.git(&["rev-parse", "HEAD"]);
+    assert!(
+        out.stderr
+            .contains(&format!("running scip-python on {}…\n", &head[..12])),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(out.stderr.matches("running").count(), 1, "{}", out.stderr);
+    fails_with(
+        &out,
+        &cannot(
+            "HEAD",
+            "scip-python failed: no",
+            "Pass --no-deps to compare without it.",
+        ),
+    );
+    // What was cached stays: with the indexer back, only the second end runs.
+    montjoie_testkit::fake_indexer(h.tools(), &[]);
+    let ok = h.run_fake(&["diff", "HEAD~1", "--json"], 0);
+    assert_eq!(
+        parsed(&ok)["dependency_half"]["languages"][0]["status"],
+        "ok"
+    );
+    assert_eq!(h.fake_runs(), 2);
+}
+
+#[test]
+fn diff_no_deps_begins_by_saying_so() {
+    let h = edit_with_callers();
+    let human =
+        common::run_not_installed(&h.store(), &h.r, &["diff", "HEAD~1", "--no-deps"], 0, &[]);
+    assert_eq!(
+        human.stdout,
+        "Without the dependency half (--no-deps): changes through a dependency are not looked \
+         for.\n\
+         Changed (1)\n\
+         \x20 a.py:f  body changed\n\
+         References updated only: 0\n\
+         Formatting, comments and docs only: 0 files\n\
+         Dependencies: python: --no-deps was given.\n"
+    );
+    let out = common::run_not_installed(
+        &h.store(),
+        &h.r,
+        &["diff", "HEAD~1", "HEAD", "--json", "--no-deps"],
         0,
-        &indexer_env(&sleeping),
+        &[],
+    );
+    assert_eq!(
+        parsed(&out),
+        json!({
+            "added": [],
+            "removed": [],
+            "changed": [{
+                "address": "a.py:f", "from": null, "kind": "body_changed",
+                "renaming": [], "guess": null
+            }],
+            "reordered": [],
+            "moved": [],
+            "references_updated": [],
+            "formatting_only_files": 0,
+            "dependency_half": { "languages": [python_not("skipped", "--no-deps was given")] },
+            "through_dependency": null
+        })
+    );
+    assert!(out.stdout.starts_with('{'), "{}", out.stdout);
+}
+
+#[test]
+fn a_repository_with_no_indexed_language_never_fails() {
+    let mut h = History::new();
+    h.write("A.hs", "module A where\n\nf :: Int\nf = 1\n");
+    h.commit("one");
+    h.write("A.hs", "module A where\n\nf :: Int\nf = 2\n");
+    h.commit("two");
+    let tail = "Formatting, comments and docs only: 0 files\n\
+                Dependencies: haskell: no indexer for this language.\n";
+    // Not installed, a variable that names nothing, or a stand-in: the same answer.
+    let runs = [
+        common::run_not_installed(&h.store(), &h.r, &["diff", "HEAD~1"], 0, &[]),
+        run_in_env(&h.store(), &h.r, &["diff", "HEAD~1"], 0, &[]),
+        h.run_fake(&["diff", "HEAD~1"], 0),
+    ];
+    for out in &runs {
+        assert!(out.stdout.ends_with(tail), "{}", out.stdout);
+        assert_eq!(out.stdout, runs[0].stdout);
+    }
+    let v = parsed(&common::run_not_installed(
+        &h.store(),
+        &h.r,
+        &["diff", "HEAD~1", "HEAD", "--json"],
+        0,
+        &[],
     ));
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    assert_eq!(v["dependency_half"]["languages"][0]["status"], "none");
+    assert_eq!(v["through_dependency"], Value::Null);
+    for args in [&["index", "--deps"][..], &["show", "A.hs:f", "--deps"][..]] {
+        common::run_not_installed(&h.store(), &h.r, args, 0, &[]);
+    }
+    assert!(!deps_file(&h).exists());
+}
+
+#[test]
+fn a_language_with_no_indexer_does_not_spare_one_that_has() {
+    // Haskell at both ends, Python at the second only: Python's half is asked at HEAD.
+    let h = python_added();
+    let out = common::run_not_installed(&h.store(), &h.r, &["diff", "HEAD~1"], 1, &[]);
+    fails_with(
+        &out,
+        &cannot(
+            "HEAD",
+            "scip-python is not installed",
+            &format!("Run `montjoie setup`, or {WITHOUT}."),
+        ),
+    );
+}
+
+#[test]
+fn index_deps_without_the_indexer_fails() {
+    let h = edit_with_callers();
+    let out = common::run_not_installed(&h.store(), &h.r, &["index", "--deps"], 1, &[]);
+    fails_with(
+        &out,
+        &cannot(
+            "HEAD",
+            "scip-python is not installed",
+            "Run `montjoie setup`, or leave out --deps.",
+        ),
+    );
+    assert!(
+        out.stderr
+            .starts_with("indexed history: 2 commits (2 processed, 0 already done)"),
+        "{}",
+        out.stderr
+    );
+    // The history it indexed is there on the next run.
+    let v: Value = serde_json::from_str(&h.run(&["index", "--json"]).stdout).unwrap();
+    assert_eq!(
+        (&v["processed"], &v["already_done"]),
+        (&json!(0), &json!(2))
+    );
+    // The revision is named as written, and the first that fails is the one named.
+    let out = common::run_not_installed(
+        &h.store(),
+        &h.r,
+        &["index", "HEAD~1", "HEAD", "--deps", "--json"],
+        1,
+        &[],
+    );
+    fails_with(
+        &out,
+        &cannot(
+            "HEAD~1",
+            "scip-python is not installed",
+            "Run `montjoie setup`, or leave out --deps.",
+        ),
+    );
+}
+
+#[test]
+fn show_deps_without_the_indexer_fails() {
+    let h = box_and_make();
+    for args in [
+        &["show", "b.py:make", "--deps"][..],
+        &["show", "b.py:make", "--deps", "--json"][..],
+    ] {
+        fails_with(
+            &common::run_not_installed(&h.store(), &h.r, args, 1, &[]),
+            &cannot(
+                "HEAD",
+                "scip-python is not installed",
+                "Run `montjoie setup`, or leave out --deps.",
+            ),
+        );
+    }
+    let out = run_in_env(
+        &h.store(),
+        &h.r,
+        &["show", "b.py:make", "--deps", "--at", "HEAD^{commit}"],
+        1,
+        &[],
+    );
+    fails_with(
+        &out,
+        &cannot(
+            "HEAD^{commit}",
+            NOT_FOUND,
+            "Correct or unset MONTJOIE_SCIP_PYTHON, or leave out --deps.",
+        ),
+    );
+}
+
+/// Without `--deps` and with no dependency file, an indexer that is not found is still
+/// what is said, the command succeeds, and the file is not made.
+#[test]
+fn show_without_deps_still_succeeds() {
+    let h = box_and_make();
+    let out = run_in_env(&h.store(), &h.r, &["show", "b.py:make", "--json"], 0, &[]).stdout;
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["dependency_half"], python_not("unavailable", NOT_FOUND));
+    let out = common::run_not_installed(&h.store(), &h.r, &["show", "b.py:make", "--json"], 0, &[]);
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
     assert_eq!(
         v["dependency_half"],
-        json!({ "languages": [python_not(
-            "unavailable",
-            "scip-python took longer than 1 s (--indexer-budget)"
-        )] })
+        python_not("unavailable", "scip-python is not installed")
     );
-    assert_eq!(v["through_dependency"], Value::Null);
+    let human = common::run_not_installed(&h.store(), &h.r, &["show", "b.py:make"], 0, &[]);
+    assert!(
+        human
+            .stdout
+            .contains("flags     none\ndependencies: scip-python is not installed\nnormalised\n"),
+        "{}",
+        human.stdout
+    );
+    assert!(!deps_file(&h).exists());
 }
 
 #[test]
@@ -640,38 +1007,6 @@ fn foreign_dependency_file(h: &History) {
     drop(montjoie_store::SqliteStore::open(&deps_file(h), &[]).unwrap());
 }
 
-#[test]
-fn a_foreign_dependency_file_gives_the_syntactic_answer_and_the_reason() {
-    let h = edit_with_callers();
-    let syntactic_only = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json", "--no-deps"], 0));
-    foreign_dependency_file(&h);
-    let reason = foreign_reason(&h);
-    let v = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0));
-    assert_eq!(syntactic(&v), syntactic(&syntactic_only));
-    assert_eq!(
-        v["dependency_half"],
-        json!({ "languages": [python_not("unavailable", &reason)] })
-    );
-    assert_eq!(v["through_dependency"], Value::Null);
-    let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
-    assert!(human.starts_with("Changed (1)\n"), "{human}");
-    assert!(
-        human.ends_with(&format!("Dependencies: python: {reason}.\n")),
-        "{human}"
-    );
-    // `show` and `index --deps` the same.
-    let show = show_json(&h, &["b.py:g", "--deps"]);
-    assert_eq!(show["address"], "b.py:g");
-    assert_eq!(show["meaning"], Value::Null);
-    assert_eq!(show["dependency_half"], python_not("unavailable", &reason));
-    let index = index_json(&h, &["HEAD", "--deps"]);
-    assert_eq!(
-        index["dependency_half"][0]["languages"],
-        json!([python_not("unavailable", &reason)])
-    );
-    assert_eq!(h.fake_runs(), 0);
-}
-
 /// The key the fake indexer's index of the tree of `rev` is stored under.
 fn key_of(h: &History, rev: &str) -> montjoie_store::DepsKey {
     let tree = h.r.git(&["rev-parse", &format!("{rev}^{{tree}}")]);
@@ -686,45 +1021,6 @@ fn key_of(h: &History, rev: &str) -> montjoie_store::DepsKey {
             montjoie_deps::POSITIONS_VERSION,
         ),
     }
-}
-
-#[test]
-fn a_corrupt_stored_entry_gives_the_syntactic_answer_and_the_reason() {
-    use montjoie_store::DepsStore;
-    let h = edit_with_callers();
-    let syntactic_only = parsed(&h.run_fake(&["diff", "HEAD~1", "HEAD", "--json", "--no-deps"], 0));
-    montjoie_store::SqliteDepsStore::open(&deps_file(&h))
-        .unwrap()
-        .put_positions(&key_of(&h, "HEAD~1"), b"\xffnot positions")
-        .unwrap();
-    let out = h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
-    let v = parsed(&out);
-    assert_eq!(syntactic(&v), syntactic(&syntactic_only));
-    let entry = &v["dependency_half"]["languages"][0];
-    assert_eq!(entry["status"], "unavailable");
-    let reason = entry["reason"].as_str().unwrap().to_string();
-    let start = format!(
-        "the dependency file cannot be used: the dependency file {} beside the store is \
-         invalid: ",
-        deps_file(&h).file_name().unwrap().to_str().unwrap()
-    );
-    assert!(reason.starts_with(&start), "{reason}");
-    // No absolute path reaches the output.
-    assert!(!reason.contains('/'), "{reason}");
-    assert_eq!(v["through_dependency"], Value::Null);
-    let human = h.run_fake(&["diff", "HEAD~1"], 0).stdout;
-    assert!(
-        human.ends_with(&format!("Dependencies: python: {reason}.\n")),
-        "{human}"
-    );
-    let show = show_json(&h, &["b.py:g", "--at", "HEAD~1"]);
-    assert_eq!(show["dependency_half"]["reason"], reason.as_str());
-    let index = index_json(&h, &["HEAD~1", "--deps"]);
-    assert_eq!(
-        index["dependency_half"][0]["languages"][0]["reason"],
-        reason.as_str()
-    );
-    assert_eq!(h.fake_runs(), 0);
 }
 
 /// `show ARGS --json` with the fake indexer, parsed.
@@ -770,16 +1066,6 @@ fn index_deps_runs_for_the_named_revisions_only() {
     // Without `--deps`, nothing is asked and the JSON is as it was.
     let plain = index_json(&h, &[]);
     assert_eq!(plain.get("dependency_half"), None);
-}
-
-#[test]
-fn index_deps_says_why_a_half_is_missing() {
-    let h = edit_with_callers();
-    let out = run_in_env(&h.store(), &h.r, &["index", "--deps"], 0, &[]);
-    assert_eq!(
-        out.stdout,
-        format!("HEAD: Dependencies: python: {NOT_FOUND}.\n")
-    );
 }
 
 const BOX: &str = "class Box:\n    def __init__(self, n):\n        self.n = n\n";
@@ -840,7 +1126,7 @@ fn show_without_deps_says_how() {
     // Not asked to run, `show` makes no dependency file.
     assert!(!deps_file(&h).exists());
     // Another reason is said as it is.
-    let missing = run_in_env(&h.store(), &h.r, &["show", "b.py:make", "--deps"], 0, &[]).stdout;
+    let missing = run_in_env(&h.store(), &h.r, &["show", "b.py:make"], 0, &[]).stdout;
     assert!(
         missing.contains(&format!(
             "flags     none\ndependencies: {NOT_FOUND}\nnormalised\n"
@@ -851,17 +1137,6 @@ fn show_without_deps_says_how() {
         missing.ends_with(&format!("Dependencies: python: {NOT_FOUND}.\n")),
         "{missing}"
     );
-}
-
-/// Without `--deps` and with no dependency file, an indexer that is not found is still
-/// what is said, and the file is not made.
-#[test]
-fn show_without_deps_and_without_the_indexer_says_so() {
-    let h = box_and_make();
-    let out = run_in_env(&h.store(), &h.r, &["show", "b.py:make", "--json"], 0, &[]).stdout;
-    let v: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["dependency_half"], python_not("unavailable", NOT_FOUND));
-    assert!(!deps_file(&h).exists());
 }
 
 /// What `show b.py:make --json` adds when the half is there.
@@ -1087,8 +1362,10 @@ fn doctor_names_a_foreign_database() {
 #[test]
 fn doctor_outside_a_repository_fails() {
     let dir = tempfile::tempdir().unwrap();
+    let home = common::empty_home();
     let mut cmd = assert_cmd::Command::cargo_bin("montjoie").unwrap();
     cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
+        .env("MONTJOIE_HOME", home.path())
         .arg("-C")
         .arg(dir.path())
         .arg("doctor");

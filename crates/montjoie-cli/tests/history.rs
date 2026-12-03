@@ -882,6 +882,7 @@ fn billing_history() -> (TestRepo, String, String) {
 }
 
 const DIFF_HUMAN: &str = "\
+Without the dependency half (--no-deps): changes through a dependency are not looked for.
 Added (5)
   src/billing/refunds.py
   src/billing/refunds.py:RefundPolicy
@@ -902,13 +903,13 @@ Moved or renamed, content identical (3)
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
 Formatting, comments and docs only: 1 file
-Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
+Dependencies: python: --no-deps was given.
 ";
 
 #[test]
 fn diff_human_output_is_exact() {
     let (r, c1, c2) = billing_history();
-    let out = run(&r, &["diff", &c1, &c2]);
+    let out = run(&r, &["diff", &c1, &c2, "--no-deps"]);
     assert_eq!(out.stdout, DIFF_HUMAN);
     assert!(
         out.stderr
@@ -917,13 +918,13 @@ fn diff_human_output_is_exact() {
         out.stderr
     );
     // `B` defaults to `HEAD`.
-    assert_eq!(run(&r, &["diff", &c1]).stdout, DIFF_HUMAN);
+    assert_eq!(run(&r, &["diff", &c1, "--no-deps"]).stdout, DIFF_HUMAN);
 }
 
 #[test]
 fn diff_all_lists_reference_updates() {
     let (r, c1, _) = billing_history();
-    let out = run(&r, &["diff", &c1, "--all"]).stdout;
+    let out = run(&r, &["diff", &c1, "--all", "--no-deps"]).stdout;
     let expected = DIFF_HUMAN.replace(
         "References updated only: 1\n",
         "References updated only: 1\n  src/billing/util.py:describe\n",
@@ -937,6 +938,7 @@ fn diff_all_lists_reference_updates() {
 fn diff_lists_a_guessed_reference_update_with_its_score() {
     let (r, c1, _) = guessed_class();
     let head = "\
+Without the dependency half (--no-deps): changes through a dependency are not looked for.
 Changed (1)
   lib/b.py:Beta.one  body changed, was pkg/a.py:Alpha.one  (guess 0.80)
 Moved or renamed, content identical (3)
@@ -948,14 +950,18 @@ References updated only: 2
 ";
     let tail = "\
 Formatting, comments and docs only: 0 files
-Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
+Dependencies: python: --no-deps was given.
 ";
-    assert_eq!(run(&r, &["diff", &c1]).stdout, format!("{head}{tail}"));
     assert_eq!(
-        run(&r, &["diff", &c1, "--all"]).stdout,
+        run(&r, &["diff", &c1, "--no-deps"]).stdout,
+        format!("{head}{tail}")
+    );
+    assert_eq!(
+        run(&r, &["diff", &c1, "--all", "--no-deps"]).stdout,
         format!("{head}  pkg/util.py:show\n{tail}")
     );
-    let v: Value = serde_json::from_str(&run(&r, &["diff", &c1, "--json"]).stdout).unwrap();
+    let v: Value =
+        serde_json::from_str(&run(&r, &["diff", &c1, "--json", "--no-deps"]).stdout).unwrap();
     assert_eq!(
         v["references_updated"],
         serde_json::json!([
@@ -968,7 +974,7 @@ Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
 #[test]
 fn diff_json_matches_the_contract() {
     let (r, c1, c2) = billing_history();
-    let raw = run(&r, &["diff", &c1, &c2, "--json"]).stdout;
+    let raw = run(&r, &["diff", &c1, &c2, "--json", "--no-deps"]).stdout;
     let v: Value = serde_json::from_str(&raw).unwrap();
     // The scores of the guesses, as the matcher gives them.
     assert_eq!(v["changed"][2]["guess"].as_f64(), Some(0.875));
@@ -1054,8 +1060,8 @@ fn diff_json_matches_the_contract() {
     "languages": [
       {{
         "language": "python",
-        "status": "unavailable",
-        "reason": "MONTJOIE_SCIP_PYTHON names a file that cannot be run",
+        "status": "skipped",
+        "reason": "--no-deps was given",
         "indexer": null,
         "version": null,
         "mode": null,
@@ -1076,11 +1082,12 @@ fn diff_json_matches_the_contract() {
 #[test]
 fn diff_of_identical_commits_prints_three_lines() {
     let (r, _, c2) = billing_history();
-    let expected = "References updated only: 0\n\
+    let expected = "Without the dependency half (--no-deps): changes through a dependency are not looked for.\n\
+                    References updated only: 0\n\
                     Formatting, comments and docs only: 0 files\n\
-                    Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.\n";
-    assert_eq!(run(&r, &["diff", &c2, &c2]).stdout, expected);
-    assert_eq!(run(&r, &["diff", "HEAD"]).stdout, expected);
+                    Dependencies: python: --no-deps was given.\n";
+    assert_eq!(run(&r, &["diff", &c2, &c2, "--no-deps"]).stdout, expected);
+    assert_eq!(run(&r, &["diff", "HEAD", "--no-deps"]).stdout, expected);
 }
 
 #[test]
@@ -1108,18 +1115,21 @@ fn diff_escapes_a_hostile_file_name() {
     let c1 = r.commit("odd name");
     r.write("we\nird.py", "def f():\n    return 2\n");
     r.commit("edit");
-    let out = run(&r, &["diff", &c1]).stdout;
+    let out = run(&r, &["diff", &c1, "--no-deps"]).stdout;
     assert!(out.contains("\n  we\\nird.py:f  body changed\n"), "{out}");
 }
 
 #[test]
 fn the_readme_diff_example_is_real_output() {
     let (r, c1, _) = billing_history();
-    let out = run(&r, &["diff", "HEAD~1"]);
-    assert_eq!(out.stdout, run(&r, &["diff", &c1]).stdout);
+    let out = run(&r, &["diff", "HEAD~1", "--no-deps"]);
+    assert_eq!(out.stdout, run(&r, &["diff", &c1, "--no-deps"]).stdout);
     let readme =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
-    let block = format!("$ montjoie diff HEAD~1\n{}{}```", out.stderr, out.stdout);
+    let block = format!(
+        "$ montjoie diff HEAD~1 --no-deps\n{}{}```",
+        out.stderr, out.stdout
+    );
     assert!(
         readme.contains(&block),
         "README is stale; real output:\n{block}"
@@ -1144,8 +1154,9 @@ fn diff_shows_where_a_reordered_container_was_and_flags_an_updated_move() {
     );
     r.write("z.py", user.replace("helper", "assist"));
     r.commit("rename, move the caller, rename and swap the class");
-    let out = run(&r, &["diff", &c1]).stdout;
+    let out = run(&r, &["diff", &c1, "--no-deps"]).stdout;
     let expected = "\
+Without the dependency half (--no-deps): changes through a dependency are not looked for.
 Added (1)
   z.py
 Changed (1)
@@ -1157,7 +1168,7 @@ Moved or renamed, content identical (2)
   a.py:user -> z.py:user  (references updated)
 References updated only: 0
 Formatting, comments and docs only: 0 files
-Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
+Dependencies: python: --no-deps was given.
 ";
     assert_eq!(out, expected);
 }
@@ -1826,7 +1837,7 @@ fn a_rename_its_users_followed_is_a_guess_in_lineage_and_diff() {
         assert!(events.iter().all(|e| e["guess"].is_null()), "{events:?}");
     }
 
-    let out = run_in(&store, &r, &["diff", &c1, &c2, "--json"], 0).stdout;
+    let out = run_in(&store, &r, &["diff", &c1, &c2, "--json", "--no-deps"], 0).stdout;
     let v: Value = serde_json::from_str(&out).unwrap();
     // Its content is not identical, so the pair is a `changed` entry that says where
     // it was, not a `moved` one.

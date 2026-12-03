@@ -1,5 +1,6 @@
 //! The dependency half on the command line (design 8.7 to 8.9): asking it of a commit,
-//! saying on stderr when the indexer runs, and writing what was found.
+//! saying on stderr when the indexer runs, failing when it is needed and cannot be had
+//! (setup design, 6.1), and writing what was found.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -59,29 +60,124 @@ impl<'a> DepsFile<'a> {
     }
 }
 
-/// One entry per language that has a file at `commit`, in name order.
+/// One entry per language that has a file at `commit`, in name order, the half being
+/// needed: the first language whose half cannot be had fails the command, naming
+/// `revision`, the revision as written, and the indexer of no later language runs.
 pub fn half(
     env: &Env,
     deps: &mut DepsFile,
     commit: &CommitId,
+    revision: &str,
     args: &DepsArgs,
-    renames: Option<&Renames>,
+    without: Without,
 ) -> Result<Vec<LanguageHalf>, Failure> {
     languages_at(env, commit)?
         .into_values()
         .map(|language| {
-            let half = language_half(env, deps, commit, language, args, renames)?;
-            Ok((language.name, half))
+            let half = language_half(env, deps, commit, language, args, None)?;
+            Ok((
+                language.name,
+                needed(language.name, revision, without, half)?,
+            ))
         })
         .collect()
 }
 
+/// How a command goes without the dependency half, which ends the advice of a failure.
+#[derive(Clone, Copy)]
+pub enum Without {
+    /// `diff`: `--no-deps`.
+    NoDeps,
+    /// `show` and `index`: leaving out `--deps`.
+    LeaveOutDeps,
+}
+
+impl Without {
+    /// The way to go without, after what would supply the half.
+    fn words(self) -> &'static str {
+        match self {
+            Without::NoDeps => "pass --no-deps to compare without it",
+            Without::LeaveOutDeps => "leave out --deps",
+        }
+    }
+
+    /// The way to go without, as the whole advice.
+    fn alone(self) -> &'static str {
+        match self {
+            Without::NoDeps => "Pass --no-deps to compare without it.",
+            Without::LeaveOutDeps => "Leave out --deps.",
+        }
+    }
+}
+
+/// Whether a half that was needed and is missing for `why` fails the command: every
+/// reason does but a language with no indexer, `--no-deps` and, when not asked to run,
+/// nothing stored.
+fn fails(why: &Unavailable) -> bool {
+    !matches!(
+        why,
+        Unavailable::NoIndexer | Unavailable::Skipped | Unavailable::NotStored
+    )
+}
+
+/// `half` as it is when the half of `language` at `revision` (as written) is needed:
+/// unchanged, or the command's failure when it cannot be had.
+pub fn needed(
+    language: &str,
+    revision: &str,
+    without: Without,
+    half: Result<TreeDeps, Unavailable>,
+) -> Result<Result<TreeDeps, Unavailable>, Failure> {
+    match half {
+        Err(why) if fails(&why) => Err(cannot_be_had(language, revision, &why, without)),
+        other => Ok(other),
+    }
+}
+
+/// The failure of a command that needs the half of `language` at `revision` and cannot
+/// have it for `why`: what and why, then one line of what to do (setup design, 6.1).
+fn cannot_be_had(language: &str, revision: &str, why: &Unavailable, without: Without) -> Failure {
+    Failure {
+        code: 1,
+        message: format!(
+            "montjoie: the dependency half cannot be had for {} at {}: {}.\n{}",
+            clean(language),
+            clean(revision),
+            clean(&why.reason()),
+            clean(&advice(why, without)),
+        ),
+    }
+}
+
+/// What would supply the half, when something would, then the way to go without.
+fn advice(why: &Unavailable, without: Without) -> String {
+    let words = without.words();
+    match why {
+        Unavailable::NotFound {
+            helper: false,
+            recipe: true,
+            ..
+        } => format!("Run `montjoie setup`, or {words}."),
+        Unavailable::Unusable { program_env, .. } => {
+            format!("Correct or unset {program_env}, or {words}.")
+        }
+        Unavailable::NotFound {
+            program,
+            program_env,
+            ..
+        } => format!("Install {program} or set {program_env}, or {words}."),
+        Unavailable::OverBudget { .. } => format!("Raise --indexer-budget, or {words}."),
+        _ => without.alone().to_string(),
+    }
+}
+
 /// The dependency half of `commit` for one language. A line goes to stderr just before
 /// the indexer runs; nothing when what it said is stored. A dependency file that cannot
-/// be opened, read or written makes the half unavailable ([`Unavailable::Store`]), not
-/// the command fail: it is a cache. Not asked to run, with no dependency file, nothing
-/// is opened or created: the half is [`Unavailable::NotStored`], unless the indexer is
-/// not found, which is said first, as when the file is there.
+/// be opened, read or written makes the half unavailable ([`Unavailable::Store`]); a
+/// command that needs the half fails for it through [`needed`]. Not asked to run, with
+/// no dependency file, nothing is opened or created: the half is
+/// [`Unavailable::NotStored`], unless the indexer is not found, which is said first, as
+/// when the file is there.
 pub fn language_half(
     env: &Env,
     deps: &mut DepsFile,
@@ -166,10 +262,15 @@ pub fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
 
 /// The JSON entry of a language that has not the half, and why.
 pub fn unavailable_json(language: &str, why: &Unavailable) -> DepLanguageJson {
+    without_json(language, why.status(), why.reason())
+}
+
+/// The JSON entry of a language that has not the half, with its status and reason.
+pub fn without_json(language: &str, status: &str, reason: String) -> DepLanguageJson {
     DepLanguageJson {
         language: language.to_string(),
-        status: why.status().to_string(),
-        reason: Some(why.reason()),
+        status: status.to_string(),
+        reason: Some(reason),
         indexer: None,
         version: None,
         mode: None,
@@ -236,6 +337,90 @@ mod tests {
             unresolved: Some(unresolved),
             distrusted: Some(distrusted),
             recovered: Some(recovered),
+        }
+    }
+
+    /// The second line of each reason's failure, for `diff` and for `show` and `index`.
+    #[test]
+    fn each_reason_has_its_advice() {
+        let not_found = |helper, recipe| Unavailable::NotFound {
+            program: if helper { "node" } else { "scip-x" }.to_string(),
+            program_env: if helper {
+                "MONTJOIE_NODE"
+            } else {
+                "MONTJOIE_SCIP_X"
+            }
+            .to_string(),
+            helper,
+            recipe,
+        };
+        let cases = [
+            (not_found(false, true), "Run `montjoie setup`, or "),
+            (
+                Unavailable::Unusable {
+                    program: "scip-x".to_string(),
+                    program_env: "MONTJOIE_SCIP_X".to_string(),
+                },
+                "Correct or unset MONTJOIE_SCIP_X, or ",
+            ),
+            (
+                not_found(true, false),
+                "Install node or set MONTJOIE_NODE, or ",
+            ),
+            (
+                not_found(false, false),
+                "Install scip-x or set MONTJOIE_SCIP_X, or ",
+            ),
+            (
+                Unavailable::OverBudget {
+                    indexer: "scip-x".to_string(),
+                    seconds: 1,
+                },
+                "Raise --indexer-budget, or ",
+            ),
+        ];
+        for (why, start) in &cases {
+            assert_eq!(
+                advice(why, Without::NoDeps),
+                format!("{start}pass --no-deps to compare without it.")
+            );
+            assert_eq!(
+                advice(why, Without::LeaveOutDeps),
+                format!("{start}leave out --deps.")
+            );
+        }
+        let others = [
+            Unavailable::Failed {
+                indexer: "scip-x".to_string(),
+                reason: "no".to_string(),
+            },
+            Unavailable::OverFileBudget {
+                path: None,
+                seconds: 1.0,
+            },
+            Unavailable::Store {
+                reason: "no".to_string(),
+            },
+            Unavailable::Local {
+                reason: "no".to_string(),
+            },
+        ];
+        for why in &others {
+            assert!(fails(why));
+            assert_eq!(
+                advice(why, Without::NoDeps),
+                "Pass --no-deps to compare without it."
+            );
+            assert_eq!(advice(why, Without::LeaveOutDeps), "Leave out --deps.");
+        }
+        assert!(cases.iter().all(|(why, _)| fails(why)));
+        for why in [
+            Unavailable::NoIndexer,
+            Unavailable::Skipped,
+            Unavailable::NotStored,
+        ] {
+            assert!(!fails(&why), "{why:?}");
+            assert!(needed("lang", "HEAD", Without::NoDeps, Err(why)).is_ok());
         }
     }
 

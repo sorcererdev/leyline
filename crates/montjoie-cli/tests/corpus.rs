@@ -429,7 +429,10 @@ fn full_histories_index_and_are_deterministic() {
             a
         };
         let index = json(&run_both(&["index", "--json", commit], "index"));
-        let diff = json(&run_both(&["diff", "--json", &root, commit], "diff"));
+        let diff = json(&run_both(
+            &["diff", "--json", "--no-deps", &root, commit],
+            "diff",
+        ));
         let addresses = sample_addresses(&repo, &one, commit);
         for address in &addresses {
             run_both(
