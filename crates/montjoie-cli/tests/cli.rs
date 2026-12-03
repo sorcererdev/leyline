@@ -1,3 +1,5 @@
+mod common;
+
 use assert_cmd::Command;
 use montjoie_testkit::TestRepo;
 use serde_json::Value;
@@ -997,4 +999,188 @@ fn the_readme_show_example_is_real_output() {
         readme.contains(&block),
         "README is stale; real output:\n{block}"
     );
+}
+
+/// One run of `setup`'s places: the user's folder, the stand-in installer and its log,
+/// and a directory outside any repository to run from.
+#[cfg(unix)]
+struct SetupPlaces {
+    _dir: tempfile::TempDir,
+    home: std::path::PathBuf,
+    tools: std::path::PathBuf,
+    installer: std::path::PathBuf,
+    outside: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl SetupPlaces {
+    fn new() -> SetupPlaces {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let tools = dir.path().join("tools");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let installer =
+            common::stand_in_installer(&tools, &common::stand_in_indexer("0.6.8", &tools));
+        SetupPlaces {
+            _dir: dir,
+            home,
+            tools,
+            installer,
+            outside,
+        }
+    }
+
+    fn setup(&self, code: i32, env: &[(&str, std::ffi::OsString)], remove: &[&str]) -> common::Out {
+        common::run_setup(
+            &self.home,
+            &self.installer,
+            &self.outside,
+            code,
+            env,
+            remove,
+        )
+    }
+
+    fn folder(&self) -> std::path::PathBuf {
+        common::setup_copy(&self.home).0
+    }
+
+    /// What `setup` prints on its first run.
+    fn installed(&self) -> String {
+        let folder = self.folder();
+        format!(
+            "installing scip-python 0.6.8 into {folder}\n\
+             running npm ci --ignore-scripts --no-audit --no-fund ({installer}) in a new folder \
+             beside it: npm fetches what its files list, from where its own configuration says\n\
+             checking scip-python 0.6.8 on a one-file tree\n\
+             scip-python 0.6.8 is installed in {folder}\n\
+             scip-python 0.6.8: installed in {folder}\n",
+            folder = folder.display(),
+            installer = self.installer.display(),
+        )
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_runs_outside_a_repository() {
+    let p = SetupPlaces::new();
+    let out = p.setup(0, &[], &[]);
+    assert_eq!(out.stderr, "");
+    assert!(common::setup_copy(&p.home).1.is_file());
+    // Run from inside a repository, it is the same: the repository is not looked at.
+    let (r, _) = shop_repo();
+    let again = common::run_setup(&p.home, &p.installer, r.path(), 0, &[], &[]);
+    assert_eq!(again.stderr, "");
+    assert!(
+        again.stdout.ends_with(&format!(
+            "scip-python 0.6.8: already installed in {}\n",
+            p.folder().display()
+        )),
+        "{}",
+        again.stdout
+    );
+    assert!(!r.path().join(".git").join("montjoie").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_installs_and_says_where() {
+    let p = SetupPlaces::new();
+    let out = p.setup(0, &[], &[]);
+    assert_eq!(out.stdout, p.installed());
+    assert_eq!(out.stderr, "");
+    assert_eq!(common::installs(&p.tools), 1);
+    let (folder, program) = common::setup_copy(&p.home);
+    assert!(program.is_file(), "{}", program.display());
+    // Only the copy is left: nothing beside it but the lock.
+    let parent = folder.parent().unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(parent)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".scip-python-0.6.8.lock", "scip-python-0.6.8"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_twice_says_already_installed() {
+    let p = SetupPlaces::new();
+    p.setup(0, &[], &[]);
+    let out = p.setup(0, &[], &[]);
+    let folder = p.folder();
+    assert_eq!(
+        out.stdout,
+        format!(
+            "scip-python 0.6.8 is already installed in {f}\n\
+             scip-python 0.6.8: already installed in {f}\n",
+            f = folder.display()
+        )
+    );
+    assert_eq!(out.stderr, "");
+    assert_eq!(common::installs(&p.tools), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_without_node_says_what_to_install() {
+    let p = SetupPlaces::new();
+    let out = p.setup(1, &[], &["MONTJOIE_NODE"]);
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        "montjoie: scip-python could not be installed: node was not found.\n\
+         Install node or set MONTJOIE_NODE.\n"
+    );
+    assert_eq!(common::installs(&p.tools), 0);
+    assert!(
+        !p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none(),
+        "something was left in the home"
+    );
+    // The installer, likewise.
+    let out = p.setup(1, &[], &["MONTJOIE_NPM"]);
+    assert_eq!(
+        out.stderr,
+        "montjoie: scip-python could not be installed: npm was not found.\n\
+         Install npm or set MONTJOIE_NPM.\n"
+    );
+    assert!(!p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_with_a_failing_installer_says_why() {
+    let p = SetupPlaces::new();
+    let failing = common::executable(
+        &p.tools.join("failing"),
+        "#!/bin/sh\necho 'npm ERR! the registry cannot be reached' >&2\nexit 1\n",
+    );
+    let out = p.setup(1, &[("MONTJOIE_NPM", failing.into_os_string())], &[]);
+    assert!(
+        out.stdout.starts_with("installing scip-python 0.6.8 into "),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        out.stderr,
+        "montjoie: scip-python could not be installed: npm ERR! the registry cannot be reached.\n"
+    );
+    assert!(!common::setup_copy(&p.home).0.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_with_no_home_says_so() {
+    let p = SetupPlaces::new();
+    let out = p.setup(1, &[], &["MONTJOIE_HOME", "HOME", "XDG_CACHE_HOME"]);
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        "montjoie: cannot tell where to install, as HOME is unset or not absolute; \
+         set MONTJOIE_HOME to a folder.\n"
+    );
+    assert_eq!(common::installs(&p.tools), 0);
 }

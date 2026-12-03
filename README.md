@@ -14,13 +14,46 @@ calls, the sword acts, the cairn shows the way.
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
 each source file, and gives each one an identity based on its content. Seven commands exist
-so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor`); the plan below is the longer road.
+so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor`, `setup`); the plan below is the longer road.
 
 Build:
 
 ```sh
 cargo build --release    # the binary is target/release/montjoie
 ```
+
+The dependency half, what each definition uses and what changed through a dependency
+(`diff`, `index --deps`, `show --deps`), needs the language's indexer: for Python,
+`scip-python`, which runs on [Node.js](https://nodejs.org). Install Node.js, then run
+`montjoie setup` once:
+
+```console
+$ montjoie setup
+installing scip-python 0.6.8 into /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
+running npm ci --ignore-scripts --no-audit --no-fund (/usr/bin/npm) in a new folder beside it: npm fetches what its files list, from where its own configuration says
+checking scip-python 0.6.8 on a one-file tree
+scip-python 0.6.8 is installed in /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
+scip-python 0.6.8: installed in /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
+```
+
+`setup` installs each language's indexer at the version the engine was measured with
+into the user's folder, under `indexers/<language>/<indexer>-<version>/`: the folder is
+`$MONTJOIE_HOME` when it is set, else `~/Library/Caches/montjoie` on macOS and
+`$XDG_CACHE_HOME/montjoie` or `~/.cache/montjoie` elsewhere. It fetches from npm, with
+your own npm configuration, and only when you run it: `npm ci` on a lockfile the binary
+carries, which pins every package with its hash, with no package's scripts run (`npm`
+is found through `MONTJOIE_NPM`, then `PATH`; `node` through `MONTJOIE_NODE`, then
+`PATH`). It keeps the copy only once it gives the pinned version and indexes a one-file
+tree. It needs no repository; run again, it says `already installed` and fetches
+nothing. Deleting the folder undoes it. When it cannot install, it says why on one line
+and exits 1; for a missing program, a second line says what to install or which
+variable to set (`Install node or set MONTJOIE_NODE.`). It runs on Unix systems only.
+
+The indexer is found in this order: the path its variable gives (for Python,
+`MONTJOIE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first
+on `PATH`. No other command installs or fetches anything: `diff`, `index`, `show` and
+`doctor` never do, and a command that needs the half and cannot have it fails and says
+to run `montjoie setup`.
 
 List the definitions at a revision (`--at`, default `HEAD`), optionally only those in a
 file or under a directory. The path is read like git reads one: relative to the directory
@@ -158,9 +191,8 @@ whose users follow it lists nothing here. A definition's members and its import
 statements are left out of what is compared (a class that gains a method, or a module
 whose import lines were rewritten, lists none of its users), and a reference to a module
 carries nothing of the module: its own top-level code is reported for the module. To know what each name refers to, the diff runs the
-language's indexer on each end's tree, the one the user installed (for Python,
-`scip-python`, found through `MONTJOIE_SCIP_PYTHON` or `PATH`; its helper `node` through
-`MONTJOIE_NODE` or `PATH`), isolated in an exported copy of the source files (never the
+language's indexer on each end's tree, found as said above (for Python, `scip-python`; its
+helper `node` through `MONTJOIE_NODE` or `PATH`), isolated in an exported copy of the source files (never the
 project's own indexer configuration), and keeps what it said beside
 the store, so a tree is indexed once. A line on stderr says when it runs; it may take
 tens of seconds, at most `--indexer-budget SECONDS` (600 by default). The other
@@ -290,7 +322,10 @@ Tests: 0 families, 0 definitions, 0 lines repeated
 `montjoie doctor` says what montjoie finds, and creates and changes nothing: the
 repository's git directory, the store and the dependency file beside it (each
 `absent`, `schema N`, or `not a Montjoie store`), and for each language whether it has
-an indexer, where it was found and the version it gives, or why it was not:
+an indexer, where it was found and which way (`by MONTJOIE_SCIP_PYTHON`, `installed by
+setup`, `on PATH`) and the version it gives, with `(setup installs V)` when that is not
+the pinned version, or why it was not found; then, indented, whether `setup`'s copy is
+installed and its folder, and each helper, found or not:
 
 ```console
 $ montjoie doctor
@@ -298,11 +333,13 @@ repository: /home/me/shop/.git
 store: schema 6 (/home/me/shop/.git/montjoie/store.db)
 dependency file: absent (/home/me/shop/.git/montjoie/store.deps.db)
 haskell: no indexer
-python: scip-python unavailable: scip-python is not installed
+python: scip-python found at /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python (installed by setup), version 0.6.8
+  setup's copy: installed in /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
+  node: found at /usr/bin/node
 ```
 
-All seven take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to
-find the repository from another directory. `--store PATH` and `--ignore-file PATH` are
+All but `setup` take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR`
+to find the repository from another directory (`setup` needs none). `--store PATH` and `--ignore-file PATH` are
 relative to the current directory, not to `-C DIR`. `defs` and `show` first index the
 commit and report it on stderr; `index`, `lineage`, `diff` and `dupes` report the
 history they indexed. In human output and in messages, control characters in paths,

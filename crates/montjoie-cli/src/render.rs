@@ -308,7 +308,8 @@ pub struct FileStateJson {
     pub state: String,
 }
 
-/// A language's indexer, as found: where and its version, else why not (`reason`).
+/// A language's indexer, as found: where, which way and its version, else why not
+/// (`reason`); `setup`'s copy; and each helper.
 #[derive(Serialize)]
 pub struct DoctorLanguageJson {
     pub language: String,
@@ -316,11 +317,35 @@ pub struct DoctorLanguageJson {
     pub indexer: Option<String>,
     /// The program's path; null unless found.
     pub found: Option<String>,
+    /// Which way it was found: `variable`, `setup` or `path`; null unless found.
+    pub found_by: Option<&'static str>,
     pub version: Option<String>,
+    /// The version `setup` installs; null when the language has no recipe.
+    pub pinned: Option<String>,
     /// Null when found: `no indexer`; `unavailable: REASON` when it or a helper was not
     /// found or its variable names what cannot be run; or `failed: REASON` when it was
     /// found but did not give its version.
     pub reason: Option<String>,
+    /// `setup`'s copy: null when the language has no recipe or no user's folder can be
+    /// told.
+    pub setup: Option<DoctorSetupJson>,
+    /// Each helper, in the order of the data file; null when the language has no
+    /// indexer.
+    pub helpers: Option<Vec<DoctorHelperJson>>,
+}
+
+/// Where `setup`'s copy goes, and whether a whole copy is there.
+#[derive(Serialize)]
+pub struct DoctorSetupJson {
+    pub folder: String,
+    pub installed: bool,
+}
+
+/// A helper and where it was found; `found` is null when it was not.
+#[derive(Serialize)]
+pub struct DoctorHelperJson {
+    pub program: String,
+    pub found: Option<String>,
 }
 
 /// Whether `c` is a Unicode format character that can hide text or change the order it

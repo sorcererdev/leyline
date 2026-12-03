@@ -1,8 +1,8 @@
 # JSON output
 
-Every command takes `--json`. Output is one object, two-space indented, with a trailing
-newline. Keys are written in the order shown here. Fields may be added in later versions;
-none will be removed or reordered.
+Every command but `setup` takes `--json`. Output is one object, two-space indented, with
+a trailing newline. Keys are written in the order shown here. Fields may be added in
+later versions; none will be removed or reordered.
 
 ## `montjoie defs [PATH] --json`
 
@@ -653,15 +653,31 @@ whenever the repository is found; outside one it fails as every command does.
       "language": "haskell",
       "indexer": null,
       "found": null,
+      "found_by": null,
       "version": null,
-      "reason": "no indexer"
+      "pinned": null,
+      "reason": "no indexer",
+      "setup": null,
+      "helpers": null
     },
     {
       "language": "python",
       "indexer": "scip-python",
       "found": "/usr/local/bin/scip-python",
-      "version": "0.6.8",
-      "reason": null
+      "found_by": "path",
+      "version": "0.6.7",
+      "pinned": "0.6.8",
+      "reason": null,
+      "setup": {
+        "folder": "/home/me/.cache/montjoie/indexers/python/scip-python-0.6.8",
+        "installed": false
+      },
+      "helpers": [
+        {
+          "program": "node",
+          "found": "/usr/bin/node"
+        }
+      ]
     }
   ]
 }
@@ -675,18 +691,44 @@ whenever the repository is found; outside one it fails as every command does.
   a database of another kind, a file that is not a database, a directory, or what
   cannot be read, which no command touches.
 - `languages`: every language, in name order. `indexer` is `null` when the language has
-  none. Otherwise the indexer is looked for as the other commands look for it (its
+  none, and then so are `found`, `found_by`, `version`, `pinned`, `setup` and
+  `helpers`. Otherwise the indexer is looked for as the other commands look for it (its
   variable, then the copy `montjoie setup` installed, then `PATH`; each helper by its
-  variable, then `PATH`) and asked its version: `found` and `version` when it answers,
-  else `reason`: `unavailable: <why>`, where `<why>` is one of the reasons of `diff`'s
-  `dependency_half` for a program not found (`<PROGRAM_ENV> names a file that cannot be
-  run`, `<program> is not installed`, `<program> was not found`), naming whichever
-  program is missing, the indexer or a helper; or `failed: <why>` when the version could
-  not be had.
+  variable, then `PATH`) and asked its version:
+  - `found`: the path it was found at, and `found_by` the way: `variable` (the path its
+    variable gives), `setup` (the copy `setup` installed) or `path`; both `null` when it
+    was not found.
+  - `version`: the version it gives; `null` unless found.
+  - `pinned`: the version `setup` installs; `null` for a language `setup` installs
+    nothing for. A `version` other than `pinned` is still used.
+  - `reason`: `null` when found; else `unavailable: <why>`, where `<why>` is one of the
+    reasons of `diff`'s `dependency_half` for a program not found (`<PROGRAM_ENV> names
+    a file that cannot be run`, `<program> is not installed`, `<program> was not
+    found`), naming whichever program is missing, the indexer or a helper; or `failed:
+    <why>` when the version could not be had.
+  - `setup`: the copy `setup` installs: its `folder`, and `installed`, whether a whole
+    copy is there (its program is there and can be run). `null` for a language `setup`
+    installs nothing for, or when no user's folder can be told (`MONTJOIE_HOME` unset
+    and `HOME` unset or not absolute).
+  - `helpers`: each program the indexer runs by name, in the order of the language's
+    data: `program`, and `found`, its path, or `null` when it was not found or its
+    variable names what cannot be run.
 
 The human output has a line for each: `repository: PATH`, `store: STATE (PATH)`,
-`dependency file: STATE (PATH)`, then `LANGUAGE: no indexer`, `LANGUAGE: INDEXER found
-at PATH, version V` or `LANGUAGE: INDEXER REASON`.
+`dependency file: STATE (PATH)`, then for each language `LANGUAGE: no indexer`,
+`LANGUAGE: INDEXER found at PATH (WAY), version V` or `LANGUAGE: INDEXER REASON`. `WAY`
+is `by PROGRAM_ENV`, `installed by setup` or `on PATH`, and `(setup installs PINNED)`
+ends the line when the version is not the pinned one. Under a language with an indexer,
+indented by two spaces: `setup's copy: installed in FOLDER`, `setup's copy: not
+installed, would be in FOLDER` or `setup's copy: no folder to look in; set
+MONTJOIE_HOME` (no line for a language `setup` installs nothing for); then a line for
+each helper, `PROGRAM: found at PATH` or `PROGRAM: not found`.
+
+## `montjoie setup`
+
+Has no `--json`: it prints what it does, a line at a time, as it does it (see the
+README). It exits 0 when every indexer ended installed, else 1, with the reason on
+stderr.
 
 ## `montjoie dupes [PATH] [--at REV] [--level LEVEL] --json`
 

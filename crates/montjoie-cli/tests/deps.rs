@@ -1265,14 +1265,279 @@ fn git_dir(h: &History) -> String {
         .to_string()
 }
 
+/// The lines of `doctor`'s human output from the first language's on.
+fn doctor_languages(out: &str) -> &str {
+    &out[out.find("\nhaskell: ").expect("the languages") + 1..]
+}
+
+/// A user's folder with no copy in it, and a directory to put stand-ins in.
+struct Places {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    bin: PathBuf,
+}
+
+impl Places {
+    fn new() -> Places {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        Places {
+            _dir: dir,
+            home,
+            bin,
+        }
+    }
+
+    /// A stand-in where `setup` would have installed its copy, giving `version`.
+    fn install_copy(&self, version: &str, tools: &Path) -> PathBuf {
+        let (_, program) = common::setup_copy(&self.home);
+        common::executable(&program, &common::stand_in_indexer(version, tools))
+    }
+
+    /// A stand-in `scip-python` in `bin`, giving `version`.
+    fn on_path(&self, version: &str, tools: &Path) -> PathBuf {
+        common::executable(
+            &self.bin.join("scip-python"),
+            &common::stand_in_indexer(version, tools),
+        )
+    }
+
+    fn folder(&self) -> PathBuf {
+        common::setup_copy(&self.home).0
+    }
+
+    fn home_env(&self) -> (&'static str, OsString) {
+        ("MONTJOIE_HOME", self.home.clone().into_os_string())
+    }
+}
+
+const NODE: (&str, &str) = ("MONTJOIE_NODE", "/bin/sh");
+
+fn node() -> (&'static str, OsString) {
+    (NODE.0, OsString::from(NODE.1))
+}
+
 #[test]
-fn doctor_reports_a_found_and_a_missing_indexer() {
+fn doctor_says_which_way_the_indexer_was_found() {
+    let h = edit_with_callers();
+    let p = Places::new();
+    let copy = p.install_copy("0.6.8", h.tools());
+    let folder = p.folder();
+    let store = h.store();
+
+    // By the variable, before the copy: the fake says another version.
+    let fake = h.tools().join("fake-indexer");
+    let mut env = h.fake_env();
+    env.push(p.home_env());
+    let out = run_in_env(&store, &h.r, &["doctor"], 0, &env).stdout;
+    assert_eq!(
+        doctor_languages(&out),
+        format!(
+            "haskell: no indexer\n\
+             python: scip-python found at {} (by MONTJOIE_SCIP_PYTHON), version fake 1.0 \
+             (setup installs 0.6.8)\n\
+             \x20 setup's copy: installed in {}\n\
+             \x20 node: found at /bin/sh\n",
+            fake.display(),
+            folder.display()
+        )
+    );
+
+    // The copy `setup` installed, before `PATH`.
+    p.on_path("0.6.8", h.tools());
+    let env = [
+        p.home_env(),
+        node(),
+        ("PATH", p.bin.clone().into_os_string()),
+    ];
+    let out = common::run_not_installed(&store, &h.r, &["doctor"], 0, &env).stdout;
+    assert_eq!(
+        doctor_languages(&out),
+        format!(
+            "haskell: no indexer\n\
+             python: scip-python found at {} (installed by setup), version 0.6.8\n\
+             \x20 setup's copy: installed in {}\n\
+             \x20 node: found at /bin/sh\n",
+            copy.display(),
+            folder.display()
+        )
+    );
+
+    // On `PATH`, with no copy.
+    std::fs::remove_dir_all(&folder).unwrap();
+    let out = common::run_not_installed(&store, &h.r, &["doctor"], 0, &env).stdout;
+    assert_eq!(
+        doctor_languages(&out),
+        format!(
+            "haskell: no indexer\n\
+             python: scip-python found at {} (on PATH), version 0.6.8\n\
+             \x20 setup's copy: not installed, would be in {}\n\
+             \x20 node: found at /bin/sh\n",
+            p.bin.join("scip-python").display(),
+            folder.display()
+        )
+    );
+    assert_eq!(h.fake_runs(), 0);
+}
+
+#[test]
+fn doctor_notes_a_version_that_is_not_the_pinned_one() {
+    let h = edit_with_callers();
+    let p = Places::new();
+    let found = p.on_path("0.6.7", h.tools());
+    let env = [
+        p.home_env(),
+        node(),
+        ("PATH", p.bin.clone().into_os_string()),
+    ];
+    let out = common::run_not_installed(&h.store(), &h.r, &["doctor"], 0, &env).stdout;
+    assert!(
+        out.contains(&format!(
+            "python: scip-python found at {} (on PATH), version 0.6.7 (setup installs 0.6.8)\n",
+            found.display()
+        )),
+        "{out}"
+    );
+    let out = common::run_not_installed(&h.store(), &h.r, &["doctor", "--json"], 0, &env);
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(
+        (&v["languages"][1]["version"], &v["languages"][1]["pinned"]),
+        (&json!("0.6.7"), &json!("0.6.8"))
+    );
+    // The pinned one has no note.
+    p.on_path("0.6.8", h.tools());
+    let out = common::run_not_installed(&h.store(), &h.r, &["doctor"], 0, &env).stdout;
+    assert!(out.contains("version 0.6.8\n"), "{out}");
+    assert!(!out.contains("setup installs"), "{out}");
+}
+
+#[test]
+fn doctor_reports_the_setup_copy_and_the_helpers() {
+    let h = edit_with_callers();
+    let p = Places::new();
+    let folder = p.folder();
+    // Nothing at all: the indexer, the copy, the helper.
+    let out = common::run_not_installed(&h.store(), &h.r, &["doctor"], 0, &[p.home_env()]);
+    assert_eq!(
+        doctor_languages(&out.stdout),
+        format!(
+            "haskell: no indexer\n\
+             python: scip-python unavailable: scip-python is not installed\n\
+             \x20 setup's copy: not installed, would be in {}\n\
+             \x20 node: not found\n",
+            folder.display()
+        )
+    );
+    let v: Value = serde_json::from_str(
+        &common::run_not_installed(&h.store(), &h.r, &["doctor", "--json"], 0, &[p.home_env()])
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(
+        v["languages"][1],
+        json!({
+            "language": "python", "indexer": "scip-python", "found": null, "found_by": null,
+            "version": null, "pinned": "0.6.8",
+            "reason": "unavailable: scip-python is not installed",
+            "setup": { "folder": folder.display().to_string(), "installed": false },
+            "helpers": [{ "program": "node", "found": null }]
+        })
+    );
+
+    // The copy installed, and no helper to run it: the copy is still said to be there.
+    let copy = p.install_copy("0.6.8", h.tools());
+    let out = common::run_not_installed(&h.store(), &h.r, &["doctor"], 0, &[p.home_env()]);
+    assert_eq!(
+        doctor_languages(&out.stdout),
+        format!(
+            "haskell: no indexer\n\
+             python: scip-python unavailable: node was not found\n\
+             \x20 setup's copy: installed in {}\n\
+             \x20 node: not found\n",
+            folder.display()
+        )
+    );
+
+    // A helper's variable that names nothing usable.
+    let env = [p.home_env(), ("MONTJOIE_NODE", OsString::from(NO_INDEXER))];
+    let v: Value = serde_json::from_str(
+        &common::run_not_installed(&h.store(), &h.r, &["doctor", "--json"], 0, &env).stdout,
+    )
+    .unwrap();
+    assert_eq!(
+        v["languages"][1]["reason"],
+        json!("unavailable: MONTJOIE_NODE names a file that cannot be run")
+    );
+    assert_eq!(
+        v["languages"][1]["helpers"],
+        json!([{ "program": "node", "found": null }])
+    );
+    assert_eq!(v["languages"][1]["setup"]["installed"], json!(true));
+
+    // A copy whose program was made unexecutable is not installed.
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let v: Value = serde_json::from_str(
+        &common::run_not_installed(
+            &h.store(),
+            &h.r,
+            &["doctor", "--json"],
+            0,
+            &[p.home_env(), node()],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(v["languages"][1]["setup"]["installed"], json!(false));
+    assert_eq!(
+        v["languages"][1]["helpers"],
+        json!([{ "program": "node", "found": "/bin/sh" }])
+    );
+
+    // No folder can be told: there is no copy to report.
+    let mut cmd = assert_cmd::Command::cargo_bin("montjoie").unwrap();
+    cmd.env_remove("MONTJOIE_SCIP_PYTHON")
+        .env_remove("MONTJOIE_HOME")
+        .env_remove("HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .env(NODE.0, NODE.1)
+        .env("PATH", &p.bin)
+        .arg("-C")
+        .arg(h.r.path())
+        .arg("--store")
+        .arg(h.store())
+        .arg("doctor");
+    let out = String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap();
+    assert_eq!(
+        doctor_languages(&out),
+        "haskell: no indexer\n\
+         python: scip-python unavailable: scip-python was not found\n\
+         \x20 setup's copy: no folder to look in; set MONTJOIE_HOME\n\
+         \x20 node: found at /bin/sh\n"
+    );
+    cmd.arg("--json");
+    let v: Value = serde_json::from_str(
+        &String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(v["languages"][1]["setup"], json!(null));
+    assert_eq!(v["languages"][1]["pinned"], json!("0.6.8"));
+}
+
+#[test]
+fn doctor_json_matches_the_contract() {
     let h = edit_with_callers();
     h.run_fake(&["diff", "HEAD~1"], 0);
+    let p = Places::new();
     let fake = h.tools().join("fake-indexer");
     let store = h.store();
     let deps = deps_file(&h);
-    let v = doctor_json(&h, &store, &h.fake_env());
+    let mut env = h.fake_env();
+    env.push(p.home_env());
+    let raw = run_in_env(&store, &h.r, &["doctor", "--json"], 0, &env).stdout;
+    let v: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(
         v,
         json!({
@@ -1280,49 +1545,132 @@ fn doctor_reports_a_found_and_a_missing_indexer() {
             "store": { "path": store.display().to_string(), "state": "schema 6" },
             "dependency_file": { "path": deps.display().to_string(), "state": "schema 1" },
             "languages": [
-                { "language": "haskell", "indexer": null, "found": null, "version": null,
-                  "reason": "no indexer" },
+                { "language": "haskell", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
                 { "language": "python", "indexer": "scip-python",
-                  "found": fake.display().to_string(), "version": "fake 1.0", "reason": null }
+                  "found": fake.display().to_string(), "found_by": "variable",
+                  "version": "fake 1.0", "pinned": "0.6.8", "reason": null,
+                  "setup": { "folder": p.folder().display().to_string(), "installed": false },
+                  "helpers": [{ "program": "node", "found": "/bin/sh" }] }
             ]
         })
     );
-    let human = h.run_fake(&["doctor"], 0).stdout;
-    assert_eq!(
-        human,
-        format!(
-            "repository: {}\n\
-             store: schema 6 ({})\n\
-             dependency file: schema 1 ({})\n\
-             haskell: no indexer\n\
-             python: scip-python found at {}, version fake 1.0\n",
-            git_dir(&h),
-            store.display(),
-            deps.display(),
-            fake.display()
+    // The keys come in this order.
+    let python = &raw[raw.find("\"python\"").unwrap()..];
+    let mut at = 0;
+    for key in [
+        "indexer",
+        "found",
+        "found_by",
+        "version",
+        "pinned",
+        "reason",
+        "setup",
+        "folder",
+        "installed",
+        "helpers",
+        "program",
+        "found",
+    ] {
+        at += python[at..]
+            .find(&format!("\"{key}\":"))
+            .unwrap_or_else(|| panic!("{key} missing or out of order"))
+            + key.len();
+    }
+    // The other two ways.
+    let copy = p.install_copy("0.6.8", h.tools());
+    let v: Value = serde_json::from_str(
+        &common::run_not_installed(
+            &store,
+            &h.r,
+            &["doctor", "--json"],
+            0,
+            &[p.home_env(), node()],
         )
-    );
-    // Missing: the indexer, then its helper.
-    let missing = run_in_env(&store, &h.r, &["doctor"], 0, &[]).stdout;
-    assert!(
-        missing.ends_with(
-            "python: scip-python unavailable: MONTJOIE_SCIP_PYTHON names a file that cannot be run\n"
-        ),
-        "{missing}"
-    );
-    let no_node = [
-        ("MONTJOIE_SCIP_PYTHON", fake.into_os_string()),
-        ("MONTJOIE_NODE", OsString::from(NO_INDEXER)),
-        ("PATH", OsString::from("/nonexistent")),
-    ];
-    let v = doctor_json(&h, &store, &no_node);
+        .stdout,
+    )
+    .unwrap();
     assert_eq!(
-        v["languages"][1],
-        json!({ "language": "python", "indexer": "scip-python", "found": null,
-                "version": null,
-                "reason": "unavailable: MONTJOIE_NODE names a file that cannot be run" })
+        (&v["languages"][1]["found"], &v["languages"][1]["found_by"]),
+        (&json!(copy.display().to_string()), &json!("setup"))
+    );
+    std::fs::remove_dir_all(p.folder()).unwrap();
+    let on_path = p.on_path("0.6.8", h.tools());
+    let env = [
+        p.home_env(),
+        node(),
+        ("PATH", p.bin.clone().into_os_string()),
+    ];
+    let v: Value = serde_json::from_str(
+        &common::run_not_installed(&store, &h.r, &["doctor", "--json"], 0, &env).stdout,
+    )
+    .unwrap();
+    assert_eq!(
+        (&v["languages"][1]["found"], &v["languages"][1]["found_by"]),
+        (&json!(on_path.display().to_string()), &json!("path"))
     );
     assert_eq!(h.fake_runs(), 2);
+}
+
+/// `setup` from a directory outside any repository with the stand-in installer of
+/// `tools`, whose copy indexes as the fake indexer does: expecting success.
+fn setup_with_stand_ins(p: &Places, tools: &Path) -> common::Out {
+    let installer = common::stand_in_installer(&p.bin, &common::stand_in_indexer("0.6.8", tools));
+    common::run_setup(&p.home, &installer, &p.bin, 0, &[], &[])
+}
+
+#[test]
+fn after_setup_diff_finds_the_copy() {
+    let h = edit_with_callers();
+    let p = Places::new();
+    setup_with_stand_ins(&p, h.tools());
+    assert_eq!(common::installs(&p.bin), 1);
+    let env = [p.home_env(), node()];
+    let out = common::run_not_installed(&h.store(), &h.r, &["diff", "HEAD~1", "--json"], 0, &env);
+    let v = parsed(&out);
+    let mut python = python_ok(3, 1);
+    python["version"] = json!("0.6.8");
+    assert_eq!(v["dependency_half"], json!({ "languages": [python] }));
+    assert_eq!(v["through_dependency"]["total"], json!(2));
+    // And nothing was installed by it.
+    assert_eq!(common::installs(&p.bin), 1);
+}
+
+#[test]
+fn only_setup_starts_the_installer() {
+    let h = edit_with_callers();
+    let p = Places::new();
+    let installer =
+        common::stand_in_installer(&p.bin, &common::stand_in_indexer("0.6.8", h.tools()));
+    // The installer is there by its variable and on `PATH` under its own name.
+    std::fs::copy(&installer, p.bin.join("npm")).unwrap();
+    let env = [
+        p.home_env(),
+        node(),
+        ("MONTJOIE_NPM", installer.clone().into_os_string()),
+        ("PATH", p.bin.clone().into_os_string()),
+    ];
+    for (args, code) in [
+        (&["diff", "HEAD~1"][..], 1),
+        (&["diff", "HEAD~1", "--json"][..], 1),
+        (&["index", "--deps"][..], 1),
+        (&["show", "a.py:f", "--deps"][..], 1),
+        (&["show", "a.py:f"][..], 0),
+        (&["doctor"][..], 0),
+        (&["doctor", "--json"][..], 0),
+    ] {
+        common::run_not_installed(&h.store(), &h.r, args, code, &env);
+        assert_eq!(
+            common::installs(&p.bin),
+            0,
+            "{args:?} started the installer"
+        );
+    }
+    assert!(!p.folder().exists());
+    // The same installer, from `setup`, runs.
+    common::run_setup(&p.home, &installer, &p.bin, 0, &[], &[]);
+    assert_eq!(common::installs(&p.bin), 1);
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes` and
-//! `doctor`.
+//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor`
+//! and `setup`.
 
 mod defs;
 mod deps;
@@ -9,6 +9,7 @@ mod dupes;
 mod index;
 mod lineage;
 mod render;
+mod setup;
 mod show;
 
 use std::collections::BTreeMap;
@@ -160,6 +161,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Install each language's pinned indexer into the user's folder (`MONTJOIE_HOME`,
+    /// else the platform's cache folder), from where its installer fetches. The only
+    /// command that installs or fetches anything; it needs no repository.
+    Setup,
 }
 
 /// What a command reports besides its output.
@@ -374,6 +379,8 @@ fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
 
 fn run(cli: Cli) -> Result<String, Failure> {
     match &cli.command {
+        // Before anything looks for a repository: `setup` runs anywhere.
+        Command::Setup => setup::run(),
         Command::Defs { path, at, json } => {
             defs::run(load(&cli, at, false)?, path.as_deref(), *json)
         }

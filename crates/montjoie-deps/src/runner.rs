@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{DepsConfig, config_of, copy_dir, home, setup_of};
+use crate::{DepsConfig, Helper, config_of, copy_dir, home, setup_of};
 
 /// Why there is no dependency half for a commit.
 #[derive(Debug, Clone, PartialEq)]
@@ -203,14 +203,7 @@ pub fn find_in(
     let helpers = config
         .helpers
         .iter()
-        .map(|h| {
-            let found = match by_variable(&h.program, &h.program_env, env) {
-                Some(given) => given?,
-                None => on_path(&h.program, path)
-                    .ok_or_else(|| not_found(&h.program, &h.program_env, true))?,
-            };
-            Ok((h.program.clone(), found))
-        })
+        .map(|h| Ok((h.program.clone(), find_helper(h, env, path)?)))
         .collect::<Result<Vec<_>, Unavailable>>()?;
     let version = version(config, &program, &helpers)?;
     Ok(Found {
@@ -219,6 +212,26 @@ pub fn find_in(
         helpers,
         by,
     })
+}
+
+/// A helper, found as [`find_in`] finds it: by its variable (through `env`) when set and
+/// not empty, where what is not an executable file is [`Unavailable::Unusable`]; else
+/// the first executable file of its name in an absolute directory of `path`, or
+/// [`Unavailable::NotFound`] with `helper`.
+pub fn find_helper(
+    helper: &Helper,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    path: Option<&OsStr>,
+) -> Result<PathBuf, Unavailable> {
+    match by_variable(&helper.program, &helper.program_env, env) {
+        Some(given) => given,
+        None => on_path(&helper.program, path).ok_or_else(|| Unavailable::NotFound {
+            program: helper.program.clone(),
+            program_env: helper.program_env.clone(),
+            helper: true,
+            recipe: false,
+        }),
+    }
 }
 
 /// The path the variable gives, made absolute, when it is set and not empty: an error
