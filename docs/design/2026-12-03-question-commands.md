@@ -1,8 +1,8 @@
 # Questions the engine answers, and how complete each answer is
 
-Design draft, 3 December 2026. Status: **approved** by the owner on 3 December. Written in
-a side session; kept under `target/` until the build in progress on this repository
-(`docs/plans/2026-11-18-module-files.md`) has landed, then to be moved to `docs/design/`.
+Design, 3 December 2026. Status: **approved** by the owner on 3 December, then
+**amended after the measurement of section 8**; the amendment (section 15, and the
+passages it names) awaits the owner's approval. Written in a side session.
 
 ## 1. Why
 
@@ -83,7 +83,7 @@ MEASURED on 3 December, with the engine as built on 2 December
 
 | Command | Question | Remainder |
 |---|---|---|
-| `users <address>` | Which definitions reference this one directly? | The places of that name the engine did not settle (6.2) |
+| `users <address> [path]` | Which definitions reference this one directly? With `path`, only those in files under it. | The places of that name the engine did not settle (6.2) |
 | `uses <address>` | Which definitions does this one reference directly? | The names the definition writes that the engine did not settle, with text and line |
 | `reach <a> <b>` | Does `a` depend on `b`, directly or through others? One shortest chain if yes. | For a "no": the unresolved names in every definition reachable from `a`, counted, and those named like `b` listed |
 | `changed <rev> <rev> [path]` | Which definitions under `path` were added, removed, or had their code changed? | None: this is the syntactic half. Always complete |
@@ -130,6 +130,40 @@ Nothing else narrows. An answer is **complete** when the remainder is empty and 
 file of the tree was left unread (ignored, too large, unparsed); `elsewhere` does not
 make it incomplete, and its count is always shown beside the word.
 
+**A file the indexer was not shown** (not covered, in the words of
+`docs/design/2026-12-03-indexer-failures.md`) is read by the engine all the same: its
+definitions and the names they write come from the engine's own parse, as for every
+file; only what those names refer to is missing. Every place in it that writes `T`'s
+name is in the remainder, with the reason `file not covered`; so is every name a
+definition of that file writes, for `uses`. Such a file does not by itself make an
+answer incomplete: if it writes no such name, the answer can be complete. One
+exception, to agree with `show`: when `T` itself is defined in a file not covered, no
+answer about `T` is complete. (Amended: the first text counted such a file as left
+unread, and no answer on Django could then be complete. The measurement counted the
+one such file's places this way, from the source at the tag.)
+
+**With a path** (amended), `users` takes only the places in files under it: the
+answer, `elsewhere` and the remainder are all three cut to those files, and the users
+listed are the definitions in them. The path is a file or a directory, given and
+matched as `dupes` takes its path (relative to the directory the command runs from,
+whole path components); one that matches no file read at that revision is an error.
+`complete` then speaks of those files and no others, and the answer says which:
+`within` is the path from the repository's root, and `null` without one. This is how a
+remainder too long to read is made one a reader can finish. Measured: the new key's
+twenty questions, each asked within the one or two directories chosen for it, have a
+median remainder of 17 places; over all of Django, the twenty names written most often
+have a median remainder of 865.
+
+**A name the code itself binds is another name.** A parameter or a variable that holds
+`T` (a function receives `response.close` as its parameter `close` and calls it) is not
+a written reference to `T`, whatever it is called: the reference is where `T`'s name is
+written to be passed or assigned, and that place is in one of the three lists. The
+definition that calls the value under the other name is not a user by this design. It
+is the boundary section 4 already draws, said here (amended) because the measurement
+met it: two places of 353, both a parameter spelled like the method, which both blind
+readers had counted as uses. The six places where its callers write `response.close`
+are in the remainder.
+
 What "refers to" means here is the language's static rule for a written name. A call
 that reaches `T` at run time because `T` overrides the method that was named, a
 descriptor, a signal, a template: none of these writes `T`'s name as a reference to
@@ -147,11 +181,15 @@ One shape for every command, in JSON:
   "at": "26d48e0…",
   "answer": ["tests/…:test_read", "…"],
   "complete": false,
-  "remainder": {"count": 7, "items": [{"in": "tests/…:test_x", "line": 41, "text": "read", "why": "unresolved"}]},
+  "remainder": {"count": 7, "files": 3, "by_directory": {"tests/models": 5, "tests/client": 2},
+                "items": [{"in": "tests/…:test_x", "line": 41, "text": "read", "why": "unresolved"}]},
   "elsewhere": {"count": 21, "by": {"httpx/_models.py:Request.read": 19, "outside": 2}},
+  "implied": [],
+  "within": null,
   "files_not_read": 0,
+  "files_not_covered": [],
   "not_covered": ["names not written (getattr, a value bound to another name by assignment)", "calls that reach an override at run time"],
-  "notes": ["a class's __init__ is listed for a mention of the class"]
+  "notes": []
 }
 ```
 
@@ -160,10 +198,31 @@ the whole number. In text, the answer, then one line: `complete (21 resolved to 
 definitions of that name)`, or `7 places not settled (--remainder lists them); 21
 resolved to other definitions of that name`.
 
-The two known false entries (section 2) are removed in these commands: a definition is
-not listed as its own user through its own second part, and `users` of a class's
-`__init__` lists only the definitions that call the class, when the language data says
-what a call is; until it does, `notes` says so.
+Amended: `remainder.files` is the number of files its places are in, and
+`remainder.by_directory` counts them by the directory that holds the file (that
+directory only, not its parents), largest first and then by name, the fifty largest
+unless `--all` is given; so a reader can choose a path. A place's `why` is one of five
+fixed strings, one for each case of 6.2: unresolved; turned away; a symbol of the
+repository with no definition read; an occurrence on no name; file not covered. Their
+wording is the builder's and is pinned in `docs/json.md`. `files_not_covered` is the
+tree's list, in the shape the indexer-failures design gives it (`path`, `why`),
+whatever the path.
+
+The two known false entries (section 2) are removed in these commands. A definition is
+not listed as its own user through its own second part. And a class's `__init__` and
+`__new__` are kept apart from what is written (amended): a place that writes the
+class's name refers to the class, and only implies its constructor. So `uses` lists the
+class in `answer` and its `__init__` and `__new__` in `implied`; `users` of an
+`__init__` lists in `answer` the definitions that write `__init__` itself
+(`super().__init__`) and in `implied` those that only write the class's name.
+`implied` is a sorted list of addresses like `answer`, and empty for every other
+target. It holds what the graph holds today for such a mention and resolves nothing
+new: a class that writes no constructor of its own implies none. The three lists of
+6.2 are unchanged by it: they sort places, and a place that writes the class's name
+and is resolved to the class and its constructor is an answer place as before;
+`implied` only says which definitions of the answer got there by the class's name.
+Which of them call the class is not said, until the language data says what a call is;
+a note says so. `reach` follows these edges as it does today.
 
 ### 6.4 Keeping the graph between calls
 
@@ -212,6 +271,26 @@ the engine's answer lacks or adds (one of each is known, on Django): which list 
 falls in. If the median remainder for the exams' targets is above 20 places, or a true
 item falls in no list, the design comes back before the build.
 
+**Measured on 3 December** (`spikes/2026-12-question-lists/README.md` on `main`; the
+answer files under `target/qlists/answers/`). Median remainder over the 38 targets of
+the three exams: **15 places** (users 8, uses 23), under the limit. In the three
+existing keys every true item is in the answer or the remainder. In the new key, of
+353 true places 62 are in the answer, 289 in the remainder and **2 in no list**; no
+true place is in `elsewhere` and no other place is in the answer. So the design came
+back, and section 15 says what was changed. With the two places marked `carried` as
+below, the key holds 351 true places, all in the answer or the remainder.
+
+**What a key counts** (amended). A true item is a place that writes `T`'s name, as 6.2
+defines it, where that name refers to `T`. A place where a value is used under a name
+the code itself bound (6.2, last paragraph) is marked `carried` in a key: it is
+counted and reported, it is in no bar ("every true item" in bar 1 does not include
+it), and the place that passed or assigned `T` is a true item like any other.
+`carried` is a fourth value of a place's verdict in the key's files, set by the key's
+writer; the exam's question text states the rule, so that a reader and the engine
+answer the same question. The engine never says `carried`. Once this amendment is
+approved, the new key's two places are marked so and its question text gains the
+rule; the two owners leave that question's answer.
+
 **Keys written blind**, before the code: the three existing keys, and a new one of 20
 "who uses" questions on Django whose targets have common names and are often called on
 values whose type is hard to tell (managers, querysets, forms, responses). For each,
@@ -231,7 +310,9 @@ design claims (6.2).
    most half the tokens** of the reading-only run, and no more items wrong. Run on
    both models used so far.
 4. Reported, no bar: the share of questions complete; the sizes of the three lists by
-   question; the time of a second query on Django (goal: about a second).
+   question; the share of the true places that are in the answer (18 percent on the
+   new key, before the build); the `carried` places; the time of a second query on
+   Django (goal: about a second).
 
 ## 9. Tests
 
@@ -245,6 +326,14 @@ design claims (6.2).
 - The JSON shape, pinned, for every command.
 - The real indexer: the answers on httpx for the exam's twelve `users` and `uses`
   questions, pinned.
+- Amended, for section 15: `users` with a path (a directory, a file, a path that
+  matches nothing; all three lists and `complete` cut to it; `within`); the counts by
+  directory, their order and the limit of fifty with and without `--all`; `implied` in
+  both directions (`super().__init__` beside a mention of the class, a class with no
+  constructor of its own, `__new__`); a file not covered that writes the name and one
+  that does not, and a target defined in one; a parameter spelled like the target,
+  which is in no list while the place that passes the target is; the JSON shape with
+  the new fields.
 
 ## 10. Calls the designer made
 
@@ -255,7 +344,8 @@ design claims (6.2).
 8. **What runs is not claimed.** Overrides reached by dispatch, descriptors, signals:
    stated in every answer, not covered, and the new key is written by reading, without
    a tracer.
-9. **An answer is not complete if any file was left unread.**
+9. **An answer is not complete if any file was left unread.** Amended: a file the
+   indexer was not shown is not such a file; its places are in the remainder.
 3. **The graph is kept between calls** (6.4), reversing an earlier rule for the
    derivation only.
 4. **Seven commands, not one query language.** A query layer is in the long plan; this
@@ -263,14 +353,25 @@ design claims (6.2).
 5. **The two known false entries are removed here** and left as they are in `show`.
 6. **Bar 3 is on tokens at equal accuracy**, since accuracy was level in every exam.
 7. **The remainder is measured before the build** and can send the design back.
+10. **A value under a name the code binds is not a reference** (6.2), even when the
+    name is spelled like the target. The other way, keeping every bare name of that
+    text, would have put the two measured places in the remainder at a cost of about
+    1.5 percent more places; it was not taken because it finds only the carriers that
+    happen to share the name, and the answer would then seem to cover what it does not.
+11. **`users` takes a path.** The exams' questions on common names were only
+    answerable inside a directory; the command says so in its arguments.
+12. **A class's constructor is implied, not written**, and listed apart, in both
+    directions.
+13. **A module written in front of a name stays in `uses`.** The exams' rules did not
+    count modules; the name is written and the module is a definition.
 
 ## 11. Risks
 
 | Risk | What happens if it bites | Answer |
 |---|---|---|
-| The remainder is too large to help on the names people ask about | "Not settled: 1,647 places" | It is the truth and is said in one line; the first measurement shows how common that is before anything is built |
-| The key and the engine share a blind spot, both reading names statically | Bars 1 and 2 pass and prove less than they seem | The new key is of run-time targets, checked with a tracer where possible |
-| A narrowing of 6.2 drops a true user | An answer marked complete that is not | Bar 2; two narrowings only, each with a test where it must not apply |
+| The remainder is too large to help on the names people ask about | "Not settled: 1,647 places" | Measured: for the twenty names written most often on Django the median remainder is 865 places, and for methods called on managers and querysets the answer is nearly empty. It is the truth and is said in one line, with counts by directory and a path to narrow by; bar 3 shows whether that is of use |
+| The key and the engine share a blind spot, both reading names statically | Bars 1 and 2 pass and prove less than they seem | The new key is written by reading, by readers who see neither the engine nor its answers, and a second reader decides a sample again; what runs is not claimed |
+| A narrowing of 6.2 drops a true user | An answer marked complete that is not | Bar 2; two narrowings only, each with a test where it must not apply. Measured: the member narrowing dropped 9 places of 628 on the new key, none a written reference to the target |
 | The indexer resolves a true user to another definition of the same name | It sits in `elsewhere`, and the answer may say complete | Shown as a count beside the word; bar 2 puts a limit on it and lists each |
 | The kept graph is served stale | A wrong answer after an engine update | The key holds a version; `--fresh` |
 | Three items are queued ahead (the module-file rule, failing loudly without the indexer, one bad file taking down the index) | This waits | Build order below |
@@ -285,7 +386,6 @@ question command that silently has no dependency half would be the same defect a
 - Byte ranges for names the graph keeps without them today, so that a place has a line.
 - How the kept graph is encoded and where its version lives.
 - The text rendering.
-- How the tracer for the new key is run.
 
 ## 14. What the agent benchmark needs (added 3 December, after approval)
 
@@ -321,3 +421,28 @@ with incomplete answers, no more false items than reading. The arm's prompt says
 **A correction.** Section 13's line "How the tracer for the new key is run" and the
 risk table's "checked with a tracer where possible" are stale, by the design's author:
 section 8 stands, and no tracer is used.
+
+## 15. What the measurement changed (3 December, awaiting approval)
+
+The measurement of section 8 was run before the build, and by its rule the design came
+back: a true item fell in no list. The numbers are in section 8 and in
+`spikes/2026-12-question-lists/README.md`. Five things were changed, each in its place
+above and marked "amended":
+
+| What was found | What was changed | Where |
+|---|---|---|
+| Two true places of 353 are a parameter named like the method, called inside the function it was passed to. The callers that pass the method are in the lists. | Said outright that a name the code binds is another name; keys mark such places `carried`, outside the bars. | 6.2, 8, call 10 |
+| For names called on values whose type the indexer lacks, the answer holds 18 percent of the true places, and the remainder over all of Django runs to hundreds or thousands of places. | `users` takes a path; the remainder gives counts by directory. | 6.1, 6.2, 6.3, call 11 |
+| `uses` added 38 items the keys lack, 28 of them the `__init__` or `__new__` of a class the target mentions. The other direction, `users` of an `__init__`, was not measured. | Constructors reached by the class's name are listed apart, as `implied`, in `uses` and in `users`. | 6.3, call 12 |
+| No answer on Django could be complete, because one file is not shown to the indexer. | A file not covered puts its places in the remainder and does not otherwise make an answer incomplete; `files_not_covered` beside `files_not_read`. | 6.2, 6.3, call 9 |
+| The risk table and section 13 still spoke of a tracer. | Removed; the key is checked by a second blind reader. | 11, 13 |
+
+Not changed: the three lists, the two narrowings, the bars' limits, the seven commands,
+the kept graph. The risk table's rows on the remainder's size, the shared blind spot and
+the narrowings were brought up to date with what was measured.
+
+What the amendment does not settle, and bar 3 will: whether a remainder that holds
+most of the true users, three quarters of it true, saves a model anything over
+reading. The measurement says the engine is never wrong on those questions and
+settles little.
+
