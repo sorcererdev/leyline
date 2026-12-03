@@ -311,7 +311,8 @@ fn indexed(
 /// indexer's configuration, which ends its search for one at the export's root (design
 /// 8.2). A file is only ever created: a directory on its way that is not one, a link
 /// included, or a file already there is an error naming the file's path in the export.
-fn write_files(export: &Path, files: &[WriteFile]) -> Result<(), String> {
+/// `setup` writes them into its trial tree with this same function.
+pub(crate) fn write_files(export: &Path, files: &[WriteFile]) -> Result<(), String> {
     for file in files {
         let failed = |e: io::Error| format!("cannot write {}: {e}", file.path);
         let mut at = export.to_path_buf();

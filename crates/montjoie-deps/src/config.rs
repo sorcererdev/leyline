@@ -183,17 +183,22 @@ fn export_set(globs: &[String]) -> Result<GlobSet, String> {
     set.build().map_err(|e| format!("export: {e}"))
 }
 
+/// Whether `path` is relative and made of plain components joined by `/`: none empty,
+/// `.` or `..`, and no backslash or NUL in it.
+fn plain(path: &str) -> bool {
+    !path.contains(['\\', '\0'])
+        && path
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
 /// Checks the files to write: each path is relative, of plain components, and neither
 /// the export nor another entry could produce it or a directory above it.
 fn check_write(files: &[WriteFile], exported: &GlobSet) -> Result<(), String> {
     let mut taken: Vec<&str> = Vec::new();
     for file in files {
         let path = file.path.as_str();
-        let plain = !path.contains(['\\', '\0'])
-            && path
-                .split('/')
-                .all(|c| !c.is_empty() && c != "." && c != "..");
-        if !plain {
+        if !plain(path) {
             return Err(format!(
                 "write: {path:?} is not a relative path of plain components"
             ));
@@ -272,9 +277,22 @@ pub struct Sample {
 }
 
 impl SetupConfig {
-    /// Reads a `setup.toml`. Unknown keys are refused.
+    /// Reads a `setup.toml`. Unknown keys are refused, and so is a `program`, a name of
+    /// `files` or the sample's `path` that is not a relative path of plain components:
+    /// each is joined to a folder of the user's or to the trial tree as it is.
     pub fn parse(toml: &str) -> Result<SetupConfig, String> {
-        toml::from_str(toml).map_err(|e| e.to_string())
+        let recipe: SetupConfig = toml::from_str(toml).map_err(|e| e.to_string())?;
+        let paths = std::iter::once(("program", &recipe.program))
+            .chain(recipe.files.iter().map(|f| ("files", f)))
+            .chain(std::iter::once(("sample.path", &recipe.sample.path)));
+        for (key, path) in paths {
+            if !plain(path) {
+                return Err(format!(
+                    "{key}: {path:?} is not a relative path of plain components"
+                ));
+            }
+        }
+        Ok(recipe)
     }
 }
 

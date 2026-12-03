@@ -494,9 +494,18 @@ pub fn executable(path: &Path, text: &str) -> PathBuf {
 
 /// A stand-in indexer: it says `version` when asked its version; asked to index, it
 /// copies the index the tree's `.fake-index.pyi` names from `tools`, as the fake indexer
-/// does, when the tree has that file, and otherwise writes a file that is not empty at
-/// the path after `--output`.
+/// does, when the tree has that file; else, when the tree has the recipe's sample (the
+/// tree `setup` proves a copy on), it copies `tools/setup-sample.scip`, a real index
+/// holding the sample, which this writes; otherwise it writes a file that is not empty
+/// and is not an index at the path after `--output`.
 pub fn stand_in_indexer(version: &str, tools: &Path) -> String {
+    let python = montjoie_lang::by_name("python").expect("python is registered");
+    let sample = &montjoie_deps::setup_of(python).unwrap().sample;
+    std::fs::write(
+        tools.join("setup-sample.scip"),
+        montjoie_deps::testing::FakeIndex::new(python, &[(&sample.path, &sample.text)]).scip(),
+    )
+    .unwrap();
     let tools = tools.to_str().expect("a UTF-8 directory");
     assert!(!tools.contains('\''), "{tools} holds a quote");
     format!(
@@ -514,7 +523,11 @@ pub fn stand_in_indexer(version: &str, tools: &Path) -> String {
          \x20 read -r key < .fake-index.pyi\n\
          \x20 exec /bin/cp '{tools}'/\"$key.scip\" \"$out\"\n\
          fi\n\
-         printf index > \"$out\"\n"
+         if [ -f '{sample}' ]; then\n\
+         \x20 exec /bin/cp '{tools}'/setup-sample.scip \"$out\"\n\
+         fi\n\
+         printf index > \"$out\"\n",
+        sample = sample.path,
     )
 }
 

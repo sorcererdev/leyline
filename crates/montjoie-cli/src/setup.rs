@@ -42,8 +42,9 @@ impl Lines {
     }
 }
 
-/// `montjoie: INDEXER could not be installed: REASON.`, and for a missing program, what
-/// to install or set.
+/// `montjoie: INDEXER could not be installed: REASON.`, and for a program not found, what
+/// to install or set; for a variable that names what cannot be run, to correct or unset
+/// it.
 fn cannot_install(indexer: &str, error: SetupError) -> Failure {
     let (reason, advice) = match error {
         SetupError::Missing {
@@ -52,6 +53,10 @@ fn cannot_install(indexer: &str, error: SetupError) -> Failure {
         } => (
             format!("{program} was not found"),
             Some(format!("Install {program} or set {program_env}.")),
+        ),
+        SetupError::Unusable { program_env, .. } => (
+            format!("{program_env} names a file that cannot be run"),
+            Some(format!("Correct or unset {program_env}.")),
         ),
         SetupError::Installer { reason }
         | SetupError::NotProved { reason }

@@ -907,6 +907,39 @@ fn the_setup_program_is_the_recipes() {
     assert_eq!(setup_program(&other, &env), None);
 }
 
+/// The lockfile `setup` installs from: every package pinned by a registry URL and a
+/// sha512 integrity, none running an install script, the indexer at the recipe's
+/// version (goal 5).
+#[test]
+fn the_lockfile_pins_every_package() {
+    let python = montjoie_lang::by_name("python").unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(python.setup_file("package-lock.json").unwrap()).unwrap();
+    let packages = lock["packages"].as_object().expect("a packages map");
+    let root = &packages[""];
+    assert_eq!(
+        root["dependencies"],
+        serde_json::json!({ "@sourcegraph/scip-python": "0.6.8" })
+    );
+    let others: Vec<(&String, &serde_json::Value)> =
+        packages.iter().filter(|(k, _)| !k.is_empty()).collect();
+    assert_eq!(others.len(), 61);
+    for (name, package) in &others {
+        let integrity = package["integrity"].as_str().unwrap_or_default();
+        assert!(integrity.starts_with("sha512-"), "{name}: {integrity:?}");
+        let resolved = package["resolved"].as_str().unwrap_or_default();
+        assert!(
+            resolved.starts_with("https://registry.npmjs.org/"),
+            "{name}: {resolved:?}"
+        );
+        assert!(package.get("hasInstallScript").is_none(), "{name}");
+    }
+    assert_eq!(
+        packages["node_modules/@sourcegraph/scip-python"]["version"],
+        "0.6.8"
+    );
+}
+
 #[test]
 fn the_recipe_parses() {
     let python = montjoie_lang::by_name("python").unwrap();
@@ -937,6 +970,36 @@ fn the_recipe_parses() {
     let text = python.setup_toml().unwrap();
     assert!(SetupConfig::parse(text).is_ok());
     assert!(SetupConfig::parse(&format!("{text}extra = 1\n")).is_err());
+    // Paths inside the folder or the tree are relative, of plain components.
+    for (key, value) in [
+        ("program", "\"../x\""),
+        ("program", "\"/usr/bin/x\""),
+        ("program", "\"\""),
+        ("program", "\"a/./x\""),
+        ("files", "[\"package.json\", \"../package-lock.json\"]"),
+        ("files", "[\"/etc/passwd\"]"),
+        ("sample", "{ path = \"../sample.py\", text = \"x = 1\\n\" }"),
+        (
+            "sample",
+            "{ path = \"/tmp/sample.py\", text = \"x = 1\\n\" }",
+        ),
+    ] {
+        let changed: String = text
+            .lines()
+            .map(|line| {
+                if line.starts_with(&format!("{key} = ")) {
+                    format!("{key} = {value}\n")
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        assert_ne!(changed, text, "{key} is in the recipe");
+        assert!(
+            SetupConfig::parse(&changed).is_err(),
+            "{key} = {value} was taken"
+        );
+    }
     // A language without a recipe has none.
     let haskell = montjoie_lang::by_name("haskell").unwrap();
     assert_eq!(haskell.setup_toml(), None);

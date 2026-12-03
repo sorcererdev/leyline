@@ -42,11 +42,14 @@ into the user's folder, under `indexers/<language>/<indexer>-<version>/`: the fo
 your own npm configuration, and only when you run it: `npm ci` on a lockfile the binary
 carries, which pins every package with its hash, with no package's scripts run (`npm`
 is found through `MONTJOIE_NPM`, then `PATH`; `node` through `MONTJOIE_NODE`, then
-`PATH`). It keeps the copy only once it gives the pinned version and indexes a one-file
-tree. It needs no repository; run again, it says `already installed` and fetches
+`PATH`). It keeps the copy only once it gives the pinned version and, run isolated as
+any other command runs it, indexes a one-file tree into an index that holds that file.
+It needs no repository; run again, it says `already installed` and fetches
 nothing. Deleting the folder undoes it. When it cannot install, it says why on one line
 and exits 1; for a missing program, a second line says what to install or which
-variable to set (`Install node or set MONTJOIE_NODE.`). It runs on Unix systems only.
+variable to set (`Install node or set MONTJOIE_NODE.`), and for a variable that names
+something that cannot be run, to correct or unset it (`Correct or unset
+MONTJOIE_NODE.`). It runs on Unix systems only.
 
 The indexer is found in this order: the path its variable gives (for Python,
 `MONTJOIE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first
@@ -99,10 +102,10 @@ skeleton  43433ec9b76c68627947add28842d50b9b41a19ff6df3adfe02680a19c9d9a79
 tree      3d0d9c61046ec24a6e05982ca476c50356e910d1df2aa2d379da0fe72074631d
 size      8
 flags     none
-dependencies: MONTJOIE_SCIP_PYTHON names a file that cannot be run
+dependencies: scip-python is not installed
 normalised
   (decorated_definition (decorator "@" (identifier ="staticmethod")) (function_definition "def" $self (parameters (identifier ="x")) ":" (block (return_statement "return" (identifier ="x")))))
-Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
+Dependencies: python: scip-python is not installed.
 ```
 
 `show` prints the definition's lineage on the line after its address: the first 12 hex
@@ -116,7 +119,7 @@ statements left out, a reference to a module writing none), what it `uses` (defi
 then symbols from outside the repository), what it is `used by`, and how many of its
 names (outside its import statements) the indexer did not resolve (`names     5, 1 not
 resolved`). Otherwise the line
-after `flags` says why not, as above: the indexer was not found, or `dependencies: not
+after `flags` says why not, as above: the indexer is not installed, or `dependencies: not
 stored for this commit; run montjoie show --deps, or montjoie index --deps REV`. `show`
 never runs the indexer unless `--deps` asks it to (`--indexer-budget SECONDS` as for
 `diff`); with `--deps` it needs the dependency half, and when the half cannot be had it

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Barrier, Mutex};
 use std::time::{Duration, Instant};
 
+use montjoie_deps::testing::FakeIndex;
 use montjoie_deps::{
     DepsConfig, SetupConfig, SetupDone, SetupError, config_of, copy_dir, installed, setup, setup_of,
 };
@@ -44,13 +45,30 @@ fn script(path: &Path, body: &str) -> PathBuf {
     path.to_path_buf()
 }
 
-/// A stand-in indexer that gives `version` and, asked to index, writes a non-empty file
-/// at the path after `--output`.
+/// A stand-in indexer that gives `version` and, asked to index, writes a real index
+/// holding the recipe's sample at the path after `--output`.
 fn indexer(version: &str) -> String {
+    indexer_writing(version, &sample_index(&recipe().sample.path))
+}
+
+/// A real index, as an indexer would write it, of the recipe's sample text at `path`.
+fn sample_index(path: &str) -> Vec<u8> {
+    FakeIndex::new(python(), &[(path, recipe().sample.text.as_str())]).scip()
+}
+
+/// A stand-in indexer that gives `version` and, asked to index, writes exactly `bytes`
+/// at the path after `--output`: by the shell's own `printf`, as the child's `PATH`
+/// holds nothing but the helpers.
+fn indexer_writing(version: &str, bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut escaped = String::new();
+    for b in bytes {
+        write!(escaped, "\\0{b:03o}").unwrap();
+    }
     format!(
         "if [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\n\
          while [ $# -gt 0 ]; do\n\
-           if [ \"$1\" = --output ]; then printf index > \"$2\"; exit 0; fi\n\
+           if [ \"$1\" = --output ]; then printf '%b' '{escaped}' > \"$2\"; exit 0; fi\n\
            shift\n\
          done\n\
          echo 'no --output' >&2; exit 1"
@@ -307,6 +325,83 @@ fn a_copy_that_cannot_index_is_not_proved() {
 }
 
 #[test]
+fn a_copy_that_writes_what_is_not_an_index_is_not_proved() {
+    let f = Fixture::new();
+    f.installs(&indexer_writing("0.6.8", b"index"));
+    match f.setup() {
+        Err(SetupError::NotProved { reason }) => {
+            assert!(reason.contains("on a one-file tree"), "{reason}");
+            assert!(reason.contains("cannot be read"), "{reason}");
+            assert!(!reason.contains('\n'), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(f.folders(), Vec::<OsString>::new());
+    assert!(!f.installed());
+}
+
+#[test]
+fn a_copy_whose_index_does_not_hold_the_sample_is_not_proved() {
+    let f = Fixture::new();
+    f.installs(&indexer_writing("0.6.8", &sample_index("elsewhere.py")));
+    match f.setup() {
+        Err(SetupError::NotProved { reason }) => {
+            assert!(reason.contains(&recipe().sample.path), "{reason}");
+            assert!(!reason.contains('\n'), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(f.folders(), Vec::<OsString>::new());
+    assert!(!f.installed());
+}
+
+#[test]
+fn the_trial_tree_is_made_as_for_a_real_run() {
+    let f = Fixture::new();
+    // The copy records the tree it runs in, and the text of each file the language's
+    // `deps.toml` writes there, before writing its index.
+    let listing = f.root.join("listing");
+    let mut record = format!("/bin/ls -A > '{}'\n", listing.display());
+    for (i, file) in config().write.iter().enumerate() {
+        record.push_str(&format!(
+            "/bin/cat '{}' > '{}'\n",
+            file.path,
+            f.root.join(format!("written-{i}")).display()
+        ));
+    }
+    let body = indexer("0.6.8").replacen(
+        "while [ $# -gt 0 ]",
+        &format!("{record}while [ $# -gt 0 ]"),
+        1,
+    );
+    f.installs(&body);
+    assert_eq!(f.setup(), Ok(SetupDone::Installed));
+    let mut expected: Vec<String> = config()
+        .write
+        .iter()
+        .map(|w| w.path.split('/').next().unwrap().to_string())
+        .collect();
+    expected.push(recipe().sample.path.split('/').next().unwrap().to_string());
+    expected.sort();
+    expected.dedup();
+    let mut got: Vec<String> = std::fs::read_to_string(&listing)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    got.sort();
+    assert_eq!(got, expected);
+    assert!(
+        !config().write.is_empty(),
+        "the language writes its configuration"
+    );
+    for (i, file) in config().write.iter().enumerate() {
+        let written = std::fs::read_to_string(f.root.join(format!("written-{i}"))).unwrap();
+        assert_eq!(written, file.text, "{}", file.path);
+    }
+}
+
+#[test]
 fn an_installer_that_makes_no_program_is_not_proved() {
     let f = Fixture::new();
     f.installer_does("exit 0");
@@ -322,6 +417,26 @@ fn a_missing_helper_stops_before_the_installer() {
     assert_eq!(
         f.setup_with(&env, &|_| {}),
         Err(SetupError::Missing {
+            program: "node".to_string(),
+            program_env: "MONTJOIE_NODE".to_string(),
+        })
+    );
+    assert_eq!(f.runs(), 0);
+    assert_eq!(f.folders(), Vec::<OsString>::new());
+}
+
+#[test]
+fn a_helper_named_by_its_variable_and_not_runnable() {
+    let f = Fixture::new();
+    let installer = f.installer.clone();
+    let env = move |name: &str| match name {
+        INSTALLER_ENV => Some(installer.clone().into_os_string()),
+        "MONTJOIE_NODE" => Some(OsString::from("/nonexistent/node")),
+        _ => None,
+    };
+    assert_eq!(
+        f.setup_with(&env, &|_| {}),
+        Err(SetupError::Unusable {
             program: "node".to_string(),
             program_env: "MONTJOIE_NODE".to_string(),
         })
@@ -348,7 +463,13 @@ fn a_missing_installer() {
         "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
         _ => None,
     };
-    assert_eq!(f.setup_with(&unusable, &|_| {}), missing);
+    assert_eq!(
+        f.setup_with(&unusable, &|_| {}),
+        Err(SetupError::Unusable {
+            program: "stand-in-installer".to_string(),
+            program_env: INSTALLER_ENV.to_string(),
+        })
+    );
     assert_eq!(f.runs(), 0);
     assert_eq!(f.folders(), Vec::<OsString>::new());
 }

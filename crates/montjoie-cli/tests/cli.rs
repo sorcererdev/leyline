@@ -1003,12 +1003,18 @@ fn the_readme_defs_example_is_real_output() {
 #[test]
 fn the_readme_show_example_is_real_output() {
     let (r, _) = shop_repo();
-    let (mut cmd, _d) = run(&r, &["show", "src/shop.py:Shop.open"]);
-    let out = cmd.assert().success().get_output().clone();
+    // As a user sees it with no indexer installed, not as the other tests run it.
+    let dir = tempfile::tempdir().unwrap();
+    let out = common::run_not_installed(
+        &dir.path().join("s.db"),
+        &r,
+        &["show", "src/shop.py:Shop.open"],
+        0,
+        &[],
+    );
     let block = format!(
         "$ montjoie show src/shop.py:Shop.open\n{}{}```",
-        text(&out.stderr),
-        text(&out.stdout)
+        out.stderr, out.stdout
     );
     let readme =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
@@ -1162,6 +1168,43 @@ fn setup_without_node_says_what_to_install() {
         "montjoie: scip-python could not be installed: npm was not found.\n\
          Install npm or set MONTJOIE_NPM.\n"
     );
+    assert!(!p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_with_a_variable_that_names_nothing_runnable_says_so() {
+    let p = SetupPlaces::new();
+    let out = p.setup(
+        1,
+        &[(
+            "MONTJOIE_NODE",
+            std::ffi::OsString::from("/nonexistent/node"),
+        )],
+        &[],
+    );
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        "montjoie: scip-python could not be installed: MONTJOIE_NODE names a file that \
+         cannot be run.\n\
+         Correct or unset MONTJOIE_NODE.\n"
+    );
+    assert_eq!(common::installs(&p.tools), 0);
+    // The installer, likewise.
+    let out = p.setup(
+        1,
+        &[("MONTJOIE_NPM", std::ffi::OsString::from("/nonexistent/npm"))],
+        &[],
+    );
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        "montjoie: scip-python could not be installed: MONTJOIE_NPM names a file that \
+         cannot be run.\n\
+         Correct or unset MONTJOIE_NPM.\n"
+    );
+    assert_eq!(common::installs(&p.tools), 0);
     assert!(!p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none());
 }
 

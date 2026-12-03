@@ -19,7 +19,8 @@ use montjoie_lang::Language;
 use crate::runner::{
     Ended, TempDir, by_variable, ended, is_executable, last_line, on_path, wait_within,
 };
-use crate::{DepsConfig, FoundBy, SetupConfig, Unavailable, copy_dir, find_in, run};
+use crate::tree::write_files as write_config;
+use crate::{DepsConfig, FoundBy, SetupConfig, Unavailable, copy_dir, find_in, read_scip, run};
 
 /// What `setup` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +34,15 @@ pub enum SetupDone {
 /// Why `setup` stopped. Whatever it is, the new folder is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupError {
-    /// A helper or the installer is missing: its name and the variable that can name it.
+    /// A helper or the installer was not found: not by its variable (unset or empty), not
+    /// on `PATH`. Its name and the variable that can name it.
     Missing {
+        program: String,
+        program_env: String,
+    },
+    /// The variable of a helper or of the installer is set, and what it names cannot be
+    /// run. Nothing else is tried: an explicit override never falls through.
+    Unusable {
         program: String,
         program_env: String,
     },
@@ -83,8 +91,9 @@ fn final_dir(
 /// installer itself runs with this process's environment, in the new folder, with
 /// standard input closed, and is stopped after ten minutes. Proving a copy is finding
 /// it as the engine would, with nothing but that copy to find, its version equal to the
-/// recipe's, then indexing a tree holding only the recipe's sample, which must give an
-/// index that is not empty.
+/// recipe's, then indexing a tree made as the engine makes an exported one, the
+/// recipe's sample and the files `deps.toml` writes, which must give an index the
+/// engine's reader takes with a document for the sample.
 pub fn setup(
     language: &'static Language,
     config: &DepsConfig,
@@ -173,21 +182,24 @@ fn exists(path: &Path) -> bool {
 }
 
 /// A program found by its variable when it is set and not empty, else on `path`.
-/// Not found, or named by its variable and not runnable: `Missing`.
+/// Named by its variable and not runnable: `Unusable`, and `path` is not looked at.
+/// Not named and not on `path`: `Missing`.
 fn find_program(
     program: &str,
     program_env: &str,
     env: &dyn Fn(&str) -> Option<OsString>,
     path: Option<&OsStr>,
 ) -> Result<PathBuf, SetupError> {
-    let found = match by_variable(program, program_env, env) {
-        Some(given) => given.ok(),
-        None => on_path(program, path),
-    };
-    found.ok_or_else(|| SetupError::Missing {
-        program: program.to_string(),
-        program_env: program_env.to_string(),
-    })
+    match by_variable(program, program_env, env) {
+        Some(given) => given.map_err(|_| SetupError::Unusable {
+            program: program.to_string(),
+            program_env: program_env.to_string(),
+        }),
+        None => on_path(program, path).ok_or_else(|| SetupError::Missing {
+            program: program.to_string(),
+            program_env: program_env.to_string(),
+        }),
+    }
 }
 
 /// `.<final>.<kind>-<pid>-<nanos>-<n>`: a name beside the final one that no other run
@@ -338,15 +350,14 @@ struct Prover<'a> {
 
 impl Prover<'_> {
     /// Proves the copy in `dir`: found as the engine finds it, with only that copy to
-    /// find; its version the recipe's; and it indexes a tree holding only the sample.
+    /// find; its version the recipe's; and, run as the engine runs it on a tree made as
+    /// the engine makes one (the sample and the files `deps.toml` writes), it gives an
+    /// index the engine can read that has a document for the sample.
     fn prove(&self, dir: &Path) -> Result<(), SetupError> {
         let (config, recipe) = (self.config, self.recipe);
-        let program = under(dir, &recipe.program).ok_or_else(|| {
-            local(format!(
-                "{:?} is not a relative path of plain components",
-                recipe.program
-            ))
-        })?;
+        // Checked when the recipe was read.
+        debug_assert!(under(dir, &recipe.program).is_some(), "{}", recipe.program);
+        let program = dir.join(&recipe.program);
         // The indexer can only be the copy: its variable is hidden, and an executable
         // file given as the setup copy is taken before `PATH` is looked at.
         if !is_executable(&program) {
@@ -366,8 +377,11 @@ impl Prover<'_> {
             Unavailable::Unusable {
                 program,
                 program_env,
-            }
-            | Unavailable::NotFound {
+            } => SetupError::Unusable {
+                program,
+                program_env,
+            },
+            Unavailable::NotFound {
                 program,
                 program_env,
                 ..
@@ -389,23 +403,40 @@ impl Prover<'_> {
                 config.indexer, found.version, recipe.version
             )));
         }
+        // The trial tree, as the engine makes an exported tree: the sample, then the
+        // files the language's `deps.toml` writes beside it, its configuration, which
+        // ends the indexer's search for one at the tree's root.
         let work = TempDir::new().map_err(|e| local(format!("cannot make a directory: {e}")))?;
         let tree = work.0.join("tree");
         write_under(&tree, &recipe.sample.path, &recipe.sample.text)?;
-        match run(
+        write_config(&tree, &config.write)
+            .map_err(|why| local(format!("the trial tree could not be made: {why}")))?;
+        let bytes = match run(
             config,
             &found,
             &tree,
             &work.0.join("scratch"),
             SAMPLE_BUDGET,
         ) {
-            Ok(_) => Ok(()),
-            Err(Unavailable::Local { reason }) => Err(local(reason)),
-            Err(other) => Err(not_proved(format!(
-                "on a one-file tree, {}",
-                other.reason()
-            ))),
+            Ok(bytes) => bytes,
+            Err(Unavailable::Local { reason }) => return Err(local(reason)),
+            Err(other) => {
+                return Err(not_proved(format!(
+                    "on a one-file tree, {}",
+                    other.reason()
+                )));
+            }
+        };
+        // Read as the engine reads the index of a real run; it must hold the sample.
+        let index = read_scip(&bytes)
+            .map_err(|e| not_proved(format!("on a one-file tree, {}: {e}", config.indexer)))?;
+        if !index.documents.iter().any(|d| d.path == recipe.sample.path) {
+            return Err(not_proved(format!(
+                "on a one-file tree, the index {} wrote holds no document for {}",
+                config.indexer, recipe.sample.path
+            )));
         }
+        Ok(())
     }
 
     /// Renames the proved copy `new` to `final_dir`, under a lock beside it. A proved
