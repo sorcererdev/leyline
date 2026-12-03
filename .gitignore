@@ -4,3 +4,4 @@ dist/
 .env
 /target
 spikes/**/node_modules/
+spikes/2026-12-setup/home/
