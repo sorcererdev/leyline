@@ -9,6 +9,7 @@ mod meaning;
 mod modules;
 mod positions;
 mod runner;
+mod setup;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod through;
@@ -25,5 +26,6 @@ pub use positions::{
     FilePositions, ModuleRule, NameAt, POSITIONS_VERSION, Place, Positions, What, positions,
 };
 pub use runner::{Found, FoundBy, Unavailable, find, find_in, run, setup_program};
+pub use setup::{SetupDone, SetupError, installed, setup};
 pub use through::{Affected, Cause, Through, through_dependency};
 pub use tree::{Ask, IndexerId, TreeDeps, deps_at, key_config};

@@ -223,7 +223,7 @@ pub fn find_in(
 
 /// The path the variable gives, made absolute, when it is set and not empty: an error
 /// when it is not an executable file. None when the variable is unset or empty.
-fn by_variable(
+pub(crate) fn by_variable(
     program: &str,
     program_env: &str,
     env: &dyn Fn(&str) -> Option<OsString>,
@@ -240,7 +240,7 @@ fn by_variable(
 }
 
 /// The first executable file named `program` in an absolute directory of `path`.
-fn on_path(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn on_path(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     // An empty or relative entry would be looked up from wherever this process runs.
     std::env::split_paths(path?)
         .filter(|dir| dir.is_absolute())
@@ -249,13 +249,13 @@ fn on_path(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
@@ -454,14 +454,14 @@ fn link(_target: &Path, _at: &Path) -> io::Result<()> {
     ))
 }
 
-enum Ended {
+pub(crate) enum Ended {
     Exited(ExitStatus),
     OverBudget,
 }
 
 /// Spawns `command` and waits for it, killing it once `budget` has passed. Only the
 /// child itself is killed, not processes it started.
-fn wait_within(mut command: Command, budget: Duration) -> io::Result<Ended> {
+pub(crate) fn wait_within(mut command: Command, budget: Duration) -> io::Result<Ended> {
     let mut child = command.spawn()?;
     let deadline = Instant::now().checked_add(budget);
     loop {
@@ -488,13 +488,13 @@ fn wait_within(mut command: Command, budget: Duration) -> io::Result<Ended> {
 }
 
 /// How a program that failed ended, when it said nothing.
-fn ended(status: ExitStatus) -> String {
+pub(crate) fn ended(status: ExitStatus) -> String {
     format!("it ended with {status}")
 }
 
 /// The last line of the file with something besides control characters and spaces,
 /// without its control characters, cut to [`MAX_REASON`] characters.
-fn last_line(path: &Path) -> Option<String> {
+pub(crate) fn last_line(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(len.saturating_sub(ERROR_TAIL)))
@@ -526,10 +526,10 @@ fn empty(dir: &Path) -> io::Result<()> {
 
 /// A new directory under the system's temporary directory, removed with everything in
 /// it when dropped.
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
-    fn new() -> io::Result<TempDir> {
+    pub(crate) fn new() -> io::Result<TempDir> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let base = std::env::temp_dir();
