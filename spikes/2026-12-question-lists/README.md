@@ -89,6 +89,18 @@ class, and the design says a value bound to another name is not covered.
 By the rule of section 8, **the design comes back**: the median remainder is under the
 limit, but a true item falls in no list.
 
+Three facts the amendment of the design rests on:
+
+- The six places where the callers write `response.close` to pass it
+  (`django/test/client.py`, lines 199 to 260) are in the remainder.
+- Keeping every bare name of the target's text, instead of dropping those outside its
+  class, would add 9 places to the 619 the twenty questions' lists hold (1.5 percent),
+  and would put the two places in the remainder. Over all of Django it adds 16 places
+  for `close`, 120 for `filter`, 22 for `get`, 24 for `save`.
+- The Django dump is of the tree without the one file the indexer fails on. Its places
+  were added from the source at the tag, to the remainder, as "file not covered" (for
+  instance 1 of the 54 remainder places of `django/shortcuts.py:render`).
+
 ## The other commands
 
 `reach`: all 12 answers of the three exams equal their keys. `origin`, `changes`,
