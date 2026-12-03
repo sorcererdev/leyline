@@ -287,3 +287,23 @@ Each says what it costs if wrong.
 - The exact words of each reason's advice, within 6.1.
 - How the registry carries the recipe's files; the names of things in code.
 - The stand-in installer of the tests.
+
+## 12. Corrections made during the build
+
+Each is a change to a section above. None reverses what the owner approved.
+
+1. **The recipe has a `sample` key** (6.2): the one file of the trial tree, so that it
+   is data and not a file name in the engine.
+2. **What "as the engine would use it" means** (6.2, step 5). The trial tree is made
+   as a real run makes an exported tree, with the indexer's own configuration file in
+   it, and the proof requires the sample's document in the index. The first build left
+   the configuration file out and accepted any index that was not empty; the
+   whole-branch review showed a configuration file in the temporary folder steering
+   the indexer.
+3. **`setup` says once where the copy is** (6.2): the lines that come before each step
+   are the library's, the closing line is the command's.
+4. **`setup` tells a variable that names something unusable from a missing program**
+   (6.1's distinction, applied to `setup` too).
+5. **An indexer with no recipe that is not found** is advised like a helper: install
+   it or set its variable.
+

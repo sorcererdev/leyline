@@ -160,6 +160,23 @@ The base-directory rule, which reversed an approved call, was accepted by the ow
 
 Waiting for the owner, from that outcome: what to do about code written by rote.
 
+## After the dependency half was made to fail loudly, 3 December 2026
+
+- **A command that needs the dependency half and cannot have it fails** (the owner's
+  choice, reversing part 3's "degrade"): `diff`, `index --deps` and `show --deps` exit
+  1 and say what to do; `--no-deps` is the written choice to go without, and says so at
+  the top. `docs/design/2026-12-03-setup-and-fail-loudly.md`.
+- **`montjoie setup` installs the pinned indexer** into the user's folder, the owner's
+  choice among four ways of getting it. It runs `npm ci` from a lockfile the binary
+  carries, with install scripts off, and proves the copy before keeping it.
+- **"The engine installs and fetches nothing" now excepts `montjoie setup`**, and only
+  when the user runs it. No other command installs or reaches the network.
+- **The indexer is found** by the variable, then `setup`'s copy, then `PATH`.
+- The result: `docs/plans/2026-12-03-setup-and-fail-loudly-outcome.md`.
+
+Waiting for the owner, from that outcome: what the engine does when the indexer fails
+on one file (three defects found on Django 5.1).
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational
