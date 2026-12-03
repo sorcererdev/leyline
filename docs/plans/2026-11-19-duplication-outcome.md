@@ -150,13 +150,15 @@ two families; a score of 1 prints `alike, 100%`; the parsing lives in the new cr
 
 - **Whether to merge with bar 3 missed.** The exact levels and the machinery are
   sound; the alike level is 79 percent right on the one project it was judged on
-  blind, and the misses are of one kind.
+  blind, and the misses are of one kind. **Decided by the owner on 3 December: merged
+  as built.**
 - **What to do about rote code.** Three ways, none built: leave it and say so; let a
   project exclude generated files (it can today with `.montjoie/ignore`, which takes
   them out of everything, not only `dupes`); or weigh a run by how rare it is in the
   tree, so that what every migration shares counts for little. The third is a design
   of its own and wants a project the designer has not seen.
-- **The nesting rule replaces the approved one.** It stands unless reversed.
+- **The nesting rule replaces the approved one.** Reported with the result; merged
+  with it.
 - **The Django project was not a blind hold-out for the exact levels' spike**, as the
   design said. Bar 3's reader was blind; the designer was not.
 - From the earlier outcomes, unchanged: whether every reference to a class is a use of

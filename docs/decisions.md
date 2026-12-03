@@ -155,8 +155,10 @@ The base-directory rule, which reversed an approved call, was accepted by the ow
 - **A rule the owner approved was replaced during the build**: which families inside
   other families are listed (design section 13, item 3).
 
-Waiting for the owner, from that outcome: whether to merge with that bar missed; what
-to do about code written by rote; the replaced nesting rule.
+- **Merged as built**, the owner's choice on 3 December when shown the missed bar and
+  the replaced nesting rule.
+
+Waiting for the owner, from that outcome: what to do about code written by rote.
 
 ## Proposed, not yet confirmed
 
