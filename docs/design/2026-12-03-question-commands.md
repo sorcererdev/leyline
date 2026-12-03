@@ -286,3 +286,38 @@ question command that silently has no dependency half would be the same defect a
 - How the kept graph is encoded and where its version lives.
 - The text rendering.
 - How the tracer for the new key is run.
+
+## 14. What the agent benchmark needs (added 3 December, after approval)
+
+Asked for by the session that will run the model arms, at the owner's request, so that
+bar 3 can be tried before anything is built. Recorded here by the building session;
+nothing above is changed by it.
+
+**Part of the measurement before the build (section 8, first paragraph):**
+
+1. Besides the sizes of the three lists, the whole answer of 6.3 is written as a JSON
+   file, one per command and target, under `target/`, with an index file from target to
+   file: for every `users` and `uses` target of the httpx and Django exams and for the
+   twenty common-name Django questions. A small script can then stand in for the
+   commands in a model arm.
+2. The same for the other commands the exam questions use (`changed`, `origin`,
+   `changes`, `reach`, `copies`) where the throwaway code gives them cheaply. Which it
+   cannot give is said, and those questions are left out of the stand-in arm.
+3. The new key of twenty questions carries each question's text in the format of the
+   existing exams' question files, so that a model arm can be run on it too. It is the
+   set where answers are incomplete.
+
+**For the build, later:**
+
+4. The time of a first and of a second query on httpx, the 582-file Django project and
+   Django, printed in a form a script can read.
+
+**Proposed for section 8, not yet approved by the owner as bars:** three runs per arm,
+reported as a range; wall time beside tokens (at most half of reading, on Django); the
+cheaper model with the commands against the larger model reading; on the questions
+with incomplete answers, no more false items than reading. The arm's prompt says that
+`complete: true` means stop.
+
+**A correction.** Section 13's line "How the tracer for the new key is run" and the
+risk table's "checked with a tracer where possible" are stale, by the design's author:
+section 8 stands, and no tracer is used.
