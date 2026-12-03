@@ -1,0 +1,112 @@
+# The three lists, measured before the build (3 December 2026)
+
+Throwaway code for section 8 of `docs/design/2026-12-03-question-commands.md` (branch
+`question-commands`): how large the three lists of 6.2 are, and where the items of the
+answer keys fall. It also writes the answer files of section 14, which stand in for the
+commands in a model run. Nothing here is product code.
+
+## What is here
+
+| File | What it does |
+|---|---|
+| `dump/` | A Rust program against the graph crate: every name of every definition of a tree, with what the engine says it is, as JSON lines. |
+| `lists.py` | Reads a dump and the tree's sources; computes `users`, `uses` and `reach` in the shape of 6.3. |
+| `run.py` | Runs `lists.py` over the exams' targets and the new key; writes the answer files and `measure.json`. |
+| `others.py` | Answer files for `changed`, `origin`, `changes` and `copies`, from the built `montjoie`. |
+| `questions.json` | The new exam: twenty "who uses" questions on Django 5.1, in the exams' format. |
+| `scopes.py`, `make_questions.py` | How the twenty questions and their directories were chosen. |
+
+Everything written lands under `target/qlists/` (not committed): the dumps, the answer
+files in `answers/` with `answers/index.json`, the new key in `key/`, `measure.json`.
+
+## The trees
+
+| Tree | Files | Definitions | Names | Unresolved names |
+|---|---|---|---|---|
+| httpx 0.28.1 | 60 | 1,304 | 24,750 | 4,998 |
+| Django 5.1, less the one file the indexer fails on | 2,787 | 40,711 | 710,715 | 196,927 |
+| A 582-file Django project | 582 | 7,974 | 190,578 | 51,527 |
+
+## The new key
+
+Twenty questions, each a method with a common name and one or two directories. Four
+readers wrote the key blind, from the source alone: 621 places, each with a verdict. A
+fifth reader decided a sample of 123 places again without seeing the verdicts and
+agreed on 120. Of the three, one was a line that writes the name twice; the other two
+are places where the value has one of two classes by the path taken, now marked
+undecidable, their owners accepted either way. The key stands at 353 true places, 266
+that are something else, 2 undecidable.
+
+## Sizes
+
+Median number of places, by exam and command (38 targets of the three existing exams,
+20 of the new key):
+
+| Targets | Count | Answer | Remainder | Largest remainder | Elsewhere |
+|---|---|---|---|---|---|
+| 582-file project, users | 8 | 4.5 | 0 | 0 | 0 |
+| 582-file project, uses | 6 | 6 | 16.5 | 54 | 15 |
+| httpx, users | 8 | 21 | 13.5 | 183 | 26.5 |
+| httpx, uses | 4 | 15.5 | 29 | 59 | 17.5 |
+| Django, users | 8 | 35.5 | 20.5 | 817 | 32 |
+| Django, uses | 4 | 16 | 23 | 33 | 12.5 |
+| New key, users within its directories | 20 | 0 | 17 | 38 | 0 |
+
+**Median remainder over the exams' 38 targets: 15 places** (users 8, uses 23). The
+design's limit is 20.
+
+For the twenty names written most often after a separator, taking for each the
+definition with the most resolved users, over the whole tree: median remainder 8.5 on
+httpx, 186.5 on the 582-file project, **865.5 on Django**. On Django a class or a
+function is nearly settled (`ForeignKey`: 851 users, remainder 0; `CharField`: 1,352
+and 1; `Model`: 2,065 and 613), a method called on a value is not (`QuerySet.annotate`:
+3 users, remainder 1,248; `QuerySet.order_by`: 5 and 985; `Model.save`: 210 and 442).
+
+8 of the 58 answers are complete, all on the 582-file project. On Django none can be:
+one file is not covered. Only one Django target has an empty remainder.
+
+## Where the keys' items fall
+
+**The three existing exams.** `users`: all 545 items of the 24 keys are in the answer
+and nothing is added. `uses`: of 125 items, 124 are in the answer; the one missing
+(`gettext`, imported under the name `_`) is in the remainder. The answers add 38 items
+the keys lack: 28 are the `__init__` or `__new__` of a class the target mentions, 8 are
+modules written in front of a name (`checks.Error`), one the key accepts as an extra,
+and one is right where the key is not (`LazyObject.__reduce__`, called outright).
+
+**The new key.** Of 353 true places: 62 in the answer, 289 in the remainder, **2 in no
+list**. Of 266 places that are something else: 176 in `elsewhere`, 90 in the
+remainder, none in the answer. Nothing true is in `elsewhere`. The engine is never
+wrong here, and it settles little: 18 percent of the true places, and for nine of the
+sixteen questions whose key is not empty, an empty answer. Three quarters of the
+remainder are true users.
+
+The two places in no list are one case twice: in `django/test/client.py`, a parameter
+named `close` receives `response.close` from every caller and is called. Both blind
+readers count it a use. The narrowing of 6.2 drops a bare name outside the target's
+class, and the design says a value bound to another name is not covered.
+
+By the rule of section 8, **the design comes back**: the median remainder is under the
+limit, but a true item falls in no list.
+
+## The other commands
+
+`reach`: all 12 answers of the three exams equal their keys. `origin`, `changes`,
+`changed`, `copies` come from the built `montjoie` and are the tool's own answers,
+differences from the keys included: 11 of 22 equal the key. Of the eleven that differ,
+seven are `changed` answers (the module itself is listed when its top-level code
+changed, a nested `Meta` class is listed, a definition whose references alone changed
+is not), and one each is an address at a tag, a first commit, a count of commits and a
+pair of copies.
+
+## To run it again
+
+```bash
+export MONTJOIE_HOME=$PWD/spikes/2026-12-setup/home
+CARGO_TARGET_DIR=$PWD/target/spike-qlists cargo run --release --manifest-path spikes/2026-12-question-lists/dump/Cargo.toml -- -C target/corpora/django --store target/qlists/django.db --at exam-tool --out target/qlists/django.jsonl
+python3 spikes/2026-12-question-lists/run.py
+python3 spikes/2026-12-question-lists/others.py
+```
+
+`run.py --private` adds the sizes for the third exam. It needs a dump of that project
+as `target/qlists/private.jsonl` and its files as `target/qlists/private-tree/`.
