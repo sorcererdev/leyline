@@ -3,8 +3,11 @@
 Status: proposed, 3 December 2026. Not approved, not planned.
 
 Two changes that belong together: what the commands do when the dependency half cannot
-run, and how its indexer gets onto a machine. They change section 8.1 and 8.6 of
-`docs/design/2026-11-17-engine-m1-part3-dependency-half.md` ("part 3").
+run, and how its indexer gets onto a machine. They change, in
+`docs/design/2026-11-17-engine-m1-part3-dependency-half.md` ("part 3"), the anti-goal
+of its section 5 that the engine never calls `npm`, how the indexer is found (8.2),
+and what `diff`, `index` and `show` do without the half (8.7, 8.8). What is stored
+(8.6) is untouched.
 
 ## 1. Why
 
@@ -67,9 +70,10 @@ The half is **needed** when a command is asked for it: `diff` (unless `--no-deps
 has a file at a revision the command reads. A language with no indexer is not a
 failure, as today.
 
-When it is needed and unavailable, for whatever reason part 3 names (the program or a
-helper not found, the indexer failed, it ran past its budget, a file ran past the file
-budget, the dependency file or directory could not be used), the command:
+When it is needed and the half of a revision cannot be had, for whatever reason part 3
+names (the program or a helper not found, the indexer failed, it ran past its budget,
+a file ran past the file budget, the dependency file or directory could not be used),
+the command:
 
 - prints nothing on standard output, in text and in JSON alike;
 - prints on standard error what could not be had and why, then one line of what to do;
@@ -89,8 +93,19 @@ It always ends with the way to go without: `--no-deps` for `diff`, leaving out
 What was done before the failure stays: an indexed history and a cached index of one
 revision are caches.
 
-`show` without `--deps` does not need the half: it reads what is stored and says, as
-today, when nothing is.
+Two things are not this failure, and stay as they are:
+
+- `show` without `--deps` does not need the half. It shows what it can read and says,
+  as today, when it has none and why (nothing stored, or no indexer to read it by:
+  the indexer's version is part of the key).
+- `show --deps` for a definition the half does not hold. The half was had; that the
+  definition is not in it is an answer, and the command succeeds as today.
+
+**Not found has two meanings, told apart.** When the variable is set and what it names
+cannot be run, the message says so and the advice is to correct or unset the
+variable: an explicit override never falls through to another copy. When the variable
+is unset and there is no copy by `setup` nor on `PATH`, the indexer is not installed,
+and the advice is `montjoie setup`.
 
 **Going without, said at the top.** `diff --no-deps` in text begins with
 
@@ -132,7 +147,9 @@ What `setup` does, for each recipe:
 4. Writes the recipe's files into a new folder beside the final one and runs the
    installer there, with the user's own environment (their npm configuration and
    proxy apply).
-5. Runs the installed program for its version, as the engine runs it, and compares.
+5. Checks the copy as the engine would use it, under the usual isolation: its version
+   must be the pinned one, and it must index a one-file tree the binary carries. A
+   `node` too old for the indexer fails here and not at the first `diff`.
 6. Renames the folder to its final name. Only a folder under its final name is ever
    looked in, so a copy is whole or absent.
 
@@ -143,11 +160,14 @@ refuses a package whose bytes do not match its recorded hash; the lockfile is in
 binary. With scripts off, no fetched code runs until step 5, which runs the indexer
 itself under the engine's usual isolation.
 
+`setup` runs where the engine can run an indexer, which today is a Unix system;
+elsewhere it says so and installs nothing.
+
 ### 6.3 The user's folder
 
 `$MONTJOIE_HOME` when set. Otherwise the platform's place for a user's caches:
 `~/Library/Caches/montjoie` on macOS, `$XDG_CACHE_HOME/montjoie` or
-`~/.cache/montjoie` elsewhere on Unix, `%LOCALAPPDATA%\montjoie` on Windows. The
+`~/.cache/montjoie` elsewhere on Unix. The
 indexer goes in `indexers/<language>/<indexer>-<version>/` under it. Deleting the
 folder undoes `setup`; the next command that needs the half says to run it again.
 
@@ -241,8 +261,14 @@ Each says what it costs if wrong.
    two indexers, a user who wants one fetches both.*
 7. **A copy on `PATH` of another version is still used**, with a note in `doctor`.
    *Results from a version nobody measured, as today.*
-8. **`show` without `--deps` never fails for the half.** *A reader may still miss the
-   "not stored" line there.*
+8. **`show` without `--deps` never fails for the half**, and `show --deps` succeeds
+   when the half is had and does not hold the definition. *A reader may still miss
+   the line that says so.*
+9. **A variable that names something unusable is an error of its own**, not a reason
+   to look elsewhere. *Someone with a stale variable and a good `setup` copy must
+   unset the variable.*
+10. **`setup` proves the copy by indexing one small file.** *A second or two more, and
+    a failure there that the real trees would not have had.*
 
 ## 10. Risks
 
@@ -250,7 +276,9 @@ Each says what it costs if wrong.
   and relied on exit 0. They need `--no-deps`.
 - **The registry.** If a pinned package is withdrawn, `setup` fails until the recipe
   is changed. An installed copy keeps working.
-- **Windows** is written for and not tried.
+- **Windows** is out, as it is for the indexer itself.
+- **No minimum version of Node.js is written down.** Step 5's trial index is the
+  check; a `node` that passes it and fails on a larger tree would not be caught.
 - **A later release that pins another version** installs beside the old copy and
   leaves it.
 
