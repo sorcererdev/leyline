@@ -227,8 +227,10 @@ fn output_is_byte_identical_across_runs_and_thread_counts() {
 #[test]
 fn the_store_defaults_to_the_git_common_dir() {
     let (r, _) = shop_repo();
+    let home = common::empty_home();
     Command::cargo_bin("montjoie")
         .unwrap()
+        .env("MONTJOIE_HOME", home.path())
         .arg("-C")
         .arg(r.path())
         .arg("defs")
@@ -242,8 +244,10 @@ fn store_flag_moves_the_store() {
     let (r, _) = shop_repo();
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("s.db");
+    let home = common::empty_home();
     Command::cargo_bin("montjoie")
         .unwrap()
+        .env("MONTJOIE_HOME", home.path())
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -332,8 +336,15 @@ fn show_json_carries_the_normalised_text() {
 #[test]
 fn outside_a_repository_exits_1() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut cmd, _d) = (Command::cargo_bin("montjoie").unwrap(), ());
-    let out = cmd.arg("-C").arg(dir.path()).arg("defs").assert().code(1);
+    let home = common::empty_home();
+    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    let out = cmd
+        .env("MONTJOIE_HOME", home.path())
+        .arg("-C")
+        .arg(dir.path())
+        .arg("defs")
+        .assert()
+        .code(1);
     assert_eq!(
         text(&out.get_output().stderr),
         format!("montjoie: not a git repository: {}\n", dir.path().display())
@@ -372,8 +383,10 @@ fn works_from_a_linked_worktree() {
         "--detach",
         wt.to_str().unwrap(),
     ]);
+    let home = common::empty_home();
     let out = Command::cargo_bin("montjoie")
         .unwrap()
+        .env("MONTJOIE_HOME", home.path())
         .arg("-C")
         .arg(&wt)
         .arg("defs")
@@ -416,8 +429,10 @@ fn a_repository_that_cannot_be_opened_names_the_git_error() {
         println!("skipped: this git cannot create a SHA-256 repository");
         return;
     }
+    let home = common::empty_home();
     let out = Command::cargo_bin("montjoie")
         .unwrap()
+        .env("MONTJOIE_HOME", home.path())
         .arg("-C")
         .arg(dir.path())
         .arg("defs")
@@ -713,6 +728,7 @@ fn a_stdout_that_cannot_be_written_is_an_error() {
     let socket = std::os::unix::net::UnixDatagram::unbound().unwrap();
     let stdout = std::process::Stdio::from(std::os::fd::OwnedFd::from(socket));
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_montjoie"))
+        .env("MONTJOIE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -743,6 +759,7 @@ fn a_closed_pipe_on_stdout_is_a_quiet_exit() {
     r.commit("many");
     let dir = tempfile::tempdir().unwrap();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_montjoie"))
+        .env("MONTJOIE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -1055,7 +1072,6 @@ impl SetupPlaces {
              running npm ci --ignore-scripts --no-audit --no-fund ({installer}) in a new folder \
              beside it: npm fetches what its files list, from where its own configuration says\n\
              checking scip-python 0.6.8 on a one-file tree\n\
-             scip-python 0.6.8 is installed in {folder}\n\
              scip-python 0.6.8: installed in {folder}\n",
             folder = folder.display(),
             installer = self.installer.display(),
@@ -1115,8 +1131,7 @@ fn setup_twice_says_already_installed() {
     assert_eq!(
         out.stdout,
         format!(
-            "scip-python 0.6.8 is already installed in {f}\n\
-             scip-python 0.6.8: already installed in {f}\n",
+            "scip-python 0.6.8: already installed in {f}\n",
             f = folder.display()
         )
     );

@@ -1309,6 +1309,16 @@ impl Places {
         common::setup_copy(&self.home).0
     }
 
+    /// What is in the user's folder, by name.
+    fn home_listing(&self) -> Vec<OsString> {
+        let mut names: Vec<OsString> = std::fs::read_dir(&self.home)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    }
+
     fn home_env(&self) -> (&'static str, OsString) {
         ("MONTJOIE_HOME", self.home.clone().into_os_string())
     }
@@ -1666,8 +1676,12 @@ fn only_setup_starts_the_installer() {
             0,
             "{args:?} started the installer"
         );
+        assert_eq!(
+            p.home_listing(),
+            Vec::<OsString>::new(),
+            "{args:?} wrote in the user's folder"
+        );
     }
-    assert!(!p.folder().exists());
     // The same installer, from `setup`, runs.
     common::run_setup(&p.home, &installer, &p.bin, 0, &[], &[]);
     assert_eq!(common::installs(&p.bin), 1);
@@ -1678,14 +1692,19 @@ fn doctor_creates_no_file() {
     let h = edit_with_callers();
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("sub").join("s.db");
-    let v = doctor_json(&h, &store, &h.fake_env());
+    let p = Places::new();
+    let mut env = h.fake_env();
+    env.push(p.home_env());
+    let v = doctor_json(&h, &store, &env);
     assert_eq!(v["store"]["state"], "absent");
     assert_eq!(v["dependency_file"]["state"], "absent");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     // Nor in the git directory, where the store goes by default.
-    let out = common::run_default_store(&h.r, &["doctor"], &h.fake_env());
+    let out = common::run_default_store(&h.r, &["doctor"], &env);
     assert!(out.contains("store: absent ("), "{out}");
     assert!(!h.r.path().join(".git").join("montjoie").exists());
+    // Nor in the user's folder.
+    assert_eq!(p.home_listing(), Vec::<OsString>::new());
 }
 
 #[test]

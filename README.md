@@ -13,7 +13,7 @@ calls, the sword acts, the cairn shows the way.
 ## Status
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Seven commands exist
+each source file, and gives each one an identity based on its content. Eight commands exist
 so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor`, `setup`); the plan below is the longer road.
 
 Build:
@@ -32,7 +32,6 @@ $ montjoie setup
 installing scip-python 0.6.8 into /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
 running npm ci --ignore-scripts --no-audit --no-fund (/usr/bin/npm) in a new folder beside it: npm fetches what its files list, from where its own configuration says
 checking scip-python 0.6.8 on a one-file tree
-scip-python 0.6.8 is installed in /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
 scip-python 0.6.8: installed in /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
 ```
 
@@ -206,11 +205,11 @@ either end. When it cannot be had (the indexer not installed, a variable that na
 something that cannot be run, a helper not found, the indexer failed or ran past its
 budget, a file over the file budget, or the dependency file damaged: it is a cache,
 delete it), the diff fails at the first end that cannot, in the order asked: nothing on
-stdout, exit status 1, and on stderr, after the lines that say what was done, what could
-not be had and why, then what to do:
+stdout, exit status 1, and on stderr, after the lines that say what was done (the
+history it indexed, any indexer it ran), two lines: what could not be had and why, then
+what to do. For `montjoie diff 0.27.0 0.28.1` with no indexer installed, they are:
 
-```console
-$ montjoie diff 0.27.0 0.28.1
+```text
 montjoie: the dependency half cannot be had for python at 0.27.0: scip-python is not installed.
 Run `montjoie setup`, or pass --no-deps to compare without it.
 ```

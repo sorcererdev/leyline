@@ -76,7 +76,8 @@ fn final_dir(
 }
 
 /// Installs `language`'s indexer under `home` and proves it (design 6.2). `say` gets
-/// each line for the user, before the step it describes.
+/// each line for the user, before the step it describes; what was done, the result,
+/// is the caller's to say, and nothing is said when a proved copy is already there.
 ///
 /// The helpers and the installer are found through `env`, then on `path`; the
 /// installer itself runs with this process's environment, in the new folder, with
@@ -121,10 +122,6 @@ pub fn setup(
     // 2. A proved copy under the final name.
     let what = format!("{} {}", config.indexer, recipe.version);
     if exists(&final_dir) && prover.prove(&final_dir).is_ok() {
-        say(&format!(
-            "{what} is already installed in {}",
-            final_dir.display()
-        ));
         return Ok(SetupDone::AlreadyInstalled);
     }
 
@@ -159,7 +156,6 @@ pub fn setup(
     // Gone already when it was renamed; else it is this run's own, never another's.
     let _ = remove_all(&new);
     outcome?;
-    say(&format!("{what} is installed in {}", final_dir.display()));
     Ok(SetupDone::Installed)
 }
 

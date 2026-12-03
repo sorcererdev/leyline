@@ -499,8 +499,16 @@ fn say_tells_before_it_fetches() {
         "{lines:?}"
     );
     assert!(told(&f.final_dir().display().to_string()), "{lines:?}");
+    // Each line comes before its step: the last is the check, and what was done is the
+    // caller's to say.
+    let last = &lines.last().unwrap().0;
+    assert!(last.starts_with("checking scip-python 0.6.8"), "{lines:?}");
+    assert!(
+        lines.iter().all(|(l, _)| !l.contains("is installed")),
+        "{lines:?}"
+    );
 
-    // Already installed: said, and nothing fetched.
+    // Already installed: nothing to do, so nothing said, and nothing fetched.
     let again: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let say = |line: &str| again.lock().unwrap().push(line.to_string());
     assert_eq!(
@@ -508,10 +516,7 @@ fn say_tells_before_it_fetches() {
         Ok(SetupDone::AlreadyInstalled)
     );
     let again = again.into_inner().unwrap();
-    assert!(
-        again.iter().any(|l| l.contains("already installed")),
-        "{again:?}"
-    );
+    assert_eq!(again, Vec::<String>::new());
 }
 
 #[test]

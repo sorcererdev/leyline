@@ -460,9 +460,11 @@ fn a_shallow_clone_says_so() {
         &format!("file://{}", r.path().display()),
         clone.to_str().unwrap(),
     ]);
+    let home = common::empty_home();
     let mut cmd = Command::cargo_bin("montjoie").unwrap();
     let store = dest.path().join("s.db");
     let out = cmd
+        .env("MONTJOIE_HOME", home.path())
         .arg("-C")
         .arg(&clone)
         .arg("--store")
@@ -487,6 +489,7 @@ fn a_shallow_clone_says_so() {
     );
     let idx = Command::cargo_bin("montjoie")
         .unwrap()
+        .env("MONTJOIE_HOME", home.path())
         .arg("-C")
         .arg(&clone)
         .arg("--store")
@@ -511,6 +514,7 @@ fn a_shallow_clone_says_so() {
     let lineage = |store: &std::path::Path| {
         let out = Command::cargo_bin("montjoie")
             .unwrap()
+            .env("MONTJOIE_HOME", home.path())
             .arg("-C")
             .arg(&clone)
             .arg("--store")

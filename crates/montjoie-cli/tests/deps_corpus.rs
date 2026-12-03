@@ -226,7 +226,10 @@ fn mj_default(repo: &Path, args: &[&str]) -> Vec<u8> {
 
 fn mj_at(repo: &Path, store: Option<&Path>, args: &[&str]) -> Vec<u8> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_montjoie"));
-    command.arg("-C").arg(repo);
+    command
+        .env("MONTJOIE_HOME", common::corpora::corpus_home())
+        .arg("-C")
+        .arg(repo);
     if let Some(store) = store {
         command.arg("--store").arg(store);
     }

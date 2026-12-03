@@ -383,6 +383,7 @@ fn index_project(p: &Project, out: &Path) {
     let store_path = store_path(p, out);
     let output = Command::new(env!("CARGO_BIN_EXE_montjoie"))
         .env("MONTJOIE_SCIP_PYTHON", common::NO_INDEXER)
+        .env("MONTJOIE_HOME", common::corpora::corpus_home())
         .arg("-C")
         .arg(&p.dir)
         .arg("--store")

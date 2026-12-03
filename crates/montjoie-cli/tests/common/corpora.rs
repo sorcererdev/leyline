@@ -20,6 +20,13 @@ pub fn target_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target")
 }
 
+/// The user's folder (`MONTJOIE_HOME`) for every run of the binary on a corpus: a
+/// folder under `target/` that nothing writes to, so that a copy of an indexer
+/// installed on the machine by `montjoie setup` is never found.
+pub fn corpus_home() -> PathBuf {
+    target_dir().join("corpus-tests-home")
+}
+
 /// The clone of a corpus, which must be there.
 pub fn corpus(name: &str) -> PathBuf {
     let dir = target_dir().join("corpora").join(name);

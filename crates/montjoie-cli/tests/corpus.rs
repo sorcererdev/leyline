@@ -15,7 +15,7 @@ use montjoie_lang::{Hash, Language, analyze};
 use serde_json::Value;
 
 use common::corpora::{
-    HTTPX_COMMIT, OLIFANT_COMMIT, blessing, corpus, target_dir_from_env, under_target,
+    HTTPX_COMMIT, OLIFANT_COMMIT, blessing, corpus, corpus_home, target_dir_from_env, under_target,
 };
 
 /// How many Olifant files ormolu may reject before the formatter test fails.
@@ -24,6 +24,7 @@ const MAX_ORMOLU_REJECTED: usize = 5;
 /// `montjoie defs --json --at <commit>` on `repo` with the store at `store`; stdout bytes.
 fn defs_json(repo: &Path, store: &Path, commit: &str, threads: u32) -> Vec<u8> {
     let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
+        .env("MONTJOIE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
         .arg("--store")
@@ -346,6 +347,7 @@ const SAMPLE: usize = 50;
 /// indexer found: whether it succeeded, stdout, and stderr.
 fn mj_status(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> (bool, Vec<u8>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
+        .env("MONTJOIE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
         .arg("--store")
@@ -1791,6 +1793,7 @@ fn in_tuning_half(commit: &str) -> bool {
 /// environment of this process.
 fn index_with(bin: &Path, repo: &Path, store: &Path, commit: &str) {
     let out = Command::new(bin)
+        .env("MONTJOIE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
         .arg("--store")
