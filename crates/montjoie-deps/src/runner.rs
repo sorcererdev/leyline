@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::DepsConfig;
+use crate::{DepsConfig, config_of, copy_dir, home, setup_of};
 
 /// Why there is no dependency half for a commit.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,10 +25,20 @@ pub enum Unavailable {
     Skipped,
     /// Asked not to run the indexer, and nothing is cached.
     NotStored,
-    /// The program or a helper was not found.
+    /// The variable of the program or of a helper is set, and what it names cannot be
+    /// run. Nothing else is tried: an explicit override never falls through.
+    Unusable {
+        program: String,
+        program_env: String,
+    },
+    /// The program or a helper was not found: not by its variable (unset), not installed
+    /// by `setup`, not on `PATH`. `helper`: it is a helper, not the indexer. `recipe`:
+    /// `setup` could install it.
     NotFound {
         program: String,
         program_env: String,
+        helper: bool,
+        recipe: bool,
     },
     /// The indexer ran and failed; `reason` is one line.
     Failed { indexer: String, reason: String },
@@ -64,10 +74,15 @@ impl Unavailable {
             Unavailable::NoIndexer => "no indexer for this language".to_string(),
             Unavailable::Skipped => "--no-deps was given".to_string(),
             Unavailable::NotStored => "not stored for this commit".to_string(),
+            Unavailable::Unusable { program_env, .. } => {
+                format!("{program_env} names a file that cannot be run")
+            }
             Unavailable::NotFound {
                 program,
-                program_env,
-            } => format!("{program} was not found; set {program_env} or put it on PATH"),
+                recipe: true,
+                ..
+            } => format!("{program} is not installed"),
+            Unavailable::NotFound { program, .. } => format!("{program} was not found"),
             Unavailable::Failed { indexer, reason } => format!("{indexer} failed: {reason}"),
             Unavailable::OverBudget { indexer, seconds } => {
                 format!("{indexer} took longer than {seconds} s (--indexer-budget)")
@@ -93,13 +108,25 @@ impl Unavailable {
     }
 }
 
-/// The indexer as found: its path, the version it gives, and each helper's name and
-/// absolute path.
+/// The indexer as found: its path, the version it gives, each helper's name and
+/// absolute path, and which way the program was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub program: PathBuf,
     pub version: String,
     pub helpers: Vec<(String, PathBuf)>,
+    pub by: FoundBy,
+}
+
+/// Which way the indexer was found (design 6.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundBy {
+    /// The path its variable gives.
+    Variable,
+    /// The copy `montjoie setup` installed in the user's folder.
+    Setup,
+    /// The first of its name on `PATH`.
+    Path,
 }
 
 /// How long the version command may take.
@@ -111,34 +138,78 @@ const ERROR_TAIL: u64 = 64 * 1024;
 /// How often a running child is checked.
 const POLL: Duration = Duration::from_millis(10);
 
-/// [`find_in`] with this process's variables and `PATH`.
+/// [`find_in`] with this process's variables and `PATH`, and the setup copy of
+/// [`setup_program`].
 pub fn find(config: &DepsConfig) -> Result<Found, Unavailable> {
+    let env = |name: &str| std::env::var_os(name);
     let path = std::env::var_os("PATH");
-    find_in(config, &|name| std::env::var_os(name), path.as_deref())
+    let setup = setup_program(config, &env);
+    find_in(config, setup.as_deref(), &env, path.as_deref())
 }
 
-/// Finds the program and its helpers and asks the program its version. Each is the
-/// path its variable gives (through `env`) when set and not empty, else the first
-/// executable file of its name in an absolute directory of `path`. A path that is not
-/// an executable file is not found.
+/// Where the program of the copy `setup` installed for this config would be: the
+/// program of the recipe of the registered language whose `deps.toml` gave `config`,
+/// inside its copy's folder ([`copy_dir`]) under the user's folder ([`home`], through
+/// `env`). None when no registered language gave this config, the language has no
+/// recipe, or no user's folder can be told. Whether anything is there is not looked at.
+pub fn setup_program(
+    config: &DepsConfig,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    let language = montjoie_lang::all()
+        .iter()
+        .find(|l| config_of(l).is_some_and(|c| c == config))?;
+    let recipe = setup_of(language)?;
+    let dir = copy_dir(&home(env)?, language.name, &config.indexer, &recipe.version);
+    Some(dir.join(&recipe.program))
+}
+
+/// Finds the program and its helpers and asks the program its version.
+///
+/// The program is, in this order: the path its variable gives (through `env`) when set
+/// and not empty; `setup_program`, the program of the copy `setup` installed, when it
+/// is given and is an executable file; the first executable file of its name in an
+/// absolute directory of `path`. A variable set to what is not an executable file is
+/// [`Unavailable::Unusable`], and nothing else is tried. Not found any way, it is
+/// [`Unavailable::NotFound`], with `recipe` when a `setup_program` was given. A helper
+/// is found by its variable, then on `path`, likewise.
 ///
 /// The version is the trimmed first line the version command prints. The command runs
 /// in a new empty directory with an empty environment plus `PATH` set to the helpers'
 /// directories; failing, or printing nothing, is `Failed`.
 pub fn find_in(
     config: &DepsConfig,
+    setup_program: Option<&Path>,
     env: &dyn Fn(&str) -> Option<OsString>,
     path: Option<&OsStr>,
 ) -> Result<Found, Unavailable> {
-    let program = locate(&config.program, &config.program_env, env, path)?;
+    let not_found = |program: &str, program_env: &str, helper: bool| Unavailable::NotFound {
+        program: program.to_string(),
+        program_env: program_env.to_string(),
+        helper,
+        recipe: !helper && setup_program.is_some(),
+    };
+    let (program, by) = match by_variable(&config.program, &config.program_env, env) {
+        Some(given) => (given?, FoundBy::Variable),
+        None => match setup_program.filter(|p| is_executable(p)) {
+            Some(copy) => (copy.to_path_buf(), FoundBy::Setup),
+            None => (
+                on_path(&config.program, path)
+                    .ok_or_else(|| not_found(&config.program, &config.program_env, false))?,
+                FoundBy::Path,
+            ),
+        },
+    };
     let helpers = config
         .helpers
         .iter()
         .map(|h| {
-            Ok((
-                h.program.clone(),
-                locate(&h.program, &h.program_env, env, path)?,
-            ))
+            let found = match by_variable(&h.program, &h.program_env, env) {
+                Some(given) => given?,
+                None => on_path(&h.program, path)
+                    .ok_or_else(|| not_found(&h.program, &h.program_env, true))?,
+            };
+            Ok((h.program.clone(), found))
         })
         .collect::<Result<Vec<_>, Unavailable>>()?;
     let version = version(config, &program, &helpers)?;
@@ -146,33 +217,35 @@ pub fn find_in(
         program,
         version,
         helpers,
+        by,
     })
 }
 
-fn locate(
+/// The path the variable gives, made absolute, when it is set and not empty: an error
+/// when it is not an executable file. None when the variable is unset or empty.
+fn by_variable(
     program: &str,
     program_env: &str,
     env: &dyn Fn(&str) -> Option<OsString>,
-    path: Option<&OsStr>,
-) -> Result<PathBuf, Unavailable> {
-    let not_found = || Unavailable::NotFound {
+) -> Option<Result<PathBuf, Unavailable>> {
+    let value = env(program_env).filter(|v| !v.is_empty())?;
+    let unusable = || Unavailable::Unusable {
         program: program.to_string(),
         program_env: program_env.to_string(),
     };
-    if let Some(value) = env(program_env).filter(|v| !v.is_empty()) {
-        let given = std::path::absolute(PathBuf::from(value)).map_err(|_| not_found())?;
-        return if is_executable(&given) {
-            Ok(given)
-        } else {
-            Err(not_found())
-        };
-    }
+    Some(match std::path::absolute(PathBuf::from(value)) {
+        Ok(given) if is_executable(&given) => Ok(given),
+        _ => Err(unusable()),
+    })
+}
+
+/// The first executable file named `program` in an absolute directory of `path`.
+fn on_path(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     // An empty or relative entry would be looked up from wherever this process runs.
-    std::env::split_paths(path.ok_or_else(not_found)?)
+    std::env::split_paths(path?)
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(program))
         .find(|candidate| is_executable(candidate))
-        .ok_or_else(not_found)
 }
 
 #[cfg(unix)]

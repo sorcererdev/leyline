@@ -902,7 +902,7 @@ Moved or renamed, content identical (3)
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
 Formatting, comments and docs only: 1 file
-Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
+Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
 ";
 
 #[test]
@@ -948,7 +948,7 @@ References updated only: 2
 ";
     let tail = "\
 Formatting, comments and docs only: 0 files
-Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
+Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
 ";
     assert_eq!(run(&r, &["diff", &c1]).stdout, format!("{head}{tail}"));
     assert_eq!(
@@ -1055,7 +1055,7 @@ fn diff_json_matches_the_contract() {
       {{
         "language": "python",
         "status": "unavailable",
-        "reason": "scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH",
+        "reason": "MONTJOIE_SCIP_PYTHON names a file that cannot be run",
         "indexer": null,
         "version": null,
         "mode": null,
@@ -1078,7 +1078,7 @@ fn diff_of_identical_commits_prints_three_lines() {
     let (r, _, c2) = billing_history();
     let expected = "References updated only: 0\n\
                     Formatting, comments and docs only: 0 files\n\
-                    Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.\n";
+                    Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.\n";
     assert_eq!(run(&r, &["diff", &c2, &c2]).stdout, expected);
     assert_eq!(run(&r, &["diff", "HEAD"]).stdout, expected);
 }
@@ -1157,7 +1157,7 @@ Moved or renamed, content identical (2)
   a.py:user -> z.py:user  (references updated)
 References updated only: 0
 Formatting, comments and docs only: 0 files
-Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
+Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
 ";
     assert_eq!(out, expected);
 }

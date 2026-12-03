@@ -1,0 +1,18 @@
+# How `montjoie setup` installs Python's indexer into the user's folder (design 6.2).
+# Not part of deps.toml: these bytes key no cached index.
+
+# The version the installed program must print when asked its version.
+version = "0.6.8"
+# The installer, found by the variable when it is set and not empty, else on PATH, and
+# the arguments it is run with in the new folder: exactly what the lockfile lists, with
+# no package's scripts run.
+installer = "npm"
+installer_env = "MONTJOIE_NPM"
+args = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
+# The files written into the new folder before the installer runs, from setup/ beside
+# this file.
+files = ["package.json", "package-lock.json"]
+# The indexer's program, inside the folder.
+program = "node_modules/.bin/scip-python"
+# The one-file tree the installed copy must index before it is kept.
+sample = { path = "sample.py", text = "x = 1\n" }

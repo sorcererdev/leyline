@@ -10,7 +10,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use montjoie_deps::{Columns, DepsConfig, Found, Unavailable, config_of, find_in, run};
+use montjoie_deps::{
+    Columns, DepsConfig, Found, FoundBy, SetupConfig, Unavailable, config_of, copy_dir, find_in,
+    home, run, setup_of, setup_program,
+};
 use montjoie_testkit::fake_indexer;
 
 fn python_config() -> &'static DepsConfig {
@@ -39,7 +42,7 @@ fn env_for(program: &Path) -> impl Fn(&str) -> Option<OsString> {
 
 /// Finds `program` through its override, as `find` would with that variable set.
 fn found(program: &Path) -> Found {
-    find_in(python_config(), &env_for(program), None).expect("the program is found")
+    find_in(python_config(), None, &env_for(program), None).expect("the program is found")
 }
 
 /// A tree directory holding `.fake-index.pyi` with `key`, and an empty scratch directory.
@@ -254,7 +257,7 @@ fn finds_the_program_on_the_search_path() {
     std::fs::copy(&fake, bin.join("scip-python")).unwrap();
     std::fs::copy("/bin/sh", bin.join("node")).unwrap();
     let path = std::env::join_paths([Path::new("/nonexistent"), &bin]).unwrap();
-    let found = find_in(python_config(), &|_| None, Some(&path)).unwrap();
+    let found = find_in(python_config(), None, &|_| None, Some(&path)).unwrap();
     assert_eq!(found.program, bin.join("scip-python"));
     assert_eq!(found.helpers, [("node".to_string(), bin.join("node"))]);
     assert_eq!(found.version, "fake 1.0");
@@ -262,33 +265,32 @@ fn finds_the_program_on_the_search_path() {
 
 #[test]
 fn not_found_when_absent() {
-    let err = find_in(python_config(), &|_| None, Some(OsStr::new(""))).unwrap_err();
+    let err = find_in(python_config(), None, &|_| None, Some(OsStr::new(""))).unwrap_err();
     assert_eq!(
         err,
         Unavailable::NotFound {
             program: "scip-python".to_string(),
             program_env: "MONTJOIE_SCIP_PYTHON".to_string(),
+            helper: false,
+            recipe: false,
         }
     );
     assert_eq!(err.status(), "unavailable");
-    assert_eq!(
-        err.reason(),
-        "scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH"
-    );
-    assert!(find_in(python_config(), &|_| None, None).is_err());
+    assert_eq!(err.reason(), "scip-python was not found");
+    assert!(find_in(python_config(), None, &|_| None, None).is_err());
     // An empty override is no override.
     let empty = |_: &str| Some(OsString::new());
-    assert!(find_in(python_config(), &empty, None).is_err());
+    assert!(find_in(python_config(), None, &empty, None).is_err());
 }
 
 #[test]
-fn a_path_that_is_not_an_executable_file_is_not_found() {
+fn a_variable_naming_what_is_not_an_executable_file_is_unusable() {
     let dir = tempfile::tempdir().unwrap();
     let plain = dir.path().join("plain");
     std::fs::write(&plain, "#!/bin/sh\n").unwrap();
     for program in [plain.as_path(), dir.path()] {
-        let err = find_in(python_config(), &env_for(program), None).unwrap_err();
-        assert!(matches!(err, Unavailable::NotFound { .. }), "{err:?}");
+        let err = find_in(python_config(), None, &env_for(program), None).unwrap_err();
+        assert!(matches!(err, Unavailable::Unusable { .. }), "{err:?}");
     }
 }
 
@@ -297,18 +299,21 @@ fn a_missing_helper_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let fake = fake_indexer(dir.path(), &[]);
     let env = |name: &str| (name == "MONTJOIE_SCIP_PYTHON").then(|| fake.as_os_str().to_owned());
-    let err = find_in(python_config(), &env, Some(OsStr::new("/nonexistent"))).unwrap_err();
-    assert_eq!(
-        err.reason(),
-        "node was not found; set MONTJOIE_NODE or put it on PATH"
-    );
+    let err = find_in(
+        python_config(),
+        None,
+        &env,
+        Some(OsStr::new("/nonexistent")),
+    )
+    .unwrap_err();
+    assert_eq!(err.reason(), "node was not found");
 }
 
 #[test]
 fn a_failing_version_command_is_failed() {
     let dir = tempfile::tempdir().unwrap();
     let bad = script(dir.path(), "bad", "echo 'no such option' >&2\nexit 2");
-    let err = find_in(python_config(), &env_for(&bad), None).unwrap_err();
+    let err = find_in(python_config(), None, &env_for(&bad), None).unwrap_err();
     assert_eq!(
         err,
         Unavailable::Failed {
@@ -626,4 +631,314 @@ fn the_core_names_no_language() {
         }
     }
     assert!(seen > 0);
+}
+
+// How the indexer is found (design 6.4): the variable, then the copy `setup` installed,
+// then `PATH`; and the user's folder that copy is in (design 6.3).
+
+/// Where a test's stand-ins are: a program for the variable, one for the setup copy,
+/// and a `PATH` directory holding the program and `node`. Each prints its own version.
+struct Places {
+    _dir: tempfile::TempDir,
+    variable: PathBuf,
+    setup: PathBuf,
+    bin: PathBuf,
+}
+
+impl Places {
+    fn new() -> Places {
+        let dir = tempfile::tempdir().unwrap();
+        let mut made = Vec::new();
+        for place in ["variable", "setup", "bin"] {
+            let sub = dir.path().join(place);
+            std::fs::create_dir(&sub).unwrap();
+            made.push(script(&sub, "scip-python", &format!("echo '{place} 1.0'")));
+        }
+        let bin = dir.path().join("bin");
+        std::fs::copy("/bin/sh", bin.join("node")).unwrap();
+        Places {
+            variable: made[0].clone(),
+            setup: made[1].clone(),
+            bin,
+            _dir: dir,
+        }
+    }
+
+    fn path(&self) -> OsString {
+        std::env::join_paths([&self.bin]).unwrap()
+    }
+}
+
+/// Variables holding only these, by name.
+fn vars(pairs: &[(&str, &OsStr)]) -> impl Fn(&str) -> Option<OsString> + use<> {
+    let pairs: Vec<(String, OsString)> = pairs
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_os_string()))
+        .collect();
+    move |name: &str| {
+        pairs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+    }
+}
+
+#[test]
+fn the_variable_comes_first() {
+    let p = Places::new();
+    let env = vars(&[("MONTJOIE_SCIP_PYTHON", p.variable.as_os_str())]);
+    let path = p.path();
+    let found = find_in(python_config(), Some(&p.setup), &env, Some(&path)).unwrap();
+    assert_eq!(found.by, FoundBy::Variable);
+    assert_eq!(found.program, p.variable);
+    assert_eq!(found.version, "variable 1.0");
+}
+
+#[test]
+fn the_setup_copy_comes_before_path() {
+    let p = Places::new();
+    let path = p.path();
+    let found = find_in(python_config(), Some(&p.setup), &|_| None, Some(&path)).unwrap();
+    assert_eq!(found.by, FoundBy::Setup);
+    assert_eq!(found.program, p.setup);
+    assert_eq!(found.version, "setup 1.0");
+    // The helper is found as before: on PATH.
+    assert_eq!(found.helpers, [("node".to_string(), p.bin.join("node"))]);
+}
+
+#[test]
+fn path_is_last() {
+    let p = Places::new();
+    let path = p.path();
+    let found = find_in(python_config(), None, &|_| None, Some(&path)).unwrap();
+    assert_eq!(found.by, FoundBy::Path);
+    assert_eq!(found.program, p.bin.join("scip-python"));
+    // A setup copy that is not there is passed over.
+    let absent = p.setup.with_file_name("absent");
+    let found = find_in(python_config(), Some(&absent), &|_| None, Some(&path)).unwrap();
+    assert_eq!(found.by, FoundBy::Path);
+}
+
+#[test]
+fn an_unusable_variable_is_its_own_reason() {
+    let p = Places::new();
+    let missing = p.variable.with_file_name("missing");
+    let env = vars(&[("MONTJOIE_SCIP_PYTHON", missing.as_os_str())]);
+    let path = p.path();
+    let err = find_in(python_config(), Some(&p.setup), &env, Some(&path)).unwrap_err();
+    assert_eq!(
+        err,
+        Unavailable::Unusable {
+            program: "scip-python".to_string(),
+            program_env: "MONTJOIE_SCIP_PYTHON".to_string(),
+        }
+    );
+    assert_eq!(err.status(), "unavailable");
+    assert_eq!(
+        err.reason(),
+        "MONTJOIE_SCIP_PYTHON names a file that cannot be run"
+    );
+    // A helper's variable likewise.
+    let env = vars(&[
+        ("MONTJOIE_SCIP_PYTHON", p.variable.as_os_str()),
+        ("MONTJOIE_NODE", missing.as_os_str()),
+    ]);
+    let err = find_in(python_config(), None, &env, Some(&path)).unwrap_err();
+    assert_eq!(
+        err.reason(),
+        "MONTJOIE_NODE names a file that cannot be run"
+    );
+}
+
+#[test]
+fn not_installed_anywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = dir.path().join("not-installed/scip-python");
+    let path = OsStr::new("/nonexistent");
+    let err = find_in(python_config(), Some(&setup), &|_| None, Some(path)).unwrap_err();
+    assert_eq!(
+        err,
+        Unavailable::NotFound {
+            program: "scip-python".to_string(),
+            program_env: "MONTJOIE_SCIP_PYTHON".to_string(),
+            helper: false,
+            recipe: true,
+        }
+    );
+    assert_eq!(err.reason(), "scip-python is not installed");
+    // No setup copy to look for: a config with no recipe, or no home to put one in.
+    let err = find_in(python_config(), None, &|_| None, Some(path)).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Unavailable::NotFound {
+                recipe: false,
+                helper: false,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(err.reason(), "scip-python was not found");
+}
+
+#[test]
+fn a_missing_helper_says_which() {
+    let p = Places::new();
+    let err = find_in(
+        python_config(),
+        Some(&p.setup),
+        &|_| None,
+        Some(OsStr::new("/nonexistent")),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        Unavailable::NotFound {
+            program: "node".to_string(),
+            program_env: "MONTJOIE_NODE".to_string(),
+            helper: true,
+            recipe: false,
+        }
+    );
+    assert_eq!(err.reason(), "node was not found");
+}
+
+#[test]
+fn a_damaged_setup_copy_is_skipped() {
+    let p = Places::new();
+    let path = p.path();
+    std::fs::set_permissions(&p.setup, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let found = find_in(python_config(), Some(&p.setup), &|_| None, Some(&path)).unwrap();
+    assert_eq!(found.by, FoundBy::Path);
+    // A directory where the program should be is no program either.
+    let dir = p.setup.parent().unwrap();
+    let found = find_in(python_config(), Some(dir), &|_| None, Some(&path)).unwrap();
+    assert_eq!(found.by, FoundBy::Path);
+}
+
+#[test]
+fn home_from_the_variable() {
+    let env = vars(&[("MONTJOIE_HOME", OsStr::new("/somewhere/my home"))]);
+    assert_eq!(home(&env), Some(PathBuf::from("/somewhere/my home")));
+    let env = vars(&[("MONTJOIE_HOME", OsStr::new("relative/home"))]);
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(home(&env), Some(cwd.join("relative/home")));
+    // Not UTF-8: taken as it is.
+    use std::os::unix::ffi::OsStrExt;
+    let odd = OsStr::from_bytes(b"/odd/\xff");
+    assert_eq!(
+        home(&vars(&[("MONTJOIE_HOME", odd)])),
+        Some(PathBuf::from(odd))
+    );
+    // Empty is unset.
+    let env = vars(&[("MONTJOIE_HOME", OsStr::new(""))]);
+    assert_eq!(home(&env), None);
+    let env = vars(&[
+        ("MONTJOIE_HOME", OsStr::new("")),
+        ("HOME", OsStr::new("/h")),
+    ]);
+    assert_ne!(home(&env), None);
+}
+
+#[test]
+fn home_without_the_variable() {
+    assert_eq!(home(&|_| None), None);
+    assert_eq!(home(&vars(&[("HOME", OsStr::new(""))])), None);
+    let only_home = vars(&[("HOME", OsStr::new("/h"))]);
+    let both = vars(&[
+        ("HOME", OsStr::new("/h")),
+        ("XDG_CACHE_HOME", OsStr::new("/x")),
+    ]);
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(
+            home(&only_home),
+            Some(PathBuf::from("/h/Library/Caches/montjoie"))
+        );
+        assert_eq!(
+            home(&both),
+            Some(PathBuf::from("/h/Library/Caches/montjoie"))
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(home(&only_home), Some(PathBuf::from("/h/.cache/montjoie")));
+        assert_eq!(home(&both), Some(PathBuf::from("/x/montjoie")));
+        assert_eq!(
+            home(&vars(&[("XDG_CACHE_HOME", OsStr::new("/x"))])),
+            Some(PathBuf::from("/x/montjoie"))
+        );
+        // A relative or empty XDG_CACHE_HOME is not used.
+        for xdg in ["", "relative"] {
+            let env = vars(&[
+                ("HOME", OsStr::new("/h")),
+                ("XDG_CACHE_HOME", OsStr::new(xdg)),
+            ]);
+            assert_eq!(home(&env), Some(PathBuf::from("/h/.cache/montjoie")));
+        }
+    }
+}
+
+#[test]
+fn copy_dir_is_under_indexers() {
+    assert_eq!(
+        copy_dir(Path::new("/h"), "python", "scip-python", "0.6.8"),
+        PathBuf::from("/h/indexers/python/scip-python-0.6.8")
+    );
+}
+
+/// What `find` looks for as the setup copy: the registered language's recipe, in the
+/// user's folder.
+#[test]
+fn the_setup_program_is_the_recipes() {
+    let env = vars(&[("MONTJOIE_HOME", OsStr::new("/h"))]);
+    assert_eq!(
+        setup_program(python_config(), &env),
+        Some(PathBuf::from(
+            "/h/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python"
+        ))
+    );
+    // No home, no copy to look for.
+    assert_eq!(setup_program(python_config(), &|_| None), None);
+    // A config that is no registered language's has no recipe.
+    let mut other = python_config().clone();
+    other.indexer = "another".to_string();
+    assert_eq!(setup_program(&other, &env), None);
+}
+
+#[test]
+fn the_recipe_parses() {
+    let python = montjoie_lang::by_name("python").unwrap();
+    let recipe = setup_of(python).expect("python has a setup.toml");
+    assert_eq!(recipe.version, "0.6.8");
+    assert_eq!(recipe.installer, "npm");
+    assert_eq!(recipe.installer_env, "MONTJOIE_NPM");
+    assert_eq!(
+        recipe.args,
+        ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
+    );
+    assert_eq!(recipe.files, ["package.json", "package-lock.json"]);
+    assert_eq!(recipe.program, "node_modules/.bin/scip-python");
+    assert_eq!(recipe.sample.path, "sample.py");
+    assert_eq!(recipe.sample.text, "x = 1\n");
+    for name in &recipe.files {
+        let text = python.setup_file(name).expect("the file is carried");
+        assert!(!text.is_empty(), "{name}");
+    }
+    assert_eq!(python.setup_file("absent.json"), None);
+    let package = python.setup_file("package.json").unwrap();
+    assert!(package.contains("\"@sourcegraph/scip-python\":\"0.6.8\""));
+    assert!(!package.contains('^'));
+    let lock = python.setup_file("package-lock.json").unwrap();
+    assert!(lock.contains("\"@sourcegraph/scip-python\": \"0.6.8\""));
+    assert!(!lock.contains("^0.6.8"));
+    // Unknown keys are refused.
+    let text = python.setup_toml().unwrap();
+    assert!(SetupConfig::parse(text).is_ok());
+    assert!(SetupConfig::parse(&format!("{text}extra = 1\n")).is_err());
+    // A language without a recipe has none.
+    let haskell = montjoie_lang::by_name("haskell").unwrap();
+    assert_eq!(haskell.setup_toml(), None);
+    assert!(setup_of(haskell).is_none());
 }

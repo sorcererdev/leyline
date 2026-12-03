@@ -317,8 +317,9 @@ pub struct DoctorLanguageJson {
     /// The program's path; null unless found.
     pub found: Option<String>,
     pub version: Option<String>,
-    /// Null when found: `no indexer`, `not found; set ENV or put PROGRAM on PATH`, or
-    /// `failed: REASON` when it was found but did not give its version.
+    /// Null when found: `no indexer`; `unavailable: REASON` when it or a helper was not
+    /// found or its variable names what cannot be run; or `failed: REASON` when it was
+    /// found but did not give its version.
     pub reason: Option<String>,
 }
 

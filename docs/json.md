@@ -483,7 +483,10 @@ tree, run on an exported copy of its source files and kept beside the store (des
   so a language added or removed by the diff is `ok` when the other end is, and the
   indexer runs on that end alone.
 - `reason`: `null` when `ok`; otherwise one line: `no indexer for this language`;
-  `--no-deps was given`; `<program> was not found; set <PROGRAM_ENV> or put it on PATH`;
+  `--no-deps was given`; `<PROGRAM_ENV> names a file that cannot be run` (the variable of
+  the indexer or of a helper is set and names no program); `<program> is not installed`
+  (the indexer, which `montjoie setup` installs, is not found); `<program> was not
+  found` (a helper, or an indexer with no setup recipe);
   `<indexer> failed: <the last line of its error output>`;
   `<indexer> took longer than <n> s (--indexer-budget)`; when a file took longer than
   `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
@@ -635,10 +638,13 @@ whenever the repository is found; outside one it fails as every command does.
   cannot be read, which no command touches.
 - `languages`: every language, in name order. `indexer` is `null` when the language has
   none. Otherwise the indexer is looked for as the other commands look for it (its
-  variable, then `PATH`, and each helper the same way) and asked its version: `found` and
-  `version` when it answers, else `reason`: `not found; set <PROGRAM_ENV> or put
-  <program> on PATH`, naming whichever program is missing, the indexer or a helper, or
-  `failed: <why>` when the version could not be had.
+  variable, then the copy `montjoie setup` installed, then `PATH`; each helper by its
+  variable, then `PATH`) and asked its version: `found` and `version` when it answers,
+  else `reason`: `unavailable: <why>`, where `<why>` is one of the reasons of `diff`'s
+  `dependency_half` for a program not found (`<PROGRAM_ENV> names a file that cannot be
+  run`, `<program> is not installed`, `<program> was not found`), naming whichever
+  program is missing, the indexer or a helper; or `failed: <why>` when the version could
+  not be had.
 
 The human output has a line for each: `repository: PATH`, `store: STATE (PATH)`,
 `dependency file: STATE (PATH)`, then `LANGUAGE: no indexer`, `LANGUAGE: INDEXER found

@@ -67,10 +67,10 @@ skeleton  43433ec9b76c68627947add28842d50b9b41a19ff6df3adfe02680a19c9d9a79
 tree      3d0d9c61046ec24a6e05982ca476c50356e910d1df2aa2d379da0fe72074631d
 size      8
 flags     none
-dependencies: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH
+dependencies: MONTJOIE_SCIP_PYTHON names a file that cannot be run
 normalised
   (decorated_definition (decorator "@" (identifier ="staticmethod")) (function_definition "def" $self (parameters (identifier ="x")) ":" (block (return_statement "return" (identifier ="x")))))
-Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
+Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
 ```
 
 `show` prints the definition's lineage on the line after its address: the first 12 hex
@@ -191,7 +191,7 @@ Moved or renamed, content identical (3)
   src/invoices/service.py:void_invoice -> src/billing/voids.py:void_invoice
 References updated only: 1
 Formatting, comments and docs only: 1 file
-Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.
+Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.
 ```
 
 `montjoie dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a
@@ -261,8 +261,7 @@ Tests: 0 families, 0 definitions, 0 lines repeated
 `montjoie doctor` says what montjoie finds, and creates and changes nothing: the
 repository's git directory, the store and the dependency file beside it (each
 `absent`, `schema N`, or `not a Montjoie store`), and for each language whether it has
-an indexer, where it was found and the version it gives, or which variable or `PATH`
-entry would make it found:
+an indexer, where it was found and the version it gives, or why it was not:
 
 ```console
 $ montjoie doctor
@@ -270,7 +269,7 @@ repository: /home/me/shop/.git
 store: schema 6 (/home/me/shop/.git/montjoie/store.db)
 dependency file: absent (/home/me/shop/.git/montjoie/store.deps.db)
 haskell: no indexer
-python: scip-python not found; set MONTJOIE_SCIP_PYTHON or put scip-python on PATH
+python: scip-python unavailable: scip-python is not installed
 ```
 
 All seven take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR` to

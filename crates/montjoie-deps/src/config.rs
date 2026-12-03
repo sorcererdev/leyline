@@ -237,3 +237,70 @@ pub fn config_of(language: &montjoie_lang::Language) -> Option<&'static DepsConf
     });
     all.get(language.name)
 }
+
+/// A language's `setup.toml`: how `montjoie setup` installs its indexer into the user's
+/// folder (design 6.2). Not part of the key of a cached index.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupConfig {
+    /// The version the installed program must print when asked its version.
+    pub version: String,
+    /// The installer, found by [`SetupConfig::installer_env`] when it is set and not
+    /// empty, else on `PATH`.
+    pub installer: String,
+    /// A variable whose value, when set and not empty, is the installer's path instead.
+    pub installer_env: String,
+    /// The arguments the installer is run with, in the new folder.
+    pub args: Vec<String>,
+    /// The files of the language's `setup/` directory written into the new folder before
+    /// the installer runs.
+    pub files: Vec<String>,
+    /// The indexer's program: a path inside the folder.
+    pub program: String,
+    /// The one-file tree the installed copy must index.
+    pub sample: Sample,
+}
+
+/// One file, with exactly the text given.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sample {
+    /// Its path from the tree's root.
+    pub path: String,
+    /// Its whole content.
+    pub text: String,
+}
+
+impl SetupConfig {
+    /// Reads a `setup.toml`. Unknown keys are refused.
+    pub fn parse(toml: &str) -> Result<SetupConfig, String> {
+        toml::from_str(toml).map_err(|e| e.to_string())
+    }
+}
+
+/// The recipe of a registered language, parsed once; None for a language without
+/// `setup.toml`. A registered recipe that does not parse, or names a file the language
+/// does not carry, is a bug of the build: a panic.
+pub fn setup_of(language: &montjoie_lang::Language) -> Option<&'static SetupConfig> {
+    static ALL: OnceLock<BTreeMap<&'static str, SetupConfig>> = OnceLock::new();
+    language.setup_toml()?;
+    let all = ALL.get_or_init(|| {
+        montjoie_lang::all()
+            .iter()
+            .filter_map(|l| {
+                let text = l.setup_toml()?;
+                let recipe = SetupConfig::parse(text)
+                    .unwrap_or_else(|e| panic!("languages/{}/setup.toml: {e}", l.name));
+                for file in &recipe.files {
+                    assert!(
+                        l.setup_file(file).is_some(),
+                        "languages/{}/setup.toml: files: {file:?} is not carried",
+                        l.name
+                    );
+                }
+                Some((l.name, recipe))
+            })
+            .collect()
+    });
+    all.get(language.name)
+}

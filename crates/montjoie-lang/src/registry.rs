@@ -17,6 +17,8 @@ pub struct Language {
     attach: Vec<AttachRule>,
     data: [u8; 32],
     deps: Option<&'static str>,
+    setup: Option<&'static str>,
+    setup_files: &'static [(&'static str, &'static str)],
     likeness: LikenessConfig,
     test_paths: Vec<String>,
 }
@@ -34,6 +36,22 @@ impl Language {
     /// knows about the language. Not part of [`Language::data_fingerprint`].
     pub fn deps_toml(&self) -> Option<&'static str> {
         self.deps
+    }
+
+    /// The text of the language's `setup.toml`, if it has one: how `montjoie setup`
+    /// installs its indexer. Not part of [`Language::data_fingerprint`], nor of the key
+    /// of any cached index.
+    pub fn setup_toml(&self) -> Option<&'static str> {
+        self.setup
+    }
+
+    /// The text of a file of the language's `setup/` directory, by its name: what
+    /// `setup.toml`'s `files` name. Not part of [`Language::data_fingerprint`].
+    pub fn setup_file(&self, name: &str) -> Option<&'static str> {
+        self.setup_files
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, text)| *text)
     }
 
     /// The patterns of `tests.toml`; empty when the language has none. They are in
@@ -77,6 +95,8 @@ struct Entry {
     config_toml: &'static str,
     tags_scm: &'static str,
     deps_toml: Option<&'static str>,
+    setup_toml: Option<&'static str>,
+    setup_files: &'static [(&'static str, &'static str)],
     likeness_toml: Option<&'static str>,
     tests_toml: Option<&'static str>,
 }
@@ -89,6 +109,8 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../languages/haskell/language.toml"),
             tags_scm: include_str!("../../../languages/haskell/tags.scm"),
             deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
             likeness_toml: Some(include_str!("../../../languages/haskell/likeness.toml")),
             tests_toml: Some(include_str!("../../../languages/haskell/tests.toml")),
         },
@@ -100,6 +122,17 @@ const ENTRIES: &[(&str, Entry)] = &[
             config_toml: include_str!("../../../languages/python/language.toml"),
             tags_scm: include_str!("../../../languages/python/tags.scm"),
             deps_toml: Some(include_str!("../../../languages/python/deps.toml")),
+            setup_toml: Some(include_str!("../../../languages/python/setup.toml")),
+            setup_files: &[
+                (
+                    "package.json",
+                    include_str!("../../../languages/python/setup/package.json"),
+                ),
+                (
+                    "package-lock.json",
+                    include_str!("../../../languages/python/setup/package-lock.json"),
+                ),
+            ],
             likeness_toml: Some(include_str!("../../../languages/python/likeness.toml")),
             tests_toml: Some(include_str!("../../../languages/python/tests.toml")),
         },
@@ -111,6 +144,8 @@ struct Files<'a> {
     config_toml: &'a str,
     tags_scm: &'a str,
     deps: Option<&'static str>,
+    setup: Option<&'static str>,
+    setup_files: &'static [(&'static str, &'static str)],
     likeness_toml: Option<&'a str>,
     tests_toml: Option<&'a str>,
 }
@@ -143,6 +178,8 @@ fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> La
         config_toml,
         tags_scm,
         deps,
+        setup,
+        setup_files,
         likeness_toml,
         tests_toml,
     } = files;
@@ -185,6 +222,8 @@ fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> La
         attach,
         data: data.finalize().into(),
         deps,
+        setup,
+        setup_files,
         likeness,
         test_paths,
     }
@@ -215,6 +254,8 @@ pub fn for_test(
         config_toml,
         tags_scm,
         deps: None,
+        setup: None,
+        setup_files: &[],
         likeness_toml: None,
         tests_toml: None,
     };
@@ -232,6 +273,8 @@ pub fn all() -> &'static [Language] {
                     config_toml: e.config_toml,
                     tags_scm: e.tags_scm,
                     deps: e.deps_toml,
+                    setup: e.setup_toml,
+                    setup_files: e.setup_files,
                     likeness_toml: e.likeness_toml,
                     tests_toml: e.tests_toml,
                 };

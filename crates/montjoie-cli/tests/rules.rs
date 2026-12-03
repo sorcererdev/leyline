@@ -586,7 +586,7 @@ fn reorder() {
         human,
         "Reordered (1)\n  a.py  members reordered\nReferences updated only: 0\n\
          Formatting, comments and docs only: 0 files\n\
-         Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH.\n"
+         Dependencies: python: MONTJOIE_SCIP_PYTHON names a file that cannot be run.\n"
     );
 }
 

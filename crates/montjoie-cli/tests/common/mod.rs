@@ -338,7 +338,7 @@ pub fn no_indexer(language: &str) -> Value {
     let (status, reason) = match language {
         "python" => (
             "unavailable",
-            "scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH",
+            "MONTJOIE_SCIP_PYTHON names a file that cannot be run",
         ),
         _ => ("none", "no indexer for this language"),
     };

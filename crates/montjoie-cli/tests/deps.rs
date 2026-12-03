@@ -174,7 +174,7 @@ fn python_not(status: &str, reason: &str) -> Value {
     })
 }
 
-const NOT_FOUND: &str = "scip-python was not found; set MONTJOIE_SCIP_PYTHON or put it on PATH";
+const NOT_FOUND: &str = "MONTJOIE_SCIP_PYTHON names a file that cannot be run";
 
 #[test]
 fn diff_lists_a_caller_with_its_cause() {
@@ -1031,7 +1031,7 @@ fn doctor_reports_a_found_and_a_missing_indexer() {
     let missing = run_in_env(&store, &h.r, &["doctor"], 0, &[]).stdout;
     assert!(
         missing.ends_with(
-            "python: scip-python not found; set MONTJOIE_SCIP_PYTHON or put scip-python on PATH\n"
+            "python: scip-python unavailable: MONTJOIE_SCIP_PYTHON names a file that cannot be run\n"
         ),
         "{missing}"
     );
@@ -1044,7 +1044,8 @@ fn doctor_reports_a_found_and_a_missing_indexer() {
     assert_eq!(
         v["languages"][1],
         json!({ "language": "python", "indexer": "scip-python", "found": null,
-                "version": null, "reason": "not found; set MONTJOIE_NODE or put node on PATH" })
+                "version": null,
+                "reason": "unavailable: MONTJOIE_NODE names a file that cannot be run" })
     );
     assert_eq!(h.fake_runs(), 2);
 }

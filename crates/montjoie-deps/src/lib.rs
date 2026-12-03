@@ -3,6 +3,7 @@
 mod config;
 mod exports;
 mod graph;
+mod home;
 mod index;
 mod meaning;
 mod modules;
@@ -13,15 +14,16 @@ pub mod testing;
 mod through;
 mod tree;
 
-pub use config::{DepsConfig, Helper, WriteFile, config_of};
+pub use config::{DepsConfig, Helper, Sample, SetupConfig, WriteFile, config_of, setup_of};
 pub use graph::{
     DefId, DefNames, Graph, GraphDef, ModuleRef, Rules, TreeFile, Use, graph, module_references,
 };
+pub use home::{copy_dir, home};
 pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, read_scip};
 pub use meaning::{MEANING_VERSION, meanings};
 pub use positions::{
     FilePositions, ModuleRule, NameAt, POSITIONS_VERSION, Place, Positions, What, positions,
 };
-pub use runner::{Found, Unavailable, find, find_in, run};
+pub use runner::{Found, FoundBy, Unavailable, find, find_in, run, setup_program};
 pub use through::{Affected, Cause, Through, through_dependency};
 pub use tree::{Ask, IndexerId, TreeDeps, deps_at, key_config};

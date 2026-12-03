@@ -155,7 +155,7 @@ fn deps_with(
     renames: Option<&Renames>,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
     let find = |config: &DepsConfig| -> Result<Found, Unavailable> {
-        find_in(config, &env_for(program), None)
+        find_in(config, None, &env_for(program), None)
     };
     let ask = Ask {
         run,
@@ -344,7 +344,7 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
     )
     .unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let find = |config: &DepsConfig| find_in(config, &env_for(&wrapper), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&wrapper), None);
     let ask = Ask {
         run: true,
         budget: Duration::from_secs(60),
@@ -846,7 +846,7 @@ impl DepsStore for Unwritable {
 fn a_dependency_file_that_cannot_be_written_is_unavailable_not_an_error() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
-    let find = |config: &DepsConfig| find_in(config, &env_for(&s.program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program), None);
     let ask = Ask {
         run: true,
         budget: Duration::from_secs(60),
@@ -889,7 +889,7 @@ fn on_run_is_called_once_just_before_a_run_and_never_for_a_hit() {
     // The runs the indexer had made each time `on_run` was called.
     let calls = std::cell::RefCell::new(Vec::new());
     let on_run = || calls.borrow_mut().push(s.runs());
-    let find = |config: &DepsConfig| find_in(config, &env_for(&s.program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program), None);
     let ask = |run: bool| Ask {
         run,
         budget: Duration::from_secs(60),

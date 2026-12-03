@@ -38,13 +38,8 @@ fn language(language: &montjoie_lang::Language) -> DoctorLanguageJson {
             out.found = Some(program.display().to_string());
             out.version = Some(version);
         }
-        Err(Unavailable::NotFound {
-            program,
-            program_env,
-        }) => {
-            out.reason = Some(format!(
-                "not found; set {program_env} or put {program} on PATH"
-            ))
+        Err(missing @ (Unavailable::Unusable { .. } | Unavailable::NotFound { .. })) => {
+            out.reason = Some(format!("unavailable: {}", missing.reason()))
         }
         Err(Unavailable::Failed { reason, .. }) => out.reason = Some(format!("failed: {reason}")),
         Err(other) => out.reason = Some(other.reason()),

@@ -188,7 +188,8 @@ fn deps(
         "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
         _ => None,
     };
-    let find = |config: &DepsConfig| -> Result<Found, Unavailable> { find_in(config, &env, None) };
+    let find =
+        |config: &DepsConfig| -> Result<Found, Unavailable> { find_in(config, None, &env, None) };
     let ask = Ask {
         run: true,
         budget: Duration::from_secs(60),
