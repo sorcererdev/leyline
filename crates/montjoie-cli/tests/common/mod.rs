@@ -184,6 +184,32 @@ impl History {
         run_in_env(&self.store(), &self.r, args, code, &self.fake_env())
     }
 
+    /// Writes the picky stand-in beside the fake indexer and returns its path: it
+    /// copies the indexes [`History::fake`] gives, and fails naming the files a tree's
+    /// `.fake-fails.pyi` lists ([`montjoie_testkit::picky_indexer`]).
+    #[cfg(unix)]
+    pub fn picky(&self) -> PathBuf {
+        montjoie_testkit::picky_indexer(self.tools(), &[])
+    }
+
+    /// Writes the stand-in that always fails, `last_line` ending its error output, beside
+    /// the fake indexer, and returns its path.
+    #[cfg(unix)]
+    pub fn failing(&self, last_line: &str) -> PathBuf {
+        montjoie_testkit::failing_indexer(self.tools(), last_line)
+    }
+
+    /// Runs the binary on the shared store with `program` the indexer found, expecting
+    /// `code`. Its runs count in [`History::fake_runs`] when it logs them as the fake
+    /// does.
+    pub fn run_with(&self, program: &Path, args: &[&str], code: i32) -> Out {
+        let env = [
+            ("MONTJOIE_SCIP_PYTHON", program.as_os_str().to_owned()),
+            ("MONTJOIE_NODE", OsString::from("/bin/sh")),
+        ];
+        run_in_env(&self.store(), &self.r, args, code, &env)
+    }
+
     /// How many times the fake indexer has run.
     pub fn fake_runs(&self) -> usize {
         std::fs::read_to_string(self.tools().join("runs.log"))

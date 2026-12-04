@@ -161,7 +161,8 @@ fn python_ok_distrusted(names: u64, unresolved: u64, distrusted: u64) -> Value {
     json!({
         "language": "python", "status": "ok", "reason": null,
         "indexer": "scip-python", "version": "fake 1.0", "mode": "isolated",
-        "names": names, "unresolved": unresolved, "distrusted": distrusted, "recovered": 0
+        "names": names, "unresolved": unresolved, "distrusted": distrusted, "recovered": 0,
+        "files_not_covered": []
     })
 }
 
@@ -489,17 +490,24 @@ fn diff_with_a_failing_indexer_fails() {
     let env = indexer_env(&failing);
     // The second call is told of the failure the first remembered, without running.
     let reasons = [
-        "scip-python failed: cannot read the project",
-        "scip-python failed when it last ran on this tree: cannot read the project",
+        (
+            "scip-python failed: cannot read the project",
+            "Pass --no-deps to compare without it.",
+        ),
+        (
+            "scip-python failed when it last ran on this tree: cannot read the project",
+            "Run `montjoie index --deps --retry HEAD~1` to run it again, or pass --no-deps \
+             to compare without it.",
+        ),
     ];
-    for (args, reason) in [
+    for (args, (reason, advice)) in [
         &["diff", "HEAD~1", "HEAD", "--json"][..],
         &["diff", "HEAD~1"][..],
     ]
     .into_iter()
     .zip(reasons)
     {
-        let expected = cannot("HEAD~1", reason, "Pass --no-deps to compare without it.");
+        let expected = cannot("HEAD~1", reason, advice);
         fails_with(&run_in_env(&h.store(), &h.r, args, 1, &env), &expected);
     }
 }
@@ -1163,12 +1171,14 @@ fn make_refs(meaning: &Value) -> Value {
         "unresolved": 1,
         "distrusted": 0,
         "recovered": 0,
-        "dependency_half": python_ok(11, 6)
+        "dependency_half": python_ok(11, 6),
+        "covered": true
     })
 }
 
 /// The keys `show` adds after `lineage`, in that order.
-const REF_KEYS: [&str; 9] = [
+const REF_KEYS: [&str; 10] = [
+    "covered",
     "meaning",
     "uses",
     "uses_outside",
@@ -1868,4 +1878,240 @@ fn a_name_the_engine_resolved_is_counted() {
         )),
         "{human}"
     );
+}
+
+/// `b` calls `f` of `a` and `k` of the module `bad`, which calls `f`.
+const B_CALLS: &str = "from a import f\nimport bad\n\n\ndef g():\n    return f() + bad.k()\n";
+const BAD: &str = "from a import f\n\n\ndef k():\n    return f()\n";
+
+/// One commit of `a.py`, `b.py`, `bad.py` and `worse.py`, whose `.fake-fails.pyi`
+/// lists `fails`: the picky stand-in fails on each in turn. Its index is what the
+/// indexer says of the tree without `bad.py` and `worse.py`: it knows the module `bad`
+/// and not its `k`, which the engine finds there. Returns the history and the picky
+/// stand-in.
+fn not_covered(fails: &[&str]) -> (History, PathBuf) {
+    let mut h = History::new();
+    let files = [("a.py", F), ("b.py", B_CALLS)];
+    for (path, text) in files.iter().chain(&[("bad.py", BAD), ("worse.py", BAD)]) {
+        h.write(path, text);
+    }
+    let list: String = fails.iter().map(|f| format!("{f}\n")).collect();
+    h.write(".fake-fails.pyi", list);
+    let index = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .module(At("b.py", "bad", 2), "bad")
+        .scip();
+    h.fake("one", index);
+    h.commit("one");
+    let picky = h.picky();
+    (h, picky)
+}
+
+/// The note `show` and `index --deps` begin with, at `revision`, for `paths`.
+fn note(revision: &str, paths: &str) -> String {
+    format!(
+        "Not covered by the dependency half at {revision}: {paths}. What their definitions \
+         use is not known, and uses of them may be missing.\n"
+    )
+}
+
+/// The line said on stderr before each further run.
+fn again(path: &str) -> String {
+    format!("scip-python could not analyse {path}; running it again without that file…\n")
+}
+
+/// The line `index --deps` says on stderr after a run that failed or left a file out.
+fn errors_line(h: &History, rev: &str) -> String {
+    let tree = h.r.git(&["rev-parse", &format!("{rev}^{{tree}}")]);
+    format!("The indexer's error output is in errors-{tree}.txt beside the dependency file.\n")
+}
+
+const INCOMPLETE: &str = "incomplete: the file is not covered by the dependency half";
+
+#[test]
+fn show_says_what_is_not_covered() {
+    let (h, picky) = not_covered(&["bad.py"]);
+    let out = h.run_with(&picky, &["show", "bad.py:k", "--deps", "--json"], 0);
+    assert_eq!(h.fake_runs(), 2);
+    assert!(out.stderr.contains(&again("bad.py")), "{}", out.stderr);
+    // `index --deps` alone names the error file.
+    assert!(!out.stderr.contains("errors-"), "{}", out.stderr);
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(v["covered"], json!(false));
+    assert_eq!(v["uses"], json!([]));
+    assert_eq!(v["used_by"], json!(["b.py:g"]));
+    assert_eq!(
+        v["dependency_half"]["files_not_covered"],
+        json!([{ "path": "bad.py", "why": montjoie_testkit::PICKY_WHY }])
+    );
+    let human = h.run_with(&picky, &["show", "bad.py:k", "--deps"], 0);
+    assert_eq!(h.fake_runs(), 2);
+    assert_eq!(
+        human.stderr.matches("running").count(),
+        0,
+        "{}",
+        human.stderr
+    );
+    let human = human.stdout;
+    assert!(human.starts_with(&note("HEAD", "bad.py")), "{human}");
+    assert_eq!(human.matches("Not covered").count(), 1, "{human}");
+    assert!(
+        human.contains(&format!(
+            "flags     none\n\
+             meaning   {}\n\
+             uses      {INCOMPLETE}\n\
+             used by   {INCOMPLETE}\n\
+             \x20         b.py:g\n\
+             names     1, 1 not resolved\n",
+            v["meaning"].as_str().unwrap()
+        )),
+        "{human}"
+    );
+    let half = &v["dependency_half"];
+    assert!(
+        human.ends_with(&format!(
+            "Dependencies: python by scip-python fake 1.0, isolated; {} of {} names not \
+             resolved; 1 resolved by the engine where the index was wrong; 1 file not \
+             covered.\n",
+            half["unresolved"], half["names"]
+        )),
+        "{human}"
+    );
+    // A definition elsewhere: its lists as today, under the note.
+    let v = show_json(&h, &["b.py:g"]);
+    assert_eq!(v["covered"], json!(true));
+    assert_eq!(v["uses"], json!(["a.py:f", "bad.py", "bad.py:k"]));
+    let human = h.run_fake(&["show", "b.py:g"], 0).stdout;
+    assert!(human.starts_with(&note("HEAD", "bad.py")), "{human}");
+    assert!(
+        human.contains(
+            "uses      a.py:f\n\x20         bad.py\n\x20         bad.py:k\nused by   -\n"
+        ),
+        "{human}"
+    );
+    // JSON has no note.
+    let raw = h.run_fake(&["show", "a.py:f", "--json"], 0).stdout;
+    assert!(raw.starts_with('{'), "{raw}");
+}
+
+#[test]
+fn show_of_a_file_not_covered_with_nothing_found() {
+    let (h, picky) = not_covered(&["worse.py"]);
+    h.run_with(&picky, &["index", "--deps"], 0);
+    let human = h.run_fake(&["show", "worse.py:k"], 0).stdout;
+    assert!(human.starts_with(&note("HEAD", "worse.py")), "{human}");
+    assert!(
+        human.contains(&format!(
+            "uses      {INCOMPLETE}\nused by   {INCOMPLETE}\nnames     "
+        )),
+        "{human}"
+    );
+    assert_eq!(show_json(&h, &["worse.py:k"])["covered"], json!(false));
+}
+
+#[test]
+fn index_deps_says_what_is_not_covered() {
+    let (h, picky) = not_covered(&["bad.py", "worse.py"]);
+    let first = h.run_with(&picky, &["index", "--deps"], 0);
+    assert_eq!(h.fake_runs(), 3);
+    let expected_err = format!(
+        "{}{}{}",
+        again("bad.py"),
+        again("worse.py"),
+        errors_line(&h, "HEAD")
+    );
+    assert_eq!(after_progress(&first), expected_err, "{}", first.stderr);
+    let v = index_json(&h, &["--deps"]);
+    let entry = &v["dependency_half"][0]["languages"][0];
+    assert_eq!(
+        entry["files_not_covered"],
+        json!([
+            { "path": "bad.py", "why": montjoie_testkit::PICKY_WHY },
+            { "path": "worse.py", "why": montjoie_testkit::PICKY_WHY }
+        ])
+    );
+    assert_eq!(
+        first.stdout,
+        format!(
+            "{}HEAD: Dependencies: python by scip-python fake 1.0, isolated; {} of {} names \
+             not resolved; 1 resolved by the engine where the index was wrong; 2 files not \
+             covered.\n",
+            note("HEAD", "bad.py, worse.py"),
+            entry["unresolved"],
+            entry["names"]
+        )
+    );
+    // Stored: the second call says the same and runs nothing.
+    let second = h.run_with(&picky, &["index", "--deps"], 0);
+    assert_eq!(h.fake_runs(), 3);
+    assert_eq!(second.stdout, first.stdout);
+    assert_eq!(after_progress(&second), "", "{}", second.stderr);
+}
+
+#[test]
+fn a_remembered_failure_fails_at_once_and_retry_runs_again() {
+    let h = edit_with_callers();
+    let failing = h.failing("cannot read the project");
+    let failed = "scip-python failed: cannot read the project";
+    let out = h.run_with(&failing, &["show", "b.py:g", "--deps"], 1);
+    fails_with(&out, &cannot("HEAD", failed, "Leave out --deps."));
+    assert_eq!(h.fake_runs(), 1);
+    let remembered = cannot(
+        "HEAD",
+        "scip-python failed when it last ran on this tree: cannot read the project",
+        "Run `montjoie index --deps --retry HEAD` to run it again, or leave out --deps.",
+    );
+    let out = h.run_with(&failing, &["show", "b.py:g", "--deps"], 1);
+    fails_with(&out, &remembered);
+    let out = h.run_with(&failing, &["index", "--deps"], 1);
+    fails_with(&out, &remembered);
+    assert_eq!(h.fake_runs(), 1);
+    // `--retry` forgets it and runs once more.
+    let out = h.run_with(&failing, &["index", "--deps", "--retry", "HEAD"], 1);
+    assert_eq!(h.fake_runs(), 2);
+    fails_with(
+        &out,
+        &format!(
+            "{}{}",
+            errors_line(&h, "HEAD"),
+            cannot("HEAD", failed, "Leave out --deps.")
+        ),
+    );
+    // `--retry` without `--deps` is a usage error.
+    let out = h.run_with(&failing, &["index", "--retry"], 2);
+    assert!(out.stderr.contains("--deps"), "{}", out.stderr);
+    assert_eq!(h.fake_runs(), 2);
+    // With an indexer that succeeds, the retried tree is indexed.
+    let out = h.run_fake(&["index", "--deps", "--retry", "HEAD"], 0);
+    assert_eq!(h.fake_runs(), 3);
+    assert!(
+        out.stdout.starts_with("HEAD: Dependencies: "),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn show_without_deps_after_a_remembered_failure_says_what_it_says_today() {
+    let h = box_and_make();
+    let failing = h.failing("cannot read the project");
+    h.run_with(&failing, &["show", "b.py:make", "--deps"], 1);
+    assert_eq!(h.fake_runs(), 1);
+    let human = h.run_with(&failing, &["show", "b.py:make"], 0).stdout;
+    assert!(
+        human.contains(&format!("flags     none\n{NOT_STORED_LINE}normalised\n")),
+        "{human}"
+    );
+    assert!(
+        human.ends_with("Dependencies: python: not stored for this commit.\n"),
+        "{human}"
+    );
+    let out = h.run_with(&failing, &["show", "b.py:make", "--json"], 0);
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(
+        v["dependency_half"],
+        python_not("unavailable", "not stored for this commit")
+    );
+    assert_eq!(v.get("covered"), None);
+    assert_eq!(h.fake_runs(), 1);
 }

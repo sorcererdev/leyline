@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use montjoie_history::{HistorySummary, index_history};
 use montjoie_store::SqliteStore;
 
-use crate::deps::{DepsArgs, DepsFile, Without, half, human_line, language_json};
+use crate::deps::{
+    DepsArgs, DepsFile, Without, forget_failures, half, human_line, language_json, note,
+};
 use crate::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
 use crate::{Env, Failure};
 
@@ -43,13 +45,16 @@ pub fn index_revs(
 
 /// Indexes the history reachable from `revs` (`HEAD` when none); with `deps`
 /// (`--deps`), then asks the dependency half of each revision itself, once each, in the
-/// order given. The half is needed: the first that cannot be had fails the command,
-/// and the history indexed stays.
+/// order given, after forgetting the failures remembered for its tree when `retry`
+/// (`--retry`). The half is needed: the first that cannot be had fails the command,
+/// and the history indexed stays. The text of each revision begins with the notes of
+/// the files its halves do not cover.
 pub fn run(
     env: &Env,
     revs: &[String],
     as_json: bool,
     deps: Option<&DepsArgs>,
+    retry: bool,
 ) -> Result<String, Failure> {
     let revs = if revs.is_empty() {
         vec!["HEAD".to_string()]
@@ -59,12 +64,13 @@ pub fn run(
     let mut store = env.open_store()?;
     let s = index_revs(env, &mut store, &revs)?;
     let halves = match deps {
-        Some(args) => Some(halves(env, &revs, args)?),
+        Some(args) => Some(halves(env, &revs, args, retry)?),
         None => None,
     };
     if !as_json {
         let mut out = String::new();
-        for (rev, _, languages) in halves.iter().flatten() {
+        for (rev, _, languages, notes) in halves.iter().flatten() {
+            out.push_str(notes);
             for entry in languages {
                 out.push_str(&format!("{}: {}", clean(rev), human_line(entry)));
             }
@@ -79,19 +85,25 @@ pub fn run(
         shallow: s.shallow,
         dependency_half: halves.map(|h| {
             h.into_iter()
-                .map(|(_, commit, languages)| IndexDepsJson { commit, languages })
+                .map(|(_, commit, languages, _)| IndexDepsJson { commit, languages })
                 .collect()
         }),
     })?)
 }
 
-/// A revision as given, its commit's full id, and one entry per language with a file at
-/// it.
-type RevHalf<'r> = (&'r str, String, Vec<DepLanguageJson>);
+/// A revision as given, its commit's full id, one entry per language with a file at
+/// it, and the notes of the files its halves do not cover.
+type RevHalf<'r> = (&'r str, String, Vec<DepLanguageJson>, String);
 
-/// Each revision as given, its commit and its languages' entries, a commit named twice
-/// once, under its first name.
-fn halves<'r>(env: &Env, revs: &'r [String], args: &DepsArgs) -> Result<Vec<RevHalf<'r>>, Failure> {
+/// Each revision as given, its commit, its languages' entries and its notes, a commit
+/// named twice once, under its first name; with `retry`, the failures remembered for a
+/// revision's tree forgotten just before its half is asked.
+fn halves<'r>(
+    env: &Env,
+    revs: &'r [String],
+    args: &DepsArgs,
+    retry: bool,
+) -> Result<Vec<RevHalf<'r>>, Failure> {
     let mut deps = DepsFile::new(env);
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -101,11 +113,19 @@ fn halves<'r>(env: &Env, revs: &'r [String], args: &DepsArgs) -> Result<Vec<RevH
         if !seen.insert(hex.clone()) {
             continue;
         }
-        let languages = half(env, &mut deps, &commit, rev, args, Without::LeaveOutDeps)?
+        if retry {
+            forget_failures(env, &mut deps, &commit, rev)?;
+        }
+        let halves = half(env, &mut deps, &commit, rev, args, Without::LeaveOutDeps)?;
+        let languages = halves
             .iter()
             .map(|(language, half)| language_json(language, half))
             .collect();
-        out.push((rev.as_str(), hex, languages));
+        let notes = halves
+            .iter()
+            .filter_map(|(_, half)| note(rev, half.as_ref().ok()?))
+            .collect();
+        out.push((rev.as_str(), hex, languages, notes));
     }
     Ok(out)
 }

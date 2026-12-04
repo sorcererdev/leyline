@@ -127,7 +127,12 @@ fails as `diff` does (below), its advice ending `leave out --deps`. A definition
 half, once had, does not hold is an answer, not a failure: the line after `flags` is
 `dependencies: the definition is not in the dependency half of its commit`. Its last line is the `Dependencies:` line `diff` ends with, for the
 definition's language: which indexer said what is shown and how many names it did not
-resolve, or why there is nothing.
+resolve, or why there is nothing. When the indexer was not shown some files of the commit
+(below), the first line names them (`Not covered by the dependency half at HEAD:
+tests/model_enums/tests.py. What their definitions use is not known, and uses of them
+may be missing.`), and for a definition in one of them `uses` and `used by` begin
+`incomplete: the file is not covered by the dependency half`, with what was found under
+it.
 
 `montjoie index [REV...]` indexes the history reachable from the revisions (default
 `HEAD`) and reports on stderr; a second run finds every commit done. With `--deps` it
@@ -135,10 +140,16 @@ also runs the dependency half (below) for each revision named, not its history, 
 prints one `Dependencies:` line per revision and language, prefixed by the revision as
 given (`HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870
 names not resolved.`); when the engine resolved names itself where the index was wrong,
-`; 712 resolved by the engine where the index was wrong` comes before the full stop
-([`docs/json.md`](docs/json.md)). When the half of a revision cannot be had, `index
---deps` fails as `diff` does (below), at the first revision and language that cannot,
-its advice ending `leave out --deps`; the history it indexed stays. `montjoie lineage
+`; 712 resolved by the engine where the index was wrong` comes before the full stop, and
+after that, still before it, `; 2 files not covered` when the indexer was not shown some files, which a
+line before the revision's lines names, as `show`'s first line does
+([`docs/json.md`](docs/json.md)). After a
+run of the indexer that failed or left a file out, stderr names the file beside the
+dependency file that keeps the end of its error output (`errors-<tree id>.txt`). When
+the half of a revision cannot be had, `index --deps` fails as `diff` does (below), at
+the first revision and language that cannot, its advice ending `leave out --deps`; the
+history it indexed stays. `--retry` (with `--deps`) forgets the failures remembered for
+the trees of the revisions named and runs the indexer again. `montjoie lineage
 TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the events in
 the life of one definition, oldest first: the author date in UTC, the commit, and what
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
@@ -197,7 +208,13 @@ language's indexer on each end's tree, found as said above (for Python, `scip-py
 helper `node` through `MONTJOIE_NODE` or `PATH`), isolated in an exported copy of the source files (never the
 project's own indexer configuration), and keeps what it said beside
 the store, so a tree is indexed once. A line on stderr says when it runs; it may take
-tens of seconds, at most `--indexer-budget SECONDS` (600 by default). The other
+tens of seconds, at most `--indexer-budget SECONDS` (600 by default) for each run. When
+the indexer names a file it cannot analyse, the engine leaves that file out and runs it
+again, at most five times for a tree, a line on stderr saying so (`scip-python could not
+analyse tests/model_enums/tests.py; running it again without that file…`); the file is
+then **not covered**: the engine still reads its definitions, but what they use is not
+known, and the JSON lists it under `files_not_covered`. A run that fails is remembered:
+the indexer is not run on that tree again until `montjoie index --deps --retry REV`. The other
 sections never depend on it. The last lines say, for each language, which indexer was
 used and how many names it did not resolve, or why there is no dependency half: no
 indexer for the language, or `--no-deps`. A language with files at one end only runs the
@@ -219,8 +236,11 @@ Run `montjoie setup`, or pass --no-deps to compare without it.
 
 The second line says what would supply the half: `Correct or unset
 MONTJOIE_SCIP_PYTHON` for a variable that names nothing usable, `Install node or set
-MONTJOIE_NODE` for a missing helper, `Raise --indexer-budget` for the budget; for any
-other reason it is only the way to go without. What was done before the failure stays:
+MONTJOIE_NODE` for a missing helper, `Raise --indexer-budget` for the budget, `Add them
+to .montjoie/ignore` for files the indexer could not analyse and that could not be left
+out, ``Run `montjoie index --deps --retry 0.27.0` to run it again`` for a failure
+remembered from the last run on that tree; for any other reason it is only the way to go
+without. What was done before the failure stays:
 the indexed history, and the half of an end already kept. A repository with no file of
 a language that has an indexer never fails for it.
 

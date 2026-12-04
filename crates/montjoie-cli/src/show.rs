@@ -6,8 +6,8 @@ use montjoie_lang::{Idents, address, by_name, normalized_text};
 use montjoie_store::LineageId;
 
 use crate::deps::{
-    DepsArgs, DepsFile, Without, human_line, language_half, needed, ok_json, unavailable_json,
-    without_json,
+    DepsArgs, DepsFile, Without, human_line, language_half, needed, note, ok_json,
+    unavailable_json, without_json,
 };
 use crate::render::{DefJson, DepLanguageJson, ShowJson, ShowRefs, clean, json, show_human};
 use crate::{Failure, Indexed};
@@ -129,7 +129,8 @@ impl ForDef {
 /// indexer runs only when `deps.run` (`--deps`), and then the half is needed: when it
 /// cannot be had, the command fails. A half that does not have the definition is an
 /// answer: unavailable for it, with the reason, and the command succeeds. The human
-/// output ends with the language's `Dependencies:` line, as `diff` writes it.
+/// output begins with the note of the files the half does not cover, when there are
+/// any, and ends with the language's `Dependencies:` line, as `diff` writes it.
 pub fn run(
     ix: Indexed,
     target: &str,
@@ -155,6 +156,8 @@ pub fn run(
         lang,
         deps,
         None,
+        &[],
+        None,
     )?;
     let half = if deps.run {
         needed(lang.name, at, Without::LeaveOutDeps, half)?
@@ -163,7 +166,7 @@ pub fn run(
     };
     let half = ForDef::of(half, &def.address);
     let refs = match &half {
-        ForDef::Has(tree) => Some(refs(tree, &def.address)),
+        ForDef::Has(tree) => Some(refs(tree, &def.address, &def.path)),
         _ => None,
     };
     let dependency_half = half.json(lang.name);
@@ -172,6 +175,7 @@ pub fn run(
             def,
             normalized,
             lineage,
+            covered: refs.as_ref().map(|r| r.covered),
             meaning: refs.as_ref().map(|r| r.meaning.clone()),
             uses: refs.as_ref().map(|r| r.uses.clone()),
             uses_outside: refs.as_ref().map(|r| r.uses_outside.clone()),
@@ -184,7 +188,11 @@ pub fn run(
         })?);
     }
     let line = half.line();
-    let mut out = show_human(
+    let mut out = match &half {
+        ForDef::Has(tree) => note(at, tree).unwrap_or_default(),
+        _ => String::new(),
+    };
+    out += &show_human(
         &def,
         &normalized,
         lineage.as_deref(),
@@ -194,8 +202,9 @@ pub fn run(
     Ok(out)
 }
 
-/// What the definition at `address`, which `tree` has, refers to and what refers to it.
-fn refs(tree: &TreeDeps, address: &str) -> ShowRefs {
+/// What the definition at `address`, which `tree` has, refers to and what refers to it,
+/// and whether its file, `path`, is covered.
+fn refs(tree: &TreeDeps, address: &str, path: &str) -> ShowRefs {
     let g = &tree.graph;
     let id = g.id(address).expect("the half has the definition") as usize;
     let addresses = |ids: &[DefId]| -> Vec<String> {
@@ -217,6 +226,7 @@ fn refs(tree: &TreeDeps, address: &str) -> ShowRefs {
         unresolved: g.names[id].unresolved,
         distrusted: g.names[id].distrusted,
         recovered: g.names[id].recovered,
+        covered: !tree.not_covered.iter().any(|f| f.path == path),
     }
 }
 

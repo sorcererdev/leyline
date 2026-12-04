@@ -233,7 +233,7 @@ fn ends(
         .into_values()
         .map(|l| {
             let mut ask = |commit, revision| {
-                let half = language_half(env, &mut deps, commit, l, args, renames)?;
+                let half = language_half(env, &mut deps, commit, l, args, renames, &[], None)?;
                 needed(l.name, revision, Without::NoDeps, half)
             };
             let both = match (at_from.contains_key(l.name), at_to.contains_key(l.name)) {

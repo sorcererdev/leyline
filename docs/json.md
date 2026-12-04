@@ -98,6 +98,9 @@ before `normalized`), then:
 Then what the dependency half of the definition's language at the revision says of it
 (see `diff` below), each `null` when the half is not there:
 
+- `covered`: present only when the half is there: `false` when the definition's file is
+  one the indexer was not shown (see `files_not_covered` under `diff` below), and then
+  `uses` and `used_by` are what was found and may be missing some; else `true`.
 - `meaning`: its `meaning` hash, 64 hex digits.
 - `uses`: the addresses of the definitions it refers to (a class is followed by its
   `__init__` and `__new__` when it has them), in byte order.
@@ -129,6 +132,7 @@ Then what the dependency half of the definition's language at the revision says 
 {
   "...": "the fields above",
   "lineage": null,
+  "covered": true,
   "meaning": "<64 hex>",
   "uses": ["src/a.py:Box", "src/a.py:Box.__init__"],
   "uses_outside": ["python-stdlib builtins/print()."],
@@ -147,7 +151,8 @@ Then what the dependency half of the definition's language at the revision says 
     "names": 13,
     "unresolved": 6,
     "distrusted": 0,
-    "recovered": 0
+    "recovered": 0,
+    "files_not_covered": []
   }
 }
 ```
@@ -158,11 +163,18 @@ outside symbols) and `used by`, one per line under the label, `-` when none, the
 `distrusted` is not 0; when `recovered` is not 0, `, 1 resolved by the engine` follows
 (`names     5, 1 not resolved, 1 resolved by the engine`, or `names     5, 2 not
 resolved (1 by another name), 1 resolved by the engine`), outside the brackets, which
-qualify the unresolved count. When the half is not there, one line instead:
+qualify the unresolved count. For a definition in a file the indexer was not shown,
+`uses` and `used by` each begin `incomplete: the file is not covered by the dependency
+half` beside the label, with what was found, if anything, under it, and no `-`. When
+the half is not there, one line instead:
 `dependencies: not stored for this commit; run montjoie show --deps, or montjoie index
 --deps REV`, or `dependencies: <reason>` for any other reason. The last line, after the
 normalised text, is the language's `Dependencies:` line as `diff` writes it, whether the
-half is there or not. A definition the half of its commit does not have is
+half is there or not. When the half shown has files not covered, the first line,
+before `address`, is
+`Not covered by the dependency half at <revision as written>: <paths>. What their
+definitions use is not known, and uses of them may be missing.`, the paths separated by
+`, ` (text only; the JSON has `files_not_covered`). A definition the half of its commit does not have is
 `unavailable` with the reason `the definition is not in the dependency half of its
 commit`, its fields from `meaning` to `recovered` `null`; the command still succeeds.
 `--indexer-budget SECONDS` is as for `diff`.
@@ -173,7 +185,7 @@ commit`, its fields from `meaning` to `recovered` `null`; the command still succ
 `skeleton`; the first tier that matches anything decides. Matching nothing or several
 definitions exits with code 2 and writes nothing to stdout.
 
-## `montjoie index [REV...] [--deps] [--indexer-budget SECONDS] --json`
+## `montjoie index [REV...] [--deps [--retry]] [--indexer-budget SECONDS] --json`
 
 Indexes the history reachable from the revisions (`HEAD` when none is given) and writes
 one object; the same counts go to stderr as `indexed history: N commits (P processed, D
@@ -222,7 +234,10 @@ without `--deps`:
           "names": 14870,
           "unresolved": 1204,
           "distrusted": 31,
-          "recovered": 0
+          "recovered": 0,
+          "files_not_covered": [
+            { "path": "tests/model_enums/tests.py", "why": "Error: Debug Failure. False expression." }
+          ]
         }
       ]
     }
@@ -234,9 +249,20 @@ without `--deps`:
 commit. Without `--json`, stdout then has one line per revision and language, the
 revision as given first:
 `HEAD: Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not
-resolved, 31 of them because the index pointed at a definition of another name.` (the
-end from `, 31 of them` only when `distrusted` is not 0; and, when `recovered` is not 0,
-`; 712 resolved by the engine where the index was wrong` before the full stop).
+resolved, 31 of them because the index pointed at a definition of another name; 1 file
+not covered.` (the end from `, 31 of them` only when `distrusted` is not 0; when
+`recovered` is not 0, `; 712 resolved by the engine where the index was wrong`; then,
+when there are files not covered, `; 1 file not covered` or `; 3 files not covered`,
+before the full stop). A revision whose halves have files not covered has its lines
+preceded by one line per language, `Not covered by the dependency half at HEAD:
+tests/model_enums/tests.py. What their definitions use is not known, and uses of them
+may be missing.` (text only). After a run of the indexer that failed or left a file out,
+stderr says where its error output is kept: `The indexer's error output is in
+errors-<tree id>.txt beside the dependency file.`
+
+`--retry`, which needs `--deps` (exit code 2 without it), first forgets the failures
+remembered for the tree of each revision named (see `diff` below), in each language
+with an indexer, whatever was left out, so that the indexer runs again.
 
 ## `montjoie lineage TARGET [--at REV] [--all] --json`
 
@@ -340,9 +366,12 @@ montjoie: the dependency half cannot be had for <language> at <revision as writt
 ``Run `montjoie setup`, or …`` when the indexer is not installed; `Correct or unset
 <PROGRAM_ENV>, or …` when its variable names something that cannot be run; `Install
 <program> or set <PROGRAM_ENV>, or …` when a helper (or an indexer with no setup recipe)
-is not found; `Raise --indexer-budget, or …` when the indexer ran past its budget; for
-any other reason, only the way to go without, capitalised (`Pass --no-deps to compare
-without it.`). What was done before stays: the indexed history, and the half of an end
+is not found; `Raise --indexer-budget, or …` when the indexer ran past its budget, now
+or when it last ran on the tree; `Add them to .montjoie/ignore, or …` (`Add it to` for
+one file) when the indexer could not analyse files that could not be left out;
+``Run `montjoie index --deps --retry <revision as written>` to run it again, or …`` when
+it failed when it last ran on the tree; for any other reason, only the way to go
+without, capitalised (`Pass --no-deps to compare without it.`). What was done before stays: the indexed history, and the half of an end
 already kept. With `--no-deps` the JSON is as below with `skipped`; the text begins with
 the line `Without the dependency half (--no-deps): changes through a dependency are not
 looked for.`
@@ -412,7 +441,8 @@ looked for.`
         "names": 14870,
         "unresolved": 1204,
         "distrusted": 31,
-        "recovered": 0
+        "recovered": 0,
+        "files_not_covered": []
       }
     ]
   },
@@ -507,7 +537,8 @@ which no definition is in any list.
 `dependency_half` says, for each language with a file at `A` or at `B` (in name order),
 whether what each name refers to is known at both ends: what an indexer said about the
 tree, run on an exported copy of its source files and kept beside the store (design
-8.2, 8.6). Every key is always present, `null` where it does not apply:
+8.2, 8.6). Every key but `files_not_covered` is always present, `null` where it does
+not apply:
 
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end
   that has not, `A` first: `none` (the language has no indexer) or `skipped`
@@ -521,7 +552,12 @@ tree, run on an exported copy of its source files and kept beside the store (des
   (the indexer, which `montjoie setup` installs, is not found); `<program> was not
   found` (a helper, or an indexer with no setup recipe);
   `<indexer> failed: <the last line of its error output>`;
-  `<indexer> took longer than <n> s (--indexer-budget)`; when a file took longer than
+  `<indexer> took longer than <n> s (--indexer-budget)`; `<indexer> could not analyse
+  more than 5 files (<the six files>)`; `<indexer> could not analyse <what it named>,
+  which is not a file of the export`; `<indexer> failed when it last ran on this tree:
+  <the reason it gave>` or `<indexer> took longer than <n> s when it last ran on this
+  tree (--indexer-budget)` (a failure is remembered, and the indexer is not run again on
+  that tree until `index --deps --retry`, or, for one over its budget, a larger budget); when a file took longer than
   `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
   .montjoie/ignore, or raise --file-budget`, or, when the file is not known, `the
   definitions took longer than <n> s to analyse; raise --file-budget`; `not stored for
@@ -561,6 +597,14 @@ tree, run on an exported copy of its source files and kept beside the store (des
   refers to what was found and is counted here, in `names` and in neither `unresolved`
   nor `distrusted`
   ([`design/2026-11-17-star-reexports.md`](design/2026-11-17-star-reexports.md)).
+- `files_not_covered`: present only when `ok`: the files the engine reads that the
+  indexer was not shown, each `{"path", "why"}`, in the order found, `[]` when it was
+  shown them all. When the indexer names, in its error output, a file it could not
+  analyse, the engine leaves that file out and runs it again, at most five times for a
+  tree, a line on stderr saying so before each further run (`scip-python could not
+  analyse tests/model_enums/tests.py; running it again without that file…`); `why` is
+  the line its error output gave. What the definitions of such a file use is not known,
+  and uses of them may be missing.
 
 `through_dependency` is `null` unless some language is `ok`. Then it lists, in the
 languages that are, the definitions **changed through a dependency**: a definition of

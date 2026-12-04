@@ -1,5 +1,6 @@
 //! The shapes written to stdout: JSON structs (field order is the contract) and human lines.
 
+use montjoie_deps::NotCovered;
 use montjoie_history::DefAt;
 use montjoie_lang::address;
 use serde::Serialize;
@@ -66,6 +67,10 @@ pub struct ShowJson {
     pub normalized: String,
     /// The lineage's 32 hex digits; null when the history is not indexed.
     pub lineage: Option<String>,
+    /// Whether the indexer was shown the definition's file: present only when the
+    /// dependency half is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covered: Option<bool>,
     /// From here to `recovered`: null unless the dependency half is there.
     pub meaning: Option<String>,
     pub uses: Option<Vec<String>>,
@@ -97,6 +102,9 @@ pub struct ShowRefs {
     pub distrusted: u32,
     /// Of `names`, how many the engine resolved itself where the index was wrong.
     pub recovered: u32,
+    /// Whether the indexer was shown the definition's file: when not, `uses` and
+    /// `used_by` are what was found, and may be missing some.
+    pub covered: bool,
 }
 
 #[derive(Serialize)]
@@ -212,6 +220,26 @@ pub struct DepLanguageJson {
     pub unresolved: Option<u64>,
     pub distrusted: Option<u64>,
     pub recovered: Option<u64>,
+    /// The files the indexer was not shown, in the order recorded: present only when
+    /// `ok`, and then empty when the tree is covered whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_not_covered: Option<Vec<NotCoveredJson>>,
+}
+
+/// A file the engine reads that the indexer was not shown, and why.
+#[derive(Serialize)]
+pub struct NotCoveredJson {
+    pub path: String,
+    pub why: String,
+}
+
+impl From<&NotCovered> for NotCoveredJson {
+    fn from(file: &NotCovered) -> NotCoveredJson {
+        NotCoveredJson {
+            path: file.path.clone(),
+            why: file.why.clone(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -421,10 +449,14 @@ pub fn defs_table(defs: &[&DefAt]) -> String {
     out
 }
 
+/// What heads `show`'s `uses` and `used by` for a definition in a file the indexer was
+/// not shown, before what was found.
+const INCOMPLETE: &str = "incomplete: the file is not covered by the dependency half";
+
 /// The `show` fields (the lineage as its short id, or `-`); what it uses (definitions,
-/// then outside symbols), what uses it, one per line, `-` when none, and its names,
-/// when `refs` holds them, else the one line it holds; then the normalised text
-/// indented two spaces.
+/// then outside symbols), what uses it, one per line, `-` when none, each headed by
+/// [`INCOMPLETE`] when its file is not covered, and its names, when `refs` holds them,
+/// else the one line it holds; then the normalised text indented two spaces.
 pub fn show_human(
     d: &DefJson,
     normalized: &str,
@@ -452,8 +484,14 @@ pub fn show_human(
         Ok(r) => {
             field("meaning", &r.meaning);
             let uses: Vec<&String> = r.uses.iter().chain(&r.uses_outside).collect();
-            list(&mut out, "uses", &uses);
-            list(&mut out, "used by", &r.used_by.iter().collect::<Vec<_>>());
+            let head = (!r.covered).then_some(INCOMPLETE);
+            list(&mut out, "uses", head, &uses);
+            list(
+                &mut out,
+                "used by",
+                head,
+                &r.used_by.iter().collect::<Vec<_>>(),
+            );
             out.push_str(&format!(
                 "{:<10}{}, {} not resolved{}\n",
                 "names",
@@ -489,16 +527,17 @@ fn names_notes(distrusted: u32, recovered: u32) -> String {
 }
 
 /// A field whose values go one per line, the first beside the label and the others
-/// under it; `-` when there is none.
-fn list(out: &mut String, label: &str, values: &[&String]) {
-    match values.split_first() {
-        None => out.push_str(&format!("{label:<10}-\n")),
-        Some((first, rest)) => {
-            out.push_str(&format!("{label:<10}{}\n", clean(first)));
-            for v in rest {
-                out.push_str(&format!("{:<10}{}\n", "", clean(v)));
-            }
-        }
+/// under it; `-` when there is none. With a `head`, the head is beside the label and
+/// every value under it, and nothing stands for none.
+fn list(out: &mut String, label: &str, head: Option<&str>, values: &[&String]) {
+    let (first, rest) = match (head, values.split_first()) {
+        (Some(head), _) => (head.to_string(), values),
+        (None, None) => ("-".to_string(), values),
+        (None, Some((first, rest))) => (clean(first), rest),
+    };
+    out.push_str(&format!("{label:<10}{first}\n"));
+    for v in rest {
+        out.push_str(&format!("{:<10}{}\n", "", clean(v)));
     }
 }
 
