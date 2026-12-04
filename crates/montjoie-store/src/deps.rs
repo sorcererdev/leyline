@@ -19,18 +19,27 @@ pub struct DepsKey {
     pub config: [u8; 32],
 }
 
-/// The cache of what indexers said, by position, as encoded bytes.
+/// The cache of what indexers said, by position, as encoded bytes, and of the runs that
+/// failed, as bytes the store does not read.
 pub trait DepsStore {
     /// The bytes stored under `key`, if any.
     fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError>;
-    /// The first entry for a key is kept.
+    /// The first entry for a key is kept. Any failure stored for the key is removed in
+    /// the same transaction.
     fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError>;
+    /// The failure stored under `key`, if any.
+    fn failure(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError>;
+    /// The last failure written for a key is kept.
+    fn put_failure(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError>;
+    /// Removes every failure of `tree` under `language`, whatever the rest of its key,
+    /// and says how many there were.
+    fn forget_failures(&mut self, tree: &Oid, language: &str) -> Result<u64, StoreError>;
     /// The file's name without its directory, as errors name it: never an absolute
     /// path, which must not reach an output that can be compared between machines.
     fn file_name(&self) -> String;
 }
 
 /// The dependency file's schema version. A file with any other version is deleted and
-/// created again. It moves with any change to the table of `sqlite_deps.rs` or to what
-/// its bytes hold.
-pub const DEPS_SCHEMA_VERSION: u32 = 1;
+/// created again. It moves with any change to the tables of `sqlite_deps.rs` or to what
+/// their bytes hold.
+pub const DEPS_SCHEMA_VERSION: u32 = 2;

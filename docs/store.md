@@ -103,7 +103,7 @@ in place of its own (`.git/montjoie/store.deps.db`; beside the file `--store PAT
 names, the same: `x/store.db` gives `x/store.deps.db`). It holds what an indexer said
 about a tree (design 8.6), and nothing derived from it.
 
-Its one table, `positions`, has a row for each tree indexed under each language: for
+Its first table, `positions`, has a row for each tree indexed under each language: for
 each file the index has a document for, each name's byte range and what the index says
 it is, encoded as bytes. The key of a row is the commit's root tree id, the language,
 the indexer's name and the version it gives, the mode it was run in (`isolated`), and
@@ -111,13 +111,19 @@ the fingerprint of the language's `deps.toml` hashed with the version of what th
 computes from an index (`POSITIONS_VERSION`, now 1). Two commits with the same tree share a
 row. The first row stored for a key is kept.
 
+Its second table, `failures`, has the same key and a row for each key whose last run
+failed: the bytes of what the run said, which the file does not read. The last row
+stored for a key is kept, and storing a key's `positions` row removes its `failures`
+row in the same transaction. The failures of a tree under a language can be forgotten
+all at once, whatever the rest of their key.
+
 What the index says depends on the tree and the indexer alone, so only a change to that
 key costs an indexer run. The graph of references and the `meaning` of each definition
 depend also on the ignore set and the size limit, which decide the files the engine
 reads; they are derived again on every command and never stored. A failed run stores
 nothing, and the next command runs the indexer again.
 
-The file has its own `application_id` and schema version (`PRAGMA user_version`, now 1).
+The file has its own `application_id` and schema version (`PRAGMA user_version`, now 2).
 When its version is not the engine's, it is deleted and created again; a database that
 is not a dependency file is never touched: the dependency half cannot be had, and a
 command that needs it fails, saying why ([`json.md`](json.md), `diff`). Nothing that rebuilds the

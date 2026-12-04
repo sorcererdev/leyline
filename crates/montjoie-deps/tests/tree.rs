@@ -18,7 +18,7 @@ use montjoie_deps::{
 };
 use montjoie_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use montjoie_lang::Renames;
-use montjoie_store::{DepsKey, DepsStore, SqliteDepsStore, StoreError};
+use montjoie_store::{DepsKey, DepsStore, Oid, SqliteDepsStore, StoreError};
 use montjoie_testkit::{TestRepo, fake_indexer};
 
 use common::python;
@@ -834,6 +834,18 @@ impl DepsStore for Unwritable {
     }
 
     fn put_positions(&mut self, _: &DepsKey, _: &[u8]) -> Result<(), StoreError> {
+        Err(StoreError::Invalid("refused by the test".to_string()))
+    }
+
+    fn failure(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        self.0.failure(key)
+    }
+
+    fn put_failure(&mut self, _: &DepsKey, _: &[u8]) -> Result<(), StoreError> {
+        Err(StoreError::Invalid("refused by the test".to_string()))
+    }
+
+    fn forget_failures(&mut self, _: &Oid, _: &str) -> Result<u64, StoreError> {
         Err(StoreError::Invalid("refused by the test".to_string()))
     }
 
