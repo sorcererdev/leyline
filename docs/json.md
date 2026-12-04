@@ -442,7 +442,8 @@ looked for.`
         "unresolved": 1204,
         "distrusted": 31,
         "recovered": 0,
-        "files_not_covered": []
+        "files_not_covered": [],
+        "files_not_covered_from": []
       }
     ]
   },
@@ -537,8 +538,8 @@ which no definition is in any list.
 `dependency_half` says, for each language with a file at `A` or at `B` (in name order),
 whether what each name refers to is known at both ends: what an indexer said about the
 tree, run on an exported copy of its source files and kept beside the store (design
-8.2, 8.6). Every key but `files_not_covered` is always present, `null` where it does
-not apply:
+8.2, 8.6). Every key but `files_not_covered` and `files_not_covered_from` is always
+present, `null` where it does not apply:
 
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end
   that has not, `A` first: `none` (the language has no indexer) or `skipped`
@@ -604,7 +605,22 @@ not apply:
   tree, a line on stderr saying so before each further run (`scip-python could not
   analyse tests/model_enums/tests.py; running it again without that file…`); `why` is
   the line its error output gave. What the definitions of such a file use is not known,
-  and uses of them may be missing.
+  and uses of them may be missing. The entry describes `B`, so these are `B`'s.
+- `files_not_covered_from`: present only when `ok`: the same for `A`. The two ends leave
+  out the same files: a file not covered at one end that the other holds and covers is
+  left out of the other too, the indexer running once more for it (`running scip-python
+  on <first 12 hex digits of the commit> again without <paths>, which is not covered at
+  <the other revision as written>…` on stderr first), with the `why` `left out to match
+  the other revision`. That run can itself name a file, so this is done again while
+  some file is not even, each end being asked again at most twice. A file at one end
+  only is never left out of the other, and files are compared by path. When the two ends
+  cannot be brought to leave out the same files (an end asked again twice, or a run
+  asked this way failing), the command fails with `montjoie: the dependency half cannot
+  be had for <language> at <A as written> and <B as written>: the two revisions cannot
+  be brought to leave out the same files (<the files not covered at either end, sorted,
+  separated by ", ">).` and the advice `Add them to .montjoie/ignore, or pass --no-deps
+  to compare without it.`; a failure of the dependency file or the dependency directory
+  in such a run is reported as for the first run, naming the end it was for.
 
 `through_dependency` is `null` unless some language is `ok`. Then it lists, in the
 languages that are, the definitions **changed through a dependency**: a definition of
@@ -667,6 +683,14 @@ the full stop, after the clause about another name when there is one:
 ```
 Dependencies: python by scip-python 0.6.8, isolated; 4,998 of 24,750 names not resolved; 712 resolved by the engine where the index was wrong.
 ```
+
+Then, when `B` has files not covered, `; 1 file not covered` or `; 3 files not covered`
+(the count of `files_not_covered`, `B`'s), before the full stop. Where `--no-deps` would
+put its line, the text begins with one line for each language and end that has files
+not covered, `A`'s first: `Not covered by the dependency half at <revision as written>:
+<paths>. What their definitions use is not known, and uses of them may be missing.`,
+the paths separated by `, ` in the order of `files_not_covered_from` or
+`files_not_covered`.
 
 While an indexer runs, which can take tens of seconds, stderr says so first:
 `running scip-python on <first 12 hex digits of the commit>…`. Nothing is printed when

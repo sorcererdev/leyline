@@ -224,6 +224,10 @@ pub struct DepLanguageJson {
     /// `ok`, and then empty when the tree is covered whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files_not_covered: Option<Vec<NotCoveredJson>>,
+    /// In `diff`, whose entry describes the revision compared to, the same for the
+    /// revision compared from: present only when `ok`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_not_covered_from: Option<Vec<NotCoveredJson>>,
 }
 
 /// A file the engine reads that the indexer was not shown, and why.

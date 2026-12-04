@@ -175,7 +175,12 @@ pub fn needed(
 
 /// The failure of a command that needs the half of `language` at `revision` and cannot
 /// have it for `why`: what and why, then one line of what to do (setup design, 6.1).
-fn cannot_be_had(language: &str, revision: &str, why: &Unavailable, without: Without) -> Failure {
+pub fn cannot_be_had(
+    language: &str,
+    revision: &str,
+    why: &Unavailable,
+    without: Without,
+) -> Failure {
     Failure {
         code: 1,
         message: format!(
@@ -362,6 +367,7 @@ pub fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
         distrusted: Some(u64::from(deps.graph.distrusted)),
         recovered: Some(u64::from(deps.graph.recovered)),
         files_not_covered: Some(deps.not_covered.iter().map(NotCoveredJson::from).collect()),
+        files_not_covered_from: None,
     }
 }
 
@@ -384,6 +390,7 @@ pub fn without_json(language: &str, status: &str, reason: String) -> DepLanguage
         distrusted: None,
         recovered: None,
         files_not_covered: None,
+        files_not_covered_from: None,
     }
 }
 
@@ -451,6 +458,7 @@ mod tests {
             distrusted: Some(distrusted),
             recovered: Some(recovered),
             files_not_covered: Some(Vec::new()),
+            files_not_covered_from: None,
         }
     }
 

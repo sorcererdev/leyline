@@ -1,19 +1,21 @@
 //! `montjoie diff`.
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
-use montjoie_deps::{Affected, Through, TreeDeps, Unavailable, through_dependency};
+use montjoie_deps::{Affected, Through, TreeDeps, Unavailable, config_of, through_dependency};
 use montjoie_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff};
+use montjoie_lang::{Language, Renames};
 use montjoie_store::EventKind;
 
 use crate::deps::{
-    DepsArgs, DepsFile, Without, human_line, language_half, languages_at, needed, ok_json, skipped,
-    unavailable_json,
+    DepsArgs, DepsFile, Without, cannot_be_had, human_line, language_half, languages_at, needed,
+    note, ok_json, skipped, unavailable_json,
 };
 use crate::index::index_revs;
 use crate::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson, MovedJson,
-    ReorderedJson, ThroughJson, UnattributedJson, UpdatedJson, clean, json,
+    NotCoveredJson, ReorderedJson, ThroughJson, UnattributedJson, UpdatedJson, clean, json,
 };
 use crate::{Env, Failure};
 
@@ -124,21 +126,19 @@ fn through_section(out: &mut String, t: &Through, all: bool) {
 const WITHOUT_LINE: &str =
     "Without the dependency half (--no-deps): changes through a dependency are not looked for.\n";
 
-/// The diff in text; `no_deps` begins it with [`WITHOUT_LINE`].
+/// The diff in text, begun by `first`: [`WITHOUT_LINE`] under `--no-deps`, else the
+/// notes of the files not covered, if any.
 fn human(
     d: &SemanticDiff,
     all: bool,
-    no_deps: bool,
+    first: &str,
     languages: &[DepLanguageJson],
     through: Option<&Through>,
 ) -> String {
     let bare = |list: &[String]| -> Vec<(String, Option<String>)> {
         list.iter().map(|a| (a.clone(), None)).collect()
     };
-    let mut out = String::new();
-    if no_deps {
-        out.push_str(WITHOUT_LINE);
-    }
+    let mut out = first.to_string();
     section(&mut out, "Added", &bare(&d.added));
     section(&mut out, "Removed", &bare(&d.removed));
     let changed: Vec<_> = d
@@ -208,7 +208,9 @@ type Ends = Vec<(&'static str, Result<(TreeDeps, TreeDeps), Unavailable>)>;
 /// language is not asked either: it is an empty half, with the other end's indexer.
 /// The half is needed: the first end, in that order, whose half cannot be had fails the
 /// command, naming its revision as written (`a` or `b`), and nothing more is asked.
-/// Without `args` (`--no-deps`), nothing is asked and the dependency file is not opened.
+/// When both ends have a file of the language, they are then brought to leave out the
+/// same files ([`even`]). Without `args` (`--no-deps`), nothing is asked and the
+/// dependency file is not opened.
 fn ends(
     env: &Env,
     (from, a): (&CommitId, &str),
@@ -239,7 +241,13 @@ fn ends(
             let both = match (at_from.contains_key(l.name), at_to.contains_key(l.name)) {
                 (true, true) => match ask(from, a)? {
                     Err(why) => Err(why),
-                    Ok(at_from) => ask(to, b)?.map(|at_to| (at_from, at_to)),
+                    Ok(at_from) => match ask(to, b)? {
+                        Err(why) => Err(why),
+                        Ok(at_to) => {
+                            let ends = [(from, a, at_from), (to, b, at_to)];
+                            Ok(even(env, &mut deps, l, args, renames, ends)?)
+                        }
+                    },
                 },
                 (true, false) => ask(from, a)?.map(|at_from| {
                     let at_to = empty(&at_from);
@@ -252,17 +260,167 @@ fn ends(
         .collect()
 }
 
+/// The why of a file a `diff` leaves out of one end because it is not covered at the
+/// other (indexer-failures design, 6.5).
+const TO_MATCH: &str = "left out to match the other revision";
+
+/// How many times `diff` asks an end again to leave out the files of [`uneven`].
+const ASKED_AGAIN: usize = 2;
+
+/// The files `covers` holds and covers that `other` lists as not covered: those to ask
+/// `covers`'s end again to leave out. A file `covers` does not hold is never one.
+fn uneven(covers: &TreeDeps, other: &TreeDeps) -> BTreeSet<String> {
+    let held: BTreeSet<&str> = covers.files.iter().map(|(path, _)| path.as_str()).collect();
+    let not_covered: BTreeSet<&str> = covers.not_covered.iter().map(|f| f.path.as_str()).collect();
+    other
+        .not_covered
+        .iter()
+        .map(|f| f.path.as_str())
+        .filter(|path| held.contains(path) && !not_covered.contains(path))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The two halves of `language`, `from`'s and `to`'s, each given with its commit and
+/// its revision as written, brought to leave out the same files (indexer-failures
+/// design, 6.5). While a file is [`uneven`], each end that covers some is asked again
+/// with them left out too, besides those it was last asked to leave out, each with the
+/// why [`TO_MATCH`], a line on stderr saying so before the indexer runs. An end is asked
+/// again at most [`ASKED_AGAIN`] times. When a file is still uneven and no end can be
+/// asked again, or an ask fails for any reason but the engine's own (the dependency
+/// file, the dependency directory, which fail as they would for the first ask), the
+/// command fails, naming the files not covered at either end.
+fn even(
+    env: &Env,
+    deps: &mut DepsFile,
+    language: &'static Language,
+    args: &DepsArgs,
+    renames: Option<&Renames>,
+    ends: [(&CommitId, &str, TreeDeps); 2],
+) -> Result<(TreeDeps, TreeDeps), Failure> {
+    let Some(config) = config_of(language) else {
+        let [(_, _, at_from), (_, _, at_to)] = ends;
+        return Ok((at_from, at_to));
+    };
+    let revisions = [ends[0].1, ends[1].1];
+    let mut halves = ends.map(|(commit, _, half)| (commit, half));
+    let mut leave_out: [Vec<(String, String)>; 2] = [Vec::new(), Vec::new()];
+    let mut asked = [0; 2];
+    loop {
+        let uneven = [
+            uneven(&halves[0].1, &halves[1].1),
+            uneven(&halves[1].1, &halves[0].1),
+        ];
+        if uneven.iter().all(BTreeSet::is_empty) {
+            let [(_, at_from), (_, at_to)] = halves;
+            return Ok((at_from, at_to));
+        }
+        let mut asked_now = false;
+        for end in 0..2 {
+            if uneven[end].is_empty() || asked[end] == ASKED_AGAIN {
+                continue;
+            }
+            asked[end] += 1;
+            asked_now = true;
+            leave_out[end].extend(
+                uneven[end]
+                    .iter()
+                    .map(|path| (path.clone(), TO_MATCH.to_string())),
+            );
+            let (commit, half) = &mut halves[end];
+            let hex = commit.0.to_hex();
+            let running = format!(
+                "running {} on {} again without {}, which is not covered at {}…",
+                config.indexer,
+                &hex[..12.min(hex.len())],
+                uneven[end].iter().cloned().collect::<Vec<_>>().join(", "),
+                revisions[1 - end],
+            );
+            let again = language_half(
+                env,
+                deps,
+                commit,
+                language,
+                args,
+                renames,
+                &leave_out[end],
+                Some(&running),
+            )?;
+            match again {
+                Ok(again) => *half = again,
+                Err(why @ (Unavailable::Local { .. } | Unavailable::Store { .. })) => {
+                    return Err(cannot_be_had(
+                        language.name,
+                        revisions[end],
+                        &why,
+                        Without::NoDeps,
+                    ));
+                }
+                Err(_) => return Err(never_even(language, revisions, &halves)),
+            }
+        }
+        if !asked_now {
+            return Err(never_even(language, revisions, &halves));
+        }
+    }
+}
+
+/// The failure of a `diff` whose two ends cannot be brought to leave out the same files
+/// of `language`: the revisions as written, then the files not covered at either half.
+fn never_even(
+    language: &Language,
+    [a, b]: [&str; 2],
+    halves: &[(&CommitId, TreeDeps); 2],
+) -> Failure {
+    let paths: BTreeSet<&str> = halves
+        .iter()
+        .flat_map(|(_, half)| half.not_covered.iter().map(|f| f.path.as_str()))
+        .collect();
+    let paths: Vec<String> = paths.into_iter().map(clean).collect();
+    Failure {
+        code: 1,
+        message: format!(
+            "montjoie: the dependency half cannot be had for {} at {} and {}: the two \
+             revisions cannot be brought to leave out the same files ({}).\n\
+             Add them to .montjoie/ignore, or pass --no-deps to compare without it.",
+            clean(language.name),
+            clean(a),
+            clean(b),
+            paths.join(", "),
+        ),
+    }
+}
+
 /// The JSON entry of a language of the diff: `ok` with the second end's indexer and
-/// totals when both ends have the half, else the status and reason of the first end
-/// that has not.
+/// totals when both ends have the half, and the files not covered at the first end
+/// besides, else the status and reason of the first end that has not.
 fn diff_language_json(
     language: &str,
     both: &Result<(TreeDeps, TreeDeps), Unavailable>,
 ) -> DepLanguageJson {
     match both {
-        Ok((_, at_to)) => ok_json(language, at_to),
+        Ok((at_from, at_to)) => DepLanguageJson {
+            files_not_covered_from: Some(
+                at_from
+                    .not_covered
+                    .iter()
+                    .map(NotCoveredJson::from)
+                    .collect(),
+            ),
+            ..ok_json(language, at_to)
+        },
         Err(why) => unavailable_json(language, why),
     }
+}
+
+/// The notes that begin the text of a diff: for each language with the half at both
+/// ends, one line for each end with files not covered, `a`'s first.
+fn notes(ends: &Ends, a: &str, b: &str) -> String {
+    ends.iter()
+        .filter_map(|(_, both)| both.as_ref().ok())
+        .flat_map(|(at_from, at_to)| [note(a, at_from), note(b, at_to)])
+        .flatten()
+        .collect()
 }
 
 /// What changed through a dependency in every language with the half at both ends,
@@ -349,7 +507,11 @@ pub fn run(
         .collect();
     let through = through(&ends, &d);
     if !as_json {
-        return Ok(human(&d, all, deps.is_none(), &languages, through.as_ref()));
+        let first = match deps {
+            None => WITHOUT_LINE.to_string(),
+            Some(_) => notes(&ends, a, b),
+        };
+        return Ok(human(&d, all, &first, &languages, through.as_ref()));
     }
     Ok(json(&DiffJson {
         from: from.0.to_hex(),
