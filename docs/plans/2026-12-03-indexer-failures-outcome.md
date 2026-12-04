@@ -58,8 +58,8 @@ the language-neutral check are clean.
 
 ## What the build changed in the design
 
-Three amendments, marked in the design (6.4, 6.6, 6.8). They are the builder's rulings
-and wait for the owner's word with the merge.
+Three amendments, marked in the design (6.4, 6.6, 6.8). They were the builder's
+rulings; the owner confirmed them with the merge, 4 December 2026.
 
 1. **6.4: the ignored files and the files left out by request are hashed as two
    lists.** As designed, an ignored file and an asked-for file gave one key, but only
@@ -94,7 +94,7 @@ and wait for the owner's word with the merge.
 
 ## Left for the owner
 
-The three amendments above, to confirm or to change.
+Nothing: the three amendments were confirmed with the merge.
 
 ## Rulings made during the build
 

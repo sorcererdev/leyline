@@ -1,6 +1,6 @@
 # A file the indexer cannot analyse
 
-Status: approved by the owner, 3 December 2026. The plan is `docs/plans/2026-12-03-indexer-failures.md`. Amended in three places by the final review of the build, 4 December 2026 (6.4, 6.6, 6.8, each marked); the amendments are the builder's rulings, for the owner to confirm with the merge.
+Status: approved by the owner, 3 December 2026. The plan is `docs/plans/2026-12-03-indexer-failures.md`. Amended in three places by the final review of the build, 4 December 2026 (6.4, 6.6, 6.8, each marked); the amendments were the builder's rulings, and the owner confirmed them with the merge, 4 December 2026.
 
 What the engine does when the indexer of the dependency half fails on one file of a
 tree. It changes, in `docs/design/2026-11-17-engine-m1-part3-dependency-half.md`

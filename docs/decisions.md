@@ -191,10 +191,8 @@ on one file (three defects found on Django 5.1).
 - **All four bars were met** with the real indexer, on Django 5.1, httpx and a
   582-file Django project.
 - **Three amendments to the approved design were made during the build** (6.4, 6.6,
-  6.8) and wait for the owner's word.
+  6.8); the owner confirmed them with the merge.
 - The result: `docs/plans/2026-12-03-indexer-failures-outcome.md`.
-
-Waiting for the owner, from that outcome: the three amendments.
 
 ## Proposed, not yet confirmed
 
