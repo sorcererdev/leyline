@@ -2,7 +2,8 @@
 
 Design, 3 December 2026. Status: **approved** by the owner on 3 December, then
 **amended after the measurement of section 8**; the amendment (section 15, and the
-passages it names) awaits the owner's approval. Written in a side session.
+passages it names) was **approved** by the owner on 4 December. Written in a side
+session.
 
 ## 1. Why
 
@@ -287,9 +288,9 @@ counted and reported, it is in no bar ("every true item" in bar 1 does not inclu
 it), and the place that passed or assigned `T` is a true item like any other.
 `carried` is a fourth value of a place's verdict in the key's files, set by the key's
 writer; the exam's question text states the rule, so that a reader and the engine
-answer the same question. The engine never says `carried`. Once this amendment is
-approved, the new key's two places are marked so and its question text gains the
-rule; the two owners leave that question's answer.
+answer the same question. The engine never says `carried`. On 4 December, with the
+amendment approved, the new key's two places were marked so and its question text
+gained the rule; the two owners left that question's answer.
 
 **Keys written blind**, before the code: the three existing keys, and a new one of 20
 "who uses" questions on Django whose targets have common names and are often called on
@@ -422,7 +423,7 @@ with incomplete answers, no more false items than reading. The arm's prompt says
 risk table's "checked with a tracer where possible" are stale, by the design's author:
 section 8 stands, and no tracer is used.
 
-## 15. What the measurement changed (3 December, awaiting approval)
+## 15. What the measurement changed (3 December; approved 4 December)
 
 The measurement of section 8 was run before the build, and by its rule the design came
 back: a true item fell in no list. The numbers are in section 8 and in
@@ -446,3 +447,21 @@ most of the true users, three quarters of it true, saves a model anything over
 reading. The measurement says the engine is never wrong on those questions and
 settles little.
 
+**The first model runs** (4 December, one run per arm, with the answer files standing
+in for the commands; a record, not a bar's verdict). The owner approved the amendment
+knowing these.
+
+| Exam | Model | Tokens, reading → with the commands | Minutes | Right |
+|---|---|---|---|---|
+| Django, 24 questions | mid-priced | 239k → 179k | 8.4 → 2.2 | 23 → 16 |
+| Django, 24 questions | cheapest | 314k → 221k | 22.5 → 3.6 | 24 → 18 |
+| New key, 20 questions | mid-priced | 198k → 177k | 3.9 → 1.8 | 17 → 18 |
+| New key, 20 questions | cheapest | 257k → 233k | 5.2 → 4.4 | 18 → 19 |
+
+Bar 3 as written (at most half the tokens, no more items wrong) is not met by these
+runs. Every `users` and `reach` question was right in every arm. The questions lost on
+the Django exam are `changed`, `origin`, `changes` and `uses` ones, where the arm took
+the tool's answer as it was; which of tool and key is right on each has not been
+judged. On the new key the commands saved about a tenth of the tokens. Whether bar 3
+is on tokens, on time or on both is the owner's to decide, with the proposals of
+section 14, before the build of these commands is planned.
