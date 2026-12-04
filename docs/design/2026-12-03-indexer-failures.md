@@ -1,6 +1,6 @@
 # A file the indexer cannot analyse
 
-Status: approved by the owner, 3 December 2026. The plan is `docs/plans/2026-12-03-indexer-failures.md`.
+Status: approved by the owner, 3 December 2026. The plan is `docs/plans/2026-12-03-indexer-failures.md`. Amended in three places by the final review of the build, 4 December 2026 (6.4, 6.6, 6.8, each marked); the amendments are the builder's rulings, for the owner to confirm with the merge.
 
 What the engine does when the indexer of the dependency half fails on one file of a
 tree. It changes, in `docs/design/2026-11-17-engine-m1-part3-dependency-half.md`
@@ -171,7 +171,10 @@ leaves out, besides the files of 6.1, the files **left out by request**: those t
 ignore set matches (6.7) and those a `diff` asks for (6.5).
 
 When that set is not empty for a tree, its paths, sorted, are hashed into the key's
-`config`. When it is empty the key is what it is today. So a half made with a file
+`config`, the ignored ones and the ones asked for as two lists (amended in the final
+review: an ignored file is not recorded as not covered and one asked for is, so a half
+made with a file ignored must not answer for the same file asked for). When it is
+empty the key is what it is today. So a half made with a file
 left out by request never answers for a tree asked without, and changing the ignore
 file runs the indexer again only for trees where it changes what is exported.
 
@@ -223,7 +226,11 @@ Run `montjoie index --deps --retry 5.1` to run it again, or pass --no-deps to co
   of the revisions named, whatever was left out by request, then runs. `--retry`
   without `--deps` is a usage error.
 - A failure of a run a `diff` asked for (6.5) is remembered like another, and its
-  advice is that of 6.5, not `--retry`.
+  advice is that of 6.5, not `--retry`. The message of 6.5 then ends with that run's
+  reason (amended in the final review).
+- A remembered failure that named files it could not leave out keeps the advice of
+  6.8 (`Add them to .montjoie/ignore, or …`), not `--retry`: running again would fail
+  the same way (amended in the final review).
 - A new version of the indexer, a change to `deps.toml` or a change to what is left
   out by request is another key, so nothing remembered applies.
 - A command not asked to run the indexer (`show` without `--deps`) says what it says
@@ -245,7 +252,10 @@ it over the export's limits have a dependency half.
   --deps` for `show` and `index`); or `scip-python could not analyse <what it named>,
   which is not a file of the export`.
 - Otherwise: the last line of the error output that holds a letter or a digit, cut as
-  today. Never `}`.
+  today. Never `}`. Amended in the final review: nor a line the data file's `[failure]`
+  table marks with its `skip` expression (the frames of a stack trace), and a path that
+  starts at the root is given by its last part, in this line and in a file's why, so
+  that no reason holds a path of the machine.
 - The end of the error output of the last failing run on a tree, at most 64 KiB, is
   kept as `errors-<tree>.txt` beside the dependency file, for a run that left a file
   out as for one that failed. `index --deps` names that file on stderr. It is never
