@@ -108,6 +108,42 @@ impl Unavailable {
     }
 }
 
+/// A file the indexer's error output named as one it could not analyse, by the
+/// language's [`FailurePattern`](crate::FailurePattern): its path as the output gives
+/// it, and one line of why, which may be empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub path: String,
+    pub why: String,
+}
+
+/// A run of the indexer that gave no index.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunFailure {
+    /// Why there is no index.
+    pub why: Unavailable,
+    /// The file the error output named, for a run that ended with a failure status and
+    /// a language that gives a pattern.
+    pub named: Option<Named>,
+    /// The last [`ERROR_TAIL`] bytes of the program's error output; empty when there was
+    /// none.
+    pub tail: Vec<u8>,
+    /// Whether the program was ended by a signal, other than the runner's own kill when
+    /// the budget has passed.
+    pub signalled: bool,
+}
+
+impl From<Unavailable> for RunFailure {
+    fn from(why: Unavailable) -> RunFailure {
+        RunFailure {
+            why,
+            named: None,
+            tail: Vec::new(),
+            signalled: false,
+        }
+    }
+}
+
 /// The indexer as found: its path, the version it gives, each helper's name and
 /// absolute path, and which way the program was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,8 +168,9 @@ pub enum FoundBy {
 /// How long the version command may take.
 const VERSION_BUDGET: Duration = Duration::from_secs(60);
 /// The longest reason taken from a program's error output, in characters.
-const MAX_REASON: usize = 200;
-/// How much of the end of a program's error output is read for its last line.
+pub(crate) const MAX_REASON: usize = 200;
+/// How much of the end of a program's error output is read: for its last line, and
+/// kept with a failed run.
 const ERROR_TAIL: u64 = 64 * 1024;
 /// How often a running child is checked.
 const POLL: Duration = Duration::from_millis(10);
@@ -335,24 +372,27 @@ fn version(
 /// empty or absent, and it is emptied whatever happens.
 ///
 /// A spawn error, a non-zero exit, or a missing or empty index is `Failed`, with the
-/// last non-empty line of the program's error output when it has one. After `budget`
-/// the program is killed and the result is `OverBudget`. A scratch directory that is
-/// not empty, or cannot be emptied, is `Local`, naming it by its own name.
+/// last line of the program's error output that holds a letter or a digit, when it has
+/// one. After `budget` the program is killed and the result is `OverBudget`. A scratch
+/// directory that is not empty, or cannot be emptied, is `Local`, naming it by its own
+/// name. A failure carries the end of the error output, whether a signal ended the
+/// program, and, when it ended with a failure status, the file the language's pattern
+/// finds in that end ([`RunFailure`]).
+// A failure is rare and follows a whole run of the indexer: its size does not matter.
+#[allow(clippy::result_large_err)]
 pub fn run(
     config: &DepsConfig,
     found: &Found,
     tree_dir: &Path,
     scratch: &Path,
     budget: Duration,
-) -> Result<Vec<u8>, Unavailable> {
+) -> Result<Vec<u8>, RunFailure> {
     let failed = |reason: String| Unavailable::Failed {
         indexer: config.indexer.clone(),
         reason,
     };
     if !cfg!(unix) {
-        return Err(failed(
-            "running an indexer isolated needs a unix system".to_string(),
-        ));
+        return Err(failed("running an indexer isolated needs a unix system".to_string()).into());
     }
     std::fs::create_dir_all(scratch).map_err(|e| failed(e.to_string()))?;
     let is_empty = std::fs::read_dir(scratch)
@@ -369,7 +409,8 @@ pub fn run(
                 "the dependency directory cannot be used: the scratch directory {name} is \
                  not empty"
             ),
-        });
+        }
+        .into());
     }
     let result = run_in(config, found, tree_dir, scratch, budget);
     let emptied = empty(scratch);
@@ -379,23 +420,25 @@ pub fn run(
                 "the dependency directory cannot be used: cannot empty the scratch directory \
                  {name}: {e}"
             ),
-        }),
+        }
+        .into()),
         (result, _) => result,
     }
 }
 
+#[allow(clippy::result_large_err)]
 fn run_in(
     config: &DepsConfig,
     found: &Found,
     tree_dir: &Path,
     scratch: &Path,
     budget: Duration,
-) -> Result<Vec<u8>, Unavailable> {
+) -> Result<Vec<u8>, RunFailure> {
     let failed = |reason: String| Unavailable::Failed {
         indexer: config.indexer.clone(),
         reason,
     };
-    let io = |e: io::Error| failed(e.to_string());
+    let io = |e: io::Error| RunFailure::from(failed(e.to_string()));
     let scratch = std::path::absolute(scratch).map_err(io)?;
     let tree = std::path::absolute(tree_dir).map_err(io)?;
     let bin = scratch.join("bin");
@@ -421,19 +464,47 @@ fn run_in(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(&errors).map_err(io)?);
-    let reason = |fallback: String| last_line(&errors).unwrap_or(fallback);
-    match wait_within(command, budget) {
-        Err(e) => Err(failed(e.to_string())),
-        Ok(Ended::OverBudget) => Err(Unavailable::OverBudget {
-            indexer: config.indexer.clone(),
-            seconds: budget.as_secs(),
-        }),
-        Ok(Ended::Exited(status)) if !status.success() => Err(failed(reason(ended(status)))),
+    let ended_as = wait_within(command, budget);
+    let tail = error_tail(&errors);
+    let reason = |fallback: String| last_line_of(&tail).unwrap_or(fallback);
+    let (why, named, signalled) = match ended_as {
+        Err(e) => (failed(e.to_string()), None, false),
+        Ok(Ended::OverBudget) => (
+            Unavailable::OverBudget {
+                indexer: config.indexer.clone(),
+                seconds: budget.as_secs(),
+            },
+            None,
+            false,
+        ),
+        Ok(Ended::Exited(status)) if !status.success() => {
+            let text = String::from_utf8_lossy(&tail);
+            let named = config.failure.as_ref().and_then(|p| p.find(&text));
+            (failed(reason(ended(status))), named, by_signal(status))
+        }
         Ok(Ended::Exited(_)) => match std::fs::read(&output) {
-            Ok(bytes) if !bytes.is_empty() => Ok(bytes),
-            _ => Err(failed(reason("it wrote no index".to_string()))),
+            Ok(bytes) if !bytes.is_empty() => return Ok(bytes),
+            _ => (failed(reason("it wrote no index".to_string())), None, false),
         },
-    }
+    };
+    Err(RunFailure {
+        why,
+        named,
+        tail,
+        signalled,
+    })
+}
+
+/// Whether a signal ended the program.
+#[cfg(unix)]
+fn by_signal(status: ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().is_some()
+}
+
+#[cfg(not(unix))]
+fn by_signal(_status: ExitStatus) -> bool {
+    false
 }
 
 /// `arg` with each placeholder of `values` replaced by its path.
@@ -505,23 +576,35 @@ pub(crate) fn ended(status: ExitStatus) -> String {
     format!("it ended with {status}")
 }
 
-/// The last line of the file with something besides control characters and spaces,
-/// without its control characters, cut to [`MAX_REASON`] characters.
+/// [`last_line_of`] the end of the file.
 pub(crate) fn last_line(path: &Path) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(ERROR_TAIL)))
-        .ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    String::from_utf8_lossy(&bytes)
+    last_line_of(&error_tail(path))
+}
+
+/// The last [`ERROR_TAIL`] bytes of the file; empty when it is absent or cannot be read.
+fn error_tail(path: &Path) -> Vec<u8> {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(ERROR_TAIL)))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().unwrap_or_default()
+}
+
+/// The last line of `bytes` that holds a letter or a digit, without its control
+/// characters, trimmed and cut to [`MAX_REASON`] characters.
+fn last_line_of(bytes: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(bytes)
         .lines()
         .rev()
+        .find(|line| line.chars().any(char::is_alphanumeric))
         .map(|line| {
             let clean: String = line.chars().filter(|c| !c.is_control()).collect();
-            clean.trim().chars().take(MAX_REASON).collect::<String>()
+            clean.trim().chars().take(MAX_REASON).collect()
         })
-        .find(|line| !line.is_empty())
 }
 
 /// Removes everything in `dir`, following no link.

@@ -2612,7 +2612,7 @@ fn report_dependency_timings() {
             &dir.join(format!("scratch-{name}")),
             Duration::from_secs(600),
         )
-        .unwrap_or_else(|e| panic!("the indexer failed on {name}: {}", e.reason()));
+        .unwrap_or_else(|e| panic!("the indexer failed on {name}: {}", e.why.reason()));
         eprintln!(
             "indexer on {name}: {} ({} bytes of index)",
             ms(t.elapsed()),

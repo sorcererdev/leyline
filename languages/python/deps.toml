@@ -69,6 +69,13 @@ program_env = "MONTJOIE_NODE"
 path = "scip-pyrightconfig.json"
 text = '{"pythonPlatform": "All"}'
 
+# How the indexer says which file it could not analyse, in its error output: a regular
+# expression with a group `path`, the file, and a group `why`, one line of reason. The
+# last match in the output is the one used. The engine leaves that file out of the
+# export and runs the indexer again (indexer-failures design, 6.1).
+[failure]
+file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
+
 # How a module's symbol is recognised, and the candidate files of a module, in the order
 # the language tries them: a package before a module file of the same name (module-file
 # design, 6.3).

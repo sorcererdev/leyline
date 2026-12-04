@@ -417,7 +417,9 @@ impl Prover<'_> {
             &tree,
             &work.0.join("scratch"),
             SAMPLE_BUDGET,
-        ) {
+        )
+        .map_err(|f| f.why)
+        {
             Ok(bytes) => bytes,
             Err(Unavailable::Local { reason }) => return Err(local(reason)),
             Err(other) => {

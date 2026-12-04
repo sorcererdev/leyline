@@ -1404,6 +1404,7 @@ dependencies = [
  "petgraph",
  "protobuf",
  "rayon",
+ "regex",
  "scip",
  "serde",
  "serde_json",

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use montjoie_deps::{
-    Columns, DepsConfig, Found, FoundBy, SetupConfig, Unavailable, config_of, copy_dir, find_in,
-    home, run, setup_of, setup_program,
+    Columns, DepsConfig, Found, FoundBy, Named, SetupConfig, Unavailable, config_of, copy_dir,
+    find_in, home, run, setup_of, setup_program,
 };
 use montjoie_testkit::fake_indexer;
 
@@ -340,7 +340,8 @@ fn a_scratch_directory_that_is_not_empty_is_local() {
         &scratch,
         Duration::from_secs(30),
     )
-    .unwrap_err();
+    .unwrap_err()
+    .why;
     assert_eq!(err.status(), "unavailable");
     assert_eq!(
         err.reason(),
@@ -448,7 +449,8 @@ fn a_failing_program_is_failed_with_its_last_line() {
         &scratch,
         Duration::from_secs(30),
     )
-    .unwrap_err();
+    .unwrap_err()
+    .why;
     assert_eq!(
         err,
         Unavailable::Failed {
@@ -480,7 +482,8 @@ fn a_long_last_line_is_cut_to_200_characters() {
         &scratch,
         Duration::from_secs(30),
     )
-    .unwrap_err();
+    .unwrap_err()
+    .why;
     let Unavailable::Failed { reason, .. } = err else {
         panic!("{err:?}")
     };
@@ -508,7 +511,8 @@ fn no_output_is_failed() {
             &scratch,
             Duration::from_secs(30),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .why;
         assert!(
             matches!(&err, Unavailable::Failed { reason, .. } if reason == "it wrote no index"),
             "{name}: {err:?}"
@@ -540,7 +544,8 @@ fn a_slow_program_is_over_budget_and_is_killed() {
         &scratch,
         Duration::from_secs(1),
     )
-    .unwrap_err();
+    .unwrap_err()
+    .why;
     assert!(
         start.elapsed() < Duration::from_secs(5),
         "{:?}",
@@ -566,6 +571,186 @@ fn a_slow_program_is_over_budget_and_is_killed() {
         .success();
     assert!(!alive, "process {} is still running", pid.trim());
     assert_empty(&scratch);
+}
+
+/// The indexer's real error output on a tree it could not analyse whole, with `{export}`
+/// where the export's directory was.
+const FATAL_ERROR_OUTPUT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/fatal-error-output.txt"
+);
+
+/// The line of python's `deps.toml` that gives its failure pattern.
+const FAILURE_LINE: &str =
+    r#"file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)""#;
+
+fn the_fatal_file() -> Named {
+    Named {
+        path: "/x/export-ab/tests/model_enums/tests.py".to_string(),
+        why: "Error: Debug Failure. False expression.".to_string(),
+    }
+}
+
+/// A script that answers its version and otherwise runs `body`.
+fn indexer_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    script(
+        dir,
+        name,
+        &format!("for a in \"$@\"; do [ \"$a\" = --version ] && echo v1 && exit 0; done\n{body}"),
+    )
+}
+
+#[test]
+fn the_real_fatal_error_names_its_file() {
+    let text = std::fs::read_to_string(FATAL_ERROR_OUTPUT)
+        .unwrap()
+        .replace("{export}", "/x/export-ab");
+    let pattern = python_config().failure.as_ref().expect("python has one");
+    assert_eq!(pattern.find(&text), Some(the_fatal_file()));
+}
+
+#[test]
+fn the_last_match_is_the_one_used() {
+    let text = "  currentFilepath: '/x/a.py',\n  error: first\n\
+                something between\n\
+                  currentFilepath: '/x/b.py',\n  error: second \n";
+    let pattern = python_config().failure.as_ref().unwrap();
+    assert_eq!(
+        pattern.find(text),
+        Some(Named {
+            path: "/x/b.py".to_string(),
+            why: "second".to_string(),
+        })
+    );
+    assert_eq!(pattern.find("nothing named here"), None);
+}
+
+#[test]
+fn a_pattern_without_a_path_group_is_refused() {
+    let text = python_deps_toml();
+    assert!(text.contains(FAILURE_LINE));
+    assert!(DepsConfig::parse(text).is_ok());
+    let without = text.replace(FAILURE_LINE, r#"file = "error: (?<why>[^\\n]+)""#);
+    assert!(DepsConfig::parse(&without).is_err());
+}
+
+#[test]
+fn a_pattern_that_does_not_compile_is_refused() {
+    let text = python_deps_toml();
+    assert!(text.contains(FAILURE_LINE));
+    let broken = text.replace(FAILURE_LINE, r#"file = "(?<path>[^'""#);
+    assert!(DepsConfig::parse(&broken).is_err());
+}
+
+fn python_deps_toml() -> &'static str {
+    montjoie_lang::by_name("python")
+        .unwrap()
+        .deps_toml()
+        .unwrap()
+}
+
+#[test]
+fn a_failed_run_carries_what_it_named_and_its_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = std::fs::read_to_string(FATAL_ERROR_OUTPUT).unwrap();
+    let output = dir.path().join("error-output");
+    std::fs::write(&output, fixture.replace("{export}", "/x/export-ab")).unwrap();
+    let program = indexer_script(
+        dir.path(),
+        "fatal",
+        &format!("/bin/cat '{}' >&2\nexit 1", output.display()),
+    );
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    let failure = run(
+        python_config(),
+        &found(&program),
+        &tree,
+        &scratch,
+        Duration::from_secs(30),
+    )
+    .unwrap_err();
+    assert_eq!(failure.named, Some(the_fatal_file()));
+    assert_eq!(failure.tail, std::fs::read(&output).unwrap());
+    assert!(!failure.signalled);
+    let Unavailable::Failed { reason, .. } = &failure.why else {
+        panic!("{:?}", failure.why)
+    };
+    assert_ne!(reason, "}");
+    assert!(reason.chars().any(char::is_alphabetic), "{reason}");
+    assert_empty(&scratch);
+}
+
+#[test]
+fn a_run_ended_by_a_signal_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = indexer_script(dir.path(), "killed", "kill -9 $$");
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    let failure = run(
+        python_config(),
+        &found(&program),
+        &tree,
+        &scratch,
+        Duration::from_secs(30),
+    )
+    .unwrap_err();
+    assert!(failure.signalled, "{failure:?}");
+    assert!(matches!(failure.why, Unavailable::Failed { .. }));
+    assert_eq!(failure.named, None);
+}
+
+#[test]
+fn only_the_end_of_a_long_error_output_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = indexer_script(
+        dir.path(),
+        "long",
+        "/usr/bin/head -c 3145728 /dev/zero | /usr/bin/tr '\\000' x >&2\n\
+         printf \"\\n  currentFilepath: '/x/a.py',\\n  error: Error: boom\\n\" >&2\n\
+         exit 1",
+    );
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    let failure = run(
+        python_config(),
+        &found(&program),
+        &tree,
+        &scratch,
+        Duration::from_secs(30),
+    )
+    .unwrap_err();
+    assert_eq!(
+        failure.named,
+        Some(Named {
+            path: "/x/a.py".to_string(),
+            why: "Error: boom".to_string(),
+        })
+    );
+    assert_eq!(failure.tail.len(), 64 * 1024);
+}
+
+#[test]
+fn a_run_over_its_budget_is_not_signalled() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = indexer_script(
+        dir.path(),
+        "slow",
+        &format!("/bin/cat '{FATAL_ERROR_OUTPUT}' >&2\nexec /bin/sleep 30"),
+    );
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    let failure = run(
+        python_config(),
+        &found(&program),
+        &tree,
+        &scratch,
+        Duration::from_secs(1),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(failure.why, Unavailable::OverBudget { .. }),
+        "{:?}",
+        failure.why
+    );
+    assert!(!failure.signalled);
+    assert_eq!(failure.named, None);
 }
 
 #[test]

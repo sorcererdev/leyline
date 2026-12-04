@@ -268,7 +268,7 @@ fn indexed(
             Err(why) => Err(Unavailable::Local {
                 reason: one_line(&format!("the tree could not be exported: {why}")),
             }),
-            Ok(()) => run(config, found, &export, &scratch, budget),
+            Ok(()) => run(config, found, &export, &scratch, budget).map_err(|f| f.why),
         },
     };
     let mut removed = Ok(());
