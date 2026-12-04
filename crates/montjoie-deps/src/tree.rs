@@ -4,10 +4,11 @@
 //!
 //! Only what the index says is stored, with the files the indexer was not shown, keyed
 //! by the tree, the language, the indexer, its version, the mode, the language's
-//! `deps.toml` and [`POSITIONS_VERSION`]: it depends on nothing else. So is a run that
-//! failed, so that it is not run again (indexer-failures design, 6.6). The
-//! graph and the `meaning` hashes depend also on the ignore set and the size limit,
-//! which decide the files read, so they are derived on every call and never stored.
+//! `deps.toml`, [`POSITIONS_VERSION`] and the files left out by request: it depends on
+//! nothing else. So is a run that failed, so that it is not run again (indexer-failures
+//! design, 6.6). The graph and the `meaning` hashes depend also on the ignore set and
+//! the size limit, which decide the files read, so they are derived on every call and
+//! never stored.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +114,9 @@ pub struct Ask<'a> {
     /// Called with a file's path just before each further run, which leaves that file
     /// out because the run before named it.
     pub on_again: &'a dyn Fn(&str),
+    /// Paths a caller asks to have left out, each with the why to record. A path that is
+    /// not a file the export would hold leaves nothing out.
+    pub leave_out: &'a [(String, String)],
 }
 
 /// The key's `config`: the fingerprint of the language's `deps.toml` and the version of
@@ -125,6 +129,69 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+/// The key's `config` with the files `left_out` by request: `config` itself when there
+/// are none, so that a tree asked with nothing left out has today's key; else `config`
+/// and the paths, sorted and without duplicates, each after its length, hashed together.
+pub fn key_config_without(config: [u8; 32], left_out: &[String]) -> [u8; 32] {
+    if left_out.is_empty() {
+        return config;
+    }
+    let paths: BTreeSet<&str> = left_out.iter().map(String::as_str).collect();
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"montjoie\0deps-key-left-out\0");
+    hasher.update(&config);
+    for path in paths {
+        hasher.update(&(path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+    }
+    hasher.finalize().into()
+}
+
+/// The files of one call left out by request (indexer-failures design, 6.4).
+struct ByRequest {
+    /// Every one, by its path from the tree's root.
+    paths: BTreeSet<String>,
+    /// Those [`Ask::leave_out`] names that the ignore set does not match, with their
+    /// why, in path order: the files the engine reads that the indexer is not shown.
+    recorded: Vec<NotCovered>,
+}
+
+/// The files of the tree that the language's `export` globs match and that the ignore
+/// set of `options` matches or `leave_out` names. The tree is not listed when neither
+/// could leave anything out.
+fn by_request(
+    repo: &Repo,
+    commit: &CommitId,
+    config: &DepsConfig,
+    options: &Options,
+    leave_out: &[(String, String)],
+) -> Result<ByRequest, Error> {
+    let mut by_request = ByRequest {
+        paths: BTreeSet::new(),
+        recorded: Vec::new(),
+    };
+    if leave_out.is_empty() && options.ignore.fingerprint() == IgnoreSet::empty().fingerprint() {
+        return Ok(by_request);
+    }
+    let globs = config.export_set();
+    for file in repo.files_at(commit, &IgnoreSet::empty())?.files {
+        if !globs.is_match(&file.path) {
+            continue;
+        }
+        let named = leave_out.iter().find(|(path, _)| *path == file.path);
+        if options.ignore.is_ignored(&file.path) {
+            by_request.paths.insert(file.path);
+        } else if let Some((_, why)) = named {
+            by_request.recorded.push(NotCovered {
+                path: file.path.clone(),
+                why: why.clone(),
+            });
+            by_request.paths.insert(file.path);
+        }
+    }
+    Ok(by_request)
+}
+
 /// The dependency half of `commit` for `language`.
 ///
 /// A language without `deps.toml` has none. Otherwise the indexer is looked for first,
@@ -134,20 +201,28 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
 /// ([`Unavailable::Remembered`]), without running, unless that run was over a budget
 /// smaller than `ask.budget`.
 ///
-/// Else the indexer runs: the files of the tree that the data file's `export` globs match
-/// are exported to `dir/export-<tree>`, at most 500,000 files and 2 GiB, the files the
-/// data file's `write` lists are written there beside them (not counted against the
-/// limits), the indexer runs there with the scratch directory `dir/scratch-<tree>`, and
-/// both are removed whatever happened. When a run fails naming, by the data file's
-/// failure pattern, a file it exported, that file is left out of a new export and the
-/// indexer runs again, [`Ask::on_again`] called first, up to [`MAX_NOT_COVERED`] files;
-/// a sixth, or a name that is not such a file, is [`Unavailable::CannotAnalyse`]. The
-/// end of each failing run's error output is written to `dir/errors-<tree>.txt`,
-/// replacing the last. A success stores what the index says with the files left out. A
-/// failure of the indexer (failed, over its budget, or a file it named that cannot be
+/// The files **left out by request** are those of the tree that the data file's `export`
+/// globs match and that `options.ignore` matches or [`Ask::leave_out`] names. When there
+/// are any, their paths are in the key ([`key_config_without`]), so a half made with them
+/// left out answers only for a call that leaves out the same.
+///
+/// Otherwise the indexer runs: the files of the tree that the data file's `export` globs
+/// match, but those left out by request, are exported to `dir/export-<tree>`, at most
+/// 500,000 files and 2 GiB, the files the data file's `write` lists are written there
+/// beside them (not counted against the limits), the indexer runs there with the scratch
+/// directory `dir/scratch-<tree>`, and both are removed whatever happened. When a run
+/// fails naming, by the data file's failure pattern, a file it exported, that file is
+/// left out of a new export and the indexer runs again, [`Ask::on_again`] called first,
+/// up to [`MAX_NOT_COVERED`] files; a sixth, or a name that is not such a file, is
+/// [`Unavailable::CannotAnalyse`]. The end of each failing run's error output is written
+/// to `dir/errors-<tree>.txt`, replacing the last. A success stores what the index says
+/// with the files not covered: those [`Ask::leave_out`] names that are left out, with
+/// their why, then those the indexer named; [`MAX_NOT_COVERED`] counts only the latter.
+/// A failure of the indexer (failed, over its budget, or a file it named that cannot be
 /// left out) is remembered unless a signal ended it; the engine's own failures (an
 /// export, the directory, a program that could not be started or waited on) are not.
-/// A name outside the export that is absolute is given by its last part only. `dir` is the directory of the dependency file.
+/// A name outside the export that is absolute is given by its last part only. `dir` is
+/// the directory of the dependency file.
 ///
 /// One process at a time indexes a tree: from removing the directories to storing what
 /// the index says or the failure, it holds an exclusive lock on the file
@@ -178,13 +253,15 @@ pub fn deps_at<D: DepsStore>(
         Ok(found) => found,
         Err(unavailable) => return Ok(Err(unavailable)),
     };
+    let by_request = by_request(repo, commit, config, options, ask.leave_out)?;
+    let left_out: Vec<String> = by_request.paths.iter().cloned().collect();
     let key = DepsKey {
         tree: repo.tree_id(commit)?,
         language: language.name.to_string(),
         indexer: config.indexer.clone(),
         version: found.version.clone(),
         mode: MODE.to_string(),
-        config: key_config(toml, POSITIONS_VERSION),
+        config: key_config_without(key_config(toml, POSITIONS_VERSION), &left_out),
     };
     let store_failed = |e: StoreError| Unavailable::Store {
         reason: e.to_string(),
@@ -228,7 +305,16 @@ pub fn deps_at<D: DepsStore>(
                         Ok(None) => {}
                     }
                     (ask.on_run)();
-                    match indexed(repo, commit, config, &found, dir, &key.tree, ask)? {
+                    match indexed(
+                        repo,
+                        commit,
+                        config,
+                        &found,
+                        dir,
+                        &key.tree,
+                        &by_request,
+                        ask,
+                    )? {
                         Ok(entry) => match deps.put_positions(&key, &entry.encode()) {
                             Ok(()) => entry,
                             Err(e) => return Ok(Err(store_failed(e))),
@@ -347,7 +433,9 @@ impl RunDirs {
 /// What the indexer says about the commit's tree, by position, with the files it was not
 /// shown: runs as [`deps_at`] says, until one gives an index or fails in a way that
 /// leaving a file out cannot help, and the index read against the bytes of the tree's
-/// files.
+/// files. The files `by_request` are never exported; those it records come first among
+/// the files not covered.
+#[allow(clippy::too_many_arguments)]
 fn indexed(
     repo: &Repo,
     commit: &CommitId,
@@ -355,6 +443,7 @@ fn indexed(
     found: &Found,
     dir: &Path,
     tree: &Oid,
+    by_request: &ByRequest,
     ask: &Ask,
 ) -> Result<Result<Entry, Failure>, Error> {
     let failed = |reason: String| Unavailable::Failed {
@@ -393,7 +482,16 @@ fn indexed(
             result,
             exported,
             removed,
-        } = run_once(repo, commit, config, found, &dirs, &not_covered, ask.budget);
+        } = run_once(
+            repo,
+            commit,
+            config,
+            found,
+            &dirs,
+            &by_request.paths,
+            &not_covered,
+            ask.budget,
+        );
         let failure = match result {
             Ok(bytes) => match removed {
                 Ok(()) => break bytes,
@@ -484,20 +582,27 @@ fn indexed(
         &config.modules,
     );
     Ok(Ok(Entry {
-        not_covered,
+        not_covered: by_request
+            .recorded
+            .iter()
+            .cloned()
+            .chain(not_covered)
+            .collect(),
         positions,
     }))
 }
 
-/// One run of the indexer on the tree exported without the files `left_out`: both
-/// directories removed first, the export made with the files the data file writes, the
-/// indexer run there, and both removed again.
+/// One run of the indexer on the tree exported without the files `by_request` and
+/// `left_out`: both directories removed first, the export made with the files the data
+/// file writes, the indexer run there, and both removed again.
+#[allow(clippy::too_many_arguments)]
 fn run_once(
     repo: &Repo,
     commit: &CommitId,
     config: &DepsConfig,
     found: &Found,
     dirs: &RunDirs,
+    by_request: &BTreeSet<String>,
     left_out: &[NotCovered],
     budget: Duration,
 ) -> Ran {
@@ -516,7 +621,9 @@ fn run_once(
     let globs = config.export_set();
     let exported = RefCell::new(BTreeSet::new());
     let include = |path: &str| {
-        let shown = globs.is_match(path) && !left_out.iter().any(|f| f.path == path);
+        let shown = globs.is_match(path)
+            && !by_request.contains(path)
+            && !left_out.iter().any(|f| f.path == path);
         if shown {
             exported.borrow_mut().insert(path.to_string());
         }

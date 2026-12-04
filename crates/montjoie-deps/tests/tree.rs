@@ -14,7 +14,7 @@ use std::time::Duration;
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{
     Ask, DepsConfig, Found, IndexerId, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION, TreeDeps,
-    Unavailable, deps_at, find_in, key_config,
+    Unavailable, deps_at, find_in, key_config, key_config_without,
 };
 use montjoie_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use montjoie_lang::Renames;
@@ -164,6 +164,29 @@ impl Setup {
         budget: Duration,
         again: &std::cell::RefCell<Vec<String>>,
     ) -> Result<TreeDeps, Unavailable> {
+        self.call_with(
+            program,
+            commit,
+            run,
+            budget,
+            &Options::default(),
+            &[],
+            again,
+        )
+    }
+
+    /// [`Setup::call`] with `options` and the files `leave_out` asked to be left out.
+    #[allow(clippy::too_many_arguments)]
+    fn call_with(
+        &self,
+        program: &Path,
+        commit: &CommitId,
+        run: bool,
+        budget: Duration,
+        options: &Options,
+        leave_out: &[(String, String)],
+        again: &std::cell::RefCell<Vec<String>>,
+    ) -> Result<TreeDeps, Unavailable> {
         let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
         let on_again = |path: &str| again.borrow_mut().push(path.to_string());
         let ask = Ask {
@@ -173,6 +196,7 @@ impl Setup {
             find: &find,
             on_run: &|| {},
             on_again: &on_again,
+            leave_out,
         };
         deps_at(
             &self.git_repo(),
@@ -180,10 +204,30 @@ impl Setup {
             self.dir(),
             commit,
             python(),
-            &Options::default(),
+            options,
             &ask,
         )
         .unwrap()
+    }
+
+    /// Asked to run with the indexer `program`, a budget of a minute, `options` and the
+    /// files `leave_out` asked to be left out.
+    fn leaving_out(
+        &self,
+        program: &Path,
+        commit: &CommitId,
+        options: &Options,
+        leave_out: &[(String, String)],
+    ) -> Result<TreeDeps, Unavailable> {
+        self.call_with(
+            program,
+            commit,
+            true,
+            MINUTE,
+            options,
+            leave_out,
+            &Default::default(),
+        )
     }
 
     /// [`Setup::call`] asked to run, with a budget of a minute and `on_again` ignored.
@@ -224,6 +268,7 @@ fn deps_with(
         find: &find,
         on_run: &|| {},
         on_again: &|_| {},
+        leave_out: &[],
     };
     let mut deps =
         SqliteDepsStore::open(&SqliteDepsStore::path_beside(&dir.join("store.db"))).unwrap();
@@ -420,6 +465,7 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
         find: &find,
         on_run: &|| {},
         on_again: &|_| {},
+        leave_out: &[],
     };
     let result = deps_at(
         &s.git_repo(),
@@ -688,8 +734,10 @@ fn a_local_failure_is_not_remembered() {
     assert_eq!(s.runs(), 1);
 }
 
+/// Ignoring a file the export would hold leaves it out of the export: another key, and
+/// one more run (indexer-failures design, 6.7).
 #[test]
-fn an_ignored_target_is_text_and_costs_no_run() {
+fn an_ignored_target_is_text_and_costs_one_more_run() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
     let all = s.deps(&commit);
@@ -703,7 +751,8 @@ fn an_ignored_target_is_text_and_costs_no_run() {
     assert_eq!(deps.graph.id("a.py:target"), None);
     let paths: Vec<&str> = deps.files.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(paths, ["b.py"]);
-    assert_eq!(s.runs(), 1);
+    assert!(deps.not_covered.is_empty());
+    assert_eq!(s.runs(), 2);
 }
 
 #[test]
@@ -785,6 +834,7 @@ fn a_language_without_a_config_has_none() {
         find: &find,
         on_run: &|| {},
         on_again: &|_| {},
+        leave_out: &[],
     };
     let result = deps_at(
         &s.git_repo(),
@@ -941,6 +991,7 @@ fn a_dependency_file_that_cannot_be_written_is_unavailable_not_an_error() {
         find: &find,
         on_run: &|| {},
         on_again: &|_| {},
+        leave_out: &[],
     };
     let result = deps_at(
         &s.git_repo(),
@@ -985,6 +1036,7 @@ fn on_run_is_called_once_just_before_a_run_and_never_for_a_hit() {
         find: &find,
         on_run: &on_run,
         on_again: &|_| {},
+        leave_out: &[],
     };
     let at = |commit: &CommitId, run: bool| {
         deps_at(
@@ -1513,6 +1565,7 @@ fn a_failure_that_cannot_be_remembered_is_unavailable_for_the_store() {
         find: &find,
         on_run: &|| {},
         on_again: &|_| {},
+        leave_out: &[],
     };
     let result = deps_at(
         &s.git_repo(),
@@ -1566,4 +1619,201 @@ fn a_run_that_could_not_be_started_is_not_remembered() {
         "{again:?}"
     );
     assert!(!s.is_remembered(&commit));
+}
+
+/// A stand-in that copies the directory it runs in to `seen` and then copies its index.
+fn copies_to(s: &Setup, seen: &Path) -> PathBuf {
+    stand_in(
+        s,
+        "copies-to",
+        &format!("/bin/cp -R . '{}'\ncopy_index \"$@\"", seen.display()),
+    )
+}
+
+/// The names of the files under `dir`, by their paths from it.
+fn names_under(dir: &Path) -> Vec<String> {
+    files_under(dir).into_iter().map(|(n, _)| n).collect()
+}
+
+fn ignoring(patterns: &str) -> Options {
+    Options {
+        ignore: IgnoreSet::parse(patterns).unwrap(),
+        ..Options::default()
+    }
+}
+
+/// `paths` asked to be left out, each with the why `why`.
+fn asked(paths: &[&str], why: &str) -> Vec<(String, String)> {
+    paths
+        .iter()
+        .map(|p| (p.to_string(), why.to_string()))
+        .collect()
+}
+
+const MATCH: &str = "left out to match the other revision";
+
+/// The key of `commit` with `left_out` left out by request.
+fn key_without(s: &Setup, commit: &CommitId, left_out: &[&str]) -> DepsKey {
+    let mut key = s.key(commit);
+    let paths: Vec<String> = left_out.iter().map(|p| p.to_string()).collect();
+    key.config = key_config_without(key.config, &paths);
+    key
+}
+
+fn is_stored_under(s: &Setup, key: &DepsKey) -> bool {
+    s.open().positions(key).unwrap().is_some()
+}
+
+#[test]
+fn an_ignored_file_is_not_exported() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["vendor/x.py"]);
+    let seen = s.tools.path().join("seen");
+    let deps = s
+        .leaving_out(&copies_to(&s, &seen), &commit, &ignoring("vendor/\n"), &[])
+        .unwrap();
+    assert_eq!(
+        names_under(&seen),
+        [".fake-index.pyi", "a.py", "b.py", "scip-pyrightconfig.json"]
+    );
+    // Ignored, the file is not read either, and not recorded as not covered.
+    let paths: Vec<&str> = deps.files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["a.py", "b.py"]);
+    assert!(deps.not_covered.is_empty());
+    assert_eq!(s.runs(), 1);
+    assert!(is_stored_under(
+        &s,
+        &key_without(&s, &commit, &["vendor/x.py"])
+    ));
+    assert!(!s.is_stored(&commit));
+}
+
+#[test]
+fn the_key_is_today_s_when_nothing_is_left_out() {
+    let config = key_config(python().deps_toml().unwrap(), POSITIONS_VERSION);
+    assert_eq!(key_config_without(config, &[]), config);
+    let one = |paths: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        key_config_without(config, &paths)
+    };
+    assert_ne!(one(&["x.py"]), config);
+    assert_eq!(one(&["b.py", "a.py"]), one(&["a.py", "b.py", "a.py"]));
+    assert_ne!(one(&["a.py", "b.py"]), one(&["a.pyb.py"]));
+    assert_ne!(one(&["a.py"]), one(&["b.py"]));
+
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo.write("README.md", "hello\n");
+    let commit = s.commit_ab("k");
+    s.deps(&commit);
+    assert_eq!(s.runs(), 1);
+    // An ignore set that matches no file the export holds, and paths asked to be left out
+    // that are no such file, leave nothing out: today's key, and no second run.
+    let deps = s
+        .leaving_out(
+            &s.program,
+            &commit,
+            &ignoring("README.md\nnowhere/\n"),
+            &asked(&["README.md", "nowhere.py", "sub"], MATCH),
+        )
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    assert!(deps.not_covered.is_empty());
+    assert_eq!(uses(&deps, "b.py:caller"), ["a.py:target"]);
+}
+
+#[test]
+fn changing_what_is_ignored_runs_again_and_keeps_both() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["c1.py", "c2.py"]);
+    let (first, second) = (ignoring("c1.py\n"), ignoring("c2.py\n"));
+    s.leaving_out(&s.program, &commit, &first, &[]).unwrap();
+    assert_eq!(s.runs(), 1);
+    s.leaving_out(&s.program, &commit, &second, &[]).unwrap();
+    assert_eq!(s.runs(), 2);
+    assert!(is_stored_under(&s, &key_without(&s, &commit, &["c1.py"])));
+    assert!(is_stored_under(&s, &key_without(&s, &commit, &["c2.py"])));
+    s.leaving_out(&s.program, &commit, &first, &[]).unwrap();
+    s.leaving_out(&s.program, &commit, &second, &[]).unwrap();
+    assert_eq!(s.runs(), 2);
+}
+
+#[test]
+fn a_file_asked_to_be_left_out_is_not_covered_with_its_why() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let seen = s.tools.path().join("seen");
+    let program = copies_to(&s, &seen);
+    let deps = s
+        .leaving_out(
+            &program,
+            &commit,
+            &Options::default(),
+            &asked(&["bad.py"], MATCH),
+        )
+        .unwrap();
+    let expected = NotCovered {
+        path: "bad.py".to_string(),
+        why: MATCH.to_string(),
+    };
+    assert_eq!(deps.not_covered, [expected]);
+    assert_eq!(
+        names_under(&seen),
+        [".fake-index.pyi", "a.py", "b.py", "scip-pyrightconfig.json"]
+    );
+    // The engine still reads it.
+    let paths: Vec<&str> = deps.files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["a.py", "b.py", "bad.py"]);
+    assert_eq!(s.runs(), 1);
+    assert!(is_stored_under(&s, &key_without(&s, &commit, &["bad.py"])));
+    assert!(!s.is_stored(&commit));
+    // Asked again, the same answer from what is stored.
+    let again = s
+        .leaving_out(
+            &program,
+            &commit,
+            &Options::default(),
+            &asked(&["bad.py"], MATCH),
+        )
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    assert_eq!(deps, again);
+}
+
+#[test]
+fn left_out_by_request_does_not_count_towards_five() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let named = ["c1.py", "c2.py", "c3.py", "c4.py", "c5.py"];
+    let requested = ["d1.py", "d2.py", "d3.py", "d4.py", "d5.py"];
+    let all: Vec<&str> = named.iter().chain(&requested).copied().collect();
+    let commit = commit_with(&s, &all);
+    let program = stand_in(
+        &s,
+        "names-five",
+        &format!(
+            "for f in {}; do\n\
+             \x20 if [ -e \"$f\" ]; then\n{}\n  fi\n\
+             done\n\
+             copy_index \"$@\"",
+            all.join(" "),
+            naming("$PWD/$f")
+        ),
+    );
+    let deps = s
+        .leaving_out(
+            &program,
+            &commit,
+            &Options::default(),
+            &asked(&requested, MATCH),
+        )
+        .unwrap();
+    assert_eq!(s.runs(), 6);
+    let mut expected: Vec<NotCovered> = requested
+        .iter()
+        .map(|p| NotCovered {
+            path: p.to_string(),
+            why: MATCH.to_string(),
+        })
+        .collect();
+    expected.extend(named.iter().map(|p| not_covered(p)));
+    assert_eq!(deps.not_covered, expected);
 }

@@ -197,6 +197,7 @@ fn deps(
         find: &find,
         on_run: &|| {},
         on_again: &|_| {},
+        leave_out: &[],
     };
     let mut store =
         SqliteDepsStore::open(&SqliteDepsStore::path_beside(&dir.join("store.db"))).unwrap();
