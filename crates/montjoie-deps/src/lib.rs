@@ -1,6 +1,7 @@
 //! The dependency half: what an outside indexer says each name of a tree refers to.
 
 mod config;
+mod entry;
 mod exports;
 mod graph;
 mod home;
@@ -32,4 +33,4 @@ pub use runner::{
 };
 pub use setup::{SetupDone, SetupError, installed, setup};
 pub use through::{Affected, Cause, Through, through_dependency};
-pub use tree::{Ask, IndexerId, TreeDeps, deps_at, key_config};
+pub use tree::{Ask, IndexerId, MAX_NOT_COVERED, NotCovered, TreeDeps, deps_at, key_config};

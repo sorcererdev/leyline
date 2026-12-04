@@ -283,6 +283,7 @@ fn try_half(
         renames,
         find: &montjoie_deps::find,
         on_run: &|| {},
+        on_again: &|_| {},
     };
     deps_at(
         repo,
@@ -2719,6 +2720,7 @@ fn report_dependency_timings() {
             graph: g,
             meanings: plain,
             meanings_renamed: renamed,
+            not_covered: Vec::new(),
         });
     }
     let t = Instant::now();

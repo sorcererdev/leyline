@@ -625,6 +625,24 @@ fn the_last_match_is_the_one_used() {
     assert_eq!(pattern.find("nothing named here"), None);
 }
 
+/// A coloured error line puts no escape code into the why: control characters are taken
+/// out before it is trimmed and cut, as from a last line.
+#[test]
+fn the_why_loses_its_control_characters() {
+    let pattern = python_config().failure.as_ref().unwrap();
+    let text = "  currentFilepath: '/x/a.py',\n  error: \x07Error: boom \x1b\r\n";
+    assert_eq!(
+        pattern.find(text),
+        Some(Named {
+            path: "/x/a.py".to_string(),
+            why: "Error: boom".to_string(),
+        })
+    );
+    let coloured = "  currentFilepath: '/x/a.py',\n  error: \x1b[31mError: boom\x1b[0m\n";
+    let why = pattern.find(coloured).unwrap().why;
+    assert!(!why.contains('\x1b'), "{why:?}");
+}
+
 #[test]
 fn a_pattern_without_a_path_group_is_refused() {
     let text = python_deps_toml();

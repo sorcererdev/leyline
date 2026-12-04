@@ -84,14 +84,16 @@ impl FailurePattern {
         self.regex.as_str()
     }
 
-    /// The last match in `error_output`: its group `path`, and its group `why` trimmed
-    /// and cut to [`MAX_REASON`] characters, empty when the group did not take part.
+    /// The last match in `error_output`: its group `path`, and its group `why` without
+    /// its control characters, trimmed and cut to [`MAX_REASON`] characters, empty when
+    /// the group did not take part.
     pub fn find(&self, error_output: &str) -> Option<Named> {
         let last = self.regex.captures_iter(error_output).last()?;
         let why = last.name("why").map_or("", |m| m.as_str());
+        let clean: String = why.chars().filter(|c| !c.is_control()).collect();
         Some(Named {
             path: last["path"].to_string(),
-            why: why.trim().chars().take(MAX_REASON).collect(),
+            why: clean.trim().chars().take(MAX_REASON).collect(),
         })
     }
 }

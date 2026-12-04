@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{DepsConfig, Helper, config_of, copy_dir, home, setup_of};
+use crate::{DepsConfig, Helper, MAX_NOT_COVERED, config_of, copy_dir, home, setup_of};
 
 /// Why there is no dependency half for a commit.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +44,24 @@ pub enum Unavailable {
     Failed { indexer: String, reason: String },
     /// The indexer ran longer than its budget and was killed.
     OverBudget { indexer: String, seconds: u64 },
+    /// The indexer named a file it could not analyse, and that file could not be left
+    /// out (indexer-failures design, 6.1). `outside` false: it named a sixth file, and
+    /// `files` are all six in the order named. `outside` true: what it named is not a
+    /// file of the export, and `files` is that one name, from the export's root when it
+    /// was under it, without control characters.
+    CannotAnalyse {
+        indexer: String,
+        files: Vec<String>,
+        outside: bool,
+    },
+    /// The indexer failed when it last ran on this tree, and was not run again (design
+    /// 6.6). `detail` is what that failure said after the indexer's name; `over_budget`,
+    /// the budget in seconds of a run that took longer.
+    Remembered {
+        indexer: String,
+        detail: String,
+        over_budget: Option<u64>,
+    },
     /// Analysing a file of the tree took longer than the file budget: the file, when it
     /// is known which one.
     OverFileBudget { path: Option<String>, seconds: f64 },
@@ -87,6 +105,29 @@ impl Unavailable {
             Unavailable::OverBudget { indexer, seconds } => {
                 format!("{indexer} took longer than {seconds} s (--indexer-budget)")
             }
+            Unavailable::CannotAnalyse {
+                indexer,
+                files,
+                outside: false,
+            } => format!(
+                "{indexer} could not analyse more than {MAX_NOT_COVERED} files ({})",
+                files.join(", ")
+            ),
+            Unavailable::CannotAnalyse { indexer, files, .. } => format!(
+                "{indexer} could not analyse {}, which is not a file of the export",
+                files.join(", ")
+            ),
+            Unavailable::Remembered {
+                indexer,
+                over_budget: Some(seconds),
+                ..
+            } => format!(
+                "{indexer} took longer than {seconds} s when it last ran on this tree \
+                 (--indexer-budget)"
+            ),
+            Unavailable::Remembered {
+                indexer, detail, ..
+            } => format!("{indexer} failed when it last ran on this tree: {detail}"),
             Unavailable::OverFileBudget {
                 path: Some(path),
                 seconds,

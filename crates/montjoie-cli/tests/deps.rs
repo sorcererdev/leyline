@@ -487,15 +487,19 @@ fn diff_with_a_failing_indexer_fails() {
         "echo 'first line' >&2\necho 'cannot read the project' >&2\nexit 3",
     );
     let env = indexer_env(&failing);
-    let expected = cannot(
-        "HEAD~1",
+    // The second call is told of the failure the first remembered, without running.
+    let reasons = [
         "scip-python failed: cannot read the project",
-        "Pass --no-deps to compare without it.",
-    );
-    for args in [
+        "scip-python failed when it last ran on this tree: cannot read the project",
+    ];
+    for (args, reason) in [
         &["diff", "HEAD~1", "HEAD", "--json"][..],
         &["diff", "HEAD~1"][..],
-    ] {
+    ]
+    .into_iter()
+    .zip(reasons)
+    {
+        let expected = cannot("HEAD~1", reason, "Pass --no-deps to compare without it.");
         fails_with(&run_in_env(&h.store(), &h.r, args, 1, &env), &expected);
     }
 }
@@ -637,8 +641,17 @@ fn diff_fails_when_one_end_cannot_be_had() {
             "Pass --no-deps to compare without it.",
         ),
     );
-    // What was cached stays: with the indexer back, only the second end runs.
+    // What was cached stays: with the indexer back and the failure forgotten, only the
+    // second end runs.
     montjoie_testkit::fake_indexer(h.tools(), &[]);
+    {
+        use montjoie_store::DepsStore;
+        let head = key_of(&h, "HEAD");
+        montjoie_store::SqliteDepsStore::open(&deps_file(&h))
+            .unwrap()
+            .forget_failures(&head.tree, &head.language)
+            .unwrap();
+    }
     let ok = h.run_fake(&["diff", "HEAD~1", "--json"], 0);
     assert_eq!(
         parsed(&ok)["dependency_half"]["languages"][0]["status"],

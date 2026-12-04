@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{
-    Ask, DepsConfig, Found, IndexerId, POSITIONS_VERSION, TreeDeps, Unavailable, deps_at, find_in,
-    key_config,
+    Ask, DepsConfig, Found, IndexerId, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION, TreeDeps,
+    Unavailable, deps_at, find_in, key_config,
 };
 use montjoie_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use montjoie_lang::Renames;
@@ -22,6 +22,8 @@ use montjoie_store::{DepsKey, DepsStore, Oid, SqliteDepsStore, StoreError};
 use montjoie_testkit::{TestRepo, fake_indexer};
 
 use common::python;
+
+const MINUTE: Duration = Duration::from_secs(60);
 
 const A: &str = "def target():\n    return 1\n";
 const B: &str = "from a import target\n\n\ndef caller():\n    return target()\n\n\ndef other():\n    return missing\n";
@@ -131,6 +133,64 @@ impl Setup {
         self.open().positions(&self.key(commit)).unwrap().is_some()
     }
 
+    fn is_remembered(&self, commit: &CommitId) -> bool {
+        self.open().failure(&self.key(commit)).unwrap().is_some()
+    }
+
+    /// The tree of `commit`, in hex.
+    fn tree(&self, commit: &CommitId) -> String {
+        self.git_repo().tree_id(commit).unwrap().to_hex()
+    }
+
+    /// The two spellings of the directory of the dependency file: as given and with its
+    /// links resolved. Neither may reach a reason or the dependency file.
+    fn dir_spellings(&self) -> [String; 2] {
+        [
+            self.dir().display().to_string(),
+            std::fs::canonicalize(self.dir())
+                .unwrap()
+                .display()
+                .to_string(),
+        ]
+    }
+
+    /// `deps_at` with the indexer `program`, the default options, and `budget`; each
+    /// path `on_again` is given is pushed onto `again`.
+    fn call(
+        &self,
+        program: &Path,
+        commit: &CommitId,
+        run: bool,
+        budget: Duration,
+        again: &std::cell::RefCell<Vec<String>>,
+    ) -> Result<TreeDeps, Unavailable> {
+        let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+        let on_again = |path: &str| again.borrow_mut().push(path.to_string());
+        let ask = Ask {
+            run,
+            budget,
+            renames: None,
+            find: &find,
+            on_run: &|| {},
+            on_again: &on_again,
+        };
+        deps_at(
+            &self.git_repo(),
+            &mut self.open(),
+            self.dir(),
+            commit,
+            python(),
+            &Options::default(),
+            &ask,
+        )
+        .unwrap()
+    }
+
+    /// [`Setup::call`] asked to run, with a budget of a minute and `on_again` ignored.
+    fn run(&self, program: &Path, commit: &CommitId) -> Result<TreeDeps, Unavailable> {
+        self.call(program, commit, true, MINUTE, &Default::default())
+    }
+
     /// The directory of the dependency file holds no directory.
     fn assert_no_directory(&self) {
         let dirs: Vec<_> = std::fs::read_dir(self.dir())
@@ -163,6 +223,7 @@ fn deps_with(
         renames,
         find: &find,
         on_run: &|| {},
+        on_again: &|_| {},
     };
     let mut deps =
         SqliteDepsStore::open(&SqliteDepsStore::path_beside(&dir.join("store.db"))).unwrap();
@@ -255,7 +316,7 @@ fn not_asked_to_run_and_not_stored() {
 }
 
 #[test]
-fn a_failed_run_stores_nothing_and_leaves_no_directory() {
+fn a_failed_run_stores_no_positions_and_leaves_no_directory() {
     // No index is written for the key `missing`: the fake's copy fails.
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("missing");
@@ -266,10 +327,15 @@ fn a_failed_run_stores_nothing_and_leaves_no_directory() {
     );
     assert_eq!(s.runs(), 1);
     assert!(!s.is_stored(&commit));
+    assert!(s.is_remembered(&commit));
     s.assert_no_directory();
-    // A failure is not cached: the next call runs again.
-    let _ = s.at(&commit, &Options::default(), true, None).unwrap();
-    assert_eq!(s.runs(), 2);
+    // The failure is remembered: the next call does not run.
+    let again = s.at(&commit, &Options::default(), true, None).unwrap();
+    assert!(
+        matches!(&again, Err(Unavailable::Remembered { .. })),
+        "{again:?}"
+    );
+    assert_eq!(s.runs(), 1);
 }
 
 #[test]
@@ -282,6 +348,8 @@ fn a_garbage_index_is_failed_and_stores_nothing() {
         "{result:?}"
     );
     assert!(!s.is_stored(&commit));
+    // An index that cannot be read is a failure like another: remembered.
+    assert!(s.is_remembered(&commit));
     s.assert_no_directory();
 }
 
@@ -351,6 +419,7 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
         renames: None,
         find: &find,
         on_run: &|| {},
+        on_again: &|_| {},
     };
     let result = deps_at(
         &s.git_repo(),
@@ -591,9 +660,10 @@ fn a_written_file_the_export_holds_is_local() {
     s.assert_no_directory();
 }
 
-/// A lock that cannot be taken is the engine's failure, named by the lock file's name.
+/// A lock that cannot be taken is the engine's failure, named by the lock file's name;
+/// it is not remembered, so the next call, the lock free, runs.
 #[test]
-fn a_lock_that_cannot_be_taken_is_local() {
+fn a_local_failure_is_not_remembered() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
     let tree = s.git_repo().tree_id(&commit).unwrap().to_hex();
@@ -612,6 +682,10 @@ fn a_lock_that_cannot_be_taken_is_local() {
     );
     assert_eq!(s.runs(), 0);
     assert!(!s.is_stored(&commit));
+    assert!(!s.is_remembered(&commit));
+    std::fs::remove_dir(s.dir().join(format!("lock-{tree}"))).unwrap();
+    s.deps(&commit);
+    assert_eq!(s.runs(), 1);
 }
 
 #[test]
@@ -710,6 +784,7 @@ fn a_language_without_a_config_has_none() {
         renames: None,
         find: &find,
         on_run: &|| {},
+        on_again: &|_| {},
     };
     let result = deps_at(
         &s.git_repo(),
@@ -865,6 +940,7 @@ fn a_dependency_file_that_cannot_be_written_is_unavailable_not_an_error() {
         renames: None,
         find: &find,
         on_run: &|| {},
+        on_again: &|_| {},
     };
     let result = deps_at(
         &s.git_repo(),
@@ -908,6 +984,7 @@ fn on_run_is_called_once_just_before_a_run_and_never_for_a_hit() {
         renames: None,
         find: &find,
         on_run: &on_run,
+        on_again: &|_| {},
     };
     let at = |commit: &CommitId, run: bool| {
         deps_at(
@@ -948,6 +1025,7 @@ fn an_empty_half_has_no_definition() {
     assert!(empty.graph.defs.is_empty());
     assert!(empty.meanings.is_empty());
     assert_eq!(empty.meanings_renamed, None);
+    assert!(empty.not_covered.is_empty());
     assert_eq!(empty.graph.totals(), (0, 0));
 }
 
@@ -990,4 +1068,425 @@ fn the_positions_version_is_in_the_key() {
     assert_ne!(key_config(toml, 1), key_config(toml, 2));
     assert_ne!(key_config(toml, 1), key_config("other", 1));
     assert_ne!(key_config(toml, 1), DepsConfig::fingerprint(toml));
+}
+
+/// A stand-in indexer named `name`: it answers its version as the fake does, logs each
+/// run in the fake's log, and then runs `body`, in which `copy_index "$@"` writes the
+/// index the tree's `.fake-index.pyi` names, as the fake does.
+fn stand_in(s: &Setup, name: &str, body: &str) -> PathBuf {
+    let tools = s.tools.path().display().to_string();
+    assert!(!tools.contains('\''), "{tools} holds a quote");
+    let program = s.tools.path().join(name);
+    script(
+        &program,
+        &format!(
+            "for a in \"$@\"; do\n\
+             \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
+             done\n\
+             copy_index() {{\n\
+             \x20 out=\n\
+             \x20 prev=\n\
+             \x20 for a in \"$@\"; do\n\
+             \x20   if [ \"$prev\" = --output ]; then out=$a; fi\n\
+             \x20   prev=$a\n\
+             \x20 done\n\
+             \x20 read -r key < .fake-index.pyi\n\
+             \x20 exec /bin/cp \"{tools}/$key.scip\" \"$out\"\n\
+             }}\n\
+             echo run >> '{tools}/runs.log'\n\
+             {body}\n"
+        ),
+    );
+    program
+}
+
+/// The two lines of error output by which the indexer names `what` (shell text, inside
+/// double quotes) as a file it could not analyse, and its failure.
+fn naming(what: &str) -> String {
+    format!(
+        "echo \"currentFilepath: '{what}',\" >&2\n\
+         echo '  error: Error: boom' >&2\n\
+         exit 1"
+    )
+}
+
+/// A stand-in that, while a file `name` is in its working directory, names it as a file
+/// it could not analyse and fails, and otherwise copies its index.
+fn fails_on(s: &Setup, name: &str) -> PathBuf {
+    stand_in(
+        s,
+        "fails-on",
+        &format!(
+            "if [ -e '{name}' ]; then\n{}\nfi\ncopy_index \"$@\"",
+            naming(&format!("$PWD/{name}"))
+        ),
+    )
+}
+
+/// A stand-in that always fails, its error output being `lines`.
+fn always_fails(s: &Setup, lines: &[&str]) -> PathBuf {
+    let echoes: Vec<String> = lines.iter().map(|l| format!("echo '{l}' >&2")).collect();
+    stand_in(s, "always-fails", &format!("{}\nexit 1", echoes.join("\n")))
+}
+
+/// `a.py`, `b.py` and `.fake-index.pyi` naming `k`, with `extra` files of the text `x = 1`.
+fn commit_with(s: &Setup, extra: &[&str]) -> CommitId {
+    for path in extra {
+        s.repo.write(path, "x = 1\n");
+    }
+    s.commit_ab("k")
+}
+
+fn not_covered(path: &str) -> NotCovered {
+    NotCovered {
+        path: path.to_string(),
+        why: "Error: boom".to_string(),
+    }
+}
+
+#[test]
+fn a_file_the_indexer_names_is_left_out_and_the_run_repeated() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let program = fails_on(&s, "bad.py");
+    let again = std::cell::RefCell::new(Vec::new());
+    let first = s.call(&program, &commit, true, MINUTE, &again).unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_eq!(*again.borrow(), ["bad.py"]);
+    assert_eq!(first.not_covered, [not_covered("bad.py")]);
+    // The engine still reads the file: it is in the syntactic half.
+    let paths: Vec<&str> = first.files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["a.py", "b.py", "bad.py"]);
+    assert_eq!(uses(&first, "b.py:caller"), ["a.py:target"]);
+    // Stored with the file not covered, under today's key, by no absolute path.
+    let stored = s.open().positions(&s.key(&commit)).unwrap().unwrap();
+    for dir in s.dir_spellings() {
+        assert!(
+            !stored.windows(dir.len()).any(|w| w == dir.as_bytes()),
+            "{dir}"
+        );
+    }
+    assert!(!s.is_remembered(&commit));
+    s.assert_no_directory();
+    let second = s.call(&program, &commit, true, MINUTE, &again).unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_eq!(*again.borrow(), ["bad.py"]);
+    assert_eq!(first, second);
+}
+
+#[test]
+fn the_second_export_does_not_hold_the_file() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let seen = s.tools.path().join("seen");
+    let program = stand_in(
+        &s,
+        "fails-or-copies",
+        &format!(
+            "if [ -e bad.py ]; then\n{}\nfi\n/bin/cp -R . '{}'\ncopy_index \"$@\"",
+            naming("$PWD/bad.py"),
+            seen.display()
+        ),
+    );
+    let deps = s.run(&program, &commit).unwrap();
+    assert_eq!(deps.not_covered, [not_covered("bad.py")]);
+    assert_eq!(s.runs(), 2);
+    let names: Vec<String> = files_under(&seen).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(
+        names,
+        [".fake-index.pyi", "a.py", "b.py", "scip-pyrightconfig.json"]
+    );
+}
+
+#[test]
+fn six_named_files_are_a_failure_that_is_remembered() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let six = ["c1.py", "c2.py", "c3.py", "c4.py", "c5.py", "c6.py"];
+    let commit = commit_with(&s, &six);
+    let program = stand_in(
+        &s,
+        "names-six",
+        &format!(
+            "for f in {}; do\n\
+             \x20 if [ -e \"$f\" ]; then\n{}\n  fi\n\
+             done\n\
+             copy_index \"$@\"",
+            six.join(" "),
+            naming("$PWD/$f")
+        ),
+    );
+    let again = std::cell::RefCell::new(Vec::new());
+    let result = s.call(&program, &commit, true, MINUTE, &again);
+    let expected = Unavailable::CannotAnalyse {
+        indexer: "scip-python".to_string(),
+        files: six.iter().map(|f| f.to_string()).collect(),
+        outside: false,
+    };
+    assert_eq!(result, Err(expected.clone()));
+    assert_eq!(MAX_NOT_COVERED, 5);
+    assert_eq!(s.runs(), 6);
+    assert_eq!(*again.borrow(), six[..5]);
+    assert_eq!(expected.status(), "unavailable");
+    assert_eq!(
+        expected.reason(),
+        "scip-python could not analyse more than 5 files (c1.py, c2.py, c3.py, c4.py, c5.py, \
+         c6.py)"
+    );
+    assert!(!s.is_stored(&commit));
+    s.assert_no_directory();
+    let next = s.run(&program, &commit);
+    let remembered = Unavailable::Remembered {
+        indexer: "scip-python".to_string(),
+        detail: "it could not analyse more than 5 files (c1.py, c2.py, c3.py, c4.py, c5.py, \
+                 c6.py)"
+            .to_string(),
+        over_budget: None,
+    };
+    assert_eq!(next, Err(remembered.clone()));
+    assert_eq!(remembered.status(), "unavailable");
+    assert_eq!(
+        remembered.reason(),
+        "scip-python failed when it last ran on this tree: it could not analyse more than 5 \
+         files (c1.py, c2.py, c3.py, c4.py, c5.py, c6.py)"
+    );
+    assert_eq!(s.runs(), 6);
+}
+
+#[test]
+fn a_name_outside_the_export_is_a_failure() {
+    // What the stand-in names (shell text), what it is taken for, and how many runs.
+    let cases: [(&str, &str, usize); 5] = [
+        ("/etc/passwd", "/etc/passwd", 1),
+        ("$PWD/../x.py", "../x.py", 1),
+        ("$PWD/scip-pyrightconfig.json", "scip-pyrightconfig.json", 1),
+        ("$PWD/a\\\"b.py", "a\"b.py", 1),
+        // Named again once left out: no longer a file of the export.
+        ("$PWD/bad.py", "bad.py", 2),
+    ];
+    for (named, name, runs) in cases {
+        let s = Setup::new(&[("k", index_ab())]);
+        let commit = commit_with(&s, &["bad.py"]);
+        let program = stand_in(&s, "names", &naming(named));
+        let result = s.run(&program, &commit);
+        let expected = Unavailable::CannotAnalyse {
+            indexer: "scip-python".to_string(),
+            files: vec![name.to_string()],
+            outside: true,
+        };
+        assert_eq!(result, Err(expected.clone()), "{named}");
+        assert_eq!(s.runs(), runs, "{named}");
+        let reason = expected.reason();
+        assert_eq!(
+            reason,
+            format!("scip-python could not analyse {name}, which is not a file of the export")
+        );
+        let remembered = s.open().failure(&s.key(&commit)).unwrap().unwrap();
+        for dir in s.dir_spellings() {
+            assert!(
+                !remembered.windows(dir.len()).any(|w| w == dir.as_bytes()),
+                "{named}: {dir}"
+            );
+        }
+        assert!(!s.is_stored(&commit), "{named}");
+        s.assert_no_directory();
+        assert_eq!(
+            s.run(&program, &commit),
+            Err(Unavailable::Remembered {
+                indexer: "scip-python".to_string(),
+                detail: format!("it could not analyse {name}, which is not a file of the export"),
+                over_budget: None,
+            }),
+            "{named}"
+        );
+        assert_eq!(s.runs(), runs, "{named}");
+    }
+}
+
+#[test]
+fn a_plain_failure_is_remembered_and_not_run_again() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let program = always_fails(&s, &["Traceback:", "it went wrong", "}"]);
+    let first = s.run(&program, &commit);
+    assert_eq!(
+        first,
+        Err(Unavailable::Failed {
+            indexer: "scip-python".to_string(),
+            reason: "it went wrong".to_string(),
+        })
+    );
+    assert_eq!(s.runs(), 1);
+    let expected = Unavailable::Remembered {
+        indexer: "scip-python".to_string(),
+        detail: "it went wrong".to_string(),
+        over_budget: None,
+    };
+    assert_eq!(s.run(&program, &commit), Err(expected.clone()));
+    assert_eq!(
+        expected.reason(),
+        "scip-python failed when it last ran on this tree: it went wrong"
+    );
+    assert_eq!(s.runs(), 1);
+    // Another program under the same key is not run either.
+    assert_eq!(s.run(&s.program, &commit), Err(expected));
+    assert_eq!(s.runs(), 1);
+}
+
+#[test]
+fn a_signalled_run_is_not_remembered() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let program = stand_in(&s, "killed", "kill -9 $$");
+    let first = s.run(&program, &commit);
+    assert!(
+        matches!(&first, Err(Unavailable::Failed { .. })),
+        "{first:?}"
+    );
+    assert!(!s.is_remembered(&commit));
+    s.assert_no_directory();
+    let _ = s.run(&program, &commit);
+    assert_eq!(s.runs(), 2);
+}
+
+#[test]
+fn a_remembered_run_over_budget_runs_again_only_with_a_larger_budget() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let program = stand_in(&s, "slow", "/bin/sleep 2\ncopy_index \"$@\"");
+    let none = Default::default();
+    let second = Duration::from_secs(1);
+    assert_eq!(
+        s.call(&program, &commit, true, second, &none),
+        Err(Unavailable::OverBudget {
+            indexer: "scip-python".to_string(),
+            seconds: 1,
+        })
+    );
+    assert_eq!(s.runs(), 1);
+    let remembered = Unavailable::Remembered {
+        indexer: "scip-python".to_string(),
+        detail: "took longer than 1 s (--indexer-budget)".to_string(),
+        over_budget: Some(1),
+    };
+    assert_eq!(
+        remembered.reason(),
+        "scip-python took longer than 1 s when it last ran on this tree (--indexer-budget)"
+    );
+    // The same budget, or a smaller one: not run.
+    for budget in [second, Duration::from_millis(500)] {
+        assert_eq!(
+            s.call(&program, &commit, true, budget, &none),
+            Err(remembered.clone())
+        );
+    }
+    assert_eq!(s.runs(), 1);
+    // A larger one: run, stored, and the failure forgotten.
+    let deps = s.call(&program, &commit, true, Duration::from_secs(30), &none);
+    assert!(deps.is_ok(), "{deps:?}");
+    assert_eq!(s.runs(), 2);
+    assert!(s.is_stored(&commit));
+    assert!(!s.is_remembered(&commit));
+}
+
+#[test]
+fn two_processes_on_one_failing_tree_run_the_indexer_once() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    // A second to fail, so that the two calls overlap.
+    let slow = stand_in(
+        &s,
+        "slow-fail",
+        "/bin/sleep 1\necho 'it went wrong' >&2\nexit 1",
+    );
+    // Both open the dependency file before either runs.
+    drop(s.open());
+    let (repo, dir) = (s.repo.path(), s.dir());
+    let mut results: Vec<Unavailable> = std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..2)
+            .map(|_| {
+                scope
+                    .spawn(|| deps_with(repo, dir, &slow, &commit, &Options::default(), true, None))
+            })
+            .collect();
+        calls
+            .into_iter()
+            .map(|c| c.join().unwrap().unwrap().unwrap_err())
+            .collect()
+    });
+    results.sort_by_key(|why| matches!(why, Unavailable::Remembered { .. }));
+    assert_eq!(s.runs(), 1);
+    assert_eq!(
+        results,
+        [
+            Unavailable::Failed {
+                indexer: "scip-python".to_string(),
+                reason: "it went wrong".to_string(),
+            },
+            Unavailable::Remembered {
+                indexer: "scip-python".to_string(),
+                detail: "it went wrong".to_string(),
+                over_budget: None,
+            },
+        ]
+    );
+    s.assert_no_directory();
+}
+
+#[test]
+fn the_error_output_is_kept_beside_the_dependency_file() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let errors = s.dir().join(format!("errors-{}.txt", s.tree(&commit)));
+    let program = always_fails(&s, &["first", "it went wrong"]);
+    let _ = s.run(&program, &commit);
+    assert_eq!(
+        std::fs::read_to_string(&errors).unwrap(),
+        "first\nit went wrong\n"
+    );
+    // After a run that left a file out: that run's error output.
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let errors = s.dir().join(format!("errors-{}.txt", s.tree(&commit)));
+    let deps = s.run(&fails_on(&s, "bad.py"), &commit).unwrap();
+    assert_eq!(deps.not_covered, [not_covered("bad.py")]);
+    let kept = std::fs::read_to_string(&errors).unwrap();
+    assert!(kept.starts_with("currentFilepath: '/"), "{kept}");
+    assert!(
+        kept.ends_with("/bad.py',\n  error: Error: boom\n"),
+        "{kept}"
+    );
+}
+
+#[test]
+fn not_asked_to_run_says_not_stored_whatever_is_remembered() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let program = always_fails(&s, &["it went wrong"]);
+    let none = Default::default();
+    assert!(s.call(&program, &commit, true, MINUTE, &none).is_err());
+    assert!(s.is_remembered(&commit));
+    assert_eq!(
+        s.call(&program, &commit, false, MINUTE, &none),
+        Err(Unavailable::NotStored)
+    );
+    assert_eq!(s.runs(), 1);
+}
+
+#[test]
+fn a_named_file_the_engine_does_not_read_is_left_out_and_not_listed() {
+    let big = format!(
+        "def big():\n    return 1\n#{}\n",
+        "x".repeat(MAX_FILE_BYTES as usize)
+    );
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo.write("big.py", &big);
+    let commit = s.commit_ab("k");
+    let again = std::cell::RefCell::new(Vec::new());
+    let deps = s
+        .call(&fails_on(&s, "big.py"), &commit, true, MINUTE, &again)
+        .unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_eq!(*again.borrow(), ["big.py"]);
+    assert!(deps.not_covered.is_empty());
+    assert_eq!(uses(&deps, "b.py:caller"), ["a.py:target"]);
 }

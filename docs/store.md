@@ -103,16 +103,19 @@ in place of its own (`.git/montjoie/store.deps.db`; beside the file `--store PAT
 names, the same: `x/store.db` gives `x/store.deps.db`). It holds what an indexer said
 about a tree (design 8.6), and nothing derived from it.
 
-Its first table, `positions`, has a row for each tree indexed under each language: for
-each file the index has a document for, each name's byte range and what the index says
-it is, encoded as bytes. The key of a row is the commit's root tree id, the language,
+Its first table, `positions`, has a row for each tree indexed under each language,
+encoded as bytes behind a version byte: the files of the tree the indexer was not shown,
+each with its line of why, in the order recorded; then, for each file the index has a
+document for, each name's byte range and what the index says it is. The key of a row is the commit's root tree id, the language,
 the indexer's name and the version it gives, the mode it was run in (`isolated`), and
 the fingerprint of the language's `deps.toml` hashed with the version of what the engine
 computes from an index (`POSITIONS_VERSION`, now 1). Two commits with the same tree share a
 row. The first row stored for a key is kept.
 
 Its second table, `failures`, has the same key and a row for each key whose last run
-failed: the bytes of what the run said, which the file does not read. The last row
+failed: the bytes of what the run said, which the file does not read (the kind of
+failure, its reason, the budget the run had and the files it names, behind a version
+byte). The last row
 stored for a key is kept, and storing a key's `positions` row removes its `failures`
 row in the same transaction. The failures of a tree under a language can be forgotten
 all at once, whatever the rest of their key.
@@ -120,8 +123,19 @@ all at once, whatever the rest of their key.
 What the index says depends on the tree and the indexer alone, so only a change to that
 key costs an indexer run. The graph of references and the `meaning` of each definition
 depend also on the ignore set and the size limit, which decide the files the engine
-reads; they are derived again on every command and never stored. A failed run stores
-nothing, and the next command runs the indexer again.
+reads; they are derived again on every command and never stored.
+
+When a run fails naming a file of the export it could not analyse, the file is left out
+of a new export and the indexer runs again, at most five times for one tree; the files
+left out are stored in the row as not covered. A run that fails otherwise, ran over its
+budget, or named a file that cannot be left out (a sixth, or what is not a file of the
+export) is remembered in `failures`, and a later command that would run the indexer on
+that tree is told so without running it: unless the run was over a budget smaller than
+the one asked now, which runs it again. A run ended by a signal, and what the engine
+itself failed at (the export, the lock, this file), are not remembered, and the next
+command runs the indexer again. The end of the error output of the last failing run on a
+tree, at most 64 KiB, is kept as `errors-<tree id>.txt` in this file's directory, for a
+run that left a file out as for one that failed; it is never read back.
 
 The file has its own `application_id` and schema version (`PRAGMA user_version`, now 2).
 When its version is not the engine's, it is deleted and created again; a database that
@@ -137,11 +151,11 @@ exported to `export-<tree id>` in this file's directory, at most 500,000 files a
 `scratch-<tree id>` beside it. Both are removed
 before the run if something is there, and afterwards whatever happened. One process at a
 time indexes a tree: it holds an exclusive lock on the file `lock-<tree id>` in the same
-directory from removing those directories to storing the result, and a process that
-waited for the lock uses what the other stored. The system releases the lock when the
+directory from removing those directories to storing the result or the failure, and a
+process that waited for the lock uses what the other stored or remembered. The system releases the lock when the
 process ends, so an interrupted run leaves none; the lock file stays.
 
-An entry that cannot be read makes the dependency half unavailable, with a reason that
+An entry or a remembered failure that cannot be read makes the dependency half unavailable, with a reason that
 names this file by its name, not the store.
 
 Like the store, it is a cache: safe to delete at any time. The next command that asks
