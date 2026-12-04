@@ -172,6 +172,20 @@ pub struct RunFailure {
     /// Whether the program was ended by a signal, other than the runner's own kill when
     /// the budget has passed.
     pub signalled: bool,
+    /// Whether the failure is the engine's own around the run: the program could not be
+    /// started or waited on, or the runner could not make what the run needs. Such a
+    /// failure says nothing about the tree.
+    pub engine: bool,
+}
+
+impl RunFailure {
+    /// `why`, the engine's own failure.
+    fn engine(why: Unavailable) -> RunFailure {
+        RunFailure {
+            engine: true,
+            ..RunFailure::from(why)
+        }
+    }
 }
 
 impl From<Unavailable> for RunFailure {
@@ -181,6 +195,7 @@ impl From<Unavailable> for RunFailure {
             named: None,
             tail: Vec::new(),
             signalled: false,
+            engine: false,
         }
     }
 }
@@ -435,11 +450,9 @@ pub fn run(
     if !cfg!(unix) {
         return Err(failed("running an indexer isolated needs a unix system".to_string()).into());
     }
-    std::fs::create_dir_all(scratch).map_err(|e| failed(e.to_string()))?;
-    let is_empty = std::fs::read_dir(scratch)
-        .map_err(|e| failed(e.to_string()))?
-        .next()
-        .is_none();
+    let io = |e: io::Error| RunFailure::engine(failed(e.to_string()));
+    std::fs::create_dir_all(scratch).map_err(io)?;
+    let is_empty = std::fs::read_dir(scratch).map_err(io)?.next().is_none();
     let name = scratch.file_name().map_or_else(
         || scratch.display().to_string(),
         |n| n.display().to_string(),
@@ -479,7 +492,7 @@ fn run_in(
         indexer: config.indexer.clone(),
         reason,
     };
-    let io = |e: io::Error| RunFailure::from(failed(e.to_string()));
+    let io = |e: io::Error| RunFailure::engine(failed(e.to_string()));
     let scratch = std::path::absolute(scratch).map_err(io)?;
     let tree = std::path::absolute(tree_dir).map_err(io)?;
     let bin = scratch.join("bin");
@@ -495,7 +508,8 @@ fn run_in(
         ("{output}", output.as_path()),
         ("{empty_list}", &empty_list),
     ];
-    let search = std::env::join_paths([&bin]).map_err(|e| failed(e.to_string()))?;
+    let search =
+        std::env::join_paths([&bin]).map_err(|e| RunFailure::engine(failed(e.to_string())))?;
     let mut command = Command::new(&found.program);
     command
         .args(config.run_args.iter().map(|a| substitute(a, &values)))
@@ -509,7 +523,12 @@ fn run_in(
     let tail = error_tail(&errors);
     let reason = |fallback: String| last_line_of(&tail).unwrap_or(fallback);
     let (why, named, signalled) = match ended_as {
-        Err(e) => (failed(e.to_string()), None, false),
+        Err(e) => {
+            return Err(RunFailure {
+                tail,
+                ..RunFailure::engine(failed(e.to_string()))
+            });
+        }
         Ok(Ended::OverBudget) => (
             Unavailable::OverBudget {
                 indexer: config.indexer.clone(),
@@ -533,6 +552,7 @@ fn run_in(
         named,
         tail,
         signalled,
+        engine: false,
     })
 }
 

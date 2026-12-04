@@ -1254,9 +1254,12 @@ fn six_named_files_are_a_failure_that_is_remembered() {
 
 #[test]
 fn a_name_outside_the_export_is_a_failure() {
-    // What the stand-in names (shell text), what it is taken for, and how many runs.
-    let cases: [(&str, &str, usize); 5] = [
-        ("/etc/passwd", "/etc/passwd", 1),
+    // What the stand-in names (shell text, `{scratch}` the absolute path of the scratch
+    // directory beside the export), what it is taken for, and how many runs. An absolute
+    // name outside the export is given by its last part only.
+    let cases: [(&str, &str, usize); 6] = [
+        ("/etc/passwd", "passwd", 1),
+        ("{scratch}/x.py", "x.py", 1),
         ("$PWD/../x.py", "../x.py", 1),
         ("$PWD/scip-pyrightconfig.json", "scip-pyrightconfig.json", 1),
         ("$PWD/a\\\"b.py", "a\"b.py", 1),
@@ -1266,7 +1269,8 @@ fn a_name_outside_the_export_is_a_failure() {
     for (named, name, runs) in cases {
         let s = Setup::new(&[("k", index_ab())]);
         let commit = commit_with(&s, &["bad.py"]);
-        let program = stand_in(&s, "names", &naming(named));
+        let scratch = format!("${{PWD%/*}}/scratch-{}", s.tree(&commit));
+        let program = stand_in(&s, "names", &naming(&named.replace("{scratch}", &scratch)));
         let result = s.run(&program, &commit);
         let expected = Unavailable::CannotAnalyse {
             indexer: "scip-python".to_string(),
@@ -1280,12 +1284,17 @@ fn a_name_outside_the_export_is_a_failure() {
             reason,
             format!("scip-python could not analyse {name}, which is not a file of the export")
         );
+        assert!(
+            !reason.split(' ').any(|word| word.starts_with('/')),
+            "{named}: {reason}"
+        );
         let remembered = s.open().failure(&s.key(&commit)).unwrap().unwrap();
+        let held = |text: &str| remembered.windows(text.len()).any(|w| w == text.as_bytes());
         for dir in s.dir_spellings() {
-            assert!(
-                !remembered.windows(dir.len()).any(|w| w == dir.as_bytes()),
-                "{named}: {dir}"
-            );
+            assert!(!held(&dir), "{named}: {dir}");
+        }
+        for path in ["/etc", "/scratch-"] {
+            assert!(!held(path), "{named}: {path}");
         }
         assert!(!s.is_stored(&commit), "{named}");
         s.assert_no_directory();
@@ -1489,4 +1498,72 @@ fn a_named_file_the_engine_does_not_read_is_left_out_and_not_listed() {
     assert_eq!(*again.borrow(), ["big.py"]);
     assert!(deps.not_covered.is_empty());
     assert_eq!(uses(&deps, "b.py:caller"), ["a.py:target"]);
+}
+
+#[test]
+fn a_failure_that_cannot_be_remembered_is_unavailable_for_the_store() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let program = always_fails(&s, &["it went wrong"]);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&program), None);
+    let ask = Ask {
+        run: true,
+        budget: MINUTE,
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+        on_again: &|_| {},
+    };
+    let result = deps_at(
+        &s.git_repo(),
+        &mut Unwritable(s.open()),
+        s.dir(),
+        &commit,
+        python(),
+        &Options::default(),
+        &ask,
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        Err(Unavailable::Store {
+            reason: "invalid record: refused by the test".to_string()
+        })
+    );
+    assert_eq!(s.runs(), 1);
+    assert!(!s.is_remembered(&commit));
+    s.assert_no_directory();
+}
+
+/// A program that could not be started is the engine's failure around the run, not the
+/// indexer's: not remembered. The stand-in answers its version and then takes away its
+/// own execute bit, so that the run cannot start it.
+#[test]
+fn a_run_that_could_not_be_started_is_not_remembered() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let program = s.tools.path().join("unstartable");
+    script(
+        &program,
+        "for a in \"$@\"; do\n\
+         \x20 if [ \"$a\" = --version ]; then /bin/chmod 644 \"$0\"; echo 'fake 1.0'; exit 0; fi\n\
+         done\n\
+         exit 1\n",
+    );
+    let result = s.run(&program, &commit);
+    let Err(Unavailable::Failed { reason, .. }) = &result else {
+        panic!("{result:?}")
+    };
+    assert!(reason.contains("ermission denied"), "{reason}");
+    assert!(!s.is_remembered(&commit));
+    s.assert_no_directory();
+    // Executable again and asked again, it is run again: the same failure, not a
+    // remembered one.
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let again = s.run(&program, &commit);
+    assert!(
+        matches!(&again, Err(Unavailable::Failed { .. })),
+        "{again:?}"
+    );
+    assert!(!s.is_remembered(&commit));
 }

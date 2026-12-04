@@ -146,7 +146,8 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
 /// replacing the last. A success stores what the index says with the files left out. A
 /// failure of the indexer (failed, over its budget, or a file it named that cannot be
 /// left out) is remembered unless a signal ended it; the engine's own failures (an
-/// export, the directory) are not. `dir` is the directory of the dependency file.
+/// export, the directory, a program that could not be started or waited on) are not.
+/// A name outside the export that is absolute is given by its last part only. `dir` is the directory of the dependency file.
 ///
 /// One process at a time indexes a tree: from removing the directories to storing what
 /// the index says or the failure, it holds an exclusive lock on the file
@@ -158,8 +159,8 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
 /// parsed, within the file budget, and the graph and the `meaning` hashes derived; a
 /// file over the budget makes the half unavailable. So does an error of `deps`, an
 /// entry that does not decode included ([`Unavailable::Store`]): the dependency file is
-/// a cache, and a damaged one must not stop a syntactic answer. A failure that cannot be
-/// remembered is the run's failure all the same. Only what would also fail a syntactic
+/// a cache, and a damaged one must not stop a syntactic answer: a failure that cannot be
+/// remembered is [`Unavailable::Store`] too. Only what would also fail a syntactic
 /// command is an `Err`: git cannot be read.
 pub fn deps_at<D: DepsStore>(
     repo: &Repo,
@@ -232,13 +233,12 @@ pub fn deps_at<D: DepsStore>(
                             Ok(()) => entry,
                             Err(e) => return Ok(Err(store_failed(e))),
                         },
-                        Err(Failure { why, signalled }) => {
+                        Err(Failure { why, remember }) => {
                             if let Some(failure) =
-                                Remembered::of(&why, ask.budget).filter(|_| !signalled)
+                                Remembered::of(&why, ask.budget).filter(|_| remember)
+                                && let Err(e) = deps.put_failure(&key, &failure.encode())
                             {
-                                // Not remembered, it is run again next time: the run's
-                                // own failure says more than the store's.
-                                let _ = deps.put_failure(&key, &failure.encode());
+                                return Ok(Err(store_failed(e)));
                             }
                             return Ok(Err(why));
                         }
@@ -302,17 +302,18 @@ fn remembered<D: DepsStore>(
         .then(|| failure.unavailable(&key.indexer)))
 }
 
-/// A run of the indexer that gave no half, and whether a signal ended it.
+/// A run of the indexer that gave no half, and whether it may be remembered: not when a
+/// signal ended it, nor when the engine failed around it.
 struct Failure {
     why: Unavailable,
-    signalled: bool,
+    remember: bool,
 }
 
 impl From<Unavailable> for Failure {
     fn from(why: Unavailable) -> Failure {
         Failure {
             why,
-            signalled: false,
+            remember: true,
         }
     }
 }
@@ -409,19 +410,28 @@ fn indexed(
             why,
             named,
             signalled,
+            engine,
             ..
         } = failure;
-        let Some(named) = named.filter(|_| !signalled) else {
-            return Ok(Err(Failure { why, signalled }));
+        let remember = !signalled && !engine;
+        let Some(named) = named.filter(|_| remember) else {
+            return Ok(Err(Failure { why, remember }));
         };
         let path = within(&named.path, &spellings);
         let is_exported =
             exported.contains(path) && !config.write.iter().any(|file| file.path == path);
         let why = if !is_exported {
+            // An absolute name outside the export is given by its last part only: it may
+            // be a path of this machine.
+            let shown = match path.strip_prefix('/') {
+                Some(rest) => rest.trim_end_matches('/').rsplit('/').next().unwrap_or(""),
+                None => path,
+            };
             Unavailable::CannotAnalyse {
                 indexer: config.indexer.clone(),
                 files: vec![
-                    path.chars()
+                    shown
+                        .chars()
                         .filter(|c| !c.is_control())
                         .take(MAX_REASON)
                         .collect(),
