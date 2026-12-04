@@ -115,6 +115,10 @@ revised to it:
 - Run again against the revised key, all 351 true places are in the answer (62) or the
   remainder (289), and the two carried places are in no list. The answer files did not
   change. The figures above this section are the measurement as it was taken.
+- `others.py` counted too few commits for `changes`: it left out the event kind
+  `identifiers_changed`, which is a change to the code. Corrected, one answer moved
+  (a count of 2 became 3, as its key has it), and 12 of the 22 answers of the other
+  commands now equal their keys.
 
 ## The other commands
 

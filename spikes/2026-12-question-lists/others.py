@@ -23,7 +23,9 @@ CORPORA = {
     "django": {"repo": os.path.join(R, "target", "corpora", "django"),
                "store": os.path.join(Q, "django-hist.db"), "exam": "exp5", "at": "5.1"},
 }
-CODE = {"created", "body_changed", "signature_changed", "changed", "meaning_changed"}
+# The kinds of event that change a definition's own code. `references_updated` (only
+# names that the same commit renamed) is counted apart.
+CODE = {"created", "body_changed", "identifiers_changed"}
 CACHE = {}
 
 
@@ -110,7 +112,10 @@ def changes(corpus, address, since=None, at_tag=None):
         code = [e for e in later if e["kind"] in CODE]
         answer["since"] = {"tag": since, "events": len(later),
                            "commits_changing_code": sorted({e["commit"] for e in code}),
-                           "count": len({e["commit"] for e in code})}
+                           "count": len({e["commit"] for e in code}),
+                           "commits_updating_renamed_names_only": sorted(
+                               {e["commit"] for e in later if e["kind"] == "references_updated"}
+                               - {e["commit"] for e in code})}
     if at_tag:
         earlier = [e for e in events if before(corpus, e["commit"], at_tag)]
         answer["at"] = {"tag": at_tag, "address": earlier[-1]["address"] if earlier else None}
