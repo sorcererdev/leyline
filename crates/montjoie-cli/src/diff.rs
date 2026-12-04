@@ -283,13 +283,14 @@ fn uneven(covers: &TreeDeps, other: &TreeDeps) -> BTreeSet<String> {
 
 /// The two halves of `language`, `from`'s and `to`'s, each given with its commit and
 /// its revision as written, brought to leave out the same files (indexer-failures
-/// design, 6.5). While a file is [`uneven`], each end that covers some is asked again
-/// with them left out too, besides those it was last asked to leave out, each with the
-/// why [`TO_MATCH`], a line on stderr saying so before the indexer runs. An end is asked
-/// again at most [`ASKED_AGAIN`] times. When a file is still uneven and no end can be
-/// asked again, or an ask fails for any reason but the engine's own (the dependency
-/// file, the dependency directory, which fail as they would for the first ask), the
-/// command fails, naming the files not covered at either end.
+/// design, 6.5). While a file is [`uneven`], each end in turn that covers some, as the
+/// halves are when its turn comes, is asked again with them left out too, besides those
+/// it was last asked to leave out, each with the why [`TO_MATCH`], a line on stderr
+/// saying so before the indexer runs. An end is asked again at most [`ASKED_AGAIN`]
+/// times. When a file is still uneven and no end can be asked again, the command fails,
+/// naming the files not covered at either end; when an ask fails for any reason but the
+/// engine's own (the dependency file, the dependency directory, which fail as they would
+/// for the first ask), likewise, with that ask's reason.
 fn even(
     env: &Env,
     deps: &mut DepsFile,
@@ -307,23 +308,22 @@ fn even(
     let mut leave_out: [Vec<(String, String)>; 2] = [Vec::new(), Vec::new()];
     let mut asked = [0; 2];
     loop {
-        let uneven = [
-            uneven(&halves[0].1, &halves[1].1),
-            uneven(&halves[1].1, &halves[0].1),
-        ];
-        if uneven.iter().all(BTreeSet::is_empty) {
-            let [(_, at_from), (_, at_to)] = halves;
-            return Ok((at_from, at_to));
-        }
+        let mut any_uneven = false;
         let mut asked_now = false;
         for end in 0..2 {
-            if uneven[end].is_empty() || asked[end] == ASKED_AGAIN {
+            // After the other end's ask of this round, if there was one.
+            let uneven = uneven(&halves[end].1, &halves[1 - end].1);
+            if uneven.is_empty() {
+                continue;
+            }
+            any_uneven = true;
+            if asked[end] == ASKED_AGAIN {
                 continue;
             }
             asked[end] += 1;
             asked_now = true;
             leave_out[end].extend(
-                uneven[end]
+                uneven
                     .iter()
                     .map(|path| (path.clone(), TO_MATCH.to_string())),
             );
@@ -333,7 +333,7 @@ fn even(
                 "running {} on {} again without {}, which is not covered at {}…",
                 config.indexer,
                 &hex[..12.min(hex.len())],
-                uneven[end].iter().cloned().collect::<Vec<_>>().join(", "),
+                uneven.iter().cloned().collect::<Vec<_>>().join(", "),
                 revisions[1 - end],
             );
             let again = language_half(
@@ -356,32 +356,39 @@ fn even(
                         Without::NoDeps,
                     ));
                 }
-                Err(_) => return Err(never_even(language, revisions, &halves)),
+                Err(why) => return Err(never_even(language, revisions, &halves, Some(&why))),
             }
         }
+        if !any_uneven {
+            let [(_, at_from), (_, at_to)] = halves;
+            return Ok((at_from, at_to));
+        }
         if !asked_now {
-            return Err(never_even(language, revisions, &halves));
+            return Err(never_even(language, revisions, &halves, None));
         }
     }
 }
 
 /// The failure of a `diff` whose two ends cannot be brought to leave out the same files
-/// of `language`: the revisions as written, then the files not covered at either half.
+/// of `language`: the revisions as written, then the files not covered at either half,
+/// then, when it was an ask that failed, `why` it did.
 fn never_even(
     language: &Language,
     [a, b]: [&str; 2],
     halves: &[(&CommitId, TreeDeps); 2],
+    why: Option<&Unavailable>,
 ) -> Failure {
     let paths: BTreeSet<&str> = halves
         .iter()
         .flat_map(|(_, half)| half.not_covered.iter().map(|f| f.path.as_str()))
         .collect();
     let paths: Vec<String> = paths.into_iter().map(clean).collect();
+    let reason = why.map_or(String::new(), |why| format!(": {}", clean(&why.reason())));
     Failure {
         code: 1,
         message: format!(
             "montjoie: the dependency half cannot be had for {} at {} and {}: the two \
-             revisions cannot be brought to leave out the same files ({}).\n\
+             revisions cannot be brought to leave out the same files ({}){reason}.\n\
              Add them to .montjoie/ignore, or pass --no-deps to compare without it.",
             clean(language.name),
             clean(a),

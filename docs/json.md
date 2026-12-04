@@ -368,9 +368,10 @@ montjoie: the dependency half cannot be had for <language> at <revision as writt
 <program> or set <PROGRAM_ENV>, or …` when a helper (or an indexer with no setup recipe)
 is not found; `Raise --indexer-budget, or …` when the indexer ran past its budget, now
 or when it last ran on the tree; `Add them to .montjoie/ignore, or …` (`Add it to` for
-one file) when the indexer could not analyse files that could not be left out;
-``Run `montjoie index --deps --retry <revision as written>` to run it again, or …`` when
-it failed when it last ran on the tree; for any other reason, only the way to go
+one file) when the indexer could not analyse files that could not be left out, now or
+when it last ran on the tree; ``Run `montjoie index --deps --retry <revision as
+written>` to run it again, or …`` when it failed otherwise when it last ran on the tree;
+for any other reason, only the way to go
 without, capitalised (`Pass --no-deps to compare without it.`). What was done before stays: the indexed history, and the half of an end
 already kept. With `--no-deps` the JSON is as below with `skipped`; the text begins with
 the line `Without the dependency half (--no-deps): changes through a dependency are not
@@ -552,13 +553,18 @@ present, `null` where it does not apply:
   the indexer or of a helper is set and names no program); `<program> is not installed`
   (the indexer, which `montjoie setup` installs, is not found); `<program> was not
   found` (a helper, or an indexer with no setup recipe);
-  `<indexer> failed: <the last line of its error output>`;
+  `<indexer> failed: <the last line of its error output that holds a letter or a digit>`,
+  passing over the lines the `skip` expression of the `[failure]` table of the
+  language's `deps.toml` matches (for Python, the frames of a stack trace), each path in
+  it that starts at the root given by its last part, cut to 200 characters;
   `<indexer> took longer than <n> s (--indexer-budget)`; `<indexer> could not analyse
   more than 5 files (<the six files>)`; `<indexer> could not analyse <what it named>,
   which is not a file of the export`; `<indexer> failed when it last ran on this tree:
   <the reason it gave>` or `<indexer> took longer than <n> s when it last ran on this
   tree (--indexer-budget)` (a failure is remembered, and the indexer is not run again on
-  that tree until `index --deps --retry`, or, for one over its budget, a larger budget); when a file took longer than
+  that tree until `index --deps --retry`, or, for one over its budget, a larger budget,
+  or until its key changes: a new version of the indexer, another `deps.toml`, other
+  files left out by request); when a file took longer than
   `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
   .montjoie/ignore, or raise --file-budget`, or, when the file is not known, `the
   definitions took longer than <n> s to analyse; raise --file-budget`; `not stored for
@@ -604,7 +610,8 @@ present, `null` where it does not apply:
   analyse, the engine leaves that file out and runs it again, at most five times for a
   tree, a line on stderr saying so before each further run (`scip-python could not
   analyse tests/model_enums/tests.py; running it again without that file…`); `why` is
-  the line its error output gave. What the definitions of such a file use is not known,
+  the line its error output gave, each path in it that starts at the root given by its
+  last part. What the definitions of such a file use is not known,
   and uses of them may be missing. The entry describes `B`, so these are `B`'s.
 - `files_not_covered_from`: present only when `ok`: the same for `A`. The two ends leave
   out the same files: a file not covered at one end that the other holds and covers is
@@ -612,15 +619,18 @@ present, `null` where it does not apply:
   on <first 12 hex digits of the commit> again without <paths>, which is not covered at
   <the other revision as written>…` on stderr first), with the `why` `left out to match
   the other revision`. That run can itself name a file, so this is done again while
-  some file is not even, each end being asked again at most twice. A file at one end
-  only is never left out of the other, and files are compared by path. When the two ends
-  cannot be brought to leave out the same files (an end asked again twice, or a run
-  asked this way failing), the command fails with `montjoie: the dependency half cannot
-  be had for <language> at <A as written> and <B as written>: the two revisions cannot
-  be brought to leave out the same files (<the files not covered at either end, sorted,
-  separated by ", ">).` and the advice `Add them to .montjoie/ignore, or pass --no-deps
-  to compare without it.`; a failure of the dependency file or the dependency directory
-  in such a run is reported as for the first run, naming the end it was for.
+  some file is not even, each end being asked again at most twice, `A` then `B`, each
+  as the two halves are when its turn comes. A file at one end only is never left out of
+  the other, and files are compared by path. When a file is still not even and every end
+  that has such files was already asked again twice, the command fails with `montjoie:
+  the dependency half cannot be had for <language> at <A as written> and <B as
+  written>: the two revisions cannot be brought to leave out the same files (<the files
+  not covered at either end, sorted, separated by ", ">).` and the advice `Add them to
+  .montjoie/ignore, or pass --no-deps to compare without it.`; when a run asked this way
+  fails, likewise, the first line ending `(<files>): <that run's reason>.` (a failure of
+  such a run is remembered like another, and the next `diff` gives it at once, `failed
+  when it last ran on this tree`). A failure of the dependency file or the dependency
+  directory in such a run is reported as for the first run, naming the end it was for.
 
 `through_dependency` is `null` unless some language is `ok`. Then it lists, in the
 languages that are, the definitions **changed through a dependency**: a definition of
@@ -687,7 +697,7 @@ Dependencies: python by scip-python 0.6.8, isolated; 4,998 of 24,750 names not r
 Then, when `B` has files not covered, `; 1 file not covered` or `; 3 files not covered`
 (the count of `files_not_covered`, `B`'s), before the full stop. Where `--no-deps` would
 put its line, the text begins with one line for each language and end that has files
-not covered, `A`'s first: `Not covered by the dependency half at <revision as written>:
+not covered, languages in name order and, within each, `A`'s first: `Not covered by the dependency half at <revision as written>:
 <paths>. What their definitions use is not known, and uses of them may be missing.`,
 the paths separated by `, ` in the order of `files_not_covered_from` or
 `files_not_covered`.
@@ -905,7 +915,9 @@ Every command takes these, before or after its name:
   a valid glob, is an error: `montjoie: cannot read the ignore file PATH: REASON`. So is
   an ignore file larger than 1 MB (1,048,576 bytes), and a `.montjoie/ignore` that is
   not a regular file: a symbolic link there is never followed (the file `PATH` names may
-  be one).
+  be one). An ignored file is not shown to the indexer of the dependency half either:
+  what it resolves through that file is lost, and changing the ignore file runs the
+  indexer again for the trees where it changes what is exported, and only for those.
 - `--file-budget SECONDS`: how long one file may take to analyse; default `10`, and `0`
   is no limit. A file that takes longer fails the command (exit code 1) with
   `montjoie: PATH took longer than SECONDS s to analyse; add it to .montjoie/ignore, or raise --file-budget`,

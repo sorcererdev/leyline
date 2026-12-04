@@ -216,13 +216,18 @@ fn advice(why: &Unavailable, revision: &str, without: Without) -> String {
             over_budget: Some(_),
             ..
         } => format!("Raise --indexer-budget, or {words}."),
+        // Running again would name the same files: they are to be ignored.
+        Unavailable::CannotAnalyse { files, .. } | Unavailable::Remembered { files, .. }
+            if !files.is_empty() =>
+        {
+            format!(
+                "Add {} to .montjoie/ignore, or {words}.",
+                if files.len() == 1 { "it" } else { "them" }
+            )
+        }
         Unavailable::Remembered { .. } => {
             format!("Run `montjoie index --deps --retry {revision}` to run it again, or {words}.")
         }
-        Unavailable::CannotAnalyse { files, .. } => format!(
-            "Add {} to .montjoie/ignore, or {words}.",
-            if files.len() == 1 { "it" } else { "them" }
-        ),
         _ => without.alone().to_string(),
     }
 }
@@ -481,6 +486,19 @@ mod tests {
         }
     }
 
+    /// A remembered failure that named the files `why` names.
+    fn remembered(why: &Unavailable) -> Unavailable {
+        let Unavailable::CannotAnalyse { files, .. } = why else {
+            panic!("{why:?}")
+        };
+        Unavailable::Remembered {
+            indexer: "scip-x".to_string(),
+            detail: why.reason(),
+            over_budget: None,
+            files: files.clone(),
+        }
+    }
+
     /// The second line of each reason's failure, for `diff` and for `show` and `index`.
     #[test]
     fn each_reason_has_its_advice() {
@@ -526,6 +544,7 @@ mod tests {
                     indexer: "scip-x".to_string(),
                     detail: "took longer".to_string(),
                     over_budget: Some(1),
+                    files: Vec::new(),
                 },
                 "Raise --indexer-budget, or ",
             ),
@@ -534,8 +553,17 @@ mod tests {
                     indexer: "scip-x".to_string(),
                     detail: "no".to_string(),
                     over_budget: None,
+                    files: Vec::new(),
                 },
                 "Run `montjoie index --deps --retry v1~2` to run it again, or ",
+            ),
+            (
+                remembered(&cannot_analyse(1)),
+                "Add it to .montjoie/ignore, or ",
+            ),
+            (
+                remembered(&cannot_analyse(6)),
+                "Add them to .montjoie/ignore, or ",
             ),
         ];
         for (why, start) in &cases {

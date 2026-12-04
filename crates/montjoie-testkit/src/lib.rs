@@ -383,8 +383,11 @@ impl TestRepo {
 /// for its version (any argument is `--version`) it prints `fake 1.0`. Run in a tree,
 /// it appends a line to `DIR/runs.log` and copies `DIR/<key>.scip` to the path after
 /// `--output`, where `<key>` is the first line of the tree's file `.fake-index.pyi`,
-/// trimmed. `indexes` are written as those `<key>.scip` files. The script runs only
-/// programs by absolute path: the child's `PATH` holds only the indexer's helpers.
+/// trimmed; but when the tree's file `.fake-index-when.pyi` has a line `PATH KEY` and the
+/// tree holds the file `PATH`, `<key>` is the `KEY` of the first such line, so that what
+/// the index says can depend on whether a file was exported. `indexes` are written as
+/// those `<key>.scip` files. The script runs only programs by absolute path: the child's
+/// `PATH` holds only the indexer's helpers.
 #[cfg(unix)]
 pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
     stand_in(dir, "fake-indexer", indexes, "copy_index \"$@\"")
@@ -436,8 +439,9 @@ pub fn failing_indexer(dir: &Path, last_line: &str) -> std::path::PathBuf {
 
 /// Writes the stand-in `DIR/name` and returns its path: it says `fake 1.0` when asked
 /// its version; run in a tree, it appends a line to `DIR/runs.log`, then runs `body`, in
-/// which `copy_index "$@"` copies the index the tree's `.fake-index.pyi` names, as
-/// [`fake_indexer`] says. `indexes` are written as the `<key>.scip` files.
+/// which `copy_index "$@"` copies the index the tree's `.fake-index.pyi` (or
+/// `.fake-index-when.pyi`) names, as [`fake_indexer`] says. `indexes` are written as the
+/// `<key>.scip` files.
 #[cfg(unix)]
 fn stand_in(dir: &Path, name: &str, indexes: &[(&str, Vec<u8>)], body: &str) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -460,6 +464,11 @@ fn stand_in(dir: &Path, name: &str, indexes: &[(&str, Vec<u8>)], body: &str) -> 
          \x20   prev=$a\n\
          \x20 done\n\
          \x20 read -r key < .fake-index.pyi\n\
+         \x20 if [ -f .fake-index-when.pyi ]; then\n\
+         \x20   while read -r path other; do\n\
+         \x20     if [ -n \"$other\" ] && [ -e \"$path\" ]; then key=$other; break; fi\n\
+         \x20   done < .fake-index-when.pyi\n\
+         \x20 fi\n\
          \x20 exec /bin/cp \"{shown}/$key.scip\" \"$out\"\n\
          }}\n\
          {body}\n"

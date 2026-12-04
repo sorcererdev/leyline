@@ -1293,6 +1293,7 @@ fn six_named_files_are_a_failure_that_is_remembered() {
                  c6.py)"
             .to_string(),
         over_budget: None,
+        files: six.iter().map(|f| f.to_string()).collect(),
     };
     assert_eq!(next, Err(remembered.clone()));
     assert_eq!(remembered.status(), "unavailable");
@@ -1308,34 +1309,57 @@ fn six_named_files_are_a_failure_that_is_remembered() {
 fn a_name_outside_the_export_is_a_failure() {
     // What the stand-in names (shell text, `{scratch}` the absolute path of the scratch
     // directory beside the export), what it is taken for, and how many runs. An absolute
-    // name outside the export is given by its last part only.
-    let cases: [(&str, &str, usize); 6] = [
-        ("/etc/passwd", "passwd", 1),
-        ("{scratch}/x.py", "x.py", 1),
-        ("$PWD/../x.py", "../x.py", 1),
-        ("$PWD/scip-pyrightconfig.json", "scip-pyrightconfig.json", 1),
-        ("$PWD/a\\\"b.py", "a\"b.py", 1),
+    // name outside the export is given by its last part only. None: the pattern stops at
+    // a single quote, so a name that holds one names nothing, and the run is a plain
+    // failure.
+    let cases: [(&str, Option<&str>, usize); 7] = [
+        ("/etc/passwd", Some("passwd"), 1),
+        ("{scratch}/x.py", Some("x.py"), 1),
+        ("$PWD/../x.py", Some("../x.py"), 1),
+        (
+            "$PWD/scip-pyrightconfig.json",
+            Some("scip-pyrightconfig.json"),
+            1,
+        ),
+        ("$PWD/a\\\"b.py", Some("a\"b.py"), 1),
+        ("$PWD/a'b.py", None, 1),
         // Named again once left out: no longer a file of the export.
-        ("$PWD/bad.py", "bad.py", 2),
+        ("$PWD/bad.py", Some("bad.py"), 2),
     ];
     for (named, name, runs) in cases {
         let s = Setup::new(&[("k", index_ab())]);
-        let commit = commit_with(&s, &["bad.py"]);
+        let commit = commit_with(&s, &["bad.py", "a'b.py"]);
         let scratch = format!("${{PWD%/*}}/scratch-{}", s.tree(&commit));
         let program = stand_in(&s, "names", &naming(&named.replace("{scratch}", &scratch)));
         let result = s.run(&program, &commit);
-        let expected = Unavailable::CannotAnalyse {
-            indexer: "scip-python".to_string(),
-            files: vec![name.to_string()],
-            outside: true,
+        let (expected, detail, files) = match name {
+            Some(name) => {
+                let expected = Unavailable::CannotAnalyse {
+                    indexer: "scip-python".to_string(),
+                    files: vec![name.to_string()],
+                    outside: true,
+                };
+                assert_eq!(
+                    expected.reason(),
+                    format!(
+                        "scip-python could not analyse {name}, which is not a file of the export"
+                    )
+                );
+                let detail =
+                    format!("it could not analyse {name}, which is not a file of the export");
+                (expected, detail, vec![name.to_string()])
+            }
+            None => {
+                let expected = Unavailable::Failed {
+                    indexer: "scip-python".to_string(),
+                    reason: "error: Error: boom".to_string(),
+                };
+                (expected, "error: Error: boom".to_string(), Vec::new())
+            }
         };
         assert_eq!(result, Err(expected.clone()), "{named}");
         assert_eq!(s.runs(), runs, "{named}");
         let reason = expected.reason();
-        assert_eq!(
-            reason,
-            format!("scip-python could not analyse {name}, which is not a file of the export")
-        );
         assert!(
             !reason.split(' ').any(|word| word.starts_with('/')),
             "{named}: {reason}"
@@ -1354,8 +1378,9 @@ fn a_name_outside_the_export_is_a_failure() {
             s.run(&program, &commit),
             Err(Unavailable::Remembered {
                 indexer: "scip-python".to_string(),
-                detail: format!("it could not analyse {name}, which is not a file of the export"),
+                detail,
                 over_budget: None,
+                files,
             }),
             "{named}"
         );
@@ -1381,6 +1406,7 @@ fn a_plain_failure_is_remembered_and_not_run_again() {
         indexer: "scip-python".to_string(),
         detail: "it went wrong".to_string(),
         over_budget: None,
+        files: Vec::new(),
     };
     assert_eq!(s.run(&program, &commit), Err(expected.clone()));
     assert_eq!(
@@ -1428,6 +1454,7 @@ fn a_remembered_run_over_budget_runs_again_only_with_a_larger_budget() {
         indexer: "scip-python".to_string(),
         detail: "took longer than 1 s (--indexer-budget)".to_string(),
         over_budget: Some(1),
+        files: Vec::new(),
     };
     assert_eq!(
         remembered.reason(),
@@ -1487,6 +1514,7 @@ fn two_processes_on_one_failing_tree_run_the_indexer_once() {
                 indexer: "scip-python".to_string(),
                 detail: "it went wrong".to_string(),
                 over_budget: None,
+                files: Vec::new(),
             },
         ]
     );
@@ -1516,6 +1544,23 @@ fn the_error_output_is_kept_beside_the_dependency_file() {
         kept.ends_with("/bad.py',\n  error: Error: boom\n"),
         "{kept}"
     );
+}
+
+/// A failing run that wrote no error output removes the file of the run before, so that
+/// `index --deps` never names the error output of another run.
+#[test]
+fn a_failing_run_with_no_error_output_removes_the_file() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let errors = s.dir().join(format!("errors-{}.txt", s.tree(&commit)));
+    // Neither is remembered: a signal ends both.
+    let noisy = stand_in(&s, "noisy-killed", "echo 'it went wrong' >&2\nkill -9 $$");
+    let _ = s.run(&noisy, &commit);
+    assert_eq!(std::fs::read_to_string(&errors).unwrap(), "it went wrong\n");
+    let quiet = stand_in(&s, "quiet-killed", "kill -9 $$");
+    let _ = s.run(&quiet, &commit);
+    assert_eq!(s.runs(), 2);
+    assert!(!errors.exists());
 }
 
 #[test]
@@ -1652,11 +1697,11 @@ fn asked(paths: &[&str], why: &str) -> Vec<(String, String)> {
 
 const MATCH: &str = "left out to match the other revision";
 
-/// The key of `commit` with `left_out` left out by request.
-fn key_without(s: &Setup, commit: &CommitId, left_out: &[&str]) -> DepsKey {
+/// The key of `commit` with the files `ignored` and those `asked` for left out by request.
+fn key_without(s: &Setup, commit: &CommitId, ignored: &[&str], asked: &[&str]) -> DepsKey {
     let mut key = s.key(commit);
-    let paths: Vec<String> = left_out.iter().map(|p| p.to_string()).collect();
-    key.config = key_config_without(key.config, &paths);
+    let owned = |paths: &[&str]| -> Vec<String> { paths.iter().map(|p| p.to_string()).collect() };
+    key.config = key_config_without(key.config, &owned(ignored), &owned(asked));
     key
 }
 
@@ -1683,7 +1728,7 @@ fn an_ignored_file_is_not_exported() {
     assert_eq!(s.runs(), 1);
     assert!(is_stored_under(
         &s,
-        &key_without(&s, &commit, &["vendor/x.py"])
+        &key_without(&s, &commit, &["vendor/x.py"], &[])
     ));
     assert!(!s.is_stored(&commit));
 }
@@ -1691,15 +1736,22 @@ fn an_ignored_file_is_not_exported() {
 #[test]
 fn the_key_is_today_s_when_nothing_is_left_out() {
     let config = key_config(python().deps_toml().unwrap(), POSITIONS_VERSION);
-    assert_eq!(key_config_without(config, &[]), config);
-    let one = |paths: &[&str]| {
-        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
-        key_config_without(config, &paths)
+    assert_eq!(key_config_without(config, &[], &[]), config);
+    let owned = |paths: &[&str]| -> Vec<String> { paths.iter().map(|p| p.to_string()).collect() };
+    let both = |ignored: &[&str], asked: &[&str]| {
+        key_config_without(config, &owned(ignored), &owned(asked))
     };
-    assert_ne!(one(&["x.py"]), config);
-    assert_eq!(one(&["b.py", "a.py"]), one(&["a.py", "b.py", "a.py"]));
-    assert_ne!(one(&["a.py", "b.py"]), one(&["a.pyb.py"]));
-    assert_ne!(one(&["a.py"]), one(&["b.py"]));
+    for as_asked in [false, true] {
+        let one = |p: &[&str]| if as_asked { both(&[], p) } else { both(p, &[]) };
+        assert_ne!(one(&["x.py"]), config);
+        assert_eq!(one(&["b.py", "a.py"]), one(&["a.py", "b.py", "a.py"]));
+        assert_ne!(one(&["a.py", "b.py"]), one(&["a.pyb.py"]));
+        assert_ne!(one(&["a.py"]), one(&["b.py"]));
+    }
+    // A file ignored and the same file asked for are two keys, and each list is under
+    // its own count.
+    assert_ne!(both(&["x.py"], &[]), both(&[], &["x.py"]));
+    assert_ne!(both(&["a.py", "b.py"], &[]), both(&["a.py"], &["b.py"]));
 
     let s = Setup::new(&[("k", index_ab())]);
     s.repo.write("README.md", "hello\n");
@@ -1730,8 +1782,14 @@ fn changing_what_is_ignored_runs_again_and_keeps_both() {
     assert_eq!(s.runs(), 1);
     s.leaving_out(&s.program, &commit, &second, &[]).unwrap();
     assert_eq!(s.runs(), 2);
-    assert!(is_stored_under(&s, &key_without(&s, &commit, &["c1.py"])));
-    assert!(is_stored_under(&s, &key_without(&s, &commit, &["c2.py"])));
+    assert!(is_stored_under(
+        &s,
+        &key_without(&s, &commit, &["c1.py"], &[])
+    ));
+    assert!(is_stored_under(
+        &s,
+        &key_without(&s, &commit, &["c2.py"], &[])
+    ));
     s.leaving_out(&s.program, &commit, &first, &[]).unwrap();
     s.leaving_out(&s.program, &commit, &second, &[]).unwrap();
     assert_eq!(s.runs(), 2);
@@ -1764,7 +1822,10 @@ fn a_file_asked_to_be_left_out_is_not_covered_with_its_why() {
     let paths: Vec<&str> = deps.files.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(paths, ["a.py", "b.py", "bad.py"]);
     assert_eq!(s.runs(), 1);
-    assert!(is_stored_under(&s, &key_without(&s, &commit, &["bad.py"])));
+    assert!(is_stored_under(
+        &s,
+        &key_without(&s, &commit, &[], &["bad.py"])
+    ));
     assert!(!s.is_stored(&commit));
     // Asked again, the same answer from what is stored.
     let again = s
@@ -1816,4 +1877,72 @@ fn left_out_by_request_does_not_count_towards_five() {
         .collect();
     expected.extend(named.iter().map(|p| not_covered(p)));
     assert_eq!(deps.not_covered, expected);
+}
+
+/// A half made with a file ignored does not answer for the same file asked for: the
+/// first records nothing, the second records it as not covered.
+#[test]
+fn a_file_ignored_then_asked_for_runs_again_and_is_recorded() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let ignored = s
+        .leaving_out(&s.program, &commit, &ignoring("bad.py\n"), &[])
+        .unwrap();
+    assert!(ignored.not_covered.is_empty());
+    assert_eq!(s.runs(), 1);
+    let deps = s
+        .leaving_out(
+            &s.program,
+            &commit,
+            &Options::default(),
+            &asked(&["bad.py"], MATCH),
+        )
+        .unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_eq!(
+        deps.not_covered,
+        [NotCovered {
+            path: "bad.py".to_string(),
+            why: MATCH.to_string(),
+        }]
+    );
+    assert!(is_stored_under(
+        &s,
+        &key_without(&s, &commit, &["bad.py"], &[])
+    ));
+    assert!(is_stored_under(
+        &s,
+        &key_without(&s, &commit, &[], &["bad.py"])
+    ));
+}
+
+/// A file both ignored and asked for is ignored: left out, not recorded, and in the key
+/// as an ignored file alone.
+#[test]
+fn a_file_both_ignored_and_asked_for_is_ignored() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let seen = s.tools.path().join("seen");
+    let deps = s
+        .leaving_out(
+            &copies_to(&s, &seen),
+            &commit,
+            &ignoring("bad.py\n"),
+            &asked(&["bad.py"], MATCH),
+        )
+        .unwrap();
+    assert!(deps.not_covered.is_empty());
+    assert_eq!(
+        names_under(&seen),
+        [".fake-index.pyi", "a.py", "b.py", "scip-pyrightconfig.json"]
+    );
+    assert_eq!(s.runs(), 1);
+    assert!(is_stored_under(
+        &s,
+        &key_without(&s, &commit, &["bad.py"], &[])
+    ));
+    // The same call again answers from what is stored, and so does the ignore set alone.
+    s.leaving_out(&s.program, &commit, &ignoring("bad.py\n"), &[])
+        .unwrap();
+    assert_eq!(s.runs(), 1);
 }

@@ -131,6 +131,7 @@ impl Remembered {
             indexer: indexer.to_string(),
             detail,
             over_budget: (self.kind == Kind::OverBudget).then_some(self.budget.as_secs()),
+            files: self.files.clone(),
         }
     }
 
@@ -239,5 +240,77 @@ impl Reader<'_> {
         let bytes = &self.bytes[self.at..self.at + n];
         self.at += n;
         String::from_utf8(bytes.to_vec()).map_err(|_| self.error("a string not UTF-8"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry() -> Entry {
+        Entry {
+            not_covered: vec![NotCovered {
+                path: "a.py".to_string(),
+                why: "no".to_string(),
+            }],
+            positions: Positions {
+                files: Vec::new(),
+                off_leaf: 300,
+            },
+        }
+    }
+
+    fn remembered() -> Remembered {
+        Remembered {
+            kind: Kind::MoreThanFive,
+            reason: "it could not".to_string(),
+            budget: Duration::from_secs(600),
+            files: vec!["a.py".to_string(), "b.py".to_string()],
+        }
+    }
+
+    #[test]
+    fn both_read_what_they_wrote() {
+        assert_eq!(Entry::decode(&entry().encode()), Ok(entry()));
+        assert_eq!(Remembered::decode(&remembered().encode()), Ok(remembered()));
+    }
+
+    /// Cut anywhere short, neither reads anything nor panics.
+    #[test]
+    fn input_cut_short_is_an_error() {
+        let bytes = entry().encode();
+        for end in 0..bytes.len() {
+            assert!(Entry::decode(&bytes[..end]).is_err(), "cut at {end}");
+        }
+        let bytes = remembered().encode();
+        for end in 0..bytes.len() {
+            assert!(Remembered::decode(&bytes[..end]).is_err(), "cut at {end}");
+        }
+    }
+
+    /// A count or a length far past the end is an error, not an allocation or a panic.
+    #[test]
+    fn a_huge_count_is_an_error() {
+        let mut huge = Vec::new();
+        put(&mut huge, u64::MAX);
+        let mut entry = vec![ENTRY];
+        entry.extend_from_slice(&huge);
+        assert!(Entry::decode(&entry).is_err());
+        let mut path = vec![ENTRY, 1];
+        path.extend_from_slice(&huge);
+        assert!(Entry::decode(&path).is_err());
+        let mut reason = vec![FAILURE, Kind::Failed as u8, 0];
+        reason.extend_from_slice(&huge);
+        assert!(Remembered::decode(&reason).is_err());
+        let mut files = vec![FAILURE, Kind::Failed as u8, 0, 0];
+        files.extend_from_slice(&huge);
+        assert!(Remembered::decode(&files).is_err());
+        // A number longer than any u64.
+        assert!(
+            Remembered::decode(&[
+                FAILURE, 1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+            ])
+            .is_err()
+        );
     }
 }

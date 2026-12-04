@@ -584,6 +584,9 @@ const FATAL_ERROR_OUTPUT: &str = concat!(
 const FAILURE_LINE: &str =
     r#"file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)""#;
 
+/// The line of python's `deps.toml` that marks the lines never taken as a reason.
+const SKIP_LINE: &str = r#"skip = "^\\s*at .*:\\d+:\\d+\\)?$""#;
+
 fn the_fatal_file() -> Named {
     Named {
         path: "/x/export-ab/tests/model_enums/tests.py".to_string(),
@@ -693,9 +696,93 @@ fn a_failed_run_carries_what_it_named_and_its_tail() {
     let Unavailable::Failed { reason, .. } = &failure.why else {
         panic!("{:?}", failure.why)
     };
-    assert_ne!(reason, "}");
-    assert!(reason.chars().any(char::is_alphabetic), "{reason}");
+    // Not `}`, nor a frame of the stack trace under it, which holds a path of the machine.
+    assert_eq!(reason, "error: Error: Debug Failure. False expression.");
+    assert!(!reason.contains("/opt/"), "{reason}");
     assert_empty(&scratch);
+}
+
+/// The reason of a run that failed on `error_output` under the `deps.toml` `toml`.
+fn reason_of(toml: &str, error_output: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("error-output");
+    std::fs::write(&output, error_output).unwrap();
+    let program = indexer_script(
+        dir.path(),
+        "fails",
+        &format!("/bin/cat '{}' >&2\nexit 1", output.display()),
+    );
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    let config = DepsConfig::parse(toml).unwrap();
+    let failure = run(
+        &config,
+        &found(&program),
+        &tree,
+        &scratch,
+        Duration::from_secs(30),
+    )
+    .unwrap_err();
+    let Unavailable::Failed { reason, .. } = failure.why else {
+        panic!("{:?}", failure.why)
+    };
+    reason
+}
+
+/// Without `skip`, the last line is a frame of the stack trace: a path that starts at the
+/// root is given by its last part, before the cut.
+#[test]
+fn a_path_from_the_root_in_a_reason_is_given_by_its_last_part() {
+    let text = python_deps_toml();
+    assert!(text.contains(SKIP_LINE));
+    let without_skip = text.replace(SKIP_LINE, "");
+    let fixture = std::fs::read_to_string(FATAL_ERROR_OUTPUT)
+        .unwrap()
+        .replace("{export}", "/x/export-ab");
+    assert_eq!(
+        reason_of(&without_skip, &fixture),
+        "at <anonymous> (typeEvaluator.ts:5812:55)"
+    );
+    // With it, and with no match of `file`: the line above the frames.
+    let unnamed = fixture.replace("currentFilepath", "somewhere");
+    assert_eq!(
+        reason_of(text, &unnamed),
+        "error: Error: Debug Failure. False expression."
+    );
+    let long = format!("cannot read '/a/b/{}/x.py': gone", "c".repeat(300));
+    assert_eq!(reason_of(text, &long), "cannot read 'x.py': gone");
+    for (line, shown) in [
+        ("see /usr/lib/x/y.so now", "see y.so now"),
+        ("see [/usr/lib/y.so]", "see [y.so]"),
+        ("\"/a/b/c.py\" failed", "\"c.py\" failed"),
+        (
+            "one /root is not a path of two parts",
+            "one /root is not a path of two parts",
+        ),
+        ("a/b/c is relative", "a/b/c is relative"),
+    ] {
+        assert_eq!(reason_of(text, line), shown, "{line}");
+    }
+}
+
+#[test]
+fn a_path_from_the_root_in_a_why_is_given_by_its_last_part() {
+    let pattern = python_config().failure.as_ref().unwrap();
+    let text = "  currentFilepath: '/x/a.py',\n  error: cannot read '/a/b/export-ab/x.py'\n";
+    assert_eq!(
+        pattern.find(text),
+        Some(Named {
+            path: "/x/a.py".to_string(),
+            why: "cannot read 'x.py'".to_string(),
+        })
+    );
+}
+
+#[test]
+fn a_skip_that_does_not_compile_is_refused() {
+    let text = python_deps_toml();
+    assert!(text.contains(SKIP_LINE));
+    let broken = text.replace(SKIP_LINE, r#"skip = "(at""#);
+    assert!(DepsConfig::parse(&broken).is_err());
 }
 
 #[test]

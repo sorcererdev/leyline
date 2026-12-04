@@ -15,7 +15,9 @@ pub struct DepsKey {
     pub version: String,
     /// How it was run: `isolated`.
     pub mode: String,
-    /// The fingerprint of the language's `deps.toml`.
+    /// What else decides what the indexer says, hashed by the caller: the fingerprint of
+    /// the language's `deps.toml`, the version of what is computed from the index, and
+    /// the files of the tree the indexer was not shown by request.
     pub config: [u8; 32],
 }
 

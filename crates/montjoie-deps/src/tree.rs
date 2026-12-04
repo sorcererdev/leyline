@@ -129,20 +129,27 @@ pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// The key's `config` with the files `left_out` by request: `config` itself when there
-/// are none, so that a tree asked with nothing left out has today's key; else `config`
-/// and the paths, sorted and without duplicates, each after its length, hashed together.
-pub fn key_config_without(config: [u8; 32], left_out: &[String]) -> [u8; 32] {
-    if left_out.is_empty() {
+/// The key's `config` with the files left out by request: those the ignore set matches,
+/// `ignored`, and those a caller asks to have left out, `asked` (indexer-failures design,
+/// 6.4). `config` itself when both are empty, so that a tree asked with nothing left out
+/// has today's key; else `config` and the two lists hashed together, each sorted and
+/// without duplicates, under its own count, each path after its length. The two are
+/// apart because a file ignored is not recorded as not covered and one asked for is: a
+/// half made with a file ignored must not answer for the same file asked for.
+pub fn key_config_without(config: [u8; 32], ignored: &[String], asked: &[String]) -> [u8; 32] {
+    if ignored.is_empty() && asked.is_empty() {
         return config;
     }
-    let paths: BTreeSet<&str> = left_out.iter().map(String::as_str).collect();
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"montjoie\0deps-key-left-out\0");
     hasher.update(&config);
-    for path in paths {
-        hasher.update(&(path.len() as u64).to_le_bytes());
-        hasher.update(path.as_bytes());
+    for list in [ignored, asked] {
+        let paths: BTreeSet<&str> = list.iter().map(String::as_str).collect();
+        hasher.update(&(paths.len() as u64).to_le_bytes());
+        for path in paths {
+            hasher.update(&(path.len() as u64).to_le_bytes());
+            hasher.update(path.as_bytes());
+        }
     }
     hasher.finalize().into()
 }
@@ -151,6 +158,8 @@ pub fn key_config_without(config: [u8; 32], left_out: &[String]) -> [u8; 32] {
 struct ByRequest {
     /// Every one, by its path from the tree's root.
     paths: BTreeSet<String>,
+    /// Those the ignore set matches, whether or not [`Ask::leave_out`] names them.
+    ignored: Vec<String>,
     /// Those [`Ask::leave_out`] names that the ignore set does not match, with their
     /// why, in path order: the files the engine reads that the indexer is not shown.
     recorded: Vec<NotCovered>,
@@ -168,6 +177,7 @@ fn by_request(
 ) -> Result<ByRequest, Error> {
     let mut by_request = ByRequest {
         paths: BTreeSet::new(),
+        ignored: Vec::new(),
         recorded: Vec::new(),
     };
     if leave_out.is_empty() && options.ignore.fingerprint() == IgnoreSet::empty().fingerprint() {
@@ -180,6 +190,7 @@ fn by_request(
         }
         let named = leave_out.iter().find(|(path, _)| *path == file.path);
         if options.ignore.is_ignored(&file.path) {
+            by_request.ignored.push(file.path.clone());
             by_request.paths.insert(file.path);
         } else if let Some((_, why)) = named {
             by_request.recorded.push(NotCovered {
@@ -202,11 +213,12 @@ fn by_request(
 /// smaller than `ask.budget`.
 ///
 /// The files **left out by request** are those of the tree that the data file's `export`
-/// globs match and that `options.ignore` matches or [`Ask::leave_out`] names. When there
-/// are any, their paths are in the key ([`key_config_without`]), so a half made with them
-/// left out answers only for a call that leaves out the same.
+/// globs match and that `options.ignore` matches or [`Ask::leave_out`] names; one both
+/// matched and named counts as ignored. When there are any, their paths are in the key,
+/// the ignored ones and those asked for as two lists ([`key_config_without`]), so a half
+/// made with them left out answers only for a call that leaves out the same.
 ///
-/// Otherwise the indexer runs: the files of the tree that the data file's `export` globs
+/// When the indexer runs, the files of the tree that the data file's `export` globs
 /// match, but those left out by request, are exported to `dir/export-<tree>`, at most
 /// 500,000 files and 2 GiB, the files the data file's `write` lists are written there
 /// beside them (not counted against the limits), the indexer runs there with the scratch
@@ -215,9 +227,10 @@ fn by_request(
 /// left out of a new export and the indexer runs again, [`Ask::on_again`] called first,
 /// up to [`MAX_NOT_COVERED`] files; a sixth, or a name that is not such a file, is
 /// [`Unavailable::CannotAnalyse`]. The end of each failing run's error output is written
-/// to `dir/errors-<tree>.txt`, replacing the last. A success stores what the index says
-/// with the files not covered: those [`Ask::leave_out`] names that are left out, with
-/// their why, then those the indexer named; [`MAX_NOT_COVERED`] counts only the latter.
+/// to `dir/errors-<tree>.txt`, replacing the last; a failing run that wrote none removes
+/// it. A success stores what the index says with the files not covered: those
+/// [`Ask::leave_out`] names that are left out, with their why, then those the indexer
+/// named; [`MAX_NOT_COVERED`] counts only the latter.
 /// A failure of the indexer (failed, over its budget, or a file it named that cannot be
 /// left out) is remembered unless a signal ended it; the engine's own failures (an
 /// export, the directory, a program that could not be started or waited on) are not.
@@ -254,14 +267,18 @@ pub fn deps_at<D: DepsStore>(
         Err(unavailable) => return Ok(Err(unavailable)),
     };
     let by_request = by_request(repo, commit, config, options, ask.leave_out)?;
-    let left_out: Vec<String> = by_request.paths.iter().cloned().collect();
+    let asked: Vec<String> = by_request.recorded.iter().map(|f| f.path.clone()).collect();
     let key = DepsKey {
         tree: repo.tree_id(commit)?,
         language: language.name.to_string(),
         indexer: config.indexer.clone(),
         version: found.version.clone(),
         mode: MODE.to_string(),
-        config: key_config_without(key_config(toml, POSITIONS_VERSION), &left_out),
+        config: key_config_without(
+            key_config(toml, POSITIONS_VERSION),
+            &by_request.ignored,
+            &asked,
+        ),
     };
     let store_failed = |e: StoreError| Unavailable::Store {
         reason: e.to_string(),
@@ -395,11 +412,22 @@ struct Failure {
     remember: bool,
 }
 
+impl Failure {
+    /// `why`, a failure of the indexer's own, to be remembered.
+    fn remembered(why: Unavailable) -> Failure {
+        Failure {
+            why,
+            remember: true,
+        }
+    }
+}
+
+/// `why`, not remembered: a failure is one to remember only where [`indexed`] says so.
 impl From<Unavailable> for Failure {
     fn from(why: Unavailable) -> Failure {
         Failure {
             why,
-            remember: true,
+            remember: false,
         }
     }
 }
@@ -499,11 +527,14 @@ fn indexed(
             },
             Err(failure) => failure,
         };
-        if !failure.tail.is_empty() {
-            // Kept for the user to read, never read back: a file that cannot be written
-            // costs only that.
-            let _ = std::fs::write(&errors, &failure.tail);
-        }
+        // Kept for the user to read, never read back: a file that cannot be written or
+        // removed costs only that. A run that wrote nothing removes the last run's, so
+        // that no other run's error output is named as this one's.
+        let _ = if failure.tail.is_empty() {
+            remove(&errors)
+        } else {
+            std::fs::write(&errors, &failure.tail)
+        };
         let RunFailure {
             why,
             named,
@@ -516,9 +547,9 @@ fn indexed(
             return Ok(Err(Failure { why, remember }));
         };
         let path = within(&named.path, &spellings);
-        let is_exported =
-            exported.contains(path) && !config.write.iter().any(|file| file.path == path);
-        let why = if !is_exported {
+        // The files the data file writes are never among those exported: `check_write`
+        // refuses a path the export globs could produce.
+        let why = if !exported.contains(path) {
             // An absolute name outside the export is given by its last part only: it may
             // be a path of this machine.
             let shown = match path.strip_prefix('/') {
@@ -555,11 +586,11 @@ fn indexed(
             (ask.on_again)(path);
             continue;
         };
-        return Ok(Err(why.into()));
+        return Ok(Err(Failure::remembered(why)));
     };
     let index = match read_scip(&bytes) {
         Ok(index) => index,
-        Err(e) => return Ok(Err(failed(e.to_string()).into())),
+        Err(e) => return Ok(Err(Failure::remembered(failed(e.to_string())))),
     };
     // Every regular file the index has a document for, whatever the ignore set and the
     // size limit: what the index says depends on the tree alone.

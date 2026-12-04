@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{DepsConfig, Helper, MAX_NOT_COVERED, config_of, copy_dir, home, setup_of};
+use crate::{
+    DepsConfig, FailurePattern, Helper, MAX_NOT_COVERED, config_of, copy_dir, home, setup_of,
+};
 
 /// Why there is no dependency half for a commit.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,11 +58,14 @@ pub enum Unavailable {
     },
     /// The indexer failed when it last ran on this tree, and was not run again (design
     /// 6.6). `detail` is what that failure said after the indexer's name; `over_budget`,
-    /// the budget in seconds of a run that took longer.
+    /// the budget in seconds of a run that took longer; `files`, those of a run that named
+    /// files it could not analyse which could not be left out
+    /// ([`Unavailable::CannotAnalyse`]), else empty.
     Remembered {
         indexer: String,
         detail: String,
         over_budget: Option<u64>,
+        files: Vec<String>,
     },
     /// Analysing a file of the tree took longer than the file budget: the file, when it
     /// is known which one.
@@ -406,9 +411,9 @@ fn version(
             "asked its version, it took longer than {} s",
             VERSION_BUDGET.as_secs()
         ))),
-        Ok(Ended::Exited(status)) if !status.success() => {
-            Err(failed(last_line(&err).unwrap_or_else(|| ended(status))))
-        }
+        Ok(Ended::Exited(status)) if !status.success() => Err(failed(
+            last_line(&err, config.failure.as_ref()).unwrap_or_else(|| ended(status)),
+        )),
         Ok(Ended::Exited(_)) => {
             let mut text = Vec::new();
             File::open(&out)
@@ -428,8 +433,9 @@ fn version(
 /// empty or absent, and it is emptied whatever happens.
 ///
 /// A spawn error, a non-zero exit, or a missing or empty index is `Failed`, with the
-/// last line of the program's error output that holds a letter or a digit, when it has
-/// one. After `budget` the program is killed and the result is `OverBudget`. A scratch
+/// last line of the program's error output that holds a letter or a digit and that the
+/// language's `skip` expression does not match, its paths from the root given by their
+/// last part ([`reason_line`]), when it has one. After `budget` the program is killed and the result is `OverBudget`. A scratch
 /// directory that is not empty, or cannot be emptied, is `Local`, naming it by its own
 /// name. A failure carries the end of the error output, whether a signal ended the
 /// program, and, when it ended with a failure status, the file the language's pattern
@@ -448,7 +454,9 @@ pub fn run(
         reason,
     };
     if !cfg!(unix) {
-        return Err(failed("running an indexer isolated needs a unix system".to_string()).into());
+        return Err(RunFailure::engine(failed(
+            "running an indexer isolated needs a unix system".to_string(),
+        )));
     }
     let io = |e: io::Error| RunFailure::engine(failed(e.to_string()));
     std::fs::create_dir_all(scratch).map_err(io)?;
@@ -521,7 +529,8 @@ fn run_in(
         .stderr(File::create(&errors).map_err(io)?);
     let ended_as = wait_within(command, budget);
     let tail = error_tail(&errors);
-    let reason = |fallback: String| last_line_of(&tail).unwrap_or(fallback);
+    let reason =
+        |fallback: String| last_line_of(&tail, config.failure.as_ref()).unwrap_or(fallback);
     let (why, named, signalled) = match ended_as {
         Err(e) => {
             return Err(RunFailure {
@@ -638,8 +647,8 @@ pub(crate) fn ended(status: ExitStatus) -> String {
 }
 
 /// [`last_line_of`] the end of the file.
-pub(crate) fn last_line(path: &Path) -> Option<String> {
-    last_line_of(&error_tail(path))
+pub(crate) fn last_line(path: &Path, failure: Option<&FailurePattern>) -> Option<String> {
+    last_line_of(&error_tail(path), failure)
 }
 
 /// The last [`ERROR_TAIL`] bytes of the file; empty when it is absent or cannot be read.
@@ -655,17 +664,67 @@ fn error_tail(path: &Path) -> Vec<u8> {
     read().unwrap_or_default()
 }
 
-/// The last line of `bytes` that holds a letter or a digit, without its control
-/// characters, trimmed and cut to [`MAX_REASON`] characters.
-fn last_line_of(bytes: &[u8]) -> Option<String> {
+/// The last line of `bytes` that holds a letter or a digit and that the `skip` of
+/// `failure` does not match, as a reason line is made ([`reason_line`]).
+fn last_line_of(bytes: &[u8], failure: Option<&FailurePattern>) -> Option<String> {
     String::from_utf8_lossy(bytes)
         .lines()
         .rev()
-        .find(|line| line.chars().any(char::is_alphanumeric))
-        .map(|line| {
-            let clean: String = line.chars().filter(|c| !c.is_control()).collect();
-            clean.trim().chars().take(MAX_REASON).collect()
+        .find(|line| {
+            line.chars().any(char::is_alphanumeric)
+                && !failure.is_some_and(|f| f.skips(&without_control(line)))
         })
+        .map(reason_line)
+}
+
+/// `text` without its control characters.
+fn without_control(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// A line of a program's output as a reason gives it: without its control characters,
+/// each path that starts at the root given by its last part ([`without_root_paths`]),
+/// trimmed and cut to [`MAX_REASON`] characters.
+pub(crate) fn reason_line(line: &str) -> String {
+    without_root_paths(&without_control(line))
+        .trim()
+        .chars()
+        .take(MAX_REASON)
+        .collect()
+}
+
+/// `text` with each path that starts at the root replaced by its last part, so that no
+/// reason holds a path of the machine (indexer-failures design, 6.8). Such a path is a run
+/// of characters other than white space that starts with `/`, possibly after one opening
+/// quote or bracket, and holds a second `/`: all up to its last `/` is taken out, so
+/// `(/opt/x/a.ts:1:2)` gives `(a.ts:1:2)` and `'/a/b/x.py'` gives `'x.py'`.
+fn without_root_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let word = rest
+            .find(|c: char| !c.is_whitespace())
+            .unwrap_or(rest.len());
+        out.push_str(&rest[..word]);
+        rest = &rest[word..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        let open = word
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '\'' | '"' | '`' | '(' | '[' | '{' | '<'))
+            .map_or(0, char::len_utf8);
+        let (opening, path) = word.split_at(open);
+        match path.strip_prefix('/').and_then(|p| p.rfind('/')) {
+            Some(last) => {
+                out.push_str(opening);
+                out.push_str(&path[1 + last + 1..]);
+            }
+            None => out.push_str(word),
+        }
+    }
+    out
 }
 
 /// Removes everything in `dir`, following no link.

@@ -75,6 +75,9 @@ text = '{"pythonPlatform": "All"}'
 # export and runs the indexer again (indexer-failures design, 6.1).
 [failure]
 file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
+# A line of the error output this regular expression matches is never taken as the
+# reason of a failure: the frames of a stack trace (indexer-failures design, 6.8).
+skip = "^\\s*at .*:\\d+:\\d+\\)?$"
 
 # How a module's symbol is recognised, and the candidate files of a module, in the order
 # the language tries them: a package before a module file of the same name (module-file

@@ -8,7 +8,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::runner::{MAX_REASON, Named};
+use crate::runner::{Named, reason_line};
 use crate::{Columns, ModuleRule, Rules};
 
 /// What the dependency half knows about one language's indexer.
@@ -61,22 +61,28 @@ pub struct DepsConfig {
     pub modules: ModuleRule,
 }
 
-/// A regular expression that finds, in an indexer's error output, the file it could not
-/// analyse (group `path`) and a line of why (group `why`, which may be absent). Two
-/// patterns are equal when their texts are.
+/// The `[failure]` table of a `deps.toml`: a regular expression that finds, in an
+/// indexer's error output, the file it could not analyse (group `path`) and a line of why
+/// (group `why`, which may be absent), and, optionally, one that marks the lines never
+/// taken as the reason of a failure (`skip`). Two patterns are equal when their texts
+/// are.
 #[derive(Debug, Clone)]
 pub struct FailurePattern {
     regex: Regex,
+    skip: Option<Regex>,
 }
 
 impl FailurePattern {
-    /// Compiles `text`; refused when it does not compile or has no group `path`.
-    fn new(text: &str) -> Result<FailurePattern, String> {
-        let regex = Regex::new(text).map_err(|e| format!("failure: {e}"))?;
+    /// Compiles `text` and `skip`; refused when either does not compile or `text` has no
+    /// group `path`.
+    fn new(text: &str, skip: Option<&str>) -> Result<FailurePattern, String> {
+        let compile = |text: &str| Regex::new(text).map_err(|e| format!("failure: {e}"));
+        let regex = compile(text)?;
         if !regex.capture_names().any(|name| name == Some("path")) {
             return Err(format!("failure: {text:?} has no group `path`"));
         }
-        Ok(FailurePattern { regex })
+        let skip = skip.map(compile).transpose()?;
+        Ok(FailurePattern { regex, skip })
     }
 
     /// The pattern's text, as the `deps.toml` gives it.
@@ -84,16 +90,20 @@ impl FailurePattern {
         self.regex.as_str()
     }
 
-    /// The last match in `error_output`: its group `path`, and its group `why` without
-    /// its control characters, trimmed and cut to [`MAX_REASON`] characters, empty when
-    /// the group did not take part.
+    /// Whether `line` of the error output is never to be taken as a reason: `skip`
+    /// matches it.
+    pub fn skips(&self, line: &str) -> bool {
+        self.skip.as_ref().is_some_and(|skip| skip.is_match(line))
+    }
+
+    /// The last match in `error_output`: its group `path`, and its group `why` as a
+    /// reason line is made ([`reason_line`]), empty when the group did not take part.
     pub fn find(&self, error_output: &str) -> Option<Named> {
         let last = self.regex.captures_iter(error_output).last()?;
         let why = last.name("why").map_or("", |m| m.as_str());
-        let clean: String = why.chars().filter(|c| !c.is_control()).collect();
         Some(Named {
             path: last["path"].to_string(),
-            why: clean.trim().chars().take(MAX_REASON).collect(),
+            why: reason_line(why),
         })
     }
 }
@@ -101,6 +111,7 @@ impl FailurePattern {
 impl PartialEq for FailurePattern {
     fn eq(&self, other: &FailurePattern) -> bool {
         self.as_str() == other.as_str()
+            && self.skip.as_ref().map(Regex::as_str) == other.skip.as_ref().map(Regex::as_str)
     }
 }
 
@@ -155,6 +166,7 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct Failure {
     file: String,
+    skip: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -183,7 +195,7 @@ impl DepsConfig {
         check_write(&file.write, &exported)?;
         let failure = file
             .failure
-            .map(|f| FailurePattern::new(&f.file))
+            .map(|f| FailurePattern::new(&f.file, f.skip.as_deref()))
             .transpose()?;
         Ok(DepsConfig {
             indexer: file.indexer,

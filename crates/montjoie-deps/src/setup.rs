@@ -332,8 +332,8 @@ fn run_installer(installer: &Path, recipe: &SetupConfig, dir: &Path) -> Result<(
             INSTALL_BUDGET.as_secs()
         ))),
         Ok(Ended::Exited(status)) if !status.success() => Err(failed(
-            last_line(&err)
-                .or_else(|| last_line(&out))
+            last_line(&err, None)
+                .or_else(|| last_line(&out, None))
                 .unwrap_or_else(|| ended(status)),
         )),
         Ok(Ended::Exited(_)) => Ok(()),

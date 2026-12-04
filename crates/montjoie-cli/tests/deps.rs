@@ -2133,12 +2133,13 @@ fn show_without_deps_after_a_remembered_failure_says_what_it_says_today() {
 
 /// One revision of [`two_revisions`]: the files it holds beside `a.py` and `b.py`, each
 /// with the text of [`BAD`]; those its `.fake-fails.pyi` lists, on which the picky
-/// stand-in fails in turn; and the rules of its `.fake-then.pyi` for
-/// [`then_indexer`].
+/// stand-in fails in turn; and the rules of its `.fake-then.pyi` and its
+/// `.fake-while.pyi` for [`then_indexer`].
 struct Rev<'a> {
     files: &'a [&'a str],
     fails: &'a [&'a str],
     then: &'a [(&'a str, &'a str)],
+    present: &'a [(&'a str, &'a str)],
 }
 
 /// Two commits of `a.py`, `b.py` and the files of each [`Rev`], the second editing `f`,
@@ -2166,6 +2167,12 @@ fn two_revisions(first: &Rev, second: &Rev) -> (History, PathBuf) {
         h.write(".fake-fails.pyi", list);
         let rules: String = rev.then.iter().map(|(g, n)| format!("{g} {n}\n")).collect();
         h.write(".fake-then.pyi", rules);
+        let rules: String = rev
+            .present
+            .iter()
+            .map(|(p, n)| format!("{p} {n}\n"))
+            .collect();
+        h.write(".fake-while.pyi", rules);
         let index = FakeIndex::new(python(), &files)
             .refer(At("b.py", "f", 2), "a.py:f")
             .module(At("b.py", "bad", 2), "bad")
@@ -2180,11 +2187,23 @@ fn two_revisions(first: &Rev, second: &Rev) -> (History, PathBuf) {
 /// A stand-in that behaves as the picky one, except that, run in a tree whose
 /// `.fake-then.pyi` has a line `GONE NAMED` where the file `GONE` is not there and the
 /// file `NAMED` is, it fails naming `NAMED` as the picky one names a file; with `-` for
-/// `NAMED`, it fails naming nothing. The first such line decides. Its runs are counted.
+/// `NAMED`, it fails naming nothing. The first such line decides. Before those, a line
+/// `PRESENT NAMED` of its `.fake-while.pyi` where both files are there makes it fail
+/// naming `NAMED` likewise. Its runs are counted.
 fn then_indexer(h: &History, picky: &Path) -> PathBuf {
     let log = h.tools().join("runs.log");
     let body = format!(
-        "if [ -f .fake-then.pyi ]; then\n\
+        "if [ -f .fake-while.pyi ]; then\n\
+         \x20 while read -r present named; do\n\
+         \x20   if [ -n \"$named\" ] && [ -e \"$present\" ] && [ -e \"$named\" ]; then\n\
+         \x20     echo run >> '{log}'\n\
+         \x20     echo \"  currentFilepath: '$PWD/$named',\" >&2\n\
+         \x20     echo '  error: {why}' >&2\n\
+         \x20     exit 1\n\
+         \x20   fi\n\
+         \x20 done < .fake-while.pyi\n\
+         fi\n\
+         if [ -f .fake-then.pyi ]; then\n\
          \x20 while read -r gone named; do\n\
          \x20   if [ -n \"$named\" ] && [ ! -e \"$gone\" ]; then\n\
          \x20     if [ \"$named\" = - ]; then\n\
@@ -2258,6 +2277,7 @@ fn a_file_not_covered_at_both_revisions() {
         files: BAD_ONLY,
         fails: BAD_ONLY,
         then: &[],
+        present: &[],
     };
     let (h, picky) = two_revisions(&rev, &rev);
     let out = h.run_with(&picky, &["diff", "HEAD~1"], 0);
@@ -2294,11 +2314,13 @@ fn an_uneven_file_is_left_out_at_both() {
         files: BAD_ONLY,
         fails: &[],
         then: &[],
+        present: &[],
     };
     let fails = Rev {
         files: BAD_ONLY,
         fails: BAD_ONLY,
         then: &[],
+        present: &[],
     };
     // A fails on `bad.py` at the second revision only, B at both.
     let (a, picky_a) = two_revisions(&covers, &fails);
@@ -2353,11 +2375,13 @@ fn a_file_at_one_revision_only_is_not_uneven() {
         files: &[],
         fails: BAD_ONLY,
         then: &[],
+        present: &[],
     };
     let fails = Rev {
         files: BAD_ONLY,
         fails: BAD_ONLY,
         then: &[],
+        present: &[],
     };
     for (first, second, revision) in [(&without, &fails, "HEAD"), (&fails, &without, "HEAD~1")] {
         let (h, picky) = two_revisions(first, second);
@@ -2391,11 +2415,13 @@ fn an_ask_that_names_a_new_file_evens_again() {
         files: &["bad.py", "worse.py"],
         fails: &[],
         then: &[("bad.py", "worse.py")],
+        present: &[],
     };
     let second = Rev {
         files: &["bad.py", "worse.py"],
         fails: BAD_ONLY,
         then: &[],
+        present: &[],
     };
     let (h, picky) = two_revisions(&first, &second);
     let then = then_indexer(&h, &picky);
@@ -2446,11 +2472,13 @@ fn revisions_that_never_come_even_fail() {
         files: FIVE,
         fails: &[],
         then: &[("bad.py", "worse.py"), ("x.py", "y.py")],
+        present: &[],
     };
     let second = Rev {
         files: FIVE,
         fails: BAD_ONLY,
         then: &[("worse.py", "x.py"), ("y.py", "z.py")],
+        present: &[],
     };
     let (h, picky) = two_revisions(&first, &second);
     let then = then_indexer(&h, &picky);
@@ -2472,27 +2500,150 @@ fn revisions_that_never_come_even_fail() {
         files: BAD_ONLY,
         fails: &[],
         then: &[("bad.py", "-")],
+        present: &[],
     };
     let second = Rev {
         files: BAD_ONLY,
         fails: BAD_ONLY,
         then: &[],
+        present: &[],
     };
     let (h, picky) = two_revisions(&first, &second);
     let then = then_indexer(&h, &picky);
-    for args in [
-        &["diff", "HEAD~1", "HEAD"][..],
-        &["diff", "HEAD~1", "HEAD", "--json"][..],
+    // The first line ends with the reason of that ask, the second time remembered.
+    for (args, reason) in [
+        (
+            &["diff", "HEAD~1", "HEAD"][..],
+            "scip-python failed: cannot read the project",
+        ),
+        (
+            &["diff", "HEAD~1", "HEAD", "--json"][..],
+            "scip-python failed when it last ran on this tree: cannot read the project",
+        ),
     ] {
         let out = h.run_with(&then, args, 1);
         assert_eq!(out.stdout, "");
-        assert!(
-            out.stderr.ends_with(&never_even("bad.py")),
-            "{}",
-            out.stderr
+        let expected = format!(
+            "montjoie: the dependency half cannot be had for python at HEAD~1 and HEAD: the \
+             two revisions cannot be brought to leave out the same files (bad.py): {reason}.\n\
+             Add them to .montjoie/ignore, or pass --no-deps to compare without it.\n"
         );
+        assert!(out.stderr.ends_with(&expected), "{}", out.stderr);
         assert_eq!(h.fake_runs(), 4);
     }
+}
+
+/// The second end's uneven files are those after the first end's ask: an ask that makes
+/// the first end cover a file again does not make the second leave it out for nothing.
+#[test]
+fn an_ask_that_covers_a_file_again_leaves_it_in_at_the_other() {
+    // The first revision fails on `worse.py` while `bad.py` is there; the second on
+    // `bad.py`.
+    let first = Rev {
+        files: &["bad.py", "worse.py"],
+        fails: &[],
+        then: &[],
+        present: &[("bad.py", "worse.py")],
+    };
+    let second = Rev {
+        files: &["bad.py", "worse.py"],
+        fails: BAD_ONLY,
+        then: &[],
+        present: &[],
+    };
+    let (h, picky) = two_revisions(&first, &second);
+    let then = then_indexer(&h, &picky);
+    let out = h.run_with(&then, &["diff", "HEAD~1"], 0);
+    // 2 at the first, 2 at the second, and 1 at the first again without `bad.py`, which
+    // then covers `worse.py`: the second is not asked again.
+    assert_eq!(h.fake_runs(), 5, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains(&again_without(&h, "HEAD~1", "bad.py", "HEAD")),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        out.stderr.matches("which is not covered at").count(),
+        1,
+        "{}",
+        out.stderr
+    );
+    let notes = format!("{}{}", note("HEAD~1", "bad.py"), note("HEAD", "bad.py"));
+    assert!(out.stdout.starts_with(&notes), "{}", out.stdout);
+}
+
+/// The index of `a.py` and `b.py`: `f` in `b.py:g` resolves into `a.py`, and, `with_bad`,
+/// `bad` and `bad.k` into `bad.py`, as the indexer says when it is shown that file.
+fn index_of_b(with_bad: bool) -> Vec<u8> {
+    let mut files = vec![("a.py", F), ("b.py", B_CALLS)];
+    if with_bad {
+        files.push(("bad.py", BAD));
+    }
+    let index = FakeIndex::new(python(), &files).refer(At("b.py", "f", 2), "a.py:f");
+    if with_bad {
+        index
+            .module(At("b.py", "bad", 2), "bad")
+            .refer(At("b.py", "k", 1), "bad.py:k")
+            .scip()
+    } else {
+        index.scip()
+    }
+}
+
+/// Two commits of `a.py`, `b.py` and `bad.py`, alike but for the stand-ins' files. A
+/// tree is indexed with [`index_of_b`] with `bad.py` when it holds that file and
+/// `with_bad` says so for its revision, else without; the picky stand-in fails on
+/// `bad.py` at the revisions `fails` says. Returns the history and the picky stand-in.
+fn by_presence(with_bad: [bool; 2], fails: [bool; 2]) -> (History, PathBuf) {
+    let mut h = History::new();
+    montjoie_testkit::fake_indexer(h.tools(), &[("with", index_of_b(true))]);
+    for (n, key) in ["one", "two"].into_iter().enumerate() {
+        h.write("a.py", F)
+            .write("b.py", B_CALLS)
+            .write("bad.py", BAD);
+        h.fake("without", index_of_b(false));
+        h.write(
+            ".fake-index-when.pyi",
+            if with_bad[n] { "bad.py with\n" } else { "" },
+        );
+        h.write(".fake-fails.pyi", if fails[n] { "bad.py\n" } else { "" });
+        h.commit(key);
+    }
+    let picky = h.picky();
+    (h, picky)
+}
+
+/// Whether the diff's JSON lists `b.py:g` under `Changed through a dependency`.
+fn g_changed_through(v: &Value) -> bool {
+    through_entries(v)
+        .iter()
+        .any(|e| e.starts_with("\"b.py:g\""))
+}
+
+#[test]
+fn evening_makes_the_meaning_of_a_user_of_the_file_alike() {
+    // Were `bad.py` covered at the first revision only, the second's index, which says
+    // what the indexer says without it, would make `b.py:g` changed through a dependency
+    // where no code changed.
+    let (h, picky) = by_presence([true, false], [false, false]);
+    let v = parsed(&h.run_with(&picky, &["diff", "HEAD~1", "HEAD", "--json"], 0));
+    assert!(g_changed_through(&v), "{v}");
+    // `bad.py` not covered at the second revision and left out at the first: not changed.
+    let (h, picky) = by_presence([true, true], [false, true]);
+    let v = parsed(&h.run_with(&picky, &["diff", "HEAD~1", "HEAD", "--json"], 0));
+    assert!(!g_changed_through(&v), "{v}");
+    // Once at the first, twice at the second, once more at the first without the file.
+    assert_eq!(h.fake_runs(), 4);
+    let entry = &v["dependency_half"]["languages"][0];
+    assert_eq!(
+        entry["files_not_covered_from"],
+        files_json(&[("bad.py", TO_MATCH)])
+    );
+    assert_eq!(
+        entry["files_not_covered"],
+        files_json(&[("bad.py", montjoie_testkit::PICKY_WHY)])
+    );
 }
 
 #[test]
@@ -2501,11 +2652,13 @@ fn no_deps_is_unchanged_by_an_uneven_file() {
         files: BAD_ONLY,
         fails: &[],
         then: &[],
+        present: &[],
     };
     let fails = Rev {
         files: BAD_ONLY,
         fails: BAD_ONLY,
         then: &[],
+        present: &[],
     };
     let (h, picky) = two_revisions(&covers, &fails);
     let (whole, _) = two_revisions(&covers, &covers);

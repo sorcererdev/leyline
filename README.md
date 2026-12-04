@@ -213,12 +213,27 @@ the indexer names a file it cannot analyse, the engine leaves that file out and 
 again, at most five times for a tree, a line on stderr saying so (`scip-python could not
 analyse tests/model_enums/tests.py; running it again without that file…`); the file is
 then **not covered**: the engine still reads its definitions, but what they use is not
-known, and the JSON lists it under `files_not_covered`. A run that fails is remembered:
-the indexer is not run on that tree again until `montjoie index --deps --retry REV`. The other
-sections never depend on it. The last lines say, for each language, which indexer was
-used and how many names it did not resolve, or why there is no dependency half: no
-indexer for the language, or `--no-deps`. A language with files at one end only runs the
-indexer on that end alone.
+known, and the JSON lists it under `files_not_covered`. So one tree may take up to six
+runs of the budget each, and a `diff` may ask each revision up to twice more (below),
+each ask as many runs again. A run that fails is remembered: the indexer is not run on
+that tree again until `montjoie index --deps --retry REV`, a larger `--indexer-budget`
+after a run over its budget, a change to the ignore file that changes what is exported,
+or a new version of the indexer. `--retry` does not try again the files already left out
+of a stored result; only deleting the dependency file does. The other sections never
+depend on it. The last lines say, for each language, which indexer was used and how many
+names it did not resolve, or why there is no dependency half: no indexer for the
+language, or `--no-deps`. A language with files at one end only runs the indexer on that
+end alone.
+
+A file not covered at one end and covered at the other would make every definition that
+uses it differ between the two for no change in the code, so the diff runs the indexer
+again on the end that covers it, without that file, a line on stderr saying so (`running
+scip-python on 26d48e0634e6 again without tests/model_enums/tests.py, which is not
+covered at 5.1…`); the JSON gives it the why `left out to match the other revision`.
+Each end is asked again at most twice; when a file still differs then, or such a run
+fails, the diff fails, naming the files not covered at either end (and the reason of the
+run that failed), with the advice `Add them to .montjoie/ignore, or pass --no-deps to
+compare without it.`
 
 The dependency half is needed for every language that has an indexer and a file at
 either end. When it cannot be had (the indexer not installed, a variable that names
@@ -420,7 +435,10 @@ stops about half a second after the budget runs out (a release build, on 1 MB).
 `.montjoie/ignore` at the root of the working tree, or the file `--ignore-file PATH`
 names, lists paths to leave out, in gitignore syntax; they are counted as `ignored`.
 `.montjoie/ignore` is read only when it is a regular file (a symbolic link there fails
-the command; it is never followed), and no ignore file larger than 1 MB is read.
+the command; it is never followed), and no ignore file larger than 1 MB is read. An
+ignored file is not shown to the indexer either, so the dependency half resolves nothing
+through it; changing the ignore file runs the indexer again for the trees where it
+changes what is exported, and only for those.
 
 Memory grows with nesting as well: a 1 MB file of nested brackets, `x = [[[[...`, needed
 about 1.2 GB before the extractor's per-node records were made smaller, and about 0.9 GB
