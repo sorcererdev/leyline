@@ -28,3 +28,16 @@ So:
 - Leaving a file out loses every reference other files make to its definitions, not
   only what the file itself uses.
 - The failure is the same on every run, with both copies of the indexer.
+
+## After the build (4 December 2026)
+
+`edges/` is a small program against the built crates. It reads the stored dependency
+half of a revision and prints every edge between two definitions, with whether the
+edge rests on the index or on the engine's own lookup. It was used once, for the
+second bar of the design's section 8: the edges at Django `5.1`, where the engine
+leaves the file out, against those at a commit that deletes the file. Of 105,374 edges
+resting on the index and 6,391 from the engine's own lookup, none differs.
+
+```bash
+CARGO_TARGET_DIR=$PWD/target/spike-edges cargo run --release --manifest-path spikes/2026-12-one-file/edges/Cargo.toml -- -C target/corpora/django --store <store.db> --at 5.1
+```

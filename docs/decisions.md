@@ -177,6 +177,25 @@ Waiting for the owner, from that outcome: what to do about code written by rote.
 Waiting for the owner, from that outcome: what the engine does when the indexer fails
 on one file (three defects found on Django 5.1).
 
+## After a file the indexer cannot analyse, 4 December 2026
+
+- **The engine leaves such a file out and says so** (the owner's choice, over failing
+  until the user skips the file): it runs the indexer again without the file, up to
+  five files, stores which files the half does not cover, and `show`, `index --deps`
+  and `diff` name them. `docs/design/2026-12-03-indexer-failures.md`.
+- **A failed run is remembered**; `index --deps --retry` runs it again.
+- **A file named in the ignore file is kept from the indexer**, and the files left out
+  are part of the key.
+- **`diff` leaves the same files out at both revisions**, asking each end again at
+  most twice.
+- **All four bars were met** with the real indexer, on Django 5.1, httpx and a
+  582-file Django project.
+- **Three amendments to the approved design were made during the build** (6.4, 6.6,
+  6.8) and wait for the owner's word.
+- The result: `docs/plans/2026-12-03-indexer-failures-outcome.md`.
+
+Waiting for the owner, from that outcome: the three amendments.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational
