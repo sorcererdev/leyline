@@ -3,7 +3,9 @@
 Targets with common names, on Django 5.1, each asked about one or two directories
 chosen from counts of the text alone (scopes.py prints them), before anything of the
 engine was looked at. The wording follows the Django exam's "who uses" questions, with
-the scope and one rule added: what a manager's method counts as.
+the scope and two rules added: what a manager's method counts as, and (since the
+design's amendment of 4 December) that a parameter or variable holding the definition
+is another name.
 Usage: make_questions.py > questions.json
 """
 import json, sys
@@ -45,14 +47,21 @@ PREAMBLE = (
     "nested function, or a class defined inside a function, counts for its enclosing function. "
     "A name 'refers to' a definition only if, after following imports, re-exports, local "
     "variables and the receiver object's class, it really denotes that definition; a mere "
-    "text match with another definition of the same name does not count. A method is the one "
+    "text match with another definition of the same name does not count. A parameter or a "
+    "variable that holds the definition is another name, even when it is spelled the same: "
+    "when a function receives `response.close` as its parameter `close` and calls it, the "
+    "reference is where `response.close` is written to be passed, and the function that only "
+    "calls the parameter is not a user. A method is the one "
     "of the class that actually defines it: a call on an object whose class, or a class "
     "between it and the target's, writes its own method of that name is not a reference to "
     "the target, and a `super()` call is a reference to the method it reaches. Django's "
     "managers take their methods from QuerySet when the program starts: a call of such a "
     "method on a manager (`Model.objects.filter(...)`, a related manager, a custom manager "
     "that writes no method of that name itself) counts as a reference to the QuerySet method "
-    "of that name, and so does a call on a queryset that such a call returns. "
+    "of that name, and so does a call on a queryset that such a call returns. A method the "
+    "manager classes write themselves is not taken from QuerySet: `BaseManager` in "
+    "`django/db/models/manager.py` writes its own `all`, so `.all()` called on a manager "
+    "refers to that method and not to `QuerySet.all`. "
 )
 
 def scope_words(scopes):

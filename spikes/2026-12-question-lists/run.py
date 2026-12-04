@@ -172,7 +172,8 @@ def scoped(tree, index, rows, places_out):
                 cross[(p["verdict"], lst)] += 1
                 if (p["verdict"], lst) not in (("user", "answer"), ("user", "remainder"),
                                                ("not", "elsewhere"), ("not", "remainder"),
-                                               ("not", "narrowed out"), ("not", "no list")):
+                                               ("not", "narrowed out"), ("not", "no list"),
+                                               ("carried", "narrowed out"), ("carried", "no list")):
                     places_out.append({"id": q["id"], "file": p["file"], "line": p["line"], "text": p["text"],
                                        "in": p["in"], "verdict": p["verdict"], "list": lst,
                                        "engine": mine.get(where), "how": p["how"]})

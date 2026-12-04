@@ -101,6 +101,21 @@ Three facts the amendment of the design rests on:
   were added from the source at the tag, to the remainder, as "file not covered" (for
   instance 1 of the 54 remainder places of `django/shortcuts.py:render`).
 
+## After the amendment (4 December 2026)
+
+The design was amended and the owner approved it. The key and the questions were
+revised to it:
+
+- The two places in `django/test/client.py` are marked `carried`, and their two owners
+  left that question's answer (six users became four). The key stands at 351 true
+  places, 266 that are something else, 2 carried, 2 undecidable.
+- Every question's text gained the rule that a parameter or a variable holding the
+  definition is another name. It also says now that `BaseManager` writes its own `all`:
+  the key of the question on `QuerySet.all` rests on that, and the text had not said it.
+- Run again against the revised key, all 351 true places are in the answer (62) or the
+  remainder (289), and the two carried places are in no list. The answer files did not
+  change. The figures above this section are the measurement as it was taken.
+
 ## The other commands
 
 `reach`: all 12 answers of the three exams equal their keys. `origin`, `changes`,
