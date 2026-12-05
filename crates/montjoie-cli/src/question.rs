@@ -399,6 +399,7 @@ fn answer(
         not_covered: NOT_COVERED,
         notes,
         target_not_covered: lists.target_not_covered,
+        shallow: false,
     }
 }
 
@@ -486,6 +487,7 @@ fn reach_of(
         not_covered: NOT_COVERED,
         notes,
         target_not_covered: false,
+        shallow: false,
     };
     if asked.json {
         return Ok(json(&answer)?);

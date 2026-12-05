@@ -1,5 +1,5 @@
 //! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
-//! `uses`, `reach`, `doctor` and `setup`.
+//! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `doctor` and `setup`.
 
 mod answer;
 mod defs;
@@ -7,6 +7,7 @@ mod deps;
 mod diff;
 mod doctor;
 mod dupes;
+mod history_questions;
 mod index;
 mod lineage;
 mod question;
@@ -188,6 +189,59 @@ enum Command {
         b: String,
         #[command(flatten)]
         asked: QuestionArgs,
+    },
+    /// List the definitions that were added, removed, changed, reordered or moved between
+    /// two revisions, and how each changed.
+    Changed {
+        /// The revision to compare from.
+        a: String,
+        /// The revision to compare to.
+        b: String,
+        /// Only definitions whose file, at either revision, is this file or under this
+        /// directory, relative to the directory the command runs from (`-C DIR`, or the
+        /// current directory).
+        path: Option<String>,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the commits that changed one definition, and how each changed it.
+    Changes {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// Leave out the commits that are in the history of this revision.
+        #[arg(long, value_name = "REV")]
+        since: Option<String>,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Say where and as what one definition was first created, and each rename and move
+    /// since.
+    Origin {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the definitions with the same code as one, apart from formatting, comments
+    /// and their own names.
+    Copies {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Say what montjoie finds: the repository, the state of the store and of the
     /// dependency file, and each language's indexer. Creates and changes nothing.
@@ -529,6 +583,21 @@ fn run(cli: Cli) -> Result<String, Failure> {
         Command::Reach { a, b, asked } => {
             let question = question::Question::Reach { a, b };
             question::run(&Env::new(&cli)?, question, &asked.asked())
+        }
+        Command::Changed { a, b, path, json } => {
+            history_questions::changed(&Env::new(&cli)?, a, b, path.as_deref(), *json)
+        }
+        Command::Changes {
+            target,
+            since,
+            at,
+            json,
+        } => history_questions::changes(&Env::new(&cli)?, target, since.as_deref(), at, *json),
+        Command::Origin { target, at, json } => {
+            history_questions::origin(&Env::new(&cli)?, target, at, *json)
+        }
+        Command::Copies { target, at, json } => {
+            history_questions::copies(&Env::new(&cli)?, target, at, *json)
         }
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&cli))?;

@@ -1,6 +1,7 @@
-//! `montjoie users`, `uses` and `reach` (design 6.3): scripted histories whose commits
-//! each name their index in `.fake-index.pyi`, and the stand-in indexers found through
-//! the child's environment.
+//! The question commands (design 6.3). `users`, `uses` and `reach`: scripted histories
+//! whose commits each name their index in `.fake-index.pyi`, and the stand-in indexers
+//! found through the child's environment. `changed`, `changes`, `origin` and `copies`:
+//! scripted histories, with no indexer.
 #![cfg(unix)]
 
 mod common;
@@ -678,4 +679,753 @@ fn a_target_with_an_ordinal_is_the_whole_definition() {
     let v: Value = serde_json::from_str(&second).unwrap();
     assert_eq!(v["target"], json!("m.py:C.host"));
     assert_eq!(v["answer"], json!(["m.py:use", "m.py:use2"]));
+}
+
+// ---- the history questions: `changed`, `changes`, `origin`, `copies` ----
+
+/// The four notes of `changed`.
+const CHANGED_NOTES: [&str; 4] = [
+    "added, removed, body_changed and identifiers_changed are changes to the definition's \
+     code; references_updated differs only by names renamed between the two revisions; moved \
+     changed nothing but its address; reordered has its members in another order",
+    "a module is listed when code at its top level, outside every definition, changed",
+    "a class or a module that only gained or lost members is not listed: its members are",
+    "formatting, comments and docstrings alone are not changes",
+];
+
+/// The two notes of `changes`.
+const CHANGES_NOTES: [&str; 2] = [
+    "created, body_changed and identifiers_changed are changes to the definition's code; \
+     references_updated differs only by names renamed in that commit; the other kinds change \
+     its address, its members or their order",
+    "a commit that only formats, comments or documents is not listed",
+];
+
+const SHALLOW_NOTE: &str =
+    "the history is shallow: the definition may be older than its first event";
+
+const A_FIRST: &str = "\
+LIMIT = 10
+
+setup()
+
+
+def helper(x):
+    y = x + 1
+    return y * 2
+
+
+def main():
+    return helper(3)
+
+
+def user():
+    return helper(4)
+
+
+def gone():
+    return 0
+";
+
+const A_SECOND: &str = "\
+LIMIT = 10
+
+setup(1)
+
+
+def assist(x):
+    y = x + 1
+    return y * 2
+
+
+def main():
+    return assist(3)
+";
+
+const Z_SECOND: &str = "\
+from a import assist
+
+
+def user():
+    return assist(4)
+";
+
+const B_FIRST: &str = "\
+class Ledger:
+    def add(self, x):
+        self.items.append(x)
+        return len(self.items)
+
+
+class Pair:
+    def first(self):
+        return self.a + 1
+
+    def second(self):
+        return self.b * 2
+
+
+class Outer:
+    class Inner:
+        def ring(self, n):
+            return n + 1
+
+
+def compute(items):
+    total = 0
+    for item in items:
+        total += item.price
+    return total
+
+
+def process(items):
+    out = []
+    for item in items:
+        if not item:
+            raise ValueError(item)
+        out.append(item.strip())
+    total = len(out)
+    return out, total
+";
+
+const B_SECOND: &str = "\
+class Ledger:
+    def add(self, x):
+        self.items.append(x)
+        return len(self.items)
+
+    def total(self):
+        return sum(self.items)
+
+
+class Pair:
+    def second(self):
+        return self.b * 2
+
+    def first(self):
+        return self.a + 1
+
+
+class Outer:
+    class Inner:
+        def ring(self, n):
+            return n + 2
+
+
+def compute(items):
+    amount = 0
+    for item in items:
+        amount += item.price
+    return amount
+
+
+def handle(items):
+    out = []
+    for item in items:
+        if not item:
+            raise TypeError(item.name)
+        out.append(item.strip())
+    total = len(out)
+    return out, total
+";
+
+/// Two commits whose second gives each of the seven changes: top-level code of `a.py`
+/// changed, `helper` renamed, `main` updated to the new name, `user` moved to `z.py`
+/// with it, `gone` removed; `Ledger` gains `total`, `Pair` swaps its members, the
+/// nested `Outer.Inner.ring` is edited, a local of `compute` renamed, and `process`
+/// renamed and edited, a guess.
+fn seven_changes() -> History {
+    let mut h = History::new();
+    h.write("a.py", A_FIRST).write("b.py", B_FIRST);
+    h.commit("first");
+    h.write("a.py", A_SECOND)
+        .write("z.py", Z_SECOND)
+        .write("b.py", B_SECOND);
+    h.commit("second");
+    h
+}
+
+/// The answer of a history question whose `remainder` is `remainder` (already written),
+/// with `files_not_read` and `notes`.
+#[allow(clippy::too_many_arguments)]
+fn history_json(
+    question: &str,
+    target: &str,
+    at: &str,
+    answer: &str,
+    complete: bool,
+    remainder: &str,
+    within: &str,
+    files_not_read: u32,
+    notes: &[&str],
+) -> String {
+    let notes = serde_json::to_string_pretty(&json!({ "notes": notes })).unwrap();
+    let notes = notes
+        .strip_prefix("{\n")
+        .and_then(|n| n.strip_suffix("\n}"))
+        .unwrap();
+    format!(
+        r#"{{
+  "question": "{question}",
+  "target": "{target}",
+  "at": "{at}",
+  "answer": {answer},
+  "complete": {complete},
+{remainder}  "elsewhere": {{
+    "count": 0,
+    "by": {{}}
+  }},
+  "implied": [],
+  "within": {within},
+  "files_not_read": {files_not_read},
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+{notes}
+}}
+"#
+    )
+}
+
+#[test]
+fn changed_names_what_each_item_is_and_how_it_changed() {
+    let h = seven_changes();
+    let (a, b) = (h.c[0].as_str(), h.c[1].as_str());
+    // The guess, as `diff` gives it.
+    let diff: Value =
+        serde_json::from_str(&h.run(&["diff", a, b, "--json", "--no-deps"]).stdout).unwrap();
+    let guess = diff["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["address"] == "b.py:handle")
+        .unwrap()["guess"]
+        .clone();
+    // An item, its keys in their order.
+    let item = |address: &str, from: Option<&str>, kind: &str, change: &str, guess: &Value| {
+        let from = from.map_or("null".to_string(), |f| format!("\"{f}\""));
+        format!(
+            "    {{\n      \"address\": \"{address}\",\n      \"from\": {from},\n      \
+             \"kind\": \"{kind}\",\n      \"change\": \"{change}\",\n      \
+             \"guess\": {guess}\n    }}"
+        )
+    };
+    let none = Value::Null;
+    let items = [
+        item("a.py", None, "module", "body_changed", &none),
+        item(
+            "a.py:assist",
+            Some("a.py:helper"),
+            "function",
+            "moved",
+            &none,
+        ),
+        item("a.py:gone", None, "function", "removed", &none),
+        item("a.py:main", None, "function", "references_updated", &none),
+        item("b.py:Ledger.total", None, "function", "added", &none),
+        item(
+            "b.py:Outer.Inner.ring",
+            None,
+            "function",
+            "body_changed",
+            &none,
+        ),
+        item("b.py:Pair", None, "class", "reordered", &none),
+        item(
+            "b.py:compute",
+            None,
+            "function",
+            "identifiers_changed",
+            &none,
+        ),
+        item(
+            "b.py:handle",
+            Some("b.py:process"),
+            "function",
+            "body_changed",
+            &guess,
+        ),
+        item("z.py", None, "module", "added", &none),
+        item(
+            "z.py:user",
+            Some("a.py:user"),
+            "function",
+            "references_updated",
+            &none,
+        ),
+    ];
+    let answer = format!("[\n{}\n  ]", items.join(",\n"));
+    let out = h.run(&["changed", a, b, "--json"]);
+    assert_eq!(
+        out.stdout,
+        history_json(
+            "changed",
+            &format!("{a}..{b}"),
+            b,
+            &answer,
+            true,
+            NO_REMAINDER,
+            "null",
+            0,
+            &CHANGED_NOTES,
+        )
+    );
+    let score = format!("{:.2}", guess.as_f64().unwrap());
+    assert_eq!(
+        h.run(&["changed", "HEAD~1", "HEAD"]).stdout,
+        format!(
+            "body_changed  a.py (module)\n\
+             moved  a.py:assist (was a.py:helper)\n\
+             removed  a.py:gone\n\
+             references_updated  a.py:main\n\
+             added  b.py:Ledger.total\n\
+             body_changed  b.py:Outer.Inner.ring\n\
+             reordered  b.py:Pair\n\
+             identifiers_changed  b.py:compute\n\
+             body_changed  b.py:handle (was b.py:process)  (guess {score})\n\
+             added  z.py (module)\n\
+             references_updated  z.py:user (was a.py:user)\n\
+             complete\n"
+        )
+    );
+    // The target is the revisions as written.
+    let v = parsed(&h.run(&["changed", "HEAD~1", "HEAD", "--json"]));
+    assert_eq!(v["target"], json!("HEAD~1..HEAD"));
+    assert_eq!(v["at"], json!(b));
+}
+
+#[test]
+fn changed_under_a_path_takes_either_address() {
+    let h = seven_changes();
+    // `z.py:user` was `a.py:user`: it is under `a.py` by its first address.
+    let v = parsed(&h.run(&["changed", "HEAD~1", "HEAD", "a.py", "--json"]));
+    let addresses: Vec<&str> = v["answer"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        addresses,
+        ["a.py", "a.py:assist", "a.py:gone", "a.py:main", "z.py:user"]
+    );
+    assert_eq!(v["target"], json!("a.py HEAD~1..HEAD"));
+    assert_eq!(v["within"], json!("a.py"));
+    assert_eq!(v["complete"], json!(true));
+    // Under `z.py`, by its second.
+    let v = parsed(&h.run(&["changed", "HEAD~1", "HEAD", "z.py", "--json"]));
+    let addresses: Vec<&str> = v["answer"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(addresses, ["z.py", "z.py:user"]);
+
+    for args in [
+        &["changed", "HEAD~1", "HEAD", "nowhere"][..],
+        &["changed", "HEAD~1", "HEAD", "nowhere", "--json"][..],
+    ] {
+        let out = common::run_in(&h.store(), &h.r, args, 2);
+        assert_eq!(out.stdout, "");
+        assert_eq!(
+            after_progress(&out),
+            "montjoie: no file read at HEAD~1 or HEAD matches nowhere\n"
+        );
+    }
+}
+
+#[test]
+fn changed_with_an_unread_file_is_not_complete() {
+    let mut h = History::new();
+    h.write("a.py", "def f():\n    return 1\n")
+        .write("skip/x.py", "def g():\n    return 1\n");
+    h.commit("first");
+    h.write("a.py", "def f():\n    return 2\n");
+    h.commit("second");
+    h.write(".montjoie/ignore", "skip/\n");
+    let v = parsed(&h.run(&["changed", "HEAD~1", "HEAD", "--json"]));
+    assert_eq!(
+        v["answer"],
+        json!([{ "address": "a.py:f", "from": null, "kind": "function",
+                 "change": "body_changed", "guess": null }])
+    );
+    // Unread at both revisions, counted once.
+    assert_eq!(v["files_not_read"], json!(1));
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(
+        h.run(&["changed", "HEAD~1", "HEAD"]).stdout,
+        "body_changed  a.py:f\n1 file not read\n"
+    );
+    // Only those under the path count.
+    let v = parsed(&h.run(&["changed", "HEAD~1", "HEAD", "a.py", "--json"]));
+    assert_eq!(v["files_not_read"], json!(0));
+    assert_eq!(v["complete"], json!(true));
+}
+
+const PROCESS: &str = "\
+def process(items):
+    out = []
+    for item in items:
+        if not item:
+            raise ValueError(item)
+        out.append(item.strip())
+    total = len(out)
+    return out, total
+";
+
+const KEEP: &str = "def keep(a, b):\n    return a - b\n";
+
+/// `process` is created in `lib/a.py`, edited, renamed to `handle` and edited (a guess),
+/// and moved with its file to `src/a.py`. Returns the history.
+fn changes_history() -> History {
+    let mut h = History::new();
+    h.write("lib/a.py", format!("{KEEP}\n\n{PROCESS}"));
+    h.commit("create");
+    let edited = PROCESS.replace("return out, total", "return out, total, 0");
+    h.write("lib/a.py", format!("{KEEP}\n\n{edited}"));
+    h.commit("edit");
+    let renamed = edited
+        .replace("def process", "def handle")
+        .replace("raise ValueError(item)", "raise TypeError(item.name)");
+    h.write("lib/a.py", format!("{KEEP}\n\n{renamed}"));
+    h.commit("rename and edit");
+    h.r.mv("lib/a.py", "src/a.py");
+    h.commit("move the file");
+    h
+}
+
+#[test]
+fn changes_is_by_commit_with_its_kinds() {
+    let h = changes_history();
+    let c = &h.c;
+    let v = parsed(&h.run(&["changes", "src/a.py:handle", "--json"]));
+    assert_eq!(v["question"], json!("changes"));
+    assert_eq!(v["target"], json!("src/a.py:handle"));
+    assert_eq!(v["at"], json!(c[3]));
+    let guess = v["answer"][2]["guess"].clone();
+    assert!(guess.as_f64().is_some_and(|g| g > 0.0 && g <= 1.0), "{v}");
+    let item = |n: usize, kinds: &[&str], address: &str, from: Option<&str>, guess: &Value| {
+        json!({
+            "commit": c[n],
+            "time": format!("2026-01-01T{n:02}:00:00Z"),
+            "kinds": kinds,
+            "address": address,
+            "from": from,
+            "guess": guess,
+        })
+    };
+    let none = Value::Null;
+    let renamed = item(
+        2,
+        &["renamed", "body_changed"],
+        "lib/a.py:handle",
+        Some("lib/a.py:process"),
+        &guess,
+    );
+    assert_eq!(
+        v["answer"],
+        json!([
+            item(0, &["created"], "lib/a.py:process", None, &none),
+            item(1, &["body_changed"], "lib/a.py:process", None, &none),
+            renamed,
+            item(
+                3,
+                &["moved_with_parent"],
+                "src/a.py:handle",
+                Some("lib/a.py:handle"),
+                &none
+            ),
+        ])
+    );
+    // The guessed step is the remainder, and the answer is not complete.
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(
+        v["remainder"],
+        json!({ "count": 1, "files": 0, "by_directory": {}, "items": [renamed] })
+    );
+    assert_eq!(v["within"], Value::Null);
+    assert_eq!(v["files_not_read"], json!(0));
+    assert_eq!(v["notes"], json!(CHANGES_NOTES));
+
+    let score = format!("{:.2}", guess.as_f64().unwrap());
+    let line = |n: usize, kinds: &str| format!("2026-01-01  {}  {kinds}\n", &c[n][..12]);
+    assert_eq!(
+        h.run(&["changes", "handle"]).stdout,
+        format!(
+            "{}{}{}{}1 step is a guess\n",
+            line(0, "created"),
+            line(1, "body_changed"),
+            line(2, &format!("renamed, body_changed  (guess {score})")),
+            line(3, "moved_with_parent"),
+        )
+    );
+
+    // `--since` leaves out the commits of the lineage at that revision.
+    let v = parsed(&h.run(&["changes", "handle", "--since", &c[1], "--json"]));
+    let commits: Vec<&str> = v["answer"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["commit"].as_str().unwrap())
+        .collect();
+    assert_eq!(commits, [c[2].as_str(), c[3].as_str()]);
+    assert_eq!(v["complete"], json!(false));
+    let v = parsed(&h.run(&["changes", "handle", "--since", &c[2], "--json"]));
+    assert_eq!(v["answer"].as_array().unwrap().len(), 1);
+    assert_eq!(v["complete"], json!(true));
+    assert_eq!(v["remainder"]["count"], json!(0));
+    assert_eq!(
+        h.run(&["changes", "handle", "--since", &c[2]]).stdout,
+        format!("{}complete\n", line(3, "moved_with_parent"))
+    );
+    // At an older revision.
+    let v = parsed(&h.run(&["changes", "process", "--at", &c[1], "--json"]));
+    assert_eq!(v["answer"].as_array().unwrap().len(), 2);
+    assert_eq!(v["complete"], json!(true));
+}
+
+const V1: &str =
+    "def void_invoice(inv):\n    total = inv.amount\n    inv.status = \"void\"\n    return total\n";
+const V2: &str = "def void_invoice(inv):\n    total = inv.amount\n    inv.status = \"void\"\n    log(inv)\n    return total\n";
+const V3: &str = "def cancel_invoice(inv):\n    total = inv.amount\n    inv.status = \"void\"\n    log(inv)\n    return total\n";
+const V4: &str = "def cancel_invoice(inv):\n    amount = inv.amount\n    inv.status = \"void\"\n    log(inv)\n    return amount\n";
+const OTHER: &str = "def other():\n    return 1\n";
+const OTHER2: &str = "def charge(card, cents):\n    return card.send(cents * 100)\n";
+
+#[test]
+fn origin_gives_the_first_event_and_each_move() {
+    let mut h = History::new();
+    h.write("src/invoices/service.py", format!("{OTHER}\n{V1}"))
+        .write("src/billing/commands.py", OTHER2);
+    h.commit("create");
+    h.write("src/invoices/service.py", format!("{OTHER}\n{V2}"));
+    h.commit("log it");
+    h.write("src/invoices/service.py", OTHER)
+        .write("src/billing/commands.py", format!("{OTHER2}\n{V3}"));
+    h.commit("move and rename");
+    h.write("src/billing/commands.py", format!("{OTHER2}\n{V4}"));
+    h.commit("identifiers");
+    let c = &h.c;
+
+    // The commit that moved and renamed it records both, each from where it was before
+    // the commit to where it is after.
+    let step = |kind: &str| {
+        format!(
+            r#"      {{
+        "commit": "{}",
+        "time": "2026-01-01T02:00:00Z",
+        "kind": "{kind}",
+        "address": "src/billing/commands.py:cancel_invoice",
+        "from": "src/invoices/service.py:void_invoice",
+        "guess": null
+      }}"#,
+            c[2]
+        )
+    };
+    let answer = format!(
+        r#"{{
+    "address": "src/invoices/service.py:void_invoice",
+    "commit": "{}",
+    "time": "2026-01-01T00:00:00Z",
+    "kind": "created",
+    "copied_from": null,
+    "moves": [
+{},
+{}
+    ]
+  }}"#,
+        c[0],
+        step("moved"),
+        step("renamed")
+    );
+    let answer = answer.as_str();
+    let out = h.run(&["origin", "cancel_invoice", "--json"]);
+    assert_eq!(
+        out.stdout,
+        history_json(
+            "origin",
+            "src/billing/commands.py:cancel_invoice",
+            &c[3],
+            answer,
+            true,
+            NO_REMAINDER,
+            "null",
+            0,
+            &[],
+        )
+    );
+    let s = |n: usize| &c[n][..12];
+    assert_eq!(
+        h.run(&["origin", "cancel_invoice"]).stdout,
+        format!(
+            "2026-01-01  {}  created at src/invoices/service.py:void_invoice\n\
+             2026-01-01  {}  moved to src/billing/commands.py:cancel_invoice \
+             (was src/invoices/service.py:void_invoice)\n\
+             2026-01-01  {}  renamed to src/billing/commands.py:cancel_invoice \
+             (was src/invoices/service.py:void_invoice)\n\
+             complete\n",
+            s(0),
+            s(2),
+            s(2)
+        )
+    );
+
+    // A copy says what it was copied from, where that was then.
+    let mut h = History::new();
+    let body = "(x):\n    y = x + 1\n    for i in range(y):\n        y += i\n    return y * 2\n";
+    h.write("a.py", format!("def f{body}"));
+    h.commit("create f");
+    h.write("b.py", format!("def f{body}"));
+    h.commit("copy f to b.py");
+    let v = parsed(&h.run(&["origin", "b.py:f", "--json"]));
+    assert_eq!(v["answer"]["copied_from"], json!("a.py:f"));
+    assert_eq!(v["answer"]["moves"], json!([]));
+    assert_eq!(
+        h.run(&["origin", "b.py:f"]).stdout,
+        format!(
+            "2026-01-01  {}  created at b.py:f, copied from a.py:f\ncomplete\n",
+            &h.c[1][..12]
+        )
+    );
+
+    // A guessed step anywhere in the list is the remainder, in the shape of a move.
+    let h = changes_history();
+    let v = parsed(&h.run(&["origin", "handle", "--json"]));
+    let renamed = &v["answer"]["moves"][0];
+    assert_eq!(renamed["kind"], json!("renamed"));
+    assert!(renamed["guess"].is_number(), "{v}");
+    assert_eq!(v["answer"]["moves"][1]["kind"], json!("moved_with_parent"));
+    let body_changed = json!({
+        "commit": h.c[2],
+        "time": "2026-01-01T02:00:00Z",
+        "kind": "body_changed",
+        "address": "lib/a.py:handle",
+        "from": null,
+        "guess": renamed["guess"],
+    });
+    assert_eq!(
+        v["remainder"],
+        json!({ "count": 2, "files": 0, "by_directory": {},
+                "items": [renamed, body_changed] })
+    );
+    assert_eq!(v["complete"], json!(false));
+    let text = h.run(&["origin", "handle"]).stdout;
+    assert!(text.ends_with("\n2 steps are guesses\n"), "{text}");
+}
+
+/// Runs the binary in `dir` with the store `store`, expecting success.
+fn run_at(dir: &std::path::Path, store: &std::path::Path, args: &[&str]) -> String {
+    let home = common::empty_home();
+    let out = assert_cmd::Command::cargo_bin("montjoie")
+        .unwrap()
+        .env("MONTJOIE_HOME", home.path())
+        .env("MONTJOIE_SCIP_PYTHON", common::NO_INDEXER)
+        .arg("-C")
+        .arg(dir)
+        .arg("--store")
+        .arg(store)
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn a_shallow_history_is_not_complete() {
+    let mut h = History::new();
+    for n in 0..4 {
+        h.write("a.py", format!("def f():\n    return {n}\n"));
+        h.commit(&format!("c{n}"));
+    }
+    let dest = tempfile::tempdir().unwrap();
+    let clone = dest.path().join("clone");
+    h.r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &format!("file://{}", h.r.path().display()),
+        clone.to_str().unwrap(),
+    ]);
+    let store = dest.path().join("s.db");
+    let json_of =
+        |args: &[&str]| -> Value { serde_json::from_str(&run_at(&clone, &store, args)).unwrap() };
+
+    let v = json_of(&["origin", "f", "--json"]);
+    assert_eq!(v["answer"]["commit"], json!(h.c[2]));
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(v["remainder"]["count"], json!(0));
+    assert_eq!(v["notes"], json!([SHALLOW_NOTE]));
+    assert_eq!(
+        run_at(&clone, &store, &["origin", "f"]),
+        format!(
+            "2026-01-01  {}  created at a.py:f\nthe history is shallow\n",
+            &h.c[2][..12]
+        )
+    );
+
+    let v = json_of(&["changes", "f", "--json"]);
+    assert_eq!(v["answer"].as_array().unwrap().len(), 2);
+    assert_eq!(v["complete"], json!(false));
+    let mut notes = CHANGES_NOTES.to_vec();
+    notes.push(SHALLOW_NOTE);
+    assert_eq!(v["notes"], json!(notes));
+    let text = run_at(&clone, &store, &["changes", "f"]);
+    assert!(text.ends_with("\nthe history is shallow\n"), "{text}");
+
+    // With `--since`, how far back the history goes does not matter.
+    let v = json_of(&["changes", "f", "--since", &h.c[2], "--json"]);
+    assert_eq!(v["answer"].as_array().unwrap().len(), 1);
+    assert_eq!(v["complete"], json!(true));
+    assert_eq!(v["notes"], json!(CHANGES_NOTES));
+}
+
+#[test]
+fn copies_are_by_shape_with_no_floor() {
+    let mut h = History::new();
+    h.write(
+        "a.py",
+        "def add_tax(price):\n    rate = price * 2\n    return rate + 1\n\n\n\
+         def other(price):\n    rate = price * 3\n    return rate + 1\n",
+    )
+    .write(
+        "b.py",
+        "def with_tax(price):  # the same\n    rate = price*2\n\n    return rate + 1\n",
+    );
+    h.commit("three small functions");
+    let out = h.run(&["copies", "a.py:add_tax", "--json"]);
+    assert_eq!(
+        out.stdout,
+        history_json(
+            "copies",
+            "a.py:add_tax",
+            &h.c[0],
+            "[\n    \"b.py:with_tax\"\n  ]",
+            true,
+            NO_REMAINDER,
+            "null",
+            0,
+            &["the same apart from formatting, comments and the definition's own name"],
+        )
+    );
+    assert_eq!(
+        h.run(&["copies", "with_tax"]).stdout,
+        "a.py:add_tax\ncomplete\n"
+    );
+    // One that differs by a value is no copy.
+    assert_eq!(h.run(&["copies", "other"]).stdout, "-\ncomplete\n");
+
+    // A file left unread makes the answer incomplete.
+    h.write("skip/x.py", "def g():\n    return 1\n");
+    h.commit("one more");
+    h.write(".montjoie/ignore", "skip/\n");
+    let v = parsed(&h.run(&["copies", "add_tax", "--json"]));
+    assert_eq!(v["answer"], json!(["b.py:with_tax"]));
+    assert_eq!(v["files_not_read"], json!(1));
+    assert_eq!(v["complete"], json!(false));
 }

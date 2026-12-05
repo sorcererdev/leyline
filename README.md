@@ -13,9 +13,9 @@ calls, the sword acts, the cairn shows the way.
 ## Status
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Eleven commands exist
+each source file, and gives each one an identity based on its content. Fifteen commands exist
 so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`, `uses`, `reach`,
-`doctor`, `setup`); the plan below is the longer road.
+`changed`, `changes`, `origin`, `copies`, `doctor`, `setup`); the plan below is the longer road.
 
 Build:
 
@@ -395,6 +395,36 @@ src/billing/service.py:close_invoice -> src/billing/totals.py:net_total -> src/b
 complete
 ```
 
+Four more answer questions about history, in the same shape, from what `diff`,
+`lineage` and `defs` compute; they never need the dependency half. A target is resolved
+as `lineage` resolves it.
+
+- `montjoie changed A B [PATH]` lists the definitions added, removed, changed, reordered
+  or moved from `A` to `B`, each with what it is and how it changed; `PATH` keeps those
+  whose file at either revision is in it or under it.
+- `montjoie changes TARGET [--since REV]` lists the commits that changed `TARGET`, with
+  the kinds of change of each; `--since` leaves out those already in `REV`'s history.
+- `montjoie origin TARGET` says where and as what `TARGET` was first created, and each
+  rename and move since.
+- `montjoie copies TARGET` lists the definitions with the same code as `TARGET`, apart
+  from formatting, comments and their own names, however small.
+
+A guess is shown with its score and does not make `changed` incomplete; a step of
+`changes` or `origin` that rests on one does, and so does a shallow history. A file
+left unread makes `changed` and `copies` incomplete.
+
+```console
+$ montjoie changed HEAD~1 HEAD src/billing
+body_changed  src/billing/commands.py:cancel_invoice
+moved  src/billing/util.py:format_amount (was src/billing/util.py:fmt)
+complete
+$ montjoie origin cancel_invoice
+2026-01-01  0c1f9a2b3d4e  created at src/invoices/service.py:void_invoice
+2026-01-03  7a8b9c0d1e2f  moved to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)
+2026-01-03  7a8b9c0d1e2f  renamed to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)
+complete
+```
+
 `montjoie doctor` says what montjoie finds, and creates and changes nothing: the
 repository's git directory, the store and the dependency file beside it (each
 `absent`, `schema N`, or `not a Montjoie store`), and for each language whether it has
@@ -417,8 +447,8 @@ python: scip-python found at /home/me/.cache/montjoie/indexers/python/scip-pytho
 All but `setup` take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR`
 to find the repository from another directory (`setup` needs none). `--store PATH` and `--ignore-file PATH` are
 relative to the current directory, not to `-C DIR`. `defs` and `show` first index the
-commit and report it on stderr; `index`, `lineage`, `diff` and `dupes` report the
-history they indexed. In human output and in messages, control characters in paths,
+commit and report it on stderr; `index`, `lineage`, `diff`, `dupes` and the four history
+questions report the history they indexed. In human output and in messages, control characters in paths,
 names and source text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name cannot
 add a line or send an escape sequence to the terminal; JSON carries every string
 exactly.

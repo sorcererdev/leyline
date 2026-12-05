@@ -1011,6 +1011,158 @@ half`. After `complete` the first of these is in
 parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
 is not complete with every place settled starts with the first of these instead.
 
+## `montjoie changed A B [PATH]`, `montjoie changes TARGET [--since REV]`, `montjoie origin TARGET`, `montjoie copies TARGET`
+
+`changes`, `origin` and `copies` also take `[--at REV]`, and all four `[--json]`. These
+are the history questions: each writes the answer in the shape above, from what `diff`,
+`lineage` and `defs` already compute, and none of them asks for the dependency half.
+`changed` lists the definitions that changed between two revisions, and how each
+changed; `changes`, the commits that changed one definition; `origin`, where and as what
+it was first created, and each rename and move since; `copies`, the definitions with the
+same code. Each indexes the history reachable from the revisions it reads, as `lineage`
+does.
+
+`TARGET` is resolved among the definitions at `REV` (default `HEAD`) as `lineage`
+resolves it: an address, a name, or a hex prefix of a `shape` or `skeleton`; none or
+several exit with code 2 and `show`'s messages. `PATH` keeps the definitions whose
+address at either revision is in that file or under that directory, read as for `defs`;
+a `PATH` that matches no file read at either revision exits with code 2 and `montjoie:
+no file read at A or B matches PATH`, `A` and `B` as written.
+
+In all four, addresses are written as `diff` and `lineage` write them, ordinals kept.
+`elsewhere` is `{"count": 0, "by": {}}`; `implied`, `files_not_covered` are `[]`;
+`not_covered` is the two strings above; `remainder.files` is 0 and
+`remainder.by_directory` is `{}`.
+
+- `question` is `changed`, `changes`, `origin` or `copies`.
+- `target`: for `changed`, the revisions as written, `A..B`, after `PATH` and a space
+  when one is given (`src A..B`); for the others, the target's address at `REV`. `at` is
+  the full id of `B` for `changed`, of `REV` for the others.
+- `within` is the `PATH` of `changed`, from the root of the repository, or `null`.
+- `files_not_read`: for `changed`, the language files under `PATH` that were not read
+  at either revision (over the size limit, ignored, with a path that is not UTF-8, or
+  symbolic links), each path once; for `copies`, those of the whole tree at `REV`; 0 for
+  `changes` and `origin`.
+- `remainder`: for `changed` and `copies`, `count` is 0 and `items` is `[]`. For
+  `changes` and `origin`, the steps that rest on a guess: `count` is how many, and
+  `items` lists all of them, in the shape of the items below.
+- `complete`: for `changed` and `copies`, when `files_not_read` is 0; a guess does not
+  make `changed` incomplete. For `changes`, when no item rests on a guess and, without
+  `--since`, the history is not shallow; for `origin`, when no event of the lineage
+  rests on a guess and the history is not shallow.
+
+`changed`: one item for each definition `diff` lists in `added`, `removed`, `changed`,
+`reordered`, `moved` or `references_updated`, whose address at either revision is under
+`PATH`, sorted by `address`:
+
+```json
+{"address": "src/billing/totals.py:net_total", "from": "src/invoices/totals.py:total",
+ "kind": "function", "change": "body_changed", "guess": 0.875}
+```
+
+- `address`: at `B`; at `A` for a removal. `from`: the address at `A` when it differs,
+  else `null`.
+- `kind`: what the definition is, as `defs` says it at `B` (at `A` for a removal):
+  `module`, or the language's own kind (`function`, `class`, ...).
+- `change`: one of seven. `added`, `removed`, `body_changed` and `identifiers_changed`
+  change its code; `references_updated`: it differs only by names renamed between the
+  two revisions (one of `diff`'s `references_updated`, or one of its `moved` with
+  `references_updated: true`); `reordered`: its members are in another order; `moved`:
+  nothing but its address changed. An address that changed together with its content
+  shows in `from`.
+- `guess`: as `diff` gives it.
+
+`changes`: one item for each commit with an event of the lineage at `REV`, in the order
+`lineage` gives the events, the events of one commit joined; with `--since REV2`,
+without the commits that have an event in the lineage at `REV2`:
+
+```json
+{"commit": "<full id>", "time": "2026-03-02T09:14:00Z", "kinds": ["renamed", "body_changed"],
+ "address": "src/billing/totals.py:net_total", "from": "src/billing/totals.py:total",
+ "guess": null}
+```
+
+- `kinds`: the kinds of the commit's events, as `lineage` names them, in the order
+  recorded. `time`: the commit's author time, as for `lineage`.
+- `address`: where the definition is after the commit; `from`: where it was before, when
+  the commit renamed or moved it, else `null`.
+- `guess`: the lowest score among the commit's events that rest on a guess, else `null`.
+
+`origin`: `answer` is an object:
+
+```json
+{
+  "address": "src/invoices/service.py:void_invoice",
+  "commit": "<full id>",
+  "time": "2026-03-02T09:14:00Z",
+  "kind": "created",
+  "copied_from": null,
+  "moves": [
+    {
+      "commit": "<full id>",
+      "time": "2026-03-04T10:00:00Z",
+      "kind": "renamed",
+      "address": "src/billing/commands.py:cancel_invoice",
+      "from": "src/invoices/service.py:void_invoice",
+      "guess": null
+    }
+  ]
+}
+```
+
+- `address`, `commit`, `time`, `kind`: the first event of the lineage, as `lineage`
+  gives it. `copied_from`: for a definition created as a copy, the address of the one it
+  was copied from at that commit (what `lineage` writes after `copied from`), else
+  `null`.
+- `moves`: each `renamed`, `moved` and `moved_with_parent` event after the first, with
+  its fields as in `lineage`. A commit that both moved and renamed the definition records
+  both events, each from where it was before the commit to where it is after.
+- The remainder lists every event of the lineage that rests on a guess, of whatever
+  kind, in the shape of `moves`.
+
+`copies`: `answer` is the sorted addresses of the other definitions at `REV` whose
+`shape` equals the target's, whatever their size (`dupes` leaves out small ones).
+
+`notes`, exactly, in this order:
+
+- `changed`, always:
+  - `added, removed, body_changed and identifiers_changed are changes to the
+    definition's code; references_updated differs only by names renamed between the two
+    revisions; moved changed nothing but its address; reordered has its members in
+    another order`
+  - `a module is listed when code at its top level, outside every definition, changed`
+  - `a class or a module that only gained or lost members is not listed: its members
+    are`
+  - `formatting, comments and docstrings alone are not changes`
+- `changes`, always:
+  - `created, body_changed and identifiers_changed are changes to the definition's code;
+    references_updated differs only by names renamed in that commit; the other kinds
+    change its address, its members or their order`
+  - `a commit that only formats, comments or documents is not listed`
+- `origin`, and `changes` without `--since`, when the history is shallow (a commit has a
+  parent that is not in the repository): `the history is shallow: the definition may be
+  older than its first event`
+- `copies`, always: `the same apart from formatting, comments and the definition's own
+  name`
+
+In text, the answer comes first, then the status line:
+
+- `changed`: one line an item, `CHANGE  ADDRESS`, then ` (module)` for a module, then
+  ` (was FROM)` when there is a `from`; `-` alone when there is no item.
+- `changes`: one line a commit, `YYYY-MM-DD  HASH  KINDS`, the date as `lineage` writes
+  it, the first 12 hex characters of the commit, and the kinds joined by `, `; `-` alone
+  when there is none.
+- `origin`: `YYYY-MM-DD  HASH  created at ADDRESS` (the first event's kind in place of
+  `created` when it is another), then `, copied from SOURCE` for a copy; then one line a
+  move, `YYYY-MM-DD  HASH  KIND to ADDRESS (was FROM)`.
+- `copies`: one address a line, `-` alone when there is none.
+
+A line whose step rests on a guess ends with `  (guess 0.73)`, as in `lineage`. The
+status line is as above: `complete`, or, for `changes` and `origin`, `N steps are
+guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files not
+read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
+step guessed starts with the first of these.
+
 ## Hash input
 
 `shape` and `skeleton` are each the BLAKE3 hash (256 bits) of these bytes, in order:
@@ -1064,9 +1216,10 @@ Every command takes these, before or after its name:
 
 - 0: success.
 - 1: an error: one line on stderr, prefixed `montjoie: `.
-- 2: `show`, `lineage`, `users`, `uses` or `reach` matched no definition or several, or
-  the arguments could not be parsed. The messages these commands write for no match or
+- 2: `show`, `lineage`, `users`, `uses`, `reach`, `changes`, `origin` or `copies`
+  matched no definition or several, or the arguments could not be parsed. The messages these commands write for no match or
   several are not prefixed and may be several lines (the candidates, one per line);
   argument errors are clap's usual usage text. `users`, `uses` and `reach` also exit
   with code 2 for a target in a language with no indexer, `users` for a module and for a
-  `PATH` that matches no file read, each with one line prefixed `montjoie: `.
+  `PATH` that matches no file read, each with one line prefixed `montjoie: `; so does
+  `changed` for a `PATH` that matches no file read at either revision.

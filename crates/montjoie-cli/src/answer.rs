@@ -19,20 +19,25 @@ pub const NOT_COVERED: [&str; 2] = [
 /// last part of its status line.
 pub const TARGET_NOT_COVERED: &str = "the target's file is not covered by the dependency half";
 
+/// The last part of the status line of an answer that depends on how far back a
+/// shallow history goes.
+pub const SHALLOW: &str = "the history is shallow";
+
 /// How many places and directories an answer lists unless `--all` is given.
 pub const LIMIT: usize = 50;
 
 /// The answer of a question. `answer` is what the question asks for: a list of
-/// addresses, or an object.
+/// addresses, or an object. `I` is what the remainder lists: a place not settled, or for
+/// `changes` and `origin` a step that rests on a guess.
 #[derive(Serialize)]
-pub struct Answer<T> {
+pub struct Answer<T, I = Item> {
     pub question: &'static str,
     pub target: String,
     /// The full commit id.
     pub at: String,
     pub answer: T,
     pub complete: bool,
-    pub remainder: Remainder,
+    pub remainder: Remainder<I>,
     pub elsewhere: Elsewhere,
     pub implied: Vec<String>,
     /// The path from the root the answer is cut to, when one was given.
@@ -45,11 +50,15 @@ pub struct Answer<T> {
     /// line says so. Set together with the note [`TARGET_NOT_COVERED`].
     #[serde(skip)]
     pub target_not_covered: bool,
+    /// The history is shallow and the answer depends on how far back it goes: the
+    /// status line says so.
+    #[serde(skip)]
+    pub shallow: bool,
 }
 
-/// The places the engine did not settle.
+/// The places the engine did not settle, or the steps it guessed.
 #[derive(Serialize)]
-pub struct Remainder {
+pub struct Remainder<I = Item> {
     /// All of them, however many are listed.
     pub count: u32,
     /// How many files the places listed are in.
@@ -57,7 +66,7 @@ pub struct Remainder {
     /// How many places listed each directory holds, by the directory that holds the
     /// file (`.` at the root): largest first, then by name.
     pub by_directory: Counts,
-    pub items: Vec<Item>,
+    pub items: Vec<I>,
     /// How many places there were to list, before the limit.
     #[serde(skip)]
     pub listed: usize,
@@ -103,6 +112,19 @@ impl Remainder {
             by_directory: Counts(by_directory),
             items,
             listed,
+        }
+    }
+}
+
+impl<I> Remainder<I> {
+    /// Every one of `items`, in no file: the remainder of a history question.
+    pub fn whole(items: Vec<I>) -> Remainder<I> {
+        Remainder {
+            count: items.len() as u32,
+            files: 0,
+            by_directory: Counts(Vec::new()),
+            listed: items.len(),
+            items,
         }
     }
 }
@@ -180,10 +202,12 @@ pub fn text<T>(answer: &Answer<T>, body: &str, remainder: bool) -> String {
 }
 
 /// The last line of an answer's text: `complete`, or how many places were not settled
-/// (left out when none were and something else is said); then, each when not zero, how many places resolved to something else, how many files
-/// were not read, and that the target's file is not covered. After `complete` the first
-/// of these is in parentheses.
-pub fn status_line<T>(answer: &Answer<T>) -> String {
+/// (for `changes` and `origin`, how many steps are guesses), left out when there is
+/// none and something else is said; then, each when it applies, how many places
+/// resolved to something else, how many files were not read, that the target's file is
+/// not covered, and that the history is shallow. After `complete` the first of these is
+/// in parentheses.
+pub fn status_line<T, I>(answer: &Answer<T, I>) -> String {
     let mut parts: Vec<String> = Vec::new();
     match (answer.elsewhere.count, answer.question) {
         (0, _) => {}
@@ -199,6 +223,9 @@ pub fn status_line<T>(answer: &Answer<T>) -> String {
     if answer.target_not_covered {
         parts.push(TARGET_NOT_COVERED.to_string());
     }
+    if answer.shallow {
+        parts.push(SHALLOW.to_string());
+    }
     if answer.complete {
         return match parts.split_first() {
             None => "complete".to_string(),
@@ -213,10 +240,12 @@ pub fn status_line<T>(answer: &Answer<T>) -> String {
         };
     }
     // An answer not complete with every place settled says only why it is not.
-    let head = match answer.remainder.count {
-        0 if !parts.is_empty() => None,
-        1 => Some("1 place not settled (--remainder lists it)".to_string()),
-        n => Some(format!("{n} places not settled (--remainder lists them)")),
+    let head = match (answer.remainder.count, answer.question) {
+        (0, _) if !parts.is_empty() => None,
+        (1, "changes" | "origin") => Some("1 step is a guess".to_string()),
+        (n, "changes" | "origin") => Some(format!("{n} steps are guesses")),
+        (1, _) => Some("1 place not settled (--remainder lists it)".to_string()),
+        (n, _) => Some(format!("{n} places not settled (--remainder lists them)")),
     };
     head.into_iter().chain(parts).collect::<Vec<_>>().join("; ")
 }
@@ -244,6 +273,7 @@ mod tests {
             not_covered: NOT_COVERED,
             notes: Vec::new(),
             target_not_covered: false,
+            shallow: false,
         }
     }
 
@@ -293,6 +323,22 @@ mod tests {
             status_line(&a),
             "1 place not settled (--remainder lists it)"
         );
+    }
+
+    #[test]
+    fn guessed_steps_and_a_shallow_history() {
+        let mut a = answer(false, 1, 0, 0);
+        a.question = "changes";
+        assert_eq!(status_line(&a), "1 step is a guess");
+        a.shallow = true;
+        assert_eq!(status_line(&a), "1 step is a guess; the history is shallow");
+        let mut a = answer(false, 2, 0, 0);
+        a.question = "origin";
+        assert_eq!(status_line(&a), "2 steps are guesses");
+        let mut a = answer(false, 0, 0, 0);
+        a.question = "origin";
+        a.shallow = true;
+        assert_eq!(status_line(&a), "the history is shallow");
     }
 
     #[test]

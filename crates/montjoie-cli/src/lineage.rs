@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use montjoie_history::{CommitId, Error, events_at, names_at};
+use montjoie_history::{CommitId, DefAt, Error, events_at, lineages_at, names_at};
 use montjoie_lang::address;
 use montjoie_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
 
@@ -25,13 +25,13 @@ fn civil(days: i64) -> (i64, i64, i64) {
 }
 
 /// `YYYY-MM-DD` of a time in seconds since the epoch, in UTC.
-fn date(seconds: i64) -> String {
+pub fn date(seconds: i64) -> String {
     let (y, m, d) = civil(seconds.div_euclid(86_400));
     format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ`.
-fn timestamp(seconds: i64) -> String {
+pub fn timestamp(seconds: i64) -> String {
     let in_day = seconds.rem_euclid(86_400);
     format!(
         "{}T{:02}:{:02}:{:02}Z",
@@ -42,11 +42,13 @@ fn timestamp(seconds: i64) -> String {
     )
 }
 
-fn event_address(e: &Event) -> String {
+/// The definition's address after the event (before it, for a deletion).
+pub fn event_address(e: &Event) -> String {
     address(&e.path, &e.name)
 }
 
-fn from_address(e: &Event) -> Option<String> {
+/// Its address before the event, for an event that changed it.
+pub fn from_address(e: &Event) -> Option<String> {
     e.from.as_ref().map(|(path, name)| address(path, name))
 }
 
@@ -82,7 +84,7 @@ fn names(env: &Env, store: &SqliteStore, e: &Event) -> Result<Names, Failure> {
 /// Where `source` lived when `e` copied it: its address after its last event before the
 /// commit of `e`, among that commit and its ancestors. The source existed in a parent, so
 /// it has such an event; `None` if it somehow has none.
-fn copy_source(
+pub fn copy_source(
     env: &Env,
     store: &SqliteStore,
     e: &Event,
@@ -93,6 +95,42 @@ fn copy_source(
         .iter()
         .rfind(|o| o.commit != e.commit)
         .map(event_address))
+}
+
+/// `  (guess 0.74)` for a guess, else nothing.
+pub fn guess_suffix(guess: Option<f64>) -> String {
+    guess.map_or(String::new(), |score| format!("  (guess {score:.2})"))
+}
+
+/// The definitions at `commit` with their lineages, and the index of the one `target`
+/// names, resolved as `show` resolves it: exit code 2 for none or several. The history
+/// must be indexed.
+pub fn tracked(
+    env: &Env,
+    store: &SqliteStore,
+    commit: &CommitId,
+    target: &str,
+) -> Result<(Vec<DefAt>, Vec<LineageId>, usize), Failure> {
+    let (defs, lineages): (Vec<_>, Vec<_>) = lineages_at(&env.repo, store, commit, &env.options)?
+        .into_iter()
+        .map(|t| (t.def, t.lineage))
+        .unzip();
+    let at_index = pick(&defs, target)?;
+    Ok((defs, lineages, at_index))
+}
+
+/// The author time of the commit of each of `events`.
+pub fn times(store: &SqliteStore, events: &[Event]) -> Result<BTreeMap<Oid, i64>, Failure> {
+    let mut times: BTreeMap<Oid, i64> = BTreeMap::new();
+    for e in events {
+        if !times.contains_key(&e.commit) {
+            let (_, time) = store
+                .commit_parents(&e.commit)?
+                .ok_or_else(|| Failure::error(Error::HistoryNotIndexed(e.commit.to_hex())))?;
+            times.insert(e.commit.clone(), time);
+        }
+    }
+    Ok(times)
 }
 
 /// What happened, as one line of text.
@@ -141,9 +179,7 @@ fn describe(e: &Event, copied: Option<&str>, names: &Names) -> String {
         // that a merge did not follow.
         EventKind::Deleted => "deleted on a branch; a merge kept it".to_string(),
     };
-    if let Some(score) = e.guess {
-        text.push_str(&format!("  (guess {score:.2})"));
-    }
+    text.push_str(&guess_suffix(e.guess));
     text
 }
 
@@ -151,26 +187,13 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
     let commit = env.repo.resolve(at)?;
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[at.to_string()])?;
-    let (defs, lineages): (Vec<_>, Vec<_>) =
-        montjoie_history::lineages_at(&env.repo, &store, &commit, &env.options)?
-            .into_iter()
-            .map(|t| (t.def, t.lineage))
-            .unzip();
-    let at_index = pick(&defs, target)?;
+    let (defs, lineages, at_index) = tracked(env, &store, &commit, target)?;
     let chosen = &defs[at_index];
     let lineage = lineages[at_index];
     let here = address(&chosen.path, &chosen.def.name);
     let events = events_at(&env.repo, &store, lineage, &commit)?;
 
-    let mut times: BTreeMap<Oid, i64> = BTreeMap::new();
-    for e in &events {
-        if !times.contains_key(&e.commit) {
-            let (_, time) = store
-                .commit_parents(&e.commit)?
-                .ok_or_else(|| Failure::error(Error::HistoryNotIndexed(e.commit.to_hex())))?;
-            times.insert(e.commit.clone(), time);
-        }
-    }
+    let times = times(&store, &events)?;
     let mut copies: Vec<Option<String>> = Vec::new();
     for e in &events {
         copies.push(match e.copied_from {
