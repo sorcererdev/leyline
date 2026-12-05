@@ -120,6 +120,23 @@ pub fn lineage_id(commit: &str, path: &str, name: &str) -> LineageId {
     LineageId::derive(&Oid::from_hex(commit).unwrap(), path, name)
 }
 
+/// The lines `out` wrote on stderr after those that say what is being done (`indexed
+/// ...`, `running ...`), which are checked to come first.
+pub fn after_progress(out: &Out) -> String {
+    let progress = |line: &str| line.starts_with("indexed ") || line.starts_with("running ");
+    let lines: Vec<&str> = out.stderr.lines().collect();
+    let first = lines
+        .iter()
+        .position(|l| !progress(l))
+        .unwrap_or(lines.len());
+    assert!(
+        lines[first..].iter().all(|l| !progress(l)),
+        "progress after the failure: {}",
+        out.stderr
+    );
+    lines[first..].iter().map(|l| format!("{l}\n")).collect()
+}
+
 /// Checks that a `guess` is a number in (0, 1] and returns it.
 fn checked_guess(v: &Value, context: &str) -> f64 {
     let g = v

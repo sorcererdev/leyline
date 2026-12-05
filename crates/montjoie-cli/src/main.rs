@@ -1,6 +1,7 @@
-//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor`
-//! and `setup`.
+//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
+//! `uses`, `reach`, `doctor` and `setup`.
 
+mod answer;
 mod defs;
 mod deps;
 mod diff;
@@ -8,6 +9,7 @@ mod doctor;
 mod dupes;
 mod index;
 mod lineage;
+mod question;
 mod render;
 mod setup;
 mod show;
@@ -17,7 +19,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use montjoie_history::{
     CommitId, DefAt, Error, IgnoreSet, IndexSummary, Options, Repo, defs_at, index_tree,
     lineages_at,
@@ -158,6 +160,35 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List the definitions that use one: those that write a name resolved to it, with
+    /// the places that write its name and were not settled.
+    Users {
+        /// An address or a name.
+        target: String,
+        /// Only uses in this file or under this directory, relative to the directory the
+        /// command runs from (`-C DIR`, or the current directory).
+        path: Option<String>,
+        #[command(flatten)]
+        asked: QuestionArgs,
+    },
+    /// List the definitions one uses: those its names are resolved to, with the names it
+    /// writes that were not settled.
+    Uses {
+        /// An address or a name.
+        target: String,
+        #[command(flatten)]
+        asked: QuestionArgs,
+    },
+    /// Say whether one definition reaches another through the definitions each uses, and
+    /// by which chain.
+    Reach {
+        /// An address or a name: where the chain starts.
+        a: String,
+        /// An address or a name: where the chain ends.
+        b: String,
+        #[command(flatten)]
+        asked: QuestionArgs,
+    },
     /// Say what montjoie finds: the repository, the state of the store and of the
     /// dependency file, and each language's indexer. Creates and changes nothing.
     Doctor {
@@ -169,6 +200,43 @@ enum Command {
     /// else the platform's cache folder), from where its installer fetches. The only
     /// command that installs or fetches anything; it needs no repository.
     Setup,
+}
+
+/// What `users`, `uses` and `reach` take besides their targets.
+#[derive(Args)]
+struct QuestionArgs {
+    /// The revision to read.
+    #[arg(long, default_value = "HEAD")]
+    at: String,
+    /// Write JSON.
+    #[arg(long)]
+    json: bool,
+    /// List every place not settled and every directory, not the first 50.
+    #[arg(long)]
+    all: bool,
+    /// List the places not settled, in text.
+    #[arg(long)]
+    remainder: bool,
+    /// Derive the table of names again instead of reading the one kept.
+    #[arg(long)]
+    fresh: bool,
+    /// Stop the indexer after this many seconds, a whole number of 1 or more.
+    #[arg(long, value_name = "SECONDS", default_value_t = 600,
+          value_parser = clap::value_parser!(u64).range(1..))]
+    indexer_budget: u64,
+}
+
+impl QuestionArgs {
+    fn asked(&self) -> question::Asked {
+        question::Asked {
+            at: self.at.clone(),
+            json: self.json,
+            all: self.all,
+            remainder: self.remainder,
+            fresh: self.fresh,
+            indexer_budget: self.indexer_budget,
+        }
+    }
 }
 
 /// What a command reports besides its output.
@@ -443,6 +511,25 @@ fn run(cli: Cli) -> Result<String, Failure> {
             level,
             json,
         } => dupes::run(&Env::new(&cli)?, path.as_deref(), at, *level, *json),
+        Command::Users {
+            target,
+            path,
+            asked,
+        } => {
+            let question = question::Question::Users {
+                target,
+                path: path.as_deref(),
+            };
+            question::run(&Env::new(&cli)?, question, &asked.asked())
+        }
+        Command::Uses { target, asked } => {
+            let question = question::Question::Uses { target };
+            question::run(&Env::new(&cli)?, question, &asked.asked())
+        }
+        Command::Reach { a, b, asked } => {
+            let question = question::Question::Reach { a, b };
+            question::run(&Env::new(&cli)?, question, &asked.asked())
+        }
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&cli))?;
             doctor::run(&repo, &store_path(&cli, &repo), *json)

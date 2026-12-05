@@ -13,8 +13,9 @@ calls, the sword acts, the cairn shows the way.
 ## Status
 
 The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Eight commands exist
-so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor`, `setup`); the plan below is the longer road.
+each source file, and gives each one an identity based on its content. Eleven commands exist
+so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`, `uses`, `reach`,
+`doctor`, `setup`); the plan below is the longer road.
 
 Build:
 
@@ -23,7 +24,7 @@ cargo build --release    # the binary is target/release/montjoie
 ```
 
 The dependency half, what each definition uses and what changed through a dependency
-(`diff`, `index --deps`, `show --deps`), needs the language's indexer: for Python,
+(`diff`, `index --deps`, `show --deps`, `users`, `uses`, `reach`), needs the language's indexer: for Python,
 `scip-python`, which runs on [Node.js](https://nodejs.org). Install Node.js, then run
 `montjoie setup` once:
 
@@ -53,8 +54,8 @@ MONTJOIE_NODE.`). It runs on Unix systems only.
 
 The indexer is found in this order: the path its variable gives (for Python,
 `MONTJOIE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first
-on `PATH`. No other command installs or fetches anything: `diff`, `index`, `show` and
-`doctor` never do, and a command that needs the half and cannot have it fails and says
+on `PATH`. No other command installs or fetches anything: `diff`, `index`, `show`, the
+questions and `doctor` never do, and a command that needs the half and cannot have it fails and says
 to run `montjoie setup`.
 
 List the definitions at a revision (`--at`, default `HEAD`), optionally only those in a
@@ -354,6 +355,44 @@ same but for names and values: 2 copies, 7 lines, 7 repeated
   src/orders.py:describe
   src/sales.py:describe
 Tests: 0 families, 0 definitions, 0 lines repeated
+```
+
+Three commands answer questions about dependencies, from the dependency half of a
+revision (`--at REV`, default `HEAD`), which they need: the indexer runs when nothing is
+stored, and a half that cannot be had fails the command.
+
+- `montjoie users TARGET [PATH]` lists the definitions that use `TARGET`; `PATH` keeps
+  the files in it or under it, read as `defs` reads it.
+- `montjoie uses TARGET` lists the definitions `TARGET` uses.
+- `montjoie reach A B` says whether `A` reaches `B` through the definitions each uses,
+  and by which chain.
+
+A target is an address or a name, as for `show` (but not a hex prefix); a definition
+written twice under one address, such as a property and its setter, is one target. An
+answer says `complete` only when it is. Otherwise its last line says how many places
+that might change it the engine could not settle, and `--remainder` lists them, 50
+unless `--all` is given: a name the index says nothing about, one in a file the indexer
+was not shown, and the like. The places that write the target's name and resolved to
+another definition of that name are counted on the same line. What a class's
+constructor gets from a mention of the class alone is listed apart, under `implied:`.
+The table of names these commands read is kept beside the dependency file, so a second
+question on the same revision runs nothing; `--fresh` builds it again.
+
+```console
+$ montjoie users src/billing/totals.py:net_total
+src/billing/report.py:summary
+src/billing/service.py:close_invoice
+2 places not settled (--remainder lists them); 1 resolved to other definitions of that name
+$ montjoie users src/billing/totals.py:net_total --remainder
+src/billing/report.py:summary
+src/billing/service.py:close_invoice
+tests/test_totals.py:test_rounding:12  net_total  unresolved
+tests/test_totals.py:test_zero:20  net_total  unresolved
+2 places not settled (--remainder lists them); 1 resolved to other definitions of that name
+$ montjoie reach src/billing/service.py:close_invoice src/billing/util.py:format_amount
+yes
+src/billing/service.py:close_invoice -> src/billing/totals.py:net_total -> src/billing/util.py:format_amount
+complete
 ```
 
 `montjoie doctor` says what montjoie finds, and creates and changes nothing: the

@@ -35,45 +35,77 @@ fn names(name: &str, target: &str) -> bool {
             .any(|n| n == target || without_ordinal(n) == target)
 }
 
-/// The definitions the first matching tier selects: an exact address; a name or its last
-/// `.` segment, ordinals aside; a hex prefix of a shape or skeleton.
-fn resolve(defs: &[DefAt], target: &str) -> Vec<usize> {
-    let pick = |keep: &dyn Fn(&DefAt) -> bool| -> Vec<usize> {
-        (0..defs.len()).filter(|&i| keep(&defs[i])).collect()
+/// The definitions of `defs`, each given as its address and its name, that the first
+/// of the first two tiers that matches selects: an exact address; a name or its last
+/// `.` segment, ordinals aside. Indexes into `defs`.
+pub fn by_address_or_name<'a>(
+    defs: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    target: &str,
+) -> Vec<usize> {
+    let pick = |keep: &dyn Fn(&str, &str) -> bool| -> Vec<usize> {
+        defs.clone()
+            .enumerate()
+            .filter(|(_, (address, name))| keep(address, name))
+            .map(|(i, _)| i)
+            .collect()
     };
-    let by_address = pick(&|d| address(&d.path, &d.def.name) == target);
+    let by_address = pick(&|address, _| address == target);
     if !by_address.is_empty() {
         return by_address;
     }
-    let by_name = pick(&|d| names(&d.def.name, target));
-    if !by_name.is_empty() || !is_hex_prefix(target) {
-        return by_name;
+    pick(&|_, name| names(name, target))
+}
+
+/// The definitions the first matching tier selects: an exact address; a name or its last
+/// `.` segment, ordinals aside; a hex prefix of a shape or skeleton.
+fn resolve(defs: &[DefAt], target: &str) -> Vec<usize> {
+    let addresses: Vec<String> = defs.iter().map(|d| address(&d.path, &d.def.name)).collect();
+    let pairs = addresses
+        .iter()
+        .zip(defs)
+        .map(|(a, d)| (a.as_str(), d.def.name.as_str()));
+    let found = by_address_or_name(pairs, target);
+    if !found.is_empty() || !is_hex_prefix(target) {
+        return found;
     }
     let prefix = target.to_ascii_lowercase();
-    pick(&|d| {
-        d.def.shape.to_hex().starts_with(&prefix) || d.def.skeleton.to_hex().starts_with(&prefix)
-    })
+    (0..defs.len())
+        .filter(|&i| {
+            let d = &defs[i].def;
+            d.shape.to_hex().starts_with(&prefix) || d.skeleton.to_hex().starts_with(&prefix)
+        })
+        .collect()
+}
+
+/// The failure of a `target` that names none of the definitions or several, these
+/// addresses: exit code 2 with the candidates.
+pub fn not_one(target: &str, found: &[String]) -> Failure {
+    if found.is_empty() {
+        return Failure {
+            code: 2,
+            message: format!("no definition matches {}", clean(target)),
+        };
+    }
+    let mut message = format!("{} matches {} definitions:", clean(target), found.len());
+    for address in found {
+        message.push_str("\n  ");
+        message.push_str(&clean(address));
+    }
+    Failure { code: 2, message }
 }
 
 /// The one definition `target` names; exit code 2 with the candidates when it names none
 /// or several.
 pub fn pick(defs: &[DefAt], target: &str) -> Result<usize, Failure> {
-    let found = resolve(defs, target);
-    match found.as_slice() {
-        [] => Err(Failure {
-            code: 2,
-            message: format!("no definition matches {}", clean(target)),
-        }),
+    match resolve(defs, target).as_slice() {
         [one] => Ok(*one),
-        many => {
-            let mut message = format!("{} matches {} definitions:", clean(target), many.len());
-            for &m in many {
-                let m = &defs[m];
-                message.push_str("\n  ");
-                message.push_str(&clean(&address(&m.path, &m.def.name)));
-            }
-            Err(Failure { code: 2, message })
-        }
+        found => Err(not_one(
+            target,
+            &found
+                .iter()
+                .map(|&m| address(&defs[m].path, &defs[m].def.name))
+                .collect::<Vec<_>>(),
+        )),
     }
 }
 

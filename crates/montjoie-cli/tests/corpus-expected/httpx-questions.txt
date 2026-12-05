@@ -1,0 +1,12 @@
+users httpx/_client.py:AsyncClient.get
+users httpx/_urls.py:URL.host
+users httpx/_models.py:Response.url
+users httpx/_models.py:Request.content
+users httpx/_models.py:Response.encoding
+users httpx/_models.py:Request.read
+users httpx/_models.py:Headers.encoding
+users httpx/_models.py:Response.read
+uses httpx/_client.py:Client._send_single_request
+uses httpx/_client.py:BaseClient._redirect_url
+uses httpx/_transports/asgi.py:ASGITransport.handle_async_request
+uses httpx/_auth.py:DigestAuth.auth_flow

@@ -876,6 +876,136 @@ example, with two of its four families shown:
   it, and the counts are of what is kept; a `PATH` that matches no indexed file writes
   the same line to stderr and gives empty `families`.
 
+## `montjoie users TARGET [PATH]`, `montjoie uses TARGET`, `montjoie reach A B`
+
+Each also takes `[--at REV] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
+--json`. The three questions answer from the table of every name of the revision, each
+with its place and what it was resolved to, built from the dependency half and kept
+beside it: `users` lists the definitions that use `TARGET`, `uses` those `TARGET` uses,
+and `reach` says whether `A` reaches `B` through the definitions each uses. An answer
+says `complete` only when nothing the engine reads is left unsettled; otherwise it lists
+the places it could not settle.
+
+The half is needed: the indexer runs when nothing is stored for the tree, as for
+`diff`, and a half that cannot be had fails the command (exit code 1), as `diff` fails,
+with no way to go without it. `--fresh` derives the table again instead of reading the
+one kept; the indexer does not run again for it.
+
+`TARGET`, `A` and `B` are each an address or a name, resolved as `show` resolves them
+but never by a hex prefix, among the definitions of every language that has an indexer
+and a file at `REV`. The target is every definition with that address, whatever its
+ordinal (`#2`): two parts of one definition, such as a property and its setter, are one
+target. A target that matches none or several exits with code 2 and `show`'s messages;
+one in a language with no indexer exits with code 2 and `montjoie: ADDRESS is in a
+language with no indexer; this question needs the dependency half`. `users` answers for
+a definition, not for a module: `montjoie: ADDRESS is a module; users answers for a
+definition, not for a module`, exit code 2. `uses` and `reach` take a module.
+
+`PATH` keeps the places in that file or under that directory, read as for `defs`; a
+`PATH` that matches no file read at `REV` exits with code 2 and `montjoie: no file read
+at REV matches PATH`.
+
+Every answer has this shape, keys in this order:
+
+```json
+{
+  "question": "users",
+  "target": "httpx/_models.py:Response.read",
+  "at": "<full commit id>",
+  "answer": ["tests/models/test_responses.py:test_read", "..."],
+  "complete": false,
+  "remainder": {
+    "count": 7,
+    "files": 3,
+    "by_directory": { "tests/models": 5, "tests/client": 2 },
+    "items": [
+      { "in": "tests/models/test_x.py:test_x", "line": 41, "text": "read", "why": "unresolved" }
+    ]
+  },
+  "elsewhere": { "count": 21, "by": { "httpx/_models.py:Request.read": 19, "outside": 2 } },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}
+```
+
+- Every address these commands write is the address with every `#<digits>` removed;
+  each list is sorted and holds each address once.
+- `question` is `users`, `uses` or `reach`. `target` is the target's address; for
+  `reach`, `A -> B`. `at` is the full commit id.
+- `answer`: for `users`, the definitions that write a name resolved to the target; for
+  `uses`, the definitions the target's names are resolved to, none of its own parts. For
+  `reach`, an object: `answer` is `yes` or `no`; `chain` is a shortest chain from `A` to
+  `B`, consecutive equal addresses once, and empty for a `no`; `reached` is how many
+  definitions were reached: beside a `no`, every one reached from `A`, `A`'s own
+  included; beside a `yes`, those reached when the chain was found, where the search
+  stops.
+- `complete` is true when no place is left unsettled, no file that counts was left
+  unread, and, for `users` and `uses`, the target's own file is covered by the half. For
+  `reach`, a `yes` is always complete, and a `no` is complete when no name of a
+  definition reached was left unsettled.
+- `remainder`: the places not settled. `count` is all of them; `items` lists them, in
+  path order then by place, at most 50 unless `--all` is given. Each item gives the
+  definition the place is in (`in`), its `line` (from 1), the name as written (`text`)
+  and `why` it was not settled, one of five strings:
+  - `unresolved`: the index says nothing at that place;
+  - `turned away`: every definition the index gave there was turned away, as not one of
+    that name;
+  - `no definition read`: the index names a symbol of the repository that is not a
+    definition of the tree;
+  - `on no name`: the index has an occurrence there that is on no name of a definition;
+  - `file not covered`: the place is in a file the indexer was not shown.
+
+  `files` is how many files the places listed are in, and `by_directory` how many
+  places each directory holds, by the directory that holds the file only (`.` at the
+  root): largest first, then by name, the fifty largest unless `--all` is given. For
+  `users` and `uses` the places listed are all of them. For `reach`, `count` is every
+  name not settled in the definitions reached, and `items` only those that might name
+  `B`.
+- `elsewhere`: the places that were settled to something else. For `users`, places that
+  write the target's name and resolved to another definition (by its address), to a
+  local (`local`) or to a symbol outside the repository (`outside`); for `uses`, the
+  target's names that are locals or outside the repository. `by` is largest first, then
+  definitions by address, then `local`, then `outside`; `count` is their sum. Two parts
+  of one definition are one key, their counts added. For `reach` it is always
+  `{"count": 0, "by": {}}`.
+- `implied`: for `users` of a member a class has without writing it in each call (for
+  Python, `__init__` and `__new__`), the definitions that only write its container's
+  name, which implies it; for `uses`, the members implied only by a mention of their
+  container. None of `answer`. Empty otherwise.
+- `within` is the `PATH` of `users`, from the root of the repository, or `null`.
+- `files_not_read` is how many of the language's files were not read (over the size
+  limit, ignored, with a path that is not UTF-8, or symbolic links), for `users` with a
+  `PATH` those under it; always 0 for `uses` and `reach`. `files_not_covered` lists each
+  file read that the indexer was not shown, with `path` and `why`, as `show` lists them.
+- `not_covered` is always these two strings: what no answer covers.
+- `notes`, in this order, each when it applies:
+  - `implied lists the definitions that write the name of the target's container; which
+    of them call it is not known` (`users` of an implied member);
+  - `implied lists the members a mention of their container implies; whether it is
+    called is not known` (`uses` with `implied` not empty);
+  - `the target's file is not covered by the dependency half`;
+  - `only files under PATH` (`users` with a `PATH`, from the root).
+
+The text output is the answer, one address a line (`-` alone when it is empty); then,
+when `implied` is not empty, a line `implied:` and its addresses, two spaces in; for
+`reach`, `yes` and on the next line the chain joined by ` -> `, or `no`. With
+`--remainder`, the places follow, `IN:LINE  TEXT  WHY`, 50 of them and a line
+`… N more (--all)` unless `--all` is given. The last line says whether the answer is
+complete: `complete`, or `N places not settled (--remainder lists them)` (`1 place not
+settled (--remainder lists it)`); then, each after `; ` when not zero, `M resolved to
+other definitions of that name` (`users` and `reach`) or `M names are locals or outside
+the repository` (`uses`), `K files not read` (`1 file not read`), and `the target's file
+is not covered by the dependency half`. After `complete` the first of these is in
+parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
+is not complete with every place settled starts with the first of these instead.
+
 ## Hash input
 
 `shape` and `skeleton` are each the BLAKE3 hash (256 bits) of these bytes, in order:
@@ -929,6 +1059,9 @@ Every command takes these, before or after its name:
 
 - 0: success.
 - 1: an error: one line on stderr, prefixed `montjoie: `.
-- 2: `show` or `lineage` matched no definition or several, or the arguments could not be parsed. The
-  messages `show` and `lineage` write for exit code 2 are not prefixed and may be several lines (the
-  candidates, one per line); argument errors are clap's usual usage text.
+- 2: `show`, `lineage`, `users`, `uses` or `reach` matched no definition or several, or
+  the arguments could not be parsed. The messages these commands write for no match or
+  several are not prefixed and may be several lines (the candidates, one per line);
+  argument errors are clap's usual usage text. `users`, `uses` and `reach` also exit
+  with code 2 for a target in a language with no indexer, `users` for a module and for a
+  `PATH` that matches no file read, each with one line prefixed `montjoie: `.

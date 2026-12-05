@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use common::{History, NO_INDEXER, Out, run_in_env};
+use common::{History, NO_INDEXER, Out, after_progress, run_in_env};
 use montjoie_deps::testing::{At, FakeIndex};
 use serde_json::{Value, json};
 
@@ -389,23 +389,6 @@ fn no_deps_says_skipped() {
     assert_eq!(h.fake_runs(), 0);
     assert!(h.store().exists());
     assert!(!deps_file(&h).exists());
-}
-
-/// The lines `out` wrote on stderr after those that say what is being done (`indexed
-/// ...`, `running ...`), which are checked to come first.
-fn after_progress(out: &Out) -> String {
-    let progress = |line: &str| line.starts_with("indexed ") || line.starts_with("running ");
-    let lines: Vec<&str> = out.stderr.lines().collect();
-    let first = lines
-        .iter()
-        .position(|l| !progress(l))
-        .unwrap_or(lines.len());
-    assert!(
-        lines[first..].iter().all(|l| !progress(l)),
-        "progress after the failure: {}",
-        out.stderr
-    );
-    lines[first..].iter().map(|l| format!("{l}\n")).collect()
 }
 
 /// What a command that cannot have the half writes on stderr after its progress lines.

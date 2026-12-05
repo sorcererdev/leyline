@@ -1,0 +1,635 @@
+//! `montjoie users`, `uses` and `reach` (design 6.3): scripted histories whose commits
+//! each name their index in `.fake-index.pyi`, and the stand-in indexers found through
+//! the child's environment.
+#![cfg(unix)]
+
+mod common;
+
+use common::{History, Out, after_progress};
+use montjoie_deps::testing::{At, FakeIndex};
+use serde_json::{Value, json};
+
+fn python() -> &'static montjoie_lang::Language {
+    montjoie_lang::by_name("python").expect("python is registered")
+}
+
+/// Writes `files`, gives the fake indexer `index` and commits.
+fn commit(h: &mut History, files: &[(&str, &str)], index: FakeIndex) {
+    for (path, text) in files {
+        h.write(path, text);
+    }
+    h.fake("one", index.scip());
+    h.commit("one");
+}
+
+/// The full id of `HEAD`.
+fn head(h: &History) -> String {
+    h.r.git(&["rev-parse", "HEAD"])
+}
+
+fn parsed(out: &Out) -> Value {
+    serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+}
+
+/// `a.py:f` is written by `g` and `h` of `b.py`; `c.py` has an `f` of its own, which its
+/// `m` writes; `g` also calls `len` twice.
+const CALLS: [(&str, &str); 3] = [
+    ("a.py", "def f(x):\n    return x\n\ndef k():\n    pass\n"),
+    (
+        "b.py",
+        "from a import f\n\ndef g():\n    return f(1) + len([]) + len([])\n\ndef h():\n    f(2)\n",
+    ),
+    ("c.py", "def f():\n    pass\n\n\ndef m():\n    f()\n"),
+];
+
+/// [`CALLS`], every name of `g` and `m` resolved, and the `f` of `h` when `settled`.
+fn calls(settled: bool) -> History {
+    let mut index = FakeIndex::new(python(), &CALLS)
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .outside(At("b.py", "len", 1), "builtins/len().")
+        .outside(At("b.py", "len", 2), "builtins/len().")
+        .refer(At("c.py", "f", 2), "c.py:f");
+    if settled {
+        index = index.refer(At("b.py", "f", 3), "a.py:f");
+    }
+    let mut h = History::new();
+    commit(&mut h, &CALLS, index);
+    h
+}
+
+/// What every answer ends with.
+const TAIL: &str = r#"  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}
+"#;
+
+/// The remainder of nothing.
+const NO_REMAINDER: &str = r#"  "remainder": {
+    "count": 0,
+    "files": 0,
+    "by_directory": {},
+    "items": []
+  },
+"#;
+
+/// The remainder of the `f` of `b.py:h`, not settled.
+const REMAINDER_OF_H: &str = r#"  "remainder": {
+    "count": 1,
+    "files": 1,
+    "by_directory": {
+      ".": 1
+    },
+    "items": [
+      {
+        "in": "b.py:h",
+        "line": 7,
+        "text": "f",
+        "why": "unresolved"
+      }
+    ]
+  },
+"#;
+
+const NOTHING_ELSE: &str = r#"  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+"#;
+
+#[test]
+fn users_complete() {
+    let h = calls(true);
+    let out = h.run_fake(&["users", "a.py:f", "--json"], 0);
+    let expected = format!(
+        r#"{{
+  "question": "users",
+  "target": "a.py:f",
+  "at": "{}",
+  "answer": [
+    "b.py:g",
+    "b.py:h"
+  ],
+  "complete": true,
+{NO_REMAINDER}  "elsewhere": {{
+    "count": 1,
+    "by": {{
+      "c.py:f": 1
+    }}
+  }},
+{NOTHING_ELSE}{TAIL}"#,
+        head(&h)
+    );
+    assert_eq!(out.stdout, expected);
+    let text = h.run_fake(&["users", "a.py:f"], 0).stdout;
+    assert_eq!(
+        text,
+        "b.py:g\nb.py:h\ncomplete (1 resolved to other definitions of that name)\n"
+    );
+    // Nothing to list.
+    let listed = h.run_fake(&["users", "a.py:f", "--remainder"], 0).stdout;
+    assert_eq!(listed, text);
+}
+
+#[test]
+fn users_with_a_remainder() {
+    let h = calls(false);
+    let out = h.run_fake(&["users", "a.py:f", "--json"], 0);
+    let expected = format!(
+        r#"{{
+  "question": "users",
+  "target": "a.py:f",
+  "at": "{}",
+  "answer": [
+    "b.py:g"
+  ],
+  "complete": false,
+{REMAINDER_OF_H}  "elsewhere": {{
+    "count": 1,
+    "by": {{
+      "c.py:f": 1
+    }}
+  }},
+{NOTHING_ELSE}{TAIL}"#,
+        head(&h)
+    );
+    assert_eq!(out.stdout, expected);
+    let status = "1 place not settled (--remainder lists it); 1 resolved to other definitions \
+                  of that name\n";
+    let text = h.run_fake(&["users", "a.py:f"], 0).stdout;
+    assert_eq!(text, format!("b.py:g\n{status}"));
+    let listed = h.run_fake(&["users", "a.py:f", "--remainder"], 0).stdout;
+    assert_eq!(listed, format!("b.py:g\nb.py:h:7  f  unresolved\n{status}"));
+}
+
+#[test]
+fn uses_complete() {
+    let h = calls(true);
+    let out = h.run_fake(&["uses", "b.py:g", "--json"], 0);
+    let expected = format!(
+        r#"{{
+  "question": "uses",
+  "target": "b.py:g",
+  "at": "{}",
+  "answer": [
+    "a.py:f"
+  ],
+  "complete": true,
+{NO_REMAINDER}  "elsewhere": {{
+    "count": 2,
+    "by": {{
+      "outside": 2
+    }}
+  }},
+{NOTHING_ELSE}{TAIL}"#,
+        head(&h)
+    );
+    assert_eq!(out.stdout, expected);
+    let text = h.run_fake(&["uses", "b.py:g"], 0).stdout;
+    assert_eq!(
+        text,
+        "a.py:f\ncomplete (2 names are locals or outside the repository)\n"
+    );
+}
+
+#[test]
+fn uses_with_a_remainder() {
+    let h = calls(false);
+    let out = h.run_fake(&["uses", "b.py:h", "--json"], 0);
+    let expected = format!(
+        r#"{{
+  "question": "uses",
+  "target": "b.py:h",
+  "at": "{}",
+  "answer": [],
+  "complete": false,
+{REMAINDER_OF_H}  "elsewhere": {{
+    "count": 0,
+    "by": {{}}
+  }},
+{NOTHING_ELSE}{TAIL}"#,
+        head(&h)
+    );
+    assert_eq!(out.stdout, expected);
+    let status = "1 place not settled (--remainder lists it)\n";
+    assert_eq!(
+        h.run_fake(&["uses", "b.py:h"], 0).stdout,
+        format!("-\n{status}")
+    );
+    assert_eq!(
+        h.run_fake(&["uses", "b.py:h", "--remainder"], 0).stdout,
+        format!("-\nb.py:h:7  f  unresolved\n{status}")
+    );
+}
+
+/// The JSON of `reach`, whose answer, remainder and status are these.
+fn reach_json(h: &History, target: &str, answer: &str, complete: bool, remainder: &str) -> String {
+    format!(
+        r#"{{
+  "question": "reach",
+  "target": "{target}",
+  "at": "{}",
+  "answer": {answer},
+  "complete": {complete},
+{remainder}  "elsewhere": {{
+    "count": 0,
+    "by": {{}}
+  }},
+{NOTHING_ELSE}{TAIL}"#,
+        head(h)
+    )
+}
+
+#[test]
+fn reach_yes() {
+    let h = calls(true);
+    let out = h.run_fake(&["reach", "b.py:g", "a.py:f", "--json"], 0);
+    // `g` itself, then `f`, where the search stops.
+    let answer = r#"{
+    "answer": "yes",
+    "chain": [
+      "b.py:g",
+      "a.py:f"
+    ],
+    "reached": 2
+  }"#;
+    assert_eq!(
+        out.stdout,
+        reach_json(&h, "b.py:g -> a.py:f", answer, true, NO_REMAINDER)
+    );
+    assert_eq!(
+        h.run_fake(&["reach", "b.py:g", "a.py:f"], 0).stdout,
+        "yes\nb.py:g -> a.py:f\ncomplete\n"
+    );
+}
+
+#[test]
+fn reach_no_with_a_remainder() {
+    let h = calls(false);
+    let out = h.run_fake(&["reach", "b.py:h", "a.py:f", "--json"], 0);
+    let answer = r#"{
+    "answer": "no",
+    "chain": [],
+    "reached": 1
+  }"#;
+    assert_eq!(
+        out.stdout,
+        reach_json(&h, "b.py:h -> a.py:f", answer, false, REMAINDER_OF_H)
+    );
+    let status = "1 place not settled (--remainder lists it)\n";
+    assert_eq!(
+        h.run_fake(&["reach", "b.py:h", "a.py:f"], 0).stdout,
+        format!("no\n{status}")
+    );
+    assert_eq!(
+        h.run_fake(&["reach", "b.py:h", "a.py:f", "--remainder"], 0)
+            .stdout,
+        format!("no\nb.py:h:7  f  unresolved\n{status}")
+    );
+    // A "no" with nothing unsettled on the way is complete.
+    let out = h.run_fake(&["reach", "a.py:k", "a.py:f"], 0);
+    assert_eq!(out.stdout, "no\ncomplete\n");
+}
+
+/// `lib/a.py:f` is written in `app/x.py`, resolved; in `app/sub/y.py` and in
+/// `tests/t.py`, not settled.
+fn spread() -> History {
+    let caller = "from lib.a import f\n\ndef g():\n    return f()\n";
+    let files = [
+        ("lib/a.py", "def f():\n    pass\n"),
+        ("app/x.py", caller),
+        ("app/sub/y.py", caller),
+        ("tests/t.py", caller),
+    ];
+    let index = FakeIndex::new(python(), &files).refer(At("app/x.py", "f", 2), "lib/a.py:f");
+    let mut h = History::new();
+    commit(&mut h, &files, index);
+    h
+}
+
+#[test]
+fn users_with_a_path() {
+    let h = spread();
+    let whole = parsed(&h.run_fake(&["users", "lib/a.py:f", "--json"], 0));
+    assert_eq!(whole["remainder"]["count"], json!(2));
+    assert_eq!(whole["within"], Value::Null);
+    assert_eq!(whole["notes"], json!([]));
+
+    let v = parsed(&h.run_fake(&["users", "lib/a.py:f", "app", "--json"], 0));
+    assert_eq!(v["answer"], json!(["app/x.py:g"]));
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(v["remainder"]["count"], json!(1));
+    assert_eq!(v["remainder"]["by_directory"], json!({ "app/sub": 1 }));
+    assert_eq!(v["remainder"]["items"][0]["in"], json!("app/sub/y.py:g"));
+    assert_eq!(v["within"], json!("app"));
+    assert_eq!(v["notes"], json!(["only files under app"]));
+
+    let v = parsed(&h.run_fake(&["users", "lib/a.py:f", "app/x.py", "--json"], 0));
+    assert_eq!(v["answer"], json!(["app/x.py:g"]));
+    assert_eq!(v["complete"], json!(true));
+    assert_eq!(v["remainder"]["count"], json!(0));
+    assert_eq!(v["within"], json!("app/x.py"));
+    assert_eq!(v["notes"], json!(["only files under app/x.py"]));
+    assert_eq!(
+        h.run_fake(&["users", "lib/a.py:f", "app/x.py"], 0).stdout,
+        "app/x.py:g\ncomplete\n"
+    );
+
+    for args in [
+        &["users", "lib/a.py:f", "nowhere"][..],
+        &["users", "lib/a.py:f", "nowhere", "--json"][..],
+        &["users", "lib/a.py:f", "app/x", "--at", "HEAD^{commit}"][..],
+    ] {
+        let out = h.run_fake(args, 2);
+        assert_eq!(out.stdout, "");
+        assert_eq!(
+            after_progress(&out),
+            format!(
+                "montjoie: no file read at {} matches {}\n",
+                args.get(4).unwrap_or(&"HEAD"),
+                args[2]
+            )
+        );
+    }
+}
+
+#[test]
+fn the_remainder_is_counted_whole_and_listed_by_fifty() {
+    let caller = "from a import f\n\ndef g():\n    return f()\n";
+    let paths: Vec<String> = (0..60)
+        .flat_map(|d| (0..2).map(move |u| format!("d{d:02}/u{u}.py")))
+        .collect();
+    let mut files: Vec<(&str, &str)> = vec![("a.py", "def f():\n    pass\n")];
+    files.extend(paths.iter().map(|p| (p.as_str(), caller)));
+    let mut h = History::new();
+    commit(&mut h, &files, FakeIndex::new(python(), &files));
+
+    let v = parsed(&h.run_fake(&["users", "a.py:f", "--json"], 0));
+    let r = &v["remainder"];
+    assert_eq!(r["count"], json!(120));
+    assert_eq!(r["files"], json!(120));
+    let items = r["items"].as_array().unwrap();
+    assert_eq!(items.len(), 50);
+    assert_eq!(
+        items[0],
+        json!({ "in": "d00/u0.py:g", "line": 4, "text": "f", "why": "unresolved" })
+    );
+    assert_eq!(items[49]["in"], json!("d24/u1.py:g"));
+    let by_directory: Vec<(String, u64)> = r["by_directory"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(d, n)| (d.clone(), n.as_u64().unwrap()))
+        .collect();
+    let expected: Vec<(String, u64)> = (0..50).map(|d| (format!("d{d:02}"), 2)).collect();
+    assert_eq!(by_directory, expected);
+    // In name order in the text as well, not only once parsed.
+    let raw = h.run_fake(&["users", "a.py:f", "--json"], 0).stdout;
+    let at = |d: &str| raw.find(&format!("\"{d}\": 2")).unwrap();
+    assert!(at("d00") < at("d01") && at("d48") < at("d49"));
+
+    let v = parsed(&h.run_fake(&["users", "a.py:f", "--json", "--all"], 0));
+    assert_eq!(v["remainder"]["count"], json!(120));
+    assert_eq!(v["remainder"]["items"].as_array().unwrap().len(), 120);
+    assert_eq!(
+        v["remainder"]["by_directory"].as_object().unwrap().len(),
+        60
+    );
+
+    let status = "120 places not settled (--remainder lists them)\n";
+    let text = h.run_fake(&["users", "a.py:f"], 0).stdout;
+    assert_eq!(text, format!("-\n{status}"));
+    let listed = h.run_fake(&["users", "a.py:f", "--remainder"], 0).stdout;
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 1 + 50 + 1 + 1, "{listed}");
+    assert_eq!(lines[1], "d00/u0.py:g:4  f  unresolved");
+    assert_eq!(lines[50], "d24/u1.py:g:4  f  unresolved");
+    assert_eq!(lines[51], "… 70 more (--all)");
+    assert_eq!(format!("{}\n", lines[52]), status);
+    let all = h
+        .run_fake(&["users", "a.py:f", "--remainder", "--all"], 0)
+        .stdout;
+    assert_eq!(all.lines().count(), 1 + 120 + 1, "{all}");
+    assert!(!all.contains("more (--all)"));
+}
+
+/// `C` has a constructor, which `D.__init__` and `both` write through `super()`; `D`
+/// (by its base), `make` and `both` write `C`; `E` has no constructor of its own.
+const CLASSES: [(&str, &str); 1] = [(
+    "m.py",
+    "class C:\n    def __init__(self):\n        pass\n\n\
+     class D(C):\n    def __init__(self):\n        super().__init__()\n\n\
+     class E:\n    pass\n\n\
+     def make():\n    return C()\n\n\
+     def both():\n    C()\n    super().__init__()\n\n\
+     def make_e():\n    return E()\n",
+)];
+
+#[test]
+fn implied_in_both_directions() {
+    let index = FakeIndex::new(python(), &CLASSES)
+        .refer(At("m.py", "C", 2), "m.py:C")
+        .refer(At("m.py", "C", 3), "m.py:C")
+        .refer(At("m.py", "C", 4), "m.py:C")
+        .refer(At("m.py", "__init__", 3), "m.py:C.__init__")
+        .refer(At("m.py", "__init__", 4), "m.py:C.__init__")
+        .refer(At("m.py", "E", 2), "m.py:E");
+    let mut h = History::new();
+    commit(&mut h, &CLASSES, index);
+
+    let v = parsed(&h.run_fake(&["users", "m.py:C.__init__", "--json"], 0));
+    assert_eq!(v["answer"], json!(["m.py:D.__init__", "m.py:both"]));
+    assert_eq!(v["implied"], json!(["m.py:D", "m.py:make"]));
+    assert_eq!(
+        v["notes"],
+        json!([
+            "implied lists the definitions that write the name of the target's container; \
+             which of them call it is not known"
+        ])
+    );
+    assert_eq!(
+        h.run_fake(&["users", "m.py:C.__init__"], 0).stdout,
+        "m.py:D.__init__\nm.py:both\nimplied:\n  m.py:D\n  m.py:make\ncomplete\n"
+    );
+
+    let v = parsed(&h.run_fake(&["uses", "m.py:make", "--json"], 0));
+    assert_eq!(v["answer"], json!(["m.py:C"]));
+    assert_eq!(v["implied"], json!(["m.py:C.__init__"]));
+    assert_eq!(
+        v["notes"],
+        json!([
+            "implied lists the members a mention of their container implies; whether it is \
+             called is not known"
+        ])
+    );
+    assert_eq!(
+        h.run_fake(&["uses", "m.py:make"], 0).stdout,
+        "m.py:C\nimplied:\n  m.py:C.__init__\ncomplete\n"
+    );
+
+    // A class with no constructor of its own implies none, and no note is written.
+    let v = parsed(&h.run_fake(&["uses", "m.py:make_e", "--json"], 0));
+    assert_eq!(v["answer"], json!(["m.py:E"]));
+    assert_eq!(v["implied"], json!([]));
+    assert_eq!(v["notes"], json!([]));
+}
+
+#[test]
+fn a_file_not_covered() {
+    let f = "def f():\n    return 1\n";
+    let b = "from a import f\nimport bad\n\n\ndef g():\n    return f() + bad.k()\n";
+    let bad = "from a import f\n\n\ndef k():\n    return f()\n";
+    let covered = [("a.py", f), ("b.py", b)];
+    let index = FakeIndex::new(python(), &covered)
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .module(At("b.py", "bad", 2), "bad");
+    let mut h = History::new();
+    h.write("bad.py", bad).write(".fake-fails.pyi", "bad.py\n");
+    commit(&mut h, &covered, index);
+    let picky = h.picky();
+
+    let v = parsed(&h.run_with(&picky, &["users", "a.py:f", "--json"], 0));
+    assert_eq!(h.fake_runs(), 2);
+    assert_eq!(v["answer"], json!(["b.py:g"]));
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(
+        v["remainder"]["items"],
+        json!([{ "in": "bad.py:k", "line": 5, "text": "f", "why": "file not covered" }])
+    );
+    let not_covered = json!([{ "path": "bad.py", "why": montjoie_testkit::PICKY_WHY }]);
+    assert_eq!(v["files_not_covered"], not_covered);
+    assert_eq!(v["notes"], json!([]));
+
+    // A target defined in it: what uses it is had, and the answer is not complete.
+    let v = parsed(&h.run_with(&picky, &["users", "bad.py:k", "--json"], 0));
+    assert_eq!(h.fake_runs(), 2);
+    assert_eq!(v["answer"], json!(["b.py:g"]));
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(v["remainder"]["count"], json!(0));
+    assert_eq!(v["files_not_covered"], not_covered);
+    let note = "the target's file is not covered by the dependency half";
+    assert_eq!(v["notes"], json!([note]));
+    assert_eq!(
+        h.run_with(&picky, &["users", "bad.py:k"], 0).stdout,
+        format!("b.py:g\n{note}\n")
+    );
+    let v = parsed(&h.run_with(&picky, &["uses", "bad.py:k", "--json"], 0));
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(
+        v["remainder"]["items"],
+        json!([{ "in": "bad.py:k", "line": 5, "text": "f", "why": "file not covered" }])
+    );
+    assert_eq!(v["notes"], json!([note]));
+    assert_eq!(
+        h.run_with(&picky, &["uses", "bad.py:k"], 0).stdout,
+        format!("-\n1 place not settled (--remainder lists it); {note}\n")
+    );
+}
+
+#[test]
+fn the_second_question_runs_nothing() {
+    let h = calls(false);
+    let first = h.run_fake(&["users", "a.py:f", "--json"], 0);
+    assert_eq!(h.fake_runs(), 1);
+    assert!(
+        first.stderr.contains("running scip-python on "),
+        "{}",
+        first.stderr
+    );
+    let uses = h.run_fake(&["uses", "b.py:h"], 0);
+    assert_eq!(h.fake_runs(), 1);
+    assert!(!uses.stderr.contains("running"), "{}", uses.stderr);
+    let fresh = h.run_fake(&["users", "a.py:f", "--json", "--fresh"], 0);
+    assert_eq!(h.fake_runs(), 1);
+    assert_eq!(fresh.stdout, first.stdout);
+}
+
+#[test]
+fn the_half_is_needed() {
+    let h = calls(true);
+    let failing = h.failing("cannot read the project");
+    let cannot = |reason: &str, advice: &str| {
+        format!(
+            "montjoie: the dependency half cannot be had for python at HEAD: {reason}.\n\
+             {advice}\n"
+        )
+    };
+    let retry = "Run `montjoie index --deps --retry HEAD` to run it again.";
+    // The second call is told of the failure the first remembered, without running.
+    let reasons = [
+        "scip-python failed: cannot read the project",
+        "scip-python failed when it last ran on this tree: cannot read the project",
+    ];
+    for (args, reason) in [&["users", "a.py:f", "--json"][..], &["uses", "b.py:g"][..]]
+        .into_iter()
+        .zip(reasons)
+    {
+        let out = h.run_with(&failing, args, 1);
+        assert_eq!(out.stdout, "");
+        assert_eq!(after_progress(&out), cannot(reason, retry));
+    }
+    assert_eq!(h.fake_runs(), 1);
+    let out = common::run_not_installed(&h.store(), &h.r, &["reach", "b.py:g", "a.py:f"], 1, &[]);
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        after_progress(&out),
+        cannot("scip-python is not installed", "Run `montjoie setup`.")
+    );
+}
+
+#[test]
+fn a_target_that_is_not_one() {
+    let mut h = calls(true);
+    h.write("q.hs", "module Q where\n\nqq :: Int\nqq = 1\n");
+    h.commit("haskell");
+    let shape = {
+        let v = parsed(&h.run_fake(&["show", "b.py:g", "--json"], 0));
+        v["shape"].as_str().unwrap()[..8].to_string()
+    };
+    // `show` finds it by that prefix; a question never does.
+    let v = parsed(&h.run_fake(&["show", &shape, "--json"], 0));
+    assert_eq!(v["address"], json!("b.py:g"));
+    let cases: [(&[&str], String); 6] = [
+        (
+            &["users", "nothing"],
+            "no definition matches nothing\n".to_string(),
+        ),
+        (
+            &["users", "f"],
+            "f matches 2 definitions:\n  a.py:f\n  c.py:f\n".to_string(),
+        ),
+        (
+            &["uses", &shape],
+            format!("no definition matches {shape}\n"),
+        ),
+        (
+            &["users", "qq"],
+            "montjoie: q.hs:qq is in a language with no indexer; this question needs the \
+             dependency half\n"
+                .to_string(),
+        ),
+        (
+            &["reach", "b.py:g", "q.hs:qq"],
+            "montjoie: q.hs:qq is in a language with no indexer; this question needs the \
+             dependency half\n"
+                .to_string(),
+        ),
+        (
+            &["users", "a.py", "--json"],
+            "montjoie: a.py is a module; users answers for a definition, not for a module\n"
+                .to_string(),
+        ),
+    ];
+    for (args, expected) in cases {
+        let out = h.run_fake(args, 2);
+        assert_eq!(out.stdout, "", "{args:?}");
+        assert_eq!(after_progress(&out), expected, "{args:?}");
+    }
+    // `uses` and `reach` take a module.
+    let v = parsed(&h.run_fake(&["uses", "b.py", "--json"], 0));
+    assert_eq!(v["target"], json!("b.py"));
+    let v = parsed(&h.run_fake(&["reach", "b.py", "a.py:f", "--json"], 0));
+    assert_eq!(v["target"], json!("b.py -> a.py:f"));
+}

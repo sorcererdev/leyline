@@ -6,8 +6,8 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use montjoie_deps::{Ask, TreeDeps, Unavailable, config_of, deps_at};
-use montjoie_history::{CommitId, language_files};
+use montjoie_deps::{Ask, TreeDeps, TreePlaces, Unavailable, config_of, deps_at, places_at};
+use montjoie_history::{CommitId, Error, language_files};
 use montjoie_lang::{Language, Renames};
 use montjoie_store::{DepsStore, SqliteDepsStore};
 
@@ -129,22 +129,27 @@ pub enum Without {
     NoDeps,
     /// `show` and `index`: leaving out `--deps`.
     LeaveOutDeps,
+    /// The questions (`users`, `uses`, `reach`): there is no way to go without it.
+    NoWay,
 }
 
 impl Without {
-    /// The way to go without, after what would supply the half.
-    fn words(self) -> &'static str {
+    /// The way to go without, after what would supply the half; none when there is
+    /// none.
+    fn words(self) -> Option<&'static str> {
         match self {
-            Without::NoDeps => "pass --no-deps to compare without it",
-            Without::LeaveOutDeps => "leave out --deps",
+            Without::NoDeps => Some("pass --no-deps to compare without it"),
+            Without::LeaveOutDeps => Some("leave out --deps"),
+            Without::NoWay => None,
         }
     }
 
-    /// The way to go without, as the whole advice.
-    fn alone(self) -> &'static str {
+    /// The way to go without, as the whole advice; none when there is none.
+    fn alone(self) -> Option<&'static str> {
         match self {
-            Without::NoDeps => "Pass --no-deps to compare without it.",
-            Without::LeaveOutDeps => "Leave out --deps.",
+            Without::NoDeps => Some("Pass --no-deps to compare without it."),
+            Without::LeaveOutDeps => Some("Leave out --deps."),
+            Without::NoWay => None,
         }
     }
 }
@@ -161,12 +166,12 @@ fn fails(why: &Unavailable) -> bool {
 
 /// `half` as it is when the half of `language` at `revision` (as written) is needed:
 /// unchanged, or the command's failure when it cannot be had.
-pub fn needed(
+pub fn needed<T>(
     language: &str,
     revision: &str,
     without: Without,
-    half: Result<TreeDeps, Unavailable>,
-) -> Result<Result<TreeDeps, Unavailable>, Failure> {
+    half: Result<T, Unavailable>,
+) -> Result<Result<T, Unavailable>, Failure> {
     match half {
         Err(why) if fails(&why) => Err(cannot_be_had(language, revision, &why, without)),
         other => Ok(other),
@@ -174,62 +179,67 @@ pub fn needed(
 }
 
 /// The failure of a command that needs the half of `language` at `revision` and cannot
-/// have it for `why`: what and why, then one line of what to do (setup design, 6.1).
+/// have it for `why`: what and why, then one line of what to do (setup design, 6.1),
+/// when there is something to do.
 pub fn cannot_be_had(
     language: &str,
     revision: &str,
     why: &Unavailable,
     without: Without,
 ) -> Failure {
-    Failure {
-        code: 1,
-        message: format!(
-            "montjoie: the dependency half cannot be had for {} at {}: {}.\n{}",
-            clean(language),
-            clean(revision),
-            clean(&why.reason()),
-            clean(&advice(why, revision, without)),
-        ),
+    let mut message = format!(
+        "montjoie: the dependency half cannot be had for {} at {}: {}.",
+        clean(language),
+        clean(revision),
+        clean(&why.reason()),
+    );
+    if let Some(advice) = advice(why, revision, without) {
+        message.push('\n');
+        message.push_str(&clean(&advice));
     }
+    Failure { code: 1, message }
 }
 
 /// What would supply the half of `revision` (as written), when something would, then the
-/// way to go without.
-fn advice(why: &Unavailable, revision: &str, without: Without) -> String {
-    let words = without.words();
-    match why {
+/// way to go without, when there is one. None when neither is.
+fn advice(why: &Unavailable, revision: &str, without: Without) -> Option<String> {
+    let retry = format!("Run `montjoie index --deps --retry {revision}` to run it again");
+    let supply = match why {
         Unavailable::NotFound {
             helper: false,
             recipe: true,
             ..
-        } => format!("Run `montjoie setup`, or {words}."),
-        Unavailable::Unusable { program_env, .. } => {
-            format!("Correct or unset {program_env}, or {words}.")
-        }
+        } => "Run `montjoie setup`".to_string(),
+        Unavailable::Unusable { program_env, .. } => format!("Correct or unset {program_env}"),
         Unavailable::NotFound {
             program,
             program_env,
             ..
-        } => format!("Install {program} or set {program_env}, or {words}."),
+        } => format!("Install {program} or set {program_env}"),
         Unavailable::OverBudget { .. }
         | Unavailable::Remembered {
             over_budget: Some(_),
             ..
-        } => format!("Raise --indexer-budget, or {words}."),
+        } => "Raise --indexer-budget".to_string(),
         // Running again would name the same files: they are to be ignored.
         Unavailable::CannotAnalyse { files, .. } | Unavailable::Remembered { files, .. }
             if !files.is_empty() =>
         {
             format!(
-                "Add {} to .montjoie/ignore, or {words}.",
+                "Add {} to .montjoie/ignore",
                 if files.len() == 1 { "it" } else { "them" }
             )
         }
-        Unavailable::Remembered { .. } => {
-            format!("Run `montjoie index --deps --retry {revision}` to run it again, or {words}.")
-        }
-        _ => without.alone().to_string(),
-    }
+        Unavailable::Remembered { .. } => retry,
+        // With no way to go without, running it again is all there is to say: the
+        // failure is remembered, and only `--retry` runs it again.
+        Unavailable::Failed { .. } if without.words().is_none() => retry,
+        _ => return without.alone().map(str::to_string),
+    };
+    Some(match without.words() {
+        Some(words) => format!("{supply}, or {words}."),
+        None => format!("{supply}."),
+    })
 }
 
 /// The dependency half of `commit` for one language, `leave_out` left out by request
@@ -255,6 +265,78 @@ pub fn language_half(
     leave_out: &[(String, String)],
     running: Option<&str>,
 ) -> Result<Result<TreeDeps, Unavailable>, Failure> {
+    asked(
+        env,
+        deps,
+        commit,
+        language,
+        args,
+        renames,
+        leave_out,
+        running,
+        |store, ask| {
+            deps_at(
+                &env.repo,
+                store,
+                &env.deps_dir(),
+                commit,
+                language,
+                &env.options,
+                ask,
+            )
+        },
+    )
+}
+
+/// The table of names of `commit` for one language, asked as [`language_half`] asks the
+/// half, with nothing left out by request and the usual line before the indexer runs.
+/// With `fresh`, a table stored is not read: it is derived again.
+pub fn language_places(
+    env: &Env,
+    deps: &mut DepsFile,
+    commit: &CommitId,
+    language: &'static Language,
+    args: &DepsArgs,
+    fresh: bool,
+) -> Result<Result<TreePlaces, Unavailable>, Failure> {
+    asked(
+        env,
+        deps,
+        commit,
+        language,
+        args,
+        None,
+        &[],
+        None,
+        |store, ask| {
+            places_at(
+                &env.repo,
+                store,
+                &env.deps_dir(),
+                commit,
+                language,
+                &env.options,
+                ask,
+                fresh,
+            )
+        },
+    )
+}
+
+/// What `call` gives with the dependency file and the [`Ask`] that [`language_half`]
+/// describes, and the lines it says on stderr.
+#[allow(clippy::too_many_arguments)]
+fn asked<T>(
+    env: &Env,
+    deps: &mut DepsFile,
+    commit: &CommitId,
+    language: &'static Language,
+    args: &DepsArgs,
+    renames: Option<&Renames>,
+    leave_out: &[(String, String)],
+    running: Option<&str>,
+    call: impl FnOnce(&mut SqliteDepsStore, &Ask) -> Result<Result<T, Unavailable>, Error>,
+) -> Result<Result<T, Unavailable>, Failure> {
     let Some(config) = config_of(language) else {
         return Ok(Err(Unavailable::NoIndexer));
     };
@@ -299,15 +381,7 @@ pub fn language_half(
         on_again: &on_again,
         leave_out,
     };
-    let half = deps_at(
-        &env.repo,
-        store,
-        &env.deps_dir(),
-        commit,
-        language,
-        &env.options,
-        &ask,
-    )?;
+    let half = call(store, &ask)?;
     let failed = matches!(
         half,
         Err(Unavailable::Failed { .. }
@@ -569,12 +643,14 @@ mod tests {
         for (why, start) in &cases {
             assert_eq!(
                 advice(why, "v1~2", Without::NoDeps),
-                format!("{start}pass --no-deps to compare without it.")
+                Some(format!("{start}pass --no-deps to compare without it."))
             );
             assert_eq!(
                 advice(why, "v1~2", Without::LeaveOutDeps),
-                format!("{start}leave out --deps.")
+                Some(format!("{start}leave out --deps."))
             );
+            let alone = format!("{}.", start.trim_end_matches(", or "));
+            assert_eq!(advice(why, "v1~2", Without::NoWay), Some(alone));
         }
         let others = [
             Unavailable::Failed {
@@ -595,13 +671,23 @@ mod tests {
         for why in &others {
             assert!(fails(why));
             assert_eq!(
-                advice(why, "HEAD", Without::NoDeps),
-                "Pass --no-deps to compare without it."
+                advice(why, "HEAD", Without::NoDeps).as_deref(),
+                Some("Pass --no-deps to compare without it.")
             );
             assert_eq!(
-                advice(why, "HEAD", Without::LeaveOutDeps),
-                "Leave out --deps."
+                advice(why, "HEAD", Without::LeaveOutDeps).as_deref(),
+                Some("Leave out --deps.")
             );
+        }
+        // With no way to go without, a failure of the indexer's own says how to run it
+        // again, and the others say nothing more than their reason.
+        let (failed, rest) = others.split_first().unwrap();
+        assert_eq!(
+            advice(failed, "HEAD", Without::NoWay).as_deref(),
+            Some("Run `montjoie index --deps --retry HEAD` to run it again.")
+        );
+        for why in rest {
+            assert_eq!(advice(why, "HEAD", Without::NoWay), None);
         }
         assert!(cases.iter().all(|(why, _)| fails(why)));
         for why in [
@@ -610,7 +696,7 @@ mod tests {
             Unavailable::NotStored,
         ] {
             assert!(!fails(&why), "{why:?}");
-            assert!(needed("lang", "HEAD", Without::NoDeps, Err(why)).is_ok());
+            assert!(needed::<TreeDeps>("lang", "HEAD", Without::NoDeps, Err(why)).is_ok());
         }
     }
 

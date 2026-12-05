@@ -1,0 +1,474 @@
+//! `montjoie users`, `uses` and `reach`: the three dependency questions, each answered
+//! from the table of every name of the revision (design 6.2), with the places it could
+//! not settle.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use montjoie_deps::{
+    DefId, Elsewhere as To, Lists, Places, Unsettled, config_of, reach, target, users, uses,
+};
+use montjoie_history::{CommitId, defs_at, index_tree};
+use montjoie_lang::{address, by_name};
+
+use crate::answer::{
+    Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
+    without_ordinals,
+};
+use crate::defs::{repo_path, within};
+use crate::deps::{
+    DepsArgs, DepsFile, Without, cannot_be_had, language_places, languages_at, needed,
+};
+use crate::render::{NotCoveredJson, clean, json};
+use crate::show::{by_address_or_name, not_one};
+use crate::{Env, Failure};
+
+/// The note of `users` of an implied member.
+const IMPLIED_USERS: &str = "implied lists the definitions that write the name of the target's \
+                             container; which of them call it is not known";
+/// The note of `uses` with something implied.
+const IMPLIED_USES: &str = "implied lists the members a mention of their container implies; \
+                            whether it is called is not known";
+
+/// What every question takes besides its targets.
+pub struct Asked {
+    /// The revision, as written.
+    pub at: String,
+    pub json: bool,
+    /// List every place and every directory.
+    pub all: bool,
+    /// List the places not settled in text.
+    pub remainder: bool,
+    /// Derive the table again instead of reading it.
+    pub fresh: bool,
+    pub indexer_budget: u64,
+}
+
+/// The question asked.
+pub enum Question<'a> {
+    Users {
+        target: &'a str,
+        path: Option<&'a str>,
+    },
+    Uses {
+        target: &'a str,
+    },
+    Reach {
+        a: &'a str,
+        b: &'a str,
+    },
+}
+
+/// The table of names of each language with an indexer and a file at the revision.
+struct Tables {
+    tables: Vec<Places>,
+    /// Whether a language with no indexer has a file at the revision.
+    without_indexer: bool,
+}
+
+/// A definition of one of the tables: the table, and its id there.
+#[derive(Clone, Copy)]
+struct Found {
+    table: usize,
+    def: DefId,
+}
+
+pub fn run(env: &Env, question: Question, asked: &Asked) -> Result<String, Failure> {
+    let commit = env.repo.resolve(&asked.at)?;
+    let tables = tables(env, &commit, asked)?;
+    match question {
+        Question::Users { target, path } => {
+            let found = find(env, &commit, &tables, target)?;
+            users_of(
+                env,
+                &tables.tables[found.table],
+                found.def,
+                path,
+                &commit,
+                asked,
+            )
+        }
+        Question::Uses { target } => {
+            let found = find(env, &commit, &tables, target)?;
+            let places = &tables.tables[found.table];
+            let lists = uses(places, &self::target(places, found.def));
+            let mut notes = Vec::new();
+            if !lists.implied.is_empty() {
+                notes.push(IMPLIED_USES.to_string());
+            }
+            write(
+                answer(
+                    "uses", places, found.def, &commit, &lists, None, notes, asked,
+                ),
+                asked,
+            )
+        }
+        Question::Reach { a, b } => {
+            let a = find(env, &commit, &tables, a)?;
+            let b = find(env, &commit, &tables, b)?;
+            reach_of(&tables.tables, a, b, &commit, asked)
+        }
+    }
+}
+
+/// The table of each language with an indexer and a file at `commit`, the indexer run
+/// when nothing is stored. The first that cannot be had fails the command.
+fn tables(env: &Env, commit: &CommitId, asked: &Asked) -> Result<Tables, Failure> {
+    let args = DepsArgs {
+        run: true,
+        budget_seconds: asked.indexer_budget,
+        errors_file: false,
+    };
+    let mut deps = DepsFile::new(env);
+    let mut tables = Vec::new();
+    let mut without_indexer = false;
+    for language in languages_at(env, commit)?.into_values() {
+        if config_of(language).is_none() {
+            without_indexer = true;
+            continue;
+        }
+        let had = language_places(env, &mut deps, commit, language, &args, asked.fresh)?;
+        match needed(language.name, &asked.at, Without::NoWay, had)? {
+            Ok(table) => tables.push(table.places),
+            Err(why) => {
+                return Err(cannot_be_had(
+                    language.name,
+                    &asked.at,
+                    &why,
+                    Without::NoWay,
+                ));
+            }
+        }
+    }
+    Ok(Tables {
+        tables,
+        without_indexer,
+    })
+}
+
+/// The name of the definition `def` of `places`: what follows its file's path and `:` in
+/// its address, empty for a module.
+fn name_of(places: &Places, def: DefId) -> &str {
+    let d = &places.defs[def as usize];
+    let path = &places.files[d.file as usize].path;
+    d.address
+        .strip_prefix(path.as_str())
+        .and_then(|rest| rest.strip_prefix(':'))
+        .unwrap_or("")
+}
+
+/// Of `found`, by their addresses, the first of each address without ordinals: the
+/// definitions they name, each once.
+fn distinct<T: Copy>(found: impl Iterator<Item = (T, String)>) -> Vec<(T, String)> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (item, address) in found {
+        let address = without_ordinals(&address);
+        if seen.insert(address.clone()) {
+            out.push((item, address));
+        }
+    }
+    out
+}
+
+/// The definition `target` names, an address or a name, resolved as `show` resolves it
+/// by its first two tiers among the definitions of every table. None or several: exit
+/// code 2, with `show`'s messages, or, for one `show` would find in a language with no
+/// indexer, a message that says so.
+fn find(env: &Env, commit: &CommitId, tables: &Tables, target: &str) -> Result<Found, Failure> {
+    let all: Vec<Found> = tables
+        .tables
+        .iter()
+        .enumerate()
+        .flat_map(|(table, places)| {
+            (0..places.defs.len() as DefId).map(move |def| Found { table, def })
+        })
+        .collect();
+    let address_of = |f: &Found| tables.tables[f.table].defs[f.def as usize].address.as_str();
+    let pairs = all
+        .iter()
+        .map(|f| (address_of(f), name_of(&tables.tables[f.table], f.def)));
+    let found = distinct(
+        by_address_or_name(pairs, target)
+            .into_iter()
+            .map(|i| (all[i], address_of(&all[i]).to_string())),
+    );
+    match found.as_slice() {
+        [(one, _)] => Ok(*one),
+        [] if tables.without_indexer => Err(without_indexer(env, commit, target)),
+        many => Err(not_one(
+            target,
+            &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
+        )),
+    }
+}
+
+/// The failure of a `target` that no table holds, when a language with no indexer has a
+/// file: the message of a definition of such a language that `show` would find, else
+/// `show`'s.
+fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
+    let defs = match env.open_store().and_then(|mut store| {
+        index_tree(&env.repo, &mut store, commit, &env.options)?;
+        Ok(defs_at(&env.repo, &store, commit, &env.options)?)
+    }) {
+        Ok(defs) => defs,
+        Err(failure) => return failure,
+    };
+    let no_indexer = |language: &str| by_name(language).and_then(config_of).is_none();
+    let defs: Vec<(String, &str)> = defs
+        .iter()
+        .filter(|d| no_indexer(&d.language))
+        .map(|d| (address(&d.path, &d.def.name), d.def.name.as_str()))
+        .collect();
+    let pairs = defs.iter().map(|(a, n)| (a.as_str(), *n));
+    let found = distinct(
+        by_address_or_name(pairs, target)
+            .into_iter()
+            .map(|i| ((), defs[i].0.clone())),
+    );
+    match found.as_slice() {
+        [(_, address)] => Failure {
+            code: 2,
+            message: format!(
+                "montjoie: {} is in a language with no indexer; this question needs the \
+                 dependency half",
+                clean(address)
+            ),
+        },
+        many => not_one(
+            target,
+            &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
+        ),
+    }
+}
+
+/// `users` of the definition `def` of `places`, in the files under `path` when given.
+fn users_of(
+    env: &Env,
+    places: &Places,
+    def: DefId,
+    path: Option<&str>,
+    commit: &CommitId,
+    asked: &Asked,
+) -> Result<String, Failure> {
+    let d = &places.defs[def as usize];
+    if d.container.is_none() {
+        return Err(Failure {
+            code: 2,
+            message: format!(
+                "montjoie: {} is a module; users answers for a definition, not for a module",
+                clean(&without_ordinals(&d.address))
+            ),
+        });
+    }
+    let under = path.map(|p| repo_path(env, p)).transpose()?;
+    if let (Some(path), Some(under)) = (path, &under)
+        && !places.files.iter().any(|f| within(&f.path, under))
+    {
+        return Err(Failure {
+            code: 2,
+            message: format!(
+                "montjoie: no file read at {} matches {}",
+                clean(&asked.at),
+                clean(path)
+            ),
+        });
+    }
+    let inside = |file: &str| under.as_deref().is_none_or(|u| within(file, u));
+    let lists = users(places, &target(places, def), &inside);
+    let mut notes = Vec::new();
+    if d.implied {
+        notes.push(IMPLIED_USERS.to_string());
+    }
+    let answer = answer(
+        "users",
+        places,
+        def,
+        commit,
+        &lists,
+        under.clone(),
+        notes,
+        asked,
+    );
+    write(answer, asked)
+}
+
+/// The addresses of `ids`, without ordinals, sorted, each once.
+fn addresses(places: &Places, ids: &[DefId]) -> Vec<String> {
+    let mut out: Vec<String> = ids
+        .iter()
+        .map(|&d| without_ordinals(&places.defs[d as usize].address))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The places of `unsettled`, each with the path of its file.
+fn places_of<'p>(places: &'p Places, unsettled: &[Unsettled]) -> Vec<(Item, &'p str)> {
+    unsettled
+        .iter()
+        .map(|u| {
+            let name = &places.names[u.name as usize];
+            let item = Item {
+                in_def: without_ordinals(&places.defs[name.def as usize].address),
+                line: name.line,
+                text: places.texts[name.text as usize].clone(),
+                why: u.why.as_str(),
+            };
+            (item, places.file_of(name).path.as_str())
+        })
+        .collect()
+}
+
+/// What resolved to something else, by address without ordinals, `local` and
+/// `outside`: largest first, then a definition by its address, then `local`, then
+/// `outside`, as [`Lists::elsewhere`] orders them.
+fn elsewhere(places: &Places, lists: &Lists) -> Elsewhere {
+    let mut by: BTreeMap<(u8, String), u32> = BTreeMap::new();
+    for &(to, n) in &lists.elsewhere {
+        let key = match to {
+            To::Def(d) => (0, without_ordinals(&places.defs[d as usize].address)),
+            To::Local => (1, "local".to_string()),
+            To::Outside => (2, "outside".to_string()),
+        };
+        *by.entry(key).or_default() += n;
+    }
+    let mut by: Vec<((u8, String), u32)> = by.into_iter().collect();
+    // Stable: equal counts stay in the order of their keys.
+    by.sort_by(|(_, a), (_, b)| b.cmp(a));
+    Elsewhere {
+        count: by.iter().map(|(_, n)| n).sum(),
+        by: Counts(by.into_iter().map(|((_, key), n)| (key, n)).collect()),
+    }
+}
+
+/// The files of `places` the indexer was not shown, and why.
+fn files_not_covered(places: &Places) -> Vec<NotCoveredJson> {
+    places
+        .files
+        .iter()
+        .filter_map(|f| {
+            f.not_covered.as_ref().map(|why| NotCoveredJson {
+                path: f.path.clone(),
+                why: why.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The answer of `users` or `uses` of the definition `def` of `places`, from `lists`.
+#[allow(clippy::too_many_arguments)]
+fn answer(
+    question: &'static str,
+    places: &Places,
+    def: DefId,
+    commit: &CommitId,
+    lists: &Lists,
+    within: Option<String>,
+    mut notes: Vec<String>,
+    asked: &Asked,
+) -> Answer<Vec<String>> {
+    let answer = addresses(places, &lists.answer);
+    let mut implied = addresses(places, &lists.implied);
+    implied.retain(|a| !answer.contains(a));
+    if lists.target_not_covered {
+        notes.push(TARGET_NOT_COVERED.to_string());
+    }
+    if let Some(path) = &within {
+        notes.push(format!("only files under {path}"));
+    }
+    Answer {
+        question,
+        target: without_ordinals(&places.defs[def as usize].address),
+        at: commit.0.to_hex(),
+        answer,
+        complete: lists.complete,
+        remainder: Remainder::new(
+            lists.remainder.len() as u32,
+            places_of(places, &lists.remainder),
+            asked.all,
+        ),
+        elsewhere: elsewhere(places, lists),
+        implied,
+        within,
+        files_not_read: lists.files_not_read,
+        files_not_covered: files_not_covered(places),
+        not_covered: NOT_COVERED,
+        notes,
+    }
+}
+
+/// The answer of `users` or `uses`, in JSON or in text.
+fn write(answer: Answer<Vec<String>>, asked: &Asked) -> Result<String, Failure> {
+    if asked.json {
+        return Ok(json(&answer)?);
+    }
+    Ok(text(&answer, &lines(&answer.answer), asked.remainder))
+}
+
+/// What `reach` answers.
+#[derive(serde::Serialize)]
+struct ReachAnswer {
+    /// `yes` or `no`.
+    answer: &'static str,
+    /// From `a` to `b`, consecutive equal addresses once; empty for a `no`.
+    chain: Vec<String>,
+    /// How many definitions were reached: every one for a `no`; for a `yes`, those
+    /// reached when the chain was found.
+    reached: u32,
+}
+
+/// Whether the definition `a` reaches `b`. Two definitions of different tables are
+/// joined by no chain.
+fn reach_of(
+    tables: &[Places],
+    a: Found,
+    b: Found,
+    commit: &CommitId,
+    asked: &Asked,
+) -> Result<String, Failure> {
+    let places = &tables[a.table];
+    let to = match a.table == b.table {
+        true => target(places, b.def),
+        false => Vec::new(),
+    };
+    let r = reach(places, &target(places, a.def), &to);
+    let mut chain: Vec<String> = Vec::new();
+    for &d in r.chain.iter().flatten() {
+        let address = without_ordinals(&places.defs[d as usize].address);
+        if chain.last() != Some(&address) {
+            chain.push(address);
+        }
+    }
+    let address = |f: Found| without_ordinals(&tables[f.table].defs[f.def as usize].address);
+    let answer = Answer {
+        question: "reach",
+        target: format!("{} -> {}", address(a), address(b)),
+        at: commit.0.to_hex(),
+        answer: ReachAnswer {
+            answer: if r.chain.is_some() { "yes" } else { "no" },
+            chain,
+            reached: r.reached,
+        },
+        complete: r.complete,
+        remainder: Remainder::new(r.unsettled, places_of(places, &r.named), asked.all),
+        elsewhere: Elsewhere::none(),
+        implied: Vec::new(),
+        within: None,
+        files_not_read: 0,
+        files_not_covered: files_not_covered(places),
+        not_covered: NOT_COVERED,
+        notes: Vec::new(),
+    };
+    if asked.json {
+        return Ok(json(&answer)?);
+    }
+    let body = match answer.answer.answer {
+        "yes" => {
+            let chain: Vec<String> = answer.answer.chain.iter().map(|a| clean(a)).collect();
+            format!("yes\n{}\n", chain.join(" -> "))
+        }
+        _ => "no\n".to_string(),
+    };
+    Ok(text(&answer, &body, asked.remainder))
+}
