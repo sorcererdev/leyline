@@ -1,13 +1,19 @@
 //! Helpers shared by the tests of this crate: the Python language, its module rule and
-//! the data of its dependency half, `positions` over sources given as text, and files
-//! parsed for `graph`.
+//! the data of its dependency half, `positions` over sources given as text, files parsed
+//! for `graph`, and the table of names of such files, with ways to find a name
+//! and a definition in it.
 
 // Each test binary uses some of these.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
-use montjoie_deps::{Columns, Index, ModuleRule, Positions, Rules, TreeFile, positions};
+use montjoie_deps::testing::FakeIndex;
+use montjoie_deps::{
+    Columns, DefId, Graph, Index, ModuleRule, NotCovered, Places, Positions, Rules, TreeFile,
+    graph, places, positions,
+};
 use montjoie_lang::{Budget, Language, ParsedFile, parse_file};
 
 pub fn python() -> &'static Language {
@@ -128,4 +134,63 @@ pub fn tree_files<'a>(parsed: &'a [(&'a str, ParsedFile<'a>)]) -> Vec<TreeFile<'
         .iter()
         .map(|(path, parsed)| TreeFile { path, parsed })
         .collect()
+}
+
+/// The graph and the table of the files of `tree` whose paths are in `read`, in that
+/// order, with what `fake` says about the whole of `tree`.
+pub fn graph_and_places(
+    tree: &[(&str, &str)],
+    fake: &FakeIndex,
+    read: &[&str],
+    not_covered: &[NotCovered],
+    unread: &[String],
+) -> (Graph, Places) {
+    let parsed = parse_read(tree, read);
+    let files = tree_files(&parsed);
+    let g = graph(&files, &positions_of(&fake.index(), tree), rules()).expect("unlimited");
+    let p = places(&files, &g, rules(), not_covered, unread).expect("unlimited");
+    (g, p)
+}
+
+/// The table of all of `tree`.
+pub fn places_all(tree: &[(&str, &str)], fake: &FakeIndex) -> Places {
+    let read: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
+    graph_and_places(tree, fake, &read, &[], &[]).1
+}
+
+/// The bytes of the `n`th (1-based) place `text` occurs in `source` as a whole word:
+/// the `f` of `def` is not an `f`.
+pub fn nth(source: &str, text: &str, n: usize) -> Range<usize> {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = source.as_bytes();
+    let (start, _) = source
+        .match_indices(text)
+        .filter(|&(start, _)| {
+            let end = start + text.len();
+            !(start > 0 && word(bytes[start - 1])) && !bytes.get(end).is_some_and(|&b| word(b))
+        })
+        .nth(n - 1)
+        .unwrap_or_else(|| panic!("no occurrence {n} of {text:?}"));
+    start..start + text.len()
+}
+
+pub fn source_of<'t>(tree: &[(&str, &'t str)], path: &str) -> &'t str {
+    tree.iter()
+        .find(|(p, _)| *p == path)
+        .unwrap_or_else(|| panic!("no file {path}"))
+        .1
+}
+
+/// The index in `names` of the name of `path` at the `n`th place `text` occurs.
+pub fn name_index(p: &Places, tree: &[(&str, &str)], path: &str, text: &str, n: usize) -> usize {
+    let start = nth(source_of(tree, path), text, n).start as u32;
+    p.names
+        .iter()
+        .position(|name| p.file_of(name).path == path && name.start == start)
+        .unwrap_or_else(|| panic!("no name {text} #{n} in {path}"))
+}
+
+pub fn def_id(p: &Places, address: &str) -> DefId {
+    p.id(address)
+        .unwrap_or_else(|| panic!("no definition {address}"))
 }

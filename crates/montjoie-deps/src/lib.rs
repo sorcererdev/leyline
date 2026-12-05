@@ -6,6 +6,7 @@ mod exports;
 mod graph;
 mod home;
 mod index;
+mod lists;
 mod meaning;
 mod modules;
 mod places;
@@ -25,6 +26,7 @@ pub use graph::{
 };
 pub use home::{copy_dir, home};
 pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, read_scip};
+pub use lists::{Elsewhere, Lists, Unsettled, Why, candidates, target, users};
 pub use meaning::{MEANING_VERSION, meanings};
 pub use places::{
     PLACES_VERSION, PlacedName, Places, PlacesDef, PlacesFile, Settled, TextId, places,

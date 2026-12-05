@@ -3,66 +3,10 @@
 
 mod common;
 
-use std::ops::Range;
-
 use montjoie_deps::testing::{At, FakeIndex};
-use montjoie_deps::{DefId, Graph, NotCovered, Places, Settled, graph, places};
+use montjoie_deps::{DefId, NotCovered, Places, Settled};
 
-use common::{parse_read, positions_of, python, rules, tree_files};
-
-/// The graph and the table of the files of `tree` whose paths are in `read`, in that
-/// order, with what `fake` says about the whole of `tree`.
-fn build(
-    tree: &[(&str, &str)],
-    fake: &FakeIndex,
-    read: &[&str],
-    not_covered: &[NotCovered],
-    unread: &[String],
-) -> (Graph, Places) {
-    let parsed = parse_read(tree, read);
-    let files = tree_files(&parsed);
-    let g = graph(&files, &positions_of(&fake.index(), tree), rules()).expect("unlimited");
-    let p = places(&files, &g, rules(), not_covered, unread).expect("unlimited");
-    (g, p)
-}
-
-/// The table of all of `tree`.
-fn places_all(tree: &[(&str, &str)], fake: &FakeIndex) -> Places {
-    let read: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
-    build(tree, fake, &read, &[], &[]).1
-}
-
-/// The bytes of the `n`th (1-based) place `text` occurs in `source` as a whole word:
-/// the `f` of `def` is not an `f`.
-fn nth(source: &str, text: &str, n: usize) -> Range<usize> {
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let bytes = source.as_bytes();
-    let (start, _) = source
-        .match_indices(text)
-        .filter(|&(start, _)| {
-            let end = start + text.len();
-            !(start > 0 && word(bytes[start - 1])) && !bytes.get(end).is_some_and(|&b| word(b))
-        })
-        .nth(n - 1)
-        .unwrap_or_else(|| panic!("no occurrence {n} of {text:?}"));
-    start..start + text.len()
-}
-
-fn source_of<'t>(tree: &[(&str, &'t str)], path: &str) -> &'t str {
-    tree.iter()
-        .find(|(p, _)| *p == path)
-        .unwrap_or_else(|| panic!("no file {path}"))
-        .1
-}
-
-/// The index in `names` of the name of `path` at the `n`th place `text` occurs.
-fn name_index(p: &Places, tree: &[(&str, &str)], path: &str, text: &str, n: usize) -> usize {
-    let start = nth(source_of(tree, path), text, n).start as u32;
-    p.names
-        .iter()
-        .position(|name| p.file_of(name).path == path && name.start == start)
-        .unwrap_or_else(|| panic!("no name {text} #{n} in {path}"))
-}
+use common::{def_id, graph_and_places, name_index, places_all, python, source_of};
 
 fn what_at<'p>(
     p: &'p Places,
@@ -72,11 +16,6 @@ fn what_at<'p>(
     n: usize,
 ) -> &'p Settled {
     &p.names[name_index(p, tree, path, text, n)].what
-}
-
-fn id(p: &Places, address: &str) -> DefId {
-    p.id(address)
-        .unwrap_or_else(|| panic!("no definition {address}"))
 }
 
 /// A tree in which `a.py:g` has one name of each kind but `FileNotCovered`.
@@ -103,7 +42,7 @@ fn every_kind() -> ([(&'static str, &'static str); 2], FakeIndex) {
 fn every_name_is_placed_once() {
     let (tree, fake) = every_kind();
     // Given out of path order: the table is by path all the same.
-    let (g, p) = build(&tree, &fake, &["b.py", "a.py"], &[], &[]);
+    let (g, p) = graph_and_places(&tree, &fake, &["b.py", "a.py"], &[], &[]);
     let paths: Vec<&str> = p.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a.py", "b.py"]);
     let of_defs: usize = g
@@ -140,7 +79,7 @@ fn what_follows_the_use() {
     let at = |text, n| what_at(&p, &tree, "a.py", text, n);
     assert_eq!(*at("os", 1), Settled::Binds);
     assert_eq!(*at("f", 1), Settled::Binds);
-    assert_eq!(*at("f", 2), Settled::Defs(vec![id(&p, "b.py:f")]));
+    assert_eq!(*at("f", 2), Settled::Defs(vec![def_id(&p, "b.py:f")]));
     assert_eq!(*at("y", 2), Settled::Local);
     assert_eq!(*at("os", 2), Settled::Outside { module: true });
     assert_eq!(*at("sep", 1), Settled::Outside { module: false });
@@ -150,7 +89,7 @@ fn what_follows_the_use() {
     assert_eq!(*at("g", 1), Settled::OnNoName);
     // A name on no name belongs to the innermost definition that holds its start.
     let g = &p.names[name_index(&p, &tree, "a.py", "g", 1)];
-    assert_eq!(g.def, id(&p, "a.py:g"));
+    assert_eq!(g.def, def_id(&p, "a.py:g"));
     assert!(
         !p.names.iter().any(|n| n.what == Settled::FileNotCovered),
         "no file is not covered"
@@ -164,7 +103,7 @@ fn a_file_not_covered_settles_nothing() {
         path: "a.py".to_string(),
         why: "the indexer stopped".to_string(),
     };
-    let (_, p) = build(&tree, &fake, &["a.py", "b.py"], &[why], &[]);
+    let (_, p) = graph_and_places(&tree, &fake, &["a.py", "b.py"], &[why], &[]);
     assert_eq!(
         p.files[0].not_covered.as_deref(),
         Some("the indexer stopped")
@@ -272,14 +211,14 @@ fn containers_and_implied_members() {
          \x20   def m(self):\n        pass\n\ndef f():\n    pass\n",
     )];
     let p = places_all(&tree, &FakeIndex::new(python(), &tree));
-    let def = |address: &str| &p.defs[id(&p, address) as usize];
+    let def = |address: &str| &p.defs[def_id(&p, address) as usize];
     let own = |address: &str| p.texts[def(address).own as usize].as_str();
     assert_eq!(def("a.py").container, None);
     assert_eq!(own("a.py"), "");
-    assert_eq!(def("a.py:C").container, Some(id(&p, "a.py")));
-    assert_eq!(def("a.py:f").container, Some(id(&p, "a.py")));
-    assert_eq!(def("a.py:C.__init__").container, Some(id(&p, "a.py:C")));
-    assert_eq!(def("a.py:C.m").container, Some(id(&p, "a.py:C")));
+    assert_eq!(def("a.py:C").container, Some(def_id(&p, "a.py")));
+    assert_eq!(def("a.py:f").container, Some(def_id(&p, "a.py")));
+    assert_eq!(def("a.py:C.__init__").container, Some(def_id(&p, "a.py:C")));
+    assert_eq!(def("a.py:C.m").container, Some(def_id(&p, "a.py:C")));
     let second = p
         .defs
         .iter()
@@ -306,7 +245,7 @@ fn full() -> Places {
         why: "too large".to_string(),
     };
     let unread = ["z.py".to_string(), "c.py".to_string()];
-    build(&tree, &fake, &["a.py", "b.py"], &[why], &unread).1
+    graph_and_places(&tree, &fake, &["a.py", "b.py"], &[why], &unread).1
 }
 
 #[test]

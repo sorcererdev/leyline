@@ -1,0 +1,478 @@
+//! Who uses a definition: the answer, the places that might be a use but were not
+//! settled, and what resolved elsewhere, from the table of small Python sources and an
+//! index made by `FakeIndex`.
+
+mod common;
+
+use montjoie_deps::testing::{At, FakeIndex};
+use montjoie_deps::{
+    DefId, Elsewhere, Lists, NotCovered, Places, Settled, Unsettled, Why, candidates, target, users,
+};
+
+use common::{def_id, graph_and_places, name_index, places_all, python};
+
+fn everywhere(_: &str) -> bool {
+    true
+}
+
+fn users_within(p: &Places, address: &str, inside: &dyn Fn(&str) -> bool) -> Lists {
+    users(p, &target(p, def_id(p, address)), inside)
+}
+
+fn users_of(p: &Places, address: &str) -> Lists {
+    users_within(p, address, &everywhere)
+}
+
+fn candidates_of(p: &Places, address: &str) -> Vec<u32> {
+    candidates(p, &target(p, def_id(p, address)), &everywhere)
+}
+
+fn addresses<'p>(p: &'p Places, ids: &[DefId]) -> Vec<&'p str> {
+    ids.iter()
+        .map(|&d| p.defs[d as usize].address.as_str())
+        .collect()
+}
+
+/// The index in `names` of the name of `path` at the `n`th place `text` occurs.
+fn at(p: &Places, tree: &[(&str, &str)], path: &str, text: &str, n: usize) -> u32 {
+    name_index(p, tree, path, text, n) as u32
+}
+
+fn not_covered(path: &str) -> NotCovered {
+    NotCovered {
+        path: path.to_string(),
+        why: "the indexer stopped".to_string(),
+    }
+}
+
+/// The table of `tree`, all of it read, with `not_covered` and `unread`.
+fn table(
+    tree: &[(&str, &str)],
+    fake: &FakeIndex,
+    not_covered: &[NotCovered],
+    unread: &[&str],
+) -> Places {
+    let read: Vec<&str> = tree.iter().map(|(p, _)| *p).collect();
+    let unread: Vec<String> = unread.iter().map(|p| p.to_string()).collect();
+    graph_and_places(tree, fake, &read, not_covered, &unread).1
+}
+
+/// `b.py` writes `f` in `g` and in `h`; `a.py:f` has a parameter `x` and a neighbour `k`.
+const CALLS: [(&str, &str); 2] = [
+    ("a.py", "def f(x):\n    return x\n\ndef k():\n    pass\n"),
+    (
+        "b.py",
+        "from a import f\n\ndef g():\n    return f(1)\n\ndef h():\n    f(2)\n",
+    ),
+];
+
+/// [`CALLS`] with the `f` of `g` resolved to `a.py:f`.
+fn calls() -> FakeIndex {
+    FakeIndex::new(python(), &CALLS).refer(At("b.py", "f", 2), "a.py:f")
+}
+
+/// `users` of `a.py:f` in [`CALLS`], whose `f` of `h` is `unsettled`.
+fn one_unsettled(fake: FakeIndex, why: Why) {
+    let p = places_all(&CALLS, &fake);
+    let l = users_of(&p, "a.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["b.py:g"]);
+    assert_eq!(l.answer_places, 1);
+    let name = at(&p, &CALLS, "b.py", "f", 3);
+    assert_eq!(l.remainder, [Unsettled { name, why }]);
+    assert!(l.elsewhere.is_empty());
+    assert!(!l.complete);
+}
+
+#[test]
+fn a_complete_answer() {
+    let fake = calls().refer(At("b.py", "f", 3), "a.py:f");
+    let p = places_all(&CALLS, &fake);
+    let l = users_of(&p, "a.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["b.py:g", "b.py:h"]);
+    assert!(l.implied.is_empty());
+    assert_eq!(l.answer_places, 2);
+    assert!(l.remainder.is_empty());
+    assert!(l.elsewhere.is_empty());
+    assert_eq!(l.files_not_read, 0);
+    assert!(!l.target_not_covered);
+    assert!(l.complete);
+    // The `f` the import binds is no candidate.
+    let places = vec![
+        at(&p, &CALLS, "b.py", "f", 2),
+        at(&p, &CALLS, "b.py", "f", 3),
+    ];
+    assert_eq!(candidates_of(&p, "a.py:f"), places);
+}
+
+#[test]
+fn an_unresolved_place_is_the_remainder() {
+    one_unsettled(calls(), Why::Unresolved);
+    assert_eq!(Why::Unresolved.as_str(), "unresolved");
+}
+
+#[test]
+fn a_turned_away_place_is_the_remainder() {
+    // The index says this `f` is `k`, whose name it is not.
+    let fake = calls().refer(At("b.py", "f", 3), "a.py:k");
+    let p = places_all(&CALLS, &fake);
+    let name = at(&p, &CALLS, "b.py", "f", 3) as usize;
+    assert_eq!(p.names[name].what, Settled::TurnedAway);
+    one_unsettled(fake, Why::TurnedAway);
+    assert_eq!(Why::TurnedAway.as_str(), "turned away");
+}
+
+#[test]
+fn a_place_with_no_definition_read_is_the_remainder() {
+    let fake = calls().other(At("b.py", "f", 3), At("a.py", "x", 1));
+    one_unsettled(fake, Why::NoDefinitionRead);
+    assert_eq!(Why::NoDefinitionRead.as_str(), "no definition read");
+}
+
+#[test]
+fn a_place_on_no_name_is_the_remainder() {
+    // An occurrence of the index at `f`'s own name, which is no name of a definition.
+    let fake = calls()
+        .refer(At("b.py", "f", 3), "a.py:f")
+        .refer(At("a.py", "f", 1), "a.py:f");
+    let p = places_all(&CALLS, &fake);
+    let l = users_of(&p, "a.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["b.py:g", "b.py:h"]);
+    let name = at(&p, &CALLS, "a.py", "f", 1);
+    assert_eq!(
+        l.remainder,
+        [Unsettled {
+            name,
+            why: Why::OnNoName
+        }]
+    );
+    assert!(!l.complete);
+    assert_eq!(Why::OnNoName.as_str(), "on no name");
+}
+
+#[test]
+fn a_place_in_a_file_not_covered_is_the_remainder() {
+    let fake = calls().refer(At("b.py", "f", 3), "a.py:f");
+    let p = table(&CALLS, &fake, &[not_covered("b.py")], &[]);
+    let l = users_of(&p, "a.py:f");
+    assert!(l.answer.is_empty());
+    assert_eq!(l.answer_places, 0);
+    let why = Why::FileNotCovered;
+    let remainder = [
+        Unsettled {
+            name: at(&p, &CALLS, "b.py", "f", 2),
+            why,
+        },
+        Unsettled {
+            name: at(&p, &CALLS, "b.py", "f", 3),
+            why,
+        },
+    ];
+    assert_eq!(l.remainder, remainder);
+    assert!(!l.complete);
+    assert_eq!(Why::FileNotCovered.as_str(), "file not covered");
+}
+
+#[test]
+fn a_place_resolved_to_another_definition_is_elsewhere_and_does_not_make_it_incomplete() {
+    let tree = [
+        (
+            "m.py",
+            "class C:\n    def read(self):\n        pass\n\n\
+             class B:\n    def read(self):\n        pass\n\n\
+             class A:\n    def read(self):\n        pass\n",
+        ),
+        (
+            "u.py",
+            "def go(a, b, c, x, y):\n    a.read()\n    b.read()\n    c.read()\n    \
+             x.read()\n    y.read\n    y.read\n    y.read\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("u.py", "read", 1), "m.py:A.read")
+        .refer(At("u.py", "read", 2), "m.py:B.read")
+        .refer(At("u.py", "read", 3), "m.py:C.read")
+        .local(At("u.py", "read", 4), 9)
+        .outside(At("u.py", "read", 5), "lib/read().")
+        .outside(At("u.py", "read", 6), "lib/read().")
+        .outside(At("u.py", "read", 7), "lib/read().");
+    let p = places_all(&tree, &fake);
+    let (b, c) = (def_id(&p, "m.py:B.read"), def_id(&p, "m.py:C.read"));
+    assert!(
+        c < b,
+        "the address orders them, not the definition's number"
+    );
+    let l = users_of(&p, "m.py:A.read");
+    assert_eq!(addresses(&p, &l.answer), ["u.py:go"]);
+    assert_eq!(l.answer_places, 1);
+    assert_eq!(
+        l.elsewhere,
+        [
+            (Elsewhere::Outside, 3),
+            (Elsewhere::Def(b), 1),
+            (Elsewhere::Def(c), 1),
+            (Elsewhere::Local, 1),
+        ]
+    );
+    assert!(l.remainder.is_empty());
+    assert!(l.complete);
+}
+
+#[test]
+fn a_member_keeps_names_after_the_separator_and_bare_names_of_its_class() {
+    let tree = [
+        (
+            "m.py",
+            "class A:\n    def read(self):\n        pass\n\n    alias = read\n\n    \
+             @read\n    def other(self):\n        pass\n\ndef outer():\n    return read\n",
+        ),
+        (
+            "u.py",
+            "def go(x):\n    return x.read\n\ndef stop():\n    return read\n",
+        ),
+    ];
+    let p = places_all(&tree, &FakeIndex::new(python(), &tree));
+    let kept = vec![
+        at(&p, &tree, "m.py", "read", 2),
+        at(&p, &tree, "m.py", "read", 3),
+        at(&p, &tree, "u.py", "read", 1),
+    ];
+    assert_eq!(candidates_of(&p, "m.py:A.read"), kept);
+    // Nothing resolved: every candidate is the remainder, and nothing else is.
+    let l = users_of(&p, "m.py:A.read");
+    let remainder: Vec<u32> = l.remainder.iter().map(|u| u.name).collect();
+    assert_eq!(remainder, kept);
+    assert!(l.remainder.iter().all(|u| u.why == Why::Unresolved));
+}
+
+#[test]
+fn a_parameter_spelled_like_the_target_is_in_no_list() {
+    let tree = [
+        ("r.py", "class R:\n    def close(self):\n        pass\n"),
+        (
+            "u.py",
+            "def run(close):\n    close()\n\ndef main(r):\n    run(r.close)\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .local(At("u.py", "close", 1), 1)
+        .local(At("u.py", "close", 2), 1)
+        .refer(At("u.py", "close", 3), "r.py:R.close");
+    let p = places_all(&tree, &fake);
+    assert_eq!(
+        candidates_of(&p, "r.py:R.close"),
+        [at(&p, &tree, "u.py", "close", 3)]
+    );
+    let l = users_of(&p, "r.py:R.close");
+    assert_eq!(addresses(&p, &l.answer), ["u.py:main"]);
+    assert!(l.elsewhere.is_empty());
+    assert!(l.complete);
+}
+
+#[test]
+fn a_top_level_name_after_a_module_is_kept_and_after_a_local_is_not() {
+    let tree = [
+        ("m.py", "def f():\n    pass\n"),
+        (
+            "u.py",
+            "import m\nimport os\n\ndef go(loc, v):\n    m.f()\n    os.f()\n    loc.f()\n    \
+             zz.f()\n    v.f()\n    g().f()\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("u.py", "m", 2), "m.py")
+        .outside_module(At("u.py", "os", 2), "os")
+        .local(At("u.py", "loc", 1), 1)
+        .local(At("u.py", "loc", 2), 1)
+        .outside(At("u.py", "v", 2), "lib/v.")
+        .refer(At("u.py", "f", 1), "m.py:f");
+    let p = places_all(&tree, &fake);
+    // The names in front are what the test says they are.
+    let front = |n: usize| {
+        let f = &p.names[at(&p, &tree, "u.py", "f", n) as usize];
+        f.follows.map(|i| p.names[i as usize].what.clone())
+    };
+    assert_eq!(front(1), Some(Settled::Defs(vec![def_id(&p, "m.py")])));
+    assert_eq!(front(2), Some(Settled::Outside { module: true }));
+    assert_eq!(front(3), Some(Settled::Local));
+    assert_eq!(front(4), Some(Settled::Unresolved));
+    assert_eq!(front(5), Some(Settled::Outside { module: false }));
+    assert_eq!(front(6), None);
+    let kept: Vec<u32> = [1, 2, 4, 6].map(|n| at(&p, &tree, "u.py", "f", n)).to_vec();
+    assert_eq!(candidates_of(&p, "m.py:f"), kept);
+    let l = users_of(&p, "m.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["u.py:go"]);
+    let remainder: Vec<u32> = l.remainder.iter().map(|u| u.name).collect();
+    assert_eq!(remainder, kept[1..]);
+}
+
+#[test]
+fn a_name_an_import_gives_the_target_is_a_place() {
+    let tree = [
+        (
+            "a.py",
+            "from m import f as g\n\ndef go():\n    return g()\n",
+        ),
+        ("b.py", "def g():\n    pass\n\ndef go():\n    return g()\n"),
+        ("m.py", "def f():\n    pass\n"),
+    ];
+    let p = places_all(&tree, &FakeIndex::new(python(), &tree));
+    let g = at(&p, &tree, "a.py", "g", 2);
+    assert_eq!(candidates_of(&p, "m.py:f"), [g]);
+    let l = users_of(&p, "m.py:f");
+    assert_eq!(
+        l.remainder,
+        [Unsettled {
+            name: g,
+            why: Why::Unresolved
+        }]
+    );
+    assert!(l.answer.is_empty());
+}
+
+#[test]
+fn a_constructor_is_implied_by_the_class_s_name() {
+    let tree = [(
+        "m.py",
+        "class C:\n    def __init__(self):\n        pass\n\n\
+         class D(C):\n    def __init__(self):\n        super().__init__()\n\n\
+         class E:\n    pass\n\n\
+         def make():\n    return C()\n\n\
+         def both():\n    C()\n    super().__init__()\n\n\
+         def make_e():\n    return E()\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("m.py", "C", 2), "m.py:C")
+        .refer(At("m.py", "C", 3), "m.py:C")
+        .refer(At("m.py", "C", 4), "m.py:C")
+        .refer(At("m.py", "__init__", 3), "m.py:C.__init__")
+        .refer(At("m.py", "__init__", 4), "m.py:C.__init__")
+        .refer(At("m.py", "E", 2), "m.py:E");
+    let p = places_all(&tree, &fake);
+    // A mention of `E`, which has no constructor of its own, implies none.
+    let e = &p.names[at(&p, &tree, "m.py", "E", 2) as usize];
+    assert_eq!(e.what, Settled::Defs(vec![def_id(&p, "m.py:E")]));
+    let l = users_of(&p, "m.py:C.__init__");
+    // `super().__init__` writes the constructor; `both` writes it and the class too.
+    assert_eq!(addresses(&p, &l.answer), ["m.py:D.__init__", "m.py:both"]);
+    // `C()` and `class D(C)` write only the class's name.
+    assert_eq!(addresses(&p, &l.implied), ["m.py:D", "m.py:make"]);
+    assert_eq!(l.answer_places, 5);
+    assert!(l.remainder.is_empty());
+    assert!(l.complete);
+    // A target that is not an implied member has nothing implied.
+    let l = users_of(&p, "m.py:C");
+    assert!(l.implied.is_empty());
+    assert_eq!(
+        addresses(&p, &l.answer),
+        ["m.py:D", "m.py:make", "m.py:both"]
+    );
+}
+
+#[test]
+fn a_target_in_two_parts() {
+    let tree = [(
+        "m.py",
+        "class C:\n    @property\n    def host(self):\n        return self._host\n\n    \
+         @host.setter\n    def host(self, v):\n        self._host = v\n\n\
+         def f(n):\n    return f(n - 1)\n\n\
+         def g(c):\n    return c.host\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("m.py", "host", 2), "m.py:C.host")
+        .refer(At("m.py", "host", 4), "m.py:C.host")
+        .refer(At("m.py", "f", 2), "m.py:f");
+    let p = places_all(&tree, &fake);
+    let host = target(&p, def_id(&p, "m.py:C.host"));
+    assert_eq!(addresses(&p, &host), ["m.py:C.host", "m.py:C.host#2"]);
+    assert_eq!(target(&p, def_id(&p, "m.py:C.host#2")), host);
+    // The setter's decorator is a place of the answer, but makes neither part a user.
+    let l = users(&p, &host, &everywhere);
+    assert_eq!(addresses(&p, &l.answer), ["m.py:g"]);
+    assert_eq!(l.answer_places, 2);
+    assert!(l.complete);
+    // A definition in one part that names itself is its own user.
+    let l = users_of(&p, "m.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["m.py:f"]);
+}
+
+#[test]
+fn within_cuts_all_three_lists_and_the_answer() {
+    let tree = [
+        ("a/u.py", "def go():\n    f()\n    f()\n    f()\n"),
+        ("b/v.py", "def stop():\n    f()\n    f()\n    f()\n"),
+        ("m.py", "def f():\n    pass\n"),
+        ("n.py", "def f():\n    pass\n"),
+    ];
+    let mut fake = FakeIndex::new(python(), &tree);
+    for path in ["a/u.py", "b/v.py"] {
+        fake = fake
+            .refer(At(path, "f", 1), "m.py:f")
+            .refer(At(path, "f", 2), "n.py:f");
+    }
+    let p = table(&tree, &fake, &[], &["a/x.py", "c/y.py"]);
+    let n = def_id(&p, "n.py:f");
+    let all = users_of(&p, "m.py:f");
+    assert_eq!(addresses(&p, &all.answer), ["a/u.py:go", "b/v.py:stop"]);
+    assert_eq!(all.elsewhere, [(Elsewhere::Def(n), 2)]);
+    assert_eq!(all.remainder.len(), 2);
+    assert_eq!(all.files_not_read, 2);
+    let l = users_within(&p, "m.py:f", &|path| path.starts_with("a/"));
+    assert_eq!(addresses(&p, &l.answer), ["a/u.py:go"]);
+    assert_eq!(l.answer_places, 1);
+    assert_eq!(l.elsewhere, [(Elsewhere::Def(n), 1)]);
+    let unsettled = Unsettled {
+        name: at(&p, &tree, "a/u.py", "f", 3),
+        why: Why::Unresolved,
+    };
+    assert_eq!(l.remainder, [unsettled]);
+    assert_eq!(l.files_not_read, 1);
+    // Within a file that writes no `f`, the unread files outside do not count.
+    let l = users_within(&p, "m.py:f", &|path| path == "m.py");
+    assert!(l.answer.is_empty());
+    assert!(l.elsewhere.is_empty());
+    assert!(l.remainder.is_empty());
+    assert_eq!(l.files_not_read, 0);
+    assert!(l.complete);
+}
+
+#[test]
+fn a_file_not_covered() {
+    let tree = [
+        ("b.py", "def go():\n    f()\n"),
+        ("c.py", "def h():\n    return 1\n"),
+        ("m.py", "def f():\n    pass\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "f", 1), "m.py:f");
+    // A file not covered that writes the name.
+    let p = table(&tree, &fake, &[not_covered("b.py")], &[]);
+    let l = users_of(&p, "m.py:f");
+    let place = Unsettled {
+        name: at(&p, &tree, "b.py", "f", 1),
+        why: Why::FileNotCovered,
+    };
+    assert_eq!(l.remainder, [place]);
+    assert!(!l.target_not_covered);
+    assert!(!l.complete);
+    // One that does not.
+    let p = table(&tree, &fake, &[not_covered("c.py")], &[]);
+    let l = users_of(&p, "m.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["b.py:go"]);
+    assert!(l.complete);
+    // The target's own file.
+    let p = table(&tree, &fake, &[not_covered("m.py")], &[]);
+    let l = users_of(&p, "m.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["b.py:go"]);
+    assert!(l.remainder.is_empty());
+    assert!(l.target_not_covered);
+    assert!(!l.complete);
+}
+
+#[test]
+fn an_unread_file_makes_it_incomplete() {
+    let fake = calls().refer(At("b.py", "f", 3), "a.py:f");
+    let p = table(&CALLS, &fake, &[], &["z.py"]);
+    let l = users_of(&p, "a.py:f");
+    assert!(l.remainder.is_empty());
+    assert_eq!(l.files_not_read, 1);
+    assert!(!l.complete);
+}
