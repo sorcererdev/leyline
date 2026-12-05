@@ -194,6 +194,27 @@ on one file (three defects found on Django 5.1).
   6.8); the owner confirmed them with the merge.
 - The result: `docs/plans/2026-12-03-indexer-failures-outcome.md`.
 
+## After the question commands, 5 December 2026
+
+- **Seven commands answer one question each** (`users`, `uses`, `reach`, `changed`,
+  `changes`, `origin`, `copies`), and every answer says whether it is complete and
+  lists what the engine did not settle. `docs/design/2026-12-03-question-commands.md`.
+- **The guarantee is a partition, not the indexer's types**: every place that writes
+  the target's name is in the answer, in `elsewhere` or in the remainder.
+- **Bars 1 and 2 were met** with the real indexer on four keys (httpx, Django 5.1, a
+  582-file Django project, and a new key of twenty questions on Django): no true item
+  missed, none in `elsewhere`, no answer marked complete that lacks one.
+- **Bar 3 (half the tokens of reading, no more items wrong) has not been run with the
+  commands.** The owner kept it on tokens on 5 December, with the minutes reported.
+- **A second question takes 0.2 to 0.3 seconds**; the first runs the indexer (6 s on
+  httpx, 255 s on Django).
+- **Ten amendments to the approved design were made during the build** (section 17);
+  they are the builder's rulings and wait for the owner. Among them: `users` of a
+  module is refused; in `uses` and `reach` a target stands for everything inside it;
+  a file with a syntax error counts as not read.
+- **Not built, and owed:** listing the places of `elsewhere` on request.
+- The result: `docs/plans/2026-12-05-question-commands-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational

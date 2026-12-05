@@ -1,0 +1,14 @@
+[package]
+name = "places"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+montjoie-deps = { path = "../../../crates/montjoie-deps" }
+montjoie-history = { path = "../../../crates/montjoie-history" }
+montjoie-lang = { path = "../../../crates/montjoie-lang" }
+montjoie-store = { path = "../../../crates/montjoie-store" }
+serde_json = { version = "1", features = ["preserve_order"] }

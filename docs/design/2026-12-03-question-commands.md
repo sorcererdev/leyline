@@ -88,13 +88,13 @@ MEASURED on 3 December, with the engine as built on 2 December
 
 | Command | Question | Remainder |
 |---|---|---|
-| `users <address> [path]` | Which definitions reference this one directly? With `path`, only those in files under it. | The places of that name the engine did not settle (6.2) |
-| `uses <address>` | Which definitions does this one reference directly? | The names the definition writes that the engine did not settle, with text and line |
-| `reach <a> <b>` | Does `a` depend on `b`, directly or through others? One shortest chain if yes. | For a "no": the unresolved names in every definition reachable from `a`, counted, and those named like `b` listed |
-| `changed <rev> <rev> [path]` | Which definitions under `path` were added, removed, moved or changed, and how each? (amended, 6.3) | None: this is the syntactic half. Always complete |
+| `users <address> [path]` | Which definitions reference this one directly? With `path`, only those in files under it. A module is refused (amended, section 17). | The places of that name the engine did not settle (6.2) |
+| `uses <address>` | Which definitions does this one reference directly? A target that holds other definitions stands for all of them (amended, section 17). | The names the definition writes that the engine did not settle, with text and line |
+| `reach <a> <b>` | Does `a` depend on `b`, directly or through others? One shortest chain if yes. | For a "no": the unresolved names in every definition reachable from `a`, counted, and those named like `b` listed. It has no `elsewhere` (amended, section 17) |
+| `changed <rev> <rev> [path]` | Which definitions under `path` were added, removed, moved or changed, and how each? (amended, 6.3) | None: this is the syntactic half. Complete unless a file of the language was left unread at either revision (amended, section 17) |
 | `origin <address>` | Where and as what was this definition first created; each rename and move since. | The steps the matcher guessed, with their scores; whether the history is shallow |
 | `changes <address> [--since <rev>]` | In which commits was it changed, and how in each? (amended, 6.3) | As `origin` |
-| `copies <address>` | Which definitions have the same code, apart from formatting and comments? | None. Always complete |
+| `copies <address>` | Which definitions have the same code, apart from formatting and comments? | None. Complete unless a file was left unread (amended, section 17) |
 
 `show`, `diff`, `lineage`, `defs` and `dupes` stay as they are; these commands are
 other views of what those compute. Each takes `--at <rev>` where it reads one
@@ -118,7 +118,7 @@ the class's name**. Each such place is in exactly one of:
 1. **the answer**: the engine resolved it to `T`;
 2. **elsewhere**: the engine resolved it to another definition, a local, or a symbol
    outside the repository. Given as counts by what it was resolved to, the places on
-   request. This is the indexer's word on types; the engine repeats it and does not
+   request (the counts are built; the places on request are not yet: section 17). This is the indexer's word on types; the engine repeats it and does not
    vouch for it;
 3. **the remainder**: everything else. Unresolved, turned away, a symbol of the
    repository with no definition the engine read, an occurrence on no name.
@@ -132,7 +132,8 @@ Narrowing, by what the source shows and nothing else:
   separator where the index says the name in front is a module or says nothing of it.
 
 Nothing else narrows. An answer is **complete** when the remainder is empty and no
-file of the tree was left unread (ignored, too large, unparsed); `elsewhere` does not
+file of the tree was left unread (ignored, too large, unparsed, or read with a syntax
+error: amended, section 17); `elsewhere` does not
 make it incomplete, and its count is always shown beside the word.
 
 **A file the indexer was not shown** (not covered, in the words of
@@ -292,6 +293,9 @@ touched: its answer already names the kind of each step.
 
 ### 6.4 Keeping the graph between calls
 
+Amended (section 17): what is kept is the table of names the questions read, which is
+made from the graph; the rule below is unchanged.
+
 The graph of a tree is kept beside the positions and read instead of derived when its
 key matches. The key is everything the graph is derived from: the tree, the positions'
 key, the ignore set and the size limit (they decide which files are read), the file
@@ -345,6 +349,13 @@ existing keys every true item is in the answer or the remainder. In the new key,
 true place is in `elsewhere` and no other place is in the answer. So the design came
 back, and section 15 says what was changed. With the two places marked `carried` as
 below, the key holds 351 true places, all in the answer or the remainder.
+
+**Measured after the build, on 5 December**, with the commands themselves and the real
+indexer (`docs/plans/2026-12-05-question-commands-outcome.md`): bars 1 and 2 are met
+on all four keys, with no true item missed and none in `elsewhere`; the median
+remainder over the exams' 38 targets is 15 places; in the new key the 351 true places
+are 62 in the answer and 289 in the remainder. Bar 3 has not been run with the
+commands.
 
 **What a key counts** (amended). A true item is a place that writes `T`'s name, as 6.2
 defines it, where that name refers to `T`. A place where a value is used under a name
@@ -591,3 +602,38 @@ Not changed: the seven commands, the three lists, the bars, `origin`, and what `
 and `lineage` compute. Not settled by this: Q14 and the class inside a top-level `if`,
 which are the engine's and are queued apart. Whether bar 3 is on tokens, on time or
 on both was open when this was written; the owner decided it the same day (section 8).
+
+## 17. What the build changed (5 December)
+
+The commands were built from `docs/plans/2026-12-05-question-commands.md`. Where the
+design was silent or could not stand as written, the builder ruled, and the rulings
+that change what is said above are here, each marked "amended" in its place. They are
+the builder's; the owner confirms or reverses them with the merge. The result of the
+build and the measurement after it are in
+`docs/plans/2026-12-05-question-commands-outcome.md`.
+
+| What was met | What was ruled | Where |
+|---|---|---|
+| A module has no name of its own to look for: as a `users` target its three lists were empty and the answer said complete. | `users` of a module is refused, with one line and exit code 2. "Who imports this module" is not answered; one asks for a definition inside it. | 6.1 |
+| "Does module A depend on B" got a "no" marked complete, because a module's own statement names almost nothing. The same for a class and its methods. | In `uses` and `reach` a target stands for itself and every definition inside it (a class with its members, a module with everything in it, a function with what is nested in it). `uses` lists what all of them use and nothing that is inside the target; a note says so. | 6.1 |
+| A place the index gave to the target, which the engine turned away, was sorted by its text alone, and a use through a re-exported alias (`import x as y` in one file, `y` used in another) was in no list. | A turned-away place keeps the definitions turned away, and one that holds the target is in the remainder whatever its text. Every text joined to a top-level target's name through the import aliases of any file, one after another, is looked for in every file. | 6.2 |
+| A file with a syntax error is read as far as it goes; the rest of it is in no list. | Such a file counts as a file not read for `complete`: in `users` when it is inside the path, in `uses` when it holds a definition whose names are read, in `reach` on a "no" when it holds a definition reached. | 6.2 |
+| `reach` sorts no places, so it has nothing for `elsewhere`. | Its `elsewhere` is empty. `remainder.count` is every name not settled on the way; `items`, `files` and `by_directory` are of those that might name the target. A "no" is complete only when nothing on the way is unsettled. Between two languages it is a "no" marked complete, with a note: no indexer resolves a name of one language to a definition of another. | 6.1, 6.3 |
+| A file of the language left unread (ignored, too large) may hold a definition that changed, or a copy. | `changed` and `copies` are not complete then, and say how many files. They do not yet count a file read with a syntax error. | 6.1 |
+| On a shallow clone, a branch merged after the revision can begin at the clone's boundary, and its first commit then looks like a creation. | `changes --since` on a shallow history is not complete when a commit it lists holds a `created` event. | 6.1 |
+| The path of `changed` was repeated as typed, and could be a path of the user's machine. | It is written from the repository's root. A path that is the root is as no path, in `changed` and in `users`. | 6.2, 6.3 |
+| `copies` had a size floor in the first plan, taken from `dupes`. | `copies` compares shapes with no floor, and of a definition written twice with the same code it lists the other writing (`f#2`). The shape leaves out docstrings, as everywhere in the engine; a note says so. | 6.1 |
+| What is kept between calls. | The table of names the questions read, made from the graph, under the tree's key and a hash of everything else it is derived from; a version moves with any change to what it holds. The dependency file's schema is 3. When nothing is stored for a tree, a question runs the indexer, as `diff` does. | 6.4 |
+
+**Not built, and owed:** the places of `elsewhere` on request (6.2, item 2). The counts
+by what a place was resolved to are there; a flag that lists the places is not. A
+reader who doubts a count must search by hand until it is.
+
+**Known limits of what was built**, beside those of 6.2:
+
+- `files_not_read` counts the files an ignore file leaves out. In a repository whose
+  ignore file names a file of the language, `users` without a path is never complete;
+  with a path that holds no such file it can be.
+- A definition written twice whose one writing calls itself is not said to reach
+  itself.
+- The table kept between calls has no checksum, as the positions beside it have none.

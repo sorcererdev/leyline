@@ -165,3 +165,23 @@ python3 spikes/2026-12-question-lists/others.py
 
 `run.py --private` adds the sizes for the third exam. It needs a dump of that project
 as `target/qlists/private.jsonl` and its files as `target/qlists/private-tree/`.
+
+## After the build
+
+`real.py` asks the built commands every question of the four keys and compares each
+answer with its key; `places/` is a small program against the library that gives, for
+a `users` question, each candidate place with the list it fell in (the command line
+gives the answer by definition and `elsewhere` by count). Results:
+`docs/plans/2026-12-05-question-commands-outcome.md`.
+
+```bash
+export MONTJOIE_HOME=$PWD/spikes/2026-12-setup/home
+cargo build --release
+CARGO_TARGET_DIR=$PWD/target/spike-qplaces cargo build --release --manifest-path spikes/2026-12-question-lists/places/Cargo.toml
+python3 spikes/2026-12-question-lists/real.py warm
+python3 spikes/2026-12-question-lists/real.py measure
+```
+
+`warm` makes the stores under `target/qcmd/` from nothing and times a first and a
+second question; `measure` runs no indexer. The third exam is asked only when
+`MONTJOIE_PRIVATE_REPO` names its project, and only counts of it are written.
