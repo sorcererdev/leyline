@@ -1,0 +1,214 @@
+{
+  "question": "uses",
+  "target": "httpx/_client.py:Client._send_single_request",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_client.py:BaseClient.cookies",
+    "httpx/_client.py:BoundSyncStream",
+    "httpx/_client.py:Client._transport_for_url",
+    "httpx/_client.py:logger",
+    "httpx/_exceptions.py:request_context",
+    "httpx/_models.py:Cookies.extract_cookies",
+    "httpx/_models.py:Request",
+    "httpx/_models.py:Response",
+    "httpx/_models.py:Response.http_version",
+    "httpx/_models.py:Response.reason_phrase",
+    "httpx/_models.py:Response.request",
+    "httpx/_transports/base.py:BaseTransport.handle_request",
+    "httpx/_types.py:SyncByteStream"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 27,
+    "files": 1,
+    "by_directory": {
+      "httpx": 27
+    },
+    "items": [
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1001,
+        "text": "self",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1001,
+        "text": "request",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1005,
+        "text": "transport",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1005,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1005,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1005,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1006,
+        "text": "start",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1008,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1008,
+        "text": "stream",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1013,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1014,
+        "text": "response",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1014,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1016,
+        "text": "stream",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1018,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1019,
+        "text": "stream",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1020,
+        "text": "stream",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1020,
+        "text": "response",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1020,
+        "text": "start",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1022,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1023,
+        "text": "default_encoding",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1023,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1023,
+        "text": "_default_encoding",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1027,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1027,
+        "text": "method",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1028,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1028,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1030,
+        "text": "status_code",
+        "why": "no definition read"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 20,
+    "by": {
+      "local": 16,
+      "outside": 4
+    }
+  },
+  "implied": [
+    "httpx/_client.py:BoundSyncStream.__init__",
+    "httpx/_models.py:Request.__init__",
+    "httpx/_models.py:Response.__init__"
+  ],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": [
+    "implied lists the members a mention of their container implies; whether it is called is not known"
+  ]
+}

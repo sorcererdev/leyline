@@ -1,0 +1,233 @@
+{
+  "question": "uses",
+  "target": "httpx/_auth.py:DigestAuth.auth_flow",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_auth.py:DigestAuth._build_auth_header",
+    "httpx/_auth.py:DigestAuth._parse_challenge",
+    "httpx/_models.py:Cookies",
+    "httpx/_models.py:Cookies.set_cookie_header",
+    "httpx/_models.py:Headers.get_list",
+    "httpx/_models.py:Request",
+    "httpx/_models.py:Response",
+    "httpx/_models.py:Response.cookies"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 31,
+    "files": 1,
+    "by_directory": {
+      "httpx": 31
+    },
+    "items": [
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 193,
+        "text": "self",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 193,
+        "text": "request",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 194,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 194,
+        "text": "_last_challenge",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 195,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 195,
+        "text": "headers",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 195,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 196,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 196,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 196,
+        "text": "_last_challenge",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 199,
+        "text": "response",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 199,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 201,
+        "text": "status_code",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 201,
+        "text": "headers",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 206,
+        "text": "auth_header",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 206,
+        "text": "headers",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 214,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 214,
+        "text": "_last_challenge",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 214,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 214,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 215,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 215,
+        "text": "_nonce_count",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 217,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 217,
+        "text": "headers",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 217,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 218,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 218,
+        "text": "self",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 218,
+        "text": "_last_challenge",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 221,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 221,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth.auth_flow",
+        "line": 222,
+        "text": "request",
+        "why": "no definition read"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 12,
+    "by": {
+      "local": 8,
+      "outside": 4
+    }
+  },
+  "implied": [
+    "httpx/_models.py:Cookies.__init__",
+    "httpx/_models.py:Request.__init__",
+    "httpx/_models.py:Response.__init__"
+  ],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": [
+    "implied lists the members a mention of their container implies; whether it is called is not known"
+  ]
+}

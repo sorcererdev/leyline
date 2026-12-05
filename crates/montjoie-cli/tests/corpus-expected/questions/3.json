@@ -1,0 +1,362 @@
+{
+  "question": "users",
+  "target": "httpx/_models.py:Response.url",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "tests/client/test_async_client.py:test_build_request",
+    "tests/client/test_client.py:test_base_url",
+    "tests/client/test_client.py:test_build_post_request",
+    "tests/client/test_client.py:test_build_request",
+    "tests/client/test_client.py:test_get",
+    "tests/client/test_queryparams.py:test_client_queryparams_echo",
+    "tests/client/test_redirects.py:test_async_next_request",
+    "tests/client/test_redirects.py:test_body_redirect",
+    "tests/client/test_redirects.py:test_cross_domain_https_redirect_with_auth_header",
+    "tests/client/test_redirects.py:test_cross_domain_redirect_with_auth",
+    "tests/client/test_redirects.py:test_cross_domain_redirect_with_auth_header",
+    "tests/client/test_redirects.py:test_cross_subdomain_redirect",
+    "tests/client/test_redirects.py:test_fragment_redirect",
+    "tests/client/test_redirects.py:test_head_redirect",
+    "tests/client/test_redirects.py:test_malformed_redirect",
+    "tests/client/test_redirects.py:test_multiple_redirects",
+    "tests/client/test_redirects.py:test_next_request",
+    "tests/client/test_redirects.py:test_no_body_redirect",
+    "tests/client/test_redirects.py:test_no_scheme_redirect",
+    "tests/client/test_redirects.py:test_redirect_301",
+    "tests/client/test_redirects.py:test_redirect_302",
+    "tests/client/test_redirects.py:test_redirect_303",
+    "tests/client/test_redirects.py:test_redirect_cookie_behavior",
+    "tests/client/test_redirects.py:test_relative_redirect",
+    "tests/client/test_redirects.py:test_same_domain_https_redirect_with_auth_header",
+    "tests/client/test_redirects.py:test_same_domain_redirect"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 183,
+    "files": 22,
+    "by_directory": {
+      "tests/client": 70,
+      "httpx/_transports": 41,
+      "tests": 33,
+      "httpx": 23,
+      "tests/models": 16
+    },
+    "items": [
+      {
+        "in": "httpx/_auth.py:NetRCAuth.auth_flow",
+        "line": 158,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_auth.py:DigestAuth._build_auth_header",
+        "line": 265,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._build_request_auth",
+        "line": 469,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._build_request_auth",
+        "line": 469,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 533,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 538,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 541,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 542,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_headers",
+        "line": 552,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_headers",
+        "line": 553,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1005,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:Client._send_single_request",
+        "line": 1028,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:AsyncClient._send_single_request",
+        "line": 1721,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:AsyncClient._send_single_request",
+        "line": 1743,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Proxy.__init__",
+        "line": 221,
+        "text": "url",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_config.py:Proxy.__repr__",
+        "line": 240,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_main.py:format_request_headers",
+        "line": 122,
+        "text": "url",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_models.py:Request.__init__",
+        "line": 399,
+        "text": "url",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_models.py:Request._prepare",
+        "line": 455,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_models.py:Request._prepare",
+        "line": 456,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_models.py:Request.__repr__",
+        "line": 498,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_models.py:Response.url",
+        "line": 633,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_models.py:Cookies._CookieCompatRequest.__init__",
+        "line": 1251,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/asgi.py:ASGITransport.handle_async_request",
+        "line": 112,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/asgi.py:ASGITransport.handle_async_request",
+        "line": 113,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/asgi.py:ASGITransport.handle_async_request",
+        "line": 114,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/asgi.py:ASGITransport.handle_async_request",
+        "line": 115,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/asgi.py:ASGITransport.handle_async_request",
+        "line": 116,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/asgi.py:ASGITransport.handle_async_request",
+        "line": 116,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 168,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 171,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 172,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 173,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 174,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 187,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 198,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 199,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 200,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 201,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.__init__",
+        "line": 214,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.handle_request",
+        "line": 240,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.handle_request",
+        "line": 241,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.handle_request",
+        "line": 242,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:HTTPTransport.handle_request",
+        "line": 243,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:AsyncHTTPTransport.__init__",
+        "line": 312,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:AsyncHTTPTransport.__init__",
+        "line": 315,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:AsyncHTTPTransport.__init__",
+        "line": 316,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:AsyncHTTPTransport.__init__",
+        "line": 317,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:AsyncHTTPTransport.__init__",
+        "line": 318,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_transports/default.py:AsyncHTTPTransport.__init__",
+        "line": 331,
+        "text": "url",
+        "why": "no definition read"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 2,
+    "by": {
+      "tests/conftest.py:TestServer.url": 2
+    }
+  },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}

@@ -1,0 +1,158 @@
+{
+  "question": "uses",
+  "target": "httpx/_client.py:BaseClient._redirect_url",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_exceptions.py:InvalidURL",
+    "httpx/_exceptions.py:RemoteProtocolError",
+    "httpx/_models.py:Request",
+    "httpx/_models.py:Response",
+    "httpx/_urls.py:URL",
+    "httpx/_urls.py:URL.copy_with",
+    "httpx/_urls.py:URL.fragment",
+    "httpx/_urls.py:URL.host",
+    "httpx/_urls.py:URL.is_relative_url",
+    "httpx/_urls.py:URL.join",
+    "httpx/_urls.py:URL.scheme"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 18,
+    "files": 1,
+    "by_directory": {
+      "httpx": 18
+    },
+    "items": [
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 517,
+        "text": "self",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 517,
+        "text": "request",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 517,
+        "text": "response",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 521,
+        "text": "location",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 521,
+        "text": "response",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 521,
+        "text": "headers",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 524,
+        "text": "url",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 525,
+        "text": "exc",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 527,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 527,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 533,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 533,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 538,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 538,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 541,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 541,
+        "text": "url",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 542,
+        "text": "request",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_client.py:BaseClient._redirect_url",
+        "line": 542,
+        "text": "url",
+        "why": "no definition read"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 15,
+    "by": {
+      "local": 15
+    }
+  },
+  "implied": [
+    "httpx/_exceptions.py:InvalidURL.__init__",
+    "httpx/_models.py:Request.__init__",
+    "httpx/_models.py:Response.__init__",
+    "httpx/_urls.py:URL.__init__"
+  ],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": [
+    "implied lists the members a mention of their container implies; whether it is called is not known"
+  ]
+}

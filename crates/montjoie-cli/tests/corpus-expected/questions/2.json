@@ -1,0 +1,166 @@
+{
+  "question": "users",
+  "target": "httpx/_urls.py:URL.host",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_auth.py:NetRCAuth.auth_flow",
+    "httpx/_client.py:BaseClient._redirect_url",
+    "httpx/_client.py:_is_https_redirect",
+    "httpx/_client.py:_same_origin",
+    "httpx/_models.py:Request._prepare",
+    "httpx/_transports/asgi.py:ASGITransport.handle_async_request",
+    "httpx/_transports/wsgi.py:WSGITransport.handle_request",
+    "httpx/_utils.py:URLPattern.__init__",
+    "httpx/_utils.py:URLPattern.matches",
+    "tests/models/test_url.py:test_basic_url",
+    "tests/models/test_url.py:test_complete_url",
+    "tests/models/test_url.py:test_idna_url",
+    "tests/models/test_url.py:test_ipv6_url",
+    "tests/models/test_url.py:test_ipv6_url_copy_with_host",
+    "tests/models/test_url.py:test_ipv6_url_from_raw_url",
+    "tests/models/test_url.py:test_url_ipv4_like_host",
+    "tests/models/test_url.py:test_url_no_authority",
+    "tests/models/test_url.py:test_url_no_scheme",
+    "tests/models/test_url.py:test_url_normalized_host",
+    "tests/models/test_url.py:test_url_percent_escape_host",
+    "tests/models/test_url.py:test_url_valid_host",
+    "tests/models/test_url.py:test_url_valid_ipv4",
+    "tests/models/test_url.py:test_url_valid_ipv6",
+    "tests/models/test_url.py:test_url_with_components"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 18,
+    "files": 5,
+    "by_directory": {
+      "httpx": 14,
+      "tests/models": 3,
+      "tests": 1
+    },
+    "items": [
+      {
+        "in": "httpx/_urlparse.py:ParseResult.authority",
+        "line": 172,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urlparse.py:ParseResult.authority",
+        "line": 172,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urlparse.py:ParseResult.authority",
+        "line": 172,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urlparse.py:ParseResult.netloc",
+        "line": 181,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urlparse.py:ParseResult.netloc",
+        "line": 181,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urlparse.py:ParseResult.netloc",
+        "line": 181,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urls.py:URL.host",
+        "line": 188,
+        "text": "host",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_urls.py:URL.host",
+        "line": 188,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urls.py:URL.raw_host",
+        "line": 215,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urls.py:URL.is_absolute_url",
+        "line": 317,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_urls.py:URL.__repr__",
+        "line": 378,
+        "text": "host",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_utils.py:URLPattern.__init__",
+        "line": 175,
+        "text": "host",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_utils.py:URLPattern.matches",
+        "line": 196,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_utils.py:URLPattern.priority",
+        "line": 214,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/conftest.py:TestServer.url",
+        "line": 228,
+        "text": "host",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_whatwg.py:test_urlparse",
+        "line": 35,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/models/test_whatwg.py:test_urlparse",
+        "line": 35,
+        "text": "host",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/models/test_whatwg.py:test_urlparse",
+        "line": 35,
+        "text": "host",
+        "why": "no definition read"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 7,
+    "by": {
+      "local": 7
+    }
+  },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}

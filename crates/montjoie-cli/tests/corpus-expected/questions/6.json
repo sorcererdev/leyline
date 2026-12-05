@@ -1,0 +1,153 @@
+{
+  "question": "users",
+  "target": "httpx/_models.py:Request.read",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_auth.py:Auth.sync_auth_flow",
+    "httpx/_models.py:Request.__init__",
+    "httpx/_transports/mock.py:MockTransport.handle_request",
+    "httpx/_transports/wsgi.py:WSGITransport.handle_request",
+    "tests/models/test_requests.py:test_json_encoded_data",
+    "tests/models/test_requests.py:test_read_and_stream_data",
+    "tests/models/test_requests.py:test_request_generator_content_picklable",
+    "tests/models/test_requests.py:test_url_encoded_data",
+    "tests/test_multipart.py:TestHeaderParamHTML5Formatting.test_ascii",
+    "tests/test_multipart.py:TestHeaderParamHTML5Formatting.test_unicode",
+    "tests/test_multipart.py:TestHeaderParamHTML5Formatting.test_unicode_escape",
+    "tests/test_multipart.py:TestHeaderParamHTML5Formatting.test_unicode_with_control_character",
+    "tests/test_multipart.py:test_multipart_encode",
+    "tests/test_multipart.py:test_multipart_encode_files_allows_bytes_content",
+    "tests/test_multipart.py:test_multipart_encode_files_allows_filenames_as_none",
+    "tests/test_multipart.py:test_multipart_encode_files_allows_str_content",
+    "tests/test_multipart.py:test_multipart_encode_files_guesses_correct_content_type",
+    "tests/test_multipart.py:test_multipart_encode_non_seekable_filelike",
+    "tests/test_multipart.py:test_multipart_encode_unicode_file_contents",
+    "tests/test_multipart.py:test_multipart_file_tuple_headers",
+    "tests/test_multipart.py:test_multipart_headers_include_content_type"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 16,
+    "files": 6,
+    "by_directory": {
+      "httpx": 12,
+      "tests": 2,
+      "tests/client": 1,
+      "tests/models": 1
+    },
+    "items": [
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 102,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 102,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 108,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 118,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 128,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.as_dict",
+        "line": 135,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__eq__",
+        "line": 144,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__eq__",
+        "line": 144,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__repr__",
+        "line": 151,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__repr__",
+        "line": 155,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_content.py:IteratorByteStream.__iter__",
+        "line": 57,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_content.py:IteratorByteStream.__iter__",
+        "line": 60,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/client/test_properties.py:test_client_timeout",
+        "line": 49,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/models/test_requests.py:test_request_generator_content_picklable",
+        "line": 223,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/test_config.py:test_timeout_from_nothing",
+        "line": 116,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/test_wsgi.py:echo_body",
+        "line": 37,
+        "text": "read",
+        "why": "unresolved"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 21,
+    "by": {
+      "httpx/_models.py:Response.read": 16,
+      "outside": 5
+    }
+  },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}

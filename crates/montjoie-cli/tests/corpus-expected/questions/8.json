@@ -1,0 +1,148 @@
+{
+  "question": "users",
+  "target": "httpx/_models.py:Response.read",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_auth.py:Auth.sync_auth_flow",
+    "httpx/_client.py:Client._send_handling_auth",
+    "httpx/_client.py:Client._send_handling_redirects",
+    "httpx/_client.py:Client.send",
+    "httpx/_main.py:main",
+    "httpx/_models.py:Response.__init__",
+    "tests/client/test_client.py:test_stream_response",
+    "tests/models/test_responses.py:test_cannot_read_after_response_closed",
+    "tests/models/test_responses.py:test_cannot_read_after_stream_consumed",
+    "tests/models/test_responses.py:test_empty_read",
+    "tests/models/test_responses.py:test_read",
+    "tests/models/test_responses.py:test_sync_streaming_response",
+    "tests/test_api.py:test_stream",
+    "tests/test_decoders.py:test_decoders_empty_cases",
+    "tests/test_decoders.py:test_text_decoder_empty_cases",
+    "tests/test_decoders.py:test_zstd_multiframe"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 16,
+    "files": 6,
+    "by_directory": {
+      "httpx": 12,
+      "tests": 2,
+      "tests/client": 1,
+      "tests/models": 1
+    },
+    "items": [
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 102,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 102,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 108,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 118,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__init__",
+        "line": 128,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.as_dict",
+        "line": 135,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__eq__",
+        "line": 144,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__eq__",
+        "line": 144,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__repr__",
+        "line": 151,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_config.py:Timeout.__repr__",
+        "line": 155,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_content.py:IteratorByteStream.__iter__",
+        "line": 57,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_content.py:IteratorByteStream.__iter__",
+        "line": 60,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/client/test_properties.py:test_client_timeout",
+        "line": 49,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/models/test_requests.py:test_request_generator_content_picklable",
+        "line": 223,
+        "text": "read",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/test_config.py:test_timeout_from_nothing",
+        "line": 116,
+        "text": "read",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/test_wsgi.py:echo_body",
+        "line": 37,
+        "text": "read",
+        "why": "unresolved"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 26,
+    "by": {
+      "httpx/_models.py:Request.read": 21,
+      "outside": 5
+    }
+  },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}

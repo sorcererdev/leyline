@@ -1,0 +1,84 @@
+{
+  "question": "users",
+  "target": "httpx/_models.py:Response.encoding",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_models.py:Response.aiter_text",
+    "httpx/_models.py:Response.iter_text",
+    "httpx/_models.py:Response.text",
+    "tests/client/test_client.py:test_client_decode_text_using_autodetect",
+    "tests/client/test_client.py:test_client_decode_text_using_explicit_encoding",
+    "tests/client/test_client.py:test_get",
+    "tests/models/test_responses.py:test_aread",
+    "tests/models/test_responses.py:test_empty_aread",
+    "tests/models/test_responses.py:test_empty_read",
+    "tests/models/test_responses.py:test_read",
+    "tests/models/test_responses.py:test_response_content_type_encoding",
+    "tests/models/test_responses.py:test_response_decode_text_using_autodetect",
+    "tests/models/test_responses.py:test_response_decode_text_using_explicit_encoding",
+    "tests/models/test_responses.py:test_response_default_to_utf8_encoding",
+    "tests/models/test_responses.py:test_response_fallback_to_utf8_encoding",
+    "tests/models/test_responses.py:test_response_force_encoding",
+    "tests/models/test_responses.py:test_response_force_encoding_after_text_accessed",
+    "tests/models/test_responses.py:test_response_no_charset_with_ascii_content",
+    "tests/models/test_responses.py:test_response_no_charset_with_utf8_content",
+    "tests/models/test_responses.py:test_response_non_text_encoding",
+    "tests/models/test_responses.py:test_response_set_explicit_encoding"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 5,
+    "files": 1,
+    "by_directory": {
+      "httpx": 5
+    },
+    "items": [
+      {
+        "in": "httpx/_models.py:Response.text",
+        "line": 648,
+        "text": "encoding",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_models.py:Response.encoding",
+        "line": 665,
+        "text": "encoding",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_models.py:Response.encoding",
+        "line": 675,
+        "text": "encoding",
+        "why": "on no name"
+      },
+      {
+        "in": "httpx/_models.py:Response.iter_text",
+        "line": 913,
+        "text": "encoding",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_models.py:Response.aiter_text",
+        "line": 1015,
+        "text": "encoding",
+        "why": "no definition read"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 27,
+    "by": {
+      "httpx/_models.py:Headers.encoding": 22,
+      "local": 5
+    }
+  },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}

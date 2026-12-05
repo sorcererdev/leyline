@@ -1,0 +1,135 @@
+{
+  "question": "users",
+  "target": "httpx/_client.py:AsyncClient.get",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "tests/client/test_async_client.py:test_async_mock_transport",
+    "tests/client/test_async_client.py:test_cancellation_during_stream",
+    "tests/client/test_async_client.py:test_client_closed_state_using_implicit_open",
+    "tests/client/test_async_client.py:test_client_closed_state_using_with_block",
+    "tests/client/test_async_client.py:test_get",
+    "tests/client/test_async_client.py:test_get_invalid_url",
+    "tests/client/test_async_client.py:test_mounted_transport",
+    "tests/client/test_async_client.py:test_server_extensions",
+    "tests/client/test_auth.py:test_async_auth",
+    "tests/client/test_auth.py:test_async_auth_history",
+    "tests/client/test_auth.py:test_async_auth_reads_response_body",
+    "tests/client/test_auth.py:test_async_digest_auth_raises_protocol_error_on_malformed_header",
+    "tests/client/test_auth.py:test_auth_disable_per_request",
+    "tests/client/test_auth.py:test_auth_hidden_header",
+    "tests/client/test_auth.py:test_auth_invalid_type",
+    "tests/client/test_auth.py:test_auth_property",
+    "tests/client/test_auth.py:test_basic_auth",
+    "tests/client/test_auth.py:test_basic_auth_in_url",
+    "tests/client/test_auth.py:test_basic_auth_on_session",
+    "tests/client/test_auth.py:test_custom_auth",
+    "tests/client/test_auth.py:test_digest_auth",
+    "tests/client/test_auth.py:test_digest_auth_200_response_including_digest_auth_header",
+    "tests/client/test_auth.py:test_digest_auth_401_response_without_digest_auth_header",
+    "tests/client/test_auth.py:test_digest_auth_incorrect_credentials",
+    "tests/client/test_auth.py:test_digest_auth_no_specified_qop",
+    "tests/client/test_auth.py:test_digest_auth_qop_auth_int_not_implemented",
+    "tests/client/test_auth.py:test_digest_auth_qop_including_spaces_and_auth_returns_auth",
+    "tests/client/test_auth.py:test_digest_auth_qop_must_be_auth_or_auth_int",
+    "tests/client/test_auth.py:test_digest_auth_resets_nonce_count_after_401",
+    "tests/client/test_auth.py:test_digest_auth_returns_no_auth_if_no_digest_header_in_response",
+    "tests/client/test_auth.py:test_digest_auth_reuses_challenge",
+    "tests/client/test_event_hooks.py:test_async_event_hooks",
+    "tests/client/test_event_hooks.py:test_async_event_hooks_raising_exception",
+    "tests/client/test_event_hooks.py:test_async_event_hooks_with_redirect",
+    "tests/client/test_proxies.py:test_async_proxy_close",
+    "tests/client/test_redirects.py:test_async_invalid_redirect",
+    "tests/client/test_redirects.py:test_async_too_many_redirects",
+    "tests/test_asgi.py:test_asgi",
+    "tests/test_asgi.py:test_asgi_exc",
+    "tests/test_asgi.py:test_asgi_exc_after_response",
+    "tests/test_asgi.py:test_asgi_exc_no_raise",
+    "tests/test_asgi.py:test_asgi_headers",
+    "tests/test_asgi.py:test_asgi_raw_path",
+    "tests/test_asgi.py:test_asgi_raw_path_should_not_include_querystring_portion",
+    "tests/test_asgi.py:test_asgi_urlencoded_path",
+    "tests/test_timeouts.py:test_connect_timeout",
+    "tests/test_timeouts.py:test_pool_timeout",
+    "tests/test_timeouts.py:test_read_timeout"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 8,
+    "files": 5,
+    "by_directory": {
+      "tests": 5,
+      "tests/models": 2,
+      "tests/client": 1
+    },
+    "items": [
+      {
+        "in": "tests/client/test_client.py:autodetect",
+        "line": 13,
+        "text": "get",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_responses.py:autodetect",
+        "line": 28,
+        "text": "get",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_whatwg.py",
+        "line": 18,
+        "text": "get",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/test_asgi.py:echo_body",
+        "line": 43,
+        "text": "get",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/test_asgi.py:echo_body",
+        "line": 44,
+        "text": "get",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/test_asgi.py:test_asgi_disconnect_after_response_complete",
+        "line": 199,
+        "text": "get",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/test_asgi.py:test_asgi_disconnect_after_response_complete",
+        "line": 208,
+        "text": "get",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/test_decoders.py:test_text_decoder_with_autodetect",
+        "line": 251,
+        "text": "get",
+        "why": "unresolved"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 127,
+    "by": {
+      "httpx/_client.py:Client.get": 73,
+      "outside": 32,
+      "httpx/_models.py:Headers.get": 11,
+      "httpx/_api.py:get": 6,
+      "httpx/_urls.py:QueryParams.get": 3,
+      "httpx/_models.py:Cookies.get": 2
+    }
+  },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}

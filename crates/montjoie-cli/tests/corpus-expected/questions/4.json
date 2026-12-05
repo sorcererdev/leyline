@@ -1,0 +1,116 @@
+{
+  "question": "users",
+  "target": "httpx/_models.py:Request.content",
+  "at": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+  "answer": [
+    "httpx/_transports/wsgi.py:WSGITransport.handle_request",
+    "tests/client/test_redirects.py:redirects",
+    "tests/models/test_requests.py:test_aread_and_stream_data",
+    "tests/models/test_requests.py:test_cannot_access_streaming_content_without_read",
+    "tests/models/test_requests.py:test_json_encoded_data",
+    "tests/models/test_requests.py:test_read_and_stream_data",
+    "tests/models/test_requests.py:test_url_encoded_data",
+    "tests/test_multipart.py:echo_request_content",
+    "tests/test_multipart.py:test_multipart_encode",
+    "tests/test_multipart.py:test_multipart_encode_files_allows_bytes_content",
+    "tests/test_multipart.py:test_multipart_encode_files_allows_filenames_as_none",
+    "tests/test_multipart.py:test_multipart_encode_files_allows_str_content",
+    "tests/test_multipart.py:test_multipart_encode_files_guesses_correct_content_type",
+    "tests/test_multipart.py:test_multipart_encode_non_seekable_filelike",
+    "tests/test_multipart.py:test_multipart_encode_unicode_file_contents",
+    "tests/test_multipart.py:test_multipart_file_tuple_headers",
+    "tests/test_multipart.py:test_multipart_headers_include_content_type"
+  ],
+  "complete": false,
+  "remainder": {
+    "count": 11,
+    "files": 3,
+    "by_directory": {
+      "tests/models": 8,
+      "httpx": 3
+    },
+    "items": [
+      {
+        "in": "httpx/_models.py:Request.__init__",
+        "line": 391,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "httpx/_models.py:Request.__init__",
+        "line": 409,
+        "text": "content",
+        "why": "no definition read"
+      },
+      {
+        "in": "httpx/_models.py:Request.__init__",
+        "line": 409,
+        "text": "content",
+        "why": "no definition read"
+      },
+      {
+        "in": "tests/models/test_requests.py:test_request_picklable",
+        "line": 186,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_requests.py:test_request_async_streaming_content_picklable",
+        "line": 204,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_requests.py:test_request_async_streaming_content_picklable",
+        "line": 211,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_requests.py:test_request_generator_content_picklable",
+        "line": 221,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_requests.py:test_request_generator_content_picklable",
+        "line": 228,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_responses.py:test_response_picklable",
+        "line": 969,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_responses.py:test_response_async_streaming_picklable",
+        "line": 981,
+        "text": "content",
+        "why": "unresolved"
+      },
+      {
+        "in": "tests/models/test_responses.py:test_response_async_streaming_picklable",
+        "line": 992,
+        "text": "content",
+        "why": "unresolved"
+      }
+    ]
+  },
+  "elsewhere": {
+    "count": 34,
+    "by": {
+      "httpx/_models.py:Response.content": 34
+    }
+  },
+  "implied": [],
+  "within": null,
+  "files_not_read": 0,
+  "files_not_covered": [],
+  "not_covered": [
+    "names not written (getattr, a value bound to another name by assignment)",
+    "calls that reach an override at run time"
+  ],
+  "notes": []
+}
