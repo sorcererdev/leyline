@@ -492,6 +492,8 @@ fn users_of_a_module_is_never_complete() {
     assert_eq!(p.names[m].what, Settled::Unresolved);
     let l = users_of(&p, "m.py");
     assert!(l.remainder.is_empty());
+    assert_eq!(l.files_not_read, 0);
+    assert!(!l.target_not_covered);
     assert!(!l.complete);
 }
 
@@ -643,6 +645,10 @@ fn uses_of_a_target_in_two_parts_joins_both() {
     // The setter's decorator names both parts, and neither is listed.
     let host = &p.names[at(&p, &tree, "m.py", "host", 2) as usize];
     let parts = target(&p, def_id(&p, "m.py:C.host"));
+    assert!(
+        parts.contains(&host.def),
+        "the decorator's name is of a part"
+    );
     assert_eq!(host.what, Settled::Defs(parts));
     for address in ["m.py:C.host", "m.py:C.host#2"] {
         let l = uses_of(&p, address);
@@ -680,6 +686,9 @@ fn reach_finds_the_shortest_chain_through_a_method() {
     let r = reach_of(&p, "m.py:a", "m.py:b");
     let chain = r.chain.expect("a reaches b");
     assert_eq!(addresses(&p, &chain), ["m.py:a", "m.py:C.run", "m.py:b"]);
+    // `a`, `x`, `C.run`, then `y` from `x` before `b` is found from `C.run`; `b`
+    // included.
+    assert_eq!(r.reached, 5);
     assert_eq!(r.unsettled, 0);
     assert!(r.named.is_empty());
     assert!(r.complete);
@@ -756,4 +765,41 @@ fn a_no_with_an_unresolved_name_on_the_way_is_not() {
     let why = Why::Unresolved;
     assert_eq!(r.named, [Unsettled { name, why }]);
     assert!(!r.complete);
+}
+
+#[test]
+fn reach_takes_no_edge_between_the_parts_of_one_definition() {
+    let tree = [(
+        "m.py",
+        "class C:\n    @property\n    def host(self):\n        return 1\n\n    \
+         @host.setter\n    def host(self, v):\n        pass\n\n\
+         def f():\n    f()\n\n\
+         def g():\n    h(1)\n\n\
+         def h(c):\n    return c.host\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("m.py", "host", 2), "m.py:C.host")
+        .refer(At("m.py", "f", 2), "m.py:f")
+        .refer(At("m.py", "h", 1), "m.py:h")
+        .refer(At("m.py", "host", 4), "m.py:C.host");
+    let p = places_all(&tree, &fake);
+    // The setter's decorator is a name of a part, resolved to both parts.
+    let parts = target(&p, def_id(&p, "m.py:C.host"));
+    let host = &p.names[at(&p, &tree, "m.py", "host", 2) as usize];
+    assert!(
+        parts.contains(&host.def),
+        "the decorator's name is of a part"
+    );
+    assert_eq!(host.what, Settled::Defs(parts));
+    let r = reach_of(&p, "m.py:C.host", "m.py:C.host");
+    assert_eq!(r.chain, None);
+    assert_eq!(r.reached, 2);
+    // A function written once that calls itself still reaches itself.
+    let r = reach_of(&p, "m.py:f", "m.py:f");
+    let chain = r.chain.expect("f names itself");
+    assert_eq!(addresses(&p, &chain), ["m.py:f", "m.py:f"]);
+    // Another definition still reaches the parts.
+    let r = reach_of(&p, "m.py:g", "m.py:C.host");
+    let chain = r.chain.expect("g reaches C.host through h");
+    assert_eq!(addresses(&p, &chain), ["m.py:g", "m.py:h", "m.py:C.host"]);
 }

@@ -87,12 +87,15 @@ pub enum Elsewhere {
 /// The three lists of a target, and the answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lists {
-    /// The definitions that write a name resolved to the target; sorted, each once.
+    /// The definitions that write a name resolved to the target; sorted, each once. For
+    /// [`uses`], the definitions the target's names are resolved to, none of its parts.
     pub answer: Vec<DefId>,
     /// For an implied member, the definitions that only write its container's name;
-    /// sorted, none of `answer`.
+    /// sorted, none of `answer`. For [`uses`], the implied members named only together
+    /// with their container.
     pub implied: Vec<DefId>,
-    /// How many places were resolved to the target.
+    /// How many places were resolved to the target. For [`uses`], how many of its names
+    /// put a definition in `answer` or `implied`.
     pub answer_places: u32,
     /// In the order of [`Places::names`].
     pub remainder: Vec<Unsettled>,
@@ -432,13 +435,36 @@ pub struct Reach {
 }
 
 /// Whether `a` reaches `b`. An edge goes from a definition to every definition a name of
-/// it is resolved to; the search is breadth-first from `a`'s definitions, neighbours in
-/// id order, and stops at the first of `b`'s reached by an edge.
+/// it is resolved to, except between the parts of a definition written more than once:
+/// as in [`users`], a part that names another part declares it and does not use it.
+/// The search is breadth-first from `a`'s definitions, neighbours in id order, and stops
+/// at the first of `b`'s reached by an edge.
 pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
+    // Each definition's address without ordinals, as a number, and how many definitions
+    // have each.
+    let mut numbers: BTreeMap<String, usize> = BTreeMap::new();
+    let mut parts: Vec<u32> = Vec::new();
+    let address: Vec<usize> = places
+        .defs
+        .iter()
+        .map(|def| {
+            let next = numbers.len();
+            let n = *numbers
+                .entry(without_ordinals(&def.address))
+                .or_insert(next);
+            if n == parts.len() {
+                parts.push(0);
+            }
+            parts[n] += 1;
+            n
+        })
+        .collect();
     let mut edges: Vec<Vec<DefId>> = vec![Vec::new(); places.defs.len()];
     for name in &places.names {
         if let Settled::Defs(ids) = &name.what {
-            edges[name.def as usize].extend(ids);
+            let from = address[name.def as usize];
+            let taken = |d: DefId| address[d as usize] != from || parts[from] == 1;
+            edges[name.def as usize].extend(ids.iter().copied().filter(|&d| taken(d)));
         }
     }
     for to in &mut edges {
