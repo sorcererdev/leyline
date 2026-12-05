@@ -5,8 +5,9 @@ Design, 3 December 2026. Status: **approved** by the owner on 3 December, then
 passages it names) was **approved** by the owner on 4 December. A second amendment
 (section 16: each item of `changed` and `changes` says what it is and how it changed)
 was **approved** by the owner on 5 December, as the question "should `changed` and
-`changes` list each item's kind"; its detail is the designer's (calls 14 to 16).
-Written in a side session.
+`changes` list each item's kind"; its detail is the designer's (calls 14 to 16). On
+the same day the owner decided that **bar 3 stays on tokens**, with the time reported
+beside it and under no bar. Written in a side session.
 
 ## 1. Why
 
@@ -373,7 +374,9 @@ design claims (6.2).
    (the indexer's types were wrong), each listed.
 3. **Useful.** With the question commands, a model answers the Django exam with **at
    most half the tokens** of the reading-only run, and no more items wrong. Run on
-   both models used so far.
+   both models used so far. (Decided by the owner on 5 December, after the first
+   runs of section 15: the bar stays on tokens, and is not moved for having been seen
+   to be hard. The minutes of each arm are reported beside it, under no bar.)
 4. Reported, no bar: the share of questions complete; the sizes of the three lists by
    question; the share of the true places that are in the answer (18 percent on the
    new key, before the build); the `carried` places; the time of a second query on
@@ -425,6 +428,7 @@ design claims (6.2).
    is the set the exams asked for.
 5. **The two known false entries are removed here** and left as they are in `show`.
 6. **Bar 3 is on tokens at equal accuracy**, since accuracy was level in every exam.
+   The owner kept it so on 5 December, with the time reported.
 7. **The remainder is measured before the build** and can send the design back.
 10. **A value under a name the code binds is not a reference** (6.2), even when the
     name is spelled like the target. The other way, keeping every bare name of that
@@ -499,7 +503,8 @@ nothing above is changed by it.
 reported as a range; wall time beside tokens (at most half of reading, on Django); the
 cheaper model with the commands against the larger model reading; on the questions
 with incomplete answers, no more false items than reading. The arm's prompt says that
-`complete: true` means stop.
+`complete: true` means stop. (5 December: the owner decided the second of these. Wall
+time is reported beside tokens and is no bar. The other three stay proposals.)
 
 **A correction.** Section 13's line "How the tracer for the new key is run" and the
 risk table's "checked with a tracer where possible" are stale, by the design's author:
@@ -546,7 +551,8 @@ the Django exam are `changed`, `origin`, `changes` and `uses` ones, where the ar
 the tool's answer as it was; which of tool and key is right on each has not been
 judged. On the new key the commands saved about a tenth of the tokens. Whether bar 3
 is on tokens, on time or on both is the owner's to decide, with the proposals of
-section 14, before the build of these commands is planned.
+section 14, before the build of these commands is planned. (Decided on 5 December:
+tokens, with the time reported; section 8.)
 
 ## 16. What the first model runs changed (approved 5 December)
 
@@ -583,5 +589,5 @@ The arms have not been run again.
 
 Not changed: the seven commands, the three lists, the bars, `origin`, and what `diff`
 and `lineage` compute. Not settled by this: Q14 and the class inside a top-level `if`,
-which are the engine's and are queued apart; and whether bar 3 is on tokens, on time
-or on both.
+which are the engine's and are queued apart. Whether bar 3 is on tokens, on time or
+on both was open when this was written; the owner decided it the same day (section 8).
