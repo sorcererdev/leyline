@@ -8,6 +8,7 @@ mod home;
 mod index;
 mod meaning;
 mod modules;
+mod places;
 mod positions;
 mod runner;
 mod setup;
@@ -25,6 +26,9 @@ pub use graph::{
 pub use home::{copy_dir, home};
 pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, read_scip};
 pub use meaning::{MEANING_VERSION, meanings};
+pub use places::{
+    PLACES_VERSION, PlacedName, Places, PlacesDef, PlacesFile, Settled, TextId, places,
+};
 pub use positions::{
     FilePositions, ModuleRule, NameAt, POSITIONS_VERSION, Place, Positions, What, positions,
 };

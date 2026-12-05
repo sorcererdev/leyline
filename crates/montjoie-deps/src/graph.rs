@@ -500,7 +500,7 @@ pub(crate) type AliasPairs<'s> = BTreeSet<(&'s [u8], &'s [u8])>;
 /// is accepted because the target of such an alias is a module, trusted anyway, and a
 /// definition other than a module excused this way needs both the indexer to be wrong
 /// and the names to coincide.
-fn alias_pairs<'s>(groups: &[Vec<Range<usize>>], source: &'s [u8]) -> AliasPairs<'s> {
+pub(crate) fn alias_pairs<'s>(groups: &[Vec<Range<usize>>], source: &'s [u8]) -> AliasPairs<'s> {
     let mut pairs = BTreeSet::new();
     for group in groups {
         for (i, a) in group.iter().enumerate() {
@@ -647,7 +647,7 @@ fn file_module_refs(
 }
 
 /// Whether the bytes of `source` just before `start` are `separator`.
-fn after_separator(source: &[u8], start: usize, separator: &[u8]) -> bool {
+pub(crate) fn after_separator(source: &[u8], start: usize, separator: &[u8]) -> bool {
     start
         .checked_sub(separator.len())
         .is_some_and(|from| &source[from..start] == separator)

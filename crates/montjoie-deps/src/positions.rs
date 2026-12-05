@@ -338,7 +338,11 @@ impl Positions {
 
     /// Reads what [`Positions::encode`] wrote.
     pub fn decode(bytes: &[u8]) -> Result<Positions, IndexError> {
-        let mut r = Reader { bytes, at: 0 };
+        let mut r = Reader {
+            bytes,
+            at: 0,
+            of: "positions",
+        };
         let version = r.byte()?;
         if version != ENCODING {
             return Err(IndexError::Unreadable(format!(
@@ -391,7 +395,7 @@ impl Positions {
 }
 
 /// Appends `n` as a LEB128 varint.
-fn put(out: &mut Vec<u8>, mut n: u64) {
+pub(crate) fn put(out: &mut Vec<u8>, mut n: u64) {
     while n >= 0x80 {
         out.push((n as u8 & 0x7f) | 0x80);
         n >>= 7;
@@ -399,7 +403,7 @@ fn put(out: &mut Vec<u8>, mut n: u64) {
     out.push(n as u8);
 }
 
-fn put_str(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn put_str(out: &mut Vec<u8>, s: &str) {
     put(out, s.len() as u64);
     out.extend_from_slice(s.as_bytes());
 }
@@ -409,17 +413,19 @@ fn put_range(out: &mut Vec<u8>, range: &Range<usize>) {
     put(out, range.end as u64);
 }
 
-struct Reader<'b> {
-    bytes: &'b [u8],
-    at: usize,
+/// Reads what [`put`] and [`put_str`] wrote; `of` names what is read in its errors.
+pub(crate) struct Reader<'b> {
+    pub(crate) bytes: &'b [u8],
+    pub(crate) at: usize,
+    pub(crate) of: &'static str,
 }
 
 impl Reader<'_> {
-    fn error(&self, what: &str) -> IndexError {
-        IndexError::Unreadable(format!("positions at byte {}: {what}", self.at))
+    pub(crate) fn error(&self, what: &str) -> IndexError {
+        IndexError::Unreadable(format!("{} at byte {}: {what}", self.of, self.at))
     }
 
-    fn byte(&mut self) -> Result<u8, IndexError> {
+    pub(crate) fn byte(&mut self) -> Result<u8, IndexError> {
         let b = *self
             .bytes
             .get(self.at)
@@ -440,7 +446,7 @@ impl Reader<'_> {
         Err(self.error("a number too long"))
     }
 
-    fn u32(&mut self) -> Result<u32, IndexError> {
+    pub(crate) fn u32(&mut self) -> Result<u32, IndexError> {
         let n = self.varint()?;
         u32::try_from(n).map_err(|_| self.error("a number too large"))
     }
@@ -451,7 +457,7 @@ impl Reader<'_> {
     }
 
     /// A count of items each at least one byte long, so no more than the bytes left.
-    fn count(&mut self) -> Result<usize, IndexError> {
+    pub(crate) fn count(&mut self) -> Result<usize, IndexError> {
         let n = self.usize()?;
         if n > self.bytes.len() - self.at {
             return Err(self.error("a count past the end"));
@@ -463,7 +469,7 @@ impl Reader<'_> {
         Ok(self.usize()?..self.usize()?)
     }
 
-    fn string(&mut self) -> Result<String, IndexError> {
+    pub(crate) fn string(&mut self) -> Result<String, IndexError> {
         let n = self.count()?;
         let bytes = &self.bytes[self.at..self.at + n];
         self.at += n;
