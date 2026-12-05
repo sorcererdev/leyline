@@ -44,6 +44,9 @@ pub struct PlacesFile {
     /// The two texts of each import alias of the file, the lesser id first: every two
     /// distinct texts of one alias node, as the graph trusts them. Sorted, each once.
     pub aliases: Vec<(TextId, TextId)>,
+    /// The file was read with a syntax error: one of its definitions, the module
+    /// included, is partial. It is read as far as it goes.
+    pub partial: bool,
 }
 
 /// A definition of the tree.
@@ -165,6 +168,7 @@ pub fn places(
                 .find(|n| n.path == file.path)
                 .map(|n| n.why.clone()),
             aliases,
+            partial: file.parsed.defs().defs.iter().any(|d| d.partial),
         });
     }
     // The module of each file, by its index among the files given.
@@ -310,6 +314,7 @@ impl Places {
                 put(&mut out, u64::from(a));
                 put(&mut out, u64::from(b));
             }
+            out.push(u8::from(file.partial));
         }
         put(&mut out, self.defs.len() as u64);
         for def in &self.defs {
@@ -389,6 +394,7 @@ impl Places {
                 path,
                 not_covered,
                 aliases,
+                partial: r.flag()?,
             });
         }
         let def_count = r.count()?;

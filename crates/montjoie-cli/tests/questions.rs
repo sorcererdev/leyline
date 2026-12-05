@@ -306,7 +306,8 @@ fn reach_no_with_a_remainder() {
         out.stdout,
         reach_json(&h, "b.py:h -> a.py:f", answer, false, REMAINDER_OF_H)
     );
-    let status = "1 place not settled (--remainder lists it)\n";
+    let status = "1 name not settled on the way, 1 of them might name the target (--remainder lists \
+         those)\n";
     assert_eq!(
         h.run_fake(&["reach", "b.py:h", "a.py:f"], 0).stdout,
         format!("no\n{status}")
@@ -319,6 +320,12 @@ fn reach_no_with_a_remainder() {
     // A "no" with nothing unsettled on the way is complete.
     let out = h.run_fake(&["reach", "a.py:k", "a.py:f"], 0);
     assert_eq!(out.stdout, "no\ncomplete\n");
+    // A name on the way that cannot name the target is counted, and none is listed.
+    let out = h.run_fake(&["reach", "b.py:h", "a.py:k", "--remainder"], 0);
+    assert_eq!(
+        out.stdout,
+        "no\n1 name not settled on the way, none of them a name of the target\n"
+    );
 }
 
 /// The note of `uses` of a target that holds other definitions.
@@ -378,6 +385,35 @@ fn a_target_stands_for_everything_inside_it() {
     let v = parsed(&h.run_fake(&["reach", "m.py:C", "m.py:helper", "--json"], 0));
     assert_eq!(v["answer"]["chain"], json!(["m.py:C.run", "m.py:helper"]));
     assert_eq!(v["notes"], json!([REACH_WHOLE]));
+}
+
+#[test]
+fn a_file_with_a_syntax_error_is_counted_as_not_read() {
+    let tree = [
+        ("a.py", "def g():\n    pass\n\ndef h():\n    pass\n"),
+        ("p.py", "from a import g\n\ndef f():\n    g()\n\nx = (\n"),
+    ];
+    let index = FakeIndex::new(python(), &tree)
+        .refer(At("p.py", "a", 1), "a.py")
+        .refer(At("p.py", "g", 2), "a.py:g");
+    let mut h = History::new();
+    commit(&mut h, &tree, index);
+    let v = parsed(&h.run_fake(&["reach", "p.py:f", "a.py:h", "--json"], 0));
+    assert_eq!(v["answer"]["answer"], json!("no"));
+    assert_eq!(v["files_not_read"], json!(1));
+    assert_eq!(v["complete"], json!(false));
+    assert_eq!(
+        h.run_fake(&["reach", "p.py:f", "a.py:h"], 0).stdout,
+        "no\n1 file not read\n"
+    );
+    for args in [&["users", "a.py:g"][..], &["uses", "p.py:f"][..]] {
+        let v = parsed(&h.run_fake(&[args, &["--json"]].concat(), 0));
+        assert_eq!(v["files_not_read"], json!(1), "{args:?}");
+        assert_eq!(v["complete"], json!(false), "{args:?}");
+    }
+    let v = parsed(&h.run_fake(&["users", "a.py:g", "a.py", "--json"], 0));
+    assert_eq!(v["files_not_read"], json!(0));
+    assert_eq!(v["complete"], json!(true));
 }
 
 /// `lib/a.py:f` is written in `app/x.py`, resolved; in `app/sub/y.py` and in
@@ -1120,6 +1156,52 @@ fn changed_under_a_path_takes_either_address() {
             after_progress(&out),
             "montjoie: no file read at HEAD~1 or HEAD matches nowhere\n"
         );
+    }
+}
+
+#[test]
+fn a_path_is_written_from_the_root_and_the_root_is_no_path() {
+    let mut h = History::new();
+    h.write("lib/a.py", "def f():\n    return 1\n")
+        .write("b.py", "def g():\n    return 1\n");
+    h.commit("first");
+    h.write("lib/a.py", "def f():\n    return 2\n");
+    h.commit("second");
+    // An absolute path typed reaches no output.
+    let dir = h.r.path().join("lib");
+    let out = h.run(&["changed", "HEAD~1", "HEAD", dir.to_str().unwrap(), "--json"]);
+    let root = h.r.path().to_str().unwrap().to_string();
+    let canonical = h.r.path().canonicalize().unwrap();
+    for absolute in [root.as_str(), canonical.to_str().unwrap()] {
+        assert!(!out.stdout.contains(absolute), "{}", out.stdout);
+    }
+    let v = parsed(&out);
+    assert_eq!(v["target"], json!("lib HEAD~1..HEAD"));
+    assert_eq!(v["within"], json!("lib"));
+    assert_eq!(v["notes"].as_array().unwrap().len(), CHANGED_NOTES.len());
+    // The root is as no path.
+    for args in [&["--json"][..], &[][..]] {
+        let with = |path: &[&str]| {
+            let mut all = vec!["changed", "HEAD~1", "HEAD"];
+            all.extend(path);
+            all.extend(args);
+            h.run(&all).stdout
+        };
+        assert_eq!(with(&["."]), with(&[]));
+    }
+}
+
+#[test]
+fn users_under_the_root_is_users_without_a_path() {
+    let h = spread();
+    for args in [&["--json"][..], &[][..]] {
+        let with = |path: &[&str]| {
+            let mut all = vec!["users", "lib/a.py:f"];
+            all.extend(path);
+            all.extend(args);
+            h.run_fake(&all, 0).stdout
+        };
+        assert_eq!(with(&["."]), with(&[]));
     }
 }
 

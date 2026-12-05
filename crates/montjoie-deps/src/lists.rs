@@ -102,7 +102,9 @@ pub struct Lists {
     /// How many places resolved to each other thing: largest first, then a definition
     /// by its address, then `Local`, then `Outside`.
     pub elsewhere: Vec<(Elsewhere, u32)>,
-    /// How many of the files not read count.
+    /// How many of the files not read count, with the files read with a syntax error
+    /// ([`PlacesFile::partial`](crate::PlacesFile::partial)) that count. For [`uses`],
+    /// the files read with a syntax error that hold a definition whose names it reads.
     pub files_not_read: u32,
     /// A definition of the target is in a file the indexer was not shown.
     pub target_not_covered: bool,
@@ -369,7 +371,13 @@ pub fn users(places: &Places, target: &[DefId], inside: &dyn Fn(&str) -> bool) -
         writers.retain(|d, _| !target.contains(d));
     }
     let (answer, implied): (Vec<_>, Vec<_>) = writers.into_iter().partition(|&(_, w)| w);
-    let files_not_read = places.unread.iter().filter(|path| inside(path)).count() as u32;
+    let partial = places
+        .files
+        .iter()
+        .filter(|f| f.partial && inside(&f.path))
+        .count();
+    let files_not_read =
+        (places.unread.iter().filter(|path| inside(path)).count() + partial) as u32;
     let target_not_covered = not_covered(places, target);
     // A module's own name is the empty text: no place is spelled like it, so the places
     // that write its name are in no list.
@@ -428,7 +436,8 @@ fn marks(places: &Places, ids: &[DefId]) -> Vec<bool> {
 /// whole writes ([`whole`]). Nothing of the whole is listed. A module is listed like any
 /// definition.
 pub fn uses(places: &Places, target: &[DefId]) -> Lists {
-    let inside = marks(places, &whole(places, target));
+    let whole = whole(places, target);
+    let inside = marks(places, &whole);
     let mut answer_places = 0;
     let mut remainder = Vec::new();
     let mut counts: BTreeMap<Elsewhere, u32> = BTreeMap::new();
@@ -462,16 +471,27 @@ pub fn uses(places: &Places, target: &[DefId]) -> Lists {
     }
     let (answer, implied): (Vec<_>, Vec<_>) = named.into_iter().partition(|&(_, w)| w);
     let target_not_covered = not_covered(places, target);
+    let files_not_read = partial_files(places, &whole);
     Lists {
         answer: answer.into_iter().map(|(d, _)| d).collect(),
         implied: implied.into_iter().map(|(d, _)| d).collect(),
         answer_places,
-        complete: remainder.is_empty() && !target_not_covered,
+        complete: remainder.is_empty() && files_not_read == 0 && !target_not_covered,
         remainder,
         elsewhere: ranked(places, counts),
-        files_not_read: 0,
+        files_not_read,
         target_not_covered,
     }
+}
+
+/// How many files read with a syntax error hold one of `defs`.
+fn partial_files(places: &Places, defs: &[DefId]) -> u32 {
+    let files: BTreeSet<u32> = defs
+        .iter()
+        .map(|&d| places.defs[d as usize].file)
+        .filter(|&f| places.files[f as usize].partial)
+        .collect();
+    files.len() as u32
 }
 
 /// Whether one definition reaches another, through the definitions each names.
@@ -489,7 +509,11 @@ pub struct Reach {
     /// Of those, the ones that might refer to `b` or to a definition inside it, each
     /// taken as its own target ([`candidates`]), in the order of [`Places::names`].
     pub named: Vec<Unsettled>,
-    /// There is a chain, or no name on the way is unsettled.
+    /// Without a chain, the files read with a syntax error that hold a definition
+    /// reached; else 0.
+    pub files_not_read: u32,
+    /// There is a chain, or no name on the way is unsettled and no file that holds a
+    /// definition reached was read with a syntax error.
     pub complete: bool,
 }
 
@@ -559,6 +583,7 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
                     reached,
                     unsettled: 0,
                     named: Vec::new(),
+                    files_not_read: 0,
                     complete: true,
                 };
             }
@@ -595,11 +620,16 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
             why,
         })
         .collect();
+    let seen: Vec<DefId> = (0..places.defs.len() as DefId)
+        .filter(|&d| seen[d as usize])
+        .collect();
+    let files_not_read = partial_files(places, &seen);
     Reach {
         chain: None,
         reached,
         unsettled,
         named,
-        complete: unsettled == 0,
+        files_not_read,
+        complete: unsettled == 0 && files_not_read == 0,
     }
 }

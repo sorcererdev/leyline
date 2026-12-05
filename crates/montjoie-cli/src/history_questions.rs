@@ -183,7 +183,11 @@ pub fn changed(
     path: Option<&str>,
     as_json: bool,
 ) -> Result<String, Failure> {
-    let under = path.map(|p| repo_path(env, p)).transpose()?;
+    // The root is as no path.
+    let under = path
+        .map(|p| repo_path(env, p))
+        .transpose()?
+        .filter(|u| !u.is_empty());
     let from = env.repo.resolve(a)?;
     let to = env.repo.resolve(b)?;
     let mut store = env.open_store()?;
@@ -193,7 +197,7 @@ pub fn changed(
         language_files(&env.repo, &from, &env.options)?,
         language_files(&env.repo, &to, &env.options)?,
     );
-    if let Some(path) = path
+    if let (Some(path), Some(_)) = (path, &under)
         && !files_a
             .files
             .iter()
@@ -240,8 +244,9 @@ pub fn changed(
     // Stable: two items of one address stay in the order of the lists.
     items.sort_by(|x, y| x.address.cmp(&y.address));
 
-    let target = match path {
-        Some(path) => format!("{path} {a}..{b}"),
+    // The path from the root, never as typed.
+    let target = match &under {
+        Some(under) => format!("{under} {a}..{b}"),
         None => format!("{a}..{b}"),
     };
     let mut body = String::new();

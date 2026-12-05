@@ -202,7 +202,8 @@ pub fn text<T>(answer: &Answer<T>, body: &str, remainder: bool) -> String {
 }
 
 /// The last line of an answer's text: `complete`, or how many places were not settled
-/// (for `changes` and `origin`, how many steps are guesses), left out when there is
+/// (for `changes` and `origin`, how many steps are guesses; for `reach`, how many names
+/// on the way and how many of them might name the target), left out when there is
 /// none and something else is said; then, each when it applies, how many places
 /// resolved to something else, how many files were not read, that the target's file is
 /// not covered, and that the history is shallow. After `complete` the first of these is
@@ -244,6 +245,20 @@ pub fn status_line<T, I>(answer: &Answer<T, I>) -> String {
         (0, _) if !parts.is_empty() => None,
         (1, "changes" | "origin") => Some("1 step is a guess".to_string()),
         (n, "changes" | "origin") => Some(format!("{n} steps are guesses")),
+        // `reach` lists only the names on the way that might name the target.
+        (n, "reach") => {
+            let names = match n {
+                1 => "1 name".to_string(),
+                n => format!("{n} names"),
+            };
+            Some(match answer.remainder.listed {
+                0 => format!("{names} not settled on the way, none of them a name of the target"),
+                k => format!(
+                    "{names} not settled on the way, {k} of them might name the target \
+                     (--remainder lists those)"
+                ),
+            })
+        }
         (1, _) => Some("1 place not settled (--remainder lists it)".to_string()),
         (n, _) => Some(format!("{n} places not settled (--remainder lists them)")),
     };
@@ -339,6 +354,49 @@ mod tests {
         a.question = "origin";
         a.shallow = true;
         assert_eq!(status_line(&a), "the history is shallow");
+    }
+
+    /// `reach` counts the names on the way, and of them those that might name the
+    /// target, all of them however many are listed.
+    #[test]
+    fn the_status_line_of_reach() {
+        let item = || Item {
+            in_def: "a.x:f".to_string(),
+            line: 1,
+            text: "g".to_string(),
+            why: "unresolved",
+        };
+        let reach = |unsettled: u32, named: usize| {
+            let mut a = answer(false, unsettled, 0, 0);
+            a.question = "reach";
+            let places = (0..named).map(|_| (item(), "a.x")).collect();
+            a.remainder = Remainder::new(unsettled, places, false);
+            status_line(&a)
+        };
+        assert_eq!(
+            reach(2, 1),
+            "2 names not settled on the way, 1 of them might name the target (--remainder \
+             lists those)"
+        );
+        assert_eq!(
+            reach(1, 0),
+            "1 name not settled on the way, none of them a name of the target"
+        );
+        assert_eq!(
+            reach(3, 0),
+            "3 names not settled on the way, none of them a name of the target"
+        );
+        assert_eq!(
+            reach(1, 1),
+            "1 name not settled on the way, 1 of them might name the target (--remainder \
+             lists those)"
+        );
+        // The whole number, also past the limit of the items.
+        assert_eq!(
+            reach(80, 60),
+            "80 names not settled on the way, 60 of them might name the target (--remainder \
+             lists those)"
+        );
     }
 
     #[test]

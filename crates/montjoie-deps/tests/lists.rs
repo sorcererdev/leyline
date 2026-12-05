@@ -1029,6 +1029,60 @@ fn reach_names_what_might_name_a_definition_inside_the_target() {
     assert!(!r.complete);
 }
 
+/// `p.py` ends with a syntax error outside every definition; its `f` calls `a.py:g`.
+const PARTIAL: [(&str, &str); 2] = [
+    ("a.py", "def g():\n    pass\n\ndef h():\n    pass\n"),
+    ("p.py", "from a import g\n\ndef f():\n    g()\n\nx = (\n"),
+];
+
+fn partial() -> Places {
+    let fake = FakeIndex::new(python(), &PARTIAL).refer(At("p.py", "g", 2), "a.py:g");
+    places_all(&PARTIAL, &fake)
+}
+
+#[test]
+fn a_file_read_with_a_syntax_error_counts_as_not_read() {
+    let p = partial();
+    let flags: Vec<(&str, bool)> = p
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.partial))
+        .collect();
+    assert_eq!(flags, [("a.py", false), ("p.py", true)]);
+    // `users`: inside the path, it is not read; outside, it does not count.
+    let l = users_of(&p, "a.py:g");
+    assert_eq!(addresses(&p, &l.answer), ["p.py:f"]);
+    assert!(l.remainder.is_empty());
+    assert_eq!(l.files_not_read, 1);
+    assert!(!l.complete);
+    let l = users_within(&p, "a.py:g", &|path| path == "a.py");
+    assert_eq!(l.files_not_read, 0);
+    assert!(l.complete);
+    // `uses` of a definition in it.
+    let l = uses_of(&p, "p.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["a.py:g"]);
+    assert!(l.remainder.is_empty());
+    assert_eq!(l.files_not_read, 1);
+    assert!(!l.complete);
+    let l = uses_of(&p, "a.py:g");
+    assert_eq!(l.files_not_read, 0);
+    assert!(l.complete);
+    // A "no" through it.
+    let r = reach_of(&p, "p.py:f", "a.py:h");
+    assert_eq!(r.chain, None);
+    assert_eq!(r.unsettled, 0);
+    assert_eq!(r.files_not_read, 1);
+    assert!(!r.complete);
+    // A "no" that does not reach it, and a chain through it, are complete.
+    let r = reach_of(&p, "a.py:g", "a.py:h");
+    assert_eq!(r.files_not_read, 0);
+    assert!(r.complete);
+    let r = reach_of(&p, "p.py:f", "a.py:g");
+    assert!(r.chain.is_some());
+    assert_eq!(r.files_not_read, 0);
+    assert!(r.complete);
+}
+
 #[test]
 fn ordinals_are_removed_wherever_they_are() {
     assert_eq!(without_ordinals("a.x:C#2.f#3"), "a.x:C.f");

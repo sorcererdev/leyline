@@ -250,6 +250,19 @@ fn full() -> Places {
 }
 
 #[test]
+fn a_file_with_a_syntax_error_is_marked_and_the_mark_is_kept() {
+    let tree = [
+        ("a.py", "def f():\n    pass\n"),
+        ("b.py", "def g():\n    pass\n\nx = (\n"),
+        ("c.py", "def h(:\n    pass\n"),
+    ];
+    let p = places_all(&tree, &FakeIndex::new(python(), &tree));
+    let flags: Vec<bool> = p.files.iter().map(|f| f.partial).collect();
+    assert_eq!(flags, [false, true, true]);
+    assert_eq!(Places::decode(&p.encode()).expect("readable"), p);
+}
+
+#[test]
 fn the_encoding_round_trips_and_is_deterministic() {
     let p = full();
     assert_eq!(p.unread, ["c.py", "z.py"]);

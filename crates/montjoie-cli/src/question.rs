@@ -272,7 +272,11 @@ fn users_of(
             ),
         });
     }
-    let under = path.map(|p| repo_path(env, p)).transpose()?;
+    // The root is as no path.
+    let under = path
+        .map(|p| repo_path(env, p))
+        .transpose()?
+        .filter(|u| !u.is_empty());
     if let (Some(path), Some(under)) = (path, &under)
         && !places.files.iter().any(|f| within(&f.path, under))
     {
@@ -451,6 +455,7 @@ fn reach_between(tables: &[Places], a: Found, b: Found) -> (Reach, Vec<String>) 
             reached: searched.reached,
             unsettled: 0,
             named: Vec::new(),
+            files_not_read: 0,
             complete: true,
         };
         return (r, vec![ACROSS.to_string()]);
@@ -500,7 +505,7 @@ fn reach_of(
         elsewhere: Elsewhere::none(),
         implied: Vec::new(),
         within: None,
-        files_not_read: 0,
+        files_not_read: r.files_not_read,
         files_not_covered: files_not_covered(places),
         not_covered: NOT_COVERED,
         notes,
@@ -553,6 +558,7 @@ mod tests {
                 path: path.to_string(),
                 not_covered: None,
                 aliases: Vec::new(),
+                partial: false,
             }],
             defs: vec![def("", None), def("f", Some(0)), def("g", Some(0))],
             names: vec![
