@@ -878,8 +878,8 @@ example, with two of its four families shown:
 
 ## `montjoie users TARGET [PATH]`, `montjoie uses TARGET`, `montjoie reach A B`
 
-Each also takes `[--at REV] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
---json`. The three questions answer from the table of every name of the revision, each
+Each also takes `[--at REV] [--json] [--all] [--remainder] [--fresh]
+[--indexer-budget SECONDS]`. The three questions answer from the table of every name of the revision, each
 with its place and what it was resolved to, built from the dependency half and kept
 beside it: `users` lists the definitions that use `TARGET`, `uses` those `TARGET` uses,
 and `reach` says whether `A` reaches `B` through the definitions each uses. An answer
@@ -992,6 +992,10 @@ Every answer has this shape, keys in this order:
     called is not known` (`uses` with `implied` not empty);
   - `the target's file is not covered by the dependency half`;
   - `only files under PATH` (`users` with a `PATH`, from the root).
+  - `the two are in different languages: the dependency half follows no name from one
+    to the other` (`reach` of `A` and `B` found in two languages: the answer is `no`
+    and complete, `reached` is as the search from `A` gives it, and `remainder` is
+    empty).
 
 The text output is the answer, one address a line (`-` alone when it is empty); then,
 when `implied` is not empty, a line `implied:` and its addresses, two spaces in; for
@@ -1001,8 +1005,9 @@ when `implied` is not empty, a line `implied:` and its addresses, two spaces in;
 complete: `complete`, or `N places not settled (--remainder lists them)` (`1 place not
 settled (--remainder lists it)`); then, each after `; ` when not zero, `M resolved to
 other definitions of that name` (`users` and `reach`) or `M names are locals or outside
-the repository` (`uses`), `K files not read` (`1 file not read`), and `the target's file
-is not covered by the dependency half`. After `complete` the first of these is in
+the repository` (`uses`; `1 name is a local or outside the repository`), `K files not
+read` (`1 file not read`), and `the target's file is not covered by the dependency
+half`. After `complete` the first of these is in
 parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
 is not complete with every place settled starts with the first of these instead.
 

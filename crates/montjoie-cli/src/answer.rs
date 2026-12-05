@@ -41,6 +41,10 @@ pub struct Answer<T> {
     pub files_not_covered: Vec<NotCoveredJson>,
     pub not_covered: [&'static str; 2],
     pub notes: Vec<String>,
+    /// A definition of the target is in a file the indexer was not shown: the status
+    /// line says so. Set together with the note [`TARGET_NOT_COVERED`].
+    #[serde(skip)]
+    pub target_not_covered: bool,
 }
 
 /// The places the engine did not settle.
@@ -133,24 +137,6 @@ impl Serialize for Counts {
     }
 }
 
-/// `address` with every `#<digits>` removed: the address of a definition however many
-/// times it is written.
-pub fn without_ordinals(address: &str) -> String {
-    let mut out = String::with_capacity(address.len());
-    let mut rest = address;
-    while let Some(i) = rest.find('#') {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 1..];
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            out.push('#');
-        }
-        rest = &after[digits..];
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Addresses one a line, `-` alone when there is none.
 pub fn lines(addresses: &[String]) -> String {
     if addresses.is_empty() {
@@ -201,6 +187,7 @@ pub fn status_line<T>(answer: &Answer<T>) -> String {
     let mut parts: Vec<String> = Vec::new();
     match (answer.elsewhere.count, answer.question) {
         (0, _) => {}
+        (1, "uses") => parts.push("1 name is a local or outside the repository".to_string()),
         (m, "uses") => parts.push(format!("{m} names are locals or outside the repository")),
         (m, _) => parts.push(format!("{m} resolved to other definitions of that name")),
     }
@@ -209,7 +196,7 @@ pub fn status_line<T>(answer: &Answer<T>) -> String {
         1 => parts.push("1 file not read".to_string()),
         k => parts.push(format!("{k} files not read")),
     }
-    if answer.notes.iter().any(|n| n == TARGET_NOT_COVERED) {
+    if answer.target_not_covered {
         parts.push(TARGET_NOT_COVERED.to_string());
     }
     if answer.complete {
@@ -256,6 +243,7 @@ mod tests {
             files_not_covered: Vec::new(),
             not_covered: NOT_COVERED,
             notes: Vec::new(),
+            target_not_covered: false,
         }
     }
 
@@ -277,7 +265,7 @@ mod tests {
         );
         let mut a = answer(false, 2, 3, 4);
         a.question = "uses";
-        a.notes.push(TARGET_NOT_COVERED.to_string());
+        a.target_not_covered = true;
         assert_eq!(
             status_line(&a),
             "2 places not settled (--remainder lists them); 3 names are locals or outside \
@@ -287,13 +275,28 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_not_complete_with_nothing_unsettled_says_why() {
-        assert_eq!(status_line(&answer(false, 0, 0, 2)), "2 files not read");
+    fn one_name_is_singular() {
+        let mut a = answer(true, 0, 1, 0);
+        a.question = "uses";
+        assert_eq!(
+            status_line(&a),
+            "complete (1 name is a local or outside the repository)"
+        );
+    }
+
+    /// The status line follows the field, not the notes.
+    #[test]
+    fn the_target_not_covered_is_a_field() {
+        let mut a = answer(false, 1, 0, 0);
+        a.notes.push(TARGET_NOT_COVERED.to_string());
+        assert_eq!(
+            status_line(&a),
+            "1 place not settled (--remainder lists it)"
+        );
     }
 
     #[test]
-    fn ordinals_are_removed_wherever_they_are() {
-        assert_eq!(without_ordinals("a.x:C#2.f#3"), "a.x:C.f");
-        assert_eq!(without_ordinals("a#b.x:f#"), "a#b.x:f#");
+    fn an_answer_not_complete_with_nothing_unsettled_says_why() {
+        assert_eq!(status_line(&answer(false, 0, 0, 2)), "2 files not read");
     }
 }

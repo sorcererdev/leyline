@@ -7,7 +7,7 @@ mod common;
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{
     DefId, Elsewhere, Lists, NotCovered, Places, Reach, Settled, Unsettled, Why, candidates, reach,
-    target, users, uses,
+    target, users, uses, without_ordinals,
 };
 
 use common::{def_id, graph_and_places, name_index, places_all, python};
@@ -802,4 +802,11 @@ fn reach_takes_no_edge_between_the_parts_of_one_definition() {
     let r = reach_of(&p, "m.py:g", "m.py:C.host");
     let chain = r.chain.expect("g reaches C.host through h");
     assert_eq!(addresses(&p, &chain), ["m.py:g", "m.py:h", "m.py:C.host"]);
+}
+
+#[test]
+fn ordinals_are_removed_wherever_they_are() {
+    assert_eq!(without_ordinals("a.x:C#2.f#3"), "a.x:C.f");
+    // A `#` with no digit after it is kept.
+    assert_eq!(without_ordinals("a#b.x:f#"), "a#b.x:f#");
 }

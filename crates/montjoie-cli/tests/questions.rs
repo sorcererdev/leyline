@@ -633,3 +633,49 @@ fn a_target_that_is_not_one() {
     let v = parsed(&h.run_fake(&["reach", "b.py", "a.py:f", "--json"], 0));
     assert_eq!(v["target"], json!("b.py -> a.py:f"));
 }
+
+/// `C.host` is a property and its setter, two parts of one definition; `use` writes the
+/// first and `use2` the second. `D.host` is another definition of that name.
+const PARTS: [(&str, &str); 1] = [(
+    "m.py",
+    "class C:\n    @property\n    def host(self):\n        return 1\n\n    \
+     @host.setter\n    def host(self, v):\n        pass\n\n\
+     class D:\n    def host(self):\n        return 2\n\n\
+     def use(a):\n    return a.host\n\n\
+     def use2(b):\n    return b.host\n",
+)];
+
+fn parts() -> History {
+    let index = FakeIndex::new(python(), &PARTS)
+        .refer(At("m.py", "host", 5), "m.py:C.host")
+        .refer(At("m.py", "host", 6), "m.py:C.host#2");
+    let mut h = History::new();
+    commit(&mut h, &PARTS, index);
+    h
+}
+
+/// The places resolve to `C.host` written twice, and its address is one key without its
+/// ordinal. (The fake index gives both parts one symbol, so every place resolves to both;
+/// two parts counted apart and added together are checked in `question.rs`.)
+#[test]
+fn two_parts_are_one_key_of_elsewhere() {
+    let h = parts();
+    let v = parsed(&h.run_fake(&["users", "m.py:D.host", "--json"], 0));
+    assert_eq!(v["answer"], json!([]));
+    assert_eq!(
+        v["elsewhere"],
+        json!({ "count": 2, "by": { "m.py:C.host": 2 } })
+    );
+    assert_eq!(v["complete"], json!(true));
+}
+
+#[test]
+fn a_target_with_an_ordinal_is_the_whole_definition() {
+    let h = parts();
+    let whole = h.run_fake(&["users", "m.py:C.host", "--json"], 0).stdout;
+    let second = h.run_fake(&["users", "m.py:C.host#2", "--json"], 0).stdout;
+    assert_eq!(second, whole);
+    let v: Value = serde_json::from_str(&second).unwrap();
+    assert_eq!(v["target"], json!("m.py:C.host"));
+    assert_eq!(v["answer"], json!(["m.py:use", "m.py:use2"]));
+}

@@ -119,8 +119,9 @@ pub fn target(places: &Places, id: DefId) -> Vec<DefId> {
         .collect()
 }
 
-/// `address` with every `#<digits>` removed.
-fn without_ordinals(address: &str) -> String {
+/// `address` with every `#<digits>` removed: the address of a definition however many
+/// times it is written.
+pub fn without_ordinals(address: &str) -> String {
     let mut out = String::with_capacity(address.len());
     let mut rest = address;
     while let Some(i) = rest.find('#') {

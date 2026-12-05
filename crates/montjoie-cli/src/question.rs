@@ -5,14 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_deps::{
-    DefId, Elsewhere as To, Lists, Places, Unsettled, config_of, reach, target, users, uses,
+    DefId, Elsewhere as To, Lists, Places, Reach, Unsettled, config_of, reach, target, users, uses,
+    without_ordinals,
 };
 use montjoie_history::{CommitId, defs_at, index_tree};
 use montjoie_lang::{address, by_name};
 
 use crate::answer::{
     Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
-    without_ordinals,
 };
 use crate::defs::{repo_path, within};
 use crate::deps::{
@@ -25,6 +25,9 @@ use crate::{Env, Failure};
 /// The note of `users` of an implied member.
 const IMPLIED_USERS: &str = "implied lists the definitions that write the name of the target's \
                              container; which of them call it is not known";
+/// The note of `reach` between definitions of two languages.
+const ACROSS: &str = "the two are in different languages: the dependency half follows no \
+                      name from one to the other";
 /// The note of `uses` with something implied.
 const IMPLIED_USES: &str = "implied lists the members a mention of their container implies; \
                             whether it is called is not known";
@@ -395,6 +398,7 @@ fn answer(
         files_not_covered: files_not_covered(places),
         not_covered: NOT_COVERED,
         notes,
+        target_not_covered: lists.target_not_covered,
     }
 }
 
@@ -418,8 +422,40 @@ struct ReachAnswer {
     reached: u32,
 }
 
-/// Whether the definition `a` reaches `b`. Two definitions of different tables are
-/// joined by no chain.
+/// Whether the definition `a` reaches `b`, searched in the table of `a`, and the notes
+/// of the answer. Two definitions of different tables, so of two languages, are joined
+/// by no chain whatever the names on the way: the answer is a complete `no`, with
+/// `reached` as the search from `a` gives it and a note that says why.
+fn reach_between(tables: &[Places], a: Found, b: Found) -> (Reach, Vec<String>) {
+    let places = &tables[a.table];
+    let from = target(places, a.def);
+    if a.table != b.table {
+        let searched = reach(places, &from, &[]);
+        let r = Reach {
+            chain: None,
+            reached: searched.reached,
+            unsettled: 0,
+            named: Vec::new(),
+            complete: true,
+        };
+        return (r, vec![ACROSS.to_string()]);
+    }
+    (reach(places, &from, &target(places, b.def)), Vec::new())
+}
+
+/// The addresses of `chain`, without ordinals, consecutive equal ones once.
+fn chain_addresses(places: &Places, chain: &[DefId]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for &d in chain {
+        let address = without_ordinals(&places.defs[d as usize].address);
+        if out.last() != Some(&address) {
+            out.push(address);
+        }
+    }
+    out
+}
+
+/// Whether the definition `a` reaches `b`, as [`reach_between`] says.
 fn reach_of(
     tables: &[Places],
     a: Found,
@@ -428,18 +464,8 @@ fn reach_of(
     asked: &Asked,
 ) -> Result<String, Failure> {
     let places = &tables[a.table];
-    let to = match a.table == b.table {
-        true => target(places, b.def),
-        false => Vec::new(),
-    };
-    let r = reach(places, &target(places, a.def), &to);
-    let mut chain: Vec<String> = Vec::new();
-    for &d in r.chain.iter().flatten() {
-        let address = without_ordinals(&places.defs[d as usize].address);
-        if chain.last() != Some(&address) {
-            chain.push(address);
-        }
-    }
+    let (r, notes) = reach_between(tables, a, b);
+    let chain = chain_addresses(places, r.chain.as_deref().unwrap_or_default());
     let address = |f: Found| without_ordinals(&tables[f.table].defs[f.def as usize].address);
     let answer = Answer {
         question: "reach",
@@ -458,7 +484,8 @@ fn reach_of(
         files_not_read: 0,
         files_not_covered: files_not_covered(places),
         not_covered: NOT_COVERED,
-        notes: Vec::new(),
+        notes,
+        target_not_covered: false,
     };
     if asked.json {
         return Ok(json(&answer)?);
@@ -471,4 +498,106 @@ fn reach_of(
         _ => "no\n".to_string(),
     };
     Ok(text(&answer, &body, asked.remainder))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use montjoie_deps::{PlacedName, PlacesDef, PlacesFile, Settled};
+
+    /// A table of one file, `path`, with a module and the functions `f` and `g`; `f`
+    /// writes `g`, resolved, and a name that is not settled.
+    fn table(path: &str) -> Places {
+        let def = |name: &str, container: Option<DefId>| PlacesDef {
+            address: match name {
+                "" => path.to_string(),
+                name => format!("{path}:{name}"),
+            },
+            file: 0,
+            container,
+            own: 0,
+            implied: false,
+        };
+        let name = |line: u32, what: Settled| PlacedName {
+            def: 1,
+            line,
+            start: line * 10,
+            text: 0,
+            bare: true,
+            follows: None,
+            what,
+        };
+        Places {
+            texts: vec![String::new()],
+            files: vec![PlacesFile {
+                path: path.to_string(),
+                not_covered: None,
+                aliases: Vec::new(),
+            }],
+            defs: vec![def("", None), def("f", Some(0)), def("g", Some(0))],
+            names: vec![
+                name(2, Settled::Defs(vec![2])),
+                name(3, Settled::Unresolved),
+            ],
+            unread: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn reach_across_two_tables_is_a_complete_no() {
+        let tables = [table("a.x"), table("b.y")];
+        let a = Found { table: 0, def: 1 };
+        let (r, notes) = reach_between(&tables, a, Found { table: 1, def: 2 });
+        assert_eq!(r.chain, None);
+        // `f` and the `g` it writes.
+        assert_eq!(r.reached, 2);
+        assert_eq!(r.unsettled, 0);
+        assert!(r.named.is_empty());
+        assert!(r.complete);
+        assert_eq!(
+            notes,
+            [
+                "the two are in different languages: the dependency half follows no name from \
+              one to the other"
+            ]
+        );
+        // In one table, the search as `reach` makes it, and no note.
+        let (r, notes) = reach_between(&tables, a, Found { table: 0, def: 2 });
+        assert_eq!(r.chain, Some(vec![1, 2]));
+        assert!(notes.is_empty());
+    }
+
+    /// The fake index gives the parts of one definition one symbol, so a place resolves
+    /// to both and is counted under the first: the merging of two parts' counts is
+    /// checked here, with the order it gives.
+    #[test]
+    fn two_parts_are_one_key_with_their_counts_added() {
+        let mut places = table("a.x");
+        places.defs[2].address = "a.x:f#2".to_string();
+        let lists = Lists {
+            answer: Vec::new(),
+            implied: Vec::new(),
+            answer_places: 0,
+            remainder: Vec::new(),
+            elsewhere: vec![(To::Outside, 4), (To::Def(1), 3), (To::Def(2), 2)],
+            files_not_read: 0,
+            target_not_covered: false,
+            complete: true,
+        };
+        let e = elsewhere(&places, &lists);
+        assert_eq!(e.count, 9);
+        assert_eq!(
+            e.by.0,
+            [("a.x:f".to_string(), 5), ("outside".to_string(), 4)]
+        );
+    }
+
+    /// From the command line no chain holds two equal addresses in a row, since `reach`
+    /// takes no edge between the parts of one definition; the rule is checked here.
+    #[test]
+    fn consecutive_equal_addresses_are_written_once() {
+        let mut places = table("a.x");
+        places.defs[2].address = "a.x:f#2".to_string();
+        assert_eq!(chain_addresses(&places, &[0, 1, 2, 1]), ["a.x", "a.x:f"]);
+    }
 }
