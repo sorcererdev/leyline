@@ -623,11 +623,12 @@ fn uses_lists_what_each_name_resolved_to() {
     let why = Why::Unresolved;
     assert_eq!(l.remainder, [Unsettled { name, why }]);
     assert!(!l.complete);
-    // The names the import binds are in no list.
+    // The module stands for `g` and `h`; the names the import binds are in no list.
     let l = uses_of(&p, "b.py");
-    assert!(l.answer.is_empty());
-    assert!(l.remainder.is_empty());
-    assert!(l.complete);
+    assert_eq!(addresses(&p, &l.answer), ["a.py:f"]);
+    assert_eq!(l.answer_places, 1);
+    assert_eq!(l.remainder, [Unsettled { name, why }]);
+    assert!(!l.complete);
 }
 
 #[test]
@@ -903,6 +904,129 @@ fn reach_takes_no_edge_between_the_parts_of_one_definition() {
     let r = reach_of(&p, "m.py:g", "m.py:C.host");
     let chain = r.chain.expect("g reaches C.host through h");
     assert_eq!(addresses(&p, &chain), ["m.py:g", "m.py:h", "m.py:C.host"]);
+}
+
+/// `a.py:f` calls `b.py:g`.
+const ACROSS_FILES: [(&str, &str); 2] = [
+    ("a.py", "from b import g\n\ndef f():\n    g()\n"),
+    ("b.py", "def g():\n    pass\n"),
+];
+
+#[test]
+fn a_module_stands_for_everything_in_it() {
+    let fake = FakeIndex::new(python(), &ACROSS_FILES).refer(At("a.py", "g", 2), "b.py:g");
+    let p = places_all(&ACROSS_FILES, &fake);
+    for (a, b) in [("a.py", "b.py"), ("a.py", "b.py:g"), ("a.py:f", "b.py")] {
+        let r = reach_of(&p, a, b);
+        let chain = r.chain.unwrap_or_else(|| panic!("{a} reaches {b}"));
+        assert_eq!(addresses(&p, &chain), ["a.py:f", "b.py:g"], "{a} {b}");
+        assert!(r.complete);
+    }
+    let l = uses_of(&p, "a.py");
+    assert_eq!(addresses(&p, &l.answer), ["b.py:g"]);
+    assert!(l.complete);
+}
+
+#[test]
+fn a_class_stands_for_its_members() {
+    let tree = [(
+        "m.py",
+        "def helper():\n    pass\n\n\
+         class C:\n    def run(self):\n        helper()\n        self.other()\n\n    \
+         def other(self):\n        pass\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("m.py", "helper", 2), "m.py:helper")
+        .local(At("m.py", "self", 1), 1)
+        .local(At("m.py", "self", 2), 1)
+        .refer(At("m.py", "other", 1), "m.py:C.other")
+        .local(At("m.py", "self", 3), 2);
+    let p = places_all(&tree, &fake);
+    let l = uses_of(&p, "m.py:C");
+    assert_eq!(addresses(&p, &l.answer), ["m.py:helper"]);
+    assert!(l.implied.is_empty());
+    assert_eq!(l.answer_places, 1);
+    assert!(l.remainder.is_empty());
+    assert!(l.complete);
+    let r = reach_of(&p, "m.py:C", "m.py:helper");
+    let chain = r.chain.expect("C reaches helper through run");
+    assert_eq!(addresses(&p, &chain), ["m.py:C.run", "m.py:helper"]);
+    assert!(r.complete);
+}
+
+#[test]
+fn a_function_stands_for_what_is_nested_in_it() {
+    // A function nested in a function is no definition of its own in this language:
+    // its names are the outer function's.
+    let tree = [(
+        "m.py",
+        "def outer():\n    def inner():\n        helper()\n    return inner\n\n\
+         def helper():\n    pass\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .local(At("m.py", "inner", 1), 1)
+        .refer(At("m.py", "helper", 1), "m.py:helper")
+        .local(At("m.py", "inner", 2), 1);
+    let p = places_all(&tree, &fake);
+    assert_eq!(p.id("m.py:outer.inner"), None);
+    let l = uses_of(&p, "m.py:outer");
+    assert_eq!(addresses(&p, &l.answer), ["m.py:helper"]);
+    assert!(l.complete);
+    let r = reach_of(&p, "m.py:outer", "m.py:helper");
+    let chain = r.chain.expect("outer reaches helper");
+    assert_eq!(addresses(&p, &chain), ["m.py:outer", "m.py:helper"]);
+}
+
+#[test]
+fn a_target_stands_for_what_is_inside_it_at_any_depth() {
+    let tree = [(
+        "m.py",
+        "class A:\n    class B:\n        def m(self):\n            helper()\n\n\
+         def helper():\n    pass\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .local(At("m.py", "self", 1), 1)
+        .refer(At("m.py", "helper", 1), "m.py:helper");
+    let p = places_all(&tree, &fake);
+    assert_eq!(
+        p.defs[def_id(&p, "m.py:A.B.m") as usize].container,
+        Some(def_id(&p, "m.py:A.B"))
+    );
+    let l = uses_of(&p, "m.py:A");
+    assert_eq!(addresses(&p, &l.answer), ["m.py:helper"]);
+    assert!(l.complete);
+    let r = reach_of(&p, "m.py:A", "m.py:helper");
+    let chain = r.chain.expect("A reaches helper through B.m");
+    assert_eq!(addresses(&p, &chain), ["m.py:A.B.m", "m.py:helper"]);
+    // And the other way: something that reaches a member reaches the class.
+    let r = reach_of(&p, "m.py:helper", "m.py:A");
+    assert_eq!(r.chain, None);
+}
+
+#[test]
+fn an_unsettled_name_in_a_member_makes_uses_of_the_class_not_complete() {
+    let tree = [("m.py", "class C:\n    def run(self):\n        zz()\n")];
+    let fake = FakeIndex::new(python(), &tree).local(At("m.py", "self", 1), 1);
+    let p = places_all(&tree, &fake);
+    let l = uses_of(&p, "m.py:C");
+    let name = at(&p, &tree, "m.py", "zz", 1);
+    let why = Why::Unresolved;
+    assert_eq!(l.remainder, [Unsettled { name, why }]);
+    assert!(!l.complete);
+}
+
+#[test]
+fn reach_names_what_might_name_a_definition_inside_the_target() {
+    // The `g` of `f` is not settled: it might name `b.py:g`, which is inside `b.py`.
+    let fake = FakeIndex::new(python(), &ACROSS_FILES);
+    let p = places_all(&ACROSS_FILES, &fake);
+    let r = reach_of(&p, "a.py:f", "b.py");
+    assert_eq!(r.chain, None);
+    assert_eq!(r.unsettled, 1);
+    let name = at(&p, &ACROSS_FILES, "a.py", "g", 2);
+    let why = Why::Unresolved;
+    assert_eq!(r.named, [Unsettled { name, why }]);
+    assert!(!r.complete);
 }
 
 #[test]

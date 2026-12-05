@@ -407,23 +407,42 @@ fn not_covered(places: &Places, target: &[DefId]) -> bool {
     })
 }
 
-/// What `target` uses: the same three lists over the names its definitions write. A
-/// module is listed like any definition.
+/// The whole of `target`: its definitions and every definition inside one of them (a
+/// class with its members, a module with everything in it), in id order.
+pub fn whole(places: &Places, target: &[DefId]) -> Vec<DefId> {
+    (0..places.defs.len() as DefId)
+        .filter(|&d| is_within(places, d, target))
+        .collect()
+}
+
+/// Whether each definition of `places` is one of `ids`, by id.
+fn marks(places: &Places, ids: &[DefId]) -> Vec<bool> {
+    let mut marks = vec![false; places.defs.len()];
+    for &d in ids {
+        marks[d as usize] = true;
+    }
+    marks
+}
+
+/// What `target` uses: the same three lists over the names every definition of its
+/// whole writes ([`whole`]). Nothing of the whole is listed. A module is listed like any
+/// definition.
 pub fn uses(places: &Places, target: &[DefId]) -> Lists {
+    let inside = marks(places, &whole(places, target));
     let mut answer_places = 0;
     let mut remainder = Vec::new();
     let mut counts: BTreeMap<Elsewhere, u32> = BTreeMap::new();
     // Each definition named, and whether a name gives it without its container.
     let mut named: BTreeMap<DefId, bool> = BTreeMap::new();
     for (n, name) in places.names.iter().enumerate() {
-        if !target.contains(&name.def) {
+        if !inside[name.def as usize] {
             continue;
         }
         match Kind::of(&name.what) {
             Kind::Binds => {}
             Kind::Defs(ids) => {
-                // A target never lists one of its own parts.
-                let mut others = ids.iter().filter(|d| !target.contains(d)).peekable();
+                // A target never lists one of its own parts, nor anything inside it.
+                let mut others = ids.iter().filter(|&&d| !inside[d as usize]).peekable();
                 if others.peek().is_some() {
                     answer_places += 1;
                 }
@@ -458,25 +477,28 @@ pub fn uses(places: &Places, target: &[DefId]) -> Lists {
 /// Whether one definition reaches another, through the definitions each names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reach {
-    /// From a definition of `a` to one of `b`, at least one edge; a shortest one.
+    /// From a definition of the whole of `a` to one of the whole of `b` ([`whole`]), at
+    /// least one edge; a shortest one.
     pub chain: Option<Vec<DefId>>,
-    /// The definitions reached from `a`, `a`'s own included; with a chain, those
-    /// reached when it was found, its end included.
+    /// The definitions reached from the whole of `a`, those of the whole included; with
+    /// a chain, those reached when it was found, its end included.
     pub reached: u32,
     /// Without a chain, the names of the definitions reached that were not settled;
     /// else 0.
     pub unsettled: u32,
-    /// Of those, the ones that might refer to `b`, in the order of [`Places::names`].
+    /// Of those, the ones that might refer to `b` or to a definition inside it, each
+    /// taken as its own target ([`candidates`]), in the order of [`Places::names`].
     pub named: Vec<Unsettled>,
     /// There is a chain, or no name on the way is unsettled.
     pub complete: bool,
 }
 
-/// Whether `a` reaches `b`. An edge goes from a definition to every definition a name of
-/// it is resolved to, except between the parts of a definition written more than once:
-/// as in [`users`], a part that names another part declares it and does not use it.
-/// The search is breadth-first from `a`'s definitions, neighbours in id order, and stops
-/// at the first of `b`'s reached by an edge.
+/// Whether `a` reaches `b`, each standing for its whole ([`whole`]). An edge goes from a
+/// definition to every definition a name of it is resolved to, except between the parts
+/// of a definition written more than once: as in [`users`], a part that names another
+/// part declares it and does not use it. Containment is no edge. The search is
+/// breadth-first from the definitions of the whole of `a`, neighbours in id order, and
+/// stops at the first of the whole of `b` reached by an edge.
 pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
     // Each definition's address without ordinals, as a number, and how many definitions
     // have each.
@@ -513,8 +535,10 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
     // `a`'s own.
     let mut seen = vec![false; places.defs.len()];
     let mut from: Vec<Option<DefId>> = vec![None; places.defs.len()];
+    let ends = whole(places, b);
+    let is_end = marks(places, &ends);
     let mut queue = VecDeque::new();
-    for &d in a {
+    for d in whole(places, a) {
         if !seen[d as usize] {
             seen[d as usize] = true;
             queue.push_back(d);
@@ -523,7 +547,7 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
     let mut reached = queue.len() as u32;
     while let Some(d) = queue.pop_front() {
         for &e in &edges[d as usize] {
-            if b.contains(&e) {
+            if is_end[e as usize] {
                 let mut chain = vec![e, d];
                 while let Some(back) = from[chain[chain.len() - 1] as usize] {
                     chain.push(back);
@@ -554,10 +578,22 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
     let unsettled = (0..places.names.len())
         .filter(|&n| on_the_way(n) && why(n).is_some())
         .count() as u32;
-    let named = candidates(places, b, &|_| true)
-        .into_iter()
-        .filter(|&n| on_the_way(n as usize))
-        .filter_map(|n| why(n as usize).map(|why| Unsettled { name: n, why }))
+    // `b`, then each definition inside it as its own target, each once.
+    let mut targets: Vec<Vec<DefId>> = vec![b.to_vec()];
+    for &d in &ends {
+        if !targets.iter().any(|t| t.contains(&d)) {
+            targets.push(target(places, d));
+        }
+    }
+    let wanted: Vec<Wanted> = targets.iter().map(|t| Wanted::of(places, t)).collect();
+    let named = (0..places.names.len())
+        .filter(|&n| on_the_way(n))
+        .filter_map(|n| why(n).map(|why| (n, why)))
+        .filter(|&(n, _)| wanted.iter().any(|w| w.keeps(places, &places.names[n])))
+        .map(|(n, why)| Unsettled {
+            name: n as u32,
+            why,
+        })
         .collect();
     Reach {
         chain: None,

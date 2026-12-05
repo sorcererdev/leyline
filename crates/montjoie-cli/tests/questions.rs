@@ -321,6 +321,65 @@ fn reach_no_with_a_remainder() {
     assert_eq!(out.stdout, "no\ncomplete\n");
 }
 
+/// The note of `uses` of a target that holds other definitions.
+const USES_WHOLE: &str = "the target holds other definitions: what they use is listed too, and \
+                          nothing inside the target is listed";
+/// The note of `reach` when a target holds other definitions.
+const REACH_WHOLE: &str = "a target that holds other definitions stands for all of them";
+
+#[test]
+fn a_target_stands_for_everything_inside_it() {
+    let tree = [
+        ("a.py", "from b import g\n\ndef f():\n    g()\n"),
+        ("b.py", "def g():\n    pass\n"),
+        (
+            "m.py",
+            "def helper():\n    pass\n\n\
+             class C:\n    def run(self):\n        helper()\n        self.other()\n\n    \
+             def other(self):\n        pass\n",
+        ),
+    ];
+    let index = FakeIndex::new(python(), &tree)
+        .refer(At("a.py", "b", 1), "b.py")
+        .refer(At("a.py", "g", 2), "b.py:g")
+        .refer(At("m.py", "helper", 2), "m.py:helper")
+        .local(At("m.py", "self", 1), 1)
+        .local(At("m.py", "self", 2), 1)
+        .refer(At("m.py", "other", 1), "m.py:C.other")
+        .local(At("m.py", "self", 3), 2);
+    let mut h = History::new();
+    commit(&mut h, &tree, index);
+    for (a, b) in [("a.py", "b.py"), ("a.py", "b.py:g"), ("a.py:f", "b.py")] {
+        let v = parsed(&h.run_fake(&["reach", a, b, "--json"], 0));
+        assert_eq!(v["answer"]["answer"], json!("yes"), "{a} {b}");
+        assert_eq!(v["answer"]["chain"], json!(["a.py:f", "b.py:g"]), "{a} {b}");
+        assert_eq!(v["complete"], json!(true));
+        assert_eq!(v["notes"], json!([REACH_WHOLE]), "{a} {b}");
+    }
+    assert_eq!(
+        h.run_fake(&["reach", "a.py", "b.py"], 0).stdout,
+        "yes\na.py:f -> b.py:g\ncomplete\n"
+    );
+    // Neither holds another definition: no note.
+    let v = parsed(&h.run_fake(&["reach", "a.py:f", "b.py:g", "--json"], 0));
+    assert_eq!(v["notes"], json!([]));
+    let v = parsed(&h.run_fake(&["uses", "a.py", "--json"], 0));
+    assert_eq!(v["answer"], json!(["b.py:g"]));
+    assert_eq!(v["complete"], json!(true));
+    assert_eq!(v["notes"], json!([USES_WHOLE]));
+    let v = parsed(&h.run_fake(&["uses", "a.py:f", "--json"], 0));
+    assert_eq!(v["answer"], json!(["b.py:g"]));
+    assert_eq!(v["notes"], json!([]));
+    // A class: its members' names are read, and no member is listed.
+    let v = parsed(&h.run_fake(&["uses", "m.py:C", "--json"], 0));
+    assert_eq!(v["answer"], json!(["m.py:helper"]));
+    assert_eq!(v["complete"], json!(true));
+    assert_eq!(v["notes"], json!([USES_WHOLE]));
+    let v = parsed(&h.run_fake(&["reach", "m.py:C", "m.py:helper", "--json"], 0));
+    assert_eq!(v["answer"]["chain"], json!(["m.py:C.run", "m.py:helper"]));
+    assert_eq!(v["notes"], json!([REACH_WHOLE]));
+}
+
 /// `lib/a.py:f` is written in `app/x.py`, resolved; in `app/sub/y.py` and in
 /// `tests/t.py`, not settled.
 fn spread() -> History {

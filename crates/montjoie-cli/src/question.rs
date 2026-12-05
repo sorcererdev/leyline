@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use montjoie_deps::{
     DefId, Elsewhere as To, Lists, Places, Reach, Unsettled, config_of, reach, target, users, uses,
-    without_ordinals,
+    whole, without_ordinals,
 };
 use montjoie_history::{CommitId, defs_at, index_tree};
 use montjoie_lang::{address, by_name};
@@ -28,6 +28,11 @@ const IMPLIED_USERS: &str = "implied lists the definitions that write the name o
 /// The note of `reach` between definitions of two languages.
 const ACROSS: &str = "the two are in different languages: the dependency half follows no \
                       name from one to the other";
+/// The note of `uses` of a target that holds other definitions.
+const USES_WHOLE: &str = "the target holds other definitions: what they use is listed too, and \
+                          nothing inside the target is listed";
+/// The note of `reach` when a target holds other definitions.
+const REACH_WHOLE: &str = "a target that holds other definitions stands for all of them";
 /// The note of `uses` with something implied.
 const IMPLIED_USES: &str = "implied lists the members a mention of their container implies; \
                             whether it is called is not known";
@@ -93,8 +98,12 @@ pub fn run(env: &Env, question: Question, asked: &Asked) -> Result<String, Failu
         Question::Uses { target } => {
             let found = find(env, &commit, &tables, target)?;
             let places = &tables.tables[found.table];
-            let lists = uses(places, &self::target(places, found.def));
+            let target = self::target(places, found.def);
+            let lists = uses(places, &target);
             let mut notes = Vec::new();
+            if holds_others(places, &target) {
+                notes.push(USES_WHOLE.to_string());
+            }
             if !lists.implied.is_empty() {
                 notes.push(IMPLIED_USES.to_string());
             }
@@ -295,6 +304,11 @@ fn users_of(
     write(answer, asked)
 }
 
+/// Whether the whole of `target` is more than its own definitions.
+fn holds_others(places: &Places, target: &[DefId]) -> bool {
+    whole(places, target).len() > target.len()
+}
+
 /// The addresses of `ids`, without ordinals, sorted, each once.
 fn addresses(places: &Places, ids: &[DefId]) -> Vec<String> {
     let mut out: Vec<String> = ids
@@ -465,7 +479,11 @@ fn reach_of(
     asked: &Asked,
 ) -> Result<String, Failure> {
     let places = &tables[a.table];
-    let (r, notes) = reach_between(tables, a, b);
+    let (r, mut notes) = reach_between(tables, a, b);
+    let holds = |f: Found| holds_others(&tables[f.table], &target(&tables[f.table], f.def));
+    if holds(a) || holds(b) {
+        notes.push(REACH_WHOLE.to_string());
+    }
     let chain = chain_addresses(places, r.chain.as_deref().unwrap_or_default());
     let address = |f: Found| without_ordinals(&tables[f.table].defs[f.def as usize].address);
     let answer = Answer {
