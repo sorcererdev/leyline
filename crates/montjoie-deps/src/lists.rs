@@ -1,9 +1,11 @@
 //! Who uses a definition, from the table of every name alone (design 6.2). Every place
 //! that writes the target's name, or a name its file gives it, is in one of three
 //! lists: the answer, resolved to the target; elsewhere, resolved to something else;
-//! and the remainder, which the engine did not settle.
+//! and the remainder, which the engine did not settle. What a definition uses is the
+//! same three lists over the names it writes; whether one definition reaches another
+//! follows what each name was resolved to.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::graph::DefId;
 use crate::places::{PlacedName, Places, Settled, TextId};
@@ -29,20 +31,37 @@ impl Why {
             Why::FileNotCovered => "file not covered",
         }
     }
+}
 
-    /// Why a name that is `what` was not settled; none when it was, or when it binds.
-    fn of(what: &Settled) -> Option<Why> {
+/// What a name is, as the lists sort it. Every name is exactly one of these, so a
+/// `match` on it places every name in a list or says it binds.
+enum Kind<'a> {
+    /// Inside a node that binds names: in no list.
+    Binds,
+    /// Resolved to these definitions, never none.
+    Defs(&'a [DefId]),
+    /// Resolved to a local or to a symbol outside the repository: [`Elsewhere::Local`]
+    /// or [`Elsewhere::Outside`].
+    Other(Elsewhere),
+    /// Not settled.
+    Unsettled(Why),
+}
+
+impl Kind<'_> {
+    fn of(what: &Settled) -> Kind<'_> {
         match what {
-            Settled::Binds | Settled::Local | Settled::Outside { .. } => None,
+            Settled::Binds => Kind::Binds,
             // The graph never resolves a name to no definition; a table that says so
             // has settled nothing.
-            Settled::Defs(ids) if ids.is_empty() => Some(Why::Unresolved),
-            Settled::Defs(_) => None,
-            Settled::Unresolved => Some(Why::Unresolved),
-            Settled::TurnedAway => Some(Why::TurnedAway),
-            Settled::NoDefinitionRead => Some(Why::NoDefinitionRead),
-            Settled::OnNoName => Some(Why::OnNoName),
-            Settled::FileNotCovered => Some(Why::FileNotCovered),
+            Settled::Defs(ids) if ids.is_empty() => Kind::Unsettled(Why::Unresolved),
+            Settled::Defs(ids) => Kind::Defs(ids),
+            Settled::Local => Kind::Other(Elsewhere::Local),
+            Settled::Outside { .. } => Kind::Other(Elsewhere::Outside),
+            Settled::Unresolved => Kind::Unsettled(Why::Unresolved),
+            Settled::TurnedAway => Kind::Unsettled(Why::TurnedAway),
+            Settled::NoDefinitionRead => Kind::Unsettled(Why::NoDefinitionRead),
+            Settled::OnNoName => Kind::Unsettled(Why::OnNoName),
+            Settled::FileNotCovered => Kind::Unsettled(Why::FileNotCovered),
         }
     }
 }
@@ -270,30 +289,23 @@ pub fn users(places: &Places, target: &[DefId], inside: &dyn Fn(&str) -> bool) -
     let mut remainder = Vec::new();
     let mut counts: BTreeMap<Elsewhere, u32> = BTreeMap::new();
     for n in candidates(places, target, inside) {
-        let other = match &places.names[n as usize].what {
-            Settled::Defs(ids) if holds_target(ids) => {
+        let other = match Kind::of(&places.names[n as usize].what) {
+            // A candidate never binds.
+            Kind::Binds => continue,
+            Kind::Defs(ids) if holds_target(ids) => {
                 answer_places += 1;
                 continue;
             }
-            Settled::Defs(ids) if !ids.is_empty() => Elsewhere::Def(ids[0]),
-            Settled::Local => Elsewhere::Local,
-            Settled::Outside { .. } => Elsewhere::Outside,
-            what => {
-                if let Some(why) = Why::of(what) {
-                    remainder.push(Unsettled { name: n, why });
-                }
+            Kind::Defs(ids) => Elsewhere::Def(ids[0]),
+            Kind::Other(other) => other,
+            Kind::Unsettled(why) => {
+                remainder.push(Unsettled { name: n, why });
                 continue;
             }
         };
         *counts.entry(other).or_default() += 1;
     }
-    let mut elsewhere: Vec<(Elsewhere, u32)> = counts.into_iter().collect();
-    let rank = |e: &Elsewhere| match *e {
-        Elsewhere::Def(d) => (0, places.defs[d as usize].address.as_str(), d),
-        Elsewhere::Local => (1, "", 0),
-        Elsewhere::Outside => (2, "", 0),
-    };
-    elsewhere.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| rank(a).cmp(&rank(b))));
+    let elsewhere = ranked(places, counts);
 
     // The answer is the engine's, under whatever text and whatever the narrowing: each
     // definition with a name resolved to the target, and whether one of those names
@@ -317,18 +329,177 @@ pub fn users(places: &Places, target: &[DefId], inside: &dyn Fn(&str) -> bool) -
     }
     let (answer, implied): (Vec<_>, Vec<_>) = writers.into_iter().partition(|&(_, w)| w);
     let files_not_read = places.unread.iter().filter(|path| inside(path)).count() as u32;
-    let target_not_covered = target.iter().any(|&d| {
-        let file = places.defs[d as usize].file as usize;
-        places.files[file].not_covered.is_some()
-    });
+    let target_not_covered = not_covered(places, target);
+    // A module's own name is the empty text: no place is spelled like it, so the places
+    // that write its name are in no list.
+    let module = target.first().is_some_and(|&d| is_module(places, d));
     Lists {
         answer: answer.into_iter().map(|(d, _)| d).collect(),
         implied: implied.into_iter().map(|(d, _)| d).collect(),
         answer_places,
-        complete: remainder.is_empty() && files_not_read == 0 && !target_not_covered,
+        complete: remainder.is_empty() && files_not_read == 0 && !target_not_covered && !module,
         remainder,
         elsewhere,
         files_not_read,
         target_not_covered,
+    }
+}
+
+/// `counts` largest first, then a definition by its address, then `Local`, then
+/// `Outside`.
+fn ranked(places: &Places, counts: BTreeMap<Elsewhere, u32>) -> Vec<(Elsewhere, u32)> {
+    let mut elsewhere: Vec<(Elsewhere, u32)> = counts.into_iter().collect();
+    let rank = |e: &Elsewhere| match *e {
+        Elsewhere::Def(d) => (0, places.defs[d as usize].address.as_str(), d),
+        Elsewhere::Local => (1, "", 0),
+        Elsewhere::Outside => (2, "", 0),
+    };
+    elsewhere.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| rank(a).cmp(&rank(b))));
+    elsewhere
+}
+
+/// Whether a definition of `target` is in a file the indexer was not shown.
+fn not_covered(places: &Places, target: &[DefId]) -> bool {
+    target.iter().any(|&d| {
+        let file = places.defs[d as usize].file as usize;
+        places.files[file].not_covered.is_some()
+    })
+}
+
+/// What `target` uses: the same three lists over the names its definitions write. A
+/// module is listed like any definition.
+pub fn uses(places: &Places, target: &[DefId]) -> Lists {
+    let mut answer_places = 0;
+    let mut remainder = Vec::new();
+    let mut counts: BTreeMap<Elsewhere, u32> = BTreeMap::new();
+    // Each definition named, and whether a name gives it without its container.
+    let mut named: BTreeMap<DefId, bool> = BTreeMap::new();
+    for (n, name) in places.names.iter().enumerate() {
+        if !target.contains(&name.def) {
+            continue;
+        }
+        match Kind::of(&name.what) {
+            Kind::Binds => {}
+            Kind::Defs(ids) => {
+                // A target never lists one of its own parts.
+                let mut others = ids.iter().filter(|d| !target.contains(d)).peekable();
+                if others.peek().is_some() {
+                    answer_places += 1;
+                }
+                for &d in others {
+                    let def = &places.defs[d as usize];
+                    let by_container =
+                        def.implied && def.container.is_some_and(|c| ids.contains(&c));
+                    *named.entry(d).or_default() |= !by_container;
+                }
+            }
+            Kind::Other(other) => *counts.entry(other).or_default() += 1,
+            Kind::Unsettled(why) => remainder.push(Unsettled {
+                name: n as u32,
+                why,
+            }),
+        }
+    }
+    let (answer, implied): (Vec<_>, Vec<_>) = named.into_iter().partition(|&(_, w)| w);
+    let target_not_covered = not_covered(places, target);
+    Lists {
+        answer: answer.into_iter().map(|(d, _)| d).collect(),
+        implied: implied.into_iter().map(|(d, _)| d).collect(),
+        answer_places,
+        complete: remainder.is_empty() && !target_not_covered,
+        remainder,
+        elsewhere: ranked(places, counts),
+        files_not_read: 0,
+        target_not_covered,
+    }
+}
+
+/// Whether one definition reaches another, through the definitions each names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// From a definition of `a` to one of `b`, at least one edge; a shortest one.
+    pub chain: Option<Vec<DefId>>,
+    /// The definitions reached from `a`, `a`'s own included; with a chain, those
+    /// reached when it was found, its end included.
+    pub reached: u32,
+    /// Without a chain, the names of the definitions reached that were not settled;
+    /// else 0.
+    pub unsettled: u32,
+    /// Of those, the ones that might refer to `b`, in the order of [`Places::names`].
+    pub named: Vec<Unsettled>,
+    /// There is a chain, or no name on the way is unsettled.
+    pub complete: bool,
+}
+
+/// Whether `a` reaches `b`. An edge goes from a definition to every definition a name of
+/// it is resolved to; the search is breadth-first from `a`'s definitions, neighbours in
+/// id order, and stops at the first of `b`'s reached by an edge.
+pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
+    let mut edges: Vec<Vec<DefId>> = vec![Vec::new(); places.defs.len()];
+    for name in &places.names {
+        if let Settled::Defs(ids) = &name.what {
+            edges[name.def as usize].extend(ids);
+        }
+    }
+    for to in &mut edges {
+        to.sort_unstable();
+        to.dedup();
+    }
+    // Whether each definition was reached, and the one it was reached from, none for
+    // `a`'s own.
+    let mut seen = vec![false; places.defs.len()];
+    let mut from: Vec<Option<DefId>> = vec![None; places.defs.len()];
+    let mut queue = VecDeque::new();
+    for &d in a {
+        if !seen[d as usize] {
+            seen[d as usize] = true;
+            queue.push_back(d);
+        }
+    }
+    let mut reached = queue.len() as u32;
+    while let Some(d) = queue.pop_front() {
+        for &e in &edges[d as usize] {
+            if b.contains(&e) {
+                let mut chain = vec![e, d];
+                while let Some(back) = from[chain[chain.len() - 1] as usize] {
+                    chain.push(back);
+                }
+                chain.reverse();
+                reached += u32::from(!seen[e as usize]);
+                return Reach {
+                    chain: Some(chain),
+                    reached,
+                    unsettled: 0,
+                    named: Vec::new(),
+                    complete: true,
+                };
+            }
+            if !seen[e as usize] {
+                seen[e as usize] = true;
+                from[e as usize] = Some(d);
+                reached += 1;
+                queue.push_back(e);
+            }
+        }
+    }
+    let on_the_way = |n: usize| seen[places.names[n].def as usize];
+    let why = |n: usize| match Kind::of(&places.names[n].what) {
+        Kind::Unsettled(why) => Some(why),
+        Kind::Binds | Kind::Defs(_) | Kind::Other(_) => None,
+    };
+    let unsettled = (0..places.names.len())
+        .filter(|&n| on_the_way(n) && why(n).is_some())
+        .count() as u32;
+    let named = candidates(places, b, &|_| true)
+        .into_iter()
+        .filter(|&n| on_the_way(n as usize))
+        .filter_map(|n| why(n as usize).map(|why| Unsettled { name: n, why }))
+        .collect();
+    Reach {
+        chain: None,
+        reached,
+        unsettled,
+        named,
+        complete: unsettled == 0,
     }
 }
