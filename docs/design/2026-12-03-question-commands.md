@@ -2,8 +2,11 @@
 
 Design, 3 December 2026. Status: **approved** by the owner on 3 December, then
 **amended after the measurement of section 8**; the amendment (section 15, and the
-passages it names) was **approved** by the owner on 4 December. Written in a side
-session.
+passages it names) was **approved** by the owner on 4 December. A second amendment
+(section 16: each item of `changed` and `changes` says what it is and how it changed)
+was **approved** by the owner on 5 December, as the question "should `changed` and
+`changes` list each item's kind"; its detail is the designer's (calls 14 to 16).
+Written in a side session.
 
 ## 1. Why
 
@@ -87,9 +90,9 @@ MEASURED on 3 December, with the engine as built on 2 December
 | `users <address> [path]` | Which definitions reference this one directly? With `path`, only those in files under it. | The places of that name the engine did not settle (6.2) |
 | `uses <address>` | Which definitions does this one reference directly? | The names the definition writes that the engine did not settle, with text and line |
 | `reach <a> <b>` | Does `a` depend on `b`, directly or through others? One shortest chain if yes. | For a "no": the unresolved names in every definition reachable from `a`, counted, and those named like `b` listed |
-| `changed <rev> <rev> [path]` | Which definitions under `path` were added, removed, or had their code changed? | None: this is the syntactic half. Always complete |
+| `changed <rev> <rev> [path]` | Which definitions under `path` were added, removed, moved or changed, and how each? (amended, 6.3) | None: this is the syntactic half. Always complete |
 | `origin <address>` | Where and as what was this definition first created; each rename and move since. | The steps the matcher guessed, with their scores; whether the history is shallow |
-| `changes <address> [--since <rev>]` | In which commits was its code changed? | As `origin` |
+| `changes <address> [--since <rev>]` | In which commits was it changed, and how in each? (amended, 6.3) | As `origin` |
 | `copies <address>` | Which definitions have the same code, apart from formatting and comments? | None. Always complete |
 
 `show`, `diff`, `lineage`, `defs` and `dupes` stay as they are; these commands are
@@ -225,6 +228,67 @@ and is resolved to the class and its constructor is an answer place as before;
 Which of them call the class is not said, until the language data says what a call is;
 a note says so. `reach` follows these edges as it does today.
 
+**What an item of `changed` and of `changes` is** (amended, section 16). "Changed" has
+more than one meaning: a module whose top-level code changed, a class nested in
+another, a function that differs only by a name renamed elsewhere are each a change by
+one reading and none by another. A reader who stops at the answer takes whatever
+reading the answer was built on. So in these two commands an item of `answer` is an
+object that says what the definition is and what happened to it, the answer holds
+every reading, and the reader keeps the items the question means.
+
+`changed`: one item for each definition that `diff` puts in a list of its syntactic
+half (`added`, `removed`, `changed`, `reordered`, `moved`, `references_updated`) and
+whose address at either revision is under `path` (a path given and matched as `users`
+takes its own), sorted by `address`:
+
+```json
+{"address": "src/billing/totals.py:net_total", "from": "src/invoices/totals.py:total",
+ "kind": "function", "change": "body_changed", "guess": 0.875}
+```
+
+- `address`: at the second revision; at the first for a removal. `from`: the address
+  at the first revision when it differs, else `null`.
+- `kind`: what the definition is, as `defs` says it: `module`, or the language's own
+  kind (`function`, `class`, `constant`, ...). A member's address shows what it is
+  nested in.
+- `change`: what happened to its content, one of seven. `added`, `removed`,
+  `body_changed` and `identifiers_changed` change its code. `references_updated`: it
+  differs only by names renamed between the two revisions. `reordered`: its members
+  are in another order. `moved`: nothing but its address. An address that changed
+  together with one of the others shows in `from`.
+- `guess`: as `diff` gives it. A guess does not make the answer incomplete: were it
+  wrong, the item would be a removal and an addition, of the two addresses it holds.
+
+Which list a definition is in is `diff`'s rule, unchanged: each is in at most one; a
+class or a module that only gained or lost members is in none, its members are; one
+that went with its container and did not change is in none, the container is. A
+module is an item with `body_changed` when code at its top level, outside every
+definition, changed. That is also where a change shows to what the engine does not
+take for a definition (a class written inside a top-level `if`).
+
+`changes`: one item for each commit that recorded an event of the definition's
+lineage (with `--since`, the commits not in that revision's history), in the order
+`lineage` gives them:
+
+```json
+{"commit": "<full id>", "time": "2026-03-02T09:14:00Z", "kinds": ["renamed", "body_changed"],
+ "address": "src/billing/totals.py:net_total", "from": "src/billing/totals.py:total", "guess": null}
+```
+
+- `kinds`: the kinds of that commit's events, as `lineage` names them, in the order
+  recorded. `created`, `body_changed` and `identifiers_changed` change the
+  definition's code; `references_updated` differs only by names renamed in that commit;
+  the others change its address, its members or their order.
+- `address`: where the definition is after the commit; `from`: where it was before,
+  when the commit renamed or moved it, else `null`.
+- `guess`: the lowest score among the commit's events that rest on a guess, else
+  `null`. These are the steps the remainder already lists.
+
+Each answer of the two commands says in `notes` which values change the code, in the
+words above, pinned in `docs/json.md`. In text, every line says the change, and a
+module is marked as one; the rest of the rendering is the builder's. `origin` is not
+touched: its answer already names the kind of each step.
+
 ### 6.4 Keeping the graph between calls
 
 The graph of a tree is kept beside the positions and read instead of derived when its
@@ -335,6 +399,14 @@ design claims (6.2).
   that does not, and a target defined in one; a parameter spelled like the target,
   which is in no list while the place that passes the target is; the JSON shape with
   the new fields.
+- Amended, for section 16: `changed` with one definition for each of the seven values
+  of `change`, a module among them, a member of a nested class, a definition whose
+  address changed with its content (`from` beside `body_changed`), one moved with only
+  renamed names (`references_updated` with `from`), a class that only gained a member
+  (not listed, the member is), and a path that holds only the first address of a move;
+  `changes` with a commit of two events, a commit that only moved the definition with
+  its file, `--since`, and a guessed step; the note that names the values that change
+  the code.
 
 ## 10. Calls the designer made
 
@@ -365,6 +437,16 @@ design claims (6.2).
     directions.
 13. **A module written in front of a name stays in `uses`.** The exams' rules did not
     count modules; the name is written and the module is a definition.
+14. **`changed` and `changes` list every reading and name each** (6.3, section 16).
+    The other way, one narrower meaning of "changed" settled in the design, would be
+    right for some questions and silently wrong for the rest.
+15. **`changed` holds every definition `diff` lists**, so also the ones the first text
+    left out: moved and nothing else, reordered, differing only by renamed names. One
+    rule, `diff`'s, and no second one to keep in step with it. Cost: on the eight exam
+    questions it adds two items, one of which the key counts.
+16. **`changes` is by commit, with the kinds of its events**, not by event: the
+    question asks for commits. It lists a commit that only moved or renamed the
+    definition too, marked as such.
 
 ## 11. Risks
 
@@ -465,3 +547,41 @@ the tool's answer as it was; which of tool and key is right on each has not been
 judged. On the new key the commands saved about a tenth of the tokens. Whether bar 3
 is on tokens, on time or on both is the owner's to decide, with the proposals of
 section 14, before the build of these commands is planned.
+
+## 16. What the first model runs changed (approved 5 December)
+
+The eight Django answers the arm with the commands lost (section 15, the table's first
+two rows) were judged against the code and the history, by the session that ran the
+arms and again by the building session, one excepted:
+
+| Question | Command | Verdict |
+|---|---|---|
+| Q15 | `changes` | The stand-in script was wrong: it left one kind of code change out of its count. Corrected on `main`; the answer then equals the key. |
+| Q14 | `origin` | The engine is wrong: a function that became a method in another file, with an underscore added, is not followed back to its first commit. |
+| Q18 | `changed` | Two things. A class written inside a top-level `if` is no definition to the engine (a limit already known). And six nested `Meta` classes are listed, each its own definition, which the key does not count. |
+| Q19 | `changed` | A function whose only change is a renamed constant it reads was listed apart, not in the answer; the key counts it. |
+| Q17, Q20 | `changed` | The module itself is listed when its top-level code changed; the keys do not count modules. |
+| Q10 | `uses` | The key is wrong. |
+| Q11 | `uses` | The key leaves out a true reference; arguable, and not checked a second time. |
+
+Four of the eight (Q17 to Q20) turn, wholly or in part, on no fault of engine or key:
+the answer was built on one reading of "changed" and the question meant another, and
+an arm told to stop at the answer passed it on. The first text of 6.1 ("added, removed, or had their code changed")
+does not choose between the readings. So each item now says what it is and what
+happened to it (6.3, calls 14 to 16), and the answer holds them all.
+
+**Measured on 5 December**, with the answer files written again in that shape
+(`spikes/2026-12-question-lists/others.py` on `main`): as listed, 1 of the 8 `changed`
+answers of the two public exams equals its key, as before; with the items of kind
+`module` and of change `reordered` left out, 7 of 8 do. The eighth is Q18: the six
+nested classes, which their addresses show, and the class the engine does not see.
+Holding every definition `diff` lists added two items over the eight questions: one
+reordered class, and the function of Q19. The four `changes` questions that ask for a
+count give their key when the commits with a kind that changes the code are counted;
+two of those answers also list a commit that only moved the definition with its file.
+The arms have not been run again.
+
+Not changed: the seven commands, the three lists, the bars, `origin`, and what `diff`
+and `lineage` compute. Not settled by this: Q14 and the class inside a top-level `if`,
+which are the engine's and are queued apart; and whether bar 3 is on tokens, on time
+or on both.
