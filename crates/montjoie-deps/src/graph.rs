@@ -59,8 +59,9 @@ pub struct DefNames {
     /// Index for index with `hidden`, each name's bytes in the file.
     pub hidden_at: Vec<Range<usize>>,
     /// The names that are [`Use::Unresolved`] because every definition the index gave
-    /// was turned away (those `distrusted` counts), by start.
-    pub turned_away: Vec<Range<usize>>,
+    /// was turned away (those `distrusted` counts), by start: each name's bytes, with
+    /// the definitions turned away, sorted, each once.
+    pub turned_away: Vec<(Range<usize>, Vec<DefId>)>,
     /// The names the index says are a module's symbol ([`What::Module`]), whatever
     /// they were given, by start.
     pub module_symbols: Vec<Range<usize>>,
@@ -687,7 +688,8 @@ fn classify<'a>(
     let mut previous: Option<(usize, Option<DefId>)> = None;
     for name in leaf_names {
         let text = &source[name.range.clone()];
-        let mut turned_away = false;
+        // The definitions turned away, when every one the index gave was.
+        let mut turned_away: Vec<DefId> = Vec::new();
         // The module the name follows across the separator, if any name of this
         // definition ends exactly there; `Some(None)` when that name is not one module.
         let follows = previous.and_then(|(end, module)| {
@@ -744,7 +746,7 @@ fn classify<'a>(
             if !found.is_empty() {
                 u = targets.defs_use(found.into_iter().collect());
                 recovered = true;
-                turned_away = false;
+                turned_away.clear();
                 out.recovered += 1;
             }
         } else if !after_separator(source, name.range.start, file.separator)
@@ -757,9 +759,9 @@ fn classify<'a>(
             out.recovered += 1;
             out.recovered_bare += 1;
         }
-        if turned_away {
+        if !turned_away.is_empty() {
             out.distrusted += 1;
-            out.turned_away.push(name.range.clone());
+            out.turned_away.push((name.range.clone(), turned_away));
         }
         if let Use::Defs(ids) = &u {
             match recovered {
@@ -869,32 +871,32 @@ impl<'a> Targets<'a> {
         }
     }
 
-    /// What a leaf whose text is `text`, defined at `places`, is, and whether it is
-    /// unresolved because every definition among the places was turned away; `aliases`
-    /// are the import aliases of the leaf's file. A definition is listed once: an
-    /// implied member that is itself among the places is listed where its address puts
-    /// it.
-    fn of_places(&self, places: &[Place], text: &[u8], aliases: &AliasPairs) -> (Use, bool) {
+    /// What a leaf whose text is `text`, defined at `places`, is, and, when it is
+    /// unresolved because every definition among the places was turned away, those
+    /// definitions, sorted, each once; `aliases` are the import aliases of the leaf's
+    /// file. A definition is listed once: an implied member that is itself among the
+    /// places is listed where its address puts it.
+    fn of_places(&self, places: &[Place], text: &[u8], aliases: &AliasPairs) -> (Use, Vec<DefId>) {
         let (found, turned_away) = self.found(places, text, aliases);
         if found.is_empty() {
-            return match turned_away {
-                true => (Use::Unresolved, true),
-                false => (Use::Text, false),
+            return match turned_away.is_empty() {
+                false => (Use::Unresolved, turned_away.into_iter().collect()),
+                true => (Use::Text, Vec::new()),
             };
         }
-        (self.defs_use(found), false)
+        (self.defs_use(found), Vec::new())
     }
 
     /// The definitions among `places` believed for a leaf whose text is `text`
-    /// ([`Targets::trusted`]), and whether any was turned away.
+    /// ([`Targets::trusted`]), and those turned away.
     pub(crate) fn found(
         &self,
         places: &[Place],
         text: &[u8],
         aliases: &AliasPairs,
-    ) -> (BTreeSet<DefId>, bool) {
+    ) -> (BTreeSet<DefId>, BTreeSet<DefId>) {
         let mut found: BTreeSet<DefId> = BTreeSet::new();
-        let mut turned_away = false;
+        let mut turned_away: BTreeSet<DefId> = BTreeSet::new();
         for place in places {
             let ids: &[DefId] = self
                 .own
@@ -905,7 +907,7 @@ impl<'a> Targets<'a> {
                 if self.trusted(id, text, aliases) {
                     found.insert(id);
                 } else {
-                    turned_away = true;
+                    turned_away.insert(id);
                 }
             }
         }

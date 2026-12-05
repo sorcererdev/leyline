@@ -1,11 +1,11 @@
 //! Who uses a definition, from the table of every name alone (design 6.2). Every place
-//! that writes the target's name, or a name its file gives it, is in one of three
+//! that writes the target's name, or a name an import gives it, is in one of three
 //! lists: the answer, resolved to the target; elsewhere, resolved to something else;
 //! and the remainder, which the engine did not settle. What a definition uses is the
 //! same three lists over the names it writes; whether one definition reaches another
 //! follows what each name was resolved to.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::graph::DefId;
 use crate::places::{PlacedName, Places, Settled, TextId};
@@ -58,7 +58,7 @@ impl Kind<'_> {
             Settled::Local => Kind::Other(Elsewhere::Local),
             Settled::Outside { .. } => Kind::Other(Elsewhere::Outside),
             Settled::Unresolved => Kind::Unsettled(Why::Unresolved),
-            Settled::TurnedAway => Kind::Unsettled(Why::TurnedAway),
+            Settled::TurnedAway(_) => Kind::Unsettled(Why::TurnedAway),
             Settled::NoDefinitionRead => Kind::Unsettled(Why::NoDefinitionRead),
             Settled::OnNoName => Kind::Unsettled(Why::OnNoName),
             Settled::FileNotCovered => Kind::Unsettled(Why::FileNotCovered),
@@ -232,54 +232,91 @@ fn named(places: &Places, target: &[DefId]) -> Vec<Named> {
     named
 }
 
-/// The wanted texts of the file `file`, each with the index in `named` of the
-/// definition it names: their own names, then, for a top-level one, the other text of
-/// every alias pair of the file that holds its name.
-fn wanted(places: &Places, named: &[Named], file: usize) -> BTreeMap<TextId, usize> {
+/// The wanted texts, each with the index in `named` of the definition it names: their
+/// own names, then, for a top-level one, every text joined to its name through the
+/// alias pairs of any file, the pairs of all files taken together. Each is wanted in
+/// every file.
+fn wanted(places: &Places, named: &[Named]) -> BTreeMap<TextId, usize> {
     let mut wanted = BTreeMap::new();
     for (i, n) in named.iter().enumerate() {
         wanted.entry(n.own).or_insert(i);
+    }
+    if !named.iter().any(|n| n.top_level) {
+        return wanted;
+    }
+    // The texts each text is paired with, in any file.
+    let mut joined: BTreeMap<TextId, Vec<TextId>> = BTreeMap::new();
+    for file in &places.files {
+        for &(a, b) in &file.aliases {
+            joined.entry(a).or_default().push(b);
+            joined.entry(b).or_default().push(a);
+        }
     }
     for (i, n) in named.iter().enumerate() {
         if !n.top_level {
             continue;
         }
-        for &(a, b) in &places.files[file].aliases {
-            let other = match n.own {
-                own if own == a => b,
-                own if own == b => a,
-                _ => continue,
-            };
-            wanted.entry(other).or_insert(i);
+        let mut seen = BTreeSet::from([n.own]);
+        let mut next = vec![n.own];
+        while let Some(text) = next.pop() {
+            for &other in joined.get(&text).into_iter().flatten() {
+                if seen.insert(other) {
+                    wanted.entry(other).or_insert(i);
+                    next.push(other);
+                }
+            }
         }
     }
     wanted
 }
 
+/// What makes a place a candidate of one target.
+struct Wanted<'t> {
+    target: &'t [DefId],
+    named: Vec<Named>,
+    /// Each wanted text, with the index in `named` of the definition it names.
+    texts: BTreeMap<TextId, usize>,
+}
+
+impl<'t> Wanted<'t> {
+    fn of(places: &Places, target: &'t [DefId]) -> Wanted<'t> {
+        let named = named(places, target);
+        Wanted {
+            target,
+            texts: wanted(places, &named),
+            named,
+        }
+    }
+
+    /// Whether `name`, in a file that counts, might refer to the target: it does not
+    /// bind, and the index gave it to the target but it was turned away, whatever its
+    /// text and the narrowing; or its text is wanted and the narrowing keeps it.
+    fn keeps(&self, places: &Places, name: &PlacedName) -> bool {
+        match &name.what {
+            Settled::Binds => false,
+            Settled::TurnedAway(ids) if ids.iter().any(|d| self.target.contains(d)) => true,
+            _ => self
+                .texts
+                .get(&name.text)
+                .is_some_and(|&n| self.named[n].keeps(places, name)),
+        }
+    }
+}
+
 /// The places that might refer to `target`: the names of the files `inside` says count,
-/// not binding, whose text is wanted in their file, that the narrowing keeps. Indexes
-/// into [`Places::names`], in order.
+/// not binding, whose text is wanted and that the narrowing keeps, and those the index
+/// gave to the target that were turned away. Indexes into [`Places::names`], in order.
 pub fn candidates(places: &Places, target: &[DefId], inside: &dyn Fn(&str) -> bool) -> Vec<u32> {
-    let named = named(places, target);
+    let wanted = Wanted::of(places, target);
     let mut out = Vec::new();
-    // The file of the names last seen, and its wanted texts when it counts.
-    let mut file: Option<(u32, Option<BTreeMap<TextId, usize>>)> = None;
+    // The file of the names last seen, and whether it counts.
+    let mut file: Option<(u32, bool)> = None;
     for (i, name) in places.names.iter().enumerate() {
         let f = places.defs[name.def as usize].file;
-        if file.as_ref().is_none_or(|(at, _)| *at != f) {
-            let counts = inside(&places.files[f as usize].path);
-            file = Some((f, counts.then(|| wanted(places, &named, f as usize))));
+        if file.is_none_or(|(at, _)| at != f) {
+            file = Some((f, inside(&places.files[f as usize].path)));
         }
-        let Some((_, Some(texts))) = &file else {
-            continue;
-        };
-        if name.what == Settled::Binds {
-            continue;
-        }
-        let Some(&n) = texts.get(&name.text) else {
-            continue;
-        };
-        if named[n].keeps(places, name) {
+        if file.is_some_and(|(_, counts)| counts) && wanted.keeps(places, name) {
             out.push(i as u32);
         }
     }

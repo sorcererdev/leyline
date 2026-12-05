@@ -94,8 +94,8 @@ pub enum Settled {
     },
     /// The index says nothing at it.
     Unresolved,
-    /// Every definition the index gave was turned away.
-    TurnedAway,
+    /// Every definition the index gave was turned away: these, sorted, each once.
+    TurnedAway(Vec<DefId>),
     /// Defined in the repository, but not a definition of the tree.
     NoDefinitionRead,
     /// A name of the index that is no name of any definition.
@@ -196,6 +196,12 @@ pub fn places(
                 list.binary_search_by_key(&range.start, |r| r.start)
                     .is_ok_and(|i| list[i] == *range)
             };
+            let turned_away = names
+                .turned_away
+                .binary_search_by_key(&range.start, |(r, _)| r.start)
+                .ok()
+                .map(|i| &names.turned_away[i])
+                .filter(|(r, _)| r == range);
             let what = match u {
                 Use::Binds => Settled::Binds,
                 Use::Defs(ids) => Settled::Defs(ids.clone()),
@@ -204,8 +210,10 @@ pub fn places(
                     module: has(&names.module_symbols),
                 },
                 Use::Text => Settled::NoDefinitionRead,
-                Use::Unresolved if has(&names.turned_away) => Settled::TurnedAway,
-                Use::Unresolved => Settled::Unresolved,
+                Use::Unresolved => match turned_away {
+                    Some((_, ids)) => Settled::TurnedAway(ids.clone()),
+                    None => Settled::Unresolved,
+                },
             };
             found[def.file as usize].push((range.clone(), d as DefId, what));
         }
@@ -323,10 +331,7 @@ impl Places {
                 Settled::Binds => out.push(0),
                 Settled::Defs(ids) => {
                     out.push(1);
-                    put(&mut out, ids.len() as u64);
-                    for &id in ids {
-                        put(&mut out, u64::from(id));
-                    }
+                    put_ids(&mut out, ids);
                 }
                 Settled::Local => out.push(2),
                 Settled::Outside { module } => {
@@ -334,7 +339,10 @@ impl Places {
                     out.push(u8::from(*module));
                 }
                 Settled::Unresolved => out.push(4),
-                Settled::TurnedAway => out.push(5),
+                Settled::TurnedAway(ids) => {
+                    out.push(5);
+                    put_ids(&mut out, ids);
+                }
                 Settled::NoDefinitionRead => out.push(6),
                 Settled::OnNoName => out.push(7),
                 Settled::FileNotCovered => out.push(8),
@@ -412,17 +420,11 @@ impl Places {
             }
             let what = match r.byte()? {
                 0 => Settled::Binds,
-                1 => {
-                    let mut ids = Vec::new();
-                    for _ in 0..r.count()? {
-                        ids.push(r.below(def_count, "definition")?);
-                    }
-                    Settled::Defs(ids)
-                }
+                1 => Settled::Defs(r.ids(def_count)?),
                 2 => Settled::Local,
                 3 => Settled::Outside { module: r.flag()? },
                 4 => Settled::Unresolved,
-                5 => Settled::TurnedAway,
+                5 => Settled::TurnedAway(r.ids(def_count)?),
                 6 => Settled::NoDefinitionRead,
                 7 => Settled::OnNoName,
                 8 => Settled::FileNotCovered,
@@ -455,6 +457,14 @@ impl Places {
     }
 }
 
+/// Appends how many `ids` there are, then each.
+fn put_ids(out: &mut Vec<u8>, ids: &[DefId]) {
+    put(out, ids.len() as u64);
+    for &id in ids {
+        put(out, u64::from(id));
+    }
+}
+
 /// Appends `n` as 0 for none, else `n + 1`.
 fn put_option(out: &mut Vec<u8>, n: Option<u32>) {
     put(out, n.map_or(0, |n| u64::from(n) + 1));
@@ -477,6 +487,15 @@ impl Reader<'_> {
             true => Ok(n),
             false => Err(self.error(&format!("a {what} past the end"))),
         }
+    }
+
+    /// What [`put_ids`] wrote, each a definition below `count`.
+    fn ids(&mut self, count: usize) -> Result<Vec<DefId>, IndexError> {
+        let mut ids = Vec::new();
+        for _ in 0..self.count()? {
+            ids.push(self.below(count, "definition")?);
+        }
+        Ok(ids)
     }
 
     /// What [`put_option`] wrote, an index of a `what` below `count`.

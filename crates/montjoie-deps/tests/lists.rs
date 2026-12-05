@@ -117,7 +117,8 @@ fn a_turned_away_place_is_the_remainder() {
     let fake = calls().refer(At("b.py", "f", 3), "a.py:k");
     let p = places_all(&CALLS, &fake);
     let name = at(&p, &CALLS, "b.py", "f", 3) as usize;
-    assert_eq!(p.names[name].what, Settled::TurnedAway);
+    let k = def_id(&p, "a.py:k");
+    assert_eq!(p.names[name].what, Settled::TurnedAway(vec![k]));
     one_unsettled(fake, Why::TurnedAway);
     assert_eq!(Why::TurnedAway.as_str(), "turned away");
 }
@@ -307,7 +308,7 @@ fn a_top_level_name_after_a_module_is_kept_and_after_a_local_is_not() {
 }
 
 #[test]
-fn a_name_an_import_gives_the_target_is_a_place() {
+fn a_name_an_import_gives_the_target_is_a_place_in_every_file() {
     let tree = [
         (
             "a.py",
@@ -317,9 +318,27 @@ fn a_name_an_import_gives_the_target_is_a_place() {
         ("m.py", "def f():\n    pass\n"),
     ];
     let p = places_all(&tree, &FakeIndex::new(python(), &tree));
-    let g = at(&p, &tree, "a.py", "g", 2);
-    assert_eq!(candidates_of(&p, "m.py:f"), [g]);
+    // The `g` of `b.py`, a file without the alias, is wanted too.
+    let (g, other) = (at(&p, &tree, "a.py", "g", 2), at(&p, &tree, "b.py", "g", 2));
+    assert_eq!(candidates_of(&p, "m.py:f"), [g, other]);
     let l = users_of(&p, "m.py:f");
+    let why = Why::Unresolved;
+    assert_eq!(
+        l.remainder,
+        [Unsettled { name: g, why }, Unsettled { name: other, why }]
+    );
+    assert!(l.answer.is_empty());
+}
+
+#[test]
+fn an_unresolved_use_under_a_re_exported_alias_is_in_the_remainder() {
+    // The index says nothing at the `g` of `y.py`, which has no alias of its own.
+    let fake = FakeIndex::new(python(), &RE_EXPORTED).refer(At("x.py", "g", 2), "a.py:f");
+    let p = places_all(&RE_EXPORTED, &fake);
+    let g = at(&p, &RE_EXPORTED, "y.py", "g", 2);
+    assert_eq!(p.names[g as usize].what, Settled::Unresolved);
+    let l = users_of(&p, "a.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["x.py:inx"]);
     assert_eq!(
         l.remainder,
         [Unsettled {
@@ -327,7 +346,89 @@ fn a_name_an_import_gives_the_target_is_a_place() {
             why: Why::Unresolved
         }]
     );
-    assert!(l.answer.is_empty());
+    assert!(!l.complete);
+}
+
+#[test]
+fn the_alias_texts_of_all_files_are_joined() {
+    // `f` is `g` in `x.py`, and `g` is `h` in `z.py`: an `h` of `w.py` is wanted.
+    let mut tree = RE_EXPORTED.to_vec();
+    tree.push(("w.py", "from z import h\n\ndef inw():\n    h()\n"));
+    tree.push(("z.py", "from x import g as h\n"));
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("x.py", "g", 2), "a.py:f")
+        .refer(At("y.py", "g", 2), "a.py:f");
+    let p = places_all(&tree, &fake);
+    let h = at(&p, &tree, "w.py", "h", 2);
+    assert!(candidates_of(&p, "a.py:f").contains(&h));
+    let l = users_of(&p, "a.py:f");
+    let unresolved = Unsettled {
+        name: h,
+        why: Why::Unresolved,
+    };
+    assert!(l.remainder.contains(&unresolved), "{:?}", l.remainder);
+    assert!(!l.complete);
+}
+
+#[test]
+fn a_member_gets_no_alias_texts() {
+    let tree = [
+        ("m.py", "class C:\n    def f(self):\n        pass\n"),
+        (
+            "u.py",
+            "from m import f as g\n\ndef go(c):\n    c.g()\n    g()\n",
+        ),
+    ];
+    let p = places_all(&tree, &FakeIndex::new(python(), &tree));
+    assert!(candidates_of(&p, "m.py:C.f").is_empty());
+    assert!(users_of(&p, "m.py:C.f").remainder.is_empty());
+}
+
+/// `x.py` imports `a.py:f` as `g` and calls it; `y.py` imports that `g` from `x.py` and
+/// calls it too.
+const RE_EXPORTED: [(&str, &str); 3] = [
+    ("a.py", "def f():\n    pass\n"),
+    ("x.py", "from a import f as g\n\ndef inx():\n    g()\n"),
+    ("y.py", "from x import g\n\ndef iny():\n    g()\n"),
+];
+
+#[test]
+fn a_use_under_a_re_exported_alias_is_in_the_remainder() {
+    // The index gives both `g` to `a.py:f`; `y.py` has no alias, so its `g` is turned
+    // away.
+    let fake = FakeIndex::new(python(), &RE_EXPORTED)
+        .refer(At("x.py", "g", 2), "a.py:f")
+        .refer(At("y.py", "g", 2), "a.py:f");
+    let p = places_all(&RE_EXPORTED, &fake);
+    let g = at(&p, &RE_EXPORTED, "y.py", "g", 2);
+    let f = def_id(&p, "a.py:f");
+    assert_eq!(p.names[g as usize].what, Settled::TurnedAway(vec![f]));
+    let l = users_of(&p, "a.py:f");
+    assert_eq!(addresses(&p, &l.answer), ["x.py:inx"]);
+    assert_eq!(
+        l.remainder,
+        [Unsettled {
+            name: g,
+            why: Why::TurnedAway
+        }]
+    );
+    assert_eq!(p.texts[p.names[g as usize].text as usize], "g");
+    assert_eq!(addresses(&p, &[p.names[g as usize].def]), ["y.py:iny"]);
+    assert!(!l.complete);
+    // A place turned away from another definition is not a candidate for its text
+    // alone.
+    let k = target(&p, def_id(&p, "y.py:iny"));
+    assert!(candidates(&p, &k, &everywhere).is_empty());
+    // `reach` names it too.
+    let r = reach_of(&p, "y.py:iny", "a.py:f");
+    assert_eq!(r.chain, None);
+    assert_eq!(
+        r.named,
+        [Unsettled {
+            name: g,
+            why: Why::TurnedAway
+        }]
+    );
 }
 
 #[test]

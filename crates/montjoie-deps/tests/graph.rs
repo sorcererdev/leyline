@@ -417,8 +417,13 @@ fn a_name_turned_away_is_recorded() {
     let names = &g.names[id(&g, "b.py:g") as usize];
     assert_eq!(use_at(&g, &tree, "b.py:g", "zed", 1), Use::Unresolved);
     assert_eq!((names.unresolved, names.distrusted), (2, 1));
-    // `zed`, of which the index says nothing, is unresolved but not turned away.
-    assert_eq!(names.turned_away, vec![nth(source, "Response", 1)]);
+    // `zed`, of which the index says nothing, is unresolved but not turned away; the
+    // definition turned away is recorded with the name.
+    let request = id(&g, "a.py:Request");
+    assert_eq!(
+        names.turned_away,
+        vec![(nth(source, "Response", 1), vec![request])]
+    );
     assert_eq!(g.distrusted, 1);
 }
 

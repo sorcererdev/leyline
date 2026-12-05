@@ -84,7 +84,8 @@ fn what_follows_the_use() {
     assert_eq!(*at("os", 2), Settled::Outside { module: true });
     assert_eq!(*at("sep", 1), Settled::Outside { module: false });
     assert_eq!(*at("zed", 1), Settled::Unresolved);
-    assert_eq!(*at("h", 1), Settled::TurnedAway);
+    let f = def_id(&p, "b.py:f");
+    assert_eq!(*at("h", 1), Settled::TurnedAway(vec![f]));
     assert_eq!(*at("q", 1), Settled::NoDefinitionRead);
     assert_eq!(*at("g", 1), Settled::OnNoName);
     // A name on no name belongs to the innermost definition that holds its start.
@@ -252,6 +253,12 @@ fn full() -> Places {
 fn the_encoding_round_trips_and_is_deterministic() {
     let p = full();
     assert_eq!(p.unread, ["c.py", "z.py"]);
+    // A name turned away keeps what was turned away through the encoding.
+    assert!(
+        p.names
+            .iter()
+            .any(|n| matches!(&n.what, Settled::TurnedAway(ids) if !ids.is_empty()))
+    );
     let bytes = p.encode();
     assert_eq!(bytes[0] as u32, montjoie_deps::PLACES_VERSION);
     assert_eq!(Places::decode(&bytes).expect("readable"), p);
@@ -301,5 +308,13 @@ fn damaged_bytes_are_refused_not_trusted() {
             .position(|n| matches!(n.what, Settled::Defs(_)))
             .expect("one");
         q.names[n].what = Settled::Defs(vec![defs]);
+    });
+    past(&|q| {
+        let n = q
+            .names
+            .iter()
+            .position(|n| matches!(n.what, Settled::TurnedAway(_)))
+            .expect("one");
+        q.names[n].what = Settled::TurnedAway(vec![0, defs]);
     });
 }

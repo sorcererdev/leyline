@@ -165,6 +165,33 @@ fn users_with_a_remainder() {
     assert_eq!(listed, format!("b.py:g\nb.py:h:7  f  unresolved\n{status}"));
 }
 
+/// `x.py` imports `a.py:f` as `g` and calls it; `y.py` imports that `g` from `x.py` and
+/// calls it too.
+const RE_EXPORTED: [(&str, &str); 3] = [
+    ("a.py", "def f():\n    pass\n"),
+    ("x.py", "from a import f as g\n\ndef inx():\n    g()\n"),
+    ("y.py", "from x import g\n\ndef iny():\n    g()\n"),
+];
+
+#[test]
+fn users_lists_a_use_under_a_re_exported_alias() {
+    // The index gives both `g` to `a.py:f`; the one of `y.py` is turned away.
+    let index = FakeIndex::new(python(), &RE_EXPORTED)
+        .refer(At("x.py", "g", 2), "a.py:f")
+        .refer(At("y.py", "g", 2), "a.py:f");
+    let mut h = History::new();
+    commit(&mut h, &RE_EXPORTED, index);
+    let v = parsed(&h.run_fake(&["users", "a.py:f", "--json"], 0));
+    assert_eq!(v["answer"], json!(["x.py:inx"]));
+    assert_eq!(v["complete"], json!(false));
+    let item = json!({"in": "y.py:iny", "line": 4, "text": "g", "why": "turned away"});
+    assert_eq!(v["remainder"]["items"], json!([item]));
+    assert_eq!(
+        h.run_fake(&["users", "a.py:f", "--remainder"], 0).stdout,
+        "x.py:inx\ny.py:iny:4  g  turned away\n1 place not settled (--remainder lists it)\n"
+    );
+}
+
 #[test]
 fn uses_complete() {
     let h = calls(true);
