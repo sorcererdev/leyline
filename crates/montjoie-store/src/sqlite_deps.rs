@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::sqlite::{BUSY_TIMEOUT, enable_wal, probe, read_err, remove_store_files};
-use crate::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore, StoreError, StoreState};
+use crate::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore, Oid, StoreError, StoreState};
 
 /// Stamped into every dependency file (`PRAGMA application_id`, "MJDP"): not the
 /// store's, so neither file is taken for the other.
@@ -23,7 +23,21 @@ CREATE TABLE positions (
     bytes BLOB NOT NULL,
     PRIMARY KEY (tree, language, indexer, version, mode, config)
 ) WITHOUT ROWID;
+CREATE TABLE failures (
+    tree BLOB NOT NULL,
+    language TEXT NOT NULL,
+    indexer TEXT NOT NULL,
+    version TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    config BLOB NOT NULL,
+    bytes BLOB NOT NULL,
+    PRIMARY KEY (tree, language, indexer, version, mode, config)
+) WITHOUT ROWID;
 ";
+
+/// The condition that picks a key's row in either table, its parameters numbered from 1.
+const KEY_IS: &str = "tree = ?1 AND language = ?2 AND indexer = ?3 AND version = ?4
+                      AND mode = ?5 AND config = ?6";
 
 /// The dependency cache as a SQLite file.
 pub struct SqliteDepsStore {
@@ -98,24 +112,27 @@ fn is_current(conn: &Connection, path: &Path) -> Result<bool, StoreError> {
     Ok(version == DEPS_SCHEMA_VERSION)
 }
 
+/// Reads the bytes of `key`'s row in `table`, if it has one.
+fn bytes_of(conn: &Connection, table: &str, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+    conn.query_row(
+        &format!("SELECT bytes FROM {table} WHERE {KEY_IS}"),
+        params![
+            key.tree.0,
+            key.language,
+            key.indexer,
+            key.version,
+            key.mode,
+            key.config.as_slice()
+        ],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(read_err)
+}
+
 impl DepsStore for SqliteDepsStore {
     fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
-        self.conn
-            .query_row(
-                "SELECT bytes FROM positions WHERE tree = ?1 AND language = ?2 AND indexer = ?3
-                 AND version = ?4 AND mode = ?5 AND config = ?6",
-                params![
-                    key.tree.0,
-                    key.language,
-                    key.indexer,
-                    key.version,
-                    key.mode,
-                    key.config.as_slice()
-                ],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(read_err)
+        bytes_of(&self.conn, "positions", key)
     }
 
     fn file_name(&self) -> String {
@@ -123,7 +140,10 @@ impl DepsStore for SqliteDepsStore {
     }
 
     fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
-        self.conn.execute(
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
             "INSERT OR IGNORE INTO positions (tree, language, indexer, version, mode, config, bytes)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
@@ -136,6 +156,47 @@ impl DepsStore for SqliteDepsStore {
                 bytes
             ],
         )?;
+        tx.execute(
+            &format!("DELETE FROM failures WHERE {KEY_IS}"),
+            params![
+                key.tree.0,
+                key.language,
+                key.indexer,
+                key.version,
+                key.mode,
+                key.config.as_slice()
+            ],
+        )?;
+        tx.commit()?;
         Ok(())
+    }
+
+    fn failure(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        bytes_of(&self.conn, "failures", key)
+    }
+
+    fn put_failure(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO failures (tree, language, indexer, version, mode, config, bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                key.tree.0,
+                key.language,
+                key.indexer,
+                key.version,
+                key.mode,
+                key.config.as_slice(),
+                bytes
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn forget_failures(&mut self, tree: &Oid, language: &str) -> Result<u64, StoreError> {
+        let removed = self.conn.execute(
+            "DELETE FROM failures WHERE tree = ?1 AND language = ?2",
+            params![tree.0, language],
+        )?;
+        Ok(removed as u64)
     }
 }

@@ -1,0 +1,39 @@
+An internal error occurred while type checking file "{export}/tests/model_enums/tests.py": Error: Debug Failure. False expression.
+    at verifyTypeArgumentsAssignable (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22528:9)
+    at assignClassWithTypeArgs (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22468:18)
+    at assignClass (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22093:21)
+    at callback (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:23229:22)
+    at timeOperation (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/common/timing.ts:40:20)
+    at assignTypeToTypeVar (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/constraintSolver.ts:660:24)
+    at assignType (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22842:22)
+    at partiallySpecializeFunctionForBoundClassOrObject (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:26074:18)
+    at bindFunctionToClassOrObject (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:25934:24)
+    at <anonymous> (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:5812:55)
+An internal error occurred while type checking file "{export}/tests/model_enums/tests.py": Error: Debug Failure. False expression.
+    at verifyTypeArgumentsAssignable (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22528:9)
+    at assignClassWithTypeArgs (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22468:18)
+    at assignClass (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22093:21)
+    at callback (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:23229:22)
+    at timeOperation (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/common/timing.ts:40:20)
+    at assignTypeToTypeVar (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/constraintSolver.ts:660:24)
+    at assignType (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22842:22)
+    at partiallySpecializeFunctionForBoundClassOrObject (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:26074:18)
+    at bindFunctionToClassOrObject (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:25934:24)
+    at <anonymous> (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:5812:55)
+
+
+Experienced Fatal Error While Indexing:
+Please create an issue at github.com/sourcegraph/scip-python: {
+  currentFilepath: '{export}/tests/model_enums/tests.py',
+  error: Error: Debug Failure. False expression.
+      at verifyTypeArgumentsAssignable (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22528:9)
+      at assignClassWithTypeArgs (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22468:18)
+      at assignClass (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22093:21)
+      at callback (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:23229:22)
+      at timeOperation (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/common/timing.ts:40:20)
+      at assignTypeToTypeVar (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/constraintSolver.ts:660:24)
+      at assignType (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:22842:22)
+      at partiallySpecializeFunctionForBoundClassOrObject (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:26074:18)
+      at bindFunctionToClassOrObject (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:25934:24)
+      at <anonymous> (/opt/indexer/node_modules/@sourcegraph/scip-python/dist/pyright-internal/src/analyzer/typeEvaluator.ts:5812:55)
+}

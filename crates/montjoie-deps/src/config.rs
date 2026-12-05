@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use regex::Regex;
 use serde::Deserialize;
 
+use crate::runner::{Named, reason_line};
 use crate::{Columns, ModuleRule, Rules};
 
 /// What the dependency half knows about one language's indexer.
@@ -52,9 +54,68 @@ pub struct DepsConfig {
     /// writes nothing says `write = []`, so that no configuration is ever left out by
     /// omission.
     pub write: Vec<WriteFile>,
+    /// How the indexer's error output names the file it could not analyse; None when
+    /// the language gives no pattern.
+    pub failure: Option<FailurePattern>,
     /// How a module's symbol is matched to a file.
     pub modules: ModuleRule,
 }
+
+/// The `[failure]` table of a `deps.toml`: a regular expression that finds, in an
+/// indexer's error output, the file it could not analyse (group `path`) and a line of why
+/// (group `why`, which may be absent), and, optionally, one that marks the lines never
+/// taken as the reason of a failure (`skip`). Two patterns are equal when their texts
+/// are.
+#[derive(Debug, Clone)]
+pub struct FailurePattern {
+    regex: Regex,
+    skip: Option<Regex>,
+}
+
+impl FailurePattern {
+    /// Compiles `text` and `skip`; refused when either does not compile or `text` has no
+    /// group `path`.
+    fn new(text: &str, skip: Option<&str>) -> Result<FailurePattern, String> {
+        let compile = |text: &str| Regex::new(text).map_err(|e| format!("failure: {e}"));
+        let regex = compile(text)?;
+        if !regex.capture_names().any(|name| name == Some("path")) {
+            return Err(format!("failure: {text:?} has no group `path`"));
+        }
+        let skip = skip.map(compile).transpose()?;
+        Ok(FailurePattern { regex, skip })
+    }
+
+    /// The pattern's text, as the `deps.toml` gives it.
+    pub fn as_str(&self) -> &str {
+        self.regex.as_str()
+    }
+
+    /// Whether `line` of the error output is never to be taken as a reason: `skip`
+    /// matches it.
+    pub fn skips(&self, line: &str) -> bool {
+        self.skip.as_ref().is_some_and(|skip| skip.is_match(line))
+    }
+
+    /// The last match in `error_output`: its group `path`, and its group `why` as a
+    /// reason line is made ([`reason_line`]), empty when the group did not take part.
+    pub fn find(&self, error_output: &str) -> Option<Named> {
+        let last = self.regex.captures_iter(error_output).last()?;
+        let why = last.name("why").map_or("", |m| m.as_str());
+        Some(Named {
+            path: last["path"].to_string(),
+            why: reason_line(why),
+        })
+    }
+}
+
+impl PartialEq for FailurePattern {
+    fn eq(&self, other: &FailurePattern) -> bool {
+        self.as_str() == other.as_str()
+            && self.skip.as_ref().map(Regex::as_str) == other.skip.as_ref().map(Regex::as_str)
+    }
+}
+
+impl Eq for FailurePattern {}
 
 /// A program the indexer runs by name, found like the indexer.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -97,7 +158,15 @@ struct File {
     #[serde(default)]
     helpers: Vec<Helper>,
     write: Vec<WriteFile>,
+    failure: Option<Failure>,
     modules: Modules,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Failure {
+    file: String,
+    skip: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +193,10 @@ impl DepsConfig {
         };
         let exported = export_set(&file.export)?;
         check_write(&file.write, &exported)?;
+        let failure = file
+            .failure
+            .map(|f| FailurePattern::new(&f.file, f.skip.as_deref()))
+            .transpose()?;
         Ok(DepsConfig {
             indexer: file.indexer,
             program: file.program,
@@ -141,6 +214,7 @@ impl DepsConfig {
             implied_members: file.implied_members,
             helpers: file.helpers,
             write: file.write,
+            failure,
             modules: ModuleRule {
                 symbol_suffix: file.modules.symbol_suffix,
                 separator: file.modules.separator,

@@ -96,6 +96,10 @@ enum Command {
         /// history).
         #[arg(long)]
         deps: bool,
+        /// Forget the indexer's failures remembered for the revisions' trees, and run
+        /// it again.
+        #[arg(long, requires = "deps")]
+        retry: bool,
         /// Stop the indexer after this many seconds, a whole number of 1 or more.
         #[arg(long, value_name = "SECONDS", default_value_t = 600,
               value_parser = clap::value_parser!(u64).range(1..))]
@@ -394,6 +398,7 @@ fn run(cli: Cli) -> Result<String, Failure> {
             let deps = deps::DepsArgs {
                 run: *deps,
                 budget_seconds: *indexer_budget,
+                errors_file: false,
             };
             show::run(load(&cli, at, true)?, target, at, *json, &deps)
         }
@@ -401,13 +406,15 @@ fn run(cli: Cli) -> Result<String, Failure> {
             revs,
             json,
             deps,
+            retry,
             indexer_budget,
         } => {
             let deps = deps.then_some(deps::DepsArgs {
                 run: true,
                 budget_seconds: *indexer_budget,
+                errors_file: true,
             });
-            index::run(&Env::new(&cli)?, revs, *json, deps.as_ref())
+            index::run(&Env::new(&cli)?, revs, *json, deps.as_ref(), *retry)
         }
         Command::Lineage {
             target,
@@ -426,6 +433,7 @@ fn run(cli: Cli) -> Result<String, Failure> {
             let deps = (!no_deps).then_some(deps::DepsArgs {
                 run: true,
                 budget_seconds: *indexer_budget,
+                errors_file: false,
             });
             diff::run(&Env::new(&cli)?, a, b, *all, *json, deps.as_ref())
         }

@@ -22,6 +22,10 @@ petgraph = { version = "0.6.5", default-features = false }
 protobuf = "=3.7.2"
 # Parsing a tree's files in parallel, as the diff does.
 rayon = "1.12"
+# The patterns by which a language's `deps.toml` finds, in its indexer's error output,
+# the file it could not analyse, and the lines never taken as a reason. The named groups
+# `(?<name>...)` need 1.9.
+regex = "1.9"
 scip = "0.10"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

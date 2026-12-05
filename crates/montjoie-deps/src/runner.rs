@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{DepsConfig, Helper, config_of, copy_dir, home, setup_of};
+use crate::{
+    DepsConfig, FailurePattern, Helper, MAX_NOT_COVERED, config_of, copy_dir, home, setup_of,
+};
 
 /// Why there is no dependency half for a commit.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +46,27 @@ pub enum Unavailable {
     Failed { indexer: String, reason: String },
     /// The indexer ran longer than its budget and was killed.
     OverBudget { indexer: String, seconds: u64 },
+    /// The indexer named a file it could not analyse, and that file could not be left
+    /// out (indexer-failures design, 6.1). `outside` false: it named a sixth file, and
+    /// `files` are all six in the order named. `outside` true: what it named is not a
+    /// file of the export, and `files` is that one name, from the export's root when it
+    /// was under it, without control characters.
+    CannotAnalyse {
+        indexer: String,
+        files: Vec<String>,
+        outside: bool,
+    },
+    /// The indexer failed when it last ran on this tree, and was not run again (design
+    /// 6.6). `detail` is what that failure said after the indexer's name; `over_budget`,
+    /// the budget in seconds of a run that took longer; `files`, those of a run that named
+    /// files it could not analyse which could not be left out
+    /// ([`Unavailable::CannotAnalyse`]), else empty.
+    Remembered {
+        indexer: String,
+        detail: String,
+        over_budget: Option<u64>,
+        files: Vec<String>,
+    },
     /// Analysing a file of the tree took longer than the file budget: the file, when it
     /// is known which one.
     OverFileBudget { path: Option<String>, seconds: f64 },
@@ -87,6 +110,29 @@ impl Unavailable {
             Unavailable::OverBudget { indexer, seconds } => {
                 format!("{indexer} took longer than {seconds} s (--indexer-budget)")
             }
+            Unavailable::CannotAnalyse {
+                indexer,
+                files,
+                outside: false,
+            } => format!(
+                "{indexer} could not analyse more than {MAX_NOT_COVERED} files ({})",
+                files.join(", ")
+            ),
+            Unavailable::CannotAnalyse { indexer, files, .. } => format!(
+                "{indexer} could not analyse {}, which is not a file of the export",
+                files.join(", ")
+            ),
+            Unavailable::Remembered {
+                indexer,
+                over_budget: Some(seconds),
+                ..
+            } => format!(
+                "{indexer} took longer than {seconds} s when it last ran on this tree \
+                 (--indexer-budget)"
+            ),
+            Unavailable::Remembered {
+                indexer, detail, ..
+            } => format!("{indexer} failed when it last ran on this tree: {detail}"),
             Unavailable::OverFileBudget {
                 path: Some(path),
                 seconds,
@@ -104,6 +150,57 @@ impl Unavailable {
                 format!("the dependency file cannot be used: {reason}")
             }
             Unavailable::Local { reason } => reason.clone(),
+        }
+    }
+}
+
+/// A file the indexer's error output named as one it could not analyse, by the
+/// language's [`FailurePattern`](crate::FailurePattern): its path as the output gives
+/// it, and one line of why, which may be empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub path: String,
+    pub why: String,
+}
+
+/// A run of the indexer that gave no index.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunFailure {
+    /// Why there is no index.
+    pub why: Unavailable,
+    /// The file the error output named, for a run that ended with a failure status and
+    /// a language that gives a pattern.
+    pub named: Option<Named>,
+    /// The last [`ERROR_TAIL`] bytes of the program's error output; empty when there was
+    /// none.
+    pub tail: Vec<u8>,
+    /// Whether the program was ended by a signal, other than the runner's own kill when
+    /// the budget has passed.
+    pub signalled: bool,
+    /// Whether the failure is the engine's own around the run: the program could not be
+    /// started or waited on, or the runner could not make what the run needs. Such a
+    /// failure says nothing about the tree.
+    pub engine: bool,
+}
+
+impl RunFailure {
+    /// `why`, the engine's own failure.
+    fn engine(why: Unavailable) -> RunFailure {
+        RunFailure {
+            engine: true,
+            ..RunFailure::from(why)
+        }
+    }
+}
+
+impl From<Unavailable> for RunFailure {
+    fn from(why: Unavailable) -> RunFailure {
+        RunFailure {
+            why,
+            named: None,
+            tail: Vec::new(),
+            signalled: false,
+            engine: false,
         }
     }
 }
@@ -132,8 +229,9 @@ pub enum FoundBy {
 /// How long the version command may take.
 const VERSION_BUDGET: Duration = Duration::from_secs(60);
 /// The longest reason taken from a program's error output, in characters.
-const MAX_REASON: usize = 200;
-/// How much of the end of a program's error output is read for its last line.
+pub(crate) const MAX_REASON: usize = 200;
+/// How much of the end of a program's error output is read: for its last line, and
+/// kept with a failed run.
 const ERROR_TAIL: u64 = 64 * 1024;
 /// How often a running child is checked.
 const POLL: Duration = Duration::from_millis(10);
@@ -313,9 +411,9 @@ fn version(
             "asked its version, it took longer than {} s",
             VERSION_BUDGET.as_secs()
         ))),
-        Ok(Ended::Exited(status)) if !status.success() => {
-            Err(failed(last_line(&err).unwrap_or_else(|| ended(status))))
-        }
+        Ok(Ended::Exited(status)) if !status.success() => Err(failed(
+            last_line(&err, config.failure.as_ref()).unwrap_or_else(|| ended(status)),
+        )),
         Ok(Ended::Exited(_)) => {
             let mut text = Vec::new();
             File::open(&out)
@@ -335,30 +433,34 @@ fn version(
 /// empty or absent, and it is emptied whatever happens.
 ///
 /// A spawn error, a non-zero exit, or a missing or empty index is `Failed`, with the
-/// last non-empty line of the program's error output when it has one. After `budget`
-/// the program is killed and the result is `OverBudget`. A scratch directory that is
-/// not empty, or cannot be emptied, is `Local`, naming it by its own name.
+/// last line of the program's error output that holds a letter or a digit and that the
+/// language's `skip` expression does not match, its paths from the root given by their
+/// last part ([`reason_line`]), when it has one. After `budget` the program is killed and the result is `OverBudget`. A scratch
+/// directory that is not empty, or cannot be emptied, is `Local`, naming it by its own
+/// name. A failure carries the end of the error output, whether a signal ended the
+/// program, and, when it ended with a failure status, the file the language's pattern
+/// finds in that end ([`RunFailure`]).
+// A failure is rare and follows a whole run of the indexer: its size does not matter.
+#[allow(clippy::result_large_err)]
 pub fn run(
     config: &DepsConfig,
     found: &Found,
     tree_dir: &Path,
     scratch: &Path,
     budget: Duration,
-) -> Result<Vec<u8>, Unavailable> {
+) -> Result<Vec<u8>, RunFailure> {
     let failed = |reason: String| Unavailable::Failed {
         indexer: config.indexer.clone(),
         reason,
     };
     if !cfg!(unix) {
-        return Err(failed(
+        return Err(RunFailure::engine(failed(
             "running an indexer isolated needs a unix system".to_string(),
-        ));
+        )));
     }
-    std::fs::create_dir_all(scratch).map_err(|e| failed(e.to_string()))?;
-    let is_empty = std::fs::read_dir(scratch)
-        .map_err(|e| failed(e.to_string()))?
-        .next()
-        .is_none();
+    let io = |e: io::Error| RunFailure::engine(failed(e.to_string()));
+    std::fs::create_dir_all(scratch).map_err(io)?;
+    let is_empty = std::fs::read_dir(scratch).map_err(io)?.next().is_none();
     let name = scratch.file_name().map_or_else(
         || scratch.display().to_string(),
         |n| n.display().to_string(),
@@ -369,7 +471,8 @@ pub fn run(
                 "the dependency directory cannot be used: the scratch directory {name} is \
                  not empty"
             ),
-        });
+        }
+        .into());
     }
     let result = run_in(config, found, tree_dir, scratch, budget);
     let emptied = empty(scratch);
@@ -379,23 +482,25 @@ pub fn run(
                 "the dependency directory cannot be used: cannot empty the scratch directory \
                  {name}: {e}"
             ),
-        }),
+        }
+        .into()),
         (result, _) => result,
     }
 }
 
+#[allow(clippy::result_large_err)]
 fn run_in(
     config: &DepsConfig,
     found: &Found,
     tree_dir: &Path,
     scratch: &Path,
     budget: Duration,
-) -> Result<Vec<u8>, Unavailable> {
+) -> Result<Vec<u8>, RunFailure> {
     let failed = |reason: String| Unavailable::Failed {
         indexer: config.indexer.clone(),
         reason,
     };
-    let io = |e: io::Error| failed(e.to_string());
+    let io = |e: io::Error| RunFailure::engine(failed(e.to_string()));
     let scratch = std::path::absolute(scratch).map_err(io)?;
     let tree = std::path::absolute(tree_dir).map_err(io)?;
     let bin = scratch.join("bin");
@@ -411,7 +516,8 @@ fn run_in(
         ("{output}", output.as_path()),
         ("{empty_list}", &empty_list),
     ];
-    let search = std::env::join_paths([&bin]).map_err(|e| failed(e.to_string()))?;
+    let search =
+        std::env::join_paths([&bin]).map_err(|e| RunFailure::engine(failed(e.to_string())))?;
     let mut command = Command::new(&found.program);
     command
         .args(config.run_args.iter().map(|a| substitute(a, &values)))
@@ -421,19 +527,54 @@ fn run_in(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(&errors).map_err(io)?);
-    let reason = |fallback: String| last_line(&errors).unwrap_or(fallback);
-    match wait_within(command, budget) {
-        Err(e) => Err(failed(e.to_string())),
-        Ok(Ended::OverBudget) => Err(Unavailable::OverBudget {
-            indexer: config.indexer.clone(),
-            seconds: budget.as_secs(),
-        }),
-        Ok(Ended::Exited(status)) if !status.success() => Err(failed(reason(ended(status)))),
+    let ended_as = wait_within(command, budget);
+    let tail = error_tail(&errors);
+    let reason =
+        |fallback: String| last_line_of(&tail, config.failure.as_ref()).unwrap_or(fallback);
+    let (why, named, signalled) = match ended_as {
+        Err(e) => {
+            return Err(RunFailure {
+                tail,
+                ..RunFailure::engine(failed(e.to_string()))
+            });
+        }
+        Ok(Ended::OverBudget) => (
+            Unavailable::OverBudget {
+                indexer: config.indexer.clone(),
+                seconds: budget.as_secs(),
+            },
+            None,
+            false,
+        ),
+        Ok(Ended::Exited(status)) if !status.success() => {
+            let text = String::from_utf8_lossy(&tail);
+            let named = config.failure.as_ref().and_then(|p| p.find(&text));
+            (failed(reason(ended(status))), named, by_signal(status))
+        }
         Ok(Ended::Exited(_)) => match std::fs::read(&output) {
-            Ok(bytes) if !bytes.is_empty() => Ok(bytes),
-            _ => Err(failed(reason("it wrote no index".to_string()))),
+            Ok(bytes) if !bytes.is_empty() => return Ok(bytes),
+            _ => (failed(reason("it wrote no index".to_string())), None, false),
         },
-    }
+    };
+    Err(RunFailure {
+        why,
+        named,
+        tail,
+        signalled,
+        engine: false,
+    })
+}
+
+/// Whether a signal ended the program.
+#[cfg(unix)]
+fn by_signal(status: ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().is_some()
+}
+
+#[cfg(not(unix))]
+fn by_signal(_status: ExitStatus) -> bool {
+    false
 }
 
 /// `arg` with each placeholder of `values` replaced by its path.
@@ -505,23 +646,85 @@ pub(crate) fn ended(status: ExitStatus) -> String {
     format!("it ended with {status}")
 }
 
-/// The last line of the file with something besides control characters and spaces,
-/// without its control characters, cut to [`MAX_REASON`] characters.
-pub(crate) fn last_line(path: &Path) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(ERROR_TAIL)))
-        .ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    String::from_utf8_lossy(&bytes)
+/// [`last_line_of`] the end of the file.
+pub(crate) fn last_line(path: &Path, failure: Option<&FailurePattern>) -> Option<String> {
+    last_line_of(&error_tail(path), failure)
+}
+
+/// The last [`ERROR_TAIL`] bytes of the file; empty when it is absent or cannot be read.
+fn error_tail(path: &Path) -> Vec<u8> {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(ERROR_TAIL)))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().unwrap_or_default()
+}
+
+/// The last line of `bytes` that holds a letter or a digit and that the `skip` of
+/// `failure` does not match, as a reason line is made ([`reason_line`]).
+fn last_line_of(bytes: &[u8], failure: Option<&FailurePattern>) -> Option<String> {
+    String::from_utf8_lossy(bytes)
         .lines()
         .rev()
-        .map(|line| {
-            let clean: String = line.chars().filter(|c| !c.is_control()).collect();
-            clean.trim().chars().take(MAX_REASON).collect::<String>()
+        .find(|line| {
+            line.chars().any(char::is_alphanumeric)
+                && !failure.is_some_and(|f| f.skips(&without_control(line)))
         })
-        .find(|line| !line.is_empty())
+        .map(reason_line)
+}
+
+/// `text` without its control characters.
+fn without_control(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// A line of a program's output as a reason gives it: without its control characters,
+/// each path that starts at the root given by its last part ([`without_root_paths`]),
+/// trimmed and cut to [`MAX_REASON`] characters.
+pub(crate) fn reason_line(line: &str) -> String {
+    without_root_paths(&without_control(line))
+        .trim()
+        .chars()
+        .take(MAX_REASON)
+        .collect()
+}
+
+/// `text` with each path that starts at the root replaced by its last part, so that no
+/// reason holds a path of the machine (indexer-failures design, 6.8). Such a path is a run
+/// of characters other than white space that starts with `/`, possibly after one opening
+/// quote or bracket, and holds a second `/`: all up to its last `/` is taken out, so
+/// `(/opt/x/a.ts:1:2)` gives `(a.ts:1:2)` and `'/a/b/x.py'` gives `'x.py'`.
+fn without_root_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let word = rest
+            .find(|c: char| !c.is_whitespace())
+            .unwrap_or(rest.len());
+        out.push_str(&rest[..word]);
+        rest = &rest[word..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        let open = word
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '\'' | '"' | '`' | '(' | '[' | '{' | '<'))
+            .map_or(0, char::len_utf8);
+        let (opening, path) = word.split_at(open);
+        match path.strip_prefix('/').and_then(|p| p.rfind('/')) {
+            Some(last) => {
+                out.push_str(opening);
+                out.push_str(&path[1 + last + 1..]);
+            }
+            None => out.push_str(word),
+        }
+    }
+    out
 }
 
 /// Removes everything in `dir`, following no link.

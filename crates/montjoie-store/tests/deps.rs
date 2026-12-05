@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use montjoie_store::{DepsKey, DepsStore, Oid, SqliteDepsStore, StoreError};
+use montjoie_store::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore, Oid, SqliteDepsStore, StoreError};
 
 fn key() -> DepsKey {
     DepsKey {
@@ -90,12 +90,108 @@ fn a_new_schema_version_recreates_the_file() {
     deps.put_positions(&key(), b"bytes").unwrap();
     drop(deps);
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 999).unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
     drop(conn);
     let mut deps = SqliteDepsStore::open(&path).unwrap();
     assert_eq!(deps.positions(&key()).unwrap(), None);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let version: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    assert_eq!(DEPS_SCHEMA_VERSION, 2);
+    drop(conn);
     deps.put_positions(&key(), b"again").unwrap();
     assert_eq!(deps.positions(&key()).unwrap(), Some(b"again".to_vec()));
+}
+
+#[test]
+fn a_failure_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d.db");
+    let mut deps = SqliteDepsStore::open(&path).unwrap();
+    assert_eq!(deps.failure(&key()).unwrap(), None);
+    deps.put_failure(&key(), b"failed").unwrap();
+    assert_eq!(deps.failure(&key()).unwrap(), Some(b"failed".to_vec()));
+    // A failure is not what the index says.
+    assert_eq!(deps.positions(&key()).unwrap(), None);
+    drop(deps);
+    let deps = SqliteDepsStore::open(&path).unwrap();
+    assert_eq!(deps.failure(&key()).unwrap(), Some(b"failed".to_vec()));
+}
+
+#[test]
+fn the_last_failure_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut deps = SqliteDepsStore::open(&dir.path().join("d.db")).unwrap();
+    deps.put_failure(&key(), b"first").unwrap();
+    deps.put_failure(&key(), b"second").unwrap();
+    assert_eq!(deps.failure(&key()).unwrap(), Some(b"second".to_vec()));
+}
+
+#[test]
+fn forgetting_failures_takes_every_key_of_the_tree_and_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut deps = SqliteDepsStore::open(&dir.path().join("d.db")).unwrap();
+    let same: Vec<DepsKey> = vec![
+        key(),
+        DepsKey {
+            indexer: "other".to_string(),
+            ..key()
+        },
+        DepsKey {
+            version: "0.6.9".to_string(),
+            ..key()
+        },
+        DepsKey {
+            mode: "other".to_string(),
+            ..key()
+        },
+        DepsKey {
+            config: [4; 32],
+            ..key()
+        },
+    ];
+    let other_tree = DepsKey {
+        tree: Oid(vec![8; 20]),
+        ..key()
+    };
+    let other_language = DepsKey {
+        language: "other".to_string(),
+        ..key()
+    };
+    // What an index said is not a failure.
+    deps.put_positions(&key(), b"index").unwrap();
+    for k in same.iter().chain([&other_tree, &other_language]) {
+        deps.put_failure(k, b"failed").unwrap();
+    }
+    assert_eq!(deps.forget_failures(&key().tree, "python").unwrap(), 5);
+    for (i, k) in same.iter().enumerate() {
+        assert_eq!(deps.failure(k).unwrap(), None, "key {i}");
+    }
+    assert_eq!(deps.failure(&other_tree).unwrap(), Some(b"failed".to_vec()));
+    assert_eq!(
+        deps.failure(&other_language).unwrap(),
+        Some(b"failed".to_vec())
+    );
+    assert_eq!(deps.positions(&key()).unwrap(), Some(b"index".to_vec()));
+    assert_eq!(deps.forget_failures(&key().tree, "python").unwrap(), 0);
+}
+
+#[test]
+fn storing_positions_removes_the_keys_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut deps = SqliteDepsStore::open(&dir.path().join("d.db")).unwrap();
+    let other = DepsKey {
+        config: [4; 32],
+        ..key()
+    };
+    deps.put_failure(&key(), b"failed").unwrap();
+    deps.put_failure(&other, b"failed").unwrap();
+    deps.put_positions(&key(), b"bytes").unwrap();
+    assert_eq!(deps.failure(&key()).unwrap(), None);
+    assert_eq!(deps.positions(&key()).unwrap(), Some(b"bytes".to_vec()));
+    assert_eq!(deps.failure(&other).unwrap(), Some(b"failed".to_vec()));
 }
 
 #[test]
