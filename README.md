@@ -367,12 +367,17 @@ stored, and a half that cannot be had fails the command.
 - `montjoie reach A B` says whether `A` reaches `B` through the definitions each uses,
   and by which chain.
 
+In `uses` and `reach` a class stands for its members and a module for everything in it.
+`users` also looks at the names an import alias gives the target, in every file.
+
 A target is an address or a name, as for `show` (but not a hex prefix); a definition
 written twice under one address, such as a property and its setter, is one target. An
 answer says `complete` only when it is. Otherwise its last line says how many places
 that might change it the engine could not settle, and `--remainder` lists them, 50
 unless `--all` is given: a name the index says nothing about, one in a file the indexer
-was not shown, and the like. The places that write the target's name and resolved to
+was not shown, and the like. For `reach` the last line counts the names not settled on
+the way, and `--remainder` lists those that might name `B`. A file read with a syntax
+error counts as a file not read. The places that write the target's name and resolved to
 another definition of that name are counted on the same line. What a class's
 constructor gets from a mention of the class alone is listed apart, under `implied:`.
 The table of names these commands read is kept beside the dependency file, so a second
@@ -401,17 +406,18 @@ as `lineage` resolves it.
 
 - `montjoie changed A B [PATH]` lists the definitions added, removed, changed, reordered
   or moved from `A` to `B`, each with what it is and how it changed; `PATH` keeps those
-  whose file at either revision is in it or under it.
+  whose file at either revision is in it or under it, and is written from the root.
 - `montjoie changes TARGET [--since REV]` lists the commits that changed `TARGET`, with
   the kinds of change of each; `--since` leaves out those already in `REV`'s history.
 - `montjoie origin TARGET` says where and as what `TARGET` was first created, and each
   rename and move since.
 - `montjoie copies TARGET` lists the definitions with the same code as `TARGET`, apart
-  from formatting, comments and their own names, however small.
+  from formatting, comments, docstrings and their own names, however small.
 
 A guess is shown with its score and does not make `changed` incomplete; a step of
 `changes` or `origin` that rests on one does, and so does a shallow history. A file
-left unread makes `changed` and `copies` incomplete.
+left unread makes `changed` and `copies` incomplete (for `copies`, one of the target's
+language).
 
 ```console
 $ montjoie changed HEAD~1 HEAD src/billing

@@ -1349,6 +1349,37 @@ fn changes_is_by_commit_with_its_kinds() {
         h.run(&["changes", "handle", "--since", &c[2]]).stdout,
         format!("{}complete\n", line(3, "moved_with_parent"))
     );
+    // The keys of an item, in their order.
+    let answer = format!(
+        r#"[
+    {{
+      "commit": "{}",
+      "time": "2026-01-01T03:00:00Z",
+      "kinds": [
+        "moved_with_parent"
+      ],
+      "address": "src/a.py:handle",
+      "from": "lib/a.py:handle",
+      "guess": null
+    }}
+  ]"#,
+        c[3]
+    );
+    assert_eq!(
+        h.run(&["changes", "handle", "--since", &c[2], "--json"])
+            .stdout,
+        history_json(
+            "changes",
+            "src/a.py:handle",
+            &c[3],
+            &answer,
+            true,
+            NO_REMAINDER,
+            "null",
+            0,
+            &CHANGES_NOTES,
+        )
+    );
     // At an older revision.
     let v = parsed(&h.run(&["changes", "process", "--at", &c[1], "--json"]));
     assert_eq!(v["answer"].as_array().unwrap().len(), 2);
@@ -1459,6 +1490,51 @@ fn origin_gives_the_first_event_and_each_move() {
         )
     );
 
+    // A rename and a move in two commits are two lines of `moves`.
+    let mut h = History::new();
+    h.write("a.py", format!("{OTHER}\n\ndef f{body}"));
+    h.commit("create f");
+    h.write("a.py", format!("{OTHER}\n\ndef g{body}"));
+    h.commit("rename f to g");
+    h.write("a.py", OTHER).write("b.py", format!("def g{body}"));
+    h.commit("move g to b.py");
+    let v = parsed(&h.run(&["origin", "b.py:g", "--json"]));
+    assert_eq!(v["answer"]["address"], json!("a.py:f"));
+    let moves: Vec<(&str, &str, &str, &str)> = v["answer"]["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            let field = |k: &str| m[k].as_str().unwrap();
+            (
+                field("commit"),
+                field("kind"),
+                field("address"),
+                field("from"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        moves,
+        [
+            (h.c[1].as_str(), "renamed", "a.py:g", "a.py:f"),
+            (h.c[2].as_str(), "moved", "b.py:g", "a.py:g"),
+        ]
+    );
+    assert_eq!(v["complete"], json!(true));
+    assert_eq!(
+        h.run(&["origin", "b.py:g"]).stdout,
+        format!(
+            "2026-01-01  {}  created at a.py:f\n\
+             2026-01-01  {}  renamed to a.py:g (was a.py:f)\n\
+             2026-01-01  {}  moved to b.py:g (was a.py:g)\n\
+             complete\n",
+            &h.c[0][..12],
+            &h.c[1][..12],
+            &h.c[2][..12]
+        )
+    );
+
     // A guessed step anywhere in the list is the remainder, in the shape of a move.
     let h = changes_history();
     let v = parsed(&h.run(&["origin", "handle", "--json"]));
@@ -1554,6 +1630,45 @@ fn a_shallow_history_is_not_complete() {
 }
 
 #[test]
+fn changes_since_on_a_shallow_history_with_a_creation_is_not_complete() {
+    let mut h = History::new();
+    for n in 0..3 {
+        h.write("a.py", format!("def f():\n    return {n}\n"));
+        h.commit(&format!("c{n}"));
+    }
+    h.write("a.py", "def f():\n    return 3\n")
+        .write("b.py", "def g():\n    return 1\n");
+    h.commit("c3");
+    let dest = tempfile::tempdir().unwrap();
+    let clone = dest.path().join("clone");
+    h.r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &format!("file://{}", h.r.path().display()),
+        clone.to_str().unwrap(),
+    ]);
+    let store = dest.path().join("s.db");
+    let json_of =
+        |args: &[&str]| -> Value { serde_json::from_str(&run_at(&clone, &store, args)).unwrap() };
+    // A listed commit creates the definition: it may be older than the history goes.
+    let v = json_of(&["changes", "g", "--since", &h.c[2], "--json"]);
+    assert_eq!(v["answer"][0]["kinds"], json!(["created"]));
+    assert_eq!(v["complete"], json!(false));
+    let mut notes = CHANGES_NOTES.to_vec();
+    notes.push(SHALLOW_NOTE);
+    assert_eq!(v["notes"], json!(notes));
+    let text = run_at(&clone, &store, &["changes", "g", "--since", &h.c[2]]);
+    assert!(text.ends_with("\nthe history is shallow\n"), "{text}");
+    // None does: complete.
+    let v = json_of(&["changes", "f", "--since", &h.c[2], "--json"]);
+    assert_eq!(v["answer"].as_array().unwrap().len(), 1);
+    assert_eq!(v["complete"], json!(true));
+    assert_eq!(v["notes"], json!(CHANGES_NOTES));
+}
+
+#[test]
 fn copies_are_by_shape_with_no_floor() {
     let mut h = History::new();
     h.write(
@@ -1578,7 +1693,7 @@ fn copies_are_by_shape_with_no_floor() {
             NO_REMAINDER,
             "null",
             0,
-            &["the same apart from formatting, comments and the definition's own name"],
+            &["the same apart from formatting, comments, docstrings and the definition's own name"],
         )
     );
     assert_eq!(
@@ -1594,6 +1709,24 @@ fn copies_are_by_shape_with_no_floor() {
     h.write(".montjoie/ignore", "skip/\n");
     let v = parsed(&h.run(&["copies", "add_tax", "--json"]));
     assert_eq!(v["answer"], json!(["b.py:with_tax"]));
+    assert_eq!(v["files_not_read"], json!(1));
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn copies_counts_the_unread_files_of_its_own_language() {
+    let mut h = History::new();
+    h.write("a.py", "def f(x):\n    return x + 1\n")
+        .write("skip/m.hs", "module M where\n\ng x = x\n");
+    h.commit("one of each");
+    h.write(".montjoie/ignore", "skip/\n");
+    // A copy is in the language of the target: an unread file of another does not count.
+    let v = parsed(&h.run(&["copies", "a.py:f", "--json"]));
+    assert_eq!(v["files_not_read"], json!(0));
+    assert_eq!(v["complete"], json!(true));
+    h.write("skip/n.py", "def g():\n    return 1\n");
+    h.commit("one more");
+    let v = parsed(&h.run(&["copies", "a.py:f", "--json"]));
     assert_eq!(v["files_not_read"], json!(1));
     assert_eq!(v["complete"], json!(false));
 }

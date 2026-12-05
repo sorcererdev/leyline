@@ -4,9 +4,14 @@
 mod common;
 
 use montjoie_deps::testing::{At, FakeIndex};
-use montjoie_deps::{DefId, NotCovered, Places, Settled};
+use montjoie_deps::{
+    DefId, FilePositions, NameAt, NotCovered, Places, Settled, What, graph, places,
+};
 
-use common::{def_id, graph_and_places, name_index, places_all, python, source_of};
+use common::{
+    def_id, graph_and_places, name_index, parse_read, places_all, positions_of, python, rules,
+    source_of, tree_files,
+};
 
 fn what_at<'p>(
     p: &'p Places,
@@ -25,7 +30,13 @@ const B: &str = "def f(n):\n    return n\n";
 
 fn every_kind() -> ([(&'static str, &'static str); 2], FakeIndex) {
     let tree = [("a.py", A), ("b.py", B)];
-    let fake = FakeIndex::new(python(), &tree)
+    let fake = every_kind_in(&tree);
+    (tree, fake)
+}
+
+/// The index of [`every_kind`] over `tree`, which holds its two files.
+fn every_kind_in(tree: &[(&str, &str)]) -> FakeIndex {
+    FakeIndex::new(python(), tree)
         .refer(At("a.py", "b", 1), "b.py")
         .refer(At("a.py", "f", 2), "b.py:f")
         .local(At("a.py", "y", 2), 1)
@@ -34,8 +45,7 @@ fn every_kind() -> ([(&'static str, &'static str); 2], FakeIndex) {
         .refer(At("a.py", "h", 1), "b.py:f")
         .other(At("a.py", "q", 1), At("b.py", "n", 1))
         // The own name of `g`, which is no name of any definition.
-        .refer(At("a.py", "g", 1), "a.py:g");
-    (tree, fake)
+        .refer(At("a.py", "g", 1), "a.py:g")
 }
 
 #[test]
@@ -301,6 +311,10 @@ fn damaged_bytes_are_refused_not_trusted() {
     let names = p.names.len() as u32;
     past(&|q| q.names[0].def = defs);
     past(&|q| q.defs[1].container = Some(defs));
+    // A container is always an earlier definition, so a walk upward ends.
+    assert!(p.defs.len() > 2);
+    past(&|q| q.defs[1].container = Some(1));
+    past(&|q| q.defs[1].container = Some(2));
     past(&|q| q.defs[1].file = files as u32);
     past(&|q| q.defs[1].own = texts);
     past(&|q| q.names[0].text = texts);
@@ -330,4 +344,80 @@ fn damaged_bytes_are_refused_not_trusted() {
             .expect("one");
         q.names[n].what = Settled::TurnedAway(vec![0, defs]);
     });
+}
+
+#[test]
+fn a_stored_position_past_the_end_of_its_file_is_not_placed() {
+    let tree = [("a.py", "def f():\n    g()\n")];
+    let fake = FakeIndex::new(python(), &tree);
+    let mut positions = positions_of(&fake.index(), &tree);
+    let len = tree[0].1.len();
+    let past_the_end = [len + 5..len + 8, len - 1..len + 3];
+    let at = match positions.files.iter().position(|f| f.path == "a.py") {
+        Some(at) => at,
+        None => {
+            positions.files.push(FilePositions {
+                path: "a.py".to_string(),
+                names: Vec::new(),
+            });
+            positions.files.len() - 1
+        }
+    };
+    for range in past_the_end.clone() {
+        positions.files[at].names.push(NameAt {
+            range,
+            what: What::Outside("lib/x.".to_string()),
+        });
+    }
+    let parsed = parse_read(&tree, &["a.py"]);
+    let files = tree_files(&parsed);
+    let g = graph(&files, &positions, rules()).expect("unlimited");
+    let kept: Vec<_> = g.on_no_name.iter().map(|(_, r)| r.clone()).collect();
+    assert_eq!(kept.len(), 2, "the graph keeps them: {kept:?}");
+    let p = places(&files, &g, rules(), &[], &[]).expect("unlimited");
+    assert!(p.names.iter().all(|n| n.what != Settled::OnNoName));
+    assert_eq!(Places::decode(&p.encode()).expect("readable"), p);
+}
+
+/// When this fails, the table changed: move `PLACES_VERSION` and pin again.
+#[test]
+fn the_encoding_of_a_fixed_tree_is_pinned() {
+    // [`every_kind`], with `b.py` not covered and a file with an alias and a syntax
+    // error.
+    let tree = [
+        ("a.py", A),
+        ("b.py", B),
+        (
+            "c.py",
+            "from b import f as k\n\ndef m():\n    k()\n\nx = (\n",
+        ),
+    ];
+    let fake = every_kind_in(&tree).refer(At("c.py", "k", 2), "b.py:f");
+    let why = NotCovered {
+        path: "b.py".to_string(),
+        why: "too large".to_string(),
+    };
+    let p = graph_and_places(&tree, &fake, &["a.py", "b.py", "c.py"], &[why], &[]).1;
+    let kinds = [
+        |w: &Settled| matches!(w, Settled::Binds),
+        |w: &Settled| matches!(w, Settled::Defs(_)),
+        |w: &Settled| matches!(w, Settled::Local),
+        |w: &Settled| matches!(w, Settled::Outside { module: true }),
+        |w: &Settled| matches!(w, Settled::Outside { module: false }),
+        |w: &Settled| matches!(w, Settled::Unresolved),
+        |w: &Settled| matches!(w, Settled::TurnedAway(_)),
+        |w: &Settled| matches!(w, Settled::NoDefinitionRead),
+        |w: &Settled| matches!(w, Settled::OnNoName),
+        |w: &Settled| matches!(w, Settled::FileNotCovered),
+    ];
+    for (i, kind) in kinds.iter().enumerate() {
+        assert!(p.names.iter().any(|n| kind(&n.what)), "kind {i}");
+    }
+    assert!(p.files.iter().any(|f| !f.aliases.is_empty()));
+    assert!(p.files.iter().any(|f| f.partial));
+    let hash = blake3::hash(&p.encode()).to_hex().to_string();
+    assert_eq!(
+        hash,
+        "95cc436b5eeca3764d6303495ffafce157099e488718cb70554726a417e65906"
+    );
 }

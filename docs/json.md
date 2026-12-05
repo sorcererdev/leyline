@@ -879,12 +879,12 @@ example, with two of its four families shown:
 ## `montjoie users TARGET [PATH]`, `montjoie uses TARGET`, `montjoie reach A B`
 
 Each also takes `[--at REV] [--json] [--all] [--remainder] [--fresh]
-[--indexer-budget SECONDS]`. The three questions answer from the table of every name of the revision, each
-with its place and what it was resolved to, built from the dependency half and kept
-beside it: `users` lists the definitions that use `TARGET`, `uses` those `TARGET` uses,
-and `reach` says whether `A` reaches `B` through the definitions each uses. An answer
-says `complete` only when nothing the engine reads is left unsettled; otherwise it lists
-the places it could not settle.
+[--indexer-budget SECONDS]`. The three questions answer from the table of every name of
+the revision, each with its place and what it was resolved to, built from the dependency
+half and kept beside it: `users` lists the definitions that use `TARGET`, `uses` those
+`TARGET` uses, and `reach` says whether `A` reaches `B` through the definitions each
+uses. An answer says `complete` only when nothing the engine reads is left unsettled;
+otherwise it lists the places it could not settle.
 
 The half is needed: the indexer runs when nothing is stored for the tree, as for
 `diff`, and a half that cannot be had fails the command (exit code 1), as `diff` fails,
@@ -901,9 +901,22 @@ language with no indexer; this question needs the dependency half`. `users` answ
 a definition, not for a module: `montjoie: ADDRESS is a module; users answers for a
 definition, not for a module`, exit code 2. `uses` and `reach` take a module.
 
+In `uses` and `reach` a target stands for everything inside it: its definitions and
+every definition inside one of them (a class with its members, a module with everything
+in it). `uses` reads the names of all of them and lists none of them; `reach` searches
+from all of `A` and stops at the first definition of all of `B` it reaches. `users` is
+by the target's own name.
+
+`users` looks at every place that writes the target's name and, for a definition at the
+top level of a module, every name an import alias gives it in any file, joined through
+the aliases of all files (`f` imported as `g` in one file and `g` as `h` in another give
+`h`), in every file. A place the index gave to the target but that was turned away, as
+not one of that name, is looked at whatever it writes.
+
 `PATH` keeps the places in that file or under that directory, read as for `defs`; a
 `PATH` that matches no file read at `REV` exits with code 2 and `montjoie: no file read
-at REV matches PATH`.
+at REV matches PATH`. A `PATH` that is the root of the repository (`.` at the root) is
+as no path.
 
 Every answer has this shape, keys in this order:
 
@@ -940,16 +953,18 @@ Every answer has this shape, keys in this order:
 - `question` is `users`, `uses` or `reach`. `target` is the target's address; for
   `reach`, `A -> B`. `at` is the full commit id.
 - `answer`: for `users`, the definitions that write a name resolved to the target; for
-  `uses`, the definitions the target's names are resolved to, none of its own parts. For
-  `reach`, an object: `answer` is `yes` or `no`; `chain` is a shortest chain from `A` to
-  `B`, consecutive equal addresses once, and empty for a `no`; `reached` is how many
-  definitions were reached: beside a `no`, every one reached from `A`, `A`'s own
+  `uses`, the definitions the names of the target and of everything inside it are
+  resolved to, none of those. For `reach`, an object: `answer` is `yes` or `no`; `chain`
+  is a shortest chain from a definition of `A` (or inside it) to one of `B` (or inside
+  it), consecutive equal addresses once, and empty for a `no`; `reached` is how many
+  definitions were reached: beside a `no`, every one reached from `A`, those of `A`
   included; beside a `yes`, those reached when the chain was found, where the search
   stops.
 - `complete` is true when no place is left unsettled, no file that counts was left
-  unread, and, for `users` and `uses`, the target's own file is covered by the half. For
-  `reach`, a `yes` is always complete, and a `no` is complete when no name of a
-  definition reached was left unsettled.
+  unread or read with a syntax error, and, for `users` and `uses`, the target's own file
+  is covered by the half. For `reach`, a `yes` is always complete, and a `no` is
+  complete when no name of a definition reached was left unsettled and no file that
+  holds a definition reached was read with a syntax error.
 - `remainder`: the places not settled. `count` is all of them; `items` lists them, in
   path order then by place, at most 50 unless `--all` is given. Each item gives the
   definition the place is in (`in`), its `line` (from 1), the name as written (`text`)
@@ -967,7 +982,7 @@ Every answer has this shape, keys in this order:
   root): largest first, then by name, the fifty largest unless `--all` is given. For
   `users` and `uses` the places listed are all of them. For `reach`, `count` is every
   name not settled in the definitions reached, and `items` only those that might name
-  `B`.
+  `B` or a definition inside it.
 - `elsewhere`: the places that were settled to something else. For `users`, places that
   write the target's name and resolved to another definition (by its address), to a
   local (`local`) or to a symbol outside the repository (`outside`); for `uses`, the
@@ -979,35 +994,47 @@ Every answer has this shape, keys in this order:
   Python, `__init__` and `__new__`), the definitions that only write its container's
   name, which implies it; for `uses`, the members implied only by a mention of their
   container. None of `answer`. Empty otherwise.
-- `within` is the `PATH` of `users`, from the root of the repository, or `null`.
-- `files_not_read` is how many of the language's files were not read (over the size
-  limit, ignored, with a path that is not UTF-8, or symbolic links), for `users` with a
-  `PATH` those under it; always 0 for `uses` and `reach`. `files_not_covered` lists each
-  file read that the indexer was not shown, with `path` and `why`, as `show` lists them.
+- `within` is the `PATH` of `users`, from the root of the repository, or `null` (also
+  for the root itself).
+- `files_not_read` counts the files left unread and the files read with a syntax error
+  (read as far as they go). For `users`, the language's files that were not read (over
+  the size limit, ignored, with a path that is not UTF-8, or symbolic links) and those
+  read with a syntax error, with a `PATH` those under it; for `uses`, the files read with
+  a syntax error that hold the target or a definition inside it; for `reach`, beside a
+  `no`, the files read with a syntax error that hold a definition reached, and 0 beside
+  a `yes`. `files_not_covered` lists each file read that the indexer was not shown, with
+  `path` and `why`, as `show` lists them.
 - `not_covered` is always these two strings: what no answer covers.
 - `notes`, in this order, each when it applies:
   - `implied lists the definitions that write the name of the target's container; which
     of them call it is not known` (`users` of an implied member);
+  - `the target holds other definitions: what they use is listed too, and nothing inside
+    the target is listed` (`uses` of a target with a definition inside it);
   - `implied lists the members a mention of their container implies; whether it is
     called is not known` (`uses` with `implied` not empty);
   - `the target's file is not covered by the dependency half`;
-  - `only files under PATH` (`users` with a `PATH`, from the root).
+  - `only files under PATH` (`users` with a `PATH`, from the root);
   - `the two are in different languages: the dependency half follows no name from one
     to the other` (`reach` of `A` and `B` found in two languages: the answer is `no`
     and complete, `reached` is as the search from `A` gives it, and `remainder` is
-    empty).
+    empty);
+  - `a target that holds other definitions stands for all of them` (`reach` when `A` or
+    `B` has a definition inside it).
 
 The text output is the answer, one address a line (`-` alone when it is empty); then,
 when `implied` is not empty, a line `implied:` and its addresses, two spaces in; for
 `reach`, `yes` and on the next line the chain joined by ` -> `, or `no`. With
 `--remainder`, the places follow, `IN:LINE  TEXT  WHY`, 50 of them and a line
 `… N more (--all)` unless `--all` is given. The last line says whether the answer is
-complete: `complete`, or `N places not settled (--remainder lists them)` (`1 place not
-settled (--remainder lists it)`); then, each after `; ` when not zero, `M resolved to
-other definitions of that name` (`users` and `reach`) or `M names are locals or outside
-the repository` (`uses`; `1 name is a local or outside the repository`), `K files not
-read` (`1 file not read`), and `the target's file is not covered by the dependency
-half`. After `complete` the first of these is in
+complete: `complete`, or, for `users` and `uses`, `N places not settled (--remainder
+lists them)` (`1 place not settled (--remainder lists it)`), and for `reach`, `N names
+not settled on the way, K of them might name the target (--remainder lists those)` or,
+when none might, `N names not settled on the way, none of them a name of the target`
+(`1 name not settled on the way, …`; `K` is all of them, however many are listed);
+then, each after `; ` when not zero, `M resolved to other definitions of that name`
+(`users`) or `M names are locals or outside the repository` (`uses`; `1 name is a local
+or outside the repository`), `K files not read` (`1 file not read`), and `the target's
+file is not covered by the dependency half`. After `complete` the first of these is in
 parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
 is not complete with every place settled starts with the first of these instead.
 
@@ -1035,21 +1062,25 @@ In all four, addresses are written as `diff` and `lineage` write them, ordinals 
 `remainder.by_directory` is `{}`.
 
 - `question` is `changed`, `changes`, `origin` or `copies`.
-- `target`: for `changed`, the revisions as written, `A..B`, after `PATH` and a space
-  when one is given (`src A..B`); for the others, the target's address at `REV`. `at` is
-  the full id of `B` for `changed`, of `REV` for the others.
-- `within` is the `PATH` of `changed`, from the root of the repository, or `null`.
+- `target`: for `changed`, the revisions as written, `A..B`, after `PATH` from the root
+  of the repository and a space when one is given (`src A..B`), never as typed; for the
+  others, the target's address at `REV`. `at` is the full id of `B` for `changed`, of
+  `REV` for the others.
+- `within` is the `PATH` of `changed`, from the root of the repository, or `null`. A
+  `PATH` that is the root (`.` at the root) is as no path: `within` is `null` and
+  `target` is `A..B`.
 - `files_not_read`: for `changed`, the language files under `PATH` that were not read
   at either revision (over the size limit, ignored, with a path that is not UTF-8, or
-  symbolic links), each path once; for `copies`, those of the whole tree at `REV`; 0 for
-  `changes` and `origin`.
+  symbolic links), each path once; for `copies`, those of the whole tree at `REV` in the
+  target's language (a copy is in the same language); 0 for `changes` and `origin`.
 - `remainder`: for `changed` and `copies`, `count` is 0 and `items` is `[]`. For
   `changes` and `origin`, the steps that rest on a guess: `count` is how many, and
   `items` lists all of them, in the shape of the items below.
 - `complete`: for `changed` and `copies`, when `files_not_read` is 0; a guess does not
-  make `changed` incomplete. For `changes`, when no item rests on a guess and, without
-  `--since`, the history is not shallow; for `origin`, when no event of the lineage
-  rests on a guess and the history is not shallow.
+  make `changed` incomplete. For `changes`, when no item rests on a guess and the
+  history is not shallow, or, with `--since`, when no item rests on a guess and, on a
+  shallow history, no listed commit holds a `created` event; for `origin`, when no event
+  of the lineage rests on a guess and the history is not shallow.
 
 `changed`: one item for each definition `diff` lists in `added`, `removed`, `changed`,
 `reordered`, `moved` or `references_updated`, whose address at either revision is under
@@ -1139,11 +1170,12 @@ without the commits that have an event in the lineage at `REV2`:
     references_updated differs only by names renamed in that commit; the other kinds
     change its address, its members or their order`
   - `a commit that only formats, comments or documents is not listed`
-- `origin`, and `changes` without `--since`, when the history is shallow (a commit has a
-  parent that is not in the repository): `the history is shallow: the definition may be
-  older than its first event`
-- `copies`, always: `the same apart from formatting, comments and the definition's own
-  name`
+- `origin`, and `changes` without `--since` or with a listed commit that holds a
+  `created` event, when the history is shallow (a commit has a parent that is not in the
+  repository): `the history is shallow: the definition may be older than its first
+  event`
+- `copies`, always: `the same apart from formatting, comments, docstrings and the
+  definition's own name`
 
 In text, the answer comes first, then the status line:
 
@@ -1217,9 +1249,9 @@ Every command takes these, before or after its name:
 - 0: success.
 - 1: an error: one line on stderr, prefixed `montjoie: `.
 - 2: `show`, `lineage`, `users`, `uses`, `reach`, `changes`, `origin` or `copies`
-  matched no definition or several, or the arguments could not be parsed. The messages these commands write for no match or
-  several are not prefixed and may be several lines (the candidates, one per line);
-  argument errors are clap's usual usage text. `users`, `uses` and `reach` also exit
+  matched no definition or several, or the arguments could not be parsed. The messages
+  these commands write for no match or several are not prefixed and may be several lines
+  (the candidates, one per line); argument errors are clap's usual usage text. `users`, `uses` and `reach` also exit
   with code 2 for a target in a language with no indexer, `users` for a module and for a
   `PATH` that matches no file read, each with one line prefixed `montjoie: `; so does
   `changed` for a `PATH` that matches no file read at either revision.

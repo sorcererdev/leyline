@@ -129,8 +129,10 @@ settled, the definitions and files, and the paths of the language's files not re
 version (`PLACES_VERSION`, now 1). Beside the bytes is a hash of what else the table was
 derived from: that version, each file read with its blob, the paths not read, the file
 budget, and the language's data and normalisation version. A table is read only when
-that hash is the one the command makes; then no file is read or parsed. A key has one
-table, the last stored. A table that cannot be read is derived again, and one this file
+that hash is the one the command makes; then no file is read or parsed. Because a kept
+table is read without deriving it again, `PLACES_VERSION` moves with any change to what
+the graph or the table compute for the same files, not only with a change to the
+encoding. A key has one table, the last stored. A table that cannot be read is derived again, and one this file
 cannot store is derived again by the next command: neither is a failure.
 
 What the index says depends on the tree, the indexer and the files it was not shown by

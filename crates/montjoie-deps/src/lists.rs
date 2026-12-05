@@ -88,7 +88,8 @@ pub enum Elsewhere {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lists {
     /// The definitions that write a name resolved to the target; sorted, each once. For
-    /// [`uses`], the definitions the target's names are resolved to, none of its parts.
+    /// [`uses`], the definitions the names of the target's whole ([`whole`]) are
+    /// resolved to, none of the whole.
     pub answer: Vec<DefId>,
     /// For an implied member, the definitions that only write its container's name;
     /// sorted, none of `answer`. For [`uses`], the implied members named only together
@@ -238,21 +239,10 @@ fn named(places: &Places, target: &[DefId]) -> Vec<Named> {
 /// own names, then, for a top-level one, every text joined to its name through the
 /// alias pairs of any file, the pairs of all files taken together. Each is wanted in
 /// every file.
-fn wanted(places: &Places, named: &[Named]) -> BTreeMap<TextId, usize> {
+fn wanted(named: &[Named], joined: &Joined) -> BTreeMap<TextId, usize> {
     let mut wanted = BTreeMap::new();
     for (i, n) in named.iter().enumerate() {
         wanted.entry(n.own).or_insert(i);
-    }
-    if !named.iter().any(|n| n.top_level) {
-        return wanted;
-    }
-    // The texts each text is paired with, in any file.
-    let mut joined: BTreeMap<TextId, Vec<TextId>> = BTreeMap::new();
-    for file in &places.files {
-        for &(a, b) in &file.aliases {
-            joined.entry(a).or_default().push(b);
-            joined.entry(b).or_default().push(a);
-        }
     }
     for (i, n) in named.iter().enumerate() {
         if !n.top_level {
@@ -272,6 +262,20 @@ fn wanted(places: &Places, named: &[Named]) -> BTreeMap<TextId, usize> {
     wanted
 }
 
+/// The texts each text is paired with by an alias of any file.
+type Joined = BTreeMap<TextId, Vec<TextId>>;
+
+fn joined(places: &Places) -> Joined {
+    let mut joined: Joined = BTreeMap::new();
+    for file in &places.files {
+        for &(a, b) in &file.aliases {
+            joined.entry(a).or_default().push(b);
+            joined.entry(b).or_default().push(a);
+        }
+    }
+    joined
+}
+
 /// What makes a place a candidate of one target.
 struct Wanted<'t> {
     target: &'t [DefId],
@@ -281,11 +285,12 @@ struct Wanted<'t> {
 }
 
 impl<'t> Wanted<'t> {
-    fn of(places: &Places, target: &'t [DefId]) -> Wanted<'t> {
+    /// `joined` is [`joined`] of `places`.
+    fn of(places: &Places, target: &'t [DefId], joined: &Joined) -> Wanted<'t> {
         let named = named(places, target);
         Wanted {
             target,
-            texts: wanted(places, &named),
+            texts: wanted(&named, joined),
             named,
         }
     }
@@ -309,7 +314,7 @@ impl<'t> Wanted<'t> {
 /// not binding, whose text is wanted and that the narrowing keeps, and those the index
 /// gave to the target that were turned away. Indexes into [`Places::names`], in order.
 pub fn candidates(places: &Places, target: &[DefId], inside: &dyn Fn(&str) -> bool) -> Vec<u32> {
-    let wanted = Wanted::of(places, target);
+    let wanted = Wanted::of(places, target, &joined(places));
     let mut out = Vec::new();
     // The file of the names last seen, and whether it counts.
     let mut file: Option<(u32, bool)> = None;
@@ -603,14 +608,18 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
     let unsettled = (0..places.names.len())
         .filter(|&n| on_the_way(n) && why(n).is_some())
         .count() as u32;
-    // `b`, then each definition inside it as its own target, each once.
-    let mut targets: Vec<Vec<DefId>> = vec![b.to_vec()];
-    for &d in &ends {
-        if !targets.iter().any(|t| t.contains(&d)) {
-            targets.push(target(places, d));
-        }
+    // `b`, then each definition inside it as its own target, each once. Every part of
+    // a definition inside `b` is inside `b` too, so the targets are those of `ends`.
+    let mut inner: BTreeMap<String, Vec<DefId>> = BTreeMap::new();
+    for &d in ends.iter().filter(|d| !b.contains(d)) {
+        let address = without_ordinals(&places.defs[d as usize].address);
+        inner.entry(address).or_default().push(d);
     }
-    let wanted: Vec<Wanted> = targets.iter().map(|t| Wanted::of(places, t)).collect();
+    let joined = joined(places);
+    let wanted: Vec<Wanted> = std::iter::once(b)
+        .chain(inner.values().map(Vec::as_slice))
+        .map(|t| Wanted::of(places, t, &joined))
+        .collect();
     let named = (0..places.names.len())
         .filter(|&n| on_the_way(n))
         .filter_map(|n| why(n).map(|why| (n, why)))

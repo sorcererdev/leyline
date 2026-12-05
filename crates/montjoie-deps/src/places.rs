@@ -14,7 +14,9 @@ use crate::index::IndexError;
 use crate::positions::{Reader, put, put_str};
 use crate::tree::NotCovered;
 
-/// The first byte of an encoding of [`Places`]: which encoding it is.
+/// The first byte of an encoding of [`Places`]: which encoding it is. A kept table is
+/// read without deriving it again, so this moves with any change to what the graph or
+/// the table compute for the same files, not only with a change to the encoding.
 pub const PLACES_VERSION: u32 = 1;
 
 /// A text of [`Places::texts`].
@@ -227,6 +229,11 @@ pub fn places(
         // Every parsed file has its module, even an empty one; a file with no
         // definition would have no name to place.
         let Some(module) = modules[f] else { continue };
+        // The positions are read from the store: a range not inside the file is not
+        // placed.
+        if files[f].parsed.source().get(range.clone()).is_none() {
+            continue;
+        }
         let owner = files[f].parsed.owner_of(range.start).unwrap_or(0);
         found[f].push((range.clone(), module + owner as DefId, Settled::OnNoName));
     }
@@ -361,7 +368,8 @@ impl Places {
     }
 
     /// Reads what [`Places::encode`] wrote. Every length, text, definition, file and
-    /// `follows` is checked against what was read.
+    /// `follows` is checked against what was read, and every container is a definition
+    /// before the one it holds.
     pub fn decode(bytes: &[u8]) -> Result<Places, IndexError> {
         let mut r = Reader {
             bytes,
@@ -399,11 +407,15 @@ impl Places {
         }
         let def_count = r.count()?;
         let mut defs = Vec::new();
-        for _ in 0..def_count {
+        for d in 0..def_count {
+            let address = r.string()?;
+            let file = r.below(files.len(), "file")?;
+            // A container is an earlier definition, so a walk upward always ends.
+            let container = r.option(d, "container")?;
             defs.push(PlacesDef {
-                address: r.string()?,
-                file: r.below(files.len(), "file")?,
-                container: r.option(def_count, "definition")?,
+                address,
+                file,
+                container,
                 own: r.below(text_count, "text")?,
                 implied: r.flag()?,
             });

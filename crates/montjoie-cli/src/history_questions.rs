@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use montjoie_history::{
     CommitId, DefAt, SemanticDiff, defs_at, events_at, language_files, semantic_diff,
 };
-use montjoie_lang::address;
+use montjoie_lang::{address, for_path};
 use montjoie_store::{Event, EventKind, LineageId, Oid, SqliteStore};
 use serde::Serialize;
 
@@ -38,12 +38,14 @@ const CHANGES_NOTES: [&str; 2] = [
     "a commit that only formats, comments or documents is not listed",
 ];
 
-/// The note of `origin`, and of `changes` without `--since`, on a shallow history.
+/// The note of `origin`, and of `changes` on a shallow history (with `--since`, when a
+/// listed commit holds a `created` event).
 const SHALLOW_NOTE: &str =
     "the history is shallow: the definition may be older than its first event";
 
 /// The note of `copies`.
-const COPIES_NOTE: &str = "the same apart from formatting, comments and the definition's own name";
+const COPIES_NOTE: &str =
+    "the same apart from formatting, comments, docstrings and the definition's own name";
 
 /// The answer of a history question, with nothing elsewhere, implied or not covered.
 #[allow(clippy::too_many_arguments)]
@@ -117,22 +119,40 @@ fn by_address(defs: &[DefAt]) -> BTreeMap<String, (&str, &str)> {
         .collect()
 }
 
+/// The path and the kind of the definition at `address`, an address of the diff: from
+/// `here`, else from `other`. One in neither is an internal fault, never an item with no
+/// kind nor an item dropped.
+fn def_at<'m>(
+    address: &str,
+    here: &BTreeMap<String, (&'m str, &'m str)>,
+    other: &BTreeMap<String, (&'m str, &'m str)>,
+) -> Result<(&'m str, &'m str), Failure> {
+    here.get(address)
+        .or_else(|| other.get(address))
+        .copied()
+        .ok_or_else(|| {
+            Failure::error(format!(
+                "the diff names {address}, which is no definition of either revision"
+            ))
+        })
+}
+
 /// One item for each definition in a list of `d`, its kind from `first` (for a removal)
 /// or `second`, in the order of the lists.
 fn changed_items(
     d: SemanticDiff,
     first: &BTreeMap<String, (&str, &str)>,
     second: &BTreeMap<String, (&str, &str)>,
-) -> Vec<ChangedItem> {
-    let kind = |at: &BTreeMap<String, (&str, &str)>, address: &str| {
-        at.get(address).map_or("", |(_, kind)| kind).to_string()
-    };
-    let item = |address: String, from: Option<String>, change, guess| ChangedItem {
-        kind: kind(second, &address),
-        address,
-        from,
-        change,
-        guess,
+) -> Result<Vec<ChangedItem>, Failure> {
+    let kind = |address: &str| Ok::<_, Failure>(def_at(address, second, first)?.1.to_string());
+    let item = |address: String, from: Option<String>, change, guess| {
+        Ok::<_, Failure>(ChangedItem {
+            kind: kind(&address)?,
+            address,
+            from,
+            change,
+            guess,
+        })
     };
     // Where each definition of the second revision was, when that differs.
     let was: BTreeMap<&str, &str> = d
@@ -143,11 +163,11 @@ fn changed_items(
         .collect();
     let mut items = Vec::new();
     for address in d.added {
-        items.push(item(address, None, "added", None));
+        items.push(item(address, None, "added", None)?);
     }
     for address in d.removed {
         items.push(ChangedItem {
-            kind: kind(first, &address),
+            kind: def_at(&address, first, second)?.1.to_string(),
             address,
             from: None,
             change: "removed",
@@ -155,10 +175,10 @@ fn changed_items(
         });
     }
     for c in d.changed {
-        items.push(item(c.address, c.from, c.kind.as_str(), c.guess));
+        items.push(item(c.address, c.from, c.kind.as_str(), c.guess)?);
     }
     for r in d.reordered {
-        items.push(item(r.address, r.from, "reordered", r.guess));
+        items.push(item(r.address, r.from, "reordered", r.guess)?);
     }
     for m in d.moved {
         let change = if m.references_updated {
@@ -166,13 +186,13 @@ fn changed_items(
         } else {
             "moved"
         };
-        items.push(item(m.to, Some(m.from), change, m.guess));
+        items.push(item(m.to, Some(m.from), change, m.guess)?);
     }
     for u in d.references_updated {
         let from = was.get(u.address.as_str()).map(|f| f.to_string());
-        items.push(item(u.address, from, "references_updated", u.guess));
+        items.push(item(u.address, from, "references_updated", u.guess)?);
     }
-    items
+    Ok(items)
 }
 
 /// `montjoie changed A B [PATH]`.
@@ -227,20 +247,20 @@ pub fn changed(
     );
     let (first, second) = (by_address(&defs_a), by_address(&defs_b));
     // A definition is under the path when its address at either revision is.
-    let path_of = |at: &BTreeMap<String, (&str, &str)>, address: &str| {
-        at.get(address).map(|(path, _)| path.to_string())
-    };
-    let mut items: Vec<ChangedItem> = changed_items(d, &first, &second)
-        .into_iter()
-        .filter(|i| {
-            let here = match i.change {
-                "removed" => path_of(&first, &i.address),
-                _ => path_of(&second, &i.address),
-            };
-            let was = i.from.as_deref().and_then(|f| path_of(&first, f));
-            here.iter().chain(&was).any(|p| inside(p))
-        })
-        .collect();
+    let mut items: Vec<ChangedItem> = Vec::new();
+    for i in changed_items(d, &first, &second)? {
+        let (here, _) = match i.change {
+            "removed" => def_at(&i.address, &first, &second)?,
+            _ => def_at(&i.address, &second, &first)?,
+        };
+        let was = match &i.from {
+            Some(from) => Some(def_at(from, &first, &second)?.0),
+            None => None,
+        };
+        if inside(here) || was.is_some_and(inside) {
+            items.push(i);
+        }
+    }
     // Stable: two items of one address stay in the order of the lists.
     items.sort_by(|x, y| x.address.cmp(&y.address));
 
@@ -423,7 +443,10 @@ pub fn changes(
         .filter(|i| i.guess.is_some())
         .cloned()
         .collect();
-    let shallow = l.shallow && since.is_none();
+    // On a shallow history the first event may not be the first: without `--since`, or
+    // when a listed commit creates the definition, the answer depends on it.
+    let creates = items.iter().any(|i| i.kinds.contains(&"created"));
+    let shallow = l.shallow && (since.is_none() || creates);
     let mut notes = notes(&CHANGES_NOTES);
     if shallow {
         notes.push(SHALLOW_NOTE.to_string());
@@ -555,9 +578,13 @@ pub fn copies(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
         .map(|(_, d)| address(&d.path, &d.def.name))
         .collect();
     found.sort();
+    // A copy is in the target's language: the unread files of another do not count.
+    let language = defs[i].language.as_str();
     let unread = language_files(&env.repo, &commit, &env.options)?
         .unread
-        .len() as u32;
+        .iter()
+        .filter(|path| for_path(path).is_some_and(|l| l.name == language))
+        .count() as u32;
     let body = lines(&found);
     let answer = answer::<_, Item>(
         "copies",
@@ -571,4 +598,35 @@ pub fn copies(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
         notes(&[COPIES_NOTE]),
     );
     write(&answer, body, as_json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_of_the_diff_in_neither_revision_is_a_failure() {
+        let first: BTreeMap<String, (&str, &str)> =
+            [("a.x:f".to_string(), ("a.x", "function"))].into();
+        let second: BTreeMap<String, (&str, &str)> =
+            [("b.x:C".to_string(), ("b.x", "class"))].into();
+        assert_eq!(
+            def_at("a.x:f", &first, &second).ok(),
+            Some(("a.x", "function"))
+        );
+        // The other revision when not in the one named first.
+        assert_eq!(
+            def_at("b.x:C", &first, &second).ok(),
+            Some(("b.x", "class"))
+        );
+        let Err(failure) = def_at("a.x:gone", &first, &second) else {
+            panic!("a failure")
+        };
+        assert_eq!(failure.code, 1);
+        assert_eq!(
+            failure.message,
+            "montjoie: the diff names a.x:gone, which is no definition of either revision"
+        );
+        assert!(!failure.message.contains('\n'));
+    }
 }
