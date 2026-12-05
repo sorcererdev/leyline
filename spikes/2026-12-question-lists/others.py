@@ -8,6 +8,7 @@ Runs the built `montjoie` (`diff --no-deps --json`, `lineage --json`,
 under `target/qlists/`, adds the files to `target/qlists/answers/index.json`, and
 prints how each answer compares with the exam's key.
 """
+import collections
 import json
 import os
 import re
@@ -24,7 +25,7 @@ CORPORA = {
                "store": os.path.join(Q, "django-hist.db"), "exam": "exp5", "at": "5.1"},
 }
 # The kinds of event that change a definition's own code. `references_updated` (only
-# names that the same commit renamed) is counted apart.
+# names that the same commit renamed) is not one of them.
 CODE = {"created", "body_changed", "identifiers_changed"}
 CACHE = {}
 
@@ -61,26 +62,43 @@ def addresses(text):
             if ".py" in t and not t.startswith("path") and " " not in t and "<" not in t]
 
 
+def kinds(corpus, rev):
+    """What each definition of a revision is, as `defs` says it."""
+    d = montjoie(corpus, "defs", "--json", "--at", rev)
+    return {x["address"]: x["kind"] for x in d.get("definitions", [])}
+
+
 def changed(corpus, a, b, path):
+    """One item for each definition `diff` lists, with what it is and how it changed
+    (section 16 of the design)."""
     d = montjoie(corpus, "diff", "--no-deps", "--json", a, b)
     if "error" in d:
         return shape("changed", f"{path} {a}..{b}", b, [], [d["error"]], complete=False)
-    under = lambda address: address.startswith(path)  # noqa: E731
-    detail = {
-        "added": sorted(x for x in d["added"] if under(x)),
-        "removed": sorted(x for x in d["removed"] if under(x)),
-        "changed": sorted(x["address"] for x in d["changed"] if under(x["address"])),
-        "moved": [x for x in d["moved"] if under(x["from"]) or under(x["to"])],
-        "references_updated_only": sorted(x["address"] for x in d["references_updated"] if under(x["address"])),
-    }
-    answer = set(detail["added"]) | set(detail["removed"]) | set(detail["changed"])
-    for m in detail["moved"]:
-        answer |= {x for x in (m["from"], m["to"]) if under(x)}
-    answer |= {x["from"] for x in d["changed"] if x.get("from") and under(x["from"])}
-    notes = ["a moved or renamed definition is listed under both addresses",
-             "formatting, comments and docstrings alone are not changes",
-             "a module is listed when its own top-level code changed"]
-    return shape("changed", f"{path} {a}..{b}", b, sorted(answer), notes, extra={"detail": detail})
+    under = lambda address: bool(address) and address.startswith(path)  # noqa: E731
+    at_a, at_b = kinds(corpus, a), kinds(corpus, b)
+    items = [{"address": x, "from": None, "kind": at_b.get(x), "change": "added", "guess": None}
+             for x in d["added"]]
+    items += [{"address": x, "from": None, "kind": at_a.get(x), "change": "removed", "guess": None}
+              for x in d["removed"]]
+    items += [{"address": x["address"], "from": x["from"], "kind": at_b.get(x["address"]),
+               "change": x["kind"], "guess": x["guess"]} for x in d["changed"]]
+    items += [{"address": x["address"], "from": x["from"], "kind": at_b.get(x["address"]),
+               "change": "reordered", "guess": x["guess"]} for x in d["reordered"]]
+    items += [{"address": x["to"], "from": x["from"], "kind": at_b.get(x["to"]),
+               "change": "references_updated" if x["references_updated"] else "moved",
+               "guess": x["guess"]} for x in d["moved"]]
+    items += [{"address": x["address"], "from": None, "kind": at_b.get(x["address"]),
+               "change": "references_updated", "guess": x["guess"]} for x in d["references_updated"]]
+    answer = sorted((i for i in items if under(i["address"]) or under(i["from"])),
+                    key=lambda i: i["address"])
+    notes = ["added, removed, body_changed and identifiers_changed are changes to the definition's code; "
+             "references_updated differs only by names renamed between the two revisions; "
+             "moved changed nothing but its address; reordered has its members in another order",
+             "from is the address at the first revision, when it differs",
+             "a module is listed when code at its top level, outside every definition, changed",
+             "a class or a module that only gained or lost members is not listed: its members are",
+             "formatting, comments and docstrings alone are not changes"]
+    return shape("changed", f"{path} {a}..{b}", b, answer, notes)
 
 
 def lineage(corpus, address):
@@ -100,27 +118,35 @@ def origin(corpus, address):
 
 
 def changes(corpus, address, since=None, at_tag=None):
+    """One item for each commit that recorded an event for the definition, with the
+    kinds of its events (section 16 of the design)."""
     d = lineage(corpus, address)
     target = address + (f" since {since}" if since else "") + (f" at {at_tag}" if at_tag else "")
     if "error" in d:
         return shape("changes", target, CORPORA[corpus]["at"], None, [d["error"]], complete=False)
-    events = [{k: e[k] for k in ("commit", "time", "kind", "address", "from", "guess")} for e in d["events"]]
-    answer = {"events": events}
-    notes = ["events are oldest first; a commit that only formats, comments or documents makes no event"]
+    events = d["events"]
     if since:
-        later = [e for e in events if not before(corpus, e["commit"], since)]
-        code = [e for e in later if e["kind"] in CODE]
-        answer["since"] = {"tag": since, "events": len(later),
-                           "commits_changing_code": sorted({e["commit"] for e in code}),
-                           "count": len({e["commit"] for e in code}),
-                           "commits_updating_renamed_names_only": sorted(
-                               {e["commit"] for e in later if e["kind"] == "references_updated"}
-                               - {e["commit"] for e in code})}
+        events = [e for e in events if not before(corpus, e["commit"], since)]
+    answer = []
+    for e in events:
+        if not answer or answer[-1]["commit"] != e["commit"]:
+            answer.append({"commit": e["commit"], "time": e["time"], "kinds": [], "address": e["address"],
+                           "from": None, "guess": None})
+        item = answer[-1]
+        item["kinds"].append(e["kind"])
+        item["address"] = e["address"]
+        item["from"] = item["from"] or e["from"]
+        if e["guess"] is not None:
+            item["guess"] = e["guess"] if item["guess"] is None else min(item["guess"], e["guess"])
+    notes = ["commits are oldest first; a commit that only formats, comments or documents is not listed",
+             "created, body_changed and identifiers_changed are changes to the definition's code; "
+             "references_updated differs only by names renamed in that commit; "
+             "the other kinds change its address, its members or their order"]
+    extra = {}
     if at_tag:
-        earlier = [e for e in events if before(corpus, e["commit"], at_tag)]
-        answer["at"] = {"tag": at_tag, "address": earlier[-1]["address"] if earlier else None}
-    answer["kinds"] = sorted({e["kind"] for e in events})
-    return shape("changes", target, CORPORA[corpus]["at"], answer, notes)
+        earlier = [e for e in d["events"] if before(corpus, e["commit"], at_tag)]
+        extra["at"] = {"tag": at_tag, "address": earlier[-1]["address"] if earlier else None}
+    return shape("changes", target, CORPORA[corpus]["at"], answer, notes, extra=extra)
 
 
 def copies(corpus, address):
@@ -159,8 +185,16 @@ def main():
                 a, b = re.search(r"Between the tags `?([\w.]+)`? and `?([\w.]+)`?", text).groups()
                 path = re.search(r"definitions (?:in|under the directory) `([^`]+)`", text).group(1)
                 full = changed(corpus, a, b, path)
-                want, got = set(key[qid]), set(full["answer"])
-                verdict = {"key": len(want), "answer": len(got), "missed": sorted(want - got), "added": sorted(got - want)}
+                want = set(key[qid])
+                listed = lambda items: ({i["address"] for i in items}  # noqa: E731
+                                        | {i["from"] for i in items if i["from"] and i["from"].startswith(path)})
+                got = listed(full["answer"])
+                less = listed([i for i in full["answer"] if i["kind"] != "module"])
+                verdict = {"key": len(want), "answer": len(full["answer"]),
+                           "by_change": dict(collections.Counter(i["change"] for i in full["answer"])),
+                           "by_kind": dict(collections.Counter(str(i["kind"]) for i in full["answer"])),
+                           "missed": sorted(want - got), "added": sorted(got - want),
+                           "added_less_modules": sorted(less - want), "missed_less_modules": sorted(want - less)}
             elif kind in ("deep-history", "history") and "first created" in text:
                 full = origin(corpus, found[0])
                 got = full["answer"] or {}
@@ -170,13 +204,14 @@ def main():
             elif kind in ("deep-history", "history") and "in how many commits" in text:
                 since = re.search(r"Since the tag `?([\w.]+)`?", text).group(1)
                 full = changes(corpus, found[0], since=since)
-                got = (full["answer"] or {}).get("since", {}).get("count")
-                verdict = {"same": got == key[qid], "key": key[qid], "answer": got,
-                           "kinds": (full["answer"] or {}).get("kinds")}
+                items = full["answer"] or []
+                got = sum(1 for i in items if CODE & set(i["kinds"]))
+                verdict = {"same": got == key[qid], "key": key[qid], "answer": got, "commits_listed": len(items),
+                           "kinds": sorted({k for i in items for k in i["kinds"]})}
             elif kind == "deep-history" and "What was the address, at the tag" in text:
                 tag = re.search(r"at the tag `?([\w.]+)`?", text[text.find("What was the address"):]).group(1)
                 full = changes(corpus, found[0], at_tag=tag)
-                got = (full["answer"] or {}).get("at", {}).get("address")
+                got = full.get("at", {}).get("address")
                 verdict = {"same": got == key[qid], "key": key[qid], "answer": got}
             elif kind == "copies":
                 full = copies(corpus, found[0])

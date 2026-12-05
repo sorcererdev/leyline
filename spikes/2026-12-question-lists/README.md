@@ -120,6 +120,30 @@ revised to it:
   (a count of 2 became 3, as its key has it), and 12 of the 22 answers of the other
   commands now equal their keys.
 
+## After the kinds amendment (5 December 2026)
+
+The owner approved that `changed` and `changes` say of each item what it is and how it
+changed (section 16 of the design). `others.py` now writes those answers in that
+shape, and compares them with the keys again:
+
+- `changed` holds every definition `diff` lists, each with its `kind` and its `change`.
+  As listed, 1 of the 8 answers equals its key, as before. With the items of kind
+  `module` and of change `reordered` left out, 7 of 8 do. The eighth differs by six
+  nested `Meta` classes, each its own definition, and by a class written inside a
+  top-level `if`, which is no definition to the engine: its change shows as the
+  module's.
+- Listing every definition added two items over the eight questions: one reordered
+  class on httpx, and on Django a function that differs only by a renamed constant,
+  which its key counts and the answer lacked before.
+- `changes` lists the commits with the kinds of their events. The four questions that
+  ask for a count give their key when the commits with a kind that changes the code
+  are counted. Two of those answers also list a commit that only moved the definition
+  with its file.
+- The 14 answers of `origin`, `changes` and `copies` compare as before: 11 equal
+  their keys.
+
+The section below is the measurement as it was first written.
+
 ## The other commands
 
 `reach`: all 12 answers of the three exams equal their keys. `origin`, `changes`,
