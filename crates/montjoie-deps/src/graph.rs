@@ -56,6 +56,14 @@ pub struct DefNames {
     pub written: Vec<(Range<usize>, Use)>,
     /// The names it does not write, in source order.
     pub hidden: Vec<Use>,
+    /// Index for index with `hidden`, each name's bytes in the file.
+    pub hidden_at: Vec<Range<usize>>,
+    /// The names that are [`Use::Unresolved`] because every definition the index gave
+    /// was turned away (those `distrusted` counts), by start.
+    pub turned_away: Vec<Range<usize>>,
+    /// The names the index says are a module's symbol ([`What::Module`]), whatever
+    /// they were given, by start.
+    pub module_symbols: Vec<Range<usize>>,
     /// How many names, written or hidden, outside the nodes that bind (design 8.9): a
     /// name inside an import is never unresolved, so counting it would flatter the share
     /// resolved.
@@ -125,6 +133,10 @@ pub struct Graph {
     /// of `positions` in the files given whose range is no name of any definition of
     /// the file. Names of `positions` in a file not among those given are not counted.
     pub off_leaf: u32,
+    /// The names of `positions` in the files given whose range is no name of any
+    /// definition of the file: the index of the file among the files given, and the
+    /// range. By path, then start. `off_leaf` counts them.
+    pub on_no_name: Vec<(u32, Range<usize>)>,
     /// How many names the index said were definitions of another name, and which are
     /// unresolved for it.
     pub distrusted: u32,
@@ -357,7 +369,7 @@ fn build<'a>(
     exports.seal();
     let mut names = Vec::with_capacity(defs.len());
     let mut recovered_uses = Vec::with_capacity(defs.len());
-    let mut off_leaf = positions.off_leaf;
+    let mut on_no_name = Vec::new();
     let (mut distrusted, mut recovered, mut recovered_bare) = (0, 0, 0);
     for ((&f, (_, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
         let file = files[f];
@@ -418,10 +430,11 @@ fn build<'a>(
             names.push(def_names);
             recovered_uses.push(only_recovered);
         }
-        off_leaf += at
-            .iter()
-            .filter(|n| !leaves.contains(&(n.range.start, n.range.end)))
-            .count() as u32;
+        on_no_name.extend(
+            at.iter()
+                .filter(|n| !leaves.contains(&(n.range.start, n.range.end)))
+                .map(|n| (f as u32, n.range.clone())),
+        );
         if let Some(refs) = refs.as_deref_mut() {
             refs.extend(file_module_refs(&context, &decided, &targets));
         }
@@ -462,7 +475,8 @@ fn build<'a>(
             .map(|s| s.into_iter().collect())
             .collect(),
         outside,
-        off_leaf,
+        off_leaf: positions.off_leaf + on_no_name.len() as u32,
+        on_no_name,
         distrusted,
         recovered,
         recovered_bare,
@@ -654,6 +668,9 @@ fn classify<'a>(
     let mut out = DefNames {
         written: Vec::new(),
         hidden: Vec::new(),
+        hidden_at: Vec::new(),
+        turned_away: Vec::new(),
+        module_symbols: Vec::new(),
         names: 0,
         unresolved: 0,
         distrusted: 0,
@@ -699,6 +716,7 @@ fn classify<'a>(
                     defined,
                     outside,
                 }) => {
+                    out.module_symbols.push(name.range.clone());
                     let found = file.module_of(
                         text,
                         name.range.start,
@@ -741,6 +759,7 @@ fn classify<'a>(
         }
         if turned_away {
             out.distrusted += 1;
+            out.turned_away.push(name.range.clone());
         }
         if let Use::Defs(ids) = &u {
             match recovered {
@@ -759,6 +778,7 @@ fn classify<'a>(
             out.written.push((name.range.clone(), u));
         } else {
             out.hidden.push(u);
+            out.hidden_at.push(name.range.clone());
         }
     }
     let only_recovered = through_recovered

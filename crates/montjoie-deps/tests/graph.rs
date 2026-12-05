@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::ops::Range;
+
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{DefId, Graph, Place, Positions, Use, What, graph};
 
@@ -366,6 +368,107 @@ fn an_occurrence_on_no_leaf_is_counted() {
     assert!(uses(&g, "a.py:f").is_empty());
 }
 
+/// The bytes of the `n`th (1-based) place `text` occurs in `source`, whatever its nodes.
+fn nth(source: &str, text: &str, n: usize) -> Range<usize> {
+    let (start, _) = source
+        .match_indices(text)
+        .nth(n - 1)
+        .unwrap_or_else(|| panic!("no occurrence {n} of {text:?}"));
+    start..start + text.len()
+}
+
+#[test]
+fn every_hidden_name_has_its_range() {
+    let tree = [(
+        "a.py",
+        "def dec(x):\n    return x\n\ndef g():\n    pass\n\n\
+         @dec\ndef f():\n    return f'{g()=}'\n",
+    )];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("a.py", "dec", 2), "a.py:dec")
+        .refer(At("a.py", "g", 2), "a.py:g");
+    let g = graph_all(&tree, &fake);
+    let (_, source) = tree[0];
+    for names in &g.names {
+        assert_eq!(names.hidden_at.len(), names.hidden.len());
+        for range in &names.hidden_at {
+            let text = &source[range.clone()];
+            assert!(!text.is_empty());
+            assert!(text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+        }
+    }
+    // The `g` inside the f-string is a name of `f` the walk does not write.
+    let f = &g.names[id(&g, "a.py:f") as usize];
+    assert_eq!(f.hidden_at, vec![nth(source, "g", 2)]);
+    assert_eq!(targets(&g, &f.hidden[0]), strings(&["a.py:g"]));
+}
+
+#[test]
+fn a_name_turned_away_is_recorded() {
+    let tree = [
+        ("a.py", "class Request:\n    pass\n"),
+        ("b.py", "import a\n\ndef g():\n    return a.Response(zed)\n"),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("b.py", "a", 2), "a.py")
+        .refer(At("b.py", "Response", 1), "a.py:Request");
+    let g = graph_all(&tree, &fake);
+    let (_, source) = tree[1];
+    let names = &g.names[id(&g, "b.py:g") as usize];
+    assert_eq!(use_at(&g, &tree, "b.py:g", "zed", 1), Use::Unresolved);
+    assert_eq!((names.unresolved, names.distrusted), (2, 1));
+    // `zed`, of which the index says nothing, is unresolved but not turned away.
+    assert_eq!(names.turned_away, vec![nth(source, "Response", 1)]);
+    assert_eq!(g.distrusted, 1);
+}
+
+#[test]
+fn a_module_s_symbol_is_recorded_whatever_it_became() {
+    let tree = [
+        ("mod.py", "def f():\n    pass\n"),
+        (
+            "b.py",
+            "import mod\nimport os\n\ndef g():\n    return mod.f() + os.sep\n",
+        ),
+    ];
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("b.py", "mod", 2), "mod.py")
+        .outside_module(At("b.py", "os", 2), "os");
+    let g = graph_all(&tree, &fake);
+    let (_, source) = tree[1];
+    assert_eq!(
+        targets(&g, &use_at(&g, &tree, "b.py:g", "mod", 1)),
+        strings(&["mod.py"])
+    );
+    assert!(matches!(
+        use_at(&g, &tree, "b.py:g", "os", 1),
+        Use::Outside(_)
+    ));
+    let names = &g.names[id(&g, "b.py:g") as usize];
+    assert_eq!(
+        names.module_symbols,
+        vec![nth(source, "mod", 2), nth(source, "os", 2)]
+    );
+}
+
+#[test]
+fn an_occurrence_on_no_name_is_listed() {
+    let tree = [
+        ("a.py", "def f():\n    pass\n\ndef g():\n    f()\n"),
+        ("b.py", "def h():\n    pass\n"),
+    ];
+    // A reference on the own name of `f`, which is no name of any definition.
+    let fake = FakeIndex::new(python(), &tree)
+        .refer(At("a.py", "f", 1), "a.py:f")
+        .refer(At("a.py", "f", 2), "a.py:f");
+    let g = graph_of(&tree, &fake, &["b.py", "a.py"]);
+    let (_, source) = tree[0];
+    let start = source.find("f()").expect("in the source");
+    // `a.py` is the second of the files given.
+    assert_eq!(g.on_no_name, vec![(1, start..start + 1)]);
+    assert_eq!(g.off_leaf, 1);
+}
+
 #[test]
 fn a_definition_that_refers_to_itself_uses_itself() {
     let tree = [("a.py", "def f(n):\n    return f(n)\n")];
@@ -375,9 +478,13 @@ fn a_definition_that_refers_to_itself_uses_itself() {
     assert_eq!(used_by(&g, "a.py:f"), strings(&["a.py:f"]));
 }
 
-/// The graph with each definition's file given by path, so that graphs of the same
-/// files in different orders compare equal.
-fn by_path(g: &Graph, read: &[&str]) -> (Vec<(String, u32, String)>, Graph) {
+/// What the graph gives by the index of a file, by path instead: each definition, and
+/// each occurrence on no name.
+type ByPath = (Vec<(String, u32, String)>, Vec<(String, Range<usize>)>);
+
+/// The graph with each definition's file, and the file of each occurrence on no name,
+/// given by path, so that graphs of the same files in different orders compare equal.
+fn by_path(g: &Graph, read: &[&str]) -> (ByPath, Graph) {
     let defs = g
         .defs
         .iter()
@@ -389,11 +496,19 @@ fn by_path(g: &Graph, read: &[&str]) -> (Vec<(String, u32, String)>, Graph) {
             )
         })
         .collect();
+    let on_no_name = g
+        .on_no_name
+        .iter()
+        .map(|(f, range)| (read[*f as usize].to_string(), range.clone()))
+        .collect();
     let mut rest = g.clone();
     for d in &mut rest.defs {
         d.file = 0;
     }
-    (defs, rest)
+    for (f, _) in &mut rest.on_no_name {
+        *f = 0;
+    }
+    ((defs, on_no_name), rest)
 }
 
 #[test]
