@@ -1586,7 +1586,7 @@ fn doctor_json_matches_the_contract() {
         json!({
             "repository": git_dir(&h),
             "store": { "path": store.display().to_string(), "state": "schema 6" },
-            "dependency_file": { "path": deps.display().to_string(), "state": "schema 2" },
+            "dependency_file": { "path": deps.display().to_string(), "state": "schema 3" },
             "languages": [
                 { "language": "haskell", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,

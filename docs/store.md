@@ -101,7 +101,7 @@ the score of a guess. `lineage --json` prints them ([`json.md`](json.md)).
 Beside the store is a second SQLite file: the store's file with the extension `deps.db`
 in place of its own (`.git/montjoie/store.deps.db`; beside the file `--store PATH`
 names, the same: `x/store.db` gives `x/store.deps.db`). It holds what an indexer said
-about a tree (design 8.6), and nothing derived from it.
+about a tree (design 8.6), and one thing derived from it: the table of names.
 
 Its first table, `positions`, has a row for each tree indexed under each language,
 encoded as bytes behind a version byte: the files of the tree the indexer was not shown,
@@ -122,12 +122,24 @@ byte). The last row stored for a key is kept, and storing a key's `positions` ro
 removes its `failures` row in the same transaction. The failures of a tree under a
 language can be forgotten all at once, whatever the rest of their key.
 
+Its third table, `places`, has the same key and, for each key, the table of every name of
+the language's files the engine read: each name's place, what it is and why it was not
+settled, the definitions and files, and the paths of the language's files not read
+(ignored, over the size limit, not UTF-8 or symbolic links), encoded as bytes behind a
+version (`PLACES_VERSION`, now 1). Beside the bytes is a hash of what else the table was
+derived from: that version, each file read with its blob, the paths not read, the file
+budget, and the language's data and normalisation version. A table is read only when
+that hash is the one the command makes; then no file is read or parsed. A key has one
+table, the last stored. A table that cannot be read is derived again, and one this file
+cannot store is derived again by the next command: neither is a failure.
+
 What the index says depends on the tree, the indexer and the files it was not shown by
 request alone, so only a change to that key costs an indexer run: changing the ignore
 file runs the indexer again only for the trees where it changes what is exported. The
 graph of references and the `meaning` of each definition depend also on the ignore set
 and the size limit, which decide the files the engine reads; they are derived again on
-every command and never stored.
+every command and never stored. The table of names depends on them too, which is why its
+hash holds the files read and those not read.
 
 When a run fails naming a file of the export it could not analyse, the file is left out
 of a new export and the indexer runs again, at most five times for one tree; the files
@@ -142,7 +154,8 @@ tree, at most 64 KiB, is kept as `errors-<tree id>.txt` in this file's directory
 run that left a file out as for one that failed; a failing run that wrote no error output
 removes it. It is never read back.
 
-The file has its own `application_id` and schema version (`PRAGMA user_version`, now 2).
+The file has its own `application_id` and schema version (`PRAGMA user_version`, now 3:
+it moved from 2 when the `places` table was added).
 When its version is not the engine's, it is deleted and created again; a database that
 is not a dependency file is never touched: the dependency half cannot be had, and a
 command that needs it fails, saying why ([`json.md`](json.md), `diff`). Nothing that

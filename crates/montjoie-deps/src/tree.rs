@@ -8,7 +8,8 @@
 //! nothing else. So is a run that failed, so that it is not run again (indexer-failures
 //! design, 6.6). The graph and the `meaning` hashes depend also on the ignore set and
 //! the size limit, which decide the files read, so they are derived on every call and
-//! never stored.
+//! never stored. The table of names ([`places_at`]) is kept beside what the index says,
+//! under the same key and a hash of what else it was derived from.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,15 +21,17 @@ use std::time::Duration;
 use montjoie_history::{
     BlobId, CommitId, Error, ExportLimits, IgnoreSet, Options, Repo, language_files,
 };
-use montjoie_lang::{Budget, Hash, Language, OverBudget, ParsedFile, Renames, parse_file};
+use montjoie_lang::{
+    Budget, Hash, Language, OverBudget, ParsedFile, Renames, for_path, parse_file,
+};
 use montjoie_store::{DepsKey, DepsStore, Oid, StoreError};
 use rayon::prelude::*;
 
 use crate::entry::{Entry, Remembered};
 use crate::runner::MAX_REASON;
 use crate::{
-    DepsConfig, Found, Graph, POSITIONS_VERSION, RunFailure, TreeFile, Unavailable, WriteFile,
-    config_of, graph, meanings, read_scip, run,
+    DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, RunFailure, TreeFile,
+    Unavailable, WriteFile, config_of, graph, meanings, places, read_scip, run,
 };
 
 /// How the indexer is run: isolated, as the runner does it. Part of the key; a place for
@@ -259,6 +262,142 @@ pub fn deps_at<D: DepsStore>(
     options: &Options,
     ask: &Ask,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
+    let keyed = match keyed(repo, commit, language, options, ask)? {
+        Ok(keyed) => keyed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let entry = match half(repo, deps, dir, commit, &keyed, ask)? {
+        Ok(entry) => entry,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let indexer = IndexerId {
+        name: keyed.key.indexer,
+        version: keyed.key.version,
+        mode: keyed.key.mode,
+    };
+    derive(
+        repo,
+        commit,
+        language,
+        keyed.config,
+        options,
+        ask.renames,
+        &entry,
+        indexer,
+    )
+}
+
+/// How a table of names was had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// Read from the dependency file: no blob read, no file parsed.
+    Read,
+    /// Derived on this call, and stored when the dependency file could take it.
+    Derived,
+}
+
+/// The table of names of one commit, for one language, and how it was had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePlaces {
+    pub places: Places,
+    pub kept: Kept,
+}
+
+/// The table of names of `commit` for `language`: every name of the files
+/// [`deps_at`] reads, with its place and what it is.
+///
+/// The key is made as [`deps_at`] makes it, and beside it a hash of what else the table
+/// is derived from: [`PLACES_VERSION`], each file read with its blob, the paths of the
+/// language's files not read, the file budget, the language's data and its
+/// normalization version. Unless `fresh`, a table stored under both that decodes is
+/// returned as [`Kept::Read`], from the listing of the tree alone: no blob is read and
+/// no file parsed. Otherwise what the index says is had as [`deps_at`] has it, the
+/// indexer run or not by `ask`, and the table built from the files parsed, stored in
+/// place of any other of the key, and returned as [`Kept::Derived`]. A table stored that
+/// does not decode is derived again. The dependency file is a cache: an error reading
+/// or writing the table is not a failure, and the table is derived and returned. What
+/// makes [`deps_at`] unavailable makes the table so, and only what it gives as an `Err`
+/// is one here.
+#[allow(clippy::too_many_arguments)]
+pub fn places_at<D: DepsStore>(
+    repo: &Repo,
+    deps: &mut D,
+    dir: &Path,
+    commit: &CommitId,
+    language: &'static Language,
+    options: &Options,
+    ask: &Ask,
+    fresh: bool,
+) -> Result<Result<TreePlaces, Unavailable>, Error> {
+    let keyed = match keyed(repo, commit, language, options, ask)? {
+        Ok(keyed) => keyed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let Files {
+        read: files,
+        unread,
+    } = read_files(repo, commit, language, options)?;
+    let derived = places_derived(&files, &unread, options, language);
+    if !fresh
+        && let Ok(Some(bytes)) = deps.places(&keyed.key, &derived)
+        && let Ok(places) = Places::decode(&bytes)
+    {
+        return Ok(Ok(TreePlaces {
+            places,
+            kept: Kept::Read,
+        }));
+    }
+    let entry = match half(repo, deps, dir, commit, &keyed, ask)? {
+        Ok(entry) => entry,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let sources = sources(repo, &files)?;
+    let parsed = match parsed(language, options, &files, &sources) {
+        Ok(parsed) => parsed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let tree: Vec<TreeFile> = files
+        .iter()
+        .zip(&parsed)
+        .map(|((path, _), parsed)| TreeFile { path, parsed })
+        .collect();
+    let rules = keyed.config.rules();
+    let not_covered = not_covered_among(&entry, &files);
+    let table = graph(&tree, &entry.positions, rules)
+        .and_then(|graph| places(&tree, &graph, rules, &not_covered, &unread));
+    let Ok(table) = table else {
+        return Ok(Err(Unavailable::OverFileBudget {
+            path: None,
+            seconds: options.file_budget_seconds,
+        }));
+    };
+    // Kept for the next call, never needed by this one: a table that cannot be stored
+    // costs only a derivation then.
+    let _ = deps.put_places(&keyed.key, &derived, &table.encode());
+    Ok(Ok(TreePlaces {
+        places: table,
+        kept: Kept::Derived,
+    }))
+}
+
+/// What one call has of its key: the language's data file, its indexer, the files left
+/// out by request, and the key they make.
+struct Keyed {
+    config: &'static DepsConfig,
+    found: Found,
+    by_request: ByRequest,
+    key: DepsKey,
+}
+
+/// The key of a call, as [`deps_at`] says: a language without `deps.toml`, or whose
+/// indexer is not found, has none.
+fn keyed(
+    repo: &Repo,
+    commit: &CommitId,
+    language: &'static Language,
+    options: &Options,
+    ask: &Ask,
+) -> Result<Result<Keyed, Unavailable>, Error> {
     let (Some(config), Some(toml)) = (config_of(language), language.deps_toml()) else {
         return Ok(Err(Unavailable::NoIndexer));
     };
@@ -280,15 +419,39 @@ pub fn deps_at<D: DepsStore>(
             &asked,
         ),
     };
+    Ok(Ok(Keyed {
+        config,
+        found,
+        by_request,
+        key,
+    }))
+}
+
+/// What the index says about the tree of `keyed`, as [`deps_at`] has it: stored, or from
+/// a run of the indexer when `ask` allows it.
+fn half<D: DepsStore>(
+    repo: &Repo,
+    deps: &mut D,
+    dir: &Path,
+    commit: &CommitId,
+    keyed: &Keyed,
+    ask: &Ask,
+) -> Result<Result<Entry, Unavailable>, Error> {
+    let Keyed {
+        config,
+        found,
+        by_request,
+        key,
+    } = keyed;
     let store_failed = |e: StoreError| Unavailable::Store {
         reason: e.to_string(),
     };
-    let entry = match stored(deps, &key) {
+    let entry = match stored(deps, key) {
         Err(e) => return Ok(Err(store_failed(e))),
         Ok(Some(entry)) => entry,
         Ok(None) if !ask.run => return Ok(Err(Unavailable::NotStored)),
         Ok(None) => {
-            match remembered(deps, &key, ask.budget) {
+            match remembered(deps, key, ask.budget) {
                 Err(e) => return Ok(Err(store_failed(e))),
                 Ok(Some(why)) => return Ok(Err(why)),
                 Ok(None) => {}
@@ -312,34 +475,25 @@ pub fn deps_at<D: DepsStore>(
                     ))));
                 }
             };
-            match stored(deps, &key) {
+            match stored(deps, key) {
                 Err(e) => return Ok(Err(store_failed(e))),
                 Ok(Some(entry)) => entry,
                 Ok(None) => {
-                    match remembered(deps, &key, ask.budget) {
+                    match remembered(deps, key, ask.budget) {
                         Err(e) => return Ok(Err(store_failed(e))),
                         Ok(Some(why)) => return Ok(Err(why)),
                         Ok(None) => {}
                     }
                     (ask.on_run)();
-                    match indexed(
-                        repo,
-                        commit,
-                        config,
-                        &found,
-                        dir,
-                        &key.tree,
-                        &by_request,
-                        ask,
-                    )? {
-                        Ok(entry) => match deps.put_positions(&key, &entry.encode()) {
+                    match indexed(repo, commit, config, found, dir, &key.tree, by_request, ask)? {
+                        Ok(entry) => match deps.put_positions(key, &entry.encode()) {
                             Ok(()) => entry,
                             Err(e) => return Ok(Err(store_failed(e))),
                         },
                         Err(Failure { why, remember }) => {
                             if let Some(failure) =
                                 Remembered::of(&why, ask.budget).filter(|_| remember)
-                                && let Err(e) = deps.put_failure(&key, &failure.encode())
+                                && let Err(e) = deps.put_failure(key, &failure.encode())
                             {
                                 return Ok(Err(store_failed(e)));
                             }
@@ -351,21 +505,7 @@ pub fn deps_at<D: DepsStore>(
             // The lock is released here, when the file is closed.
         }
     };
-    let indexer = IndexerId {
-        name: key.indexer,
-        version: key.version,
-        mode: key.mode,
-    };
-    derive(
-        repo,
-        commit,
-        language,
-        config,
-        options,
-        ask.renames,
-        &entry,
-        indexer,
-    )
+    Ok(Ok(entry))
 }
 
 /// What `deps` has under `key`, decoded. An entry that does not decode is an error that
@@ -787,39 +927,13 @@ fn derive(
     entry: &Entry,
     indexer: IndexerId,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
-    let files: Vec<(String, BlobId)> = language_files(repo, commit, options)?
-        .files
-        .into_iter()
-        .filter(|(_, l)| l.name == language.name)
-        .map(|(f, _)| (f.path, f.blob))
-        .collect();
-    // In parallel, then in path order, so that the first failure is the same whatever
-    // the thread count.
-    let sources: Vec<Vec<u8>> = files
-        .par_iter()
-        .map(|(_, blob)| repo.read_blob(blob))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .collect::<Result<_, _>>()?;
-    let seconds = options.file_budget_seconds;
-    let parsed: Result<Vec<ParsedFile>, Unavailable> = files
-        .par_iter()
-        .zip(&sources)
-        .map(|((path, _), source)| {
-            parse_file(language, source, Budget::seconds(seconds)).map_err(|OverBudget| {
-                Unavailable::OverFileBudget {
-                    path: Some(path.clone()),
-                    seconds,
-                }
-            })
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .collect();
-    let parsed = match parsed {
+    let files = read_files(repo, commit, language, options)?.read;
+    let sources = sources(repo, &files)?;
+    let parsed = match parsed(language, options, &files, &sources) {
         Ok(parsed) => parsed,
         Err(unavailable) => return Ok(Err(unavailable)),
     };
+    let seconds = options.file_budget_seconds;
     let tree: Vec<TreeFile> = files
         .iter()
         .zip(&parsed)
@@ -841,13 +955,7 @@ fn derive(
             seconds,
         }));
     };
-    let read: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
-    let not_covered = entry
-        .not_covered
-        .iter()
-        .filter(|f| read.contains(f.path.as_str()))
-        .cloned()
-        .collect();
+    let not_covered = not_covered_among(entry, &files);
     Ok(Ok(TreeDeps {
         language: language.name,
         indexer,
@@ -857,4 +965,115 @@ fn derive(
         meanings_renamed: renamed,
         not_covered,
     }))
+}
+
+/// The files of one language at a commit.
+struct Files {
+    /// Those the engine reads, by path with their blobs.
+    read: Vec<(String, BlobId)>,
+    /// The paths of those it does not read, sorted.
+    unread: Vec<String>,
+}
+
+/// The language's files at the commit, as [`language_files`] gives them under `options`.
+fn read_files(
+    repo: &Repo,
+    commit: &CommitId,
+    language: &'static Language,
+    options: &Options,
+) -> Result<Files, Error> {
+    let listed = language_files(repo, commit, options)?;
+    let read = listed
+        .files
+        .into_iter()
+        .filter(|(_, l)| l.name == language.name)
+        .map(|(f, _)| (f.path, f.blob))
+        .collect();
+    let unread = listed
+        .unread
+        .into_iter()
+        .filter(|path| for_path(path).is_some_and(|l| l.name == language.name))
+        .collect();
+    Ok(Files { read, unread })
+}
+
+/// The bytes of `files`, in their order.
+fn sources(repo: &Repo, files: &[(String, BlobId)]) -> Result<Vec<Vec<u8>>, Error> {
+    // In parallel, then in path order, so that the first failure is the same whatever
+    // the thread count.
+    files
+        .par_iter()
+        .map(|(_, blob)| repo.read_blob(blob))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// `files` parsed from their `sources` within the file budget, in their order. A file
+/// over the budget makes the half unavailable, naming it: the first in the order of
+/// `files`, whatever the thread count.
+fn parsed<'s>(
+    language: &'static Language,
+    options: &Options,
+    files: &[(String, BlobId)],
+    sources: &'s [Vec<u8>],
+) -> Result<Vec<ParsedFile<'s>>, Unavailable> {
+    let seconds = options.file_budget_seconds;
+    files
+        .par_iter()
+        .zip(sources)
+        .map(|((path, _), source)| {
+            parse_file(language, source, Budget::seconds(seconds)).map_err(|OverBudget| {
+                Unavailable::OverFileBudget {
+                    path: Some(path.clone()),
+                    seconds,
+                }
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// The entry's files not covered that are among `files`, in the entry's order.
+fn not_covered_among(entry: &Entry, files: &[(String, BlobId)]) -> Vec<NotCovered> {
+    let read: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    entry
+        .not_covered
+        .iter()
+        .filter(|f| read.contains(f.path.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// What a kept table is derived from beside its key, hashed: [`PLACES_VERSION`], each
+/// file read with its blob, the paths of the language's files not read, the file budget,
+/// the language's data fingerprint and its normalization version. Each list after its
+/// count, each path and blob id after its length.
+fn places_derived(
+    files: &[(String, BlobId)],
+    unread: &[String],
+    options: &Options,
+    language: &Language,
+) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"montjoie\0deps-places\0");
+    hasher.update(&PLACES_VERSION.to_le_bytes());
+    let mut put = |bytes: &[u8]| {
+        hasher.update(&(bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    };
+    put(&(files.len() as u64).to_le_bytes());
+    for (path, blob) in files {
+        put(path.as_bytes());
+        put(&blob.0.0);
+    }
+    put(&(unread.len() as u64).to_le_bytes());
+    for path in unread {
+        put(path.as_bytes());
+    }
+    put(&options.file_budget_seconds.to_bits().to_le_bytes());
+    put(&language.data_fingerprint());
+    put(&language.config.normalization_version.to_le_bytes());
+    hasher.finalize().into()
 }

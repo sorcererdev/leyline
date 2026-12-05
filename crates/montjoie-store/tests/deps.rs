@@ -98,11 +98,78 @@ fn a_new_schema_version_recreates_the_file() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
-    assert_eq!(DEPS_SCHEMA_VERSION, 2);
+    assert_eq!(version, 3);
+    assert_eq!(DEPS_SCHEMA_VERSION, 3);
     drop(conn);
     deps.put_positions(&key(), b"again").unwrap();
     assert_eq!(deps.positions(&key()).unwrap(), Some(b"again".to_vec()));
+}
+
+#[test]
+fn a_file_of_version_2_is_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d.db");
+    let mut deps = SqliteDepsStore::open(&path).unwrap();
+    deps.put_positions(&key(), b"bytes").unwrap();
+    deps.put_places(&key(), &[1; 32], b"table").unwrap();
+    drop(deps);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 2).unwrap();
+    drop(conn);
+    let mut deps = SqliteDepsStore::open(&path).unwrap();
+    assert_eq!(deps.positions(&key()).unwrap(), None);
+    assert_eq!(deps.places(&key(), &[1; 32]).unwrap(), None);
+    deps.put_places(&key(), &[1; 32], b"again").unwrap();
+    assert_eq!(
+        deps.places(&key(), &[1; 32]).unwrap(),
+        Some(b"again".to_vec())
+    );
+}
+
+#[test]
+fn a_table_round_trips_under_its_key_and_derived() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d.db");
+    let mut deps = SqliteDepsStore::open(&path).unwrap();
+    assert_eq!(deps.places(&key(), &[1; 32]).unwrap(), None);
+    deps.put_places(&key(), &[1; 32], b"table").unwrap();
+    assert_eq!(
+        deps.places(&key(), &[1; 32]).unwrap(),
+        Some(b"table".to_vec())
+    );
+    // Another `derived` for the same key finds nothing; another key neither.
+    assert_eq!(deps.places(&key(), &[2; 32]).unwrap(), None);
+    let other = DepsKey {
+        config: [4; 32],
+        ..key()
+    };
+    assert_eq!(deps.places(&other, &[1; 32]).unwrap(), None);
+    // A table is not what the index says.
+    assert_eq!(deps.positions(&key()).unwrap(), None);
+    drop(deps);
+    let deps = SqliteDepsStore::open(&path).unwrap();
+    assert_eq!(
+        deps.places(&key(), &[1; 32]).unwrap(),
+        Some(b"table".to_vec())
+    );
+}
+
+#[test]
+fn the_last_table_of_a_key_is_kept_whatever_its_derived() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut deps = SqliteDepsStore::open(&dir.path().join("d.db")).unwrap();
+    deps.put_places(&key(), &[1; 32], b"first").unwrap();
+    deps.put_places(&key(), &[1; 32], b"second").unwrap();
+    assert_eq!(
+        deps.places(&key(), &[1; 32]).unwrap(),
+        Some(b"second".to_vec())
+    );
+    deps.put_places(&key(), &[2; 32], b"third").unwrap();
+    assert_eq!(deps.places(&key(), &[1; 32]).unwrap(), None);
+    assert_eq!(
+        deps.places(&key(), &[2; 32]).unwrap(),
+        Some(b"third".to_vec())
+    );
 }
 
 #[test]

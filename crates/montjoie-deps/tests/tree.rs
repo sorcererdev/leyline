@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use montjoie_deps::testing::{At, FakeIndex};
 use montjoie_deps::{
-    Ask, DepsConfig, Found, IndexerId, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION, TreeDeps,
-    Unavailable, deps_at, find_in, key_config, key_config_without,
+    Ask, DepsConfig, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION,
+    Places, TreeDeps, TreePlaces, Unavailable, deps_at, find_in, key_config, key_config_without,
+    places_at,
 };
 use montjoie_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use montjoie_lang::Renames;
@@ -967,6 +968,14 @@ impl DepsStore for Unwritable {
     }
 
     fn put_failure(&mut self, _: &DepsKey, _: &[u8]) -> Result<(), StoreError> {
+        Err(StoreError::Invalid("refused by the test".to_string()))
+    }
+
+    fn places(&self, key: &DepsKey, derived: &[u8; 32]) -> Result<Option<Vec<u8>>, StoreError> {
+        self.0.places(key, derived)
+    }
+
+    fn put_places(&mut self, _: &DepsKey, _: &[u8; 32], _: &[u8]) -> Result<(), StoreError> {
         Err(StoreError::Invalid("refused by the test".to_string()))
     }
 
@@ -1944,5 +1953,282 @@ fn a_file_both_ignored_and_asked_for_is_ignored() {
     // The same call again answers from what is stored, and so does the ignore set alone.
     s.leaving_out(&s.program, &commit, &ignoring("bad.py\n"), &[])
         .unwrap();
+    assert_eq!(s.runs(), 1);
+}
+
+/// The dependency file, keeping the last table of names written to it, and refusing to
+/// read what the index says or the table when asked to.
+struct Watched {
+    deps: SqliteDepsStore,
+    refuse_half: bool,
+    refuse_table: bool,
+    /// The key, the `derived` and the bytes of the last table written.
+    put: Option<(DepsKey, [u8; 32], Vec<u8>)>,
+}
+
+impl Watched {
+    fn new(s: &Setup) -> Watched {
+        Watched {
+            deps: s.open(),
+            refuse_half: false,
+            refuse_table: false,
+            put: None,
+        }
+    }
+}
+
+fn refused() -> StoreError {
+    StoreError::Invalid("refused by the test".to_string())
+}
+
+impl DepsStore for Watched {
+    fn positions(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        if self.refuse_half {
+            return Err(refused());
+        }
+        self.deps.positions(key)
+    }
+
+    fn put_positions(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
+        self.deps.put_positions(key, bytes)
+    }
+
+    fn failure(&self, key: &DepsKey) -> Result<Option<Vec<u8>>, StoreError> {
+        if self.refuse_half {
+            return Err(refused());
+        }
+        self.deps.failure(key)
+    }
+
+    fn put_failure(&mut self, key: &DepsKey, bytes: &[u8]) -> Result<(), StoreError> {
+        self.deps.put_failure(key, bytes)
+    }
+
+    fn places(&self, key: &DepsKey, derived: &[u8; 32]) -> Result<Option<Vec<u8>>, StoreError> {
+        if self.refuse_table {
+            return Err(refused());
+        }
+        self.deps.places(key, derived)
+    }
+
+    fn put_places(
+        &mut self,
+        key: &DepsKey,
+        derived: &[u8; 32],
+        bytes: &[u8],
+    ) -> Result<(), StoreError> {
+        self.put = Some((key.clone(), *derived, bytes.to_vec()));
+        self.deps.put_places(key, derived, bytes)
+    }
+
+    fn forget_failures(&mut self, tree: &Oid, language: &str) -> Result<u64, StoreError> {
+        self.deps.forget_failures(tree, language)
+    }
+
+    fn file_name(&self) -> String {
+        self.deps.file_name()
+    }
+}
+
+/// `places_at` on `deps` with the fake indexer, `options` and `fresh`, asked to run or not.
+fn places_in<D: DepsStore>(
+    s: &Setup,
+    deps: &mut D,
+    commit: &CommitId,
+    options: &Options,
+    run: bool,
+    fresh: bool,
+) -> Result<TreePlaces, Unavailable> {
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program), None);
+    let ask = Ask {
+        run,
+        budget: MINUTE,
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+        on_again: &|_| {},
+        leave_out: &[],
+    };
+    places_at(
+        &s.git_repo(),
+        deps,
+        s.dir(),
+        commit,
+        python(),
+        options,
+        &ask,
+        fresh,
+    )
+    .unwrap()
+}
+
+/// [`places_in`] on the dependency file, asked to run: the table and how it was had.
+fn places(s: &Setup, commit: &CommitId, options: &Options, fresh: bool) -> (Places, Kept) {
+    let got = places_in(s, &mut s.open(), commit, options, true, fresh).unwrap();
+    (got.places, got.kept)
+}
+
+#[test]
+fn a_second_call_reads_the_kept_table() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let (first, kept) = places(&s, &commit, &Options::default(), false);
+    assert_eq!(kept, Kept::Derived);
+    assert!(first.id("b.py:caller").is_some());
+    assert_eq!(s.runs(), 1);
+    // What the index says cannot be read, nor may the indexer run: the table alone answers,
+    // and nothing is parsed, which is done only against what the index says.
+    let mut half_refused = Watched {
+        refuse_half: true,
+        ..Watched::new(&s)
+    };
+    let second = places_in(
+        &s,
+        &mut half_refused,
+        &commit,
+        &Options::default(),
+        false,
+        false,
+    )
+    .unwrap();
+    assert_eq!(second.kept, Kept::Read);
+    assert_eq!(second.places, first);
+    assert_eq!(half_refused.put, None);
+    assert_eq!(s.runs(), 1);
+}
+
+#[test]
+fn fresh_derives_again() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let (first, _) = places(&s, &commit, &Options::default(), false);
+    let (again, kept) = places(&s, &commit, &Options::default(), true);
+    assert_eq!(kept, Kept::Derived);
+    assert_eq!(again, first);
+    assert_eq!(s.runs(), 1);
+    assert_eq!(
+        places(&s, &commit, &Options::default(), false).1,
+        Kept::Read
+    );
+}
+
+#[test]
+fn another_tree_derives_again() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    places(&s, &commit, &Options::default(), false);
+    let other = commit_with(&s, &["c.py"]);
+    let (table, kept) = places(&s, &other, &Options::default(), false);
+    assert_eq!(kept, Kept::Derived);
+    assert!(table.files.iter().any(|f| f.path == "c.py"));
+}
+
+#[test]
+fn another_file_budget_derives_again() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let (first, _) = places(&s, &commit, &Options::default(), false);
+    let slower = Options {
+        file_budget_seconds: 20.0,
+        ..Options::default()
+    };
+    let (again, kept) = places(&s, &commit, &slower, false);
+    assert_eq!(kept, Kept::Derived);
+    assert_eq!(again, first);
+    // The positions' key is the same: the indexer does not run again.
+    assert_eq!(s.runs(), 1);
+    assert_eq!(places(&s, &commit, &slower, false).1, Kept::Read);
+}
+
+#[test]
+fn an_ignored_file_is_in_unread() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["vendor/x.py"]);
+    let (table, kept) = places(&s, &commit, &ignoring("vendor/\n"), false);
+    assert_eq!(kept, Kept::Derived);
+    assert_eq!(table.unread, ["vendor/x.py"]);
+    let paths: Vec<&str> = table.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["a.py", "b.py"]);
+    let (all, _) = places(&s, &commit, &Options::default(), false);
+    assert!(all.unread.is_empty());
+}
+
+#[test]
+fn damaged_kept_bytes_are_derived_again_and_replaced() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let mut watched = Watched::new(&s);
+    let first = places_in(&s, &mut watched, &commit, &Options::default(), true, false).unwrap();
+    let (key, derived, bytes) = watched.put.take().unwrap();
+    drop(watched);
+    s.open()
+        .put_places(&key, &derived, &bytes[..bytes.len() / 2])
+        .unwrap();
+    let (again, kept) = places(&s, &commit, &Options::default(), false);
+    assert_eq!(kept, Kept::Derived);
+    assert_eq!(again, first.places);
+    assert_eq!(
+        s.open().places(&key, &derived).unwrap(),
+        Some(bytes.clone())
+    );
+    assert_eq!(
+        places(&s, &commit, &Options::default(), false).1,
+        Kept::Read
+    );
+    assert_eq!(s.runs(), 1);
+}
+
+#[test]
+fn no_half_no_table() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    let result = places_in(
+        &s,
+        &mut s.open(),
+        &commit,
+        &Options::default(),
+        false,
+        false,
+    );
+    assert_eq!(result.map(|_| ()), Err(Unavailable::NotStored));
+    assert_eq!(s.runs(), 0);
+}
+
+#[test]
+fn a_store_error_on_the_table_is_not_a_failure() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = s.commit_ab("k");
+    // What the index says is stored; the table cannot be written.
+    s.deps(&commit);
+    for _ in 0..2 {
+        let got = places_in(
+            &s,
+            &mut Unwritable(s.open()),
+            &commit,
+            &Options::default(),
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(got.kept, Kept::Derived);
+        assert!(got.places.id("b.py:caller").is_some());
+    }
+    // A table kept that cannot be read.
+    let (kept_table, _) = places(&s, &commit, &Options::default(), false);
+    let mut table_refused = Watched {
+        refuse_table: true,
+        ..Watched::new(&s)
+    };
+    let got = places_in(
+        &s,
+        &mut table_refused,
+        &commit,
+        &Options::default(),
+        true,
+        false,
+    )
+    .unwrap();
+    assert_eq!(got.kept, Kept::Derived);
+    assert_eq!(got.places, kept_table);
     assert_eq!(s.runs(), 1);
 }

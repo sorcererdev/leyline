@@ -40,5 +40,6 @@ pub use runner::{
 pub use setup::{SetupDone, SetupError, installed, setup};
 pub use through::{Affected, Cause, Through, through_dependency};
 pub use tree::{
-    Ask, IndexerId, MAX_NOT_COVERED, NotCovered, TreeDeps, deps_at, key_config, key_config_without,
+    Ask, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, TreeDeps, TreePlaces, deps_at, key_config,
+    key_config_without, places_at,
 };

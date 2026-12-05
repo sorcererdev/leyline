@@ -1,4 +1,6 @@
-use montjoie_history::{Error, ExportLimits, IgnoreSet, Repo};
+use montjoie_history::{
+    Error, ExportLimits, IgnoreSet, MAX_FILE_BYTES, Options, Repo, language_files,
+};
 use montjoie_testkit::TestRepo;
 
 #[test]
@@ -33,6 +35,45 @@ fn files_at_lists_regular_files_sorted() {
     assert_eq!(listing.skipped_non_utf8, 0);
     assert_eq!(listing.skipped_symlinks, 1);
     assert_eq!(listing.skipped_submodules, 0);
+}
+
+#[test]
+fn the_unread_files_of_a_language_are_named() {
+    let r = TestRepo::new();
+    let blob = |name: &str, text: &[u8]| {
+        std::fs::write(r.path().join(name), text).unwrap();
+        r.git(&["hash-object", "-w", name])
+    };
+    let small = blob("small", b"x = 1\n");
+    let big = blob("big", &vec![b'#'; MAX_FILE_BYTES as usize + 1]);
+    let target = blob("target", b"a.py");
+    // Written as given, so that one path can be other than UTF-8; in git's order.
+    let tree = literal_tree(
+        &r,
+        &[
+            (b"100644", b"a.py", &small),
+            (b"100644", b"big.py", &big),
+            (b"100644", b"caf\xe9.py", &small),
+            (b"100644", b"gen.py", &small),
+            (b"100644", b"gen.txt", &small),
+            (b"120000", b"link.py", &target),
+            (b"100644", b"notes.txt", &small),
+        ],
+    );
+    let commit = r.git(&["commit-tree", &tree, "-m", "unread"]);
+    let repo = Repo::discover(r.path()).unwrap();
+    let options = Options {
+        ignore: IgnoreSet::parse("gen.*\n").unwrap(),
+        ..Options::default()
+    };
+    let listed = language_files(&repo, &repo.resolve(&commit).unwrap(), &options).unwrap();
+    let read: Vec<&str> = listed.files.iter().map(|(f, _)| f.path.as_str()).collect();
+    assert_eq!(read, ["a.py"]);
+    // The file not UTF-8 by its lossy form; the ignored file of no language is not named.
+    assert_eq!(
+        listed.unread,
+        ["big.py", "caf\u{fffd}.py", "gen.py", "link.py"]
+    );
 }
 
 #[test]

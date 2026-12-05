@@ -37,6 +37,9 @@ pub struct DefAt {
 pub struct LanguageFiles {
     /// Each file and its language.
     pub files: Vec<(TreeFile, &'static Language)>,
+    /// The paths of the files of a language that are not read, sorted: those over the
+    /// size limit, ignored, not UTF-8 (in their lossy form) or symbolic links.
+    pub unread: Vec<String>,
     large: u32,
     non_utf8: u32,
     symlinks: u32,
@@ -54,18 +57,26 @@ pub fn language_files(
     let listing = repo.files_at(commit, &options.ignore)?;
     let mut large = 0;
     let mut files = Vec::new();
+    let mut unread: Vec<String> = listing
+        .skipped_paths
+        .into_iter()
+        .filter(|path| for_path(path).is_some())
+        .collect();
     for file in listing.files {
         let Some(lang) = for_path(&file.path) else {
             continue;
         };
         if file.size > MAX_FILE_BYTES {
             large += 1;
+            unread.push(file.path);
         } else {
             files.push((file, lang));
         }
     }
+    unread.sort();
     Ok(LanguageFiles {
         files,
+        unread,
         large,
         non_utf8: listing.skipped_non_utf8,
         symlinks: listing.skipped_symlinks,

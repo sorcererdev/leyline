@@ -105,6 +105,10 @@ pub struct TreeListing {
     pub skipped_submodules: u32,
     /// Regular files whose paths the ignore set matches.
     pub skipped_ignored: u32,
+    /// The paths of the regular files ignored, of those whose paths are not UTF-8, and of
+    /// the symbolic links, in no order. A path that is not UTF-8 is in its lossy form, as
+    /// `String::from_utf8_lossy` gives it. Submodules are not named.
+    pub skipped_paths: Vec<String>,
 }
 
 pub struct Repo {
@@ -175,7 +179,8 @@ impl Repo {
     }
 
     /// The regular files of the commit's tree, without those `ignore` matches, which
-    /// are only counted: they are left out by path, before their blobs are looked at.
+    /// are only counted and named: they are left out by path, before their blobs are
+    /// looked at.
     pub fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
         let repo = self.local();
         let tree = tree_of(&repo, commit)?;
@@ -185,6 +190,7 @@ impl Repo {
             skipped_symlinks: 0,
             skipped_submodules: 0,
             skipped_ignored: 0,
+            skipped_paths: Vec::new(),
         };
         walk(&repo, tree, ignore, &mut listing)?;
         listing.files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -499,6 +505,11 @@ pub(crate) fn read_blob(repo: &gix::Repository, blob: &BlobId) -> Result<Vec<u8>
     Ok(object.detach().data)
 }
 
+/// `path` as text, each sequence that is not UTF-8 replaced by U+FFFD.
+fn lossy(path: &[u8]) -> String {
+    String::from_utf8_lossy(path).into_owned()
+}
+
 /// Collects the regular files under `root` with an explicit stack, so depth cannot
 /// exhaust the call stack. The caller sorts the result.
 fn walk(
@@ -521,7 +532,10 @@ fn walk(
                     pending.push((entry.oid.to_owned(), path));
                 }
                 EntryKind::Blob | EntryKind::BlobExecutable => match String::from_utf8(path) {
-                    Ok(path) if ignore.is_ignored(&path) => out.skipped_ignored += 1,
+                    Ok(path) if ignore.is_ignored(&path) => {
+                        out.skipped_ignored += 1;
+                        out.skipped_paths.push(path);
+                    }
                     Ok(path) => {
                         let id = entry.oid.to_owned();
                         let size = repo.find_header(id).map_err(git_err)?.size();
@@ -531,10 +545,16 @@ fn walk(
                             size,
                         });
                     }
-                    Err(_) => out.skipped_non_utf8 += 1,
+                    Err(e) => {
+                        out.skipped_non_utf8 += 1;
+                        out.skipped_paths.push(lossy(e.as_bytes()));
+                    }
                 },
-                // Symlinks and submodules are not read, only counted.
-                EntryKind::Link => out.skipped_symlinks += 1,
+                // Symlinks and submodules are not read, only counted; symlinks are named.
+                EntryKind::Link => {
+                    out.skipped_symlinks += 1;
+                    out.skipped_paths.push(lossy(&path));
+                }
                 EntryKind::Commit => out.skipped_submodules += 1,
             }
         }

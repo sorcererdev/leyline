@@ -33,9 +33,20 @@ CREATE TABLE failures (
     bytes BLOB NOT NULL,
     PRIMARY KEY (tree, language, indexer, version, mode, config)
 ) WITHOUT ROWID;
+CREATE TABLE places (
+    tree BLOB NOT NULL,
+    language TEXT NOT NULL,
+    indexer TEXT NOT NULL,
+    version TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    config BLOB NOT NULL,
+    derived BLOB NOT NULL,
+    bytes BLOB NOT NULL,
+    PRIMARY KEY (tree, language, indexer, version, mode, config)
+) WITHOUT ROWID;
 ";
 
-/// The condition that picks a key's row in either table, its parameters numbered from 1.
+/// The condition that picks a key's row in any table, its parameters numbered from 1.
 const KEY_IS: &str = "tree = ?1 AND language = ?2 AND indexer = ?3 AND version = ?4
                       AND mode = ?5 AND config = ?6";
 
@@ -186,6 +197,49 @@ impl DepsStore for SqliteDepsStore {
                 key.version,
                 key.mode,
                 key.config.as_slice(),
+                bytes
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn places(&self, key: &DepsKey, derived: &[u8; 32]) -> Result<Option<Vec<u8>>, StoreError> {
+        self.conn
+            .query_row(
+                &format!("SELECT bytes FROM places WHERE {KEY_IS} AND derived = ?7"),
+                params![
+                    key.tree.0,
+                    key.language,
+                    key.indexer,
+                    key.version,
+                    key.mode,
+                    key.config.as_slice(),
+                    derived.as_slice()
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(read_err)
+    }
+
+    fn put_places(
+        &mut self,
+        key: &DepsKey,
+        derived: &[u8; 32],
+        bytes: &[u8],
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO places
+             (tree, language, indexer, version, mode, config, derived, bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                key.tree.0,
+                key.language,
+                key.indexer,
+                key.version,
+                key.mode,
+                key.config.as_slice(),
+                derived.as_slice(),
                 bytes
             ],
         )?;
