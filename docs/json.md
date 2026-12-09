@@ -54,7 +54,8 @@ nothing is written to stdout.
   - `address`: `path:Qualified.name`; the module itself is `path` alone. Repeated names in
     one file get `#2`, `#3`, in source order, also when written in different branches of
     an `if` or `try`. A definition may sit inside an `if`, `try` or `with` statement at
-    module level or in a class body; a function inside a function is still no definition.
+    module level or in a class body, and so may a module-level constant; a function inside a
+    function is still no definition, and an assignment in a class body is never a constant.
   - `path`: the file's path as git stores it, `/`-separated.
   - `name`: the qualified name within the file; empty for the module.
   - `kind`: `module`, or the language's own kind (`function`, `class`, `constant`, ...).

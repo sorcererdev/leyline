@@ -302,6 +302,7 @@ pub(crate) fn check_config(
         .collect();
     for (field, kinds) in [
         ("containers", &config.containers),
+        ("top_level_only", &config.top_level_only),
         ("merge_adjacent", &config.merge_adjacent),
         ("keep_name", &config.keep_name),
     ] {

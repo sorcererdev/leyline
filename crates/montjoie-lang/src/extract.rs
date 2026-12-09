@@ -210,6 +210,11 @@ pub(crate) fn extract<'t>(
         else {
             continue;
         };
+        // A kind that is a definition only at the top is dropped as a member of a
+        // container, as a candidate with no addressable parent is.
+        if parent != 0 && config.top_level_only.contains(&c.kind) {
+            continue;
+        }
         if let Some(&(prev, ref prev_name)) = last_child.get(&parent)
             && *prev_name == c.name
             && let Some(between) = merges(

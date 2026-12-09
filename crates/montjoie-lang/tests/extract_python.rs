@@ -161,6 +161,55 @@ fn a_class_attribute_inside_a_statement_stays_in_the_class() {
 }
 
 #[test]
+fn a_constant_inside_a_module_level_statement_is_a_definition() {
+    let src = "try:\n    HAS_X = True\nexcept ImportError:\n    HAS_X = False\n";
+    let f = analyze(py(), src.as_bytes());
+    assert_eq!(
+        f.defs
+            .iter()
+            .map(|d| (d.name.as_str(), d.kind.as_str(), d.parent))
+            .collect::<Vec<_>>(),
+        [
+            ("", "module", None),
+            ("HAS_X", "constant", Some(0)),
+            ("HAS_X#2", "constant", Some(0)),
+        ]
+    );
+    let src = "if A:\n    try:\n        Y = 1\n    except E:\n        pass\n";
+    let f = analyze(py(), src.as_bytes());
+    assert_eq!(def(&f, "Y").kind, "constant");
+    assert_eq!(def(&f, "Y").parent, Some(0));
+}
+
+#[test]
+fn an_assignment_in_a_class_is_no_constant() {
+    for src in [
+        "class C:\n    rate = 2\n",
+        "class C:\n    if X:\n        rate = 2\n",
+    ] {
+        let f = analyze(py(), src.as_bytes());
+        assert_eq!(
+            f.defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+            ["", "C"]
+        );
+    }
+}
+
+#[test]
+fn an_assignment_in_a_function_is_no_constant() {
+    for src in [
+        "def f():\n    x = 1\n",
+        "if A:\n    def f():\n        x = 1\n",
+    ] {
+        let f = analyze(py(), src.as_bytes());
+        assert_eq!(
+            f.defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+            ["", "f"]
+        );
+    }
+}
+
+#[test]
 fn a_decorated_definition_starts_at_its_decorator() {
     let f = analyze(py(), SRC.as_bytes());
     assert_eq!(def(&f, "Shop.open").start_line, 13); // the @staticmethod line

@@ -108,6 +108,10 @@ pub struct LanguageConfig {
     pub comments: Vec<String>,
     /// Definition kinds whose members are definitions.
     pub containers: Vec<String>,
+    /// Definition kinds that are definitions only as members of the module, reached
+    /// through transparent nodes, and never as members of a container.
+    #[serde(default)]
+    pub top_level_only: Vec<String>,
     /// Node kinds allowed between a container and a member.
     pub transparent: Vec<String>,
     /// Parent node kinds a definition's extent grows to include.
@@ -309,6 +313,12 @@ mod tests {
     #[should_panic(expected = "containers: tags.scm captures no definition.klass")]
     fn containers_are_checked_against_the_tags_query() {
         with("containers", r#"["klass"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "top_level_only: tags.scm captures no definition.constnt")]
+    fn top_level_only_is_checked() {
+        plus("top_level_only = [\"constnt\"]");
     }
 
     #[test]
