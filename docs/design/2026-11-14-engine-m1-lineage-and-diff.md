@@ -114,6 +114,10 @@ A **definition** is a unit of code the engine tracks. Per file there are:
 - the members of a container (a Python class, a Haskell class or instance), to any depth
   of containers.
 
+Since 8 December 2026 a definition written inside an `if`, `try` or `with` statement,
+at the top of a file or in a class body, is a definition too:
+`docs/design/2026-12-08-two-engine-limits.md`.
+
 A function nested inside a function is part of the enclosing body, not a definition. This
 matches Olifant's unit: "a top-level class or function name (Name) or a method
 (Class.method)". For Haskell, a signature and the adjacent equations of one name are one

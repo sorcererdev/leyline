@@ -221,6 +221,28 @@ on one file (three defects found on Django 5.1).
 - **Not built, and owed:** listing the places of `elsewhere` on request.
 - The result: `docs/plans/2026-12-05-question-commands-outcome.md`.
 
+## After the two engine limits, 9 December 2026
+
+- **A definition inside an `if`, `try` or `with` statement is a definition**, at the
+  top of a file or in a class body, and so is a module-level constant there. On Django
+  5.1 that is 253 more definitions of 41,006; none is lost and no address is
+  renumbered. `docs/design/2026-12-08-two-engine-limits.md`.
+- **A deleted and a created definition of one name are linked as a guess** when each
+  is the only unlinked definition of that name on its side, they are of one kind,
+  neither is a class, and their code is alike by a quarter. A leading underscore does
+  not count (language data).
+- **The bar was met, narrowly.** Before the rule was built, two readers judged every
+  pair it would link in 3,000 commits of Django and 1,499 of httpx: of 46, 4 are
+  wrong (8.7 percent, against one in ten). On frozen code the rule links those 46 and
+  changes nothing else. Sixteen pairs the readers judged the same stay unlinked.
+- **The two exam questions it was built for now equal their keys** (Django Q14 and
+  Q18), and so does httpx Q17. Bars 1 and 2 of the question commands hold as before.
+- **Three things wait for the owner**: a name a language mandates (`__init__`) links
+  methods of unrelated classes when neither class is linked (2 of the 4 wrong pairs);
+  over a range the rule sees more than it was measured on; and it links in Haskell,
+  where no reader judged it (4 links in Olifant's history).
+- The result: `docs/plans/2026-12-08-two-engine-limits-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational

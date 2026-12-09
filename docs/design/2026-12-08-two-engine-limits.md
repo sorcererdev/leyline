@@ -1,7 +1,9 @@
 # Two engine limits: definitions inside statements, and a name as evidence
 
 Date: 8 December 2026. Status: **approved by the owner on 8 December 2026**. The plan
-is `docs/plans/2026-12-08-two-engine-limits.md`.
+is `docs/plans/2026-12-08-two-engine-limits.md`. Built on 8 and 9 December; amended
+after the build: section 15. The outcome is
+`docs/plans/2026-12-08-two-engine-limits-outcome.md`.
 
 This is a change to the engine described in
 `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (the main design) and to the last
@@ -342,3 +344,31 @@ Each is the owner's to reverse.
 - Where in `referenced.rs` the second round sits, and how it shares the first round's
   work.
 - The form of the throwaway code that lists and scores the pairs.
+
+## 15. After the build
+
+The plan's rulings, which stood, and two corrections. None was the owner's decision;
+each is the owner's to reverse.
+
+1. **Constants are captured by one general pattern and a new key of language data,
+   `top_level_only`** (8.3): every assignment statement is a candidate, and a kind
+   listed there is dropped when it is not at the top of its file. Listing Django 5.1
+   took 1.604 s before and 1.611 s after.
+2. **The key of 9.4 is `name_prefixes`, and a name is never stripped to nothing**: `_`
+   and `__` are compared whole.
+3. **Links by name are counted with the last pass's other links.** A counter of their
+   own needs a file that stayed frozen.
+4. **Rule 4 counts every unlinked definition of a side, of any kind.** A deleted
+   function and a deleted class of one name block each other.
+5. **`NAME_FLOOR` has no tuning variable.**
+6. **A definition in a file with no language takes no part in the name round.**
+7. **Corrected: 2.1 counted 155 module-level constants inside statements; the engine
+   adds 145.** The count took in assignments inside `for` and `while`, which are not
+   opened, and every target of a chained assignment.
+8. **Corrected, in the plan: a module's `tree` hash moves when a definition inside
+   one of its statements changes**; its `shape` and `skeleton` do not. This design
+   does not say otherwise; the plan's test did and was changed.
+
+Three things the measurement and the review showed, which this design does not settle,
+are in the outcome under "For the owner": a name a language mandates as evidence, the
+round over a range of commits, and the round on Haskell.

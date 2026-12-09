@@ -48,7 +48,7 @@
   - `twins_take_ordinals_in_source_order`: `try: def f` / `except: def f` / then a top-level `def f` give `f`, `f#2`, `f#3`, each with the lines of its own writing.
   - `a_method_inside_a_statement_is_the_class_s_member`: `class C:` with `if X:` holding `def m(self)`: `C.m`, parent `C`.
   - `a_function_inside_a_statement_inside_a_function_is_no_definition`.
-  - `a_statement_s_definition_is_not_in_the_module_s_own_code`: two sources that differ only inside the body of a function in a top-level `if`: the function's `shape` differs, the module's `shape`, `skeleton` and `tree` are equal. And a source whose `if` holds an import and a class: editing the import moves the module's `shape` and not the class's.
+  - `a_statement_s_definition_is_not_in_the_module_s_own_code`: two sources that differ only inside the body of a function in a top-level `if`: the function's `shape` differs, the module's `shape` and `skeleton` are equal, and its `tree` differs (corrected in the build: `tree` covers everything inside a definition). And a source whose `if` holds an import and a class: editing the import moves the module's `shape` and not the class's.
   - `a_class_attribute_inside_a_statement_stays_in_the_class`: `class C:` with `if X: rate = 2`: no definition `C.rate` and no constant `rate` (it guards Task 2 as well).
 - [ ] **Step 2:** Run them; they fail on the missing definitions.
 - [ ] **Step 3:** Change the `transparent` line to the value above.

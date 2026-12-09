@@ -5,7 +5,9 @@ Date: 16 November 2026. Status: **approved by the owner on 16 November 2026**. T
 constants were frozen and before the held-out half was read: section 14. Corrected after
 the measurement, where the final review found the text promised more than the engine
 does: section 15. The outcome is
-`docs/plans/2026-11-16-matcher-reference-evidence-outcome.md`.
+`docs/plans/2026-11-16-matcher-reference-evidence-outcome.md`. Since 8 December 2026 the last
+pass ends with a round that links by name:
+`docs/design/2026-12-08-two-engine-limits.md`.
 
 This is a change to the engine described in
 `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (the main design). Section numbers
