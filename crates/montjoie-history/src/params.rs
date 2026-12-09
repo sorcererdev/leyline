@@ -68,7 +68,9 @@ pub const DUPES_MIN_SIZE: u32 = 20;
 /// 5: a last pass links what every other left, by what the users of a name did.
 /// 6: the last pass ends with a round that links a deleted and a created definition of
 /// one name.
-pub const EVENTS_VERSION: u32 = 6;
+/// 7: the round by name does not link two definitions whose containers are both unlinked
+/// and differently named.
+pub const EVENTS_VERSION: u32 = 7;
 
 /// [`REFERENCED_FLOOR`], or under the `tuning` feature `MONTJOIE_TUNE_REFERENCED_FLOOR`
 /// when it is set.
@@ -172,7 +174,7 @@ mod tests {
             "\nSIMILAR_CANDIDATES=64\nREFERENCED_FLOOR=0x3fd0000000000000\nWITNESS_SPREAD=4\n"
         ));
         assert!(text.ends_with(
-            "NAME_FLOOR=0x3fd0000000000000\nMAX_FILE_BYTES=1048576\nEVENTS_VERSION=6\n"
+            "NAME_FLOOR=0x3fd0000000000000\nMAX_FILE_BYTES=1048576\nEVENTS_VERSION=7\n"
         ));
     }
 }

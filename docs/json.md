@@ -325,7 +325,9 @@ evidence, at a score of at least 0.25. A guess may also come from the name: a de
 deleted and one created in the same commit under the same name (a prefix the language
 ignores aside, such as a leading underscore in Python), each the only one of that name
 left unlinked on its side, of the same kind, neither a class nor any other container,
-alike by at least a quarter, are linked with the score as the guess. A definition too small to score is
+alike by at least a quarter, are linked with the score as the guess. When each of the two
+is inside a container (a method of a class, say) and neither container was linked, the
+containers must also have the same name, read the same way. A definition too small to score is
 never linked either way: its rename shows as a deletion and a creation.
 
 A `deleted` event in the list of a definition that exists at `REV` was made on a branch

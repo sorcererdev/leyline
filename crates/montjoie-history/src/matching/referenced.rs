@@ -228,8 +228,10 @@ impl State<'_, '_> {
     /// and a new definition are linked as a guess at their score when neither has a
     /// link (rule 1), neither is a module or a container (2), their names are equal
     /// (3), each is the only one of that name among its side's definitions without a
-    /// link, containers included (4), they are of the same kind (5), and pass 3 scores
-    /// them at least [`NAME_FLOOR`] (6). Returns how many it linked.
+    /// link, containers included (4), they are of the same kind (5), pass 3 scores
+    /// them at least [`NAME_FLOOR`] (6), and, when each sits directly in a container
+    /// and neither container has a link from any pass, the two containers' names,
+    /// read as in rule 3, are equal (7). Returns how many it linked.
     fn name_round(&mut self) -> Result<u64, MatchError> {
         // Rules 1, 3 and 4: counted once, before the round links anything.
         let olds = unlinked_by_name(&self.old, self.gone());
@@ -242,6 +244,15 @@ impl State<'_, '_> {
             // A link carries every member of the same name, whatever its code: a name
             // is too little to carry them on.
             if is_container(&self.old, o) || is_container(&self.new, n) || !self.same_kind(o, n) {
+                continue;
+            }
+            // Rule 7: when what holds each is unlinked and named otherwise, a shared name
+            // (one a language mandates, often) is too little.
+            let old_holder = holder(&self.old, o).filter(|&p| self.old_link(p).is_none());
+            let new_holder = holder(&self.new, n).filter(|&p| self.new_link(p).is_none());
+            if let (Some(op), Some(np)) = (old_holder, new_holder)
+                && name_of(&self.old, op) != name_of(&self.new, np)
+            {
                 continue;
             }
             // A pair pass 3 does not score has too little to compare: never linked.
@@ -282,6 +293,23 @@ fn unlinked_by_name(table: &Table, ats: Vec<At>) -> BTreeMap<String, Vec<At>> {
         }
     }
     out
+}
+
+/// The container directly around `at`, when there is one; a file's module is none.
+fn holder(table: &Table, at: At) -> Option<At> {
+    table
+        .info(at)
+        .parent
+        .filter(|&p| !table.is_module((at.0, p)))
+        .map(|p| (at.0, p))
+}
+
+/// `at`'s name as the round by name compares it (see [`unlinked_by_name`]); empty for a
+/// definition of a file with no language.
+fn name_of<'t>(table: &'t Table, at: At) -> &'t str {
+    table.files[at.0].lang.map_or("", |lang| {
+        montjoie_lang::bare_name(lang, &table.info(at).own)
+    })
 }
 
 /// Of a kind its file's language lists among its containers (a class).
@@ -775,6 +803,172 @@ mod tests {
             let link = st.old_link(or).expect("read linked");
             assert_eq!((link.other, link.guess), (nr, Some(read)));
         });
+    }
+
+    /// A method `read` and its rewrite, unindented (`class` indents its members). As
+    /// methods, their pair scores at least the floor and no earlier pass links it.
+    const READ_OLD: &str = "def read(self, size):\n    data = self.handle.read(size)\n    if not data:\n        self.done = True\n    self.count += len(data)\n    return data\n";
+    const READ_NEW: &str = "def read(self, size):\n    data = self.stream.read(size)\n    if not data:\n        self.done = True\n    self.total += len(data)\n    self.log(data)\n    return data\n";
+    /// Members unlike each other and unlike `read`, to keep two classes apart.
+    const OPEN: &str = "def open(self, path):\n    self.handle = open(path, \"rb\")\n    self.count = 0\n    self.done = False\n";
+    const SEND: &str = "def send(self, host, port):\n    sock = socket.create_connection((host, port))\n    sock.sendall(self.payload)\n    reply = sock.recv(4096)\n    sock.close()\n    return reply.decode()\n";
+
+    /// `source`, each line indented by `levels` levels.
+    fn indent(source: &str, levels: usize) -> String {
+        let pad = "    ".repeat(levels);
+        source
+            .lines()
+            .map(|l| {
+                if l.is_empty() {
+                    String::new()
+                } else {
+                    format!("{pad}{l}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    }
+
+    /// A class `name` of `members`, nested in the classes `outer`, outermost first.
+    fn class(outer: &[&str], name: &str, members: &[&str]) -> String {
+        let mut src = String::new();
+        for (depth, o) in outer.iter().enumerate() {
+            src += &indent(&format!("class {o}:"), depth);
+        }
+        src += &indent(&format!("class {name}:"), outer.len());
+        for m in members {
+            src += &indent(m, outer.len() + 1);
+            src += "\n";
+        }
+        src
+    }
+
+    /// Runs the last pass on the old method `o` and the new method `n`, after checking
+    /// that both are free and scored at least [`NAME_FLOOR`] and that each of the
+    /// classes `classes` (old name, new name) has a link as `linked` says. Returns the
+    /// score and the link of `o` after the pass, with whether `n` has any link.
+    fn methods_pass(
+        old: &[(&str, &str)],
+        new: &[(&str, &str)],
+        (o, n): (&str, &str),
+        classes: (&str, &str),
+        linked: (bool, bool),
+    ) -> (f64, Option<(At, Option<f64>)>, At, bool) {
+        with_state(old, new, |st| {
+            let (o, n) = (find(st, true, o), find(st, false, n));
+            let (oc, nc) = (find(st, true, classes.0), find(st, false, classes.1));
+            assert!(st.free(o, n), "an earlier pass linked an end");
+            let score = st.pair_score(o, n).unwrap().expect("scored");
+            assert!(score >= NAME_FLOOR, "{score}");
+            assert_eq!(
+                (st.old_link(oc).is_some(), st.new_link(nc).is_some()),
+                linked,
+                "the classes' links"
+            );
+            st.referenced().unwrap();
+            let link = st.old_link(o).map(|l| (l.other, l.guess));
+            (score, link, n, st.new_link(n).is_some())
+        })
+    }
+
+    /// `method` renamed `run`.
+    fn run(method: &str) -> String {
+        method.replacen("def read(", "def run(", 1)
+    }
+
+    #[test]
+    fn methods_of_two_unlinked_classes_of_other_names_are_not_linked() {
+        let old_src = class(&[], "Reader", &[READ_OLD, OPEN]);
+        let new_src = class(&[], "Loader", &[READ_NEW, SEND]);
+        let (old, new) = ([("a.py", old_src.as_str())], [("b.py", new_src.as_str())]);
+        let (_, link, _, n_linked) = methods_pass(
+            &old,
+            &new,
+            ("Reader.read", "Loader.read"),
+            ("Reader", "Loader"),
+            (false, false),
+        );
+        assert_eq!(link, None);
+        assert!(!n_linked);
+    }
+
+    #[test]
+    fn a_container_s_name_is_read_as_a_definition_s_is() {
+        let old_src = class(&[], "_Reader", &[READ_OLD, OPEN]);
+        let new_src = class(&[], "Reader", &[READ_NEW, SEND]);
+        let (old, new) = ([("a.py", old_src.as_str())], [("b.py", new_src.as_str())]);
+        let (score, link, n, _) = methods_pass(
+            &old,
+            &new,
+            ("_Reader.read", "Reader.read"),
+            ("_Reader", "Reader"),
+            (false, false),
+        );
+        assert_eq!(link, Some((n, Some(score))));
+    }
+
+    #[test]
+    fn a_method_of_a_linked_class_is_linked_by_its_name_as_before() {
+        // `Keeper` stays and loses `run`; `Loader`, created, has a `run`.
+        let (run_old, run_new) = (run(READ_OLD), run(READ_NEW));
+        let close = "def close(self):\n    self.handle.close()\n    self.handle = None\n    self.done = True\n";
+        let old_src = class(&[], "Keeper", &[close, OPEN, &run_old]);
+        let kept = class(&[], "Keeper", &[close, OPEN]);
+        let new_src = class(&[], "Loader", &[&run_new, SEND]);
+        let (old, new) = (
+            [("a.py", old_src.as_str())],
+            [("a.py", kept.as_str()), ("b.py", new_src.as_str())],
+        );
+        with_state(&old, &new, |st| {
+            let link = st.old_link(find(st, true, "Keeper")).expect("kept");
+            assert_eq!(link.other, find(st, false, "Keeper"));
+        });
+        let (score, link, n, _) = methods_pass(
+            &old,
+            &new,
+            ("Keeper.run", "Loader.run"),
+            ("Keeper", "Loader"),
+            (true, false),
+        );
+        assert_eq!(link, Some((n, Some(score))));
+    }
+
+    #[test]
+    fn the_container_compared_is_the_one_directly_around() {
+        // The classes directly around share a name; those around them do not.
+        let (run_old, run_new) = (run(READ_OLD), run(READ_NEW));
+        let old_src = class(&["Outer"], "Inner", &[&run_old, OPEN]);
+        let new_src = class(&["Wrapper"], "Inner", &[&run_new, SEND]);
+        let (old, new) = ([("a.py", old_src.as_str())], [("b.py", new_src.as_str())]);
+        with_state(&old, &new, |st| {
+            let (oo, no) = (find(st, true, "Outer"), find(st, false, "Wrapper"));
+            assert!(st.free(oo, no));
+        });
+        let (score, link, n, _) = methods_pass(
+            &old,
+            &new,
+            ("Outer.Inner.run", "Wrapper.Inner.run"),
+            ("Outer.Inner", "Wrapper.Inner"),
+            (false, false),
+        );
+        assert_eq!(link, Some((n, Some(score))));
+        // The classes around them share a name; those directly around do not.
+        let new_src = class(&["Outer"], "Other", &[&run_new, SEND]);
+        let new = [("b.py", new_src.as_str())];
+        with_state(&old, &new, |st| {
+            let (oo, no) = (find(st, true, "Outer"), find(st, false, "Outer"));
+            assert!(st.free(oo, no));
+        });
+        let (_, link, _, n_linked) = methods_pass(
+            &old,
+            &new,
+            ("Outer.Inner.run", "Outer.Other.run"),
+            ("Outer.Inner", "Outer.Other"),
+            (false, false),
+        );
+        assert_eq!(link, None);
+        assert!(!n_linked);
     }
 
     #[test]

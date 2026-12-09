@@ -42,11 +42,12 @@ old and new results are never mixed.
      `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR`, `MODULE_OVERLAP`, `SHINGLE`,
      `SIMILAR_CANDIDATES`, `REFERENCED_FLOOR`, `WITNESS_SPREAD`, `NAME_FLOOR`;
    - `MAX_FILE_BYTES`, the size over which a file is not read;
-   - `EVENTS_VERSION`, now 6, which is raised by any change, in any crate, that can
+   - `EVENTS_VERSION`, now 7, which is raised by any change, in any crate, that can
      alter a stored event, guess, `copied_from` or file state for some history (5: a
      last pass links what every other left, by what the users of a name did; 6: the
      last pass ends with a round that links a deleted and a created definition of one
-     name);
+     name; 7: that round does not link two definitions whose containers are both
+     unlinked and differently named);
    - the ignore set: the pattern lines of `.montjoie/ignore` or `--ignore-file`, trimmed,
      without blank lines and comments;
    - for each language: its name, its normalisation version, and the bytes of its

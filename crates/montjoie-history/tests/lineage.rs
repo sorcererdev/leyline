@@ -271,14 +271,14 @@ fn changing_the_events_version_recomputes() {
     let before = events(&h);
     let current = montjoie_history::params::fingerprint();
     let text = String::from_utf8(current.clone()).unwrap();
-    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=6"));
+    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=7"));
     // Recording the current parameters again changes nothing: this is the formula.
     h.store.begin_lineages(&recorded_params(&current)).unwrap();
     let s = h.index(&[&c2]);
     assert_eq!((s.processed, s.already_done), (0, 2));
     // A store built before EVENTS_VERSION, whose fingerprint lacked that line, is
     // recomputed in full.
-    let old = text.strip_suffix("EVENTS_VERSION=6\n").unwrap();
+    let old = text.strip_suffix("EVENTS_VERSION=7\n").unwrap();
     h.store
         .begin_lineages(&recorded_params(old.as_bytes()))
         .unwrap();
