@@ -1,7 +1,7 @@
 # Two engine limits: definitions inside statements, and a name as evidence
 
-Date: 8 December 2026. Status: **written, waiting for the owner's approval**. No plan
-yet.
+Date: 8 December 2026. Status: **approved by the owner on 8 December 2026**. The plan
+is `docs/plans/2026-12-08-two-engine-limits.md`.
 
 This is a change to the engine described in
 `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (the main design) and to the last
