@@ -670,6 +670,58 @@ mod tests {
         });
     }
 
+    /// A module-level `_check_tags` with a body unlike the others: no earlier pass links
+    /// it to anything.
+    const PRIVATE_CHECK: &str = "def _check_tags(store, key):\n    total = 0\n    while store.has(key):\n        total += store.pop(key) or 1\n    print(\"counted\", total)\n    return total\n";
+
+    /// [`ENGINE`]'s method as a module-level function.
+    fn engine_function() -> String {
+        ENGINE
+            .replace("class Engine:\n", "")
+            .lines()
+            .map(|l| l.strip_prefix("    ").unwrap_or(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn two_deleted_definitions_of_the_name_link_nothing() {
+        // `check_tags` and `_check_tags` are both deleted: the one `_check_tags`
+        // created, alike enough to the first, is linked to neither.
+        let old_src = format!("{CHECK_TAGS}\n\n{PRIVATE_CHECK}");
+        let (old, new) = ([("a.py", old_src.as_str())], [("b.py", ENGINE)]);
+        with_state(&old, &new, |st| {
+            let os = [find(st, true, "check_tags"), find(st, true, "_check_tags")];
+            let n = find(st, false, "Engine._check_tags");
+            assert!(os.iter().all(|&o| st.free(o, n)));
+            let score = st.pair_score(os[0], n).unwrap().expect("scored");
+            assert!(score >= NAME_FLOOR, "{score}");
+            st.referenced().unwrap();
+            assert!(os.iter().all(|&o| st.old_link(o).is_none()));
+            assert!(st.new_link(n).is_none());
+        });
+    }
+
+    #[test]
+    fn a_container_of_the_name_counts_against_it() {
+        // A function and a class of one name are deleted: the class takes no part in
+        // the round, but it still makes the function not alone of its name.
+        let class = "class _check_tags:\n    def run(self, store, key):\n        total = 0\n        while store.has(key):\n            total += store.pop(key) or 1\n        return total\n";
+        let old_src = format!("{CHECK_TAGS}\n\n{class}");
+        let new_src = engine_function();
+        let (old, new) = ([("a.py", old_src.as_str())], [("b.py", new_src.as_str())]);
+        with_state(&old, &new, |st| {
+            let (o, c) = (find(st, true, "check_tags"), find(st, true, "_check_tags"));
+            let n = find(st, false, "_check_tags");
+            assert!(st.free(o, n) && st.old_link(c).is_none());
+            let score = st.pair_score(o, n).unwrap().expect("scored");
+            assert!(score >= NAME_FLOOR, "{score}");
+            st.referenced().unwrap();
+            assert!(st.old_link(o).is_none() && st.old_link(c).is_none());
+            assert!(st.new_link(n).is_none());
+        });
+    }
+
     #[test]
     fn a_function_is_not_linked_to_a_class_of_its_name() {
         // The class has no members and its body is the function's, so the pair is
