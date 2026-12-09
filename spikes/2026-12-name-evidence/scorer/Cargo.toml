@@ -1,0 +1,10 @@
+[package]
+name = "name-evidence-scorer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+montjoie-lang = { path = "../../../crates/montjoie-lang" }
