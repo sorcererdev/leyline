@@ -354,8 +354,11 @@ below, the key holds 351 true places, all in the answer or the remainder.
 indexer (`docs/plans/2026-12-05-question-commands-outcome.md`): bars 1 and 2 are met
 on all four keys, with no true item missed and none in `elsewhere`; the median
 remainder over the exams' 38 targets is 15 places; in the new key the 351 true places
-are 62 in the answer and 289 in the remainder. Bar 3 has not been run with the
-commands.
+are 62 in the answer and 289 in the remainder. Bar 3 was run with the commands on
+8 December and is **not met**: 67 and 79 percent of the tokens of reading on the two
+models, where the bar is 50, and 19 of 24 questions right on each, where reading got
+23 and 24. The table, the questions lost and their causes are in the outcome
+document.
 
 **What a key counts** (amended). A true item is a place that writes `T`'s name, as 6.2
 defines it, where that name refers to `T`. A place where a value is used under a name

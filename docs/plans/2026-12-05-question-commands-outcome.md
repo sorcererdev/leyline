@@ -41,7 +41,7 @@ or two directories chosen for it. The script is
 |---|---|
 | 1. Sound: every true item and every undecidable place is in one of the three lists | **Met, with no miss.** The 38 `users` and `uses` questions of the three exams hold 670 true items: 669 are in the answer and 1 is in the remainder (a function written under the name its file imports it as, which the indexer left unresolved). The new key holds 351 true places: 62 are in the answer and 289 in the remainder. Its 2 undecidable places are in the answer (1) and the remainder (1) |
 | 2. Right when it says so: no answer marked complete lacks a true item; at most 2 percent of the true items in `elsewhere` | **Met.** 8 answers say complete; none lacks a true item. No true item of any key is in `elsewhere` |
-| 3. Useful: a model answers the Django exam with at most half the tokens of reading, and no more items wrong | **Not run yet.** The model arms were last run with answer files standing in for the commands (design, section 15). They are to be run again with the commands themselves, by the session that runs the arms |
+| 3. Useful: a model answers the Django exam with at most half the tokens of reading, and no more items wrong | **Not met** (run on 8 December; "Bar 3" below). With the commands the two models used 67 and 79 percent of the tokens of reading, where the bar is 50, and each got 19 of 24 questions right, where reading got 23 and 24 |
 
 Reported, under no bar:
 
@@ -134,6 +134,70 @@ answers that said complete and were not (a use through a re-exported alias, and
 followed and a second reviewer checked it. 1,306 tests pass; the linter, the formatter
 and the language-neutral check are clean.
 
+## Bar 3, run on 8 December
+
+The Django exam's 24 questions, in the same two batches of twelve, were given to the
+two models used so far with the built commands: the release binary of `main`, through
+a wrapper that fixes the repository and the warm store of the measurement. One run an
+arm, as before. The reading runs are those of 3 December and were not run again.
+Tokens are the size of each batch's context at its last step, summed over the two
+batches, and minutes are the two batches' times summed: the counts of the table in
+section 15 of the design, checked against those runs' records.
+
+| Model | Arm | Tokens | Of reading | Minutes | Questions right | List items missed, false |
+|---|---|---|---|---|---|---|
+| mid-priced | reading | 239k | | 8.4 | 23 | 0, 16 |
+| mid-priced | answer files standing in (4 December) | 179k | 75% | 2.2 | 16 | 2, 14 |
+| mid-priced | **the commands** | **160k** | **67%** | 2.3 | **19** | 2, 8 |
+| cheapest | reading | 314k | | 22.5 | 24 | 0, 0 |
+| cheapest | answer files standing in (4 December) | 221k | 70% | 3.6 | 18 | 2, 8 |
+| cheapest | **the commands** | **247k** | **79%** | 7.8 | **19** | 2, 2 |
+
+**Bar 3 is not met, on either half.**
+
+- **Tokens:** 67 and 79 percent of reading, where the bar is 50.
+- **Items wrong:** the mid-priced model has fewer list items wrong than its reading
+  run (10 against 16, the 16 all in one question) and four more questions wrong. The
+  cheapest has 4 list items wrong where its reading run had none. Both also got the
+  `origin` question Q14 wrong, which is no list.
+
+**What the tokens are made of.** Every batch stands at 47,000 tokens before it reads
+its first question: the agent harness's own instructions and tools (48,400 on
+3 December). Over two batches that is 94k, 39 percent of the mid-priced reading run.
+Half of that run is 120k, which leaves 26k for reading the 24 questions (about 9k, by
+the size of the file), writing the answers (about 8k) and everything the commands
+print. Net of the fixed start the runs are 66k against 142k of reading (46 percent)
+for the mid-priced model, and 153k against 217k (70 percent) for the cheapest. The
+bar is on the whole count; the net figures are reported and are not the bar. The
+cheapest model made 46 tool calls and wrote 153k tokens of its own over its two
+batches; the mid-priced made 21 and wrote 21k.
+
+**The questions lost**, each by its cause:
+
+| Question | Lost by | Cause |
+|---|---|---|
+| Q10, Q11 `uses` | both | The command lists one definition the key lacks (`LazyObject.__reduce__`; `Template.render`). Section 16 of the design judged the key wrong on Q10 and arguable on Q11; the key was not changed |
+| Q14 `origin` | both | The engine: a function that became a method in another file is not followed back to its first commit (queued) |
+| Q18 `changed` | both | The engine: a class written inside a top-level `if` is no definition (queued), so one item is missed. The mid-priced model also kept six nested `Meta` classes that the question's rules leave out; the cheapest left them out |
+| Q19 `changed` | mid-priced | It left out the one item marked `references_updated`, a function whose only change is a renamed constant it reads, which the key counts. The prompt, after the command's own note, calls such an item one that "differs only by names that were renamed elsewhere" |
+| Q06 `users` | cheapest | It dropped one item of the command's settled answer, a module's bare path |
+
+Every `users` and `reach` answer the commands gave equals its key. Against the runs
+with the answer files standing in, the mid-priced model now has Q15, Q17 and Q20
+right; the cheapest now has Q15 and Q19 right and has lost Q06. Were the key changed
+on Q10 and Q11 as section 16 judged, each model would have 21 right.
+
+**What the arm was told.** The prompt is the stand-in arm's, brought to the built
+commands: their text output and `--remainder`, `--all`, `--json`; what `implied`,
+the kinds of `changed` and of `changes`, and a `reach` "no" with names not settled
+mean; and, as before, to take what a command has settled as right, to decide only the
+remainder, and to apply the question's own rules to what is listed. The prompt, the
+wrapper and the answers are under `target/demo/exp7/` and are not committed, as the
+exam material is not.
+
+**Not settled by one run an arm:** how far two runs of the same arm differ. Three runs
+an arm is a proposal of section 14 that the owner has not taken up.
+
 ## What the build changed in the design
 
 Ten amendments, in the design's section 17 and marked where they apply. They are the
@@ -193,8 +257,9 @@ builder's rulings and wait for the owner.
 
 ## What is left
 
-- **Bar 3.** The model arms, run again with the commands themselves, on tokens with
-  the minutes reported.
+- **Bar 3 is not met** (above). What to do about it is the owner's: the bar as
+  written, the fixed start of every run that it counts, and the two engine limits
+  that lose Q14 and Q18.
 - **Listing the places of `elsewhere`.**
 - Queued apart, and not touched by this build: a definition the matcher does not
   follow into another file, and a class written inside a top-level `if`.

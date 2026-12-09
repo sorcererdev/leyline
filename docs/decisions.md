@@ -204,8 +204,14 @@ on one file (three defects found on Django 5.1).
 - **Bars 1 and 2 were met** with the real indexer on four keys (httpx, Django 5.1, a
   582-file Django project, and a new key of twenty questions on Django): no true item
   missed, none in `elsewhere`, no answer marked complete that lacks one.
-- **Bar 3 (half the tokens of reading, no more items wrong) has not been run with the
-  commands.** The owner kept it on tokens on 5 December, with the minutes reported.
+- **Bar 3 (half the tokens of reading, no more items wrong) is not met.** Run with
+  the commands on 8 December, one run an arm: 67 and 79 percent of the tokens of
+  reading on the two models, and 19 of 24 questions right on each, where reading got
+  23 and 24. Every run starts at 47,000 tokens before its first question, which the
+  bar counts; net of it the mid-priced model used 46 percent. Of the five questions
+  each model lost, two are the key's (Q10, Q11) and two the engine's queued limits
+  (Q14, Q18). The owner kept the bar on tokens on 5 December, with the minutes
+  reported.
 - **A second question takes 0.2 to 0.3 seconds**; the first runs the indexer (6 s on
   httpx, 255 s on Django).
 - **Ten amendments to the approved design were made during the build** (section 17);
