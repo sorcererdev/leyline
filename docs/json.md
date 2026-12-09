@@ -52,7 +52,9 @@ nothing is written to stdout.
 - `commit`: the full id of the commit read (`--at`, default `HEAD`).
 - `definitions`: sorted by `path`, then by position in the file.
   - `address`: `path:Qualified.name`; the module itself is `path` alone. Repeated names in
-    one file get `#2`, `#3`.
+    one file get `#2`, `#3`, in source order, also when written in different branches of
+    an `if` or `try`. A definition may sit inside an `if`, `try` or `with` statement at
+    module level or in a class body; a function inside a function is still no definition.
   - `path`: the file's path as git stores it, `/`-separated.
   - `name`: the qualified name within the file; empty for the module.
   - `kind`: `module`, or the language's own kind (`function`, `class`, `constant`, ...).

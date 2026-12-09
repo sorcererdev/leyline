@@ -63,8 +63,100 @@ fn finds_addressable_definitions() {
             ("Shop.open", "function", Some("Shop")),
             ("Shop.Till", "class", Some("Shop")),
             ("Shop.Till.ring", "function", Some("Shop.Till")),
+            ("windows_only", "function", Some("")),
             ("top#2", "function", Some("")),
         ]
+    );
+}
+
+#[test]
+fn a_definition_inside_each_statement_is_addressable() {
+    let src = "if A:\n    def a(): pass\nelif B:\n    def b(): pass\nelse:\n    class c: pass\n\ntry:\n    def d(): pass\nexcept E:\n    def e(): pass\nfinally:\n    def f(): pass\n\nwith W:\n    def g(): pass\n";
+    let f = analyze(py(), src.as_bytes());
+    let got: Vec<_> = f
+        .defs
+        .iter()
+        .map(|d| {
+            (
+                d.name.as_str(),
+                d.parent.map(|p| f.defs[p as usize].name.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("", None),
+            ("a", Some("")),
+            ("b", Some("")),
+            ("c", Some("")),
+            ("d", Some("")),
+            ("e", Some("")),
+            ("f", Some("")),
+            ("g", Some("")),
+        ]
+    );
+}
+
+#[test]
+fn twins_take_ordinals_in_source_order() {
+    let src = "try:\n    def f():\n        return 1\nexcept E:\n    def f():\n        return 2\n\ndef f():\n    return 3\n";
+    let f = analyze(py(), src.as_bytes());
+    let got: Vec<_> = f
+        .defs
+        .iter()
+        .skip(1)
+        .map(|d| (d.name.as_str(), d.start_line, d.end_line))
+        .collect();
+    assert_eq!(got, [("f", 2, 3), ("f#2", 5, 6), ("f#3", 8, 9)]);
+}
+
+#[test]
+fn a_method_inside_a_statement_is_the_class_s_member() {
+    let src = "class C:\n    if X:\n        def m(self):\n            pass\n";
+    let f = analyze(py(), src.as_bytes());
+    assert_eq!(
+        f.defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        ["", "C", "C.m"]
+    );
+    assert_eq!(f.defs[2].parent, Some(1));
+}
+
+#[test]
+fn a_function_inside_a_statement_inside_a_function_is_no_definition() {
+    let src = "def f():\n    if X:\n        def g():\n            pass\n";
+    let f = analyze(py(), src.as_bytes());
+    assert_eq!(
+        f.defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        ["", "f"]
+    );
+}
+
+#[test]
+fn a_statement_s_definition_is_not_in_the_module_s_own_code() {
+    let a = "if X:\n    def f():\n        return 1\n";
+    let b = "if X:\n    def f():\n        return 2\n";
+    let (fa, fb) = (analyze(py(), a.as_bytes()), analyze(py(), b.as_bytes()));
+    assert_ne!(def(&fa, "f").shape, def(&fb, "f").shape);
+    assert_eq!(fa.defs[0].shape, fb.defs[0].shape);
+    assert_eq!(fa.defs[0].skeleton, fb.defs[0].skeleton);
+    // The tree hash covers the definitions inside, so it follows the function.
+    assert_ne!(fa.defs[0].tree, fb.defs[0].tree);
+
+    let c = "if X:\n    import os\n    class K:\n        pass\n";
+    let d = "if X:\n    import sys\n    class K:\n        pass\n";
+    let (fc, fd) = (analyze(py(), c.as_bytes()), analyze(py(), d.as_bytes()));
+    assert_ne!(fc.defs[0].shape, fd.defs[0].shape);
+    assert_eq!(def(&fc, "K").shape, def(&fd, "K").shape);
+}
+
+#[test]
+fn a_class_attribute_inside_a_statement_stays_in_the_class() {
+    let src = "class C:\n    if X:\n        rate = 2\n";
+    let f = analyze(py(), src.as_bytes());
+    assert_eq!(
+        f.defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        ["", "C"]
     );
 }
 

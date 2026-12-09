@@ -112,6 +112,7 @@ fn defs_lists_addresses_in_order() {
             "src/shop.py:Shop.open",
             "src/shop.py:Shop.Till",
             "src/shop.py:Shop.Till.ring",
+            "src/shop.py:windows_only",
             "src/shop.py:top#2",
             "src/util.py",
             "src/util.py:open",

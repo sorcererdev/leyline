@@ -65,26 +65,28 @@ matches no indexed file prints no rows (with `--json`, an empty `definitions` li
 says so on stderr.
 
 For a repository whose `src/shop.py` holds a module constant, two top-level functions
-named `top`, and a class with a static method and a nested class, beside a small
+named `top`, a class with a static method and a nested class, and a function under an
+`if`, beside a small
 `src/util.py` (the fixture of the CLI tests), the first run indexes the commit:
 
 ```console
 $ montjoie defs src/shop.py
 indexed 2 files (2 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules, 0 ignored
-src/shop.py                 module    97ac37aee339
+src/shop.py                 module    5d5c633fe02b
 src/shop.py:LIMIT           constant  9dd08388c23e
 src/shop.py:top             function  ef674d8f0473
 src/shop.py:Shop            class     78e8b3ea20cd
 src/shop.py:Shop.open       function  f565509caeba
 src/shop.py:Shop.Till       class     3272a093bd33
 src/shop.py:Shop.Till.ring  function  a1874e87b38e
+src/shop.py:windows_only    function  a56f2decde4e
 src/shop.py:top#2           function  3bdb01dd1ece
 ```
 
 The first line is the stderr summary; each line after it is a definition's address, its
 kind and the first 12 hex characters of its shape. The second `top` is `top#2`. A
-function inside a function, or one defined under an `if`, is part of the definition
-around it, so the fixture's `inner` and `windows_only` have no line of their own.
+function inside a function is part of the definition around it, so the fixture's `inner`
+has no line of its own; `windows_only`, under an `if` at module level, has one.
 
 Show one definition by address, by name (`show top` lists both `top` and `top#2`), or by
 a hex prefix (six or more characters) of its shape or skeleton; anything but exactly one
