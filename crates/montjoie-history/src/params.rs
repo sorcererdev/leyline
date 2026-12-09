@@ -34,6 +34,12 @@ pub const REFERENCED_FLOOR: f64 = 0.25;
 pub const WITNESS_SPREAD: u64 = 4;
 const _: () = assert!(WITNESS_SPREAD <= 16);
 
+/// The score at or above which the last pass links a definition deleted and one created
+/// in the same commit under the same name, each alone of that name, as a guess: the
+/// name stands in for the votes, and the code must still be this alike (see
+/// `matching/referenced.rs`).
+pub const NAME_FLOOR: f64 = 0.25;
+
 /// How many consecutive items of a `shape` text make one shingle.
 pub const SHINGLE: usize = montjoie_lang::SHINGLE;
 const _: () = assert!(SHINGLE == 3);
@@ -60,7 +66,9 @@ pub const DUPES_MIN_SIZE: u32 = 20;
 /// took from another parent, and left out only when the order differs from no parent's
 /// or one parent has it whole.
 /// 5: a last pass links what every other left, by what the users of a name did.
-pub const EVENTS_VERSION: u32 = 5;
+/// 6: the last pass ends with a round that links a deleted and a created definition of
+/// one name.
+pub const EVENTS_VERSION: u32 = 6;
 
 /// [`REFERENCED_FLOOR`], or under the `tuning` feature `MONTJOIE_TUNE_REFERENCED_FLOOR`
 /// when it is set.
@@ -124,6 +132,7 @@ pub fn fingerprint() -> Vec<u8> {
         format!("SIMILAR_CANDIDATES={SIMILAR_CANDIDATES}"),
         format!("REFERENCED_FLOOR={:#018x}", referenced_floor().to_bits()),
         format!("WITNESS_SPREAD={}", witness_spread()),
+        format!("NAME_FLOOR={:#018x}", NAME_FLOOR.to_bits()),
         format!("MAX_FILE_BYTES={}", crate::MAX_FILE_BYTES),
         format!("EVENTS_VERSION={EVENTS_VERSION}"),
     ];
@@ -153,6 +162,7 @@ mod tests {
                 "SIMILAR_CANDIDATES",
                 "REFERENCED_FLOOR",
                 "WITNESS_SPREAD",
+                "NAME_FLOOR",
                 "MAX_FILE_BYTES",
                 "EVENTS_VERSION"
             ]
@@ -161,6 +171,8 @@ mod tests {
         assert!(text.contains(
             "\nSIMILAR_CANDIDATES=64\nREFERENCED_FLOOR=0x3fd0000000000000\nWITNESS_SPREAD=4\n"
         ));
-        assert!(text.ends_with("MAX_FILE_BYTES=1048576\nEVENTS_VERSION=5\n"));
+        assert!(text.ends_with(
+            "NAME_FLOOR=0x3fd0000000000000\nMAX_FILE_BYTES=1048576\nEVENTS_VERSION=6\n"
+        ));
     }
 }

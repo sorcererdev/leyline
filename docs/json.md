@@ -321,8 +321,12 @@ JSON, which always carries every event.
 A guess can rest on a low score, well under the 0.55 at which the matcher links by
 likeness alone, when the definitions that used the old name use the new one: the
 matcher's last pass links a definition renamed and rewritten in one commit on that
-evidence, at a score of at least 0.25. A definition too small to score is never linked
-that way: its rename shows as a deletion and a creation.
+evidence, at a score of at least 0.25. A guess may also come from the name: a definition
+deleted and one created in the same commit under the same name (a prefix the language
+ignores aside, such as a leading underscore in Python), each the only one of that name
+left unlinked on its side, neither a class nor other container, alike by at least a
+quarter, are linked with the score as the guess. A definition too small to score is
+never linked either way: its rename shows as a deletion and a creation.
 
 A `deleted` event in the list of a definition that exists at `REV` was made on a branch
 whose deletion a later merge did not keep; the human output says so (`deleted on a

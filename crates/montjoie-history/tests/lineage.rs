@@ -271,14 +271,14 @@ fn changing_the_events_version_recomputes() {
     let before = events(&h);
     let current = montjoie_history::params::fingerprint();
     let text = String::from_utf8(current.clone()).unwrap();
-    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=5"));
+    assert_eq!(text.lines().last(), Some("EVENTS_VERSION=6"));
     // Recording the current parameters again changes nothing: this is the formula.
     h.store.begin_lineages(&recorded_params(&current)).unwrap();
     let s = h.index(&[&c2]);
     assert_eq!((s.processed, s.already_done), (0, 2));
     // A store built before EVENTS_VERSION, whose fingerprint lacked that line, is
     // recomputed in full.
-    let old = text.strip_suffix("EVENTS_VERSION=5\n").unwrap();
+    let old = text.strip_suffix("EVENTS_VERSION=6\n").unwrap();
     h.store
         .begin_lineages(&recorded_params(old.as_bytes()))
         .unwrap();
@@ -310,6 +310,79 @@ fn a_rename_keeps_the_lineage_id() {
     assert_eq!((events[1].kind, events[1].name.as_str()), (Renamed, "h"));
     assert_eq!(events[1].commit, h.oid(&c2));
     assert_eq!(events[1].from, Some(("a.py".into(), "f".into())));
+}
+
+/// Pass 3's score for definition `o` of `old` and `n` of `new`, two Python sources,
+/// when their skeletons differ.
+fn similarity_of(path: (&str, &str), old: &str, o: &str, new: &str, n: &str) -> f64 {
+    use montjoie_lang::{Budget, for_path, parse_file};
+    let a = parse_file(
+        for_path(path.0).unwrap(),
+        old.as_bytes(),
+        Budget::unlimited(),
+    )
+    .unwrap();
+    let b = parse_file(
+        for_path(path.1).unwrap(),
+        new.as_bytes(),
+        Budget::unlimited(),
+    )
+    .unwrap();
+    let index = |p: &montjoie_lang::ParsedFile, name: &str| {
+        p.defs().defs.iter().position(|d| d.name == name).unwrap()
+    };
+    let (i, j) = (index(&a, o), index(&b, n));
+    assert_ne!(a.defs().defs[i].skeleton, b.defs().defs[j].skeleton);
+    let (x, y) = (
+        a.shingles(i).unwrap().unwrap(),
+        b.shingles(j).unwrap().unwrap(),
+    );
+    montjoie_lang::similarity(&x, &y)
+}
+
+#[test]
+fn a_lineage_carries_on_through_a_link_by_name() {
+    // A module-level function becomes a method of a class in another file, its name
+    // given a leading underscore and its body half rewritten; nothing uses it.
+    let check_tags = "def check_tags(configs, **kwargs):\n    errors = []\n    for config in configs:\n        for tag in config.tags:\n            if not tag.isidentifier():\n                errors.append(\"bad tag \" + tag)\n    if kwargs.get(\"strict\") and errors:\n        raise ValueError(errors)\n    return errors\n";
+    let engine = "class Engine:\n    def _check_tags(self):\n        errors = []\n        for config in self.configs:\n            for tag in config.tags:\n                if not tag.isidentifier():\n                    errors.append(\"unknown tag \" + tag)\n        self.log.debug(len(errors))\n        return errors\n";
+    let score = similarity_of(
+        ("a.py", "b.py"),
+        check_tags,
+        "check_tags",
+        engine,
+        "Engine._check_tags",
+    );
+    assert!((0.25..0.55).contains(&score), "{score}");
+    let mut h = H::new();
+    h.r.write("a.py", check_tags);
+    let c1 = h.r.commit("c1");
+    h.r.remove("a.py");
+    h.r.write("b.py", engine);
+    let c2 = h.r.commit("c2");
+    h.index(&[&c2]);
+    let l = h.lineage(&c2, "b.py", "Engine._check_tags");
+    assert_eq!(l, h.lineage(&c1, "a.py", "check_tags"));
+    let events = h.events(l);
+    let first = &events[0];
+    assert_eq!(
+        (
+            first.kind,
+            &first.commit,
+            first.path.as_str(),
+            first.name.as_str()
+        ),
+        (Created, &h.oid(&c1), "a.py", "check_tags")
+    );
+    let at_c2: Vec<&Event> = events.iter().filter(|e| e.commit == h.oid(&c2)).collect();
+    assert_eq!(at_c2.len(), events.len() - 1);
+    assert!(
+        at_c2
+            .iter()
+            .any(|e| e.from == Some(("a.py".into(), "check_tags".into()))),
+        "{at_c2:?}"
+    );
+    assert!(at_c2.iter().all(|e| e.guess == Some(score)), "{at_c2:?}");
 }
 
 #[test]

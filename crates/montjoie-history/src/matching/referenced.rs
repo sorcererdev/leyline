@@ -11,13 +11,20 @@
 //! linked here makes its methods the same place.
 //! The pass takes only what no earlier pass linked, and supplies no rename.
 //!
+//! Then a second round (design 9.1, 9.2), run whether or not any name had a vote: a
+//! definition deleted and one created under the same name, each the only one of that
+//! name left without a link on its side, neither a module nor a container, of the same
+//! kind, are linked as a guess when pass 3's score for them is at least [`NAME_FLOOR`].
+//! A definition's name here is its own name without its ordinal and without the
+//! prefixes its language ignores (`montjoie_lang::bare_name`).
+//!
 //! [`referenced_floor`]: crate::params::referenced_floor
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::MatchError;
-use super::state::{At, OrderKey, State};
-use crate::params::referenced_floor;
+use super::state::{At, OrderKey, State, Table};
+use crate::params::{NAME_FLOOR, referenced_floor};
 
 /// One whole vote: the least common multiple of 1..=16.
 pub(super) const VOTE: u64 = 720_720;
@@ -115,14 +122,13 @@ struct Candidate {
 }
 
 impl State<'_, '_> {
-    /// The last pass (design 8.3, 8.4). The evidence is read once, before anything is
-    /// linked. Each link is a guess at the candidate's score; the links made, members a
-    /// container carries left out, are counted in `MatchWork::referenced`.
+    /// The last pass (design 8.3, 8.4), then its round by name (design 9). The evidence
+    /// is read once, before anything is linked. Each link is a guess at the candidate's
+    /// score; the links made by both rounds, members a container carries left out, are
+    /// counted in `MatchWork::referenced`. With no vote the first round links nothing,
+    /// and the second still runs.
     pub(super) fn referenced(&mut self) -> Result<(), MatchError> {
         let e = self.evidence()?;
-        if e.votes.is_empty() {
-            return Ok(());
-        }
         // The new definitions of each new name, by their container, in source order.
         let mut under: BTreeMap<(At, &str), Vec<At>> = BTreeMap::new();
         for (name, ats) in &e.new_by_name {
@@ -213,9 +219,76 @@ impl State<'_, '_> {
                 }
             }
         }
+        made += self.name_round()?;
         super::count(|w| w.referenced += made);
         Ok(())
     }
+
+    /// The round by name (design 9.1, 9.2), once every link by votes is made: an old
+    /// and a new definition are linked as a guess at their score when neither has a
+    /// link (rule 1), neither is a module or a container (2), their names are equal
+    /// (3), each is the only one of that name among its side's definitions without a
+    /// link, containers included (4), they are of the same kind (5), and pass 3 scores
+    /// them at least [`NAME_FLOOR`] (6). Returns how many it linked.
+    fn name_round(&mut self) -> Result<u64, MatchError> {
+        // Rules 1, 3 and 4: counted once, before the round links anything.
+        let olds = unlinked_by_name(&self.old, self.gone());
+        let news = unlinked_by_name(&self.new, self.came());
+        let mut pairs = Vec::new();
+        for (name, os) in &olds {
+            let (&[o], Some(&[n])) = (os.as_slice(), news.get(name).map(Vec::as_slice)) else {
+                continue;
+            };
+            // A link carries every member of the same name, whatever its code: a name
+            // is too little to carry them on.
+            if is_container(&self.old, o) || is_container(&self.new, n) || !self.same_kind(o, n) {
+                continue;
+            }
+            // A pair pass 3 does not score has too little to compare: never linked.
+            let Some(score) = self.pair_score(o, n)?.filter(|&s| s >= NAME_FLOOR) else {
+                continue;
+            };
+            pairs.push((o, n, score));
+        }
+        // Each definition is in at most one pair (rule 4), so the order, by name, decides
+        // nothing; each end is still checked free.
+        let mut made = 0;
+        for (o, n, score) in pairs {
+            if self.free(o, n) {
+                self.link(o, n, Some(score));
+                made += 1;
+            }
+        }
+        Ok(made)
+    }
+}
+
+/// The definitions of `ats` (one side's, without a link) by their name as the round by
+/// name compares it: the own name without its ordinal and without the prefixes the
+/// language of its file ignores. Modules, definitions of a file with no language and
+/// empty names take no part.
+fn unlinked_by_name(table: &Table, ats: Vec<At>) -> BTreeMap<String, Vec<At>> {
+    let mut out: BTreeMap<String, Vec<At>> = BTreeMap::new();
+    for at in ats {
+        let Some(lang) = table.files[at.0].lang else {
+            continue;
+        };
+        if table.is_module(at) {
+            continue;
+        }
+        let name = montjoie_lang::bare_name(lang, &table.info(at).own);
+        if !name.is_empty() {
+            out.entry(name.to_string()).or_default().push(at);
+        }
+    }
+    out
+}
+
+/// Of a kind its file's language lists among its containers (a class).
+fn is_container(table: &Table, at: At) -> bool {
+    table.files[at.0]
+        .lang
+        .is_some_and(|lang| lang.config.containers.contains(&table.def(at).kind))
 }
 
 /// The new names the gone name `old` has votes for, with the votes, in name order.
@@ -237,6 +310,7 @@ mod tests {
     use super::{Evidence, VOTE};
     use crate::matching::state::{At, State};
     use crate::matching::{Side, SideFile};
+    use crate::params::{NAME_FLOOR, SIMILARITY_THRESHOLD};
 
     fn side<'a>(files: &[(&str, &'a str)]) -> Side<'a> {
         Side {
@@ -518,5 +592,238 @@ mod tests {
         assert_eq!(e.old_by_name.keys().collect::<Vec<_>>(), ["<+>"]);
         assert_eq!(e.new_by_name.keys().collect::<Vec<_>>(), ["<++>"]);
         assert_eq!(votes(&e), [("<+>", "<++>", VOTE)]);
+    }
+
+    /// What the last pass does with the definitions called `o` (old) and `n` (new).
+    struct Outcome {
+        /// The pair's score, asked after every earlier pass, before the last.
+        score: Option<f64>,
+        /// The guess of the link from `o` to `n` after the last pass, when there is one.
+        linked: Option<Option<f64>>,
+        /// Whether either end has any link after the last pass.
+        o_linked: bool,
+        n_linked: bool,
+    }
+
+    fn last_pass(old: &[(&str, &str)], new: &[(&str, &str)], o: &str, n: &str) -> Outcome {
+        with_state(old, new, |st| {
+            let (o, n) = (find(st, true, o), find(st, false, n));
+            assert!(st.free(o, n), "an earlier pass linked an end");
+            let score = st.pair_score(o, n).unwrap();
+            st.referenced().unwrap();
+            let link = st.old_link(o);
+            Outcome {
+                score,
+                linked: link.filter(|l| l.other == n).map(|l| l.guess),
+                o_linked: link.is_some(),
+                n_linked: st.new_link(n).is_some(),
+            }
+        })
+    }
+
+    /// A module-level function of the old side, and what it became on the new side: a
+    /// method of a class, its name given a leading underscore, half rewritten.
+    const CHECK_TAGS: &str = "def check_tags(configs, **kwargs):\n    errors = []\n    for config in configs:\n        for tag in config.tags:\n            if not tag.isidentifier():\n                errors.append(\"bad tag \" + tag)\n    if kwargs.get(\"strict\") and errors:\n        raise ValueError(errors)\n    return errors\n";
+    const ENGINE: &str = "class Engine:\n    def _check_tags(self):\n        errors = []\n        for config in self.configs:\n            for tag in config.tags:\n                if not tag.isidentifier():\n                    errors.append(\"unknown tag \" + tag)\n        self.log.debug(len(errors))\n        return errors\n";
+
+    #[test]
+    fn a_moved_and_rewritten_function_is_linked_by_its_name() {
+        let (old, new) = ([("a.py", CHECK_TAGS)], [("b.py", ENGINE)]);
+        let out = last_pass(&old, &new, "check_tags", "Engine._check_tags");
+        let score = out.score.expect("scored");
+        assert!(
+            (NAME_FLOOR..SIMILARITY_THRESHOLD).contains(&score),
+            "{score}"
+        );
+        assert_eq!(out.linked, Some(Some(score)));
+    }
+
+    #[test]
+    fn a_pair_under_the_floor_is_not_linked() {
+        let other = "class Engine:\n    def _check_tags(self):\n        total = 0\n        while self.store.has(self.key):\n            total += self.store.pop(self.key) or 1\n        print(\"counted\", total)\n        return total\n";
+        let (old, new) = ([("a.py", CHECK_TAGS)], [("b.py", other)]);
+        let out = last_pass(&old, &new, "check_tags", "Engine._check_tags");
+        let score = out.score.expect("scored");
+        assert!(score < NAME_FLOOR, "{score}");
+        assert!(!out.o_linked && !out.n_linked);
+    }
+
+    #[test]
+    fn two_created_definitions_of_the_name_link_nothing() {
+        let runner = ENGINE.replace("class Engine", "class Runner");
+        let new_src = format!("{ENGINE}\n\n{runner}");
+        let (old, new) = ([("a.py", CHECK_TAGS)], [("b.py", new_src.as_str())]);
+        with_state(&old, &new, |st| {
+            let o = find(st, true, "check_tags");
+            let ns = [
+                find(st, false, "Engine._check_tags"),
+                find(st, false, "Runner._check_tags"),
+            ];
+            for n in ns {
+                assert!(st.free(o, n));
+                let score = st.pair_score(o, n).unwrap().expect("scored");
+                assert!(score >= NAME_FLOOR, "{score}");
+            }
+            st.referenced().unwrap();
+            assert!(st.old_link(o).is_none());
+            assert!(ns.iter().all(|&n| st.new_link(n).is_none()));
+        });
+    }
+
+    #[test]
+    fn a_function_is_not_linked_to_a_class_of_its_name() {
+        // The class has no members and its body is the function's, so the pair is
+        // scored, and well: only what a class is keeps them apart.
+        let class = "class check_tags:\n    errors = []\n    for config in configs:\n        for tag in config.tags:\n            if not tag.isidentifier():\n                errors.append(\"bad tag \" + tag)\n    if strict and errors:\n        raise ValueError(errors)\n";
+        let (old, new) = ([("a.py", CHECK_TAGS)], [("b.py", class)]);
+        let out = last_pass(&old, &new, "check_tags", "check_tags");
+        let score = out.score.expect("scored");
+        assert!(score >= NAME_FLOOR, "{score}");
+        assert!(!out.o_linked && !out.n_linked);
+    }
+
+    #[test]
+    fn a_function_is_not_linked_to_a_constant_of_its_name() {
+        // Neither is a container; only their kinds differ.
+        let old_src = "def check_tags(configs):\n    return sorted(tag for config in configs for tag in config.tags if tag.isidentifier())\n";
+        let new_src = "check_tags = sorted(tag for config in CONFIGS for tag in config.tags if tag.isidentifier())\n";
+        let (old, new) = ([("a.py", old_src)], [("b.py", new_src)]);
+        let out = last_pass(&old, &new, "check_tags", "check_tags");
+        let score = out.score.expect("scored");
+        assert!(score >= NAME_FLOOR, "{score}");
+        assert!(!out.o_linked && !out.n_linked);
+    }
+
+    #[test]
+    fn a_class_is_not_linked_by_its_name() {
+        // `Reader` moves to another file. `close` moves unchanged; `read` is rewritten;
+        // `open` is dropped. The classes share a third of their members, under the
+        // share at which a container follows another, and over the floor.
+        let close = "    def close(self):\n        self.handle.close()\n        self.handle = None\n        self.done = True\n";
+        let read_old = "    def read(self, size):\n        data = self.handle.read(size)\n        if not data:\n            self.done = True\n        self.count += len(data)\n        return data\n";
+        let read_new = "    def read(self, size):\n        data = self.stream.read(size)\n        if not data:\n            self.done = True\n        self.total += len(data)\n        self.log(data)\n        return data\n";
+        let open = "    def open(self, path):\n        self.handle = open(path, \"rb\")\n        self.count = 0\n        self.done = False\n";
+        let old_src = format!("class Reader:\n{close}\n{read_old}\n{open}");
+        let new_src = format!("class Reader:\n{close}\n{read_new}");
+        let (old, new) = ([("a.py", old_src.as_str())], [("b.py", new_src.as_str())]);
+        with_state(&old, &new, |st| {
+            let (oc, nc) = (find(st, true, "Reader"), find(st, false, "Reader"));
+            let (or, nr) = (
+                find(st, true, "Reader.read"),
+                find(st, false, "Reader.read"),
+            );
+            assert!(st.free(oc, nc) && st.free(or, nr));
+            let class = st.pair_score(oc, nc).unwrap().expect("classes scored");
+            assert!(class >= NAME_FLOOR, "{class}");
+            let read = st.pair_score(or, nr).unwrap().expect("methods scored");
+            assert!(read >= NAME_FLOOR, "{read}");
+            assert_ne!(class, read);
+            st.referenced().unwrap();
+            assert!(st.old_link(oc).is_none() && st.new_link(nc).is_none());
+            let link = st.old_link(or).expect("read linked");
+            assert_eq!((link.other, link.guess), (nr, Some(read)));
+        });
+    }
+
+    #[test]
+    fn a_pair_the_votes_linked_is_left_alone() {
+        // `fetch_rows` becomes `load_table` by the vote of `report`. A `_fetch_rows`
+        // is also created, alike enough to `fetch_rows` to be linked by its name were
+        // `fetch_rows` free.
+        // The bodies of `fetch_rows` and `load_table` are those of the vote tests of
+        // the whole matcher, which score over the floor.
+        let fetch = "def fetch_rows(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select * from \" + table)\n    rows = cursor.fetchall()\n    cursor.close()\n    if limit:\n        rows = rows[:limit]\n    return rows\n\n";
+        let load = "def load_table(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(table)\n    rows = []\n    for line in cursor:\n        if line:\n            rows.append(line.split(\",\"))\n    if limit:\n        rows = rows[:limit]\n    return rows\n\n";
+        let private = "def _fetch_rows(conn, table, limit):\n    cursor = conn.cursor()\n    cursor.execute(\"select id from \" + table)\n    found = list(cursor)\n    conn.commit()\n    return found[:limit]\n\n";
+        let old_src = format!("{fetch}def report(c):\n    return len(fetch_rows(c, \"t\", 3))\n");
+        let new_src =
+            format!("{load}{private}def report(c):\n    return len(load_table(c, \"t\", 3))\n");
+        let (old, new) = ([("a.py", old_src.as_str())], [("a.py", new_src.as_str())]);
+        with_state(&old, &new, |st| {
+            let o = find(st, true, "fetch_rows");
+            let (voted, named) = (
+                find(st, false, "load_table"),
+                find(st, false, "_fetch_rows"),
+            );
+            assert!(st.free(o, voted) && st.free(o, named));
+            let score = st.pair_score(o, named).unwrap().expect("scored");
+            assert!(score >= NAME_FLOOR, "{score}");
+            st.referenced().unwrap();
+            let link = st.old_link(o).expect("linked by the vote");
+            assert_eq!(link.other, voted);
+            assert_eq!(link.guess, st.pair_score(o, voted).unwrap());
+            assert!(st.new_link(named).is_none());
+        });
+    }
+
+    #[test]
+    fn a_linked_definition_does_not_count_against_its_name() {
+        // `check_tags` is kept; a deleted `_check_tags` of the same file is still alone
+        // of its name among the definitions without a link.
+        let kept = "def check_tags(names):\n    return [n for n in names if n]\n\n";
+        let old_src = format!(
+            "{kept}{}",
+            CHECK_TAGS.replace("def check_tags", "def _check_tags")
+        );
+        let (old, new) = (
+            [("a.py", old_src.as_str())],
+            [("a.py", kept), ("b.py", ENGINE)],
+        );
+        with_state(&old, &new, |st| {
+            let link = st.old_link(find(st, true, "check_tags")).expect("kept");
+            assert_eq!(link.other, find(st, false, "check_tags"));
+        });
+        let out = last_pass(&old, &new, "_check_tags", "Engine._check_tags");
+        assert!(out.score.is_some_and(|s| s >= NAME_FLOOR));
+        assert_eq!(out.linked, Some(out.score));
+    }
+
+    #[test]
+    fn a_pair_too_small_to_score_is_not_linked() {
+        let old_src = "def check_tags():\n    return 1\n";
+        let new_src = "class Engine:\n    def _check_tags(self):\n        return 2\n";
+        let (old, new) = ([("a.py", old_src)], [("b.py", new_src)]);
+        let out = last_pass(&old, &new, "check_tags", "Engine._check_tags");
+        assert_eq!(out.score, None);
+        assert!(!out.o_linked && !out.n_linked);
+    }
+
+    #[test]
+    fn the_round_runs_when_nothing_voted() {
+        // The function is renamed in place and rewritten; nothing uses it.
+        let new_src = ENGINE
+            .replace("class Engine:\n", "")
+            .lines()
+            .map(|l| l.strip_prefix("    ").unwrap_or(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (old, new) = ([("a.py", CHECK_TAGS)], [("a.py", new_src.as_str())]);
+        let e = evidence_of(&old, &new);
+        assert!(e.votes.is_empty(), "{:?}", votes(&e));
+        let out = last_pass(&old, &new, "check_tags", "_check_tags");
+        assert!(out.score.is_some_and(|s| s >= NAME_FLOOR));
+        assert_eq!(out.linked, Some(out.score));
+    }
+
+    #[test]
+    fn a_language_with_no_prefixes_links_equal_names_only() {
+        let old_src = "module A where\n\nf :: [Int] -> Int\nf xs = sum (map (* 2) (filter even xs)) + length xs\n";
+        let new_body = |name: &str| {
+            format!(
+                "module B where\n\n{name} :: [Int] -> Int\n{name} ys = sum (map (* 2) (takeWhile odd ys)) * maximum ys\n"
+            )
+        };
+        let (plain, prefixed) = (new_body("f"), new_body("_f"));
+        let old = [("A.hs", old_src)];
+        let out = last_pass(&old, &[("B.hs", plain.as_str())], "f", "f");
+        let score = out.score.expect("scored");
+        assert!(
+            (NAME_FLOOR..SIMILARITY_THRESHOLD).contains(&score),
+            "{score}"
+        );
+        assert_eq!(out.linked, Some(Some(score)));
+        let out = last_pass(&old, &[("B.hs", prefixed.as_str())], "f", "_f");
+        assert!(out.score.is_some_and(|s| s >= NAME_FLOOR));
+        assert!(!out.o_linked && !out.n_linked);
     }
 }
