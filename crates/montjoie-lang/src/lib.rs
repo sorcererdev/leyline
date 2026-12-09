@@ -22,7 +22,7 @@ pub use config::{Attach, LanguageConfig, LikenessConfig, Literal, ModulePath, Ru
 pub use extract::{Definition, FileDefs, analyze, analyze_within};
 pub use hash::Hash;
 pub use members::{container, container_name, own_name, whole_sizes};
-pub use names::{Name, Written};
+pub use names::{Name, Written, bare_name};
 pub use normalize::{
     Idents, LikenessText, held_bytes_on_this_thread, likeness_text, normalized_text,
 };

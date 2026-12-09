@@ -314,6 +314,10 @@ pub(crate) fn check_config(
         }
     }
     check_module_path(name, grammar, config);
+    assert!(
+        config.name_prefixes.iter().all(|p| !p.is_empty()),
+        "languages/{name}/language.toml: name_prefixes: a prefix is empty"
+    );
     check_rules(name, grammar, &config.rules);
 }
 

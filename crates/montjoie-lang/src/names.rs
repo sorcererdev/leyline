@@ -7,6 +7,7 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use crate::budget::{Meter, OverBudget};
+use crate::registry::Language;
 
 /// One identifier leaf of a definition's own nodes, nested definitions excluded.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -86,4 +87,35 @@ pub(crate) fn names(leaves: &Leaves, meter: &Meter) -> Result<Vec<Name>, OverBud
     }
     out.sort_by_key(|n| (n.range.start, n.range.end));
     Ok(out)
+}
+
+/// A definition's own name without a trailing `#<digits>` ordinal (a `#` that is not
+/// the first character), then without any number of leading `name_prefixes` of the
+/// language, the longest that fits first. A name that would be left empty is returned
+/// whole, without its ordinal.
+pub fn bare_name<'a>(lang: &Language, own: &'a str) -> &'a str {
+    let without = match own.rfind('#') {
+        Some(i) if i > 0 => {
+            let digits = &own[i + 1..];
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                &own[..i]
+            } else {
+                own
+            }
+        }
+        _ => own,
+    };
+    let mut prefixes: Vec<&str> = lang
+        .config
+        .name_prefixes
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !p.is_empty())
+        .collect();
+    prefixes.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    let mut rest = without;
+    while let Some(next) = prefixes.iter().find_map(|p| rest.strip_prefix(p)) {
+        rest = next;
+    }
+    if rest.is_empty() { without } else { rest }
 }

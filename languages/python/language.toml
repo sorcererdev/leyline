@@ -16,6 +16,8 @@ verbatim = ["string_content", "format_specifier"]
 # not a dotted_name, and only `names` renames apply to its identifiers.
 qualified = ["dotted_name"]
 module_path = { separator = ".", drop_stems = ["__init__"] }
+# A leading underscore marks a name as private, and a rename may add or drop it.
+name_prefixes = ["_"]
 
 # Normalisation rules. Node kinds are those of tree-sitter-python 0.25.0. A rule must
 # never make two definitions that could behave differently hash the same: each is

@@ -824,3 +824,14 @@ fn an_import_over_several_lines_is_the_same() {
         )
     );
 }
+
+#[test]
+fn bare_name_drops_the_underscores_and_the_ordinal() {
+    for own in ["check", "_check", "__check", "_check#2"] {
+        assert_eq!(montjoie_lang::bare_name(py(), own), "check", "{own}");
+    }
+    assert_eq!(montjoie_lang::bare_name(py(), "__init__"), "init__");
+    assert_eq!(montjoie_lang::bare_name(py(), "_"), "_");
+    assert_eq!(montjoie_lang::bare_name(py(), "__"), "__");
+    assert_eq!(montjoie_lang::bare_name(py(), "a_b"), "a_b");
+}

@@ -147,6 +147,10 @@ pub struct LanguageConfig {
     /// How a path becomes a module name: the separator, and file stems that are dropped.
     #[serde(default)]
     pub module_path: Option<ModulePath>,
+    /// What a definition's own name may lose at its front, any number of times, when
+    /// two names are compared as evidence that one definition carries on another.
+    #[serde(default)]
+    pub name_prefixes: Vec<String>,
 }
 
 /// How a path becomes a module name; see [`LanguageConfig::module_path`].
@@ -301,6 +305,12 @@ mod tests {
     #[should_panic(expected = "module_path: the grammar has no node kind \"::\"")]
     fn the_separator_of_a_qualified_name_is_a_token() {
         plus("qualified = [\"dotted_name\"]\nmodule_path = { separator = \"::\" }");
+    }
+
+    #[test]
+    #[should_panic(expected = "name_prefixes: a prefix is empty")]
+    fn an_empty_name_prefix_is_refused() {
+        plus("name_prefixes = [\"_\", \"\"]");
     }
 
     #[test]
