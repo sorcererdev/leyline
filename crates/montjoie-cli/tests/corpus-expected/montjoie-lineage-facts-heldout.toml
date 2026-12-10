@@ -1,0 +1,326 @@
+# Labelled lineage facts for the montjoie repository itself (Rust), drafted from
+# `git log`, `git show` and `git diff` over the history from the root commit up to
+# and including 5b83f47 (2026-12-09), by reading diffs. Nothing under
+# crates/montjoie-history/src/matching/, crates/montjoie-history/src/params.rs,
+# crates/montjoie-history/tests/matching.rs or docs/design/*matcher* was read, and
+# no montjoie command was run, so the facts cannot be fitted to the matcher.
+#
+# How they were chosen: candidate pairs were found by listing, for each non-merge
+# commit, the definitions whose addresses disappeared and appeared, and pairing them
+# by name and by text; each candidate was then read in the commit's diff. A
+# `continues` fact is one a person reading the diff would call "the same definition,
+# carried over" (renamed, moved, edited, or all three); `created` means new and
+# continuing nothing; `deleted` means gone with nothing continuing it. Created and
+# deleted facts were picked where a careless matcher would be tempted (a like-named
+# or similar definition removed or added in the same commit). `from` is at the
+# commit's FIRST parent; no fact is at a merge. Addresses follow the design's Rust
+# rules (impl blocks named by their header without the impl's own generic list,
+# `mod tests` as a container) and were spelled from `git show <rev>:<path>`.
+#
+# The history holds no file renames or file deletions of .rs files at all (git
+# reports none with -M), so every move here is a definition moved between files
+# that both stay. Every spike .rs file was written once and never changed, so the
+# spike facts are all `created`.
+#
+# How to check one by hand:
+#   git show --stat <commit>
+#   git show <commit> -- <from path> <to path>
+#   git show <commit>^:<from path>     and     git show <commit>:<to path>
+# `edited` says whether the definition's text changed in the commit; it is left out
+# where the only change is a visibility keyword or the move itself.
+
+# ---- moved between files (src) ----
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "e49fc2a202907fbc57ac2191b44f87345a96d664"
+from = "crates/montjoie-lang/src/registry.rs:check_rules"
+to = "crates/montjoie-lang/src/rules.rs:check_rules"
+edited = "yes"
+note = "moved and edited; the message says it \"moves rule validation to rules.rs\". registry.rs -56 lines, rules.rs +76. fn check_rules becomes pub(crate) in rules.rs, and its Rule::Source arm gains with_child and an assert that one of with_token/with_child is given. Text ratio about 0.88"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "def1d4228bae4544e7b444b203e7d983d96dea60"
+from = "crates/montjoie-history/src/lineage/commit.rs:deleted_in_history"
+to = "crates/montjoie-history/src/lineage/merge.rs:deletion_explained"
+edited = "yes"
+note = "moved, renamed and edited (\"split the merge rules\"): merge.rs is a new file in this commit. deleted_in_history(store, graph, lineage, parents) becomes pub(super) deletion_explained(..., alive, others) with an early return when the lineage is alive; the same loop over store.events and is_ancestor. In the same commit other_version leaves commit.rs and a different inherited() appears in merge.rs (not labelled: arguable)"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "def1d4228bae4544e7b444b203e7d983d96dea60"
+from = "crates/montjoie-history/src/lineage/commit.rs:OtherVersion"
+to = "crates/montjoie-history/src/lineage/merge.rs:Version"
+edited = "no"
+note = "struct moved to the new merge.rs and renamed OtherVersion -> Version; its two fields (defs: FileDefs, lineages) unchanged, only the name line differs"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "88b59f5493c12e85c272b5f6d9e2fdf2e6beb3a8"
+from = "crates/montjoie-cli/src/answer.rs:tests.ordinals_are_removed_wherever_they_are"
+to = "crates/montjoie-deps/tests/lists.rs:ordinals_are_removed_wherever_they_are"
+edited = "yes"
+note = "a test moved across crates and out of an inline mod: from mod tests of montjoie-cli/src/answer.rs to the top level of montjoie-deps/tests/lists.rs, following without_ordinals (see the deleted fact for the cli copy). Same two asserts; a comment line is added"
+
+# ---- free function into an impl, method between impl blocks ----
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "b6102c57dcc10f2bac1b296679ae62935ae11555"
+from = "crates/montjoie-lang/src/normalize.rs:hashes"
+to = "crates/montjoie-lang/src/normalize.rs:impl Walker<'a, 't>.hashes"
+edited = "yes"
+note = "a free function becomes a method: pub(crate) fn hashes(lang, source, extraction, index, meter) built a Walker and hashed; now pub(crate) fn hashes(&self) inside impl<'a, 't> Walker<'a, 't>, with the same shape/skeleton hashing body on self (walker.walk -> self.walk, the over_budget check -> self.spent()?). Ratio about 0.75"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "055ce3b294a81fc8d1dc5f12ddeaea2830de7403"
+from = "crates/montjoie-deps/src/lists.rs:impl Why.of"
+to = "crates/montjoie-deps/src/lists.rs:impl Kind<'_>.of"
+edited = "yes"
+note = "a method moved between impl blocks: fn of(what: &Settled) -> Option<Why> leaves impl Why (which stays, with its other method) for a new impl Kind<'_> over the new enum Kind<'a>; the same match over Settled, now returning Kind::Binds/Defs/Other/Unsettled(Why::...) instead of None/Some(Why::...). Ratio about 0.80. The diff shows it in place, between the closing of impl Why and the new enum"
+
+# ---- renamed in place ----
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "7991b47f7ebdfd7980096e80c21bfffea4fa18c8"
+from = "crates/montjoie-lang/src/attach.rs:impl Attachables<'a>.name"
+to = "crates/montjoie-lang/src/attach.rs:impl Attachables<'a>.lookup"
+edited = "yes"
+note = "renamed and edited in place: pub(crate) fn name(&mut self, node) -> Option<&str> becomes private fn lookup(...) -> Option<&(String, Range<usize>)>, the same rule search and trim, now also keeping the name's byte range. Tempting neighbours: names() (one letter away, unchanged) and the new span()"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "7991b47f7ebdfd7980096e80c21bfffea4fa18c8"
+from = ""
+to = "crates/montjoie-lang/src/attach.rs:impl Attachables<'a>.span"
+note = "new one-line method span(&mut self, node) -> Range<usize> calling lookup; written right where name() was, while name() continues as lookup()"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "c92cd4a2dbcb7addfc7ef8312040522c0d54b881"
+from = "crates/montjoie-lang/src/extract.rs:NodeInfo"
+to = "crates/montjoie-lang/src/extract.rs:Record"
+edited = "yes"
+note = "a type renamed and edited in place: struct NodeInfo<'t> { parent: Option<Node<'t>>, depth: usize, next_kept: Option<Node<'t>> } becomes struct Record { parent: u32, depth: u32, next_kept: u32 }, same field names and doc comment (\"use less memory\"). Ratio about 0.82. It has no impl block of its own"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "d0747c1c311c64fe5c458f293db53db13b8df999"
+from = "crates/montjoie-store/src/lib.rs:Store.defs_with_tree"
+to = "crates/montjoie-store/src/lib.rs:Store.defs_like"
+edited = "yes"
+note = "a trait method renamed with its users: the message says \"Store::defs_like, which replaces defs_with_tree\". The declaration gains kind, module and name parameters and returns Vec<Holder> (a new struct) instead of tuples. Implementations in sqlite.rs and the test stub Short are renamed to match"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "d0747c1c311c64fe5c458f293db53db13b8df999"
+from = "crates/montjoie-store/src/sqlite.rs:impl Store for SqliteStore.defs_with_tree"
+to = "crates/montjoie-store/src/sqlite.rs:impl Store for SqliteStore.defs_like"
+edited = "yes"
+note = "the implementation of the trait method above, renamed and substantially edited in place: one SELECT by tree becomes two prepared statements (by tree, kind and name, or tree and kind) building Holder rows. Same position in the impl block"
+
+# ---- split, and two copies merged ----
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "0add1606ceefd229cc37f6d4d420afab44868679"
+from = "crates/montjoie-deps/src/runner.rs:locate"
+to = "crates/montjoie-deps/src/runner.rs:by_variable"
+edited = "yes"
+note = "a split, judged: locate(program, program_env, env, path) did two things, the variable then PATH. The diff keeps it in place as by_variable(program, program_env, env) -> Option<Result<..>> (its first half, with the error now Unavailable::Unusable), and the PATH half becomes the new on_path just below. Arguable which half continues; the variable half keeps the position, the signature's first three parameters and the first lines of the body"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "0add1606ceefd229cc37f6d4d420afab44868679"
+from = ""
+to = "crates/montjoie-deps/src/runner.rs:on_path"
+note = "the split-off half of locate (see the continues fact): fn on_path(program, path) -> Option<PathBuf>, the split_paths/is_executable search that ended locate. Arguable in the same way: it carries code over but a reader would call it the new function the old one was split into"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "88b59f5493c12e85c272b5f6d9e2fdf2e6beb3a8"
+from = "crates/montjoie-cli/src/answer.rs:without_ordinals"
+to = ""
+note = "two identical copies merged into one: before, pub fn without_ordinals existed in montjoie-cli/src/answer.rs and (private) in montjoie-deps/src/lists.rs, body for body identical. The commit removes the cli copy and makes the deps one pub, which stays at its address (next fact). The cli copy is deleted; a matcher could wrongly carry it to the deps address"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "88b59f5493c12e85c272b5f6d9e2fdf2e6beb3a8"
+from = "crates/montjoie-deps/src/lists.rs:without_ordinals"
+to = "crates/montjoie-deps/src/lists.rs:without_ordinals"
+note = "the surviving copy of the merge above stays in place; only `fn` becomes `pub fn`. Its lineage must not be taken over by the identical cli copy deleted in the same commit"
+
+# ---- deleted / created where a matcher is tempted ----
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "0841b0522534cd2fbcd1e56fa679f00c03f690f3"
+from = "crates/montjoie-cli/src/lineage.rs:last_segment"
+to = ""
+note = "deleted with container(): the message says lineage now shows names \"as the engine has them (names_at), never by splitting at a dot\". In their place come struct Names and fn names(env, store, e), new code that asks the store; nothing continues the dot-splitting helper"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "0841b0522534cd2fbcd1e56fa679f00c03f690f3"
+from = ""
+to = "crates/montjoie-cli/src/lineage.rs:names"
+note = "new fn names(env, store, e) -> Result<Names, Failure>, written exactly where last_segment and container were removed; it calls names_at for both sides of a renamed or moved event and shares no code with them"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "a479cce404be8ba61886094c4899f6eb1b3049c9"
+from = "crates/montjoie-cli/src/dupes.rs:impl Group<'_>.size"
+to = ""
+note = "the method size(&self) (the first member's own size) is removed; Group gains a field `size` (whole size, computed in groups()), which is not a definition. New free functions count_items and count arrive in the same file; neither continues it"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "b1a43544384e6cddf00b17397d07a6552e69a8fa"
+from = "crates/montjoie-cli/src/deps.rs:impl DepsStore for Announcing<'_>.positions"
+to = ""
+note = "struct Announcing and its impl DepsStore are removed; the \"running ... on ...\" line moves into an on_run closure in half(). In the same commit montjoie-deps/tests/tree.rs gains impl DepsStore for Unwritable with methods of the same names positions and put_positions (a test stub that fails writes): a like-named method elsewhere, not a continuation"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "b1a43544384e6cddf00b17397d07a6552e69a8fa"
+from = ""
+to = "crates/montjoie-cli/src/deps.rs:DepsFile"
+note = "new struct DepsFile<'a> { env, opened } that opens the dependency file lazily; it replaces the parameter type SqliteDepsStore in half(), not Announcing, though both wrap the store and Announcing is deleted from the same file in the same commit"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "d95bf495e161cb22b19efaae68481e8c77aadcc4"
+from = "crates/montjoie-lang/src/normalize.rs:impl OneHolePerRun<S>.forward_spaces"
+to = ""
+note = "the sink OneHolePerRun (one hole per run of holes) is replaced by a different sink, LeaveOut (drops nodes left empty by left-out members), with new methods new, emit and finish in impl LeaveOut<S>. forward_spaces, which wrote buffered spaces, has no counterpart. (Whether OneHolePerRun's Sink methods continue in LeaveOut's is arguable and not labelled; is_full is identical)"
+
+[[fact]]
+set = "held-out"
+kind = "deleted"
+commit = "9f2d0b6d63f82d6be062b061da411d05d7c49a4d"
+from = "crates/montjoie-deps/src/positions.rs:impl Symbols<'a>.module_file"
+to = ""
+note = "\"a module is the file its import statement means\": the nearest-file/suffix rule for a module with no definition occurrence is removed from positions.rs with nearest_module_file, and its call in the symbol lookup goes; module files are now found by the import statement through modules.rs (file_of already existed there) and graph.rs. No method continues it"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "804adf16a1a07c6323cc36d02286454b31bd12ad"
+from = ""
+to = "crates/montjoie-history/src/lineage/lookup.rs:events_at"
+note = "new public pub fn events_at(repo, store, lineage, at) in the library (\"rulings r0 ... events_at\"). The test helper impl H.events_at in tests/lineage.rs keeps its name and is edited in the same commit (tips -> tip): a like-named method that does not move"
+
+# ---- test code ----
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "779a424ee46931ebde7f55110ba1e275d9fb6472"
+from = "crates/montjoie-cli/tests/corpus.rs:under_target"
+to = "crates/montjoie-cli/tests/common/corpora.rs:under_target"
+edited = "yes"
+note = "test helpers move from corpus.rs to the new tests/common/corpora.rs (corpus, under_target, target_dir_from_env, BLESS, the commit constants); under_target becomes pub and uses the new target_dir() instead of joining ../../target itself. Ratio about 0.96"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "779a424ee46931ebde7f55110ba1e275d9fb6472"
+from = ""
+to = "crates/montjoie-cli/tests/common/corpora.rs:target_dir"
+note = "new helper in the new file beside the moved ones (under_target, corpus, target_dir_from_env); it replaces inline ../../target joins, not any definition"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "3dda77a2cf7eb41adb955fa4d9424380c2476111"
+from = "crates/montjoie-deps/tests/places.rs:build"
+to = "crates/montjoie-deps/tests/common/mod.rs:graph_and_places"
+edited = "yes"
+note = "moved and renamed: fn build(tree) in tests/places.rs becomes pub fn graph_and_places(tree) in tests/common/mod.rs, body unchanged (ratio 0.97, only the header). id -> def_id, places_all, nth, source_of and name_index move with it"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "2680a97acff7ac8a682bec18cd5dae414af39251"
+from = "crates/montjoie-history/tests/lineage.rs:one_address_per_lineage"
+to = "crates/montjoie-history/tests/common/mod.rs:one_address"
+edited = "yes"
+note = "moved, renamed and edited: the check that a lineage is at one address per commit leaves tests/lineage.rs for tests/common/mod.rs as pub fn one_address(commits: &[Seen]) -> Result<(), String>; it walks precomputed commits instead of calling lineages_at and returns Err instead of panicking, with the same message. Ratio about 0.80. no_lineage_lost -> no_loss moves the same way"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "975c1369d85b68af9d97b2634fea7d2b6a107662"
+from = "crates/montjoie-cli/src/render.rs:tests.names_notes_follow_the_parenthesis"
+to = "crates/montjoie-cli/src/render.rs:tests.names_notes_keep_the_engine_s_count_out_of_the_parenthesis"
+edited = "yes"
+note = "a unit test in mod tests renamed and edited in place: the same four assert_eq! on names_notes, two expected strings changed to keep the engine's count out of the parenthesis, as the commit message says"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "081f0d9ed1225f9e21b1de467e41684b6a76d127"
+from = "crates/montjoie-store/tests/lineage.rs:a_version_two_store_is_rebuilt"
+to = "crates/montjoie-store/tests/lineage.rs:a_version_three_store_is_rebuilt"
+edited = "yes"
+note = "renamed in place with the schema bump: user_version 2 -> 3 and the expected version 3 -> 4; nothing else changes"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "a2c6a124c91e0692938be5c78e1f94316cfdfb28"
+from = "crates/montjoie-store/tests/lineage.rs:a_version_three_store_is_rebuilt"
+to = "crates/montjoie-store/tests/lineage.rs:a_store_of_an_older_schema_is_rebuilt"
+edited = "yes"
+note = "the same test renamed again at the next schema bump (3 -> 4, 4 -> 5), now with an added check that only the defs_by_tree index remains. Ratio about 0.85"
+
+[[fact]]
+set = "held-out"
+kind = "continues"
+commit = "f9def5d1d6df7759ab9cc999577b0a5d0cc4cf3e"
+from = "crates/montjoie-deps/tests/through.rs:a_changed_module_is_a_cause_beside_the_definition_that_affected"
+to = "crates/montjoie-deps/tests/through.rs:a_changed_module_is_no_cause_beside_the_definition_that_affected"
+edited = "yes"
+note = "\"a module is never a cause\": the test renamed (is_a_cause -> is_no_cause) and its expectation inverted, the module's cause dropped and an assert on diff.changed added; same fixture. A second new test, a_definition_linked_only_by_a_changed_module_is_unattributed, is added next to it and continues nothing"
+
+# ---- spikes ----
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "fb637648213e1eb86872b3052754056796ae5eef"
+from = ""
+to = "spikes/2026-12-question-lists/places/src/main.rs:main"
+note = "a new spike file whose main is a near copy (text ratio about 0.98) of spikes/2026-12-question-lists/dump/src/main.rs:main, which stays unchanged: a copy is created, it continues nothing"
+
+[[fact]]
+set = "held-out"
+kind = "created"
+commit = "fb637648213e1eb86872b3052754056796ae5eef"
+from = ""
+to = "spikes/2026-12-question-lists/places/src/main.rs:run"
+note = "new run() in the new places spike; the dump spike has a run() of the same name (unchanged, text ratio about 0.34): like-named, different code"

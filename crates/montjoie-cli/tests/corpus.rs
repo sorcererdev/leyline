@@ -1,5 +1,6 @@
-//! Real corpora: Olifant (Haskell) and httpx (Python), pinned by `scripts/fetch-corpora.sh`.
-//! Every test is ignored: they need the clones and, for two of them, `ruff` and `ormolu`.
+//! Real corpora: Olifant (Haskell), httpx (Python) and this repository's own history
+//! (Rust), pinned by `scripts/fetch-corpora.sh`. Every test is ignored: they need the
+//! clones and, for some of them, `ruff`, `ormolu` and `rustfmt`.
 //!
 //! Run: `scripts/fetch-corpora.sh && cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture`
 
@@ -15,7 +16,8 @@ use montjoie_lang::{Hash, Language, analyze};
 use serde_json::Value;
 
 use common::corpora::{
-    HTTPX_COMMIT, OLIFANT_COMMIT, blessing, corpus, corpus_home, target_dir_from_env, under_target,
+    HTTPX_COMMIT, MONTJOIE_COMMIT, OLIFANT_COMMIT, blessing, corpus, corpus_home,
+    target_dir_from_env, under_target,
 };
 
 /// How many Olifant files ormolu may reject before the formatter test fails.
@@ -311,6 +313,48 @@ fn olifant_is_formatter_invariant() {
     check_expected("olifant-formatter-differences.txt", lines);
 }
 
+/// The `rustfmt` line widths of the Rust formatter test in montjoie-lang; the corpus is
+/// at the default, 100.
+const RUSTFMT_WIDTHS: &[u32] = &[50, 140];
+
+#[test]
+#[ignore]
+fn montjoie_is_formatter_invariant() {
+    let root = corpus("montjoie");
+    assert_eq!(
+        git_out(&root, &["rev-parse", "HEAD"]),
+        MONTJOIE_COMMIT,
+        "the montjoie corpus is not at its commit: run scripts/fetch-corpora.sh"
+    );
+    let lang = montjoie_lang::by_name("rust").unwrap();
+    let files = files_under(&root.join("crates"), "rs");
+    assert!(!files.is_empty());
+    let mut lines = Vec::new();
+    for file in &files {
+        let rel = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let source = std::fs::read_to_string(file).unwrap();
+        for width in RUSTFMT_WIDTHS {
+            let config = format!("max_width={width}");
+            // The edition of the workspace's Cargo.toml.
+            let args = ["--emit", "stdout", "--edition", "2024", "--config", &config];
+            let formatted = pipe("rustfmt", &args, &source)
+                .unwrap_or_else(|e| panic!("rustfmt rejected {rel} at {width}: {e}"));
+            let label = format!("rustfmt-max-width-{width}");
+            differences(lang, &rel, &source, &formatted, &label, &mut lines);
+        }
+    }
+    eprintln!(
+        "montjoie: {} files formatted at {} widths",
+        files.len(),
+        RUSTFMT_WIDTHS.len()
+    );
+    check_expected("montjoie-formatter-differences.txt", lines);
+}
+
 #[test]
 #[ignore]
 fn report_timings() {
@@ -490,30 +534,36 @@ fn toml_string(value: &str) -> Option<String> {
     Some(out)
 }
 
-/// The facts of `<corpus>-lineage-facts.toml`, in file order, followed by those of
-/// `<corpus>-lineage-facts-heldout.toml` when that file exists: in `tests/corpus-expected`,
-/// or in the directory `MONTJOIE_HELDOUT_DIR` names if that is set.
+/// The facts of `<corpus>-lineage-facts.toml` when that file exists, in file order,
+/// followed by those of `<corpus>-lineage-facts-heldout.toml` when that file exists: in
+/// `tests/corpus-expected`, or in the directory `MONTJOIE_HELDOUT_DIR` names if that is
+/// set. A corpus may have held-out facts only (montjoie: no fact of it is for tuning).
 fn read_facts(corpus: &str) -> Vec<Fact> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
     let heldout_dir = std::env::var_os("MONTJOIE_HELDOUT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.clone());
     let heldout = heldout_dir.join(format!("{corpus}-lineage-facts-heldout.toml"));
+    let first = dir.join(format!("{corpus}-lineage-facts.toml"));
     read_facts_from(
-        &dir.join(format!("{corpus}-lineage-facts.toml")),
+        first.exists().then_some(first.as_path()),
         heldout.exists().then_some(heldout.as_path()),
     )
 }
 
-/// The facts of `first`, then those of `heldout`. Every fact of `heldout` has the set
-/// `held-out` and none of `first` does: a fact is never in the wrong file.
-fn read_facts_from(first: &Path, heldout: Option<&Path>) -> Vec<Fact> {
-    let mut facts = read_fact_file(first);
-    assert!(
-        facts.iter().all(|f| f.set != "held-out"),
-        "a held-out fact in the first file {}",
-        first.display()
-    );
+/// The facts of `first`, then those of `heldout`, each when given. Every fact of
+/// `heldout` has the set `held-out` and none of `first` does: a fact is never in the
+/// wrong file.
+fn read_facts_from(first: Option<&Path>, heldout: Option<&Path>) -> Vec<Fact> {
+    let mut facts = Vec::new();
+    if let Some(first) = first {
+        facts = read_fact_file(first);
+        assert!(
+            facts.iter().all(|f| f.set != "held-out"),
+            "a held-out fact in the first file {}",
+            first.display()
+        );
+    }
     if let Some(path) = heldout {
         let held = read_fact_file(path);
         assert!(
@@ -1112,7 +1162,7 @@ fn a_tune_fact_in_the_held_out_file_is_refused() {
     let heldout = dir.path().join("heldout.toml");
     std::fs::write(&first, fact_text("tune", "created")).unwrap();
     std::fs::write(&heldout, fact_text("tune", "created")).unwrap();
-    read_facts_from(&first, Some(&heldout));
+    read_facts_from(Some(&first), Some(&heldout));
 }
 
 #[test]
@@ -1121,7 +1171,7 @@ fn a_held_out_fact_in_the_first_file_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("first.toml");
     std::fs::write(&first, fact_text("held-out", "created")).unwrap();
-    read_facts_from(&first, None);
+    read_facts_from(Some(&first), None);
 }
 
 /// A malformed fact in the held-out file is refused with its number and the rule,
@@ -1145,7 +1195,7 @@ fn a_refusal_names_the_fact_number_and_the_rule_only() {
     ];
     for text in broken {
         std::fs::write(&heldout, &text).unwrap();
-        let caught = std::panic::catch_unwind(|| read_facts_from(&first, Some(&heldout)));
+        let caught = std::panic::catch_unwind(|| read_facts_from(Some(&first), Some(&heldout)));
         let payload = caught.expect_err("a malformed fact is refused");
         let message = payload
             .downcast_ref::<String>()
@@ -1165,9 +1215,45 @@ fn facts_are_read_from_both_files_in_order() {
     let heldout = dir.path().join("heldout.toml");
     std::fs::write(&first, fact_text("tune", "created")).unwrap();
     std::fs::write(&heldout, fact_text("held-out", "created")).unwrap();
-    let facts = read_facts_from(&first, Some(&heldout));
+    let facts = read_facts_from(Some(&first), Some(&heldout));
     let sets: Vec<&str> = facts.iter().map(|f| f.set.as_str()).collect();
     assert_eq!(sets, ["tune", "held-out"]);
+}
+
+#[test]
+fn a_corpus_with_a_held_out_file_only_has_its_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    let heldout = dir.path().join("heldout.toml");
+    let two = format!(
+        "{}{}",
+        fact_text("held-out", "created"),
+        fact_text("held-out", "created")
+    );
+    std::fs::write(&heldout, two).unwrap();
+    let facts = read_facts_from(None, Some(&heldout));
+    let sets: Vec<&str> = facts.iter().map(|f| f.set.as_str()).collect();
+    assert_eq!(sets, ["held-out", "held-out"]);
+    assert!(read_facts_from(None, None).is_empty());
+}
+
+/// montjoie's committed facts: a held-out file only, read whole, as `FACT_COUNTS`
+/// counts them.
+#[test]
+fn the_montjoie_facts_are_a_held_out_file_only() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
+    assert!(!dir.join("montjoie-lineage-facts.toml").exists());
+    let facts = read_facts_from(None, Some(&dir.join("montjoie-lineage-facts-heldout.toml")));
+    let (_, in_tune, in_heldout) = FACT_COUNTS.into_iter().find(|c| c.0 == "montjoie").unwrap();
+    assert_eq!((in_tune, in_heldout), (0, facts.len()));
+}
+
+#[test]
+#[should_panic(expected = "held-out file")]
+fn a_tune_fact_in_a_held_out_file_with_no_first_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let heldout = dir.path().join("heldout.toml");
+    std::fs::write(&heldout, fact_text("tune", "created")).unwrap();
+    read_facts_from(None, Some(&heldout));
 }
 
 fn fact_line(f: &Fact) -> String {
@@ -1178,10 +1264,28 @@ fn fact_line(f: &Fact) -> String {
     }
 }
 
-/// The facts per corpus: (corpus, tune facts, held-out facts). A held-out count of 0
-/// means no held-out file is expected. Per corpus the acceptance bar is at least 90
-/// percent of the held-out facts correct: httpx 36 of 40, Olifant 36 of 39, so it is met.
-const FACT_COUNTS: [(&str, usize, usize); 2] = [("httpx", 30, 40), ("olifant", 32, 39)];
+/// The facts per corpus: (corpus, tune facts, held-out facts). A count of 0 means no
+/// file of that set is expected: montjoie has no tuning file. Per corpus the acceptance
+/// bar is at least 90 percent of the held-out facts correct: httpx 36 of 40, Olifant 36
+/// of 39, so it is met; montjoie 30 of 33.
+const FACT_COUNTS: [(&str, usize, usize); 3] =
+    [("httpx", 30, 40), ("olifant", 32, 39), ("montjoie", 0, 33)];
+
+/// The entries of `FACT_COUNTS` the facts tests run on: all, or with
+/// `MONTJOIE_FACTS_CORPUS=<name>` that corpus's only.
+fn fact_corpora() -> Vec<(&'static str, usize, usize)> {
+    match std::env::var("MONTJOIE_FACTS_CORPUS") {
+        Err(_) => FACT_COUNTS.to_vec(),
+        Ok(name) => {
+            let chosen: Vec<_> = FACT_COUNTS.into_iter().filter(|c| c.0 == name).collect();
+            assert!(
+                !chosen.is_empty(),
+                "MONTJOIE_FACTS_CORPUS is the name of a corpus of FACT_COUNTS, not `{name}`"
+            );
+            chosen
+        }
+    }
+}
 
 /// The facts the engine does not answer correctly today, per corpus and set, as
 /// `fact_line` names them. Pinned so that a fact that starts passing, or one that
@@ -1276,7 +1380,8 @@ fn tally(outcomes: &[Outcome]) -> String {
 /// one line per corpus and set, and for the held-out set one per kind of fact. Changing
 /// what is pinned is the owner's decision.
 ///
-/// All sets by default; `MONTJOIE_FACTS=tune` (or `held-out`) checks one only.
+/// All sets by default; `MONTJOIE_FACTS=tune` (or `held-out`) checks one only. All
+/// corpora by default; `MONTJOIE_FACTS_CORPUS=montjoie` (or another) checks one only.
 /// `MONTJOIE_FACTS_REPORT=1` prints every line and asserts nothing about pins or
 /// counts: it is for judging another engine against the same facts.
 #[test]
@@ -1291,7 +1396,7 @@ fn labelled_facts_hold() {
     let report = std::env::var_os("MONTJOIE_FACTS_REPORT").is_some_and(|v| v == "1");
     let mut failures = Vec::new();
     let mut summary = Vec::new();
-    for (name, in_tune, in_heldout) in FACT_COUNTS {
+    for (name, in_tune, in_heldout) in fact_corpora() {
         let all = read_facts(name);
         let chosen: Vec<&Fact> = all
             .iter()
@@ -1399,6 +1504,11 @@ fn labelled_facts_hold() {
 /// was `edited`, and no commit carries more than two facts. It prints counts, and each
 /// broken rule as `fact N: <rule>` with no address; it fails if any rule is broken, and
 /// only prints a shortfall against the quota.
+///
+/// The hash half and the two facts a commit may carry are rules of a corpus whose
+/// history is split into a tuning half and a held-out half. A corpus with no tuning
+/// facts (montjoie: design 2026-12-08, "After the builder check", call 3) has no halves
+/// to keep apart: for it a fact outside them is printed as a note, not a broken rule.
 #[test]
 #[ignore]
 fn fresh_facts_are_well_formed() {
@@ -1417,12 +1527,16 @@ fn fresh_facts_are_well_formed() {
         );
     }
     const QUOTA: &str = "24 continues (12 edited, 12 not), 8 created, 8 deleted";
-    for (name, _) in CORPORA {
+    // Every corpus with facts (or the one `MONTJOIE_FACTS_CORPUS` names), montjoie's
+    // included; not `CORPORA`, which the tests of the other two corpora loop over.
+    for (name, in_tune, _) in fact_corpora() {
         let all = read_facts(name);
         let tune: Vec<&Fact> = all.iter().filter(|f| f.set == "tune").collect();
         let fresh: Vec<&Fact> = all.iter().filter(|f| f.set == "held-out").collect();
         let repo = corpus(name);
         let mut broken: Vec<String> = Vec::new();
+        let mut noted: Vec<String> = Vec::new();
+        let halved = in_tune > 0;
         let mut per_commit: BTreeMap<&str, usize> = BTreeMap::new();
         let tmp = tempfile::tempdir().unwrap();
         let store = tmp.path().join("s.db");
@@ -1461,7 +1575,12 @@ fn fresh_facts_are_well_formed() {
                 .commit
                 .starts_with(['8', '9', 'a', 'b', 'c', 'd', 'e', 'f'])
             {
-                fail("the commit hash does not start with 8 to f");
+                let rule = "the commit hash does not start with 8 to f";
+                if halved {
+                    fail(rule);
+                } else {
+                    noted.push(format!("fact {}: {rule}", i + 1));
+                }
             }
             if !f.to.is_empty() && !addresses(&f.commit).is_some_and(|a| a.contains(&f.to)) {
                 fail("`to` is not a definition at the commit");
@@ -1488,10 +1607,12 @@ fn fresh_facts_are_well_formed() {
         }
         for (i, f) in fresh.iter().enumerate() {
             if per_commit[f.commit.as_str()] > 2 {
-                broken.push(format!(
-                    "fact {}: the commit carries more than two facts",
-                    i + 1
-                ));
+                let line = format!("fact {}: the commit carries more than two facts", i + 1);
+                if halved {
+                    broken.push(line);
+                } else {
+                    noted.push(line);
+                }
             }
         }
         let count = |kind: &str, edited: Option<&str>| {
@@ -1513,6 +1634,9 @@ fn fresh_facts_are_well_formed() {
         );
         if (count("continues", None), edited, plain, created, deleted) != (24, 12, 12, 8, 8) {
             eprintln!("{name}: short of the quota of {QUOTA}");
+        }
+        for line in &noted {
+            eprintln!("{name}: note, no tuning half: {line}");
         }
         for line in &broken {
             eprintln!("{name}: {line}");

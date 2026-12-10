@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Clones the two real corpora, with full history, into target/corpora/ and checks out the
+# Clones the three real corpora, with full history, into target/corpora/ and checks out the
 # pinned commit detached. A no-op for a directory already at its commit. This script is the
-# only thing in the project that uses the network.
+# only thing in the project that uses the network; the third corpus, this repository's own
+# history, is cloned from the checkout the script runs in (a worktree too), with none.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p target/corpora
@@ -24,3 +25,6 @@ fetch() {
 fetch olifant https://github.com/sorcererdev/olifant ea15e113f825e8219918bd155ea30e1372ee0e2f
 # tag 0.28.1
 fetch httpx https://github.com/encode/httpx 26d48e0634e6ee9cdc0533996db289ce4b430177
+# This repository itself, from the local checkout: its history must hold the commit (a
+# shallow clone does not; CI checks out with fetch-depth 0 for the corpus job).
+fetch montjoie "$(pwd)" 5b83f47183284a5484ad04221995c214d8865607

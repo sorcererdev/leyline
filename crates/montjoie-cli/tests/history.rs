@@ -1902,3 +1902,171 @@ fn a_guessed_rename_on_a_branch_survives_the_merge() {
     assert_eq!(events[2]["guess"].as_f64(), Some(guess));
     assert!(events.iter().all(|e| e["commit"] != merge.as_str()));
 }
+
+// ---------------------------------------------------------------------------------------
+// Rust: the commands on a small Rust repository
+
+#[test]
+fn rust_defs_lists_impl_blocks_and_their_methods() {
+    let h = common::rust_history();
+    // Each line is the address (which may hold spaces), the kind and the shape's prefix.
+    let rows: Vec<(String, String)> = h
+        .run(&["defs"])
+        .stdout
+        .lines()
+        .map(|l| {
+            let (rest, shape) = l.rsplit_once(' ').unwrap();
+            assert!(shape.len() == 12 && shape.chars().all(|c| c.is_ascii_hexdigit()));
+            let (address, kind) = rest.trim_end().rsplit_once(' ').unwrap();
+            (address.trim_end().to_string(), kind.to_string())
+        })
+        .collect();
+    let expected = [
+        ("src/shapes.rs", "module"),
+        ("src/shapes.rs:Foo", "struct"),
+        ("src/shapes.rs:impl Foo", "impl"),
+        ("src/shapes.rs:impl Foo.new", "function"),
+        ("src/shapes.rs:Bar", "struct"),
+        ("src/shapes.rs:impl Bar", "impl"),
+        ("src/shapes.rs:impl Bar.label", "function"),
+        ("src/shapes.rs:impl Bar.area", "function"),
+        ("src/shapes.rs:impl fmt::Display for Foo", "impl"),
+        ("src/shapes.rs:impl fmt::Display for Foo.fmt", "function"),
+        ("src/shapes.rs:impl fmt::Display for Bar", "impl"),
+        ("src/shapes.rs:impl fmt::Display for Bar.fmt", "function"),
+        ("src/shapes.rs:resize", "function"),
+        ("src/shapes.rs:clamp_value", "function"),
+        ("src/util.rs", "module"),
+        ("src/util.rs:twice", "function"),
+    ];
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(a, k)| (a.to_string(), k.to_string()))
+        .collect();
+    assert_eq!(rows, expected);
+}
+
+/// A rename, a function moved between files, and a method moved between two `impl`
+/// blocks of one file; and the body of a trait impl's method edited, by an address with
+/// a path in the trait and spaces.
+#[test]
+fn rust_lineage_across_a_rename_and_two_moves() {
+    let h = common::rust_history();
+    let s = |i: usize| &h.c[i][..7];
+    let lineage = |target: &str| h.run(&["lineage", target, "--all"]).stdout;
+    let head = |path: &str, name: &str, now: &str| {
+        format!(
+            "lineage {}  {now}\n",
+            lineage_id(&h.c[0], path, name).short()
+        )
+    };
+    assert_eq!(
+        lineage("resize"),
+        format!(
+            "{}2026-01-01  {}  created as src/shapes.rs:scale\n\
+             2026-01-01  {}  renamed scale -> resize\n",
+            head("src/shapes.rs", "scale", "src/shapes.rs:resize"),
+            s(0),
+            s(1)
+        )
+    );
+    assert_eq!(
+        lineage("src/shapes.rs:clamp_value"),
+        format!(
+            "{}2026-01-01  {}  created as src/util.rs:clamp_value\n\
+             2026-01-01  {}  moved to src/shapes.rs\n",
+            head("src/util.rs", "clamp_value", "src/shapes.rs:clamp_value"),
+            s(0),
+            s(2)
+        )
+    );
+    assert_eq!(
+        lineage("src/shapes.rs:impl Bar.area"),
+        format!(
+            "{}2026-01-01  {}  created as src/shapes.rs:impl Foo.area\n\
+             2026-01-01  {}  moved to src/shapes.rs:impl Bar.area\n",
+            head(
+                "src/shapes.rs",
+                "impl Foo.area",
+                "src/shapes.rs:impl Bar.area"
+            ),
+            s(0),
+            s(3)
+        )
+    );
+    let fmt = "src/shapes.rs:impl fmt::Display for Foo.fmt";
+    assert_eq!(
+        lineage(fmt),
+        format!(
+            "{}2026-01-01  {}  created as {fmt}\n2026-01-01  {}  body changed\n",
+            head("src/shapes.rs", "impl fmt::Display for Foo.fmt", fmt),
+            s(0),
+            s(1)
+        )
+    );
+}
+
+#[test]
+fn rust_diff_human_output_is_exact() {
+    let h = common::rust_history();
+    let expected = "Changed (1)\n  \
+                    src/shapes.rs:impl fmt::Display for Foo.fmt  body changed\n\
+                    Moved or renamed, content identical (3)\n  \
+                    src/util.rs:clamp_value -> src/shapes.rs:clamp_value\n  \
+                    src/shapes.rs:impl Foo.area -> src/shapes.rs:impl Bar.area\n  \
+                    src/shapes.rs:scale -> src/shapes.rs:resize\n\
+                    References updated only: 0\n\
+                    Formatting, comments and docs only: 0 files\n\
+                    Dependencies: rust: no indexer for this language.\n";
+    assert_eq!(h.run(&["diff", "HEAD~3", "HEAD"]).stdout, expected);
+    assert_eq!(
+        h.run(&["diff", "HEAD~3", "HEAD", "--no-deps"]).stdout,
+        format!(
+            "Without the dependency half (--no-deps): changes through a dependency are not \
+             looked for.\n{expected}"
+        )
+    );
+    let v = h.diff("HEAD~3", "HEAD");
+    assert_eq!(
+        v["dependency_half"]["languages"],
+        serde_json::json!([common::no_indexer("rust")])
+    );
+}
+
+/// An inline module of 11 lines, the same in three files.
+const RUST_HELPERS: &str = "mod helpers {
+    pub fn merge_rows(left: &[u32], right: &[u32]) -> Vec<u32> {
+        let mut out = Vec::new();
+        for key in left {
+            out.push(*key + 1);
+        }
+        for key in right {
+            out.push(*key * 2);
+        }
+        out.sort();
+        out
+    }
+}
+";
+
+/// Known behaviour, kept: an inline `mod` is a module, and `dupes` reports no module
+/// as a unit, so three identical inline modules are not one group as three identical
+/// Python classes would be; the functions inside them are reported.
+#[test]
+fn rust_dupes_reports_the_members_of_an_inline_module_not_the_module() {
+    let r = TestRepo::new();
+    r.write("src/a.rs", RUST_HELPERS);
+    r.write("src/b.rs", RUST_HELPERS);
+    r.write(
+        "src/c.rs",
+        format!("pub fn top() -> u32 {{\n    1\n}}\n\n{RUST_HELPERS}"),
+    );
+    r.commit("three copies of an inline module");
+    let expected = format!(
+        "Outside tests: 1 family, 3 definitions, 22 lines repeated\n\
+         identical: 3 copies, 11 lines, 22 repeated\n  src/a.rs:helpers.merge_rows\n  \
+         src/b.rs:helpers.merge_rows\n  src/c.rs:helpers.merge_rows\n{NO_TESTS}"
+    );
+    assert_eq!(run(&r, &["dupes"]).stdout, expected);
+    assert_eq!(identical(&r, &[]), expected);
+}

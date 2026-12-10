@@ -1730,3 +1730,166 @@ fn copies_counts_the_unread_files_of_its_own_language() {
     assert_eq!(v["files_not_read"], json!(1));
     assert_eq!(v["complete"], json!(false));
 }
+
+// ---------------------------------------------------------------------------------------
+// Rust: the history questions on a small Rust repository
+
+/// The method of `impl fmt::Display for Foo`: an address with a path in the trait and
+/// spaces, taken whole by `changes` and `origin`.
+const RUST_FMT: &str = "src/shapes.rs:impl fmt::Display for Foo.fmt";
+
+#[test]
+fn rust_changes_and_origin_take_an_address_with_a_trait_path_and_spaces() {
+    let h = common::rust_history();
+    let s = |i: usize| &h.c[i][..12];
+    assert_eq!(
+        h.run(&["changes", RUST_FMT]).stdout,
+        format!(
+            "2026-01-01  {}  created\n2026-01-01  {}  body_changed\ncomplete\n",
+            s(0),
+            s(1)
+        )
+    );
+    assert_eq!(
+        h.run(&["origin", RUST_FMT]).stdout,
+        format!("2026-01-01  {}  created at {RUST_FMT}\ncomplete\n", s(0))
+    );
+    for question in ["changes", "origin"] {
+        let v = parsed(&h.run(&[question, RUST_FMT, "--json"]));
+        assert_eq!(v["target"], json!(RUST_FMT), "{question}");
+        assert_eq!(v["complete"], json!(true), "{question}");
+    }
+    // A method moved between two `impl` blocks of one file, and a function moved
+    // between files.
+    assert_eq!(
+        h.run(&["origin", "src/shapes.rs:impl Bar.area"]).stdout,
+        format!(
+            "2026-01-01  {}  created at src/shapes.rs:impl Foo.area\n\
+             2026-01-01  {}  moved to src/shapes.rs:impl Bar.area (was \
+             src/shapes.rs:impl Foo.area)\ncomplete\n",
+            s(0),
+            s(3)
+        )
+    );
+    assert_eq!(
+        h.run(&["origin", "clamp_value"]).stdout,
+        format!(
+            "2026-01-01  {}  created at src/util.rs:clamp_value\n\
+             2026-01-01  {}  moved to src/shapes.rs:clamp_value (was \
+             src/util.rs:clamp_value)\ncomplete\n",
+            s(0),
+            s(2)
+        )
+    );
+}
+
+#[test]
+fn rust_a_bare_name_lists_its_candidates() {
+    let h = common::rust_history();
+    let expected = format!(
+        "fmt matches 2 definitions:\n  {RUST_FMT}\n  \
+         src/shapes.rs:impl fmt::Display for Bar.fmt\n"
+    );
+    for question in ["changes", "origin", "copies"] {
+        let out = common::run_in(&h.store(), &h.r, &[question, "fmt"], 2);
+        assert_eq!(out.stdout, "", "{question}");
+        assert_eq!(after_progress(&out), expected, "{question}");
+    }
+    // A bare name that matches one definition is that definition.
+    assert_eq!(
+        h.run(&["origin", "new"]).stdout,
+        format!(
+            "2026-01-01  {}  created at src/shapes.rs:impl Foo.new\ncomplete\n",
+            &h.c[0][..12]
+        )
+    );
+}
+
+#[test]
+fn rust_changed_names_each_item_and_how_it_changed() {
+    let h = common::rust_history();
+    assert_eq!(
+        h.run(&["changed", "HEAD~3", "HEAD"]).stdout,
+        "moved  src/shapes.rs:clamp_value (was src/util.rs:clamp_value)\n\
+         moved  src/shapes.rs:impl Bar.area (was src/shapes.rs:impl Foo.area)\n\
+         body_changed  src/shapes.rs:impl fmt::Display for Foo.fmt\n\
+         moved  src/shapes.rs:resize (was src/shapes.rs:scale)\n\
+         complete\n"
+    );
+}
+
+/// Known behaviour, kept: an inline `mod` is a module, and `changed` marks it so, as
+/// it marks a file.
+#[test]
+fn rust_changed_marks_an_inline_module_as_a_module() {
+    let module = "mod helpers {\n    pub fn one() -> u32 {\n        1\n    }\n}\n";
+    let mut h = History::new();
+    h.write("src/a.rs", module);
+    h.commit("an inline module");
+    h.write(
+        "src/a.rs",
+        module.replace("mod helpers {\n", "mod helpers {\n    use std::fmt;\n\n"),
+    );
+    h.commit("a use inside it");
+    assert_eq!(
+        h.run(&["changed", "HEAD~1", "HEAD"]).stdout,
+        "body_changed  src/a.rs:helpers (module)\ncomplete\n"
+    );
+    let v = parsed(&h.run(&["changed", "HEAD~1", "HEAD", "--json"]));
+    assert_eq!(v["answer"][0]["kind"], json!("module"));
+}
+
+#[test]
+fn rust_copies_are_by_shape() {
+    let mut h = History::new();
+    h.write(
+        "src/a.rs",
+        "pub fn add_tax(price: u32) -> u32 {\n    let rate = price * 2;\n    rate + 1\n}\n\n\
+         pub fn other(price: u32) -> u32 {\n    let rate = price * 3;\n    rate + 1\n}\n",
+    )
+    .write(
+        "src/b.rs",
+        "// the same\npub fn with_tax(price: u32) -> u32 {\n    let rate = price*2;\n\n    \
+         rate + 1 // plus one\n}\n",
+    );
+    h.commit("three small functions");
+    assert_eq!(
+        h.run(&["copies", "src/a.rs:add_tax"]).stdout,
+        "src/b.rs:with_tax\ncomplete\n"
+    );
+    assert_eq!(
+        h.run(&["copies", "with_tax"]).stdout,
+        "src/a.rs:add_tax\ncomplete\n"
+    );
+    assert_eq!(h.run(&["copies", "other"]).stdout, "-\ncomplete\n");
+}
+
+/// `users`, `uses` and `reach` on a Rust definition answer as on a Haskell one: the
+/// language has no indexer, exit 2.
+#[test]
+fn rust_users_uses_and_reach_say_the_language_has_no_indexer() {
+    let mut h = common::rust_history();
+    h.write("q.hs", "module Q where\n\nqq :: Int\nqq = 1\n");
+    h.commit("haskell");
+    let refusal = |address: &str| {
+        format!(
+            "montjoie: {address} is in a language with no indexer; this question needs the \
+             dependency half\n"
+        )
+    };
+    for (target, address) in [
+        ("q.hs:qq", "q.hs:qq"),
+        (RUST_FMT, RUST_FMT),
+        ("new", "src/shapes.rs:impl Foo.new"),
+    ] {
+        for args in [
+            vec!["users", target],
+            vec!["uses", target],
+            vec!["reach", target, "src/util.rs:twice"],
+        ] {
+            let out = h.run_fake(&args, 2);
+            assert_eq!(out.stdout, "", "{args:?}");
+            assert_eq!(after_progress(&out), refusal(address), "{args:?}");
+        }
+    }
+}

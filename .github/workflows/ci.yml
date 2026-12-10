@@ -34,7 +34,10 @@ jobs:
     # to 4 cores with the release build. A run that takes three times that is stuck.
     timeout-minutes: 105
     steps:
+      # The full history: the third corpus is this repository, cloned from this checkout.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - run: pipx install ruff==0.15.4
@@ -51,7 +54,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: target/corpora
-          key: corpora-ea15e113f825e8219918bd155ea30e1372ee0e2f-26d48e0634e6ee9cdc0533996db289ce4b430177
+          key: corpora-ea15e113f825e8219918bd155ea30e1372ee0e2f-26d48e0634e6ee9cdc0533996db289ce4b430177-5b83f47183284a5484ad04221995c214d8865607
       - run: scripts/fetch-corpora.sh
       - name: Install scip-python 0.6.8
         run: |

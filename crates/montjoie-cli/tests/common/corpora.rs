@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 pub const OLIFANT_COMMIT: &str = "ea15e113f825e8219918bd155ea30e1372ee0e2f";
 pub const HTTPX_COMMIT: &str = "26d48e0634e6ee9cdc0533996db289ce4b430177";
+/// This repository's own history, cloned from the checkout the script runs in.
+pub const MONTJOIE_COMMIT: &str = "5b83f47183284a5484ad04221995c214d8865607";
 
 /// Regenerate an expected file instead of comparing: `MONTJOIE_BLESS=1` (exactly `1`).
 pub const BLESS: &str = "MONTJOIE_BLESS";
