@@ -408,3 +408,135 @@ fn files_and_tests_are_the_language_s() {
     assert_eq!(lang("target/debug/build/out.rs"), None);
     assert_eq!(rs().test_paths(), ["tests/", "benches/"]);
 }
+
+/// The definitions whose `shape` differs between `a` and `b`, which must have the same
+/// definitions; the module is `""`.
+fn moved(a: &str, b: &str) -> Vec<String> {
+    let (a, b) = (
+        analyze(rs(), a.as_bytes()).defs,
+        analyze(rs(), b.as_bytes()).defs,
+    );
+    let names = |defs: &[montjoie_lang::Definition]| -> Vec<String> {
+        defs.iter().map(|d| d.name.clone()).collect()
+    };
+    assert_eq!(names(&a), names(&b));
+    a.iter()
+        .zip(&b)
+        .filter(|(x, y)| x.shape != y.shape)
+        .map(|(x, _)| x.name.clone())
+        .collect()
+}
+
+/// Each definition of `src` with its first and last line.
+fn spans(src: &str) -> Vec<(String, u32, u32)> {
+    analyze(rs(), src.as_bytes())
+        .defs
+        .into_iter()
+        .map(|d| (d.name, d.start_line, d.end_line))
+        .collect()
+}
+
+fn owned(v: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
+    v.iter().map(|&(n, a, b)| (n.to_string(), a, b)).collect()
+}
+
+#[test]
+fn an_attribute_is_in_its_item_s_hash() {
+    assert_eq!(
+        moved("#[cfg(unix)]\nfn f() {}\n", "#[cfg(windows)]\nfn f() {}\n"),
+        ["f"]
+    );
+    assert_eq!(
+        moved("#[cfg(unix)] fn f() {}\n", "#[cfg(windows)] fn f() {}\n"),
+        ["f"]
+    );
+}
+
+#[test]
+fn an_attribute_starts_its_item() {
+    let src = "fn a() {}\n#[cfg(unix)]\n/// Doc.\n#[inline]\nfn f() {}\n";
+    assert_eq!(spans(src), owned(&[("", 1, 5), ("a", 1, 1), ("f", 2, 5)]));
+    // Both attributes join, the one past the doc comment and the one before it.
+    let cold = "fn a() {}\n#[cfg(unix)]\n/// Doc.\n#[cold]\nfn f() {}\n";
+    assert_eq!(moved(src, cold), ["f"]);
+    let windows = "fn a() {}\n#[cfg(windows)]\n/// Doc.\n#[inline]\nfn f() {}\n";
+    assert_eq!(moved(src, windows), ["f"]);
+}
+
+#[test]
+fn a_derive_is_in_the_type_s_hash() {
+    assert_eq!(
+        moved(
+            "#[derive(Debug)]\nstruct S;\n",
+            "#[derive(Clone)]\nstruct S;\n"
+        ),
+        ["S"]
+    );
+    assert_eq!(spans("#[derive(Debug)]\nstruct S;\n")[1].1, 1);
+}
+
+#[test]
+fn an_attribute_on_an_impl_an_inline_module_or_a_method_is_in_its_hash() {
+    let block = |a: &str| format!("#[cfg({a})]\nimpl S {{\n    fn m() {{}}\n}}\n");
+    assert_eq!(moved(&block("unix"), &block("windows")), ["impl S"]);
+    assert_eq!(
+        spans(&block("unix")),
+        owned(&[("", 1, 4), ("impl S", 1, 4), ("impl S.m", 3, 3)])
+    );
+    let module = |a: &str| format!("#[cfg({a})]\nmod t {{\n    fn x() {{}}\n}}\n");
+    assert_eq!(moved(&module("test"), &module("unix")), ["t"]);
+    assert_eq!(spans(&module("test"))[1], ("t".to_string(), 1, 4));
+    let method = |a: &str| format!("impl S {{\n    fn n() {{}}\n    #[{a}]\n    fn m() {{}}\n}}\n");
+    assert_eq!(moved(&method("inline"), &method("cold")), ["impl S.m"]);
+    assert_eq!(
+        spans(&method("inline")),
+        owned(&[
+            ("", 1, 5),
+            ("impl S", 1, 5),
+            ("impl S.n", 2, 2),
+            ("impl S.m", 3, 4)
+        ])
+    );
+    let required = |a: &str| format!("trait T {{\n    #[{a}]\n    fn m();\n}}\n");
+    assert_eq!(
+        moved(&required("must_use"), &required("deprecated")),
+        ["T.m"]
+    );
+    // At any depth.
+    let deep = |a: &str| {
+        format!("mod t {{\n    impl S {{\n        #[{a}]\n        fn m() {{}}\n    }}\n}}\n")
+    };
+    assert_eq!(moved(&deep("test"), &deep("inline")), ["t.impl S.m"]);
+}
+
+#[test]
+fn cfg_variants_are_two_definitions() {
+    let unix = "#[cfg(unix)]\nfn f() {}\n";
+    let windows = "#[cfg(windows)]\nfn f() {}\n";
+    let src = format!("{unix}{windows}");
+    assert_eq!(
+        spans(&src),
+        owned(&[("", 1, 4), ("f", 1, 2), ("f#2", 3, 4)])
+    );
+    let defs = analyze(rs(), src.as_bytes()).defs;
+    let alone = |s: &str| analyze(rs(), s.as_bytes()).defs[1].shape;
+    assert_eq!(defs[1].shape, alone(unix));
+    assert_eq!(defs[2].shape, alone(windows));
+    assert_ne!(defs[1].shape, defs[2].shape);
+}
+
+#[test]
+fn an_attribute_with_nothing_after_it_stays_in_the_module() {
+    // Before a macro call, which breaks the join.
+    let call = |a: &str| format!("#[{a}]\nm!();\nfn g() {{}}\n");
+    assert_eq!(moved(&call("a"), &call("b")), [""]);
+    assert_eq!(spans(&call("a"))[1], ("g".to_string(), 3, 3));
+    // At the end of the file.
+    let end = |a: &str| format!("fn g() {{}}\n#[{a}]\n");
+    assert_eq!(moved(&end("a"), &end("b")), [""]);
+    assert_eq!(spans(&end("a"))[1], ("g".to_string(), 1, 1));
+    // An inner attribute is the module's.
+    let inner = |a: &str| format!("#![allow({a})]\nfn g() {{}}\n");
+    assert_eq!(moved(&inner("dead_code"), &inner("unused")), [""]);
+    assert_eq!(spans(&inner("dead_code"))[1], ("g".to_string(), 2, 2));
+}

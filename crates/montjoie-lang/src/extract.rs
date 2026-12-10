@@ -285,6 +285,9 @@ pub(crate) fn extract<'t>(
     if scan.attachables.any() {
         attach_adjacent(&mut scan, &mut defs, &mut nodes, &own_names, &mut owner)?;
     }
+    if !config.join_next.is_empty() {
+        join_following(&scan, &mut defs, &mut nodes, &mut owner)?;
+    }
 
     Ok(Extraction {
         defs: FileDefs {
@@ -767,6 +770,54 @@ fn attach_adjacent<'t>(
             def.end_line = end_line(last);
             def.partial = def_nodes.nodes.iter().any(|n| n.has_error());
         }
+    }
+    Ok(())
+}
+
+/// Joins to each definition the nodes of a `join_next` kind directly before its first
+/// node among its siblings (see [`LanguageConfig::join_next`]). They are plain nodes of
+/// the definition, not attached ones: they give no name, and the enclosing definition
+/// writes its one `$hole` for the definition at the first of them. "Directly" passes
+/// over comments and other `join_next` nodes; as for attached nodes, only named
+/// siblings are looked at. Each scan stops at the first sibling that is neither, so no
+/// node is looked at more than twice.
+fn join_following<'t>(
+    scan: &Scan<'_, 't>,
+    defs: &mut [Definition],
+    nodes: &mut [DefNodes<'t>],
+    owner: &mut BTreeMap<usize, u32>,
+) -> Result<(), OverBudget> {
+    let (config, ancestry) = (scan.config, scan.ancestry);
+    for i in 1..defs.len() {
+        let Some(&first) = nodes[i].nodes.first() else {
+            continue;
+        };
+        let mut run = Vec::new();
+        let mut at = ancestry.prev_kept(first, config);
+        while let Some(n) = at {
+            scan.meter.tick()?;
+            if owner.contains_key(&n.id()) || !config.join_next.iter().any(|k| k == n.kind()) {
+                break;
+            }
+            run.push(n);
+            at = ancestry.prev_kept(n, config);
+        }
+        if run.is_empty() {
+            continue;
+        }
+        let index = to_u32(i);
+        for n in &run {
+            owner.insert(n.id(), index);
+        }
+        let def_nodes = &mut nodes[i];
+        run.reverse();
+        run.append(&mut def_nodes.nodes);
+        def_nodes.nodes = run;
+        let def = &mut defs[i];
+        let first = def_nodes.nodes[0];
+        def.start_byte = to_u32(first.start_byte());
+        def.start_line = to_u32(first.start_position().row + 1);
+        def.partial = def_nodes.nodes.iter().any(|n| n.has_error());
     }
     Ok(())
 }

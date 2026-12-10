@@ -139,6 +139,16 @@ pub struct LanguageConfig {
     /// to no definition of its name stays where it is.
     #[serde(default)]
     pub attach: Vec<Attach>,
+    /// Node kinds that join the definition after them. A node of one of these kinds
+    /// among the members of the module or a container becomes one of the nodes of the
+    /// next definition under the same parent, when only comments and other such nodes
+    /// lie between: it is in that definition's hashes and span, and not in the content
+    /// around it. Any other named node between breaks the join (anonymous tokens are
+    /// passed over, as for `attach`), and a node with no definition after it stays where
+    /// it is. For a node that names nothing, such as an annotation written above what it
+    /// annotates.
+    #[serde(default)]
+    pub join_next: Vec<String>,
     /// Node kinds that hold a dotted name made of identifier-kind children, such as a
     /// module name: a module rename rewrites such a node as a whole. Needs `module_path`,
     /// whose separator is the token between the components.
@@ -335,6 +345,44 @@ mod tests {
     #[should_panic(expected = "merge_adjacent: tags.scm captures no definition.method")]
     fn merge_adjacent_is_checked_against_the_tags_query() {
         with("merge_adjacent", r#"["method"]"#);
+    }
+
+    /// The language of `with`'s defaults with `join_next` set to `kinds`.
+    fn joining(kinds: &str) -> Language {
+        let config = format!(
+            "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n\
+             identifiers = [\"identifier\"]\ncomments = [\"comment\"]\n\
+             containers = [\"class\"]\ntransparent = [\"module\", \"block\"]\n\
+             widen_to = []\nmerge_adjacent = []\nkeep_name = []\njoin_next = {kinds}\n"
+        );
+        for_test("synthetic", TEST_GRAMMAR, &config, TAGS)
+    }
+
+    #[test]
+    fn join_next_with_a_kind_of_the_grammar_builds() {
+        joining(r#"["decorator"]"#);
+    }
+
+    #[test]
+    #[should_panic(expected = "join_next: the grammar has no node kind \"decoratr\"")]
+    fn an_unknown_join_next_kind_is_refused() {
+        joining(r#"["decoratr"]"#);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "languages/synthetic/language.toml: join_next: \"block\" is transparent"
+    )]
+    fn a_transparent_join_next_kind_is_refused() {
+        joining(r#"["block"]"#);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "languages/synthetic/language.toml: join_next: \"comment\" is a comment"
+    )]
+    fn a_comment_join_next_kind_is_refused() {
+        joining(r#"["comment"]"#);
     }
 
     #[test]

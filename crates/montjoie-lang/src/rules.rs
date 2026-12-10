@@ -313,12 +313,32 @@ pub(crate) fn check_config(
             );
         }
     }
+    check_join_next(name, grammar, config);
     check_module_path(name, grammar, config);
     assert!(
         config.name_prefixes.iter().all(|p| !p.is_empty()),
         "languages/{name}/language.toml: name_prefixes: a prefix is empty"
     );
     check_rules(name, grammar, &config.rules);
+}
+
+/// Panics if a `join_next` kind is not a node kind of the grammar, or is transparent or
+/// a comment kind, as an `attach` kind is checked.
+fn check_join_next(name: &str, grammar: &tree_sitter::Language, config: &LanguageConfig) {
+    for kind in &config.join_next {
+        check_node_kind(name, "join_next", grammar, kind);
+        // A transparent node can hold definitions, which must stay members of the
+        // container, not become part of another definition.
+        assert!(
+            !config.transparent.contains(kind),
+            "languages/{name}/language.toml: join_next: {kind:?} is transparent"
+        );
+        // Comments are passed over on the way to the definition, so one would never join.
+        assert!(
+            !config.comments.contains(kind),
+            "languages/{name}/language.toml: join_next: {kind:?} is a comment"
+        );
+    }
 }
 
 /// Panics if `qualified` is given without `module_path`, whose separator is the token

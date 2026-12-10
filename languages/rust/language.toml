@@ -14,6 +14,10 @@ merge_adjacent = []
 # An impl block's header is in its hash, as a Haskell instance's is: its generic
 # parameters, bounds, `where` clause and `unsafe` change what it does.
 keep_name = ["impl"]
+# An outer attribute (`#[cfg(unix)]`, `#[derive(Debug)]`, `#[test]`) is a sibling of the
+# item it sits on: it joins that item, so it is in the item's hash and not the module's.
+# An inner attribute (`#![...]`) is another kind and stays where it is.
+join_next = ["attribute_item"]
 top_level_only = []
 # Only equal names are evidence that one definition carries on another.
 name_prefixes = []

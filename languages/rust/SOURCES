@@ -21,3 +21,8 @@ Known extraction limits of tags.scm and the generic extractor:
   a comma, does not change the name.
 - A comment inside an impl header's trait or type (`impl Foo<// note` newline `T>`)
   is part of its name, because the name is the parts' text.
+- An outer attribute joins the item after it (comments and other attributes may lie
+  between). One with anything else after it (a macro call, a `use`, an `extern`
+  block, nothing) stays in the content of the module or container around it, so a
+  change to it is a change to that module or container. An inner attribute
+  (`#![...]`) always stays there.
