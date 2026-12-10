@@ -14,9 +14,11 @@
 //! Then a second round (design 9.1, 9.2), run whether or not any name had a vote: a
 //! definition deleted and one created under the same name, each the only one of that
 //! name left without a link on its side, neither a module nor a container, of the same
-//! kind, are linked as a guess when pass 3's score for them is at least [`NAME_FLOOR`].
-//! A definition's name here is its own name without its ordinal and without the
-//! prefixes its language ignores (`montjoie_lang::bare_name`).
+//! kind, are linked as a guess when pass 3's score for them is at least [`NAME_FLOOR`],
+//! unless each sits directly in a container, neither container has a link, and the two
+//! containers' names differ. A definition's name here, and a container's, is its own
+//! name without its ordinal and without the prefixes its language ignores
+//! (`montjoie_lang::bare_name`).
 //!
 //! [`referenced_floor`]: crate::params::referenced_floor
 
@@ -930,6 +932,82 @@ mod tests {
             ("Keeper.run", "Loader.run"),
             ("Keeper", "Loader"),
             (true, false),
+        );
+        assert_eq!(link, Some((n, Some(score))));
+    }
+
+    #[test]
+    fn a_method_moved_into_a_linked_class_is_linked_by_its_name_as_before() {
+        // `Loader` is deleted with its `run`; `Keeper` stays and gains a `run`.
+        let (run_old, run_new) = (run(READ_OLD), run(READ_NEW));
+        let close = "def close(self):\n    self.handle.close()\n    self.handle = None\n    self.done = True\n";
+        let kept = class(&[], "Keeper", &[close, OPEN]);
+        let old_src = class(&[], "Loader", &[&run_old, SEND]);
+        let new_src = class(&[], "Keeper", &[close, OPEN, &run_new]);
+        let (old, new) = (
+            [("a.py", kept.as_str()), ("b.py", old_src.as_str())],
+            [("a.py", new_src.as_str())],
+        );
+        with_state(&old, &new, |st| {
+            let link = st.new_link(find(st, false, "Keeper")).expect("kept");
+            assert_eq!(link.other, find(st, true, "Keeper"));
+        });
+        let (score, link, n, _) = methods_pass(
+            &old,
+            &new,
+            ("Loader.run", "Keeper.run"),
+            ("Loader", "Keeper"),
+            (false, true),
+        );
+        assert_eq!(link, Some((n, Some(score))));
+    }
+
+    #[test]
+    fn a_class_linked_as_a_guess_counts_as_linked() {
+        // `Keeper` is renamed `Holder` and loses `run`, and an earlier pass links the
+        // two as a guess; `Loader`, created, has a `run`.
+        let (run_old, run_new) = (run(READ_OLD), run(READ_NEW));
+        let close = "def close(self):\n    self.handle.close()\n    self.handle = None\n    self.done = True\n";
+        let old_src = class(&[], "Keeper", &[close, OPEN, &run_old]);
+        let renamed = class(&[], "Holder", &[close, OPEN]);
+        let new_src = class(&[], "Loader", &[&run_new, SEND]);
+        let (old, new) = (
+            [("a.py", old_src.as_str())],
+            [("a.py", renamed.as_str()), ("b.py", new_src.as_str())],
+        );
+        with_state(&old, &new, |st| {
+            let link = st.old_link(find(st, true, "Keeper")).expect("linked");
+            assert_eq!(link.other, find(st, false, "Holder"));
+            assert!(link.guess.is_some(), "linked as a guess");
+        });
+        let (score, link, n, _) = methods_pass(
+            &old,
+            &new,
+            ("Keeper.run", "Loader.run"),
+            ("Keeper", "Loader"),
+            (true, false),
+        );
+        assert_eq!(link, Some((n, Some(score))));
+    }
+
+    #[test]
+    fn a_container_s_ordinal_is_ignored() {
+        // Two classes `Reader` in one file: the second is `Reader#2`. Its `run` and
+        // that of a created `Reader` elsewhere are linked.
+        let (run_old, run_new) = (run(READ_OLD), run(READ_NEW));
+        let old_src = format!(
+            "{}\n{}",
+            class(&[], "Reader", &[OPEN]),
+            class(&[], "Reader", &[&run_old])
+        );
+        let new_src = class(&[], "Reader", &[&run_new, SEND]);
+        let (old, new) = ([("a.py", old_src.as_str())], [("b.py", new_src.as_str())]);
+        let (score, link, n, _) = methods_pass(
+            &old,
+            &new,
+            ("Reader#2.run", "Reader.run"),
+            ("Reader#2", "Reader"),
+            (false, false),
         );
         assert_eq!(link, Some((n, Some(score))));
     }
