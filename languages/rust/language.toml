@@ -1,0 +1,21 @@
+name = "rust"
+files = ["**/*.rs"]
+ignore = ["target"]
+# Comments, identifiers, rules, verbatim and likeness.toml are the next task's: these
+# are plain values so the language loads.
+normalization_version = 1
+identifiers = ["identifier"]
+comments = ["line_comment", "block_comment"]
+containers = ["trait", "impl", "module"]
+# What a file's items sit under, and a trait's, an impl's or an inline module's.
+transparent = ["source_file", "declaration_list"]
+widen_to = []
+merge_adjacent = []
+# An impl block's header is in its hash, as a Haskell instance's is: its generic
+# parameters, bounds, `where` clause and `unsafe` change what it does.
+keep_name = ["impl"]
+top_level_only = []
+# Only equal names are evidence that one definition carries on another.
+name_prefixes = []
+# `mod.rs`, `lib.rs` and `main.rs` name their directory's module.
+module_path = { separator = "::", drop_stems = ["mod", "lib", "main"] }

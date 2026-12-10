@@ -7,7 +7,7 @@ fn python_is_registered() {
             .iter()
             .map(|l| l.name)
             .collect::<Vec<_>>(),
-        ["haskell", "python"]
+        ["haskell", "python", "rust"]
     );
 }
 
@@ -19,6 +19,8 @@ fn paths_map_to_languages() {
     assert_eq!(lang("README.md"), None);
     assert_eq!(lang(".venv/lib/site.py"), None);
     assert_eq!(lang("a/node_modules/b/c.py"), None);
+    assert_eq!(lang("src/main.rs"), Some("rust"));
+    assert_eq!(lang("target/debug/build/x/out/gen.rs"), None);
 }
 
 #[test]

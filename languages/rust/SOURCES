@@ -1,0 +1,15 @@
+tags.scm
+  Montjoie's own, not copied: tree-sitter-rust ships a tags.scm, but it names
+  methods, impl blocks and modules otherwise than the addresses here need.
+
+Grammar: tree-sitter-rust 0.24.2, revision e2bee853694a1d3e0f6ef308fe3674542fec95d7,
+  licence MIT (https://github.com/tree-sitter/tree-sitter-rust). No file of it is
+  copied into this directory.
+Crate used: tree-sitter-rust 0.24.2 with tree-sitter 0.27 (loads without pinning;
+  language ABI 15).
+
+Known extraction limits of tags.scm and the generic extractor:
+- Items inside a function body, an `extern` block or a macro call are not
+  definitions: they are part of what holds them.
+- A negative implementation, `impl !Sync for Foo`, is named `impl ! Sync for Foo`:
+  the `!` is a node of its own, and the parts of a name are joined with spaces.

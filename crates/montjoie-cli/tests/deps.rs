@@ -1366,7 +1366,8 @@ fn doctor_says_which_way_the_indexer_was_found() {
              python: scip-python found at {} (by MONTJOIE_SCIP_PYTHON), version fake 1.0 \
              (setup installs 0.6.8)\n\
              \x20 setup's copy: installed in {}\n\
-             \x20 node: found at /bin/sh\n",
+             \x20 node: found at /bin/sh\n\
+             rust: no indexer\n",
             fake.display(),
             folder.display()
         )
@@ -1386,7 +1387,8 @@ fn doctor_says_which_way_the_indexer_was_found() {
             "haskell: no indexer\n\
              python: scip-python found at {} (installed by setup), version 0.6.8\n\
              \x20 setup's copy: installed in {}\n\
-             \x20 node: found at /bin/sh\n",
+             \x20 node: found at /bin/sh\n\
+             rust: no indexer\n",
             copy.display(),
             folder.display()
         )
@@ -1401,7 +1403,8 @@ fn doctor_says_which_way_the_indexer_was_found() {
             "haskell: no indexer\n\
              python: scip-python found at {} (on PATH), version 0.6.8\n\
              \x20 setup's copy: not installed, would be in {}\n\
-             \x20 node: found at /bin/sh\n",
+             \x20 node: found at /bin/sh\n\
+             rust: no indexer\n",
             p.bin.join("scip-python").display(),
             folder.display()
         )
@@ -1453,7 +1456,8 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
             "haskell: no indexer\n\
              python: scip-python unavailable: scip-python is not installed\n\
              \x20 setup's copy: not installed, would be in {}\n\
-             \x20 node: not found\n",
+             \x20 node: not found\n\
+             rust: no indexer\n",
             folder.display()
         )
     );
@@ -1482,7 +1486,8 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
             "haskell: no indexer\n\
              python: scip-python unavailable: node was not found\n\
              \x20 setup's copy: installed in {}\n\
-             \x20 node: not found\n",
+             \x20 node: not found\n\
+             rust: no indexer\n",
             folder.display()
         )
     );
@@ -1541,7 +1546,8 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         "haskell: no indexer\n\
          python: scip-python unavailable: scip-python was not found\n\
          \x20 setup's copy: no folder to look in; set MONTJOIE_HOME\n\
-         \x20 node: found at /bin/sh\n"
+         \x20 node: found at /bin/sh\n\
+         rust: no indexer\n"
     );
     cmd.arg("--json");
     let v: Value = serde_json::from_str(
@@ -1578,7 +1584,10 @@ fn doctor_json_matches_the_contract() {
                   "found": fake.display().to_string(), "found_by": "variable",
                   "version": "fake 1.0", "pinned": "0.6.8", "reason": null,
                   "setup": { "folder": p.folder().display().to_string(), "installed": false },
-                  "helpers": [{ "program": "node", "found": "/bin/sh" }] }
+                  "helpers": [{ "program": "node", "found": "/bin/sh" }] },
+                { "language": "rust", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null }
             ]
         })
     );

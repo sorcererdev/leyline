@@ -137,6 +137,19 @@ const ENTRIES: &[(&str, Entry)] = &[
             tests_toml: Some(include_str!("../../../languages/python/tests.toml")),
         },
     ),
+    (
+        "rust",
+        Entry {
+            grammar: || tree_sitter_rust::LANGUAGE.into(),
+            config_toml: include_str!("../../../languages/rust/language.toml"),
+            tags_scm: include_str!("../../../languages/rust/tags.scm"),
+            deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
+            likeness_toml: None,
+            tests_toml: Some(include_str!("../../../languages/rust/tests.toml")),
+        },
+    ),
 ];
 
 /// The data files of one language, as they were read.
