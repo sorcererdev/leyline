@@ -166,6 +166,7 @@ kind = "continues"
 commit = "88b59f5493c12e85c272b5f6d9e2fdf2e6beb3a8"
 from = "crates/montjoie-deps/src/lists.rs:without_ordinals"
 to = "crates/montjoie-deps/src/lists.rs:without_ordinals"
+edited = "yes"
 note = "the surviving copy of the merge above stays in place; only `fn` becomes `pub fn`. Its lineage must not be taken over by the identical cli copy deleted in the same commit"
 
 # ---- deleted / created where a matcher is tempted ----

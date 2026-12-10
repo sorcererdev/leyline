@@ -3,7 +3,10 @@
 Design, 8 December 2026. Status: **approved by the owner on 9 December 2026**, after a
 builder check that day (see "After the builder check"). The choices under Decisions
 were made by the owner on 8 December. It is built after the change to the name round
-(`docs/design/2026-12-09-name-round-containers.md`); its plan is not yet written.
+(`docs/design/2026-12-09-name-round-containers.md`). Built on 9 and 10 December: the plan
+is `docs/plans/2026-12-09-rust-definitions-and-history.md` and the result, with what
+the build amended here, is `docs/plans/2026-12-09-rust-definitions-and-history-outcome.md`
+(see "After the build" at the end).
 
 ## Why
 
@@ -162,7 +165,8 @@ Each is the designer's, and the owner's to reverse.
    is used for tuning, so the guard that keeps a held-out half unread is not needed; if
    the harness insists on a tuning file, the builder changes the harness, not the facts.
 4. **The key is judged on the matcher as it is on `main` since 9 December,** with the
-   round that links by name (`EVENTS_VERSION` 6). The outcome says which links in the
+   round that links by name (`EVENTS_VERSION` 6; 7 since the name round asks about
+   containers, which is what was measured). The outcome says which links in the
    key were made by that round.
 5. **The new keys of language data, for Rust:** `name_prefixes` is empty, so only
    equal names are evidence; `top_level_only` is empty; `transparent` holds what a
@@ -183,3 +187,29 @@ Each is the designer's, and the owner's to reverse.
    such as `crate::a::X` is not a name the engine can rewrite, so a function that
    imports from a renamed file is reported as edited. Stated in the outcome as a known
    limit; done in step two, where the indexer resolves paths.
+
+## After the build, 10 December 2026
+
+The result is `docs/plans/2026-12-09-rust-definitions-and-history-outcome.md`. What the
+build changed in this document:
+
+- **The bar of decision 3 was missed by one fact:** 29 of 33 right and no link wrong.
+  The four misses are a definition renamed and rewritten in one commit, under the
+  matcher's threshold. The matcher was not changed.
+- **Call 2, the formatter:** no `use` line is reordered in a corpus that is already
+  formatted. The list holds trailing commas (about four in five) and braces put around
+  a match arm or a closure body, and it covers 59 percent of the corpus's definitions.
+  No rule was built for either.
+- **Call 3, the corpus:** the facts are committed as a held-out file with no tuning
+  file, and the harness was changed to allow that.
+- **Call 5:** the key that joins an attribute to its definition is `join_next`.
+- **The owner's decision 2** said a function that imports from a renamed file is
+  reported as edited. Measured: the importing file is reported under "references
+  updated"; a function that only calls the imported name is not reported; only a
+  function whose own body writes the path is reported as body changed.
+- **Rulings that stood,** each the owner's to reverse: an inline `mod` is a definition
+  of kind `module`; an `impl`'s name depends on spacing inside its brackets; a string
+  literal's text is kept as written, so a string is not a value in `dupes`' frame;
+  whitespace between a macro call's tokens is layout; Rust ignores no directory, where
+  the plan said it ignores `target`.
+- **Known limits added** to the three listed above are in the outcome.

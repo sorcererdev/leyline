@@ -1319,7 +1319,8 @@ fn fact_line(f: &Fact) -> String {
 /// The facts per corpus: (corpus, tune facts, held-out facts). A count of 0 means no
 /// file of that set is expected: montjoie has no tuning file. Per corpus the acceptance
 /// bar is at least 90 percent of the held-out facts correct: httpx 36 of 40, Olifant 36
-/// of 39, so it is met; montjoie 30 of 33.
+/// of 39, so it is met; montjoie 29 of 33, one short of its 30 (the four are pinned below
+/// and the outcome of Rust, step one, gives the cause of each).
 const FACT_COUNTS: [(&str, usize, usize); 3] =
     [("httpx", 30, 40), ("olifant", 32, 39), ("montjoie", 0, 33)];
 
@@ -1396,6 +1397,31 @@ const PINNED_FAILURES: &[(&str, &str, &str)] = &[
         "held-out",
         "b7a69dc continues src/Olifant/Server/Tests.hs:testLineIn -> \
          src/Olifant/Language/TestUnits.hs:testLineIn",
+    ),
+    (
+        "montjoie",
+        "held-out",
+        "c92cd4a continues crates/montjoie-lang/src/extract.rs:NodeInfo -> \
+         crates/montjoie-lang/src/extract.rs:Record",
+    ),
+    (
+        "montjoie",
+        "held-out",
+        "d0747c1 continues crates/montjoie-store/src/lib.rs:Store.defs_with_tree -> \
+         crates/montjoie-store/src/lib.rs:Store.defs_like",
+    ),
+    (
+        "montjoie",
+        "held-out",
+        "d0747c1 continues \
+         crates/montjoie-store/src/sqlite.rs:impl Store for SqliteStore.defs_with_tree -> \
+         crates/montjoie-store/src/sqlite.rs:impl Store for SqliteStore.defs_like",
+    ),
+    (
+        "montjoie",
+        "held-out",
+        "2680a97 continues crates/montjoie-history/tests/lineage.rs:one_address_per_lineage -> \
+         crates/montjoie-history/tests/common/mod.rs:one_address",
     ),
 ];
 

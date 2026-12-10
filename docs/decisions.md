@@ -254,6 +254,22 @@ on one file (three defects found on Django 5.1).
   unchanged. Of the judged pairs, 40 are linked and 2 are wrong.
 - The result: `docs/plans/2026-12-09-name-round-containers-outcome.md`.
 
+## After Rust, step one, 10 December 2026
+
+- **Rust is read: definitions and history.** `users`, `uses` and `reach` wait for step
+  two, which needs an indexer. `docs/design/2026-12-08-rust-definitions-and-history.md`.
+- **An `impl` block is a container named by its header as written,** so a method's
+  address is `src/a.rs:impl Display for Foo.fmt`. An item begins at its first
+  attribute.
+- **The key's bar was missed by one:** 29 of 33 facts right on frozen code, none wrong.
+  The four misses are a rename with a rewrite in one commit. The matcher is unchanged;
+  changing it is the owner's decision.
+- **Rust's normalisation is comments and layout only.** Under another line width 59
+  percent of this repository's definitions change hash, from trailing commas and from
+  braces around a match arm or a closure body. Whether either becomes a rule is open.
+- **A new language makes every existing store compute its history again, once.**
+- The result: `docs/plans/2026-12-09-rust-definitions-and-history-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational
