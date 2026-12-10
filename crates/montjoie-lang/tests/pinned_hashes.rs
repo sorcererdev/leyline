@@ -274,6 +274,128 @@ const HASKELL_PINNED: &[Pinned] = &[
     ),
 ];
 
+const RUST: &str = r##"//! The till.
+use std::fmt::{self, Display};
+
+/// The most a sale can be.
+pub const LIMIT: u32 = 10;
+
+/// Ring up a sale.
+pub fn ring(price: u32, qty: u32) -> u32 {
+    price * qty // the sum
+}
+
+#[derive(Debug, Clone)]
+pub struct Till {
+    drawer: u32,
+    label: &'static str,
+}
+
+impl Till {
+    pub fn new(label: &'static str) -> Self {
+        Till { drawer: 0, label }
+    }
+}
+
+impl Display for Till {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.label, self.drawer)?;
+        f.write_str(r#"tab\t "quoted""#)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rings() {
+        assert_eq!(super::ring(2, 3), 0x6);
+    }
+}
+"##;
+
+const RUST_PINNED: &[Pinned] = &[
+    (
+        "",
+        "module",
+        "594897190c331bd257e991de66f47c6328dc31818264fe617662b6ad608d8297",
+        "90bf84ec372ddc28fdd17d35a94ed3c5d9c5fc8fe17698fe4f3571de36581125",
+        "97248ad493a0fd292365b69eea3b1dd1eb4fe6a2d5d8db83049e9d8fae0a8e1a",
+        17,
+    ),
+    (
+        "LIMIT",
+        "constant",
+        "e7b178909d14d5efc8804679ebd832f45a7cde28a11e4ddf0c89bec7dda46123",
+        "0fffbb06d44a7735c6ece627dc587c84421711ba549310f409a8a2fb12a19ce4",
+        "5ab3aa068093f8b564badb30513b4017fae0790be2f473b0922de8f7f5ba1f61",
+        8,
+    ),
+    (
+        "ring",
+        "function",
+        "0c953aa42beda661132a32e3d7e02814186351f32aac207df22da585d4912de1",
+        "18be5777ee64df8830d44814b907adcda99bb9e099b5d0fc3e8f7acac8882a8e",
+        "e6409ff941488cbe82dc637d9f863f08c54ae1c28068c1db67481d3be506ba71",
+        19,
+    ),
+    (
+        "Till",
+        "struct",
+        "e5b3518db49a2854a39000c3526f19723f07bb451ef2e145c2bf2bfbe0c67e79",
+        "06b10c565de5f3f46d2eec6eaf136251fcec4f873769d5d3f2af2f4c57a7bb6f",
+        "83c404f3da0925cf69111fa3dd47d492e4dcb7ad361c18570c230ce81ae0b272",
+        25,
+    ),
+    (
+        "impl Till",
+        "impl",
+        "3eefbfe34f73d7aff7d865b2f3e5b0d4f9897805f442ab9e63dcb76424b1edcf",
+        "84152740362a7d4fc71683f0bff4b2b6e41f9d37edbc9c70312ac574515c4bef",
+        "2c628a20ab7d4e1f09113d8955e098860fbdaa2f34100816e61a2dd370062be0",
+        5,
+    ),
+    (
+        "impl Till.new",
+        "function",
+        "bc2125f7cafa4889b7d1d50489074920e8ad209a3bc5eb8383eb0db63967bff3",
+        "1b6918fd1d6c87fffe2eccfa8b7efad271d4ed8511cc886fe15fea2ac79a6634",
+        "7808e00d4bde58f3089ebef1b352e51cca1d52be10c4fbff1c3ab78445ac7c81",
+        23,
+    ),
+    (
+        "impl Display for Till",
+        "impl",
+        "22e21613c0191a0a85ff1161e05a6ad2d8c51c5f1f300a5adfa5ed6e04201dfe",
+        "797270314b7b8beba626bee761d75cb2c546eeba7d068409466da906458ce3c3",
+        "84e8e9035cc50a7f284a2086cb0e32677fcdd124c666d895e4616d87e285218c",
+        7,
+    ),
+    (
+        "impl Display for Till.fmt",
+        "function",
+        "129810c42a7696bed424a472087ea8231ca2a77763a628d7803c7c6b03d77625",
+        "48cb09c7877db4aa6a283c8130563eb2b138fb3713f9529f3e3b96c0da8875bc",
+        "663ea38be0fc6f2e1ec2a6545260d215052e71bd7f9d21423965968841ba7c37",
+        49,
+    ),
+    (
+        "tests",
+        "module",
+        "dcebf08be4b44a67d4707a3ba0b342212fa47eb0392771b653ba7d5fcfc87fbe",
+        "fdfd9c219e6e4321c026ca1931bc50c5bdf89380652a4c85eef70520c5845b07",
+        "c247468f553fc7923ed97582662a8b7d6f5bcb42adeb10ecc25b5a3db2b02f93",
+        12,
+    ),
+    (
+        "tests.rings",
+        "function",
+        "4fc7eed74b8cad26d4851ab3072be1000de345e854c4631d192a0df1b8d17028",
+        "55d62bc2487af9e964623c2af408bba81726417aaba15c1edcc3fb2f3b8cb7ef",
+        "b726bee121eac27e2e11ba97f6f292d422ab98ecab5811f02942b625b17553d2",
+        25,
+    ),
+];
+
 fn check(language: &str, version: u32, source: &str, pinned: &[Pinned]) {
     let lang = montjoie_lang::by_name(language).unwrap();
     assert_eq!(
@@ -327,4 +449,9 @@ fn python_hashes_are_pinned() {
 #[test]
 fn haskell_hashes_are_pinned() {
     check("haskell", 3, HASKELL, HASKELL_PINNED);
+}
+
+#[test]
+fn rust_hashes_are_pinned() {
+    check("rust", 1, RUST, RUST_PINNED);
 }

@@ -26,3 +26,27 @@ Known extraction limits of tags.scm and the generic extractor:
   block, nothing) stays in the content of the module or container around it, so a
   change to it is a change to that module or container. An inner attribute
   (`#![...]`) always stays there.
+
+Known limits of normalisation (comments and layout only; rows in
+crates/montjoie-lang/tests/rules_rust.rs):
+- No rule drops, unwraps or reorders anything. So a trailing comma rustfmt adds or
+  removes, the order of `use` lines or of the names in one `use`, the order of derives,
+  parentheses that group nothing, and `S { a: a }` against `S { a }` all change a
+  hash, though none changes what the code does.
+- A literal's spelling is its text: `0x10` and `16`, `1_000` and `1000`, `r#"a"#` and
+  `r"a"`, `'\x41'` and `'A'` are one value but hash differently.
+- A string is written as its exact source (the one rule): its prefix (`b`, `c`) is in
+  a token whose kind is `"` whatever its text, so without the rule `"a"`, `b"a"` and
+  `c"a"` would hash the same. A line continuation's skipped whitespace
+  (`"a\` newline `    b"`) is therefore in the hash too, and re-indenting it changes
+  the hash. The walk writes such a node as its source before it looks for a literal,
+  so a string is not marked as a value in the frame: two strings of other contents are
+  other frames (likeness.toml).
+- The whitespace between a macro call's tokens is layout, as everywhere else: the
+  grammar makes each token a node. A macro can still see it, through `stringify!` or a
+  span's source text, so two calls that differ only in it may behave differently.
+- A doc comment is dropped, but `#[doc = "..."]`, which is what rustc makes of it, is
+  an attribute and kept. A doc comment inside a macro call's tokens is passed to the
+  macro as an attribute, and is dropped too.
+- `Self` is a `type_identifier` (an `identifier` before `::`) in this grammar, so the
+  skeleton numbers it as a name; `self`, `super` and `crate` are keywords and are not.

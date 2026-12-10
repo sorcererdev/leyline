@@ -1,11 +1,33 @@
 name = "rust"
 files = ["**/*.rs"]
 ignore = ["target"]
-# Comments, identifiers, rules, verbatim and likeness.toml are the next task's: these
-# are plain values so the language loads.
 normalization_version = 1
-identifiers = ["identifier"]
+# Names: what a rename can change and what the skeleton numbers. Values (`identifier`),
+# types (`type_identifier`), fields and methods after a `.` (`field_identifier`), a
+# field bound by its own name in a pattern (`shorthand_field_identifier`), a primitive
+# type (`primitive_type`: `u8` is a name in the type namespace, and a `struct u8`
+# shadows it, as Python's `int` is an identifier) and a macro's `$x` (`metavariable`).
+# A lifetime or a loop label is a `'` token and an `identifier`. `self`, `super` and
+# `crate` are keywords of their own kinds and are not names. `Self` is a
+# `type_identifier` to this grammar, so it is numbered as one (see SOURCES).
+identifiers = [
+  "identifier",
+  "type_identifier",
+  "field_identifier",
+  "shorthand_field_identifier",
+  "primitive_type",
+  "metavariable",
+]
+# The four doc forms are these two kinds too, with a doc marker and a `doc_comment`
+# child: `///` and `//!` are line comments, `/** */` and `/*! */` block comments. All
+# are dropped, as Python's docstrings are. `#[doc = "..."]` is an attribute and kept.
 comments = ["line_comment", "block_comment"]
+# Whitespace inside a raw string is its contents. The grammar covers a raw string's
+# contents with a `string_content` leaf, and a string's with `string_content` and
+# `escape_sequence` leaves, so no whitespace of theirs is text between nodes today;
+# listing the raw string keeps it so if a scanner ever leaves some uncovered. A string
+# is written as its source by the rule below, and a char is one leaf.
+verbatim = ["raw_string_literal"]
 containers = ["trait", "impl", "module"]
 # What a file's items sit under, and a trait's, an impl's or an inline module's.
 transparent = ["source_file", "declaration_list"]
@@ -23,3 +45,16 @@ top_level_only = []
 name_prefixes = []
 # `mod.rs`, `lib.rs` and `main.rs` name their directory's module.
 module_path = { separator = "::", drop_stems = ["mod", "lib", "main"] }
+
+# Normalisation is comments and layout only (the design's call): no rule drops, unwraps
+# or reorders anything. Node kinds are those of tree-sitter-rust 0.24.2. Each choice is
+# guarded by DIFFERENT rows in crates/montjoie-lang/tests/rules_rust.rs.
+#
+# A string's prefix is in its opening token, whose kind is `"` whatever its text: `"a"`,
+# `b"a"` and `c"a"` have one tree. A string is written as its exact source, so the
+# prefix, and every character of its contents, is in the hash. Its contents are leaves
+# anyway; a raw string's prefix and hashes are text no child covers, and are written.
+[[rules]]
+kind = "source"
+node = "string_literal"
+with_token = '"'

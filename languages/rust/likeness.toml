@@ -1,0 +1,34 @@
+# What a literal is, for the frame: a node of a listed kind is one value, written as a
+# mark naming its kind. Node kinds are those of tree-sitter-rust 0.24.2. Each kind is
+# its own mark: an integer is not a float, a char is not a string.
+#
+# A suffix (`1u8`, `1.5f32`) and a spelling (`0x10`) are part of the literal's text, so
+# of its one value. A negative number is a `-` and a literal, as in an expression. A
+# byte string and a C string are `string_literal`s, a raw byte string a
+# `raw_string_literal`, a byte char a `char_literal`: the prefix is in the literal's
+# text, not its kind. `true` and `false` are a `boolean_literal`. A literal inside a
+# macro call's tokens is the same node and the same mark.
+#
+# A `string_literal` is written as its exact source by a rule of language.toml (its
+# prefix is in a token whose kind is `"` whatever its text), and the walk writes such a
+# node as its source before it looks for a literal: so a string is not marked in the
+# frame, and two strings of other contents are other frames. Listing it costs nothing
+# and marks it once the walk lets a literal go first.
+
+[[literals]]
+node = "integer_literal"
+
+[[literals]]
+node = "float_literal"
+
+[[literals]]
+node = "string_literal"
+
+[[literals]]
+node = "raw_string_literal"
+
+[[literals]]
+node = "char_literal"
+
+[[literals]]
+node = "boolean_literal"
