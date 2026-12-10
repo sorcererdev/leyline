@@ -13,3 +13,11 @@ Known extraction limits of tags.scm and the generic extractor:
   definitions: they are part of what holds them.
 - A negative implementation, `impl !Sync for Foo`, is named `impl ! Sync for Foo`:
   the `!` is a node of its own, and the parts of a name are joined with spaces.
+- An impl's name is its header's parts as written, with each run of whitespace made
+  one space; whitespace is not removed. So a header rewrapped inside its brackets is
+  another name: `impl Into<Vec<(K, V)>> for Map<K, V>` wrapped as rustfmt wraps it,
+  with a line break after `Into<` and a trailing comma, is named
+  `impl Into< Vec<(K, V)>, > for Map<K, V>`. A line break between the parts, or after
+  a comma, does not change the name.
+- A comment inside an impl header's trait or type (`impl Foo<// note` newline `T>`)
+  is part of its name, because the name is the parts' text.

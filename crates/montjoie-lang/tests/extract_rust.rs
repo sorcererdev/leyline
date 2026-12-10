@@ -95,10 +95,11 @@ impl !Sync for Foo {}
     );
 }
 
-/// The name joins the header's parts with single spaces, however the header is laid
-/// out; within a part, whitespace is collapsed to one space.
+/// The name joins the header's parts with single spaces, however they are laid out:
+/// a line break or a run of spaces between two parts, or between two words of a part
+/// (after a comma), is one space.
 #[test]
-fn an_impl_header_s_layout_is_not_its_name() {
+fn breaks_between_an_impl_header_s_parts_are_not_its_name() {
     let src = "impl<K, V>\n    Into<Vec<(K,   V)>>\n    for\n    Map<K,\n V>\n{}\n";
     assert_eq!(
         listed(src),
@@ -106,6 +107,114 @@ fn an_impl_header_s_layout_is_not_its_name() {
             ("", "module"),
             ("impl Into<Vec<(K, V)>> for Map<K, V>", "impl")
         ])
+    );
+}
+
+/// A known limit: a header rewrapped inside its brackets is another name. Whitespace is
+/// collapsed, not removed, so a line break beside `<`, `>` or `(`, and rustfmt's trailing
+/// comma, stay in the name. This is the header above as rustfmt wraps it.
+#[test]
+fn a_header_rewrapped_inside_its_brackets_is_another_name() {
+    let src = "impl<K, V> Into<\n    Vec<(K, V)>,\n> for Map<K, V>\n{}\n";
+    assert_eq!(
+        listed(src),
+        rows(&[
+            ("", "module"),
+            ("impl Into< Vec<(K, V)>, > for Map<K, V>", "impl")
+        ])
+    );
+}
+
+/// Visibility and a function's qualifiers are not in its name.
+#[test]
+fn visibility_and_qualifiers_are_not_in_the_name() {
+    let src = "\
+pub(crate) struct Point;
+pub(super) fn shared() {}
+pub(crate) mod inner {
+    pub(in crate::inner) fn deep() {}
+}
+async fn fetch() {}
+const fn square(x: u32) -> u32 { x * x }
+unsafe fn raw() {}
+extern \"C\" fn callback() {}
+pub async unsafe fn all_of_them() {}
+";
+    assert!(
+        analyze(rs(), src.as_bytes())
+            .defs
+            .iter()
+            .all(|d| !d.partial)
+    );
+    assert_eq!(
+        listed(src),
+        rows(&[
+            ("", "module"),
+            ("Point", "struct"),
+            ("shared", "function"),
+            ("inner", "module"),
+            ("inner.deep", "function"),
+            ("fetch", "function"),
+            ("square", "function"),
+            ("raw", "function"),
+            ("callback", "function"),
+            ("all_of_them", "function"),
+        ])
+    );
+}
+
+/// The functions an `extern` block declares are not definitions: they are part of the
+/// module.
+#[test]
+fn an_extern_block_s_functions_are_not_definitions() {
+    let src =
+        "extern \"C\" {\n    fn abs(x: i32) -> i32;\n    static errno: i32;\n}\nfn after() {}\n";
+    assert!(
+        analyze(rs(), src.as_bytes())
+            .defs
+            .iter()
+            .all(|d| !d.partial)
+    );
+    assert_eq!(listed(src), rows(&[("", "module"), ("after", "function")]));
+}
+
+#[test]
+fn an_impl_for_a_reference_a_tuple_a_trait_object_or_a_path() {
+    let src = "\
+impl<'a, T> Shape for &'a T {}
+impl<A, B> Shape for (A, B) {}
+impl dyn Shape {}
+impl fmt::Display for a::b::Foo {
+    fn fmt(&self) {}
+}
+";
+    assert!(
+        analyze(rs(), src.as_bytes())
+            .defs
+            .iter()
+            .all(|d| !d.partial)
+    );
+    assert_eq!(
+        listed(src),
+        rows(&[
+            ("", "module"),
+            ("impl Shape for &'a T", "impl"),
+            ("impl Shape for (A, B)", "impl"),
+            ("impl dyn Shape", "impl"),
+            ("impl fmt::Display for a::b::Foo", "impl"),
+            ("impl fmt::Display for a::b::Foo.fmt", "function"),
+        ])
+    );
+}
+
+/// `const _` (an unnamed constant, evaluated for its checks) is named `_`, and two of
+/// them in one file are numbered as any two definitions of one name are.
+#[test]
+fn unnamed_constants_are_numbered() {
+    let src = "const _: () = assert!(1 < 2);\nconst _: () = assert!(2 < 3);\n";
+    assert_eq!(
+        listed(src),
+        rows(&[("", "module"), ("_", "constant"), ("_#2", "constant")])
     );
 }
 
