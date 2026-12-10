@@ -146,7 +146,7 @@ const ENTRIES: &[(&str, Entry)] = &[
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
-            likeness_toml: None,
+            likeness_toml: Some(include_str!("../../../languages/rust/likeness.toml")),
             tests_toml: Some(include_str!("../../../languages/rust/tests.toml")),
         },
     ),

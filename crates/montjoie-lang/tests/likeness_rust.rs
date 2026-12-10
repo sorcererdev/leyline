@@ -1,26 +1,11 @@
 //! Rust's frame: the same but for names and values. Each row is a definition name and
-//! source, then another name and source.
-//!
-//! The language is built here from its data files, `likeness.toml` included: the
-//! registry's entry for Rust does not load a `likeness.toml` yet.
+//! source, then another name and source. The language is the registered one, so these
+//! rows fail if the registry does not load `languages/rust/likeness.toml`.
 
-use std::sync::OnceLock;
-
-use montjoie_lang::{
-    Budget, Hash, Language, LikenessText, analyze, for_test, likeness_text, parse_file,
-};
+use montjoie_lang::{Budget, Hash, Language, LikenessText, analyze, likeness_text, parse_file};
 
 fn rs() -> &'static Language {
-    static RS: OnceLock<Language> = OnceLock::new();
-    RS.get_or_init(|| {
-        for_test(
-            "rust",
-            "rust",
-            include_str!("../../../languages/rust/language.toml"),
-            include_str!("../../../languages/rust/tags.scm"),
-        )
-        .with_likeness(include_str!("../../../languages/rust/likeness.toml"))
-    })
+    montjoie_lang::by_name("rust").unwrap()
 }
 
 /// The frame hash of definition `name` in `src`, and its frame text.
