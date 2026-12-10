@@ -1,0 +1,635 @@
+//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
+//! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `doctor` and `setup`.
+
+mod answer;
+mod defs;
+mod deps;
+mod diff;
+mod doctor;
+mod dupes;
+mod history_questions;
+mod index;
+mod lineage;
+mod question;
+mod render;
+mod setup;
+mod show;
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Args, Parser, Subcommand};
+use sorcerer_leyline_history::{
+    CommitId, DefAt, Error, IgnoreSet, IndexSummary, Options, Repo, defs_at, index_tree,
+    lineages_at,
+};
+use sorcerer_leyline_store::{LineageId, SqliteDepsStore, SqliteStore};
+
+#[derive(Parser)]
+#[command(
+    name = "montjoie",
+    version,
+    about = "Definitions with content-based identity"
+)]
+struct Cli {
+    /// Find the repository starting from DIR instead of the current directory.
+    #[arg(short = 'C', value_name = "DIR", global = true)]
+    dir: Option<PathBuf>,
+    /// Use this store file instead of `montjoie/store.db` in the git directory. PATH
+    /// is relative to the current directory, not to `-C DIR`.
+    #[arg(long, value_name = "PATH", global = true)]
+    store: Option<PathBuf>,
+    /// Leave out the paths this file matches, in gitignore syntax, instead of those
+    /// `.montjoie/ignore` at the root of the working tree matches. PATH is relative to
+    /// the current directory, not to `-C DIR`.
+    #[arg(long, value_name = "PATH", global = true)]
+    ignore_file: Option<PathBuf>,
+    /// Fail when one file takes longer than this to analyse; 0 is no limit.
+    #[arg(long, value_name = "SECONDS", global = true, default_value_t = 10.0,
+          value_parser = parse_budget)]
+    file_budget: f64,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List the definitions at a revision.
+    Defs {
+        /// Only definitions in this file or under this directory, relative to the
+        /// directory the command runs from (`-C DIR`, or the current directory).
+        path: Option<String>,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one definition: its fields and normalised text, and what it uses and what
+    /// uses it when the dependency half of the revision is stored.
+    Show {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+        /// Run the indexer when the dependency half of the revision is not stored.
+        #[arg(long)]
+        deps: bool,
+        /// Stop the indexer after this many seconds, a whole number of 1 or more.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        indexer_budget: u64,
+    },
+    /// Index the history reachable from some revisions, so lineages can be read.
+    Index {
+        /// The revisions whose history to index; `HEAD` when none.
+        #[arg(value_name = "REV")]
+        revs: Vec<String>,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+        /// Also run the dependency half for the revisions themselves (not their
+        /// history).
+        #[arg(long)]
+        deps: bool,
+        /// Forget the indexer's failures remembered for the revisions' trees, and run
+        /// it again.
+        #[arg(long, requires = "deps")]
+        retry: bool,
+        /// Stop the indexer after this many seconds, a whole number of 1 or more.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        indexer_budget: u64,
+    },
+    /// Show the events in the life of one definition: edits, renames, moves.
+    Lineage {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Also show the `references updated`, `members changed` and `moved with its
+        /// container` events that rest on no guess (those that do are always shown).
+        #[arg(long)]
+        all: bool,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two revisions: what was added, removed, changed, reordered or moved, and
+    /// what changed through a dependency.
+    Diff {
+        /// The revision to compare from.
+        a: String,
+        /// The revision to compare to.
+        #[arg(default_value = "HEAD")]
+        b: String,
+        /// Also list the definitions whose references alone were updated and whose
+        /// pairing rests on no guess (those that rest on one are always listed).
+        #[arg(long)]
+        all: bool,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+        /// Do not look for changes through a dependency: the indexer is not run.
+        #[arg(long)]
+        no_deps: bool,
+        /// Stop the indexer after this many seconds, a whole number of 1 or more.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        indexer_budget: u64,
+    },
+    /// List copies and near copies of definitions at a revision.
+    Dupes {
+        /// Only families with a member in this file or under this directory, relative
+        /// to the directory the command runs from (`-C DIR`, or the current directory).
+        path: Option<String>,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// The loosest level reported.
+        #[arg(long, value_enum, default_value = "alike")]
+        level: dupes::LevelArg,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the definitions that use one: those that write a name resolved to it, with
+    /// the places that write its name and were not settled.
+    Users {
+        /// An address or a name.
+        target: String,
+        /// Only uses in this file or under this directory, relative to the directory the
+        /// command runs from (`-C DIR`, or the current directory).
+        path: Option<String>,
+        #[command(flatten)]
+        asked: QuestionArgs,
+    },
+    /// List the definitions one uses: those its names are resolved to, with the names it
+    /// writes that were not settled.
+    Uses {
+        /// An address or a name.
+        target: String,
+        #[command(flatten)]
+        asked: QuestionArgs,
+    },
+    /// Say whether one definition reaches another through the definitions each uses, and
+    /// by which chain.
+    Reach {
+        /// An address or a name: where the chain starts.
+        a: String,
+        /// An address or a name: where the chain ends.
+        b: String,
+        #[command(flatten)]
+        asked: QuestionArgs,
+    },
+    /// List the definitions that were added, removed, changed, reordered or moved between
+    /// two revisions, and how each changed.
+    Changed {
+        /// The revision to compare from.
+        a: String,
+        /// The revision to compare to.
+        b: String,
+        /// Only definitions whose file, at either revision, is this file or under this
+        /// directory, relative to the directory the command runs from (`-C DIR`, or the
+        /// current directory).
+        path: Option<String>,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the commits that changed one definition, and how each changed it.
+    Changes {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// Leave out the commits that are in the history of this revision.
+        #[arg(long, value_name = "REV")]
+        since: Option<String>,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Say where and as what one definition was first created, and each rename and move
+    /// since.
+    Origin {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the definitions with the same code as one, apart from formatting, comments
+    /// and their own names.
+    Copies {
+        /// An address, a name, or a hex prefix (6 or more) of a shape or skeleton.
+        target: String,
+        /// The revision to read.
+        #[arg(long, default_value = "HEAD")]
+        at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Say what montjoie finds: the repository, the state of the store and of the
+    /// dependency file, and each language's indexer. Creates and changes nothing.
+    Doctor {
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install each language's pinned indexer into the user's folder (`MONTJOIE_HOME`,
+    /// else the platform's cache folder), from where its installer fetches. The only
+    /// command that installs or fetches anything; it needs no repository.
+    Setup,
+}
+
+/// What `users`, `uses` and `reach` take besides their targets.
+#[derive(Args)]
+struct QuestionArgs {
+    /// The revision to read.
+    #[arg(long, default_value = "HEAD")]
+    at: String,
+    /// Write JSON.
+    #[arg(long)]
+    json: bool,
+    /// List every place not settled and every directory, not the first 50.
+    #[arg(long)]
+    all: bool,
+    /// List the places not settled, in text.
+    #[arg(long)]
+    remainder: bool,
+    /// Derive the table of names again instead of reading the one kept.
+    #[arg(long)]
+    fresh: bool,
+    /// Stop the indexer after this many seconds, a whole number of 1 or more.
+    #[arg(long, value_name = "SECONDS", default_value_t = 600,
+          value_parser = clap::value_parser!(u64).range(1..))]
+    indexer_budget: u64,
+}
+
+impl QuestionArgs {
+    fn asked(&self) -> question::Asked {
+        question::Asked {
+            at: self.at.clone(),
+            json: self.json,
+            all: self.all,
+            remainder: self.remainder,
+            fresh: self.fresh,
+            indexer_budget: self.indexer_budget,
+        }
+    }
+}
+
+/// What a command reports besides its output.
+pub struct Failure {
+    pub code: u8,
+    pub message: String,
+}
+
+impl Failure {
+    /// Exit code 1 with `montjoie: ` and the error's text, made safe by [`render::clean`].
+    fn error(e: impl std::fmt::Display) -> Failure {
+        Failure {
+            code: 1,
+            message: format!("montjoie: {}", render::clean(&e.to_string())),
+        }
+    }
+}
+
+impl<E: std::fmt::Display> From<E> for Failure {
+    fn from(e: E) -> Failure {
+        Failure::error(e)
+    }
+}
+
+/// A number of seconds, finite and not negative.
+fn parse_budget(s: &str) -> Result<f64, String> {
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() && v >= 0.0 => Ok(v),
+        _ => Err("expected a number of seconds, 0 or more".to_string()),
+    }
+}
+
+/// The most an ignore file may hold: more is refused, not read.
+const MAX_IGNORE_BYTES: u64 = 1_048_576;
+
+/// The ignore set at `path`, which is named as given in an error. At most
+/// [`MAX_IGNORE_BYTES`] are read, whatever the file is. The file a repository carries
+/// (`in_tree`) is read only when it is a regular file: a repository can commit a
+/// symbolic link to anything on the machine, and it is not followed. `Ok(None)` when
+/// `in_tree` and nothing is there.
+fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, Error> {
+    let shown = path.display().to_string();
+    let refuse = |why: String| Error::IgnoreFile(shown.clone(), why);
+    if in_tree {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(refuse(e.to_string())),
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(refuse(
+                    "it is a symbolic link, which is not followed".to_string(),
+                ));
+            }
+            Ok(m) if !m.is_file() => return Err(refuse("it is not a regular file".to_string())),
+            Ok(_) => {}
+        }
+    }
+    let file = std::fs::File::open(path).map_err(|e| refuse(e.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IGNORE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| refuse(e.to_string()))?;
+    if bytes.len() as u64 > MAX_IGNORE_BYTES {
+        return Err(refuse(format!(
+            "it is larger than {MAX_IGNORE_BYTES} bytes"
+        )));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| refuse("it is not UTF-8".to_string()))?;
+    IgnoreSet::parse(&text).map(Some).map_err(|e| match e {
+        Error::IgnoreFile(_, why) => Error::IgnoreFile(shown, why),
+        e => e,
+    })
+}
+
+/// The indexing options: `--ignore-file`, else `.montjoie/ignore` at the root of the
+/// working tree when there is one; and `--file-budget`, where 0 is no limit.
+fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<Options, Error> {
+    let ignore = match ignore_file {
+        Some(path) => read_ignore(path, false)?,
+        None => match repo.work_dir().map(|w| w.join(".montjoie").join("ignore")) {
+            Some(path) => read_ignore(&path, true)?,
+            None => None,
+        },
+    }
+    .unwrap_or_else(IgnoreSet::empty);
+    let file_budget_seconds = if file_budget == 0.0 {
+        f64::INFINITY
+    } else {
+        file_budget
+    };
+    Ok(Options {
+        ignore,
+        file_budget_seconds,
+    })
+}
+
+/// Where a command runs and what it reads with: the repository, the indexing options and
+/// the store's path.
+pub struct Env {
+    /// The directory the command runs from: `-C DIR`, or the current directory.
+    pub start: PathBuf,
+    pub repo: Repo,
+    pub options: Options,
+    pub store_path: PathBuf,
+}
+
+/// The directory a command runs from: `-C DIR`, or the current directory.
+fn start_dir(cli: &Cli) -> PathBuf {
+    cli.dir
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The store's path: `--store`, else its place in the repository's git directory.
+fn store_path(cli: &Cli, repo: &Repo) -> PathBuf {
+    cli.store
+        .clone()
+        .unwrap_or_else(|| repo.default_store_path())
+}
+
+impl Env {
+    fn new(cli: &Cli) -> Result<Env, Failure> {
+        let start = start_dir(cli);
+        let repo = Repo::discover(&start)?;
+        let options = options(&repo, cli.ignore_file.as_deref(), cli.file_budget)?;
+        let store_path = store_path(cli, &repo);
+        Ok(Env {
+            start,
+            repo,
+            options,
+            store_path,
+        })
+    }
+
+    pub fn open_store(&self) -> Result<SqliteStore, Failure> {
+        let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
+            .iter()
+            .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
+            .collect();
+        Ok(SqliteStore::open(&self.store_path, &languages)?)
+    }
+
+    /// The dependency file, beside the store.
+    pub fn deps_path(&self) -> PathBuf {
+        SqliteDepsStore::path_beside(&self.store_path)
+    }
+
+    /// The directory that holds the dependency file, where trees are exported for the
+    /// indexer.
+    pub fn deps_dir(&self) -> PathBuf {
+        match self.deps_path().parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+            _ => PathBuf::from("."),
+        }
+    }
+}
+
+/// A repository with its commit's definitions, indexed.
+pub struct Indexed {
+    pub env: Env,
+    pub commit: CommitId,
+    pub defs: Vec<DefAt>,
+    pub summary: IndexSummary,
+    /// Each definition's lineage by (path, index in its file); `None` when the history
+    /// was not looked for, or has not been indexed.
+    pub lineages: Option<BTreeMap<(String, u32), LineageId>>,
+}
+
+/// The commit's definitions, indexed. With `with_lineages`, also their lineages when the
+/// history has been indexed (`montjoie index`, `montjoie lineage`); this never indexes
+/// history itself.
+fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
+    let env = Env::new(cli)?;
+    let commit = env.repo.resolve(rev)?;
+    let mut store = env.open_store()?;
+    let summary = index_tree(&env.repo, &mut store, &commit, &env.options)?;
+    eprintln!(
+        "indexed {} files ({} parsed, {} cached); skipped {} large, {} with non-UTF-8 paths, \
+         {} symlinks, {} submodules, {} ignored",
+        summary.files,
+        summary.parsed,
+        summary.cached,
+        summary.skipped_large,
+        summary.skipped_non_utf8,
+        summary.skipped_symlinks,
+        summary.skipped_submodules,
+        summary.skipped_ignored,
+    );
+    let defs = defs_at(&env.repo, &store, &commit, &env.options)?;
+    let lineages = if with_lineages {
+        match lineages_at(&env.repo, &store, &commit, &env.options) {
+            Ok(tracked) => Some(
+                tracked
+                    .into_iter()
+                    .map(|t| ((t.def.path, t.def.index), t.lineage))
+                    .collect(),
+            ),
+            Err(Error::HistoryNotIndexed(_)) => None,
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        None
+    };
+    Ok(Indexed {
+        env,
+        commit,
+        defs,
+        summary,
+        lineages,
+    })
+}
+
+fn run(cli: Cli) -> Result<String, Failure> {
+    match &cli.command {
+        // Before anything looks for a repository: `setup` runs anywhere.
+        Command::Setup => setup::run(),
+        Command::Defs { path, at, json } => {
+            defs::run(load(&cli, at, false)?, path.as_deref(), *json)
+        }
+        Command::Show {
+            target,
+            at,
+            json,
+            deps,
+            indexer_budget,
+        } => {
+            let deps = deps::DepsArgs {
+                run: *deps,
+                budget_seconds: *indexer_budget,
+                errors_file: false,
+            };
+            show::run(load(&cli, at, true)?, target, at, *json, &deps)
+        }
+        Command::Index {
+            revs,
+            json,
+            deps,
+            retry,
+            indexer_budget,
+        } => {
+            let deps = deps.then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+                errors_file: true,
+            });
+            index::run(&Env::new(&cli)?, revs, *json, deps.as_ref(), *retry)
+        }
+        Command::Lineage {
+            target,
+            at,
+            all,
+            json,
+        } => lineage::run(&Env::new(&cli)?, target, at, *all, *json),
+        Command::Diff {
+            a,
+            b,
+            all,
+            json,
+            no_deps,
+            indexer_budget,
+        } => {
+            let deps = (!no_deps).then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+                errors_file: false,
+            });
+            diff::run(&Env::new(&cli)?, a, b, *all, *json, deps.as_ref())
+        }
+        Command::Dupes {
+            path,
+            at,
+            level,
+            json,
+        } => dupes::run(&Env::new(&cli)?, path.as_deref(), at, *level, *json),
+        Command::Users {
+            target,
+            path,
+            asked,
+        } => {
+            let question = question::Question::Users {
+                target,
+                path: path.as_deref(),
+            };
+            question::run(&Env::new(&cli)?, question, &asked.asked())
+        }
+        Command::Uses { target, asked } => {
+            let question = question::Question::Uses { target };
+            question::run(&Env::new(&cli)?, question, &asked.asked())
+        }
+        Command::Reach { a, b, asked } => {
+            let question = question::Question::Reach { a, b };
+            question::run(&Env::new(&cli)?, question, &asked.asked())
+        }
+        Command::Changed { a, b, path, json } => {
+            history_questions::changed(&Env::new(&cli)?, a, b, path.as_deref(), *json)
+        }
+        Command::Changes {
+            target,
+            since,
+            at,
+            json,
+        } => history_questions::changes(&Env::new(&cli)?, target, since.as_deref(), at, *json),
+        Command::Origin { target, at, json } => {
+            history_questions::origin(&Env::new(&cli)?, target, at, *json)
+        }
+        Command::Copies { target, at, json } => {
+            history_questions::copies(&Env::new(&cli)?, target, at, *json)
+        }
+        Command::Doctor { json } => {
+            let repo = Repo::discover(&start_dir(&cli))?;
+            doctor::run(&repo, &store_path(&cli, &repo), *json)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(out) => {
+            let mut stdout = std::io::stdout().lock();
+            match stdout
+                .write_all(out.as_bytes())
+                .and_then(|()| stdout.flush())
+            {
+                Ok(()) => ExitCode::SUCCESS,
+                // A reader that stops early (`| head -1`) is not an error worth a message.
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!(
+                        "{}",
+                        Failure::error(format!("cannot write output: {e}")).message
+                    );
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Err(f) => {
+            eprintln!("{}", f.message);
+            ExitCode::from(f.code)
+        }
+    }
+}

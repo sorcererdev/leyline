@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-montjoie-lang = { path = "../../../crates/montjoie-lang" }
+sorcerer-leyline-lang = { path = "../../../crates/leyline-lang" }

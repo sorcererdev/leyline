@@ -1,0 +1,39 @@
+[package]
+name = "sorcerer-leyline-deps"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# `FakeIndex`, an index made from sources, for tests in this crate and the others.
+testing = []
+
+[dependencies]
+sorcerer-leyline-history = { path = "../leyline-history" }
+sorcerer-leyline-lang = { path = "../leyline-lang" }
+sorcerer-leyline-store = { path = "../leyline-store" }
+blake3 = "1.8"
+# The data file's `export` globs, as `sorcerer-leyline-lang` matches a language's files.
+globset = "0.4"
+# Strongly connected components of the reference graph, for `meaning`.
+petgraph = { version = "0.6.5", default-features = false }
+# The `scip` crate's own protobuf runtime, at the version it pins: the generated types
+# are read and written through its `Message` trait, which `scip` does not re-export.
+protobuf = "=3.7.2"
+# Parsing a tree's files in parallel, as the diff does.
+rayon = "1.12"
+# The patterns by which a language's `deps.toml` finds, in its indexer's error output,
+# the file it could not analyse, and the lines never taken as a reason. The named groups
+# `(?<name>...)` need 1.9.
+regex = "1.9"
+scip = "0.10"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "1.2"
+
+[dev-dependencies]
+sorcerer-leyline-deps = { path = ".", features = ["testing"] }
+sorcerer-leyline-testkit = { path = "../leyline-testkit" }
+# Reading the carried lockfile.
+serde_json = "1"
+tempfile = "3"

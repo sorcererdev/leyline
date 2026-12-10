@@ -1,0 +1,17 @@
+[package]
+name = "sorcerer-leyline-dupes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+sorcerer-leyline-lang = { path = "../leyline-lang" }
+# The definitions of a revision: the store's, read through the history.
+sorcerer-leyline-history = { path = "../leyline-history" }
+sorcerer-leyline-store = { path = "../leyline-store" }
+# Probing the lists for alike pairs, and parsing the files of a revision, in parallel.
+rayon = "1.12"
+
+[dev-dependencies]
+sorcerer-leyline-testkit = { path = "../leyline-testkit" }
+tempfile = "3"

@@ -1,0 +1,32 @@
+[package]
+name = "sorcerer-leyline"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "montjoie"
+path = "src/main.rs"
+
+[features]
+# Lets environment variables replace some matcher constants, for tuning runs only.
+tuning = ["sorcerer-leyline-history/tuning"]
+
+[dependencies]
+sorcerer-leyline-lang = { path = "../leyline-lang" }
+sorcerer-leyline-store = { path = "../leyline-store" }
+sorcerer-leyline-history = { path = "../leyline-history" }
+sorcerer-leyline-deps = { path = "../leyline-deps" }
+sorcerer-leyline-dupes = { path = "../leyline-dupes" }
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+sorcerer-leyline-deps = { path = "../leyline-deps", features = ["testing"] }
+sorcerer-leyline-testkit = { path = "../leyline-testkit" }
+assert_cmd = "2.2"
+# The edge sample of the dependency measurement, and its fact files.
+blake3 = "1.8"
+toml = "1.2"
+tempfile = "3"

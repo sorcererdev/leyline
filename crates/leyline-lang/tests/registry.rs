@@ -1,0 +1,33 @@
+#[test]
+fn python_is_registered() {
+    let py = sorcerer_leyline_lang::by_name("python").unwrap();
+    assert_eq!(py.config.normalization_version, 1);
+    assert_eq!(
+        sorcerer_leyline_lang::all()
+            .iter()
+            .map(|l| l.name)
+            .collect::<Vec<_>>(),
+        ["haskell", "python", "rust"]
+    );
+}
+
+#[test]
+fn paths_map_to_languages() {
+    let lang = |p| sorcerer_leyline_lang::for_path(p).map(|l| l.name);
+    assert_eq!(lang("src/app/models.py"), Some("python"));
+    assert_eq!(lang("models.py"), Some("python"));
+    assert_eq!(lang("README.md"), None);
+    assert_eq!(lang(".venv/lib/site.py"), None);
+    assert_eq!(lang("a/node_modules/b/c.py"), None);
+    assert_eq!(lang("src/main.rs"), Some("rust"));
+    // Rust leaves out no directory by name: the engine reads committed trees only.
+    assert_eq!(lang("target/debug/build/x/out/gen.rs"), Some("rust"));
+    assert_eq!(lang("src/target/mod.rs"), Some("rust"));
+}
+
+#[test]
+fn unknown_config_keys_are_rejected() {
+    assert!(
+        toml::from_str::<sorcerer_leyline_lang::LanguageConfig>("name = 'x'\nbogus = 1").is_err()
+    );
+}

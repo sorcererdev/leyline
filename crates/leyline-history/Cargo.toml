@@ -1,0 +1,22 @@
+[package]
+name = "sorcerer-leyline-history"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# Lets environment variables replace some constants, for tuning runs only.
+tuning = []
+
+[dependencies]
+sorcerer-leyline-lang = { path = "../leyline-lang" }
+sorcerer-leyline-store = { path = "../leyline-store" }
+blake3 = "1.8"
+gix = { version = "0.90", default-features = false, features = ["sha1", "revision", "parallel"] }
+rayon = "1.12"
+ignore = "0.4"
+thiserror = "2"
+
+[dev-dependencies]
+sorcerer-leyline-testkit = { path = "../leyline-testkit" }
+tempfile = "3"

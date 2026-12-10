@@ -1372,110 +1372,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "montjoie-cli"
-version = "0.0.0"
-dependencies = [
- "assert_cmd",
- "blake3",
- "clap",
- "montjoie-deps",
- "montjoie-dupes",
- "montjoie-history",
- "montjoie-lang",
- "montjoie-store",
- "montjoie-testkit",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "montjoie-deps"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "globset",
- "montjoie-deps",
- "montjoie-history",
- "montjoie-lang",
- "montjoie-store",
- "montjoie-testkit",
- "petgraph",
- "protobuf",
- "rayon",
- "regex",
- "scip",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
-name = "montjoie-dupes"
-version = "0.0.0"
-dependencies = [
- "montjoie-history",
- "montjoie-lang",
- "montjoie-store",
- "montjoie-testkit",
- "rayon",
- "tempfile",
-]
-
-[[package]]
-name = "montjoie-history"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "gix",
- "ignore",
- "montjoie-lang",
- "montjoie-store",
- "montjoie-testkit",
- "rayon",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "montjoie-lang"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "globset",
- "insta",
- "regex",
- "serde",
- "toml",
- "tree-sitter",
- "tree-sitter-haskell",
- "tree-sitter-python",
- "tree-sitter-rust",
-]
-
-[[package]]
-name = "montjoie-store"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "montjoie-lang",
- "rusqlite",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "montjoie-testkit"
-version = "0.0.0"
-dependencies = [
- "tempfile",
-]
-
-[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1847,6 +1743,110 @@ name = "smallvec"
 version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
+
+[[package]]
+name = "sorcerer-leyline"
+version = "0.0.0"
+dependencies = [
+ "assert_cmd",
+ "blake3",
+ "clap",
+ "serde",
+ "serde_json",
+ "sorcerer-leyline-deps",
+ "sorcerer-leyline-dupes",
+ "sorcerer-leyline-history",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-store",
+ "sorcerer-leyline-testkit",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "sorcerer-leyline-deps"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "globset",
+ "petgraph",
+ "protobuf",
+ "rayon",
+ "regex",
+ "scip",
+ "serde",
+ "serde_json",
+ "sorcerer-leyline-deps",
+ "sorcerer-leyline-history",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-store",
+ "sorcerer-leyline-testkit",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "sorcerer-leyline-dupes"
+version = "0.0.0"
+dependencies = [
+ "rayon",
+ "sorcerer-leyline-history",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-store",
+ "sorcerer-leyline-testkit",
+ "tempfile",
+]
+
+[[package]]
+name = "sorcerer-leyline-history"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "gix",
+ "ignore",
+ "rayon",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-store",
+ "sorcerer-leyline-testkit",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sorcerer-leyline-lang"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "globset",
+ "insta",
+ "regex",
+ "serde",
+ "toml",
+ "tree-sitter",
+ "tree-sitter-haskell",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+]
+
+[[package]]
+name = "sorcerer-leyline-store"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "rusqlite",
+ "serde_json",
+ "sorcerer-leyline-lang",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sorcerer-leyline-testkit"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "sqlite-wasm-rs"

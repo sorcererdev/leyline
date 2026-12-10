@@ -63,7 +63,7 @@ jobs:
       # The dependency half on httpx with the real indexer: the properties, the
       # demonstration's pinned counts, and the timings (a report only). The fact files and
       # the second project are read only when their variables are set, never here.
-      - run: cargo test --release -p montjoie-cli --test deps_corpus -- --ignored --nocapture
+      - run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
         env:
           MONTJOIE_REQUIRE_TOOLS: "1"
       # Includes the formatter tests of all three corpora (rustfmt for this repository's)
@@ -74,13 +74,13 @@ jobs:
       # is not met: the test pins the facts answered wrongly, prints each ratio with
       # `bar 0.90: NOT MET` and fails only when that list changes or a wrong link carries
       # no guess mark. See section 11 of docs/design/2026-11-14-engine-m1-lineage-and-diff.md.
-      - run: cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture
+      - run: cargo test --release -p sorcerer-leyline --test corpus -- --ignored --nocapture
         env:
           MONTJOIE_REQUIRE_TOOLS: "1"
       # The one corpus-dependent property test, by exact name: the other ignored tests in
       # that file are not swept in.
-      - run: cargo test --release -p montjoie-cli --test properties -- --ignored --exact mechanical_rename_property
+      - run: cargo test --release -p sorcerer-leyline --test properties -- --ignored --exact mechanical_rename_property
       # The invariants on the real histories: every commit of httpx and Olifant (not of
       # this repository), no lineage on two definitions, none lost without a `deleted`;
       # and the release-to-release diffs of those two, each address in one list.
-      - run: cargo test --release -p montjoie-history --test history_corpora --test diff_corpora -- --ignored --nocapture
+      - run: cargo test --release -p sorcerer-leyline-history --test history_corpora --test diff_corpora -- --ignored --nocapture
