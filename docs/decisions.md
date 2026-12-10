@@ -243,6 +243,17 @@ on one file (three defects found on Django 5.1).
   where no reader judged it (4 links in Olifant's history).
 - The result: `docs/plans/2026-12-08-two-engine-limits-outcome.md`.
 
+## After the name round asks about containers, 9 December 2026
+
+- **Two same-named methods whose containers are both unlinked are linked by name only
+  when the containers have the same name.** The owner chose it over never linking them
+  and over leaving the rule as it was, for Rust, where every method of a trait's
+  implementation has a mandated name. `docs/design/2026-12-09-name-round-containers.md`.
+- **On frozen code it does what was designed and nothing else:** six links in httpx go
+  back to created and deleted (two judged wrong, four right); Django and Olifant are
+  unchanged. Of the judged pairs, 40 are linked and 2 are wrong.
+- The result: `docs/plans/2026-12-09-name-round-containers-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational

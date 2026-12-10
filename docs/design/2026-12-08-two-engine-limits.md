@@ -209,11 +209,14 @@ and run also when no name has a vote.
    for the new one among the new. This is counted once, before the round links
    anything. A commit that deletes both `check` and `_check` links neither;
 5. they are of the same kind, by the test the other passes use;
-6. the pair has a score, and the score is at least `NAME_FLOOR`.
+6. the pair has a score, and the score is at least `NAME_FLOOR`;
+7. (added 9 December 2026, `docs/design/2026-12-09-name-round-containers.md`) when each
+   sits directly in a container and neither container has a link from any pass, the
+   two containers have the same name, read as rule 3 reads a name.
 
 A pair too small to score is never linked (reference-evidence design, section 14).
-Where the two are, and what holds them, is not asked: the same file or another, the
-same parent or another.
+Where the two are is not asked: the same file or another. What holds them is asked
+only by rule 7.
 
 **9.2 Linking.** Each pair is linked as a guess at its score. By rule 4 no definition
 is in two pairs, and by rule 2 no link carries a member, so the order decides nothing

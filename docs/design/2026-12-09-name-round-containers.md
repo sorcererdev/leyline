@@ -1,7 +1,8 @@
 # The name round asks about containers
 
 Short design, 9 December 2026. Status: **approved by the owner on 9 December 2026**. The
-plan is `docs/plans/2026-12-09-name-round-containers.md`. A small change to the round that links
+plan is `docs/plans/2026-12-09-name-round-containers.md`; the outcome is
+`docs/plans/2026-12-09-name-round-containers-outcome.md`. A small change to the round that links
 by name (`docs/design/2026-12-08-two-engine-limits.md`, section 9); rule numbers below
 are that section's.
 
