@@ -626,12 +626,16 @@ fn different_rows_have_different_shape() {
     );
 }
 
+/// The four doc forms are dropped where they are a definition's own nodes: inside a
+/// function's body, and between the items of the module, whose text holds them.
 #[test]
 fn every_doc_comment_form_is_a_comment() {
-    let (_, t) = shape(
-        "f",
-        "/// a\n//! b\n/** c */\n/*! d */\nfn f() {\n    /// e\n    let x = 1;\n}\n",
-    );
-    assert!(!t.contains("doc_comment"), "{t}");
+    let body = "fn f() {\n    /// a\n    //! b\n    /** c */\n    /*! d */\n    let x = 1;\n}\n";
+    let (with, t) = shape("f", body);
     assert!(!t.contains("comment"), "{t}");
+    assert_eq!(with, shape("f", "fn f() {\n    let x = 1;\n}\n").0);
+    let module = "//! a\n/*! b */\nfn f() {}\n/// c\n/** d */\nconst N: u8 = 1;\n";
+    let (with, t) = shape("", module);
+    assert!(!t.contains("comment"), "{t}");
+    assert_eq!(with, shape("", "fn f() {}\nconst N: u8 = 1;\n").0);
 }

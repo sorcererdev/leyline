@@ -46,7 +46,7 @@ pub enum Rule {
         /// The child is of none of these kinds.
         #[serde(default)]
         unless_child: Vec<String>,
-        /// The node has no direct anonymous child token with this text.
+        /// The node has no direct anonymous child token of this kind.
         unless_token: Option<String>,
         /// The node's parent is of this kind.
         parent: Option<String>,
@@ -83,8 +83,10 @@ pub enum Rule {
         parent: Option<String>,
     },
     /// Write the node as `(kind ~"its exact source text")`, without descending,
-    /// when it has a direct anonymous child token with the text `with_token`, or a
-    /// direct named child of the kind `with_child`. At least one must be given.
+    /// when it has a direct anonymous child token of the kind `with_token`, or a direct
+    /// named child of the kind `with_child`. At least one must be given. A token's kind
+    /// is usually its text, but not always: a grammar can give tokens of several texts
+    /// one kind.
     Source {
         node: String,
         with_token: Option<String>,
@@ -146,7 +148,11 @@ pub struct LanguageConfig {
     /// around it. Any other named node between breaks the join (anonymous tokens are
     /// passed over, as for `attach`), and a node with no definition after it stays where
     /// it is. For a node that names nothing, such as an annotation written above what it
-    /// annotates.
+    /// annotates. It differs from `attach` in two ways. Such a node is looked for among
+    /// the definition's siblings only: it is not followed out of a transparent node the
+    /// definition begins. And between two siblings of a `merge_adjacent` kind it ends
+    /// their run, where an attached node does not: the later one is a definition of its
+    /// own, and the node joins it.
     #[serde(default)]
     pub join_next: Vec<String>,
     /// Node kinds that hold a dotted name made of identifier-kind children, such as a
@@ -383,6 +389,14 @@ mod tests {
     )]
     fn a_comment_join_next_kind_is_refused() {
         joining(r#"["comment"]"#);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "languages/synthetic/language.toml: join_next: \"@\" is not a named node kind"
+    )]
+    fn an_anonymous_join_next_kind_is_refused() {
+        joining(r#"["@"]"#);
     }
 
     #[test]

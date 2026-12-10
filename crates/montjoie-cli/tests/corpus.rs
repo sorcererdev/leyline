@@ -534,21 +534,45 @@ fn toml_string(value: &str) -> Option<String> {
     Some(out)
 }
 
-/// The facts of `<corpus>-lineage-facts.toml` when that file exists, in file order,
-/// followed by those of `<corpus>-lineage-facts-heldout.toml` when that file exists: in
-/// `tests/corpus-expected`, or in the directory `MONTJOIE_HELDOUT_DIR` names if that is
-/// set. A corpus may have held-out facts only (montjoie: no fact of it is for tuning).
+/// The facts of `<corpus>-lineage-facts.toml`, in file order, followed by those of
+/// `<corpus>-lineage-facts-heldout.toml` when that file exists: in `tests/corpus-expected`,
+/// or in the directory `MONTJOIE_HELDOUT_DIR` names if that is set. The first file is
+/// required unless `FACT_COUNTS` gives the corpus 0 tuning facts (montjoie). A corpus
+/// that `MONTJOIE_FACTS_CORPUS` names must have a fact file.
 fn read_facts(corpus: &str) -> Vec<Fact> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
     let heldout_dir = std::env::var_os("MONTJOIE_HELDOUT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.clone());
-    let heldout = heldout_dir.join(format!("{corpus}-lineage-facts-heldout.toml"));
+    let (_, in_tune, _) = FACT_COUNTS
+        .into_iter()
+        .find(|c| c.0 == corpus)
+        .unwrap_or_else(|| panic!("{corpus} is not a corpus of FACT_COUNTS"));
+    let named = std::env::var("MONTJOIE_FACTS_CORPUS").is_ok_and(|n| n == corpus);
+    read_facts_in(corpus, in_tune, named, &dir, &heldout_dir)
+}
+
+/// [`read_facts`] with its inputs given: the corpus's tuning count, whether
+/// `MONTJOIE_FACTS_CORPUS` names it, and the two directories.
+fn read_facts_in(
+    corpus: &str,
+    in_tune: usize,
+    named: bool,
+    dir: &Path,
+    heldout_dir: &Path,
+) -> Vec<Fact> {
     let first = dir.join(format!("{corpus}-lineage-facts.toml"));
-    read_facts_from(
-        first.exists().then_some(first.as_path()),
-        heldout.exists().then_some(heldout.as_path()),
-    )
+    let heldout = heldout_dir.join(format!("{corpus}-lineage-facts-heldout.toml"));
+    // A missing first file fails in `read_fact_file` unless the corpus has no tuning facts.
+    let first = (in_tune > 0 || first.exists()).then_some(first.as_path());
+    let heldout = heldout.exists().then_some(heldout.as_path());
+    assert!(
+        !named || first.is_some() || heldout.is_some(),
+        "{corpus}: MONTJOIE_FACTS_CORPUS names it, but it has no fact file in {} or {}",
+        dir.display(),
+        heldout_dir.display()
+    );
+    read_facts_from(first, heldout)
 }
 
 /// The facts of `first`, then those of `heldout`, each when given. Every fact of
@@ -1245,6 +1269,34 @@ fn the_montjoie_facts_are_a_held_out_file_only() {
     let facts = read_facts_from(None, Some(&dir.join("montjoie-lineage-facts-heldout.toml")));
     let (_, in_tune, in_heldout) = FACT_COUNTS.into_iter().find(|c| c.0 == "montjoie").unwrap();
     assert_eq!((in_tune, in_heldout), (0, facts.len()));
+}
+
+/// A corpus with tuning facts needs its first file, as before montjoie had none.
+#[test]
+#[should_panic(expected = "cannot read")]
+fn a_missing_first_file_fails_for_a_corpus_with_tuning_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    let heldout = dir.path().join("x-lineage-facts-heldout.toml");
+    std::fs::write(&heldout, fact_text("held-out", "created")).unwrap();
+    read_facts_in("x", 30, false, dir.path(), dir.path());
+}
+
+/// A corpus with no tuning facts reads without a first file, and with no file at all
+/// has no facts, unless `MONTJOIE_FACTS_CORPUS` names it.
+#[test]
+fn a_corpus_with_no_tuning_facts_needs_no_first_file() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(read_facts_in("x", 0, false, dir.path(), dir.path()).is_empty());
+    let heldout = dir.path().join("x-lineage-facts-heldout.toml");
+    std::fs::write(&heldout, fact_text("held-out", "created")).unwrap();
+    assert_eq!(read_facts_in("x", 0, true, dir.path(), dir.path()).len(), 1);
+}
+
+#[test]
+#[should_panic(expected = "x: MONTJOIE_FACTS_CORPUS names it, but it has no fact file")]
+fn a_named_corpus_with_no_fact_file_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    read_facts_in("x", 0, true, dir.path(), dir.path());
 }
 
 #[test]

@@ -125,6 +125,17 @@ fn a_header_rewrapped_inside_its_brackets_is_another_name() {
     );
 }
 
+/// A known limit: spacing inside an impl header's trait or type is part of its name.
+/// `impl Foo<A,B>` and `impl Foo<A, B>` are two names with one shape.
+#[test]
+fn spacing_inside_an_impl_header_is_another_name() {
+    let tight = analyze(rs(), b"impl Foo<A,B> {}\n");
+    let spaced = analyze(rs(), b"impl Foo<A, B> {}\n");
+    assert_eq!(tight.defs[1].name, "impl Foo<A,B>");
+    assert_eq!(spaced.defs[1].name, "impl Foo<A, B>");
+    assert_eq!(tight.defs[1].shape, spaced.defs[1].shape);
+}
+
 /// Visibility and a function's qualifiers are not in its name.
 #[test]
 fn visibility_and_qualifiers_are_not_in_the_name() {
@@ -405,7 +416,10 @@ fn files_and_tests_are_the_language_s() {
     let lang = |p| montjoie_lang::for_path(p).map(|l| l.name);
     assert_eq!(lang("src/lib.rs"), Some("rust"));
     assert_eq!(lang("crates/a/src/main.rs"), Some("rust"));
-    assert_eq!(lang("target/debug/build/out.rs"), None);
+    // Nothing is left out by name: the engine reads committed trees only, and a
+    // directory named `target` can hold source.
+    assert_eq!(lang("target/debug/build/out.rs"), Some("rust"));
+    assert_eq!(lang("src/target/mod.rs"), Some("rust"));
     assert_eq!(rs().test_paths(), ["tests/", "benches/"]);
 }
 
@@ -539,4 +553,34 @@ fn an_attribute_with_nothing_after_it_stays_in_the_module() {
     let inner = |a: &str| format!("#![allow({a})]\nfn g() {{}}\n");
     assert_eq!(moved(&inner("dead_code"), &inner("unused")), [""]);
     assert_eq!(spans(&inner("dead_code"))[1], ("g".to_string(), 2, 2));
+}
+
+/// An attribute before a `use` or a `mod foo;` is not carried past it to the function
+/// after: that function holds only its own attribute.
+#[test]
+fn an_attribute_before_a_use_does_not_join_the_function_after() {
+    let before_use =
+        |a: &str, b: &str| format!("#[cfg({a})]\nuse a::b;\n#[{b}]\npub fn after_use() {{}}\n");
+    assert_eq!(
+        spans(&before_use("unix", "inline")),
+        owned(&[("", 1, 4), ("after_use", 3, 4)])
+    );
+    assert_eq!(
+        moved(
+            &before_use("unix", "inline"),
+            &before_use("windows", "inline")
+        ),
+        [""]
+    );
+    assert_eq!(
+        moved(&before_use("unix", "inline"), &before_use("unix", "cold")),
+        ["after_use"]
+    );
+    let before_mod =
+        |a: &str| format!("#[cfg({a})]\nmod foo;\n#[inline]\npub fn after_mod() {{}}\n");
+    assert_eq!(
+        spans(&before_mod("unix")),
+        owned(&[("", 1, 4), ("after_mod", 3, 4)])
+    );
+    assert_eq!(moved(&before_mod("unix"), &before_mod("windows")), [""]);
 }

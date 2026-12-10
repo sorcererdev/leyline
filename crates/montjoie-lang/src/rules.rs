@@ -323,10 +323,15 @@ pub(crate) fn check_config(
 }
 
 /// Panics if a `join_next` kind is not a node kind of the grammar, or is transparent or
-/// a comment kind, as an `attach` kind is checked.
+/// a comment kind, as an `attach` kind is checked, or is not a named kind.
 fn check_join_next(name: &str, grammar: &tree_sitter::Language, config: &LanguageConfig) {
     for kind in &config.join_next {
         check_node_kind(name, "join_next", grammar, kind);
+        // The walk that joins sees named nodes only, so an anonymous token would never join.
+        assert!(
+            grammar.id_for_node_kind(kind, true) != 0,
+            "languages/{name}/language.toml: join_next: {kind:?} is not a named node kind"
+        );
         // A transparent node can hold definitions, which must stay members of the
         // container, not become part of another definition.
         assert!(

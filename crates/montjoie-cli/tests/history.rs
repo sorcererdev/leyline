@@ -2070,3 +2070,96 @@ fn rust_dupes_reports_the_members_of_an_inline_module_not_the_module() {
     assert_eq!(run(&r, &["dupes"]).stdout, expected);
     assert_eq!(identical(&r, &[]), expected);
 }
+
+/// The third thing that must not happen: one trait's impl replaced by another's, each
+/// with a method `fmt`. The two `fmt` are not linked: the old block and its `fmt` are
+/// removed, the new block and its `fmt` added.
+#[test]
+fn rust_an_impl_of_another_trait_does_not_carry_its_method_on() {
+    let r = TestRepo::new();
+    let file = |block: &str| {
+        format!(
+            "use std::fmt;\n\npub struct Foo {{\n    pub width: u32,\n    pub height: u32,\n}}\n\n{block}"
+        )
+    };
+    r.write(
+        "src/shapes.rs",
+        file(
+            "impl fmt::Display for Foo {\n    \
+             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        \
+             write!(f, \"{}x{}\", self.width, self.height)\n    }\n}\n",
+        ),
+    );
+    let c0 = r.commit("display");
+    r.write(
+        "src/shapes.rs",
+        file(
+            "impl fmt::Debug for Foo {\n    \
+             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        \
+             f.debug_struct(\"Foo\").field(\"width\", &self.width).finish()\n    }\n}\n",
+        ),
+    );
+    let c1 = r.commit("debug instead");
+    assert_eq!(
+        run(&r, &["diff", &c0, &c1, "--no-deps"]).stdout,
+        "Without the dependency half (--no-deps): changes through a dependency are not \
+         looked for.\n\
+         Added (2)\n  src/shapes.rs:impl fmt::Debug for Foo\n  \
+         src/shapes.rs:impl fmt::Debug for Foo.fmt\n\
+         Removed (2)\n  src/shapes.rs:impl fmt::Display for Foo\n  \
+         src/shapes.rs:impl fmt::Display for Foo.fmt\n\
+         References updated only: 0\n\
+         Formatting, comments and docs only: 0 files\n\
+         Dependencies: rust: no indexer for this language.\n"
+    );
+}
+
+/// A file renamed with `git mv` in the commit that also changes its importer's paths
+/// from `crate::a` to `crate::b`. Known behaviour, kept: the renamed file is one move;
+/// the importing module, whose `use` line changed, is "references updated"; a function
+/// that writes the path `crate::a::helper` in its body is "body changed"; a function
+/// that calls the imported name alone is not reported.
+#[test]
+fn rust_a_renamed_file_and_its_importer() {
+    let r = TestRepo::new();
+    let helper = "pub fn helper(x: u32) -> u32 {\n    let y = x * 3;\n    if y > 10 { y - 1 } else { y + 1 }\n}\n";
+    let user = |m: &str| {
+        format!(
+            "use crate::{m}::helper;\n\npub fn run(x: u32) -> u32 {{\n    \
+             let a = helper(x);\n    let b = crate::{m}::helper(a);\n    a + b\n}}\n\n\
+             pub fn short(x: u32) -> u32 {{\n    helper(x) + helper(x + 1)\n}}\n"
+        )
+    };
+    r.write("src/a.rs", helper);
+    r.write("src/user.rs", user("a"));
+    let c0 = r.commit("helper and its user");
+    r.git(&["mv", "src/a.rs", "src/b.rs"]);
+    r.write("src/user.rs", user("b"));
+    let c1 = r.commit("rename a to b");
+    assert_eq!(
+        run(&r, &["diff", &c0, &c1, "--no-deps"]).stdout,
+        "Without the dependency half (--no-deps): changes through a dependency are not \
+         looked for.\n\
+         Changed (1)\n  src/user.rs:run  body changed\n\
+         Moved or renamed, content identical (1)\n  src/a.rs -> src/b.rs\n\
+         References updated only: 1\n\
+         Formatting, comments and docs only: 0 files\n\
+         Dependencies: rust: no indexer for this language.\n"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&run(&r, &["diff", &c0, &c1, "--json", "--no-deps"]).stdout).unwrap();
+    assert_eq!(v["references_updated"], common::updated(&["src/user.rs"]));
+    assert_eq!(
+        v["moved"],
+        serde_json::json!([{
+            "from": "src/a.rs", "to": "src/b.rs", "references_updated": false, "guess": null
+        }])
+    );
+    assert_eq!(
+        v["changed"],
+        serde_json::json!([{
+            "address": "src/user.rs:run", "from": null, "kind": "body_changed",
+            "renaming": [], "guess": null
+        }])
+    );
+}

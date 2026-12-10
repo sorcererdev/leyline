@@ -57,10 +57,13 @@ nothing is written to stdout.
     module level or in a class body, and so may a module-level constant; a function inside a
     function is still no definition, and an assignment in a class body is never a constant.
   - `path`: the file's path as git stores it, `/`-separated.
-  - `name`: the qualified name within the file; empty for the module.
+  - `name`: the qualified name within the file; empty for the module. A name can hold
+    spaces, `::`, `<`, `>`, `'` and `"`: a Rust `impl` block's name is its header
+    (`impl fmt::Display for Foo`), and its methods' names begin with it.
   - `kind`: `module`, or the language's own kind (`function`, `class`, `constant`, ...).
   - `language`: the language's registered name.
-  - `start_line`, `end_line`: 1-based, inclusive. A decorated definition starts at its decorator.
+  - `start_line`, `end_line`: 1-based, inclusive. A decorated definition starts at its
+    decorator, and a definition with attributes (Rust) at its first attribute.
   - `start_byte`, `end_byte`: byte offsets into the file; the end is exclusive.
   - `shape`: BLAKE3-256 hex (64 lowercase characters) of the definition's normalised
     text with identifiers kept; see [Hash input](#hash-input).

@@ -19,6 +19,8 @@ Known extraction limits of tags.scm and the generic extractor:
   with a line break after `Into<` and a trailing comma, is named
   `impl Into< Vec<(K, V)>, > for Map<K, V>`. A line break between the parts, or after
   a comma, does not change the name.
+- An impl's name depends on the spacing inside its trait and type, not only on
+  rewrapping: `impl Foo<A,B>` and `impl Foo<A, B>` are two names with one shape.
 - A comment inside an impl header's trait or type (`impl Foo<// note` newline `T>`)
   is part of its name, because the name is the parts' text.
 - An outer attribute joins the item after it (comments and other attributes may lie

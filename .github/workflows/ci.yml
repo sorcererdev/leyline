@@ -66,19 +66,21 @@ jobs:
       - run: cargo test --release -p montjoie-cli --test deps_corpus -- --ignored --nocapture
         env:
           MONTJOIE_REQUIRE_TOOLS: "1"
-      # Includes the full-history tests: determinism, the labelled lineage facts (both
-      # halves), the named Olifant facts, and the history timings (a report only). The
-      # job is green while the design's 0.90 bar on the held-out facts is not met: the
-      # test pins the facts answered wrongly, prints each ratio with `bar 0.90: NOT MET`
-      # and fails only when that list changes or a wrong link carries no guess mark. See
-      # section 11 of docs/design/2026-11-14-engine-m1-lineage-and-diff.md.
+      # Includes the formatter tests of all three corpora (rustfmt for this repository's)
+      # and the full-history tests: determinism on httpx and Olifant, the labelled lineage
+      # facts (both halves of httpx and Olifant, the held-out facts of this repository,
+      # which has no tuning half), the named Olifant facts, and the history timings (a
+      # report only). The job is green while the design's 0.90 bar on the held-out facts
+      # is not met: the test pins the facts answered wrongly, prints each ratio with
+      # `bar 0.90: NOT MET` and fails only when that list changes or a wrong link carries
+      # no guess mark. See section 11 of docs/design/2026-11-14-engine-m1-lineage-and-diff.md.
       - run: cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture
         env:
           MONTJOIE_REQUIRE_TOOLS: "1"
       # The one corpus-dependent property test, by exact name: the other ignored tests in
       # that file are not swept in.
       - run: cargo test --release -p montjoie-cli --test properties -- --ignored --exact mechanical_rename_property
-      # The invariants on the real histories: every commit of both corpora, no lineage
-      # on two definitions, none lost without a `deleted`; and the release-to-release
-      # diffs, each address in one list.
+      # The invariants on the real histories: every commit of httpx and Olifant (not of
+      # this repository), no lineage on two definitions, none lost without a `deleted`;
+      # and the release-to-release diffs of those two, each address in one list.
       - run: cargo test --release -p montjoie-history --test history_corpora --test diff_corpora -- --ignored --nocapture
