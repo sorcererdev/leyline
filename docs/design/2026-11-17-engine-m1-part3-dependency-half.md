@@ -389,7 +389,7 @@ up to sure renames, so the names in it are the same names.
 
 ### 8.5 `meaning`
 
-A definition's `meaning` is a BLAKE3 hash over a header (`leyline`, the language, the
+A definition's `meaning` is a BLAKE3 hash over a header (`montjoie`, the language, the
 normalisation version, `meaning`, and a meaning version, starting at 1) and the
 definition's `shape` text (5.3, 5.4) in which each identifier leaf other than its own
 name is written by what it is:

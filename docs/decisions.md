@@ -6,8 +6,9 @@ disagrees with it, this file wins. See also
 
 ## Decided, 14 November 2026
 
-1. **Name.** The project is Leyline, in a private repository under `sorcererdev`. The
-   product name may change later. npm and crates.io names are free.
+1. **Name.** The project is Montjoie, in a private repository under `sorcererdev`. The
+   product name may change later. npm and crates.io names are free. (Renamed Leyline in
+   December 2026.)
 2. **Engine first.** The graph engine is the heart of the project and is built before the
    city. The city is one client of it. Others are Olifant (cross-file rules), cross-repo
    analysis, and AI agents.

@@ -6,9 +6,10 @@ instead of by file tree. Zoomed all the way out you see the stack. Zoomed all th
 you are in the editor. The same graph feeds a continuous AI reviewer, team plans drawn as
 ghost buildings, and conventions the city can check.
 
-The name follows Durandal (Roland's sword) and Olifant (his horn): a *leyline* is the
+The name follows Durandal (Roland's sword) and Olifant (his horn): a *montjoie* is the
 cairn of stones that marks the road and tells a traveller where they are, and it was
 Charlemagne's rallying cry. The horn calls, the sword acts, the cairn shows the way.
+The project was named Montjoie until December 2026; it is now Leyline.
 
 Written 2026-10-08 for the team. Replaces the 2026-10-07 plan. This
 version is long on purpose. Every decision carries its reasoning so that either track can
@@ -1984,9 +1985,9 @@ city as its third piece. This section lists what that takes, cheapest first, and
 
 **Product and surface.**
 
-- The city is Leyline, with a repository `leyline` under the same org, beside `olifant`
+- The city is Montjoie, with a repository `montjoie` under the same org, beside `olifant`
   and `durandal.nvim`. Check the name on GitHub, npm, and crates before publishing, since
-  it is a common French word. The user book gets a chapter after "The language server", and the
+  it is a common French word. (Written of the name Montjoie; the project is now Leyline.) The user book gets a chapter after "The language server", and the
   internals book a unit entry for whatever Olifant gains below.
 - `.olifant/config.toml` gets a `[view]` table: `enabled`, the socket path or port, and
   which lenses are on by default. Absent means off, so projects that never adopt the view

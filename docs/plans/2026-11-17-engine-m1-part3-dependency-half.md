@@ -130,7 +130,7 @@ impl ParsedFile<'_> {
     pub fn owner_of(&self, byte: usize) -> Option<usize>;
     /// The `meaning` text: the `shape` text with each written identifier leaf written as `write` says.
     pub fn meaning_text(&self, index: usize, write: &mut dyn FnMut(Range<usize>) -> Written) -> Result<Option<String>, OverBudget>;
-    /// BLAKE3 over the header (`leyline`, language, normalisation version, `meaning`, then
+    /// BLAKE3 over the header (`montjoie`, language, normalisation version, `meaning`, then
     /// `version` in decimal, each followed by a zero byte), the same walk, and then each
     /// item of `trailer` preceded by a zero byte.
     pub fn meaning_hash(&self, index: usize, version: u32, write: &mut dyn FnMut(Range<usize>) -> Written, trailer: &[String]) -> Result<Option<Hash>, OverBudget>;
@@ -327,8 +327,8 @@ for a member d, text(d, fellow) = meaning_hash of d with each written leaf as:
 not recursive:  meaning[d] = text(d, {})
 recursive:      local[d] = text(d, members)
                 order the distinct local hashes; position(d) = rank of local[d] among them
-                component = BLAKE3("leyline\0meaning-component\0" + the distinct local hashes in order)
-                meaning[d] = BLAKE3("leyline\0meaning-member\0" + component + position(d) as decimal)
+                component = BLAKE3("montjoie\0meaning-component\0" + the distinct local hashes in order)
+                meaning[d] = BLAKE3("montjoie\0meaning-member\0" + component + position(d) as decimal)
 ```
 
 - [ ] **Step 1: Write the failing tests** in `meaning.rs`. A helper `hashes(files, build: impl FnOnce(FakeIndex) -> FakeIndex) -> BTreeMap<String, Hash>` maps address to meaning.
@@ -643,7 +643,7 @@ Every test here is `#[ignore]`, needs `target/corpora/httpx` (`scripts/fetch-cor
   - `httpx_release_diff_shows_causes`: `diff 0.27.0 0.28.1 --json` on a bare clone; the file `httpx-through-dependency.txt` pins `total`, the number of causes, the unattributed count, and the first ten causes with their two counts (`LEYLINE_BLESS=1` rewrites it, as `corpus.rs` does).
   - `report_dependency_timings`: prints, for httpx, the two indexer runs' time, the diff's time cold and warm; asserts nothing.
   - `dependency_facts_hold`: reads `httpx-dependency-facts.toml` from `LEYLINE_DEPS_FACTS_DIR`, or from `corpus-expected/` when that is unset; skips (prints) when neither has it. Checks the file's SHA-256 against `dependency-facts.sha256`. Prints one line per fact (`found` or `MISSING`, with `from`, `to`, `kind`), the share found, and `bar 0.90: MET` or `NOT MET`. When read from `corpus-expected/` it fails if the set of missing facts differs from the constant `PINNED_MISSING` in the test (empty until Task 13).
-  - `list_edge_sample`: writes to the directory `LEYLINE_EDGES_OUT` names (it must be under `target/`) `httpx-edges.tsv` (every edge, `from<TAB>to`, sorted) and `httpx-edge-sample.tsv`: the 100 edges with the smallest `blake3("leyline-edge-sample-1\0" + from + "\0" + to)`, in that order.
+  - `list_edge_sample`: writes to the directory `LEYLINE_EDGES_OUT` names (it must be under `target/`) `httpx-edges.tsv` (every edge, `from<TAB>to`, sorted) and `httpx-edge-sample.tsv`: the 100 edges with the smallest `blake3("montjoie-edge-sample-1\0" + from + "\0" + to)`, in that order.
   - `second_project_report`: when `LEYLINE_SECOND_PROJECT` (a path) and `LEYLINE_SECOND_COMMIT` are set, the same counts, facts (`second-dependency-facts.toml`, from the facts directory only) and sample for that repository, written under `LEYLINE_EDGES_OUT`; it prints counts and shares only, never an address, and asserts nothing.
 - [ ] **Step 2: Run** `LEYLINE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture --skip dependency_facts_hold --skip second_project_report`. Expected: pass; bless the release diff once and read the pinned file for sense (a cause with thousands of definitions, or a total near the number of definitions, is reported to the controller before committing: design section 12, "module shells still carry noise").
 - [ ] **Step 3: CI.** In the corpus job add a step that installs the indexer and exports its path, and a step that runs this test file:

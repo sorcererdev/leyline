@@ -1317,9 +1317,9 @@ fn fact_line(f: &Fact) -> String {
 }
 
 /// The facts per corpus: (corpus, tune facts, held-out facts). A count of 0 means no
-/// file of that set is expected: leyline has no tuning file. Per corpus the acceptance
+/// file of that set is expected: montjoie has no tuning file. Per corpus the acceptance
 /// bar is at least 90 percent of the held-out facts correct: httpx 36 of 40, Olifant 36
-/// of 39, so it is met; leyline 29 of 33, one short of its 30 (the four are pinned below
+/// of 39, so it is met; montjoie 29 of 33, one short of its 30 (the four are pinned below
 /// and the outcome of Rust, step one, gives the cause of each).
 const FACT_COUNTS: [(&str, usize, usize); 3] =
     [("httpx", 30, 40), ("olifant", 32, 39), ("montjoie", 0, 33)];
@@ -1459,7 +1459,7 @@ fn tally(outcomes: &[Outcome]) -> String {
 /// what is pinned is the owner's decision.
 ///
 /// All sets by default; `LEYLINE_FACTS=tune` (or `held-out`) checks one only. All
-/// corpora by default; `LEYLINE_FACTS_CORPUS=leyline` (or another) checks one only.
+/// corpora by default; `LEYLINE_FACTS_CORPUS=montjoie` (or another) checks one only.
 /// `LEYLINE_FACTS_REPORT=1` prints every line and asserts nothing about pins or
 /// counts: it is for judging another engine against the same facts.
 #[test]

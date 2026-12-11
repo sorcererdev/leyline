@@ -951,7 +951,7 @@ Also fix the path defect parked in part 1: an absolute `PATH` for `defs` through
 `docs/json.md`: the two new shapes and `show`'s new key. `README.md`: a `lineage` example that is real output from a fixture.
 
 ```bash
-git add -A && git commit -m "feat(cli): leyline index and leyline lineage"
+git add -A && git commit -m "feat(cli): montjoie index and montjoie lineage"
 ```
 
 ---
@@ -1081,7 +1081,7 @@ Not reported yet: changes through a dependency (part 3).
 - [ ] **Step 5: Document and commit**
 
 ```bash
-git add -A && git commit -m "feat: leyline diff, the semantic diff between two commits"
+git add -A && git commit -m "feat: montjoie diff, the semantic diff between two commits"
 ```
 
 ---
@@ -1276,7 +1276,7 @@ The last line is always printed (`0 groups, 0 definitions, 0 items duplicated`);
 - [ ] **Step 5: Document and commit**
 
 ```bash
-git add -A && git commit -m "feat(cli): leyline dupes"
+git add -A && git commit -m "feat(cli): montjoie dupes"
 ```
 
 ---

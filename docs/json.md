@@ -1211,7 +1211,8 @@ step guessed starts with the first of these.
 
 `shape` and `skeleton` are each the BLAKE3 hash (256 bits) of these bytes, in order:
 
-1. the ASCII bytes `leyline`, then a `0x00` byte;
+1. the ASCII bytes `montjoie`, then a `0x00` byte (these bytes keep the engine's first name,
+   Montjoie, so that no hash moved when it was renamed Leyline);
 2. the language's registered name (`python`, `haskell`), then `0x00`;
 3. the language's normalisation version (`normalization_version` in
    `languages/<name>/language.toml`) in decimal ASCII, then `0x00`;

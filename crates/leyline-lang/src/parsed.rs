@@ -533,7 +533,7 @@ impl<'s> ParsedFile<'s> {
         self.with_walker(index, &Renames::default(), |w| w.meaning_text(binds, write))
     }
 
-    /// BLAKE3 over the header (`leyline`, the language, the normalisation version,
+    /// BLAKE3 over the header (`montjoie`, the language, the normalisation version,
     /// `meaning`, then `version` in decimal, each followed by a zero byte), the
     /// [`ParsedFile::meaning_text`] under `binds` and `write`, and then each item of
     /// `trailer` preceded by a zero byte.

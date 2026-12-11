@@ -78,10 +78,12 @@ const PINNED_REEXPORT_MISSING: &[(&str, &str)] = &[
 ];
 
 /// The seed of the edge sample (design section 9).
-const SAMPLE_SEED: &[u8] = b"leyline-edge-sample-1\0";
+// The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
+const SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-1\0";
 /// The seed of the sample of edges that exist only because of the lookup (star re-export
 /// design, section 8).
-const LOOKUP_SAMPLE_SEED: &[u8] = b"leyline-edge-sample-2\0";
+// The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
+const LOOKUP_SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-2\0";
 const SAMPLE_SIZE: usize = 100;
 
 /// A fixed identity and date for the commits the tests make in their clones.

@@ -435,7 +435,7 @@ Added during the build, after the implementer found that text no child covers wa
 - An anonymous node that has children is written like a named one, with its kind as a JSON string.
 - A named leaf with empty text is `(kind)`.
 
-**The hash input** is the bytes `leyline`, `0x00`, the language name, `0x00`, the normalisation version in decimal, `0x00`, `shape` or `skeleton`, `0x00`, then the normalised bytes.
+**The hash input** is the bytes `montjoie`, `0x00`, the language name, `0x00`, the normalisation version in decimal, `0x00`, `shape` or `skeleton`, `0x00`, then the normalised bytes.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1010,7 +1010,7 @@ Run: `cargo test -p sorcerer-leyline`
 - [ ] **Step 6: Commit**
 
 ```bash
-git add -A && git commit -m "feat(cli): leyline defs and show, with the JSON contract"
+git add -A && git commit -m "feat(cli): montjoie defs and show, with the JSON contract"
 ```
 
 ---

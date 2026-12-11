@@ -1278,8 +1278,13 @@ fn the_old_ignore_file_is_not_read() {
 fn nothing_is_kept_under_the_old_name() {
     let r = two_file_repo();
     let home = common::empty_home();
+    // A file where the old store was kept: it is neither read as a store nor touched.
+    let planted = r.path().join(".git/montjoie/store.db");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, b"junk, not a store").unwrap();
     Command::cargo_bin("leyline")
         .unwrap()
+        .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(r.path())
@@ -1287,14 +1292,38 @@ fn nothing_is_kept_under_the_old_name() {
         .assert()
         .success();
     assert!(r.path().join(".git/leyline/store.db").exists());
-    assert!(!r.path().join(".git/montjoie").exists());
+    assert_eq!(std::fs::read(&planted).unwrap(), b"junk, not a store");
+
+    let fresh = two_file_repo();
+    Command::cargo_bin("leyline")
+        .unwrap()
+        .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env("LEYLINE_HOME", home.path())
+        .arg("-C")
+        .arg(fresh.path())
+        .arg("index")
+        .assert()
+        .success();
+    assert!(fresh.path().join(".git/leyline/store.db").exists());
+    assert!(!fresh.path().join(".git/montjoie").exists());
 }
 
 /// The folder `doctor --json` gives for `setup`'s copy of Python's indexer, with the
 /// given variables set (and the other of the two removed).
 fn doctor_setup_folder(r: &TestRepo, old: Option<&Path>, new: Option<&Path>) -> String {
+    // As the other runners: no indexer or node to be found, and a home and cache folder
+    // of the run's own, so that the machine's are never looked in.
+    let fake_home = tempfile::tempdir().unwrap();
+    let empty_path = tempfile::tempdir().unwrap();
     let mut cmd = Command::cargo_bin("leyline").unwrap();
-    cmd.env_remove("MONTJOIE_HOME").env_remove("LEYLINE_HOME");
+    cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env_remove("LEYLINE_NODE")
+        .env_remove("LEYLINE_NPM")
+        .env("PATH", empty_path.path())
+        .env("HOME", fake_home.path())
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("MONTJOIE_HOME")
+        .env_remove("LEYLINE_HOME");
     if let Some(old) = old {
         cmd.env("MONTJOIE_HOME", old);
     }
