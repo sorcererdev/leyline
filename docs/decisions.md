@@ -287,7 +287,7 @@ on one file (three defects found on Django 5.1).
 
 ## After the CI fixes, 11 December 2026
 
-CI had been red since 3 December, for three causes. None was a fault in the engine, and
+CI had been red since 17 November, for four causes. None was a fault in the engine, and
 the engine's code did not change.
 
 - **The time bound on finding near-duplicates is 10 s, not 3 s.** A debug build on the
@@ -311,8 +311,15 @@ the engine's code did not change.
   import is not followed.** The eleven calls of `httpx.main` in httpx's tests are not
   seen as uses of `httpx/_main.py:main`, before or after 8 December. Not measured on
   the other corpora. It needs a design of its own.
+- **A tool kept as an ignored test does nothing when its variable is not set.**
+  `list_new_links` needs a second binary named by `LEYLINE_BASE_BIN` and is run by hand.
+  CI runs every ignored test of its file, so it had failed the `corpus` job since the
+  day after it was added, 17 November, and nothing after it in that job had run since.
+  The three causes above came later and were found first.
 - The tests with the real indexer are ignored by default and no builder runs them, so
   for a week only CI saw them fail. They now number 24.
+- **Before a change is said to fix CI, every step of the failing job is run locally,**
+  not the failing step alone. The first fix was reported as the whole of it twice.
 
 ## Proposed, not yet confirmed
 
