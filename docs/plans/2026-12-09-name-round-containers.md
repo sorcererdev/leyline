@@ -4,7 +4,7 @@
 
 **Goal:** Two definitions of one name that each sit in a container no pass linked are linked by name only when the two containers have the same name.
 
-**Architecture:** One more condition in `name_round` (`crates/montjoie-history/src/matching/referenced.rs`), read from what the matcher's state already holds. `EVENTS_VERSION` becomes 7 so every store is rebuilt.
+**Architecture:** One more condition in `name_round` (`crates/leyline-history/src/matching/referenced.rs`), read from what the matcher's state already holds. `EVENTS_VERSION` becomes 7 so every store is rebuilt.
 
 **Tech Stack:** Rust, the existing crates. No new dependency.
 
@@ -12,8 +12,8 @@
 
 ## Global Constraints
 
-- The freeze is lifted for these and no more: `crates/montjoie-history/src/matching/referenced.rs`; the constant `EVENTS_VERSION` and its comment in `crates/montjoie-history/src/params.rs`; the version pin in `crates/montjoie-history/tests/lineage.rs`; `docs/json.md`; `docs/store.md`. `matching/state.rs` is read, not changed. Nothing else under `matching/`, no other constant, no language data.
-- No language's name and no literal `_` standing for a language's convention in any file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). Tests may name languages.
+- The freeze is lifted for these and no more: `crates/leyline-history/src/matching/referenced.rs`; the constant `EVENTS_VERSION` and its comment in `crates/leyline-history/src/params.rs`; the version pin in `crates/leyline-history/tests/lineage.rs`; `docs/json.md`; `docs/store.md`. `matching/state.rs` is read, not changed. Nothing else under `matching/`, no other constant, no language data.
+- No language's name and no literal `_` standing for a language's convention in any file under `crates/*/src` except `crates/leyline-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). Tests may name languages.
 - No test and no builder runs the real indexer, `npm`, `npx` or any installer.
 - The task ends with `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `scripts/check-language-neutral.sh` passing and `cargo test --workspace --no-fail-fast` passing, its whole output written to a file (run it in the background; it takes several minutes). The ignored corpus tests are the controller's.
 - A pin that moves for any cause but the version is not updated: stop and report it.
@@ -32,13 +32,13 @@
 ### Task 1: The rule
 
 **Files:**
-- Modify: `crates/montjoie-history/src/matching/referenced.rs` (`name_round`, and its tests module)
-- Modify: `crates/montjoie-history/src/params.rs` (`EVENTS_VERSION`)
-- Modify: `crates/montjoie-history/tests/lineage.rs` (`changing_the_events_version_recomputes`)
+- Modify: `crates/leyline-history/src/matching/referenced.rs` (`name_round`, and its tests module)
+- Modify: `crates/leyline-history/src/params.rs` (`EVENTS_VERSION`)
+- Modify: `crates/leyline-history/tests/lineage.rs` (`changing_the_events_version_recomputes`)
 - Modify: `docs/json.md`, `docs/store.md`
 
 **Interfaces:**
-- Consumes, all existing: `Table::info(at).parent: Option<usize>` (the index, in the same file, of the definition that holds it; a file's module is index 0 and is not a container), `Table::info(at).own`, `montjoie_lang::bare_name(lang, own)`, `State::old_link`, `State::new_link`, `Table::files[file].lang`.
+- Consumes, all existing: `Table::info(at).parent: Option<usize>` (the index, in the same file, of the definition that holds it; a file's module is index 0 and is not a container), `Table::info(at).own`, `sorcerer_leyline_lang::bare_name(lang, own)`, `State::old_link`, `State::new_link`, `Table::files[file].lang`.
 - Produces: nothing other code calls.
 
 - [ ] **Step 1: Write the tests**, in the tests module of `referenced.rs`, beside `a_class_is_not_linked_by_its_name` and in its manner (`with_state`, `find`, `pair_score`, then `st.referenced()`). Each asserts, before the pass runs, what makes it mean something: that the ends are free, that the method pair scores at least `NAME_FLOOR`, and whether each class has a link.
@@ -50,7 +50,7 @@
 
   The existing `a_class_is_not_linked_by_its_name` (two unlinked classes both named `Reader`, their `read` linked) and `a_moved_and_rewritten_function_is_linked_by_its_name` stay as they are: they are the guards for the cases that must not change.
 
-- [ ] **Step 2: Run them.** `cargo test -p montjoie-history --lib matching::referenced` Expected: the first test and the second half of the fourth FAIL (the pairs are linked today); the others pass. Record which failed.
+- [ ] **Step 2: Run them.** `cargo test -p sorcerer-leyline-history --lib matching::referenced` Expected: the first test and the second half of the fourth FAIL (the pairs are linked today); the others pass. Record which failed.
 
 - [ ] **Step 3: Add the rule to `name_round`.** A pair is skipped when both definitions have a parent that is not their file's module, neither parent has a link (`old_link` of the old one's, `new_link` of the new one's), and the parents' names differ; a parent's name is `bare_name` of its `own`, with its own file's language. The doc comment of `name_round` gains the rule in a sentence, as rule 7.
 
@@ -63,7 +63,7 @@
 - [ ] **Step 7: Check and commit.** Run what Global Constraints lists. Then:
 
 ```bash
-git add -A crates/montjoie-history docs/json.md docs/store.md
+git add -A crates/leyline-history docs/json.md docs/store.md
 git commit -m "history: the round by name asks that two unlinked containers share a name"
 ```
 

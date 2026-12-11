@@ -1,4 +1,4 @@
-# The dependency half fails loudly, and `montjoie setup`: outcome
+# The dependency half fails loudly, and `leyline setup`: outcome
 
 What was built from `2026-12-03-setup-and-fail-loudly.md`, how it was checked, what the
 build changed in the design, and what is left. Branch `setup-and-fail-loudly`,
@@ -11,7 +11,7 @@ build changed in the design, and what is left. Branch `setup-and-fail-loudly`,
   output, say on standard error what could not be had and what to do, and exit 1, for
   every reason the half can be missing. `diff --no-deps` begins by saying it went
   without. `show` without `--deps` is as before.
-- **`montjoie setup`**, run once, anywhere: it installs `scip-python` 0.6.8 into the
+- **`leyline setup`**, run once, anywhere: it installs `scip-python` 0.6.8 into the
   user's folder with `npm ci --ignore-scripts` from a lockfile the binary carries,
   proves the copy, and renames it into place. Nothing else installs or fetches.
 - **The indexer is found** by the variable, then the copy `setup` installed, then
@@ -22,7 +22,7 @@ build changed in the design, and what is left. Branch `setup-and-fail-loudly`,
 There is no corpus measurement: nothing the dependency half computes changed.
 
 - **The real run** (one, by the controller, with the user's folder inside the spikes
-  folder): `montjoie setup` installed and proved the copy in 2.3 s, 69 MB; a second
+  folder): `leyline setup` installed and proved the copy in 2.3 s, 69 MB; a second
   run said `already installed`. With the variable unset, `diff 0.27.0 0.28.1` on httpx
   gives the bytes the measured copy gives, and `doctor` says `installed by setup`.
 - **No indexer anywhere**, on httpx: `diff` in text and JSON, `index --deps` and
@@ -85,7 +85,7 @@ this design. They show more now that a missing half is a failure:
 They want a design of their own: what the engine does when the indexer fails on a file.
 
 Also: Node.js is still required, and nothing installs it. The standing rule "the engine
-installs and fetches nothing" now excepts `montjoie setup`, as the owner chose.
+installs and fetches nothing" now excepts `leyline setup`, as the owner chose.
 
 ## Rulings made during the build
 

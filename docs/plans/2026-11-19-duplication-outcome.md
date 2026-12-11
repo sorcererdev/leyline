@@ -153,7 +153,7 @@ two families; a score of 1 prints `alike, 100%`; the parsing lives in the new cr
   blind, and the misses are of one kind. **Decided by the owner on 3 December: merged
   as built.**
 - **What to do about rote code.** Three ways, none built: leave it and say so; let a
-  project exclude generated files (it can today with `.montjoie/ignore`, which takes
+  project exclude generated files (it can today with `.leyline/ignore`, which takes
   them out of everything, not only `dupes`); or weigh a run by how rare it is in the
   tree, so that what every migration shares counts for little. The third is a design
   of its own and wants a project the designer has not seen.
@@ -215,8 +215,8 @@ what it costs if wrong.
   plan: `docs/plans/2026-11-19-duplication.md`.
 - The probe, its expected rows, the oracle and the spike scripts:
   `spikes/2026-11-duplication/`.
-- The crate: `crates/montjoie-dupes`. The tests that write what the oracle and the
-  readers read: `crates/montjoie-cli/tests/dupes_corpus.rs`.
+- The crate: `crates/leyline-dupes`. The tests that write what the oracle and the
+  readers read: `crates/leyline-cli/tests/dupes_corpus.rs`.
 - The reader's verdicts on httpx at four thresholds:
   `docs/measurements/2026-11-19-duplication/`. The Django project's listings and
   verdicts are not in the repository.

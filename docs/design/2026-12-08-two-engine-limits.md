@@ -125,9 +125,9 @@ added or dropped. Of the events now stored for that history, 452 are guesses.
 
 - **The freeze is lifted for these parts only**, by the owner's approval of this
   document: `languages/python/language.toml` and `languages/python/tags.scm` (part 1,
-  and the new key of 9.4); `crates/montjoie-history/src/matching/referenced.rs`,
-  `crates/montjoie-history/src/params.rs`, and
-  `crates/montjoie-history/src/matching/state.rs` only as far as the second round
+  and the new key of 9.4); `crates/leyline-history/src/matching/referenced.rs`,
+  `crates/leyline-history/src/params.rs`, and
+  `crates/leyline-history/src/matching/state.rs` only as far as the second round
   needs it to read the language's data (part 2). Everything else that was frozen
   stays frozen: what the other passes do, `State::link`, the other constants,
   `likeness.toml`, `tests.toml`, `deps.toml`, `POSITIONS_VERSION`, Haskell's files.

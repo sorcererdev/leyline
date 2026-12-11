@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use montjoie_deps::{Ask, Unavailable, Use, config_of, deps_at};
-use montjoie_history::{Options, Repo};
-use montjoie_lang::{Budget, parse_file};
-use montjoie_store::SqliteDepsStore;
+use sorcerer_leyline_deps::{Ask, Unavailable, Use, config_of, deps_at};
+use sorcerer_leyline_history::{Options, Repo};
+use sorcerer_leyline_lang::{Budget, parse_file};
+use sorcerer_leyline_store::SqliteDepsStore;
 use serde_json::{Value, json};
 
 struct Args {
@@ -77,10 +77,10 @@ fn run() -> Result<(), String> {
     };
 
     // As `language_half`, with `run: false`.
-    let language = montjoie_lang::by_name("python").ok_or("no language python")?;
+    let language = sorcerer_leyline_lang::by_name("python").ok_or("no language python")?;
     let config = config_of(language).ok_or("python has no deps config")?;
     if !deps_path.exists() {
-        let why = match montjoie_deps::find(config) {
+        let why = match sorcerer_leyline_deps::find(config) {
             Ok(_) => Unavailable::NotStored,
             Err(not_found) => not_found,
         };
@@ -92,7 +92,7 @@ fn run() -> Result<(), String> {
         run: false,
         budget: Duration::from_secs(600),
         renames: None,
-        find: &montjoie_deps::find,
+        find: &sorcerer_leyline_deps::find,
         on_run: &on_run,
     };
     let half = deps_at(&repo, &mut store, &deps_dir, &commit, language, &options, &ask)

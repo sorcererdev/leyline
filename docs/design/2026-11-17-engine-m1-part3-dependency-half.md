@@ -20,7 +20,7 @@ definition behaves differently because something it uses changed. Part 3 adds th
 
 - the **reference graph** of a commit: which definition uses which;
 - a third hash, **`meaning`**: the same code using the same code, all the way down;
-- in `montjoie diff`, the category **changed through a dependency**, grouped by cause.
+- in `leyline diff`, the category **changed through a dependency**, grouped by cause.
 
 The reference graph is also the base that part 4 (what the tests reach, section 15) and
 every later client reads. Part 3 is for Python only.
@@ -71,10 +71,10 @@ Facts about the index that the design rests on, read from the httpx index:
    its Python definitions, and from them to outside symbols, in a form that can be
    walked from a definition to what it uses and back to what uses it.
 2. Every Python definition at such a commit has a `meaning` hash (section 8.5).
-3. `montjoie diff` lists the definitions changed through a dependency, grouped by the
+3. `leyline diff` lists the definitions changed through a dependency, grouped by the
    changed definitions that caused it.
 4. The output names the indexer and its version, and says how many names it did not
-   resolve. `montjoie show` says the same for one definition.
+   resolve. `leyline show` says the same for one definition.
 5. Output is deterministic for a given indexer version: byte-identical `--json` on any
    machine, at any path, with any number of threads.
 6. When the indexer is missing or fails, every syntactic answer is still given, with one
@@ -86,7 +86,7 @@ Facts about the index that the design rests on, read from the httpx index:
 
 - **Lineage.** The matcher is frozen. Resolved references feed neither the history walk
   nor the diff's pairing. `EVENTS_VERSION`, `params.rs`, everything under
-  `crates/montjoie-history/src/matching/` and every stored event stay as they are.
+  `crates/leyline-history/src/matching/` and every stored event stay as they are.
 - The dependency half for Haskell.
 - A prepared environment (`--env`, section 8). It is left out of this part: it cannot
   be measured without installing a project's dependencies. The cache key has a place
@@ -192,7 +192,7 @@ For a commit, the runner:
 
 1. looks the tree up in the cache (8.6) and stops if it is there;
 2. finds the program: the path in an environment variable the data file names
-   (`MONTJOIE_SCIP_PYTHON`), else the program name on `PATH`. If it is not found, the
+   (`LEYLINE_SCIP_PYTHON`), else the program name on `PATH`. If it is not found, the
    dependency half is unavailable for this run;
 3. exports the files of the commit's tree that the indexer is meant to read (the data
    file's `export` globs: for the indexed language the source files and their stubs),
@@ -228,7 +228,7 @@ and `venv/bin/`. None was run; positive controls with a `PATH` that reaches them
 The indexer takes `pythonPath` only from its own command line, and looks an interpreter
 up only on the child's `PATH`. A `node` found on `PATH` that is a version manager's shim
 script will not run under the one-link `PATH`; the half is then unavailable with the
-indexer's failure as the reason, and `MONTJOIE_NODE` can name the real binary.
+indexer's failure as the reason, and `LEYLINE_NODE` can name the real binary.
 
 **The tree's own configuration is not exported.** MEASURED (final review, 17 November):
 given a `pyrightconfig.json` or a `[tool.pyright]` table, the indexer assumes the
@@ -239,7 +239,7 @@ the exported files, the indexer and the engine's own configuration alone.
 
 **The engine writes the indexer's configuration.** The indexer looks for its
 configuration in the directory it runs in and then in every directory above it. The
-store's default place is inside the repository's git directory (`.git/montjoie/`), and
+store's default place is inside the repository's git directory (`.git/leyline/`), and
 the export is made beside the store, so the directories above the export include the
 repository's working tree. MEASURED (17 November, recipe (f), httpx 0.28.1, only `*.py`
 exported): with the export inside httpx's own `.git`, the indexer found the working
@@ -247,7 +247,7 @@ tree's `pyproject.toml`, took the working tree as its root, and resolved `import
 in the tests to the working tree's files and not to the exported commit's: 54 references
 after a dot in the tests point into the index, where 2,668 do with the same export
 anywhere else (under another repository's `target/`, outside any repository, in the
-`.git` of an empty repository). `montjoie diff 0.27.0 0.28.1` on httpx then listed 206
+`.git` of an empty repository). `leyline diff 0.27.0 0.28.1` on httpx then listed 206
 definitions from the default store and 616 from a store given with `--store`. So with the
 default store the dependency half of a commit depended on what was checked out, and read
 files outside the export. Every test used a store under `target/`, so none saw it.
@@ -389,7 +389,7 @@ up to sure renames, so the names in it are the same names.
 
 ### 8.5 `meaning`
 
-A definition's `meaning` is a BLAKE3 hash over a header (`montjoie`, the language, the
+A definition's `meaning` is a BLAKE3 hash over a header (`leyline`, the language, the
 normalisation version, `meaning`, and a meaning version, starting at 1) and the
 definition's `shape` text (5.3, 5.4) in which each identifier leaf other than its own
 name is written by what it is:
@@ -535,7 +535,7 @@ syntactic lists are the same bytes whether the dependency half ran or not.
 **Human output.**
 
 ```
-$ montjoie diff 0.27.0 0.28.1
+$ leyline diff 0.27.0 0.28.1
 Changed in meaning (41)
   ...
 Changed through a dependency (212)
@@ -569,10 +569,10 @@ unless some language is `ok`; otherwise it holds `total`, `causes` (each with `c
 
 | Command | Change |
 |---|---|
-| `montjoie diff A [B]` | Runs the dependency half for both ends unless `--no-deps`. `--indexer-budget SECONDS` |
-| `montjoie index [REV...] --deps` | Also runs the dependency half for the named revisions (the revisions themselves, not their history) |
-| `montjoie show ADDRESS [--at REV]` | When the commit has the dependency half stored: `meaning`, what the definition uses (definitions and outside symbols), what uses it, and its count of names, unresolved names and distrusted names. `--deps` runs the dependency half first. Without stored data it says how to get it |
-| `montjoie doctor` | New (section 10.1): the repository, the store's state and schema version, and for each language whether it has an indexer, where it was found and its version |
+| `leyline diff A [B]` | Runs the dependency half for both ends unless `--no-deps`. `--indexer-budget SECONDS` |
+| `leyline index [REV...] --deps` | Also runs the dependency half for the named revisions (the revisions themselves, not their history) |
+| `leyline show ADDRESS [--at REV]` | When the commit has the dependency half stored: `meaning`, what the definition uses (definitions and outside symbols), what uses it, and its count of names, unresolved names and distrusted names. `--deps` runs the dependency half first. Without stored data it says how to get it |
+| `leyline doctor` | New (section 10.1): the repository, the store's state and schema version, and for each language whether it has an indexer, where it was found and its version |
 
 `show` does not run the indexer unless asked, so that it stays fast.
 
@@ -608,7 +608,7 @@ builder or reviewer is given. The harness reads them from a directory named by a
 environment variable, set only for the measurement.
 
 **Facts, written blind.** Before any code of sections 8.3 to 8.5 exists, a writer who
-has not seen an index and does not run Montjoie or any indexer reads the source at the
+has not seen an index and does not run Leyline or any indexer reads the source at the
 pinned commit and writes 60 facts for each project:
 
 ```toml
@@ -627,7 +627,7 @@ type is declared; a class instantiated or subclassed; a module-level constant re
 name reached through a re-export or an alias. The rest are free. The facts come from at
 least twenty files, at least ten of them tests.
 
-A second agent checks only that every address exists (`montjoie defs`), and the writer
+A second agent checks only that every address exists (`leyline defs`), and the writer
 corrects those that do not. The files are then hashed with SHA-256 and the hashes
 committed. The fact files stay out of the repository and out of every builder's reach
 until the engine is frozen; httpx's are committed then, the Django project's never.
@@ -696,7 +696,7 @@ real indexer in the corpus job:
 for httpx; a missing program, a program that fails, and one that exceeds the budget each
 give the syntactic answer and the reason.
 
-**The demonstration** (section 11, criterion 4): `montjoie diff 0.27.0 0.28.1` on a bare
+**The demonstration** (section 11, criterion 4): `leyline diff 0.27.0 0.28.1` on a bare
 clone of httpx shows the category grouped by cause; its counts are pinned.
 
 **Speed.** The estimates were: on httpx, the engine's own time on top of the two indexer

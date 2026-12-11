@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `montjoie lineage` follows one definition through every rename, move and edit in a repository's history, and `montjoie diff` says what actually changed between two commits once formatting, renames and moves are set aside.
+**Goal:** `leyline lineage` follows one definition through every rename, move and edit in a repository's history, and `leyline diff` says what actually changed between two commits once formatting, renames and moves are set aside.
 
 **Architecture:** Part 1 gives every definition at every file version two content hashes. This part walks the commit graph parents-first, matches the definitions that disappear and appear in each commit in three passes (same content, same content after the commit's renames, similarity), and stores each definition's lineage and events in the SQLite store. Lineage ids are derived from the creating commit and address, so they are the same on every machine.
 
@@ -18,12 +18,12 @@
 
 Everything in part 1's Global Constraints still binds (toolchain 1.98.1, edition 2024, `publish = false`; fmt, clippy `-D warnings` and tests pass at every commit; BLAKE3; deterministic output; no network; the core never names a language and `scripts/check-language-neutral.sh` passes; every command takes `--json`, documented in `docs/json.md`; nothing may panic, hang or overflow the stack on arbitrary input). In addition:
 
-- **A hash-affecting change bumps `normalization_version`** for that language and updates `crates/montjoie-lang/tests/pinned_hashes.rs`. `shape` and `skeleton` of existing definitions must not change in this part except where a task says so (Task 2, Haskell only).
+- **A hash-affecting change bumps `normalization_version`** for that language and updates `crates/leyline-lang/tests/pinned_hashes.rs`. `shape` and `skeleton` of existing definitions must not change in this part except where a task says so (Task 2, Haskell only).
 - **Lineage ids are derived, not allocated:** the first 16 bytes of BLAKE3 over `lineage`, `0x00`, the creating commit's raw id, `0x00`, the path, `0x00`, the name at creation. Shown as 32 hex characters in JSON and the first 12 in human output.
 - **Output depends only on the history and the ignore file.** The same commits and the same ignore patterns give byte-identical `--json` on any machine, with any thread count, and whatever order the history was indexed in (`index A` then `index B`, or both at once).
 - **A link the engine is not sure of is a guess** and is marked so, with its score, wherever it is shown (design goal 4; anti-goal "a confidently wrong lineage").
 - **A commit's record is written atomically.** A run that is killed leaves every earlier commit stored and no partial commit; the next run resumes.
-- **Constants, each defined once** in `crates/montjoie-history/src/params.rs`: `MIN_SIZE = 8` (items; below it a definition is tiny), `SIMILARITY_THRESHOLD = 0.6`, `SKELETON_FLOOR = 0.8`, `MODULE_OVERLAP = 0.5`, `SHINGLE = 3`, `DUPES_MIN_SIZE = 20`. Task 14 may tune the first four on the tuning half of the labelled sets and must then record the values in the design.
+- **Constants, each defined once** in `crates/leyline-history/src/params.rs`: `MIN_SIZE = 8` (items; below it a definition is tiny), `SIMILARITY_THRESHOLD = 0.6`, `SKELETON_FLOOR = 0.8`, `MODULE_OVERLAP = 0.5`, `SHINGLE = 3`, `DUPES_MIN_SIZE = 20`. Task 14 may tune the first four on the tuning half of the labelled sets and must then record the values in the design.
 - **Event kinds**, exactly these strings in JSON: `created`, `body_changed`, `identifiers_changed`, `references_updated`, `renamed`, `moved`, `moved_with_parent`, `reordered`, `deleted`.
 - Work on a new branch `engine-m1-part2` cut from `main` after part 1's pull request is merged (or from `engine-m1-part1` if it is not yet merged). Pushing and opening a pull request are the owner's call.
 
@@ -40,26 +40,26 @@ Inputs the design implies but does not spell out, most likely first. Each has a 
 ## File Structure
 
 ```
-crates/montjoie-lang/src/
+crates/leyline-lang/src/
   budget.rs        Budget, OverBudget
   parsed.rs        ParsedFile: one parse, many questions
   renames.rs       Renames; applying them in the walker; module names
   similarity.rs    shingles and multiset Jaccard
   extract.rs       (modified) attached nodes; tree hash; size
-crates/montjoie-store/src/
+crates/leyline-store/src/
   oid.rs           Oid: a git object id as raw bytes
   lineage.rs       LineageId, Event, EventKind, FileState, CommitRecord, LineageStore
   sqlite_lineage.rs  the SQLite implementation of LineageStore
-crates/montjoie-history/src/
+crates/leyline-history/src/
   params.rs        the constants
-  ignore.rs        IgnoreSet (.montjoie/ignore)
+  ignore.rs        IgnoreSet (.leyline/ignore)
   walk.rs          commit order, changed paths
   matching.rs      match_commit: the three passes, pure
   lineage.rs       index_history, lineages_at, events_of
   diff.rs          semantic_diff, pure over two states
-crates/montjoie-cli/src/
+crates/leyline-cli/src/
   index.rs, lineage.rs, diff.rs, dupes.rs     one file per command
-crates/montjoie-cli/tests/
+crates/leyline-cli/tests/
   history.rs       scripted histories with golden output
   corpus.rs        (modified) real-history acceptance
   corpus-expected/olifant-lineage-facts.toml, httpx-lineage-facts.toml
@@ -75,12 +75,12 @@ docs/json.md       (modified) the new shapes
 Decision 8 in `docs/decisions.md`. A crafted file inside the 1 MB limit can take a quarter of an hour to analyse, and part 2 reads every file version in history. The answer is a wall-clock budget per file that **fails the command** naming the file, and a way to exclude files. Because a run either completes or fails, output that is produced does not depend on the machine.
 
 **Files:**
-- Create: `crates/montjoie-lang/src/budget.rs`, `crates/montjoie-history/src/ignore.rs`
-- Modify: `crates/montjoie-lang/src/{extract,normalize,lib}.rs`, `crates/montjoie-history/src/{lib,repo,syntactic}.rs`, `crates/montjoie-cli/src/{main,render}.rs`, `docs/json.md`, `README.md` ("Known limits")
-- Test: `crates/montjoie-lang/tests/budget.rs`, `crates/montjoie-history/tests/ignore.rs`, `crates/montjoie-cli/tests/cli.rs`
+- Create: `crates/leyline-lang/src/budget.rs`, `crates/leyline-history/src/ignore.rs`
+- Modify: `crates/leyline-lang/src/{extract,normalize,lib}.rs`, `crates/leyline-history/src/{lib,repo,syntactic}.rs`, `crates/leyline-cli/src/{main,render}.rs`, `docs/json.md`, `README.md` ("Known limits")
+- Test: `crates/leyline-lang/tests/budget.rs`, `crates/leyline-history/tests/ignore.rs`, `crates/leyline-cli/tests/cli.rs`
 
 **Interfaces:**
-- Produces, in `montjoie_lang`:
+- Produces, in `sorcerer_leyline_lang`:
 
 ```rust
 #[derive(Clone, Copy)]
@@ -98,7 +98,7 @@ pub fn analyze_within(lang: &Language, source: &[u8], budget: Budget) -> Result<
 
 `analyze` stays, as `analyze_within` with `Budget::unlimited()`.
 
-- Produces, in `montjoie_history`:
+- Produces, in `sorcerer_leyline_history`:
 
 ```rust
 pub struct IgnoreSet { /* compiled patterns and their fingerprint */ }
@@ -117,13 +117,13 @@ impl Default for Options { /* empty ignore, 10.0 seconds */ }
 `index_tree` and `defs_at` gain a trailing `options: &Options` parameter. `IndexSummary` and `TreeListing` gain `skipped_ignored: u32`. `Error` gains:
 
 ```rust
-#[error("{path} took longer than {seconds} s to analyse; add it to .montjoie/ignore, or raise --file-budget")]
+#[error("{path} took longer than {seconds} s to analyse; add it to .leyline/ignore, or raise --file-budget")]
 OverBudget { path: String, seconds: f64 },
 #[error("cannot read the ignore file {0}: {1}")]
 IgnoreFile(String, String),
 ```
 
-- CLI: global options `--ignore-file PATH` and `--file-budget SECONDS` (default `10`; `0` means no limit and maps to `Budget::unlimited()`, whereas `Budget::seconds(0.0)` in the library is a budget already spent). Without `--ignore-file`, the file `.montjoie/ignore` at the root of the working tree is read if it exists; a bare repository has none. The stderr summary line gains `, I ignored` at its end, and `skipped` in `defs --json` gains `ignored` as its last key.
+- CLI: global options `--ignore-file PATH` and `--file-budget SECONDS` (default `10`; `0` means no limit and maps to `Budget::unlimited()`, whereas `Budget::seconds(0.0)` in the library is a budget already spent). Without `--ignore-file`, the file `.leyline/ignore` at the root of the working tree is read if it exists; a bare repository has none. The stderr summary line gains `, I ignored` at its end, and `skipped` in `defs --json` gains `ignored` as its last key.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -140,15 +140,15 @@ IgnoreFile(String, String),
 #[test] fn an_over_budget_file_fails_naming_it()        // Options{file_budget_seconds: 1e-9}: Err(Error::OverBudget{path}) with the first path in path order
 #[test] fn work_finished_before_a_failure_is_kept()     // after that failure, a run with a generous budget parses only what the failed run did not store
 // cli.rs
-#[test] fn the_ignore_file_at_the_root_is_read()        // .montjoie/ignore with "src/util.py": defs lists no src/util.py; stderr ends ", 1 ignored"
+#[test] fn the_ignore_file_at_the_root_is_read()        // .leyline/ignore with "src/util.py": defs lists no src/util.py; stderr ends ", 1 ignored"
 #[test] fn ignore_file_flag_overrides_it()
-#[test] fn a_missing_ignore_file_flag_is_an_error()     // exit 1: "montjoie: cannot read the ignore file nope: ..."
-#[test] fn file_budget_failure_message()                // --file-budget 0.000000001: exit 1, stderr == "montjoie: src/shop.py took longer than 0.000000001 s to analyse; add it to .montjoie/ignore, or raise --file-budget\n"
+#[test] fn a_missing_ignore_file_flag_is_an_error()     // exit 1: "leyline: cannot read the ignore file nope: ..."
+#[test] fn file_budget_failure_message()                // --file-budget 0.000000001: exit 1, stderr == "leyline: src/shop.py took longer than 0.000000001 s to analyse; add it to .leyline/ignore, or raise --file-budget\n"
 ```
 
 - [ ] **Step 2: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-lang --test budget && cargo test -p montjoie-history --test ignore`
+Run: `cargo test -p sorcerer-leyline-lang --test budget && cargo test -p sorcerer-leyline-history --test ignore`
 
 - [ ] **Step 3: Implement**
 
@@ -173,8 +173,8 @@ git add -A && git commit -m "feat: an ignore file and a per-file analysis budget
 Decision 8. In Haskell, `{-# INLINE f #-}` written between `f`'s signature and its equations currently splits `f` into `f` and `f#2`, and the pragma hashes into the module. A generic mechanism: language data names a node kind and a pattern that extracts a name from the node's text; such a node joins the adjacent definition of that name.
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/{config,extract,rules}.rs`, `languages/haskell/language.toml`, `languages/haskell/SOURCES`, `crates/montjoie-lang/tests/pinned_hashes.rs`
-- Test: unit tests in `extract.rs` on a synthetic language; `crates/montjoie-lang/tests/extract_haskell.rs`, `tests/rules_haskell.rs`
+- Modify: `crates/leyline-lang/src/{config,extract,rules}.rs`, `languages/haskell/language.toml`, `languages/haskell/SOURCES`, `crates/leyline-lang/tests/pinned_hashes.rs`
+- Test: unit tests in `extract.rs` on a synthetic language; `crates/leyline-lang/tests/extract_haskell.rs`, `tests/rules_haskell.rs`
 
 **Interfaces:**
 - Produces, in `LanguageConfig`:
@@ -248,8 +248,8 @@ git add -A && git commit -m "feat(lang): attach nodes to the definition they nam
 Design 15.3. A class's `shape` covers its shell, so 57 test classes with one base and one method share it. `tree` identifies a definition by everything in it.
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/{extract,hash,normalize}.rs`, `crates/montjoie-store/src/{lib,sqlite}.rs`, `crates/montjoie-cli/src/render.rs`, `crates/montjoie-lang/tests/pinned_hashes.rs`, `docs/json.md`
-- Test: `crates/montjoie-lang/tests/hash_python.rs`, `crates/montjoie-store/tests/sqlite.rs`, `crates/montjoie-cli/tests/cli.rs`
+- Modify: `crates/leyline-lang/src/{extract,hash,normalize}.rs`, `crates/leyline-store/src/{lib,sqlite}.rs`, `crates/leyline-cli/src/render.rs`, `crates/leyline-lang/tests/pinned_hashes.rs`, `docs/json.md`
+- Test: `crates/leyline-lang/tests/hash_python.rs`, `crates/leyline-store/tests/sqlite.rs`, `crates/leyline-cli/tests/cli.rs`
 
 **Interfaces:**
 - Produces: `Definition` gains two fields, after `skeleton`:
@@ -295,9 +295,9 @@ git add -A && git commit -m "feat: a tree hash over a definition and its members
 The matching passes need more than hashes: the hash a definition would have under a set of renames, its identifiers in order, and a measure of similarity. `ParsedFile` keeps the tree so each is one walk.
 
 **Files:**
-- Create: `crates/montjoie-lang/src/{parsed,renames,similarity}.rs`
-- Modify: `crates/montjoie-lang/src/{config,normalize,rules,lib}.rs`, `languages/python/language.toml`, `languages/haskell/language.toml`
-- Test: `crates/montjoie-lang/tests/parsed_python.rs`, `tests/parsed_haskell.rs`, unit tests in `similarity.rs`
+- Create: `crates/leyline-lang/src/{parsed,renames,similarity}.rs`
+- Modify: `crates/leyline-lang/src/{config,normalize,rules,lib}.rs`, `languages/python/language.toml`, `languages/haskell/language.toml`
+- Test: `crates/leyline-lang/tests/parsed_python.rs`, `tests/parsed_haskell.rs`, unit tests in `similarity.rs`
 
 **Interfaces:**
 - Produces:
@@ -413,7 +413,7 @@ git add -A && git commit -m "feat(lang): ParsedFile, hashing under renames, iden
 Design section 11: the facts are written from `git log` and `git show` before any matching code, so they cannot be fitted to it. This task writes no product code. Its commit must come before Task 8's.
 
 **Files:**
-- Create: `crates/montjoie-cli/tests/corpus-expected/olifant-lineage-facts.toml`, `httpx-lineage-facts.toml`
+- Create: `crates/leyline-cli/tests/corpus-expected/olifant-lineage-facts.toml`, `httpx-lineage-facts.toml`
 
 **The format:**
 
@@ -444,7 +444,7 @@ About thirty, from the corpus clone's full history, the same mix, drawn from at 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add crates/montjoie-cli/tests/corpus-expected/*-lineage-facts.toml
+git add crates/leyline-cli/tests/corpus-expected/*-lineage-facts.toml
 git commit -m "test: labelled lineage facts for Olifant and httpx, drafted before the matcher"
 ```
 
@@ -455,12 +455,12 @@ The owner reviews these two files; the hand-over at the end of the plan asks for
 ### Task 6: Scripted histories, and walking the commit graph
 
 **Files:**
-- Create: `crates/montjoie-store/src/oid.rs`, `crates/montjoie-history/src/walk.rs`
-- Modify: `crates/montjoie-testkit/src/lib.rs`, `crates/montjoie-history/src/{lib,repo,syntactic}.rs`, `crates/montjoie-store/src/lib.rs`, `crates/montjoie-cli/src/*.rs` (the id type)
-- Test: `crates/montjoie-history/tests/walk.rs`
+- Create: `crates/leyline-store/src/oid.rs`, `crates/leyline-history/src/walk.rs`
+- Modify: `crates/leyline-testkit/src/lib.rs`, `crates/leyline-history/src/{lib,repo,syntactic}.rs`, `crates/leyline-store/src/lib.rs`, `crates/leyline-cli/src/*.rs` (the id type)
+- Test: `crates/leyline-history/tests/walk.rs`
 
 **Interfaces:**
-- Produces, in `montjoie_store` (one representation for git object ids: raw bytes inside, hex at the edges):
+- Produces, in `sorcerer_leyline_store` (one representation for git object ids: raw bytes inside, hex at the edges):
 
 ```rust
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -468,9 +468,9 @@ pub struct Oid(pub Vec<u8>);
 impl Oid { pub fn to_hex(&self) -> String; pub fn from_hex(s: &str) -> Option<Oid>; pub fn short(&self) -> String /* 7 hex */; }
 ```
 
-`montjoie_history::CommitId` and `BlobId` become `pub struct CommitId(pub Oid)` and `pub struct BlobId(pub Oid)`; every use is updated.
+`sorcerer_leyline_history::CommitId` and `BlobId` become `pub struct CommitId(pub Oid)` and `pub struct BlobId(pub Oid)`; every use is updated.
 
-- Produces, in `montjoie_testkit::TestRepo`:
+- Produces, in `sorcerer_leyline_testkit::TestRepo`:
 
 ```rust
 pub fn mv(&self, from: &str, to: &str) -> &Self;            // git mv, creating directories
@@ -480,7 +480,7 @@ pub fn merge(&self, other: &str, message: &str) -> String;  // --no-ff; on confl
 pub fn merge_resolved(&self, others: &[&str], message: &str, resolve: impl FnOnce(&TestRepo)) -> String;
 ```
 
-- Produces, in `montjoie_history`:
+- Produces, in `sorcerer_leyline_history`:
 
 ```rust
 pub struct CommitInfo { pub id: CommitId, pub parents: Vec<CommitId>, pub author_time: i64 /* seconds since the epoch, UTC */, pub missing_parents: bool }
@@ -530,12 +530,12 @@ git add -A && git commit -m "feat(history): one id type, scripted histories, the
 ### Task 7: Storing lineages
 
 **Files:**
-- Create: `crates/montjoie-store/src/{lineage,sqlite_lineage}.rs`
-- Modify: `crates/montjoie-store/src/{lib,sqlite}.rs`
-- Test: `crates/montjoie-store/tests/lineage.rs`
+- Create: `crates/leyline-store/src/{lineage,sqlite_lineage}.rs`
+- Modify: `crates/leyline-store/src/{lib,sqlite}.rs`
+- Test: `crates/leyline-store/tests/lineage.rs`
 
 **Interfaces:**
-- Produces, in `montjoie_store`:
+- Produces, in `sorcerer_leyline_store`:
 
 ```rust
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -632,8 +632,8 @@ git add -A && git commit -m "feat(store): lineages, events and per-commit file s
 The heart of the plan: design section 6.3, plus the decisions since (containers matched by `tree`, the reordered event). It is a pure function over two sets of files, with no git and no store, so every rule can be tested with a few lines of source.
 
 **Files:**
-- Create: `crates/montjoie-history/src/{params,matching}.rs`
-- Test: `crates/montjoie-history/tests/matching.rs`
+- Create: `crates/leyline-history/src/{params,matching}.rs`
+- Test: `crates/leyline-history/tests/matching.rs`
 
 **Interfaces:**
 - Consumes: `ParsedFile`, `Renames`, `similarity`, `module_names`, `LineageId`, `EventKind`.
@@ -757,7 +757,7 @@ A helper builds the two sides from `(path, source)` lists and gives old definiti
 
 - [ ] **Step 2: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-history --test matching`
+Run: `cargo test -p sorcerer-leyline-history --test matching`
 
 - [ ] **Step 3: Implement `params.rs` and `match_commit`**
 
@@ -775,9 +775,9 @@ git add -A && git commit -m "feat(history): match a commit's definitions in thre
 ### Task 9: Walking history into lineages
 
 **Files:**
-- Create: `crates/montjoie-history/src/lineage.rs`
-- Modify: `crates/montjoie-history/src/lib.rs`
-- Test: `crates/montjoie-history/tests/lineage.rs`
+- Create: `crates/leyline-history/src/lineage.rs`
+- Modify: `crates/leyline-history/src/lib.rs`
+- Test: `crates/leyline-history/tests/lineage.rs`
 
 **Interfaces:**
 - Consumes: Tasks 1, 4, 6, 7, 8.
@@ -865,18 +865,18 @@ git add -A && git commit -m "feat(history): walk the commit graph into lineages"
 
 ---
 
-### Task 10: `montjoie index` and `montjoie lineage`
+### Task 10: `leyline index` and `leyline lineage`
 
 **Files:**
-- Create: `crates/montjoie-cli/src/{index,lineage}.rs`
-- Modify: `crates/montjoie-cli/src/{main,show,render,defs}.rs`, `docs/json.md`, `README.md`
-- Test: `crates/montjoie-cli/tests/cli.rs`, `crates/montjoie-cli/tests/history.rs`
+- Create: `crates/leyline-cli/src/{index,lineage}.rs`
+- Modify: `crates/leyline-cli/src/{main,show,render,defs}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/leyline-cli/tests/cli.rs`, `crates/leyline-cli/tests/history.rs`
 
 **Interfaces:** the commands.
 
 ```
-montjoie index [REV...]
-montjoie lineage TARGET [--at REV] [--all] [--json]
+leyline index [REV...]
+leyline lineage TARGET [--at REV] [--all] [--json]
 ```
 
 **`index`** indexes the history reachable from the revisions (default `HEAD`). It prints nothing on stdout in human form; with `--json`, `{"commits": N, "processed": P, "already_done": D, "events": E, "shallow": false}`. On stderr, always: `indexed history: N commits (P processed, D already done), E events`, followed by `; the history is shallow` when it is.
@@ -935,7 +935,7 @@ Also fix the path defect parked in part 1: an absolute `PATH` for `defs` through
 #[test] fn a_guess_is_marked()                                // "(guess 0." in the line of a renamed-and-edited function
 #[test] fn index_reports_and_is_idempotent()                  // stderr line; a second run: "(0 processed, N already done)"
 #[test] fn index_json()
-#[test] fn index_two_revisions()                              // montjoie index main feature
+#[test] fn index_two_revisions()                              // leyline index main feature
 #[test] fn show_has_the_lineage_once_indexed_and_a_dash_before()
 // Review Focus 3
 #[test] fn a_shallow_clone_says_so()                          // stderr ends "; the history is shallow"; the oldest event of a lineage is `created` at the boundary commit
@@ -951,22 +951,22 @@ Also fix the path defect parked in part 1: an absolute `PATH` for `defs` through
 `docs/json.md`: the two new shapes and `show`'s new key. `README.md`: a `lineage` example that is real output from a fixture.
 
 ```bash
-git add -A && git commit -m "feat(cli): montjoie index and montjoie lineage"
+git add -A && git commit -m "feat(cli): leyline index and leyline lineage"
 ```
 
 ---
 
-### Task 11: `montjoie diff`
+### Task 11: `leyline diff`
 
 Design section 7, without the dependency category, with the reordered category from decision 7.
 
 **Files:**
-- Create: `crates/montjoie-history/src/diff.rs`, `crates/montjoie-cli/src/diff.rs`
-- Modify: `crates/montjoie-history/src/lib.rs`, `crates/montjoie-cli/src/{main,render}.rs`, `docs/json.md`, `README.md`
-- Test: `crates/montjoie-history/tests/diff.rs`, `crates/montjoie-cli/tests/history.rs`
+- Create: `crates/leyline-history/src/diff.rs`, `crates/leyline-cli/src/diff.rs`
+- Modify: `crates/leyline-history/src/lib.rs`, `crates/leyline-cli/src/{main,render}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/leyline-history/tests/diff.rs`, `crates/leyline-cli/tests/history.rs`
 
 **Interfaces:**
-- Produces, in `montjoie_history`:
+- Produces, in `sorcerer_leyline_history`:
 
 ```rust
 pub struct SemanticDiff {
@@ -1024,7 +1024,7 @@ pub struct MovedDef { pub from: String, pub to: String, pub references_updated: 
 
 A definition carried by a moved or renamed container is reported only if it lands in *changed*; the container itself is reported in *moved*. `formatting_only_files` counts changed language files in which no definition is added, removed, changed, reordered, moved or reference-updated.
 
-**Human output** of `montjoie diff A [B] [--all] [--json]` (`B` defaults to `HEAD`):
+**Human output** of `leyline diff A [B] [--all] [--json]` (`B` defaults to `HEAD`):
 
 ```
 Added (2)
@@ -1081,7 +1081,7 @@ Not reported yet: changes through a dependency (part 3).
 - [ ] **Step 5: Document and commit**
 
 ```bash
-git add -A && git commit -m "feat: montjoie diff, the semantic diff between two commits"
+git add -A && git commit -m "feat: leyline diff, the semantic diff between two commits"
 ```
 
 ---
@@ -1093,11 +1093,11 @@ confirmed. Three changes to what a content event says, then their consequences i
 `lineage` and `diff` commands.
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/parsed.rs` (and `normalize.rs` if the walker needs a flag)
-- Modify: `crates/montjoie-store/src/lineage.rs` (`EventKind`), `sqlite_lineage.rs` if a schema version must move
-- Modify: `crates/montjoie-history/src/matching/{mod,events,state}.rs`, `src/params.rs`, `src/diff.rs`, `src/lineage/merge.rs` (the set of content events only), `src/lineage/commit.rs` only where it calls the matcher
-- Modify: `crates/montjoie-cli/src/{lineage,diff,render}.rs`, `docs/json.md`, `README.md`
-- Test: `crates/montjoie-lang/tests/` (or the unit tests beside `parsed.rs`), `crates/montjoie-history/tests/{matching,lineage,diff}.rs`, `crates/montjoie-cli/tests/history.rs`
+- Modify: `crates/leyline-lang/src/parsed.rs` (and `normalize.rs` if the walker needs a flag)
+- Modify: `crates/leyline-store/src/lineage.rs` (`EventKind`), `sqlite_lineage.rs` if a schema version must move
+- Modify: `crates/leyline-history/src/matching/{mod,events,state}.rs`, `src/params.rs`, `src/diff.rs`, `src/lineage/merge.rs` (the set of content events only), `src/lineage/commit.rs` only where it calls the matcher
+- Modify: `crates/leyline-cli/src/{lineage,diff,render}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/leyline-lang/tests/` (or the unit tests beside `parsed.rs`), `crates/leyline-history/tests/{matching,lineage,diff}.rs`, `crates/leyline-cli/tests/history.rs`
 
 #### Part A. A guessed link never supplies a rename
 
@@ -1152,13 +1152,13 @@ loses a member has a different `shape` and today gets `body_changed`. In `lineag
 file reads "body changed" each time a function is added; in `diff` every such file is
 listed under Changed, beside the added function itself.
 
-- `montjoie-lang`: a new question on `ParsedFile`,
+- `sorcerer-leyline-lang`: a new question on `ParsedFile`,
   `pub fn shell_under(&self, index: usize, renames: &Renames) -> Result<Option<Hash>, OverBudget>`:
   the hash of the definition's `shape` text under the renames with every run of adjacent
   `$hole` siblings written as one. (Adjacent means consecutive in the normalised text; a
   comment between two members is already dropped, so they are adjacent.) It has its own
   hash flavour, so it never equals a `shape`. It is not stored.
-- `montjoie-store`: `EventKind::MembersChanged`, string `members_changed`.
+- `sorcerer-leyline-store`: `EventKind::MembersChanged`, string `members_changed`.
 - `events.rs`: for a definition that has members on either side and whose shapes differ,
   before rules 3 to 6 above: if the old `shell_under(no renames)` equals the new one, the
   content event is `members_changed`; if the old `shell_under(renames)` equals the new
@@ -1169,9 +1169,9 @@ listed under Changed, beside the added function itself.
   parent already holds the lineage with that `shape`.
 - `params.rs`: a new constant `EVENTS_VERSION: u32 = 2`, added at the end of
   `fingerprint()`, so stores built before this recompute their lineages.
-- `montjoie lineage`: prints `members changed`; like `references updated`, the line is
+- `leyline lineage`: prints `members changed`; like `references updated`, the line is
   shown only with `--all`. JSON carries every event as before.
-- `montjoie diff`: `members_changed` is not a content change. A pair whose only content
+- `leyline diff`: `members_changed` is not a content change. A pair whose only content
   event is `members_changed` is unchanged, or moved when its address differs and it is
   not carried. The moved entry's `references_updated` flag becomes: true when the content
   event is `references_updated`, or when there is no content event and the two `shape`
@@ -1234,14 +1234,14 @@ git add crates docs/json.md README.md && git commit -m "feat: members changed, a
 
 ---
 
-### Task 12: `montjoie dupes`
+### Task 12: `leyline dupes`
 
 **Files:**
-- Create: `crates/montjoie-cli/src/dupes.rs`
-- Modify: `crates/montjoie-cli/src/{main,render}.rs`, `docs/json.md`, `README.md`
-- Test: `crates/montjoie-cli/tests/history.rs`
+- Create: `crates/leyline-cli/src/dupes.rs`
+- Modify: `crates/leyline-cli/src/{main,render}.rs`, `docs/json.md`, `README.md`
+- Test: `crates/leyline-cli/tests/history.rs`
 
-**Interfaces:** `montjoie dupes [PATH] [--at REV] [--json]`.
+**Interfaces:** `leyline dupes [PATH] [--at REV] [--json]`.
 
 A **group** is two or more definitions at `REV` with the same `tree` hash, of the same kind, not modules, each with `size >= DUPES_MIN_SIZE`, in different lineages. (`tree`, not `shape`: two classes are copies only if their members are.) A definition inside a container that is itself in a group is not listed again. `PATH` keeps groups with at least one member under it. Groups are ordered by `size * (members - 1)` descending, then by their first address; members by address.
 
@@ -1276,7 +1276,7 @@ The last line is always printed (`0 groups, 0 definitions, 0 items duplicated`);
 - [ ] **Step 5: Document and commit**
 
 ```bash
-git add -A && git commit -m "feat(cli): montjoie dupes"
+git add -A && git commit -m "feat(cli): leyline dupes"
 ```
 
 ---
@@ -1295,10 +1295,10 @@ recognised only when the commit also touches the file it was copied from. The us
 `copied_from`. This task finds the source among the files the commit did not touch.
 
 **Files:**
-- Modify: `crates/montjoie-store/src/lib.rs` (the `Store` trait), `sqlite.rs` (an index on `tree`; the schema version moves, the store is a cache), `tests/`
-- Create: `crates/montjoie-history/src/lineage/copies.rs`
-- Modify: `crates/montjoie-history/src/lineage/{mod,commit}.rs`
-- Test: `crates/montjoie-history/tests/lineage.rs`, `crates/montjoie-cli/tests/history.rs` (one test through the binary)
+- Modify: `crates/leyline-store/src/lib.rs` (the `Store` trait), `sqlite.rs` (an index on `tree`; the schema version moves, the store is a cache), `tests/`
+- Create: `crates/leyline-history/src/lineage/copies.rs`
+- Modify: `crates/leyline-history/src/lineage/{mod,commit}.rs`
+- Test: `crates/leyline-history/tests/lineage.rs`, `crates/leyline-cli/tests/history.rs` (one test through the binary)
 
 **Interfaces:**
 - Produces, on `Store`:
@@ -1367,7 +1367,7 @@ finds the source. Nothing else changes: the original has no event.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/montjoie-store crates/montjoie-history crates/montjoie-cli && git commit -m "feat(history): a copy names its source in files the commit did not touch"
+git add crates/leyline-store crates/leyline-history crates/leyline-cli && git commit -m "feat(history): a copy names its source in files the commit did not touch"
 ```
 
 ---
@@ -1377,12 +1377,12 @@ git add crates/montjoie-store crates/montjoie-history crates/montjoie-cli && git
 Design section 11: each rule in 6.3 has a scripted history; the rename and determinism properties hold. Tasks 8 to 11 tested the pieces; this task tests them through the binary on whole histories and closes the Review Focus items.
 
 **Files:**
-- Modify: `crates/montjoie-cli/tests/history.rs`
-- Create: `crates/montjoie-cli/tests/properties.rs`
+- Modify: `crates/leyline-cli/tests/history.rs`
+- Create: `crates/leyline-cli/tests/properties.rs`
 
 - [ ] **Step 1: Write the histories**
 
-One test per row. Each builds a history with `TestRepo`, runs `montjoie lineage … --json --all` or `montjoie diff … --json`, and asserts the events or lists exactly. Use Python unless the row says Haskell.
+One test per row. Each builds a history with `TestRepo`, runs `leyline lineage … --json --all` or `leyline diff … --json`, and asserts the events or lists exactly. Use Python unless the row says Haskell.
 
 | Test | History | Asserts |
 |---|---|---|
@@ -1419,12 +1419,12 @@ One test per row. Each builds a history with `TestRepo`, runs `montjoie lineage 
     // a 60-commit generated history with two branches: `lineage --json` for every definition at HEAD and `diff --json` root..HEAD are byte-identical for
     // (1 thread | 8 threads) x (index HEAD | index branch-a then HEAD | index HEAD then branch-a), each into a fresh store
 #[test] fn an_interrupted_index_matches_an_uninterrupted_one_through_the_binary()
-    // run `montjoie index <mid>` then `montjoie index HEAD`; compare every lineage's JSON with a fresh one-shot index
+    // run `leyline index <mid>` then `leyline index HEAD`; compare every lineage's JSON with a fresh one-shot index
 ```
 
 - [ ] **Step 3: Run them; fix what fails in the code, not the tests**
 
-Run: `cargo test -p montjoie-cli --test history --test properties`
+Run: `cargo test -p sorcerer-leyline --test history --test properties`
 
 If a row cannot pass without contradicting the design, stop and report it with the two outputs; do not weaken the row.
 
@@ -1439,7 +1439,7 @@ git add -A && git commit -m "test: a scripted history for every matching rule, a
 ### Task 14: The real histories
 
 **Files:**
-- Modify: `crates/montjoie-cli/tests/corpus.rs`, `.github/workflows/ci.yml`, `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (sections 6.3 and 11), `crates/montjoie-history/src/params.rs`
+- Modify: `crates/leyline-cli/tests/corpus.rs`, `.github/workflows/ci.yml`, `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (sections 6.3 and 11), `crates/leyline-history/src/params.rs`
 - Create: `docs/plans/2026-11-14-engine-m1-part2-outcome.md`
 
 - [ ] **Step 1: Write the acceptance tests** (all `#[ignore]`, release binary, fresh stores under a temp directory)
@@ -1462,11 +1462,11 @@ git add -A && git commit -m "test: a scripted history for every matching rule, a
 
 - [ ] **Step 2: Run on the tuning half first**
 
-A helper flag (`MONTJOIE_FACTS=tune`) runs `labelled_facts_hold` on the tuning half. Adjust `MIN_SIZE`, `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR` and `MODULE_OVERLAP` only against that half, and only if it is under the bar. Do not look at held-out failures while tuning.
+A helper flag (`LEYLINE_FACTS=tune`) runs `labelled_facts_hold` on the tuning half. Adjust `MIN_SIZE`, `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR` and `MODULE_OVERLAP` only against that half, and only if it is under the bar. Do not look at held-out failures while tuning.
 
 - [ ] **Step 3: Run the acceptance tests**
 
-Run: `scripts/fetch-corpora.sh && cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture`
+Run: `scripts/fetch-corpora.sh && cargo test --release -p sorcerer-leyline --test corpus -- --ignored --nocapture`
 
 **If the held-out bar is missed, or a wrong link is unmarked, stop and report** the failing facts; do not change the facts, the bar, or the held-out half. A fact that turns out to be wrong about the history is reported too, for the owner to correct.
 
@@ -1486,7 +1486,7 @@ git add -A && git commit -m "test: lineage acceptance on Olifant and httpx; meas
 
 ## When this plan is done
 
-`montjoie index`, `lineage`, `diff` and `dupes` work on any Python or Haskell repository. Hand over with: the acceptance results on the held-out facts, the timings, and a request that the owner review the two labelled-fact files (Task 5), since they were drafted by the builder. Then part 3.
+`leyline index`, `lineage`, `diff` and `dupes` work on any Python or Haskell repository. Hand over with: the acceptance results on the held-out facts, the timings, and a request that the owner review the two labelled-fact files (Task 5), since they were drafted by the builder. Then part 3.
 
 ---
 
@@ -1523,7 +1523,7 @@ follows the corrections below; the task text above is left as it was written.
   the rule for raising it is written at the constant and in `docs/store.md`. The store's
   schema version is 6: it records, per language, the fingerprint of the data files its
   cached definitions were extracted under, and drops them when it differs.
-- **The ignore file.** `.montjoie/ignore` is read only when it is a regular file, and no
+- **The ignore file.** `.leyline/ignore` is read only when it is a regular file, and no
   ignore file over 1 MB is read.
 - **The acceptance test.** It also inspects a failing `continues` fact for a link made
   without a guess, and a `deleted` fact requires that no definition of the commit holds

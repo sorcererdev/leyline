@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A `montjoie` command-line tool that lists every definition in a git repository at a commit, for Python and Haskell, each with its content hashes, cached in a store keyed by git blob.
+**Goal:** A `leyline` command-line tool that lists every definition in a git repository at a commit, for Python and Haskell, each with its content hashes, cached in a store keyed by git blob.
 
-**Architecture:** A Cargo workspace of four crates. `montjoie-lang` turns source bytes into definitions with `shape` and `skeleton` hashes, driven by per-language data files. `montjoie-store` caches those per blob in SQLite behind a trait. `montjoie-history` reads git trees and fills the cache in parallel. `montjoie-cli` is the `montjoie` binary.
+**Architecture:** A Cargo workspace of four crates. `sorcerer-leyline-lang` turns source bytes into definitions with `shape` and `skeleton` hashes, driven by per-language data files. `sorcerer-leyline-store` caches those per blob in SQLite behind a trait. `sorcerer-leyline-history` reads git trees and fills the cache in parallel. `sorcerer-leyline` is the `leyline` binary.
 
 **Tech Stack:** Rust 1.98.1 (edition 2024), tree-sitter 0.27 with `tree-sitter-python` 0.25 and `tree-sitter-haskell`, gix 0.90, rusqlite 0.42 (bundled SQLite), blake3 1.8, rayon 1.12, clap 4.6, serde, toml 1.2, globset 0.4, thiserror 2. Tests: assert_cmd 2.2, tempfile 3, insta 1.49.
 
@@ -14,7 +14,7 @@
 
 | Part | Delivers | Design sections |
 |---|---|---|
-| 1 (this plan) | The spike; definitions and their two syntactic hashes; the blob cache; `montjoie defs` and `montjoie show` | 5.1 to 5.4, 6.1, 9, 10, 12 |
+| 1 (this plan) | The spike; definitions and their two syntactic hashes; the blob cache; `leyline defs` and `leyline show` | 5.1 to 5.4, 6.1, 9, 10, 12 |
 | 2 | The history walk, lineages and events, `index`, `lineage`, the syntactic `diff`, `dupes`, the labelled sets | 5.5, 6.2, 6.3, 7, 11 |
 | 3 | The dependency half: running `scip-python`, `references` edges, `meaning`, "changed through a dependency", `doctor` | 8, and 7's dependency category |
 
@@ -33,7 +33,7 @@ Parts 2 to 4 are written after this one lands, because they build on the interfa
 - An address is `path:Qualified.name`; the module is `path` alone; repeated names get `#2`, `#3` (5.1).
 - The core never tests a language's name. Rule kinds are named for what they do (section 9).
 - A normalisation rule must never make two definitions that could behave differently hash the same (section 4). Parameter names are kept in Python.
-- The store lives at `montjoie/store.db` inside the git common directory; `--store` moves it. It is a cache: a schema or normalisation-version mismatch rebuilds it (10.2).
+- The store lives at `leyline/store.db` inside the git common directory; `--store` moves it. It is a cache: a schema or normalisation-version mismatch rebuilds it (10.2).
 - Every command takes `--json`; JSON shapes are documented in `docs/json.md` (10.1).
 - Work on branch `engine-m1-part1`. Pushing and opening a pull request are the owner's call.
 
@@ -55,7 +55,7 @@ rust-toolchain.toml
 .github/workflows/ci.yml
 languages/python/               language.toml, tags.scm, SOURCES
 languages/haskell/              language.toml, tags.scm, SOURCES
-crates/montjoie-lang/src/
+crates/leyline-lang/src/
   lib.rs                        re-exports
   config.rs                     LanguageConfig, Rule (serde)
   registry.rs                   the only file that names languages
@@ -63,15 +63,15 @@ crates/montjoie-lang/src/
   normalize.rs                  definition nodes -> normalised text
   hash.rs                       Hash, hashing of normalised text
   address.rs                    address formatting and parsing
-crates/montjoie-store/src/
+crates/leyline-store/src/
   lib.rs                        Store trait, StoreError
   sqlite.rs                     SqliteStore
-crates/montjoie-history/src/
+crates/leyline-history/src/
   lib.rs                        Error, re-exports
   repo.rs                       Repo: discover, resolve, files_at, read_blob
   syntactic.rs                  index_tree, defs_at
-crates/montjoie-testkit/src/lib.rs   TestRepo (dev-dependency only)
-crates/montjoie-cli/src/
+crates/leyline-testkit/src/lib.rs   TestRepo (dev-dependency only)
+crates/leyline-cli/src/
   main.rs                       argument parsing, exit codes
   defs.rs, show.rs              one file per command
   render.rs                     human and JSON output
@@ -143,11 +143,11 @@ git commit -m "spike: scip-python isolation and tree-sitter-haskell error rate"
 **Files:**
 - Create: `Cargo.toml`, `rust-toolchain.toml`, `.github/workflows/ci.yml`
 - Create: `languages/python/language.toml`, `languages/python/tags.scm`, `languages/python/SOURCES`
-- Create: `crates/montjoie-lang/Cargo.toml`, `src/lib.rs`, `src/config.rs`, `src/registry.rs`
-- Test: `crates/montjoie-lang/tests/registry.rs`
+- Create: `crates/leyline-lang/Cargo.toml`, `src/lib.rs`, `src/config.rs`, `src/registry.rs`
+- Test: `crates/leyline-lang/tests/registry.rs`
 
 **Interfaces:**
-- Produces, in `montjoie_lang`:
+- Produces, in `sorcerer_leyline_lang`:
 
 ```rust
 pub struct Language {
@@ -206,12 +206,12 @@ keep_name = []
 
 ```rust
 #[test] fn python_is_registered() {
-    let py = montjoie_lang::by_name("python").unwrap();
+    let py = sorcerer_leyline_lang::by_name("python").unwrap();
     assert_eq!(py.config.normalization_version, 1);
-    assert_eq!(montjoie_lang::all().iter().map(|l| l.name).collect::<Vec<_>>(), ["python"]);
+    assert_eq!(sorcerer_leyline_lang::all().iter().map(|l| l.name).collect::<Vec<_>>(), ["python"]);
 }
 #[test] fn paths_map_to_languages() {
-    let lang = |p| montjoie_lang::for_path(p).map(|l| l.name);
+    let lang = |p| sorcerer_leyline_lang::for_path(p).map(|l| l.name);
     assert_eq!(lang("src/app/models.py"), Some("python"));
     assert_eq!(lang("models.py"), Some("python"));
     assert_eq!(lang("README.md"), None);
@@ -219,13 +219,13 @@ keep_name = []
     assert_eq!(lang("a/node_modules/b/c.py"), None);
 }
 #[test] fn unknown_config_keys_are_rejected() {
-    assert!(toml::from_str::<montjoie_lang::LanguageConfig>("name = 'x'\nbogus = 1").is_err());
+    assert!(toml::from_str::<sorcerer_leyline_lang::LanguageConfig>("name = 'x'\nbogus = 1").is_err());
 }
 ```
 
 - [ ] **Step 4: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-lang`
+Run: `cargo test -p sorcerer-leyline-lang`
 
 - [ ] **Step 5: Implement `config.rs` and `registry.rs`**
 
@@ -235,7 +235,7 @@ Run: `cargo test -p montjoie-lang`
 
 - [ ] **Step 7: Add CI and commit**
 
-`.github/workflows/ci.yml`, one job `check` on `ubuntu-latest`: checkout, install the pinned toolchain, `pipx install ruff==0.15.4`, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` with `MONTJOIE_REQUIRE_TOOLS=1`.
+`.github/workflows/ci.yml`, one job `check` on `ubuntu-latest`: checkout, install the pinned toolchain, `pipx install ruff==0.15.4`, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` with `LEYLINE_REQUIRE_TOOLS=1`.
 
 ```bash
 git add -A && git commit -m "feat(lang): workspace, CI and the language registry with Python"
@@ -246,9 +246,9 @@ git add -A && git commit -m "feat(lang): workspace, CI and the language registry
 ### Task 3: Extracting definitions
 
 **Files:**
-- Create: `crates/montjoie-lang/src/extract.rs`, `src/address.rs`, `src/hash.rs` (the `Hash` type only)
-- Modify: `crates/montjoie-lang/src/lib.rs`
-- Test: `crates/montjoie-lang/tests/extract_python.rs`
+- Create: `crates/leyline-lang/src/extract.rs`, `src/address.rs`, `src/hash.rs` (the `Hash` type only)
+- Modify: `crates/leyline-lang/src/lib.rs`
+- Test: `crates/leyline-lang/tests/extract_python.rs`
 
 **Interfaces:**
 - Consumes: `Language`, `LanguageConfig` (Task 2).
@@ -370,11 +370,11 @@ def top(a, b):
 }
 ```
 
-`py()` is `montjoie_lang::by_name("python").unwrap()`; `def(&f, name)` finds a definition by name or panics.
+`py()` is `sorcerer_leyline_lang::by_name("python").unwrap()`; `def(&f, name)` finds a definition by name or panics.
 
 - [ ] **Step 2: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-lang --test extract_python`
+Run: `cargo test -p sorcerer-leyline-lang --test extract_python`
 
 - [ ] **Step 3: Implement `analyze` and the address functions**
 
@@ -403,9 +403,9 @@ git add -A && git commit -m "feat(lang): extract addressable definitions"
 ### Task 4: The normalised form and the two hashes
 
 **Files:**
-- Create: `crates/montjoie-lang/src/normalize.rs`
-- Modify: `crates/montjoie-lang/src/hash.rs` (hashing), `src/extract.rs` (fill `shape` and `skeleton`), `src/lib.rs`
-- Test: `crates/montjoie-lang/tests/hash_python.rs`
+- Create: `crates/leyline-lang/src/normalize.rs`
+- Modify: `crates/leyline-lang/src/hash.rs` (hashing), `src/extract.rs` (fill `shape` and `skeleton`), `src/lib.rs`
+- Test: `crates/leyline-lang/tests/hash_python.rs`
 
 **Interfaces:**
 - Consumes: `Hash` and the private definition-node lists from Task 3.
@@ -435,7 +435,7 @@ Added during the build, after the implementer found that text no child covers wa
 - An anonymous node that has children is written like a named one, with its kind as a JSON string.
 - A named leaf with empty text is `(kind)`.
 
-**The hash input** is the bytes `montjoie`, `0x00`, the language name, `0x00`, the normalisation version in decimal, `0x00`, `shape` or `skeleton`, `0x00`, then the normalised bytes.
+**The hash input** is the bytes `leyline`, `0x00`, the language name, `0x00`, the normalisation version in decimal, `0x00`, `shape` or `skeleton`, `0x00`, then the normalised bytes.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -516,7 +516,7 @@ const SHOP: &str = "import os\n\nclass Shop:\n    rate = 2\n\n    def open(self)
 
 - [ ] **Step 2: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-lang --test hash_python`
+Run: `cargo test -p sorcerer-leyline-lang --test hash_python`
 
 - [ ] **Step 3: Implement `normalize.rs` and `hash.rs`, and fill the hashes in `analyze`**
 
@@ -524,7 +524,7 @@ Walk with a `TreeCursor` in a loop, not by recursion; the deep-nesting test runs
 
 - [ ] **Step 4: Run the tests; expect PASS. Review the new snapshot and accept it**
 
-Run: `cargo test -p montjoie-lang && cargo insta review`
+Run: `cargo test -p sorcerer-leyline-lang && cargo insta review`
 
 - [ ] **Step 5: Commit**
 
@@ -537,9 +537,9 @@ git add -A && git commit -m "feat(lang): normalised form, shape and skeleton has
 ### Task 5: Normalisation rules and Python's rule list
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/config.rs` (`Rule`), `src/normalize.rs` (apply rules), `languages/python/language.toml`
-- Test: `crates/montjoie-lang/tests/rules_python.rs`, `tests/formatter_python.rs`
-- Create: `crates/montjoie-lang/tests/corpus/python/*.py`
+- Modify: `crates/leyline-lang/src/config.rs` (`Rule`), `src/normalize.rs` (apply rules), `languages/python/language.toml`
+- Test: `crates/leyline-lang/tests/rules_python.rs`, `tests/formatter_python.rs`
+- Create: `crates/leyline-lang/tests/corpus/python/*.py`
 
 **Interfaces:**
 - Produces:
@@ -635,7 +635,7 @@ const DIFFERENT: &[(&str, &str, &str)] = &[
 
 - [ ] **Step 2: Run them; expect the EQUAL rows to fail**
 
-Run: `cargo test -p montjoie-lang --test rules_python`
+Run: `cargo test -p sorcerer-leyline-lang --test rules_python`
 
 - [ ] **Step 3: Implement `Rule` and its application; add Python's starting rules**
 
@@ -700,11 +700,11 @@ These node kinds are as of tree-sitter-python 0.25.0. If the grammar names one d
 
 Add six to ten Python files under `tests/corpus/python/` written to stress the formatter: mixed quote styles, long calls and returns that will wrap, nested collections, decorators, comprehensions, chained comparisons, lambdas, `with` and `match` statements, f-strings, class bodies, one-element tuples.
 
-`formatter_python.rs`: for each corpus file, produce variants with `ruff format --stdin-filename x.py` under four configurations: default; `--line-length 40`; `--line-length 200`; and `--config "format.quote-style = 'single'"` with `--config "format.skip-magic-trailing-comma = true"`. Assert that every variant has the same list of `(name, kind, shape, skeleton)` as the original. If `ruff` is not on the PATH: fail when `MONTJOIE_REQUIRE_TOOLS` is set, otherwise print a notice and return.
+`formatter_python.rs`: for each corpus file, produce variants with `ruff format --stdin-filename x.py` under four configurations: default; `--line-length 40`; `--line-length 200`; and `--config "format.quote-style = 'single'"` with `--config "format.skip-magic-trailing-comma = true"`. Assert that every variant has the same list of `(name, kind, shape, skeleton)` as the original. If `ruff` is not on the PATH: fail when `LEYLINE_REQUIRE_TOOLS` is set, otherwise print a notice and return.
 
 - [ ] **Step 6: Run it, and extend the rules until it passes**
 
-Run: `cargo test -p montjoie-lang --test formatter_python`
+Run: `cargo test -p sorcerer-leyline-lang --test formatter_python`
 
 For each failure, find the difference in the two normalised texts and add the narrowest rule that removes it. **Every rule added here gets a `DIFFERENT` row** proving what it must still keep apart. A new rule kind is allowed only if it is generic and named for what it does. If a difference cannot be removed without risking the anti-goal in design section 4, leave it, and list it in `languages/python/SOURCES` under "known formatter differences".
 
@@ -719,11 +719,11 @@ git add -A && git commit -m "feat(lang): normalisation rules; Python is formatte
 ### Task 6: The store
 
 **Files:**
-- Create: `crates/montjoie-store/Cargo.toml`, `src/lib.rs`, `src/sqlite.rs`
-- Test: `crates/montjoie-store/tests/sqlite.rs`
+- Create: `crates/leyline-store/Cargo.toml`, `src/lib.rs`, `src/sqlite.rs`
+- Test: `crates/leyline-store/tests/sqlite.rs`
 
 **Interfaces:**
-- Consumes: `FileDefs`, `Definition`, `Hash` from `montjoie_lang`.
+- Consumes: `FileDefs`, `Definition`, `Hash` from `sorcerer_leyline_lang`.
 - Produces:
 
 ```rust
@@ -767,11 +767,11 @@ The physical schema is the implementer's (design 10.2). It needs the schema vers
 #[test] fn a_new_language_does_not_rebuild()           // open with [("python", 1)], put, close; open with [("haskell", 1), ("python", 1)]; the entry is still there
 ```
 
-Each asserts exactly what its comment says. `Definition` and `FileDefs` need `PartialEq` and `Debug`; add the derives in `montjoie-lang`.
+Each asserts exactly what its comment says. `Definition` and `FileDefs` need `PartialEq` and `Debug`; add the derives in `sorcerer-leyline-lang`.
 
 - [ ] **Step 2: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-store`
+Run: `cargo test -p sorcerer-leyline-store`
 
 - [ ] **Step 3: Implement `SqliteStore`**
 
@@ -790,13 +790,13 @@ git add -A && git commit -m "feat(store): SQLite blob cache behind the Store tra
 ### Task 7: Reading git, and indexing a tree
 
 **Files:**
-- Create: `crates/montjoie-testkit/Cargo.toml`, `src/lib.rs`
-- Create: `crates/montjoie-history/Cargo.toml`, `src/lib.rs`, `src/repo.rs`, `src/syntactic.rs`
-- Test: `crates/montjoie-history/tests/repo.rs`, `tests/index_tree.rs`
+- Create: `crates/leyline-testkit/Cargo.toml`, `src/lib.rs`
+- Create: `crates/leyline-history/Cargo.toml`, `src/lib.rs`, `src/repo.rs`, `src/syntactic.rs`
+- Test: `crates/leyline-history/tests/repo.rs`, `tests/index_tree.rs`
 
 **Interfaces:**
-- Consumes: `montjoie_lang::{for_path, analyze, all, FileDefs, Definition}`, `montjoie_store::Store`.
-- Produces, in `montjoie_testkit`:
+- Consumes: `sorcerer_leyline_lang::{for_path, analyze, all, FileDefs, Definition}`, `sorcerer_leyline_store::Store`.
+- Produces, in `sorcerer_leyline_testkit`:
 
 ```rust
 pub struct TestRepo { /* owns a tempfile::TempDir */ }
@@ -812,7 +812,7 @@ impl TestRepo {
 
 Every commit uses the identity `Test <test@example.invalid>`, signing off, and author and committer dates that start at `2026-01-01T00:00:00Z` and advance one hour per commit, so commit ids are the same on every run.
 
-- Produces, in `montjoie_history`:
+- Produces, in `sorcerer_leyline_history`:
 
 ```rust
 pub const MAX_FILE_BYTES: u64 = 1_048_576;
@@ -824,7 +824,7 @@ pub struct Repo { /* private */ }
 impl Repo {
     pub fn discover(start: &Path) -> Result<Repo, Error>;
     pub fn common_dir(&self) -> PathBuf;
-    pub fn default_store_path(&self) -> PathBuf;                  // common_dir()/montjoie/store.db
+    pub fn default_store_path(&self) -> PathBuf;                  // common_dir()/leyline/store.db
     pub fn resolve(&self, rev: &str) -> Result<CommitId, Error>;
     pub fn files_at(&self, commit: &CommitId) -> Result<TreeListing, Error>;
     pub fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error>;
@@ -892,7 +892,7 @@ pub enum Error {
 
 - [ ] **Step 2: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-history`
+Run: `cargo test -p sorcerer-leyline-history`
 
 - [ ] **Step 3: Implement `Repo`, `index_tree` and `defs_at`**
 
@@ -911,18 +911,18 @@ git add -A && git commit -m "feat(history): read git trees and index a commit's 
 ### Task 8: The `defs` and `show` commands
 
 **Files:**
-- Create: `crates/montjoie-cli/Cargo.toml` (binary name `montjoie`), `src/main.rs`, `src/defs.rs`, `src/show.rs`, `src/render.rs`
+- Create: `crates/leyline-cli/Cargo.toml` (binary name `leyline`), `src/main.rs`, `src/defs.rs`, `src/show.rs`, `src/render.rs`
 - Create: `docs/json.md`
 - Modify: `README.md`
-- Test: `crates/montjoie-cli/tests/cli.rs`
+- Test: `crates/leyline-cli/tests/cli.rs`
 
 **Interfaces:**
 - Consumes: everything above.
 - Produces the commands:
 
 ```
-montjoie [-C DIR] [--store PATH] defs [PATH] [--at REV] [--json]
-montjoie [-C DIR] [--store PATH] show TARGET [--at REV] [--json]
+leyline [-C DIR] [--store PATH] defs [PATH] [--at REV] [--json]
+leyline [-C DIR] [--store PATH] show TARGET [--at REV] [--json]
 ```
 
 `REV` defaults to `HEAD`. `PATH` keeps definitions whose file is that path or lies under it. Both commands run `index_tree` first and print its summary on stderr:
@@ -956,7 +956,7 @@ Keys are written in exactly this order, two-space indented, with a trailing newl
 
 Human output is the fields `address`, `kind`, `language`, `lines` (`13-15`), `shape`, `skeleton`, `flags` (`partial` or `none`), then `normalised` followed by the `Idents::Keep` text indented two spaces. `--json` is one object with the `defs` fields plus `"normalized"`. The lineage id and references that design 10.1 lists for `show` are added by Parts 2 and 3.
 
-**Exit codes:** 0 success; 1 an error (its message on stderr, one line, prefixed `montjoie: `); 2 when `show` matches nothing or several.
+**Exit codes:** 0 success; 1 an error (its message on stderr, one line, prefixed `leyline: `); 2 when `show` matches nothing or several.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -976,8 +976,8 @@ With `assert_cmd` and `TestRepo`. The fixture `shop_repo()` commits `src/shop.py
 #[test] fn defs_at_an_older_revision()            // second commit adds a function; `defs --at HEAD~1` does not list it
 #[test] fn output_is_byte_identical_across_runs_and_thread_counts()
     // run `defs --json` with --store pointing at two fresh files, RAYON_NUM_THREADS=1 and =8; stdout bytes are equal
-#[test] fn the_store_defaults_to_the_git_common_dir()   // after `defs`, <repo>/.git/montjoie/store.db exists
-#[test] fn store_flag_moves_the_store()           // with --store tmp/s.db: that file exists and .git/montjoie does not
+#[test] fn the_store_defaults_to_the_git_common_dir()   // after `defs`, <repo>/.git/leyline/store.db exists
+#[test] fn store_flag_moves_the_store()           // with --store tmp/s.db: that file exists and .git/leyline does not
 #[test] fn show_by_address()                      // `show src/shop.py:Shop.open`: stdout has "kind      function" and "lines     13-15" and a line containing "$self"
 #[test] fn show_by_unique_name()                  // `show ring` exits 0 and prints address src/shop.py:Shop.Till.ring
 #[test] fn show_by_hash_prefix()                  // take the shape of src/shop.py:Shop.open from `defs --json`; `show <its first 10 hex>` prints that address
@@ -985,9 +985,9 @@ With `assert_cmd` and `TestRepo`. The fixture `shop_repo()` commits `src/shop.py
 #[test] fn show_unknown_exits_2()                 // `show nothing_like_this`: exit 2; stderr "no definition matches"
 #[test] fn show_json_carries_the_normalised_text()
 // Review Focus 2 and 1
-#[test] fn outside_a_repository_exits_1()         // stderr == "montjoie: not a git repository: <dir>\n"
-#[test] fn an_empty_repository_exits_1()          // stderr starts "montjoie: the repository has no commits"
-#[test] fn an_unknown_revision_exits_1()          // `defs --at nope`: stderr "montjoie: unknown revision: nope\n"
+#[test] fn outside_a_repository_exits_1()         // stderr == "leyline: not a git repository: <dir>\n"
+#[test] fn an_empty_repository_exits_1()          // stderr starts "leyline: the repository has no commits"
+#[test] fn an_unknown_revision_exits_1()          // `defs --at nope`: stderr "leyline: unknown revision: nope\n"
 #[test] fn works_from_a_linked_worktree()         // `-C <worktree> defs` lists the same definitions and creates no second store
 #[test] fn non_utf8_source_gives_valid_json()     // commit b"NAME = '\xff'\n" as "latin.py"; `show latin.py:NAME --json` parses as JSON
 #[test] fn paths_with_spaces_and_non_ascii_resolve()   // commit "my dir/caf\u{e9}.py"; `show "my dir/café.py:f"` exits 0
@@ -995,11 +995,11 @@ With `assert_cmd` and `TestRepo`. The fixture `shop_repo()` commits `src/shop.py
 
 - [ ] **Step 2: Run them; expect a compile failure**
 
-Run: `cargo test -p montjoie-cli`
+Run: `cargo test -p sorcerer-leyline`
 
 - [ ] **Step 3: Implement the binary**
 
-`clap` derive. `main` maps `montjoie_history::Error` and `StoreError` to exit code 1. JSON is written with `serde_json` from structs whose field order is the contract's; no maps.
+`clap` derive. `main` maps `sorcerer_leyline_history::Error` and `StoreError` to exit code 1. JSON is written with `serde_json` from structs whose field order is the contract's; no maps.
 
 - [ ] **Step 4: Run the tests; expect PASS**
 
@@ -1010,7 +1010,7 @@ Run: `cargo test -p montjoie-cli`
 - [ ] **Step 6: Commit**
 
 ```bash
-git add -A && git commit -m "feat(cli): montjoie defs and show, with the JSON contract"
+git add -A && git commit -m "feat(cli): leyline defs and show, with the JSON contract"
 ```
 
 ---
@@ -1022,12 +1022,12 @@ The check on design section 9: Haskell is added with data, and with generic rule
 **Files:**
 - Create: `languages/haskell/language.toml`, `languages/haskell/tags.scm`, `languages/haskell/SOURCES`
 - Create: `scripts/check-language-neutral.sh`
-- Modify: `crates/montjoie-lang/src/registry.rs`, `Cargo.toml`, `.github/workflows/ci.yml`
-- Test: `crates/montjoie-lang/tests/extract_haskell.rs`, `tests/rules_haskell.rs`, `tests/formatter_haskell.rs`
-- Create: `crates/montjoie-lang/tests/corpus/haskell/*.hs`
+- Modify: `crates/leyline-lang/src/registry.rs`, `Cargo.toml`, `.github/workflows/ci.yml`
+- Test: `crates/leyline-lang/tests/extract_haskell.rs`, `tests/rules_haskell.rs`, `tests/formatter_haskell.rs`
+- Create: `crates/leyline-lang/tests/corpus/haskell/*.hs`
 
 **Interfaces:**
-- Consumes: Tasks 2 to 5. Produces no new Rust interface; `montjoie_lang::all()` now returns `["haskell", "python"]`. Update Task 2's `python_is_registered` assertion accordingly.
+- Consumes: Tasks 2 to 5. Produces no new Rust interface; `sorcerer_leyline_lang::all()` now returns `["haskell", "python"]`. Update Task 2's `python_is_registered` assertion accordingly.
 
 - [ ] **Step 1: Add the data files**
 
@@ -1111,7 +1111,7 @@ const DIFFERENT: &[(&str, &str, &str, &str)] = &[
 
 - [ ] **Step 4: Run them; expect failures**
 
-Run: `cargo test -p montjoie-lang --test extract_haskell --test rules_haskell`
+Run: `cargo test -p sorcerer-leyline-lang --test extract_haskell --test rules_haskell`
 
 - [ ] **Step 5: Register Haskell and make the tests pass**
 
@@ -1119,11 +1119,11 @@ One new registry entry. `name_trim = "()"` makes `(<+>) ::` and `a <+> b =` one 
 
 - [ ] **Step 6: Add the formatter-invariance test**
 
-Six to ten Haskell files under `tests/corpus/haskell/` covering records, `where` and `let`, guards, `case`, operators, type classes and instances, `do` blocks, and import lists. `formatter_haskell.rs` formats each with `ormolu` and asserts the same `(name, kind, shape, skeleton)` list, gated on `MONTJOIE_REQUIRE_TOOLS` like Task 5. Extend the rules as in Task 5 Step 6, each new rule with a `DIFFERENT` row. A rule kind that sorts a node's children may be needed for import lists; add it only if `ormolu` reorders them, and only for nodes where order cannot change behaviour.
+Six to ten Haskell files under `tests/corpus/haskell/` covering records, `where` and `let`, guards, `case`, operators, type classes and instances, `do` blocks, and import lists. `formatter_haskell.rs` formats each with `ormolu` and asserts the same `(name, kind, shape, skeleton)` list, gated on `LEYLINE_REQUIRE_TOOLS` like Task 5. Extend the rules as in Task 5 Step 6, each new rule with a `DIFFERENT` row. A rule kind that sorts a node's children may be needed for import lists; add it only if `ormolu` reorders them, and only for nodes where order cannot change behaviour.
 
 - [ ] **Step 7: Add the neutrality check**
 
-`scripts/check-language-neutral.sh` fails if any file under `crates/*/src` other than `crates/montjoie-lang/src/registry.rs` contains `python` or `haskell` (case-insensitive). Add it and an `ormolu` install (release binary, pinned version) to the CI job.
+`scripts/check-language-neutral.sh` fails if any file under `crates/*/src` other than `crates/leyline-lang/src/registry.rs` contains `python` or `haskell` (case-insensitive). Add it and an `ormolu` install (release binary, pinned version) to the CI job.
 
 Run: `scripts/check-language-neutral.sh && cargo test --workspace`
 Expected: both pass.
@@ -1140,11 +1140,11 @@ git add -A && git commit -m "feat(lang): Haskell, by data and generic rules only
 
 **Files:**
 - Create: `scripts/fetch-corpora.sh`
-- Test: `crates/montjoie-cli/tests/corpus.rs` (all tests `#[ignore]`)
+- Test: `crates/leyline-cli/tests/corpus.rs` (all tests `#[ignore]`)
 - Modify: `.github/workflows/ci.yml`, `docs/design/2026-11-14-engine-m1-lineage-and-diff.md` (section 11)
 
 **Interfaces:**
-- Consumes: the `montjoie` binary. Produces the corpora Part 2 uses.
+- Consumes: the `leyline` binary. Produces the corpora Part 2 uses.
 
 - [ ] **Step 1: Write the fetch script**
 
@@ -1176,13 +1176,13 @@ Each reads `target/corpora/<name>` and fails with "run scripts/fetch-corpora.sh"
 
 - [ ] **Step 3: Run them**
 
-Run: `scripts/fetch-corpora.sh && cargo test --release -p montjoie-cli --test corpus -- --ignored --nocapture`
+Run: `scripts/fetch-corpora.sh && cargo test --release -p sorcerer-leyline --test corpus -- --ignored --nocapture`
 
 Fix what fails by the rule of Task 5 Step 6: narrowest rule, a `DIFFERENT` row for each, known differences listed in `SOURCES`. A partial rate over 5 percent is a stop: report to the owner (design section 12).
 
 - [ ] **Step 4: Record the measurements and add the CI job**
 
-In design section 11, add the measured cold and warm times and definition counts for one tree of each corpus, marked MEASURED. The criterion-3 figures for full history stay ESTIMATE until Part 2. Add a CI job `corpus` that caches `target/corpora`, runs the fetch script, and runs the ignored tests in release mode with `MONTJOIE_REQUIRE_TOOLS=1`.
+In design section 11, add the measured cold and warm times and definition counts for one tree of each corpus, marked MEASURED. The criterion-3 figures for full history stay ESTIMATE until Part 2. Add a CI job `corpus` that caches `target/corpora`, runs the fetch script, and runs the ignored tests in release mode with `LEYLINE_REQUIRE_TOOLS=1`.
 
 - [ ] **Step 5: Commit**
 
@@ -1194,4 +1194,4 @@ git add -A && git commit -m "test: real corpora for Olifant and httpx; measureme
 
 ## When this plan is done
 
-`montjoie defs` and `montjoie show` work on any Python or Haskell repository, the store caches by blob, and both languages are formatter-invariant on real code. Report to the owner with the spike's numbers and the corpus measurements, then write Part 2.
+`leyline defs` and `leyline show` work on any Python or Haskell repository, the store caches by blob, and both languages are formatter-invariant on real code. Report to the owner with the spike's numbers and the corpus measurements, then write Part 2.

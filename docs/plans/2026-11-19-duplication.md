@@ -2,19 +2,19 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `montjoie dupes` reports families of copies at four levels (identical, the same but for names, the same but for names and values, alike), ordered by the lines they repeat, with test code apart.
+**Goal:** `leyline dupes` reports families of copies at four levels (identical, the same but for names, the same but for names and values, alike), ordered by the lines they repeat, with test code apart.
 
 **Architecture:** The language crate gains two more texts of a definition, computed from a parse and never stored: the frame (the `skeleton` text with literals as marks) and the blank text (the frame with every identifier as one mark), from which come a hash and the runs of items. A new pure crate turns definitions with their hashes, runs, sizes and lines into families: exact sets by equal hashes, then alike families joined only when every pair is alike. The same crate gathers its input: it reads the store's definitions as `dupes` does today and parses the revision's files for the new values. The command prints the report. (Design 6.8 puts the parsing in the command; it is in the new crate so that the corpus tests and the command share it. What is done is the same.) A probe tree and an oracle built on Python's `ast` are written first and judge the result.
 
-**Tech Stack:** Rust stable, the existing workspace, one new workspace crate (`montjoie-dupes`), no new external crate; one Python script, standard library only, for the oracle.
+**Tech Stack:** Rust stable, the existing workspace, one new workspace crate (`sorcerer-leyline-dupes`), no new external crate; one Python script, standard library only, for the oracle.
 
 **Spec:** `docs/design/2026-11-19-duplication.md` ("the design"). It is part 4a of `docs/design/2026-11-14-engine-m1-lineage-and-diff.md`, section 15.2.
 
 ## Global Constraints
 
-- **Frozen:** no change to `crates/montjoie-history/src/params.rs`, to anything under `crates/montjoie-history/src/matching/`, to `EVENTS_VERSION`, to `languages/*/language.toml` or `tags.scm`. `crates/montjoie-lang/tests/pinned_hashes.rs` passes untouched. `ParsedFile::shingles` and `montjoie_lang::SHINGLE` give what they give today.
+- **Frozen:** no change to `crates/leyline-history/src/params.rs`, to anything under `crates/leyline-history/src/matching/`, to `EVENTS_VERSION`, to `languages/*/language.toml` or `tags.scm`. `crates/leyline-lang/tests/pinned_hashes.rs` passes untouched. `ParsedFile::shingles` and `sorcerer_leyline_lang::SHINGLE` give what they give today.
 - **Nothing is stored.** The store's schema, `docs/store.md`, `Language::data_fingerprint` and every store key stay as they are. A store written before this change serves it unchanged.
-- **No language name in the core.** `scripts/check-language-neutral.sh` passes: no file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs` contains `python` or `haskell`, in any case, comments included. What a literal is and where test code lives are data in `languages/<name>/likeness.toml` and `languages/<name>/tests.toml`.
+- **No language name in the core.** `scripts/check-language-neutral.sh` passes: no file under `crates/*/src` except `crates/leyline-lang/src/registry.rs` contains `python` or `haskell`, in any case, comments included. What a literal is and where test code lives are data in `languages/<name>/likeness.toml` and `languages/<name>/tests.toml`.
 - **Determinism:** the report does not depend on file order, thread count or map iteration order.
 - **The exact levels are facts.** No threshold, constant or size other than `DUPES_MIN_SIZE` and `VALUES_SHARE` decides whether two definitions are in one exact set.
 - **Every pair at or above the threshold is found.** A faster way of finding pairs gives the result of scoring every pair.
@@ -42,12 +42,12 @@
 | `spikes/2026-11-duplication/expected-families.tsv` | What the probe must give |
 | `spikes/2026-11-duplication/oracle.py` | Which functions are the same but for names and values, by Python's `ast` |
 | `languages/<name>/likeness.toml`, `tests.toml` (new, both languages) | Literal kinds and their kept children; test path patterns |
-| `crates/montjoie-lang/src/config.rs`, `registry.rs` | Reading the two files; `Language::test_paths` |
-| `crates/montjoie-lang/src/normalize.rs`, `hash.rs`, `similarity.rs`, `parsed.rs` | The frame and blank texts, the frame hash, runs of a given length, `ParsedFile::likeness` |
-| `crates/montjoie-dupes/` (new crate) | `exact.rs`: exact sets. `alike.rs`: units, scores, joining. `report.rs`: nesting, lines repeated, sections, order. These three take plain values and read nothing. `gather.rs`: the definitions of a revision, from the store and a parse |
-| `crates/montjoie-cli/src/dupes.rs`, `render.rs`, `main.rs` | `--level`, `PATH`, the human report and the JSON |
-| `crates/montjoie-cli/tests/history.rs` | The command's tests |
-| `crates/montjoie-cli/tests/dupes_corpus.rs` (new) | The probe with the real parser; the listing for the oracle; the reports of Task 6 |
+| `crates/leyline-lang/src/config.rs`, `registry.rs` | Reading the two files; `Language::test_paths` |
+| `crates/leyline-lang/src/normalize.rs`, `hash.rs`, `similarity.rs`, `parsed.rs` | The frame and blank texts, the frame hash, runs of a given length, `ParsedFile::likeness` |
+| `crates/leyline-dupes/` (new crate) | `exact.rs`: exact sets. `alike.rs`: units, scores, joining. `report.rs`: nesting, lines repeated, sections, order. These three take plain values and read nothing. `gather.rs`: the definitions of a revision, from the store and a parse |
+| `crates/leyline-cli/src/dupes.rs`, `render.rs`, `main.rs` | `--level`, `PATH`, the human report and the JSON |
+| `crates/leyline-cli/tests/history.rs` | The command's tests |
+| `crates/leyline-cli/tests/dupes_corpus.rs` (new) | The probe with the real parser; the listing for the oracle; the reports of Task 6 |
 | `README.md`, `docs/json.md` | The command as it now is |
 
 ## Two formats
@@ -86,7 +86,7 @@ Every definition of kind `function` with a whole size of at least `DUPES_MIN_SIZ
 - [ ] **Step 2: The oracle is written** by a writer who is given this task's text, design sections 6.1 and 8, and the probe tree, and reads nothing under `crates/` and no other section of the design. It follows design section 8 to the letter; where that text does not settle a case it answers `?` for the function, which is then undecided.
 - [ ] **Step 3: A second reader tests the oracle** against Python itself on cases of its own making (at least: a decorator, a nested function, a lambda, a comprehension, keyword arguments, a `global`, a string prefix in each case and order, an f-string with a nested string, two strings side by side, an empty string, a recursive call, `True` against `1`). Each defect is fixed by the writer; at most five rounds.
 - [ ] **Step 4: The oracle is run on a hand-written listing of the probe** (the listing the expectations imply for the probe's Python functions) and its output kept as `oracle-on-probe.txt`: no `DISAGREE`.
-- [ ] **Step 5: The state before.** `montjoie dupes` and `dupes --json` from `main`, on httpx at `0.28.1` and on the second project, saved under `target/measurement/dup/before/`.
+- [ ] **Step 5: The state before.** `leyline dupes` and `dupes --json` from `main`, on httpx at `0.28.1` and on the second project, saved under `target/measurement/dup/before/`.
 - [ ] **Step 6: Commit** the probe, the expectations, the oracle, `oracle-on-probe.txt` and `probe.sha256` (the SHA-256 of `expected-families.tsv` and of `oracle.py`), before any code of Task 2.
 
 ---
@@ -94,8 +94,8 @@ Every definition of kind `function` with a whole size of at least `DUPES_MIN_SIZ
 ### Task 2: The frame, the blank text and the runs
 
 **Files:**
-- Create: `languages/python/likeness.toml`, `languages/haskell/likeness.toml`, `languages/python/tests.toml`, `languages/haskell/tests.toml`, `crates/montjoie-lang/tests/likeness_python.rs`, `crates/montjoie-lang/tests/likeness_haskell.rs`
-- Modify: `crates/montjoie-lang/src/config.rs`, `registry.rs`, `normalize.rs`, `hash.rs`, `similarity.rs`, `parsed.rs`, `lib.rs`
+- Create: `languages/python/likeness.toml`, `languages/haskell/likeness.toml`, `languages/python/tests.toml`, `languages/haskell/tests.toml`, `crates/leyline-lang/tests/likeness_python.rs`, `crates/leyline-lang/tests/likeness_haskell.rs`
+- Modify: `crates/leyline-lang/src/config.rs`, `registry.rs`, `normalize.rs`, `hash.rs`, `similarity.rs`, `parsed.rs`, `lib.rs`
 
 **Interfaces:**
 - Consumes: the walker and sinks of `normalize.rs`; `Flavor`; `shingle_hashes`.
@@ -150,7 +150,7 @@ A language with no `likeness.toml` has no literal kinds: its frame text is its `
   - `nothing_existing_moves`: for the sources of this file, `shape`, `skeleton`, `tree` and `shingles` are the same with and without `likeness.toml` (via `with_likeness`).
   - `the_data_files_parse`: both registered languages have literal kinds and test paths; an unknown key in either file is an error at load.
   And in `likeness_haskell.rs`: one `FRAME_EQUAL` row for a renamed function, one for a changed string and one for a changed number; one `FRAME_DIFFERENT` row for a changed operator.
-- [ ] **Step 2: Run them to see them fail.** `cargo test -p montjoie-lang --test likeness_python --test likeness_haskell`. Expected: FAIL to compile, `likeness_text` not found.
+- [ ] **Step 2: Run them to see them fail.** `cargo test -p sorcerer-leyline-lang --test likeness_python --test likeness_haskell`. Expected: FAIL to compile, `likeness_text` not found.
 - [ ] **Step 3: Implement** the reading of the two files, the two texts, the frame hash, runs of a given length and `ParsedFile::likeness`. The walks count against the file's budget like the others.
 - [ ] **Step 4: Run the tests and the checks.** Expected: PASS; `pinned_hashes` untouched and passing.
 - [ ] **Step 5: Commit.**
@@ -160,10 +160,10 @@ A language with no `likeness.toml` has no literal kinds: its frame text is its `
 ### Task 3: Families (the new crate)
 
 **Files:**
-- Create: `crates/montjoie-dupes/Cargo.toml`, `src/lib.rs`, `src/exact.rs`, `src/alike.rs`, `src/report.rs`, `tests/families.rs`, `tests/properties.rs`
+- Create: `crates/leyline-dupes/Cargo.toml`, `src/lib.rs`, `src/exact.rs`, `src/alike.rs`, `src/report.rs`, `tests/families.rs`, `tests/properties.rs`
 
 **Interfaces:**
-- Consumes: `montjoie_lang::{Hash, similarity}`.
+- Consumes: `sorcerer_leyline_lang::{Hash, similarity}`.
 - Produces:
 
 ```rust
@@ -231,7 +231,7 @@ A definition of kind `module` is never a member. Whole size, whole runs, whole c
   - `input_order_does_not_matter`: the report of a shuffled input is the same.
   - `pairs_equal_brute_force`: the pairs at or above the threshold that the crate finds are those of scoring every pair.
   - `two_thousand_of_one_frame_are_one_unit`: finishes, one family.
-- [ ] **Step 2: Run them to see them fail.** `cargo test -p montjoie-dupes`. Expected: FAIL to compile.
+- [ ] **Step 2: Run them to see them fail.** `cargo test -p sorcerer-leyline-dupes`. Expected: FAIL to compile.
 - [ ] **Step 3: Implement** `exact.rs`, `alike.rs`, `report.rs`.
 - [ ] **Step 4: Run the tests and the checks.** Expected: PASS.
 - [ ] **Step 5: Commit.**
@@ -241,17 +241,17 @@ A definition of kind `module` is never a member. Whole size, whole runs, whole c
 ### Task 4: The command
 
 **Files:**
-- Create: `crates/montjoie-dupes/src/gather.rs`, `crates/montjoie-dupes/tests/gather.rs`
-- Modify: `crates/montjoie-dupes/Cargo.toml`, `src/lib.rs`, `crates/montjoie-cli/Cargo.toml`, `src/dupes.rs`, `src/render.rs`, `src/main.rs`, `crates/montjoie-cli/tests/history.rs`, `tests/language_data.rs`, `README.md`, `docs/json.md`
+- Create: `crates/leyline-dupes/src/gather.rs`, `crates/leyline-dupes/tests/gather.rs`
+- Modify: `crates/leyline-dupes/Cargo.toml`, `src/lib.rs`, `crates/leyline-cli/Cargo.toml`, `src/dupes.rs`, `src/render.rs`, `src/main.rs`, `crates/leyline-cli/tests/history.rs`, `tests/language_data.rs`, `README.md`, `docs/json.md`
 
 **Interfaces:**
-- Consumes: `lineages_at` and `DefAt` as today; `Repo::read_blob`; `parse_file`; `ParsedFile::likeness`; `Language::test_paths`; `montjoie_history::IgnoreSet::parse` for the test patterns; `montjoie_dupes::{report, Params, Level, Def}`; `DUPES_MIN_SIZE`.
+- Consumes: `lineages_at` and `DefAt` as today; `Repo::read_blob`; `parse_file`; `ParsedFile::likeness`; `Language::test_paths`; `sorcerer_leyline_history::IgnoreSet::parse` for the test patterns; `sorcerer_leyline_dupes::{report, Params, Level, Def}`; `DUPES_MIN_SIZE`.
 - Produces:
 
 ```rust
-// crates/montjoie-dupes/src/gather.rs
+// crates/leyline-dupes/src/gather.rs
 pub enum GatherError {
-    History(montjoie_history::Error),
+    History(sorcerer_leyline_history::Error),
     /// The parse of this file does not give the definitions the store has for it.
     Differs { path: String },
     /// This file ran over its budget.
@@ -264,7 +264,7 @@ pub fn definitions<S: Store + LineageStore>(
 ) -> Result<Vec<Def>, GatherError>;
 ```
 
-and `montjoie dupes [PATH] [--at REV] [--level identical|names|values|alike] [--json]`, default `alike`.
+and `leyline dupes [PATH] [--at REV] [--level identical|names|values|alike] [--json]`, default `alike`.
 
 The human report, exactly:
 
@@ -291,10 +291,10 @@ The JSON is design 6.7: `commit`, `code`, `tests`; each family `level`, `likenes
   - `dupes_level_cuts_before_families`: `--level names` on the repository above lists two families and not the others.
   - `dupes_json_matches_the_contract`: rewritten for the new keys, every key of design 6.7 checked, `likeness` and `exact` absent where the design says.
   - `dupes_of_an_empty_report_prints_both_headings`.
-  - In `crates/montjoie-dupes/tests/gather.rs`: `definitions_match_the_store` (addresses, kinds, `tree`, `skeleton`, sizes and lines are the store's; `test` follows `tests.toml`); `a_parse_that_differs_fails_naming_the_file` (the join is given one definition too few); `a_file_over_its_budget_fails_naming_it` (a budget of zero at gather time on an indexed repository).
+  - In `crates/leyline-dupes/tests/gather.rs`: `definitions_match_the_store` (addresses, kinds, `tree`, `skeleton`, sizes and lines are the store's; `test` follows `tests.toml`); `a_parse_that_differs_fails_naming_the_file` (the join is given one definition too few); `a_file_over_its_budget_fails_naming_it` (a budget of zero at gather time on an indexed repository).
   - `the_readme_dupes_example_is_real_output`: kept, for the new README block.
   - In `language_data.rs`: `dupes` runs for a language registered with no `likeness.toml` and no `tests.toml` (everything under `Outside tests`).
-- [ ] **Step 2: Run them to see them fail.** `cargo test -p montjoie-dupes --test gather` and `cargo test -p montjoie-cli --test history dupes`. Expected: FAIL.
+- [ ] **Step 2: Run them to see them fail.** `cargo test -p sorcerer-leyline-dupes --test gather` and `cargo test -p sorcerer-leyline --test history dupes`. Expected: FAIL.
 - [ ] **Step 3: Implement** `gather.rs` and the command, and rewrite the `dupes` sections of `README.md` and `docs/json.md` for it.
 - [ ] **Step 4: Run the tests and the checks.** Expected: PASS.
 - [ ] **Step 5: Commit.**
@@ -304,19 +304,19 @@ The JSON is design 6.7: `commit`, `code`, `tests`; each family `level`, `likenes
 ### Task 5: The probe with the real parser, and what Task 6 reads
 
 **Files:**
-- Create: `crates/montjoie-cli/tests/dupes_corpus.rs`
+- Create: `crates/leyline-cli/tests/dupes_corpus.rs`
 
 **Interfaces:**
-- Consumes: the probe and `expected-families.tsv` (Task 1); the listing format above; `montjoie_dupes::{definitions, exact_sets, whole_sizes, mostly_values, report, Params}`; `common::corpora`.
+- Consumes: the probe and `expected-families.tsv` (Task 1); the listing format above; `sorcerer_leyline_dupes::{definitions, exact_sets, whole_sizes, mostly_values, report, Params}`; `common::corpora`.
 - Produces, as tests:
   - `the_duplication_probe_holds_every_row` (not ignored): makes a git repository of the probe in a temporary directory, runs `dupes --json`, and checks every row of `expected-families.tsv`, naming each row that fails.
-  - `list_exact_sets` (`#[ignore]`): writes the listing for httpx at its pinned commit to `{out}/httpx-exact.tsv`, and for the second project to `{out}/second-exact.tsv` when `MONTJOIE_SECOND_PROJECT` and `MONTJOIE_SECOND_COMMIT` are both set. `{out}` is `MONTJOIE_DUPES_OUT`, else `target/dupes-corpus`.
-  - `duplication_reports` (`#[ignore]`): for the same projects and for Olifant, writes `{name}-levels.txt` (families, definitions and lines repeated at each level, for code and for tests) and `{name}-families.tsv` (one line a family member: section, family number in report order, level, likeness, address, first line, last line, exact set). It also reads `MONTJOIE_DUPES_PARAMS`, when set, as `run,threshold,min_size,share` in place of the constants, for Task 6's tuning; without it the constants are used.
+  - `list_exact_sets` (`#[ignore]`): writes the listing for httpx at its pinned commit to `{out}/httpx-exact.tsv`, and for the second project to `{out}/second-exact.tsv` when `LEYLINE_SECOND_PROJECT` and `LEYLINE_SECOND_COMMIT` are both set. `{out}` is `LEYLINE_DUPES_OUT`, else `target/dupes-corpus`.
+  - `duplication_reports` (`#[ignore]`): for the same projects and for Olifant, writes `{name}-levels.txt` (families, definitions and lines repeated at each level, for code and for tests) and `{name}-families.tsv` (one line a family member: section, family number in report order, level, likeness, address, first line, last line, exact set). It also reads `LEYLINE_DUPES_PARAMS`, when set, as `run,threshold,min_size,share` in place of the constants, for Task 6's tuning; without it the constants are used.
   - `two_thousand_alike_definitions_finish` (`#[ignore]`): a generated repository of 2,000 functions pairwise about 80 percent alike; prints the seconds `dupes` took.
   No message of these tests prints a path, an address or a commit of the second project.
 
 - [ ] **Step 1: Write the four tests.**
-- [ ] **Step 2: Run the probe test.** `cargo test -p montjoie-cli --test dupes_corpus the_duplication_probe`. Expected: PASS; if a row fails, the defect is in Tasks 2 to 4 and is fixed there, not in the expectations. A row that is itself wrong goes to the controller.
+- [ ] **Step 2: Run the probe test.** `cargo test -p sorcerer-leyline --test dupes_corpus the_duplication_probe`. Expected: PASS; if a row fails, the defect is in Tasks 2 to 4 and is fixed there, not in the expectations. A row that is itself wrong goes to the controller.
 - [ ] **Step 3: Run the ignored tests once** on httpx and confirm the files are written.
 - [ ] **Step 4: Run the checks. Commit.**
 
@@ -326,7 +326,7 @@ The JSON is design 6.7: `commit`, `code`, `tests`; each family `level`, `likenes
 
 After the whole-branch review and its one fix wave.
 
-- [ ] **Step 1: Settle the four constants on httpx alone.** `duplication_reports` is run on httpx over a small grid of `MONTJOIE_DUPES_PARAMS` around the starting values. A reader given httpx's alike families and the source at three candidate settings judges them by the definition of design section 8. The setting with the most lines repeated among those with at most 5 percent not copies is taken. An implementer writes the values into `crates/montjoie-dupes`; the reason is recorded. The second project is not looked at.
+- [ ] **Step 1: Settle the four constants on httpx alone.** `duplication_reports` is run on httpx over a small grid of `LEYLINE_DUPES_PARAMS` around the starting values. A reader given httpx's alike families and the source at three candidate settings judges them by the definition of design section 8. The setting with the most lines repeated among those with at most 5 percent not copies is taken. An implementer writes the values into `crates/leyline-dupes`; the reason is recorded. The second project is not looked at.
 - [ ] **Step 2: Freeze.** All checks pass; a local tag `frozen-dupes`.
 - [ ] **Step 3: One run on each project** from a fresh store under `target/`: `list_exact_sets`, `duplication_reports`, `two_thousand_alike_definitions_finish`, and `dupes` timed on the second project with its history indexed.
 - [ ] **Step 4: The bars of design section 8.** Bar 1: the probe test. Bar 2: the oracle on each listing. Bar 3: a reader given the second project's alike families outside tests, the source and the definition, and nothing else. Bar 4: the timing. Every oracle disagreement is read.

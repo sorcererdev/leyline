@@ -42,7 +42,7 @@ A spike, `spikes/2026-12-one-file/`, with the indexer started as the engine star
   engine then finds 86 of the class's 146 users by its own lookup of imported names,
   and none of the users of the method `URL.copy_with`, for which it prints `used by -`
   today. Names not resolved in the tree go from 4,998 to 5,915 of 24,750.
-- **Today's code** (`crates/montjoie-deps/src/tree.rs`, `runner.rs`): what the index
+- **Today's code** (`crates/leyline-deps/src/tree.rs`, `runner.rs`): what the index
   says is stored under a key of the tree, the language, the indexer, its version and
   the language's `deps.toml`. A failed run stores nothing. The ignore set is applied
   after the index is read, when the graph is derived, and never to the export.
@@ -201,7 +201,7 @@ a file the `diff` pairs as moved or renamed is two files here (section 10).
 A run asked this way can itself name a file, which may make a file uneven at the other
 revision. Each revision is asked again at most twice. If a file is still uneven then,
 or a run asked this way fails, the half fails, naming the files not covered at either
-revision, with the advice of 6.8: `Add them to .montjoie/ignore, or pass --no-deps to
+revision, with the advice of 6.8: `Add them to .leyline/ignore, or pass --no-deps to
 compare without it.` Ignored at both revisions, they are uneven at neither.
 
 ### 6.6 A failure is remembered
@@ -216,20 +216,20 @@ the engine itself failed at (the export, the lock, the dependency file).
 A later call that would run the indexer on that tree fails at once, without running it:
 
 ```
-montjoie: the dependency half cannot be had for python at 5.1: scip-python failed when it last ran on this tree: <reason>.
-Run `montjoie index --deps --retry 5.1` to run it again, or pass --no-deps to compare without it.
+leyline: the dependency half cannot be had for python at 5.1: scip-python failed when it last ran on this tree: <reason>.
+Run `leyline index --deps --retry 5.1` to run it again, or pass --no-deps to compare without it.
 ```
 
 - A remembered run over its budget counts only when the budget asked now is no larger.
   Its advice stays `Raise --indexer-budget, or …`, and raising it runs the indexer.
-- `montjoie index --deps --retry [REV…]` forgets everything remembered for the trees
+- `leyline index --deps --retry [REV…]` forgets everything remembered for the trees
   of the revisions named, whatever was left out by request, then runs. `--retry`
   without `--deps` is a usage error.
 - A failure of a run a `diff` asked for (6.5) is remembered like another, and its
   advice is that of 6.5, not `--retry`. The message of 6.5 then ends with that run's
   reason (amended in the final review).
 - A remembered failure that named files it could not leave out keeps the advice of
-  6.8 (`Add them to .montjoie/ignore, or …`), not `--retry`: running again would fail
+  6.8 (`Add them to .leyline/ignore, or …`), not `--retry`: running again would fail
   the same way (amended in the final review).
 - A new version of the indexer, a change to `deps.toml` or a change to what is left
   out by request is another key, so nothing remembered applies.
@@ -248,7 +248,7 @@ it over the export's limits have a dependency half.
 
 - The pattern named a file and it could not be left out: `scip-python could not
   analyse more than 5 files (a.py, b.py, c.py, d.py, e.py, f.py)`, with the advice `Add
-  them to .montjoie/ignore, or pass --no-deps to compare without it.` (`or leave out
+  them to .leyline/ignore, or pass --no-deps to compare without it.` (`or leave out
   --deps` for `show` and `index`); or `scip-python could not analyse <what it named>,
   which is not a file of the export`.
 - Otherwise: the last line of the error output that holds a letter or a digit, cut as
@@ -264,10 +264,10 @@ it over the export's limits have a dependency half.
 ### 6.9 What this touches
 
 - `languages/python/deps.toml`: the pattern.
-- `crates/montjoie-deps`: the runner (the pattern, the reason line, the error file),
+- `crates/leyline-deps`: the runner (the pattern, the reason line, the error file),
   `tree.rs` (the loop, the key, what is asked to be left out), `config.rs`.
-- `crates/montjoie-store`: the dependency file's version and what it holds.
-- `crates/montjoie-cli`: `deps.rs`, `diff.rs`, `show.rs`, `index.rs`, `main.rs`
+- `crates/leyline-store`: the dependency file's version and what it holds.
+- `crates/leyline-cli`: `deps.rs`, `diff.rs`, `show.rs`, `index.rs`, `main.rs`
   (`--retry`), `render.rs`.
 - Nothing under the matcher, no hash, no language's `language.toml`, `likeness.toml` or
   `tests.toml`.

@@ -12,10 +12,10 @@
 
 ## Global Constraints
 
-- **Frozen:** no change to `crates/montjoie-history/src/params.rs`, to anything under `crates/montjoie-history/src/matching/`, to `EVENTS_VERSION`, to `languages/*/language.toml` or `tags.scm`. `crates/montjoie-lang/tests/pinned_hashes.rs` passes untouched. `MEANING_VERSION` stays as it is.
+- **Frozen:** no change to `crates/leyline-history/src/params.rs`, to anything under `crates/leyline-history/src/matching/`, to `EVENTS_VERSION`, to `languages/*/language.toml` or `tags.scm`. `crates/leyline-lang/tests/pinned_hashes.rs` passes untouched. `MEANING_VERSION` stays as it is.
 - **`POSITIONS_VERSION` becomes 2 and the positions' encoding byte becomes 2**, in Task 4 and nowhere else. Positions of encoding 1 are refused, not read.
 - **Only module references change.** A name the index does not call a module is classified exactly as today. Every test of the star design passes unchanged, except the tests of how a star import's module is found, named in Task 4.
-- **No language name in the core.** `scripts/check-language-neutral.sh` passes: no file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs` contains `python` or `haskell`, in any case, comments included. What a level is and where an import statement's module and names are is data in `languages/python/deps.toml`.
+- **No language name in the core.** `scripts/check-language-neutral.sh` passes: no file under `crates/*/src` except `crates/leyline-lang/src/registry.rs` contains `python` or `haskell`, in any case, comments included. What a level is and where an import statement's module and names are is data in `languages/python/deps.toml`.
 - **Nothing derived from syntax is stored.** The six rules run on every call, like the graph.
 - **Determinism:** nothing in the graph depends on file order, thread count or map iteration order.
 - **The engine installs and fetches nothing**; `scip-python` is the copy at `spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python` (0.6.8). No new crate.
@@ -40,13 +40,13 @@
 | `spikes/2026-11-module-files/oracle.py` | The oracle: which file Python imports for a module reference at a position |
 | `spikes/2026-11-module-files/expected-module-refs.tsv` | The probe's module references and their right files |
 | `languages/python/deps.toml` | The node kind of a level, the two fields, the candidate order |
-| `crates/montjoie-lang/src/parsed.rs` | Level, module and imported names of an import statement |
-| `crates/montjoie-deps/src/config.rs` | The new data keys |
-| `crates/montjoie-deps/src/modules.rs` (new) | `file_of`; what a file's import statements bind; rules 1, 2 and 5 |
-| `crates/montjoie-deps/src/positions.rs` | `What::Module`; version 2; the walk and the suffix match removed |
-| `crates/montjoie-deps/src/graph.rs`, `exports.rs` | Rules 3, 4 and 6 where a name is classified; the star import's module by rule 1; `module_references` |
-| `crates/montjoie-deps/src/testing.rs` | Module symbols a test chooses |
-| `crates/montjoie-cli/tests/deps_corpus.rs` | The probe with the real indexer; the listing for the oracle |
+| `crates/leyline-lang/src/parsed.rs` | Level, module and imported names of an import statement |
+| `crates/leyline-deps/src/config.rs` | The new data keys |
+| `crates/leyline-deps/src/modules.rs` (new) | `file_of`; what a file's import statements bind; rules 1, 2 and 5 |
+| `crates/leyline-deps/src/positions.rs` | `What::Module`; version 2; the walk and the suffix match removed |
+| `crates/leyline-deps/src/graph.rs`, `exports.rs` | Rules 3, 4 and 6 where a name is classified; the star import's module by rule 1; `module_references` |
+| `crates/leyline-deps/src/testing.rs` | Module symbols a test chooses |
+| `crates/leyline-cli/tests/deps_corpus.rs` | The probe with the real indexer; the listing for the oracle |
 
 ## The listing
 
@@ -77,7 +77,7 @@ path<TAB>line<TAB>column<TAB>end_column<TAB>name<TAB>file
 - [ ] **Step 2: The probe's expectations.** `expected-module-refs.tsv` lists, by hand, every module reference of the probe tree that design section 2's table shows and their right files, with `name` as the table gives it: in `proj/sub/user.py` the module part and both later uses of each of the three `base` (the parent's twice, the sibling's once: `proj/base.py`, `proj/base.py`, `proj/sub/base.py`, never the root's `base.py`); in `proj/usekit.py` `.kit`, `tool` (import and use: `proj/kit/tool.py`, not `proj/tool.py`), `logging` absolute (`-`) and `logging as mylog` (`proj/logging.py`); in `proj/tasks.py` `json` (`-`) and `celery` (`-`) at import and use; in `proj/deep/x.py` `base` (`proj/base.py`); in `top.py` `proj.base` (`proj/base.py`).
 - [ ] **Step 3: Run** the oracle on the probe with that listing and `--names`; save the output as `oracle-on-probe.txt`. Expected: no `DISAGREE`. Every `undecided` is explained in the commit message.
 - [ ] **Step 4: Review** by a second reader given the oracle, this task's text and the probe: does each rule above hold; does the oracle anywhere decide what Python's machinery does not settle.
-- [ ] **Step 5: The state before.** With the engine as it is on `main`, run `list_edge_sample` and `second_project_report` (release, real indexer, `MONTJOIE_EDGES_OUT=target/measurement/modfile/before`); keep `httpx-edges.tsv` and `second-edges.tsv` there. Record the SHA-256 of `httpx-edges.tsv` in the commit message.
+- [ ] **Step 5: The state before.** With the engine as it is on `main`, run `list_edge_sample` and `second_project_report` (release, real indexer, `LEYLINE_EDGES_OUT=target/measurement/modfile/before`); keep `httpx-edges.tsv` and `second-edges.tsv` there. Record the SHA-256 of `httpx-edges.tsv` in the commit message.
 - [ ] **Step 6: Commit** (`test: an oracle for which file Python imports, and the probe's module references`).
 
 ---
@@ -85,14 +85,14 @@ path<TAB>line<TAB>column<TAB>end_column<TAB>name<TAB>file
 ### Task 2: What an import statement says
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/parsed.rs`, `lib.rs`; `languages/python/deps.toml`; `crates/montjoie-deps/src/config.rs`, `graph.rs` (`Rules`), `exports.rs` (its call)
-- Test: `crates/montjoie-lang/tests/names_python.rs`, `crates/montjoie-deps/tests/runner.rs`, `tests/common/mod.rs`
+- Modify: `crates/leyline-lang/src/parsed.rs`, `lib.rs`; `languages/python/deps.toml`; `crates/leyline-deps/src/config.rs`, `graph.rs` (`Rules`), `exports.rs` (its call)
+- Test: `crates/leyline-lang/tests/names_python.rs`, `crates/leyline-deps/tests/runner.rs`, `tests/common/mod.rs`
 
 **Interfaces:**
 - Produces:
 
 ```rust
-// montjoie-lang
+// sorcerer-leyline-lang
 /// Where the parts of an import statement are, from the language's data.
 #[derive(Clone, Copy, Debug)]
 pub struct ImportShape<'a> {
@@ -127,7 +127,7 @@ pub struct Imported {
 impl ParsedFile<'_> {
     pub fn import_statements(&self, shape: ImportShape) -> Result<Vec<ImportStatement>, OverBudget>;
 }
-// montjoie-deps
+// sorcerer-leyline-deps
 pub struct DepsConfig { /* ... */ pub level: Vec<String>, pub module_field: String, pub name_field: String }
 pub struct Rules<'a> { /* ... */ pub level: &'a [String], pub module_field: &'a str, pub name_field: &'a str }
 impl Rules<'_> { pub fn import_shape(&self) -> ImportShape<'_>; }
@@ -151,8 +151,8 @@ The data file gains, after `star`, all three required: `level = ["import_prefix"
 ### Task 3: The file of a module, and what a file's imports bind
 
 **Files:**
-- Create: `crates/montjoie-deps/src/modules.rs`
-- Modify: `crates/montjoie-deps/src/lib.rs` (`mod modules;`, private)
+- Create: `crates/leyline-deps/src/modules.rs`
+- Modify: `crates/leyline-deps/src/lib.rs` (`mod modules;`, private)
 - Test: unit tests in `modules.rs` (the module is private to the crate)
 
 **Interfaces:**
@@ -241,8 +241,8 @@ Decisions the design leaves open, fixed here:
 ### Task 4: The stored form and the six rules
 
 **Files:**
-- Modify: `crates/montjoie-deps/src/positions.rs`, `graph.rs`, `exports.rs`, `tree.rs`, `testing.rs`, `lib.rs`; `languages/python/deps.toml` (`files` order); `docs/json.md` only if it describes the rule; the part 3 design (8.3) and the star design (section 13): one sentence each pointing at the design
-- Test: `crates/montjoie-deps/tests/positions.rs`, `graph.rs`, `exports.rs`, new `tests/modules.rs`; `crates/montjoie-cli/tests/` where they pin the stored form
+- Modify: `crates/leyline-deps/src/positions.rs`, `graph.rs`, `exports.rs`, `tree.rs`, `testing.rs`, `lib.rs`; `languages/python/deps.toml` (`files` order); `docs/json.md` only if it describes the rule; the part 3 design (8.3) and the star design (section 13): one sentence each pointing at the design
+- Test: `crates/leyline-deps/tests/positions.rs`, `graph.rs`, `exports.rs`, new `tests/modules.rs`; `crates/leyline-cli/tests/` where they pin the stored form
 
 **Interfaces:**
 - Consumes: Tasks 2 and 3.
@@ -310,16 +310,16 @@ Tests of the star design that pinned how a star import's module is found are re-
 ### Task 5: The real indexer, and the listing for the oracle
 
 **Files:**
-- Modify: `crates/montjoie-cli/tests/deps_corpus.rs`
+- Modify: `crates/leyline-cli/tests/deps_corpus.rs`
 
-Every test here is `#[ignore]` and follows the file's rules for the indexer, `MONTJOIE_REQUIRE_TOOLS` and `target/`.
+Every test here is `#[ignore]` and follows the file's rules for the indexer, `LEYLINE_REQUIRE_TOOLS` and `target/`.
 
 - [ ] **Step 1: Write the tests.**
   - `the_module_probe_gives_every_row_its_file`: a repository made from `spikes/2026-11-module-files/` (read at test time, the `.tsv`, `.txt`, `.py` oracle and README left out), indexed with the real indexer; `module_references` holds every row of `expected-module-refs.tsv` with that row's file (rows are matched by path, line and columns; `name` is compared unless it is `*`). And in the graph: `proj/sub/user.py:t` uses `proj/base.py` and `proj/sub/base.py` and not `base.py`; `proj/tasks.py:t` uses neither `proj/json.py` nor `proj/celery.py`; `proj/usekit.py:t` uses `proj/kit/tool.py`, `proj/logging.py` (through `mylog`) and not `proj/tool.py`.
-  - `list_module_references`: writes under `MONTJOIE_MODULES_OUT` (default `target/deps-corpus/modules`) `httpx-module-refs.tsv`, the listing (format above) of `module_references` for httpx at the pinned commit, and prints its count.
+  - `list_module_references`: writes under `LEYLINE_MODULES_OUT` (default `target/deps-corpus/modules`) `httpx-module-refs.tsv`, the listing (format above) of `module_references` for httpx at the pinned commit, and prints its count.
   - `second_project_report` also writes `second-module-refs.tsv` beside its edge lists, and prints its count.
   - `list_edge_sample` is unchanged.
-- [ ] **Step 2: Run** the file with the real indexer (release; `MONTJOIE_DEPS_FACTS_DIR` and `MONTJOIE_SECOND_PROJECT` unset). Expected, and if any differs stop and report it without blessing anything: `dependency_facts_hold` 59 of 60, `reexport_facts_hold` 57 of 59, the release diff's expected file unchanged (583, 49, 4), the pinned commit at 5,012 edges, 4,998 unresolved, 712 recovered. Then run the oracle on the httpx listing (`python3 -I spikes/2026-11-module-files/oracle.py <the httpx export the test made> target/deps-corpus/modules/httpx-module-refs.tsv --names`) and put its last line and every `DISAGREE` line in the report.
+- [ ] **Step 2: Run** the file with the real indexer (release; `LEYLINE_DEPS_FACTS_DIR` and `LEYLINE_SECOND_PROJECT` unset). Expected, and if any differs stop and report it without blessing anything: `dependency_facts_hold` 59 of 60, `reexport_facts_hold` 57 of 59, the release diff's expected file unchanged (583, 49, 4), the pinned commit at 5,012 edges, 4,998 unresolved, 712 recovered. Then run the oracle on the httpx listing (`python3 -I spikes/2026-11-module-files/oracle.py <the httpx export the test made> target/deps-corpus/modules/httpx-module-refs.tsv --names`) and put its last line and every `DISAGREE` line in the report.
 - [ ] **Step 3: Commit** (`test: the module probe with the real indexer; the listing the oracle reads`).
 
 ---
@@ -329,7 +329,7 @@ Every test here is `#[ignore]` and follows the file's rules for the indexer, `MO
 After the final whole-branch review and its fix wave.
 
 - [ ] **Step 1:** Run the engine once from the default store on a working tree of httpx (the corpus test that does so passes; one manual `diff`). Tag the commit `frozen-modules` locally.
-- [ ] **Step 2: Agreement.** `list_module_references` and `second_project_report` with `MONTJOIE_MODULES_OUT=target/measurement/modfile/after`; the oracle on each listing with an export of each tree. Keep both outputs under `target/`.
+- [ ] **Step 2: Agreement.** `list_module_references` and `second_project_report` with `LEYLINE_MODULES_OUT=target/measurement/modfile/after`; the oracle on each listing with an export of each tree. Keep both outputs under `target/`.
 - [ ] **Step 3: Edges.** `list_edge_sample` and the second project's edge list into `target/measurement/modfile/after`; compare with `before`. httpx: byte for byte the same. The second project: every edge that left or joined is read against the source by a judge given the edges and the source and nothing else.
 - [ ] **Step 4: Write** `docs/plans/2026-11-18-module-files-outcome.md` (both bars with every disagreement and every wrong edge; the undecided references, listed for httpx and counted for the second project, each read; the counts of names and unresolved names before and after; what the final review found and left; the rulings; what is left for the owner), the MEASURED paragraph in the design's section 8, and the decision in `docs/decisions.md`.
 - [ ] **Step 5:** Commit, merge into `main` locally, run the workspace tests on `main`, push `main`, delete the merged branch.

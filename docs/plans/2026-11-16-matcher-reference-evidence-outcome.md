@@ -213,7 +213,7 @@ that grows faster than the commit, and a guess explaining another definition's c
 
 ## Left for the owner
 
-- Read the two fresh fact files (`crates/montjoie-cli/tests/corpus-expected/*-heldout.toml`)
+- Read the two fresh fact files (`crates/leyline-cli/tests/corpus-expected/*-heldout.toml`)
   and the label files under `docs/measurements/2026-11-16-reference-evidence/`.
 - The four findings above: whether any is worth reopening the matcher for, which would
   need a new measurement on facts from somewhere new.
@@ -221,7 +221,7 @@ that grows faster than the commit, and a guess explaining another definition's c
   dependency half) comes first. Part 3 would give resolved references, which is stronger
   evidence than the names this pass reads.
 - The items part 2 left open still stand: the `members_changed` event, the licence,
-  whether Olifant and Montjoie share one copy of the language files.
+  whether Olifant and Leyline share one copy of the language files.
 
 ## Smaller things recorded during the build
 

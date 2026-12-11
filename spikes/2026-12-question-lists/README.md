@@ -12,7 +12,7 @@ commands in a model run. Nothing here is product code.
 | `dump/` | A Rust program against the graph crate: every name of every definition of a tree, with what the engine says it is, as JSON lines. |
 | `lists.py` | Reads a dump and the tree's sources; computes `users`, `uses` and `reach` in the shape of 6.3. |
 | `run.py` | Runs `lists.py` over the exams' targets and the new key; writes the answer files and `measure.json`. |
-| `others.py` | Answer files for `changed`, `origin`, `changes` and `copies`, from the built `montjoie`. |
+| `others.py` | Answer files for `changed`, `origin`, `changes` and `copies`, from the built `leyline`. |
 | `questions.json` | The new exam: twenty "who uses" questions on Django 5.1, in the exams' format. |
 | `scopes.py`, `make_questions.py` | How the twenty questions and their directories were chosen. |
 
@@ -147,7 +147,7 @@ The section below is the measurement as it was first written.
 ## The other commands
 
 `reach`: all 12 answers of the three exams equal their keys. `origin`, `changes`,
-`changed`, `copies` come from the built `montjoie` and are the tool's own answers,
+`changed`, `copies` come from the built `leyline` and are the tool's own answers,
 differences from the keys included: 11 of 22 equal the key. Of the eleven that differ,
 seven are `changed` answers (the module itself is listed when its top-level code
 changed, a nested `Meta` class is listed, a definition whose references alone changed
@@ -157,7 +157,7 @@ pair of copies.
 ## To run it again
 
 ```bash
-export MONTJOIE_HOME=$PWD/spikes/2026-12-setup/home
+export LEYLINE_HOME=$PWD/spikes/2026-12-setup/home
 CARGO_TARGET_DIR=$PWD/target/spike-qlists cargo run --release --manifest-path spikes/2026-12-question-lists/dump/Cargo.toml -- -C target/corpora/django --store target/qlists/django.db --at exam-tool --out target/qlists/django.jsonl
 python3 spikes/2026-12-question-lists/run.py
 python3 spikes/2026-12-question-lists/others.py
@@ -175,7 +175,7 @@ gives the answer by definition and `elsewhere` by count). Results:
 `docs/plans/2026-12-05-question-commands-outcome.md`.
 
 ```bash
-export MONTJOIE_HOME=$PWD/spikes/2026-12-setup/home
+export LEYLINE_HOME=$PWD/spikes/2026-12-setup/home
 cargo build --release
 CARGO_TARGET_DIR=$PWD/target/spike-qplaces cargo build --release --manifest-path spikes/2026-12-question-lists/places/Cargo.toml
 python3 spikes/2026-12-question-lists/real.py warm
@@ -184,4 +184,4 @@ python3 spikes/2026-12-question-lists/real.py measure
 
 `warm` makes the stores under `target/qcmd/` from nothing and times a first and a
 second question; `measure` runs no indexer. The third exam is asked only when
-`MONTJOIE_PRIVATE_REPO` names its project, and only counts of it are written.
+`LEYLINE_PRIVATE_REPO` names its project, and only counts of it are written.

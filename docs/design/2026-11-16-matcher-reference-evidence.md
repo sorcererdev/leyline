@@ -262,7 +262,7 @@ How they are written:
 
 - A fresh writer per corpus, given the fact format, the list of definitions the
   existing facts use (to avoid them), and these rules. It may run `git` and
-  `montjoie defs --at` (to list addresses). It may not run `lineage`, `diff` or
+  `leyline defs --at` (to list addresses). It may not run `lineage`, `diff` or
   `index`, read the matcher's source, or read anything under `target/tmp`.
 - It takes commits in order of hash, not by reputation, and at most two facts from one
   commit.
@@ -301,7 +301,7 @@ If no setting satisfies both, that is the result, and it is reported.
 
 The constants are committed. Only then:
 
-1. The fresh facts are copied into `crates/montjoie-cli/tests/corpus-expected/`, their
+1. The fresh facts are copied into `crates/leyline-cli/tests/corpus-expected/`, their
    hashes checked against the committed ones, and judged.
 2. Every link the changed engine makes in held-out commits that the engine at `1f94b26`
    did not is listed (all of them up to 60 per corpus; beyond that, the first 60 in

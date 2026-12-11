@@ -4,7 +4,7 @@
 
 **Goal:** Add a last matcher pass that links a renamed-and-rewritten definition, as a marked guess, when the definitions that used its old name use its new one; and measure the result on facts and links that nobody who worked on the matcher has seen.
 
-**Architecture:** The pass is one new module of `montjoie-history`'s matcher, run after every existing pass on what they left unmatched. The measurement is three pieces: the acceptance harness in `montjoie-cli/tests/corpus.rs` learns four verdicts and a second fact file; fresh facts are written blind before the matcher changes and registered by hash; an ignored test lists the links one engine makes and another does not, for labelling. Tuning runs through a `tuning` cargo feature so the shipped binary never reads the environment.
+**Architecture:** The pass is one new module of `sorcerer-leyline-history`'s matcher, run after every existing pass on what they left unmatched. The measurement is three pieces: the acceptance harness in `leyline-cli/tests/corpus.rs` learns four verdicts and a second fact file; fresh facts are written blind before the matcher changes and registered by hash; an ignored test lists the links one engine makes and another does not, for labelling. Tuning runs through a `tuning` cargo feature so the shipped binary never reads the environment.
 
 **Tech Stack:** Rust (workspace as it is: tree-sitter, gix, rusqlite, rayon, clap). No new dependency.
 
@@ -39,15 +39,15 @@ Inputs the design implies and no golden path covers. Each has a named test in th
 
 | File | Responsibility |
 |---|---|
-| `crates/montjoie-history/src/matching/referenced.rs` (new) | The pass: names, witnesses, votes, candidates, linking |
-| `crates/montjoie-history/src/matching/similar.rs` | Gains `pair_score`: pass 3's score for one pair |
-| `crates/montjoie-history/src/matching/mod.rs` | Calls the pass; `MatchWork.referenced`; the no-change debug check |
-| `crates/montjoie-history/src/params.rs` | Two constants, their accessors, the `tuning` feature, version 5 |
-| `crates/montjoie-history/tests/matching.rs` | The pass's behaviour, one commit at a time |
-| `crates/montjoie-history/tests/generated_histories.rs` | A generated edit that exercises the pass |
-| `crates/montjoie-cli/tests/corpus.rs` | Four verdicts, the held-out fact file, `fresh_facts_are_well_formed`, `list_new_links` |
-| `crates/montjoie-cli/tests/history.rs` | One scripted history through the binary, golden output |
-| `crates/montjoie-cli/tests/corpus-expected/` | Existing facts (all `tune`), `heldout.sha256`, and after Task 9 the two held-out fact files |
+| `crates/leyline-history/src/matching/referenced.rs` (new) | The pass: names, witnesses, votes, candidates, linking |
+| `crates/leyline-history/src/matching/similar.rs` | Gains `pair_score`: pass 3's score for one pair |
+| `crates/leyline-history/src/matching/mod.rs` | Calls the pass; `MatchWork.referenced`; the no-change debug check |
+| `crates/leyline-history/src/params.rs` | Two constants, their accessors, the `tuning` feature, version 5 |
+| `crates/leyline-history/tests/matching.rs` | The pass's behaviour, one commit at a time |
+| `crates/leyline-history/tests/generated_histories.rs` | A generated edit that exercises the pass |
+| `crates/leyline-cli/tests/corpus.rs` | Four verdicts, the held-out fact file, `fresh_facts_are_well_formed`, `list_new_links` |
+| `crates/leyline-cli/tests/history.rs` | One scripted history through the binary, golden output |
+| `crates/leyline-cli/tests/corpus-expected/` | Existing facts (all `tune`), `heldout.sha256`, and after Task 9 the two held-out fact files |
 | `docs/measurements/2026-11-16-reference-evidence/` (new) | Tuning labels, held-out link labels, the tables behind the constants |
 | `docs/plans/2026-11-16-matcher-reference-evidence-outcome.md` (Task 9) | What was measured |
 
@@ -56,15 +56,15 @@ Inputs the design implies and no golden path covers. Each has a named test in th
 ### Task 1: The harness learns four verdicts and a second fact file
 
 **Files:**
-- Modify: `crates/montjoie-cli/tests/corpus.rs`
-- Modify: `crates/montjoie-cli/tests/corpus-expected/httpx-lineage-facts.toml`, `olifant-lineage-facts.toml` (every `set` becomes `"tune"`; the header's last line becomes `# All of these are tuning facts since 16 November 2026: the held-out half has been read.`)
+- Modify: `crates/leyline-cli/tests/corpus.rs`
+- Modify: `crates/leyline-cli/tests/corpus-expected/httpx-lineage-facts.toml`, `olifant-lineage-facts.toml` (every `set` becomes `"tune"`; the header's last line becomes `# All of these are tuning facts since 16 November 2026: the held-out half has been read.`)
 
 **Interfaces:**
 - Produces:
   - `enum Outcome { Correct, Missed, WrongGuess, WrongUnmarked }` and `struct Verdict { outcome: Outcome, detail: String }`, replacing the two booleans.
   - `Fact` gains `edited: String` (`""`, `"yes"` or `"no"`), read from an optional key `edited`.
-  - `read_facts(corpus)` returns the facts of `<corpus>-lineage-facts.toml` followed by those of `<corpus>-lineage-facts-heldout.toml` when that file exists in `tests/corpus-expected/` or, if `MONTJOIE_HELDOUT_DIR` is set, in that directory instead. Every fact of the second file must have `set = "held-out"`, and no fact of the first may.
-  - Env `MONTJOIE_FACTS_REPORT=1`: `labelled_facts_hold` prints every line and asserts nothing about pins or counts (for judging another engine against the same facts).
+  - `read_facts(corpus)` returns the facts of `<corpus>-lineage-facts.toml` followed by those of `<corpus>-lineage-facts-heldout.toml` when that file exists in `tests/corpus-expected/` or, if `LEYLINE_HELDOUT_DIR` is set, in that directory instead. Every fact of the second file must have `set = "held-out"`, and no fact of the first may.
+  - Env `LEYLINE_FACTS_REPORT=1`: `labelled_facts_hold` prints every line and asserts nothing about pins or counts (for judging another engine against the same facts).
   - Ignored test `fresh_facts_are_well_formed`.
 
 The verdict rules (design 9.4), with `brought` as today:
@@ -114,12 +114,12 @@ fn from_carried_to_another_definition_is_wrong_not_missed() {
 }
 ```
 
-Add one test that `read_facts` refuses a `tune` fact in the held-out file and a `held-out` fact in the first file (point `MONTJOIE_HELDOUT_DIR` at a temp directory; factor the reader as `read_facts_from(first: &Path, heldout: Option<&Path>)` so the test passes paths and touches no environment).
+Add one test that `read_facts` refuses a `tune` fact in the held-out file and a `held-out` fact in the first file (point `LEYLINE_HELDOUT_DIR` at a temp directory; factor the reader as `read_facts_from(first: &Path, heldout: Option<&Path>)` so the test passes paths and touches no environment).
 
-- [ ] **Step 2: Run them, see them fail to compile.** `cargo test -p montjoie-cli --test corpus continues_verdict` — FAIL (no `Outcome`).
+- [ ] **Step 2: Run them, see them fail to compile.** `cargo test -p sorcerer-leyline --test corpus continues_verdict` — FAIL (no `Outcome`).
 - [ ] **Step 3: Implement.** `Outcome`, `Verdict`, `continues_verdict`, `read_facts_from`, the `edited` key, the report mode. `labelled_facts_hold` prints per corpus and set one line `correct C, missed M, wrong guess G, wrong unmarked U of N`, and for the held-out set the same per kind (`continues edited`, `continues not edited`, `created`, `deleted`). It asserts `U == 0` always; pins and counts unless in report mode. `FACT_COUNTS` becomes `[("httpx", 30, 0), ("olifant", 32, 0)]` meaning (tune, held-out); a held-out count of 0 means "no held-out file expected". The five `PINNED_FAILURES` all get set `"tune"`.
 - [ ] **Step 4: Write `fresh_facts_are_well_formed`** (ignored; needs the corpora). For every held-out fact: the commit has exactly one parent; its first hex digit is `8` to `f`; `to` is listed by `defs --at <commit>` and `from` by `defs --at <commit>^`; no existing tune fact has the same commit and the same `from` or `to`; a `continues` fact has `edited` of `yes` or `no`, any other has none; no commit carries more than two facts. It prints, per corpus, only counts: facts by kind and by `edited`, and each failure as `fact N: <which rule>` with no address. It fails if any rule is broken; it does not fail on a quota shortfall, it prints it against `24 continues (12 edited, 12 not), 8 created, 8 deleted`.
-- [ ] **Step 5: Run everything.** `cargo test -p montjoie-cli --test corpus` PASS; `cargo test --release -p montjoie-cli --test corpus -- --ignored labelled_facts_hold --nocapture` PASS, printing `httpx tune: correct 27, missed 3, wrong guess 0, wrong unmarked 0 of 30` and `olifant tune: correct 30, missed 2, wrong guess 0, wrong unmarked 0 of 32` (the five pinned facts are all misses); `fresh_facts_are_well_formed` PASS printing zero facts.
+- [ ] **Step 5: Run everything.** `cargo test -p sorcerer-leyline --test corpus` PASS; `cargo test --release -p sorcerer-leyline --test corpus -- --ignored labelled_facts_hold --nocapture` PASS, printing `httpx tune: correct 27, missed 3, wrong guess 0, wrong unmarked 0 of 30` and `olifant tune: correct 30, missed 2, wrong guess 0, wrong unmarked 0 of 32` (the five pinned facts are all misses); `fresh_facts_are_well_formed` PASS printing zero facts.
 - [ ] **Step 6: Commit.** `test: four verdicts for a labelled fact, and a second file for facts held out`
 
 ---
@@ -128,7 +128,7 @@ Add one test that `read_facts` refuses a `tune` fact in the held-out file and a 
 
 **Files:**
 - Create (untracked): `target/heldout/httpx-lineage-facts-heldout.toml`, `target/heldout/olifant-lineage-facts-heldout.toml`
-- Create: `crates/montjoie-cli/tests/corpus-expected/heldout.sha256`
+- Create: `crates/leyline-cli/tests/corpus-expected/heldout.sha256`
 - Delete: `target/tmp/recon/` (the design's scan and its lists)
 
 **Interfaces:**
@@ -144,23 +144,23 @@ The controller does not read the fact files. It learns about them only from `fre
   >
   > Quota: 24 `continues` (12 edited, 12 not), 8 `created`, 8 `deleted`. A `continues` fact is one where the definition's address changed: it was renamed, or moved, or both. Pick `created` and `deleted` facts only where the same commit also removed or added another definition of the same kind in the same file or a file it moved to or from.
   >
-  > Rules. Use only commits with exactly one parent whose hash starts with `8`, `9`, `a`, `b`, `c`, `d`, `e` or `f`. Go through them in ascending order of hash (`git rev-list --no-merges HEAD | sort`), examining each in turn; do not pick commits by their message or reputation. At most two facts from one commit. Do not use any definition that appears as `from` or `to` in the existing fact file. Take every address from `<montjoie binary> -C <corpus> --store <a store path under target/> defs --at <rev>`, never from the source by eye. `from` is at the commit's parent.
+  > Rules. Use only commits with exactly one parent whose hash starts with `8`, `9`, `a`, `b`, `c`, `d`, `e` or `f`. Go through them in ascending order of hash (`git rev-list --no-merges HEAD | sort`), examining each in turn; do not pick commits by their message or reputation. At most two facts from one commit. Do not use any definition that appears as `from` or `to` in the existing fact file. Take every address from `<leyline binary> -C <corpus> --store <a store path under target/> defs --at <rev>`, never from the source by eye. `from` is at the commit's parent.
   >
   > In each `note`, cite what in the diff proves the fact. If a fact is a judgement (a replacement that could be read either way), do not include it; move on.
   >
-  > You may run `git` (read-only) and `montjoie defs`. You must not run `montjoie lineage`, `montjoie diff` or `montjoie index`, read any file under `crates/` other than the existing fact file, or read anything under `target/tmp` or `docs/`. If a quota cannot be filled, stop when the commits run out and say how many of each kind you have. Report only counts and the path, not the facts.
+  > You may run `git` (read-only) and `leyline defs`. You must not run `leyline lineage`, `leyline diff` or `leyline index`, read any file under `crates/` other than the existing fact file, or read anything under `target/tmp` or `docs/`. If a quota cannot be filled, stop when the commits run out and say how many of each kind you have. Report only counts and the path, not the facts.
 
 - [ ] **Step 3: Dispatch one checker per corpus**, fresh, with: the fact file, the corpus, the same permitted and forbidden commands, and "For each fact, decide from `git show` alone whether it is right, wrong, or cannot be decided. Write `<path>.check.tsv` with one line per fact: its number, `agree`, `disagree` or `unclear`, and one sentence. Report only the three counts."
 - [ ] **Step 4:** If a checker reports any `disagree` or `unclear`, send the writer the fact numbers (not the reasons' content beyond the numbers) to drop and replace by continuing its walk; then re-check the replacements. Repeat until the checker agrees with every fact. At most three rounds; after that, drop what is still disputed and record the shortfall.
-- [ ] **Step 5: Validate.** `MONTJOIE_HELDOUT_DIR=$PWD/target/heldout cargo test --release -p montjoie-cli --test corpus -- --ignored fresh_facts_are_well_formed --nocapture`. Expected: PASS, counts printed. A rule failure goes back to the writer by fact number.
-- [ ] **Step 6: Register.** `(cd target/heldout && shasum -a 256 httpx-lineage-facts-heldout.toml olifant-lineage-facts-heldout.toml) > crates/montjoie-cli/tests/corpus-expected/heldout.sha256`. Commit it with the counts and any shortfall in the message: `test: register the hashes of the fresh held-out facts`. Tag: `git tag base-harness`. Copy today's binary: `cargo build --release && cp target/release/montjoie target/montjoie-base`.
+- [ ] **Step 5: Validate.** `LEYLINE_HELDOUT_DIR=$PWD/target/heldout cargo test --release -p sorcerer-leyline --test corpus -- --ignored fresh_facts_are_well_formed --nocapture`. Expected: PASS, counts printed. A rule failure goes back to the writer by fact number.
+- [ ] **Step 6: Register.** `(cd target/heldout && shasum -a 256 httpx-lineage-facts-heldout.toml olifant-lineage-facts-heldout.toml) > crates/leyline-cli/tests/corpus-expected/heldout.sha256`. Commit it with the counts and any shortfall in the message: `test: register the hashes of the fresh held-out facts`. Tag: `git tag base-harness`. Copy today's binary: `cargo build --release && cp target/release/leyline target/leyline-base`.
 
 ---
 
 ### Task 3: Pass 3's score for one pair
 
 **Files:**
-- Modify: `crates/montjoie-history/src/matching/similar.rs`
+- Modify: `crates/leyline-history/src/matching/similar.rs`
 
 **Interfaces:**
 - Produces: `impl State { pub(super) fn pair_score(&mut self, o: At, n: At) -> Result<Option<f64>, MatchError> }`.
@@ -188,9 +188,9 @@ fn a_container_against_a_definition_without_members_is_unscored() { /* None */ }
 fn containers_score_by_shared_members() { /* 2 of 3 methods kept by tree: Some(2.0 / 3.0) */ }
 ```
 
-- [ ] **Step 2:** `cargo test -p montjoie-history --lib pair_score` — FAIL (no `pair_score`).
+- [ ] **Step 2:** `cargo test -p sorcerer-leyline-history --lib pair_score` — FAIL (no `pair_score`).
 - [ ] **Step 3: Implement** as above.
-- [ ] **Step 4:** `cargo test -p montjoie-history` PASS, every existing test untouched.
+- [ ] **Step 4:** `cargo test -p sorcerer-leyline-history` PASS, every existing test untouched.
 - [ ] **Step 5: Commit.** `refactor(history): pass 3's score can be asked for one pair`
 
 ---
@@ -198,14 +198,14 @@ fn containers_score_by_shared_members() { /* 2 of 3 methods kept by tree: Some(2
 ### Task 4: Names, witnesses and votes
 
 **Files:**
-- Create: `crates/montjoie-history/src/matching/referenced.rs`
-- Modify: `crates/montjoie-history/src/matching/mod.rs` (`mod referenced;`)
-- Modify: `crates/montjoie-history/src/params.rs`, `crates/montjoie-history/Cargo.toml`, `crates/montjoie-cli/Cargo.toml`
+- Create: `crates/leyline-history/src/matching/referenced.rs`
+- Modify: `crates/leyline-history/src/matching/mod.rs` (`mod referenced;`)
+- Modify: `crates/leyline-history/src/params.rs`, `crates/leyline-history/Cargo.toml`, `crates/leyline-cli/Cargo.toml`
 
 **Interfaces:**
 - Produces, in `params.rs`:
   - `pub const REFERENCED_FLOOR: f64 = 0.2;` `pub const WITNESS_SPREAD: u64 = 16;` with `const _: () = assert!(WITNESS_SPREAD <= 16);`
-  - `pub fn referenced_floor() -> f64` and `pub fn witness_spread() -> u64`: the constants, except under cargo feature `tuning`, where `MONTJOIE_TUNE_REFERENCED_FLOOR` and `MONTJOIE_TUNE_WITNESS_SPREAD`, read once, replace them (a spread above 16 or unparsable value panics at first use). `fingerprint()` writes `REFERENCED_FLOOR` and `WITNESS_SPREAD` from the accessors, after `SIMILAR_CANDIDATES`. `montjoie-cli` gets `tuning = ["montjoie-history/tuning"]`. `EVENTS_VERSION` is **not** raised in this task.
+  - `pub fn referenced_floor() -> f64` and `pub fn witness_spread() -> u64`: the constants, except under cargo feature `tuning`, where `LEYLINE_TUNE_REFERENCED_FLOOR` and `LEYLINE_TUNE_WITNESS_SPREAD`, read once, replace them (a spread above 16 or unparsable value panics at first use). `fingerprint()` writes `REFERENCED_FLOOR` and `WITNESS_SPREAD` from the accessors, after `SIMILAR_CANDIDATES`. `sorcerer-leyline` gets `tuning = ["leyline-history/tuning"]`. `EVENTS_VERSION` is **not** raised in this task.
 - Produces, in `referenced.rs`:
 
 ```rust
@@ -261,9 +261,9 @@ fn an_operator_name_gets_no_vote() { /* Haskell: (<+>) rewritten as (<++>), a ca
 
 For `an_operator_name_gets_no_vote`, assert what the engine does and say which in the test's comment: if operators appear in `identifiers`, the vote exists and the test is renamed `an_operator_name_votes_like_any_other`. Either is acceptable; a panic or a vote for an empty name is not.
 
-- [ ] **Step 2:** `cargo test -p montjoie-history --lib referenced` — FAIL.
+- [ ] **Step 2:** `cargo test -p sorcerer-leyline-history --lib referenced` — FAIL.
 - [ ] **Step 3: Implement** `evidence`, the constants, the accessors, the feature. Update `the_fingerprint_names_every_constant_in_order` for the two new lines (`REFERENCED_FLOOR=0x3fc999999999999a`, `WITNESS_SPREAD=16`).
-- [ ] **Step 4:** `cargo test -p montjoie-history` PASS; `cargo clippy --all-targets --features tuning -p montjoie-cli -- -D warnings` clean as well as the plain run.
+- [ ] **Step 4:** `cargo test -p sorcerer-leyline-history` PASS; `cargo clippy --all-targets --features tuning -p sorcerer-leyline -- -D warnings` clean as well as the plain run.
 - [ ] **Step 5: Commit.** `feat(history): what the users of a name did, as votes for a rename`
 
 Note for the reviewer: stores rebuild after this commit because the fingerprint grew, though no lineage changes yet. That is intended.
@@ -273,8 +273,8 @@ Note for the reviewer: stores rebuild after this commit because the fingerprint 
 ### Task 5: The pass
 
 **Files:**
-- Modify: `crates/montjoie-history/src/matching/referenced.rs`, `mod.rs`, `crates/montjoie-history/src/params.rs`
-- Test: `crates/montjoie-history/tests/matching.rs`
+- Modify: `crates/leyline-history/src/matching/referenced.rs`, `mod.rs`, `crates/leyline-history/src/params.rs`
+- Test: `crates/leyline-history/tests/matching.rs`
 - Modify: `docs/json.md`, `docs/store.md`, main design sections 6.3 and 10.2
 
 **Interfaces:**
@@ -342,9 +342,9 @@ fn the_last_pass_takes_nothing_another_pass_linked() {
 fn thousands_renamed_at_once_stay_linear() { /* `grows_linearly` over 500, 1000, 2000 same-named methods, one per class, each renamed and rewritten with one caller each; of: |w| w.walks + w.scored + w.probes */ }
 ```
 
-- [ ] **Step 2:** `cargo test -p montjoie-history --test matching` — the new tests FAIL (created/deleted where a guess is expected).
+- [ ] **Step 2:** `cargo test -p sorcerer-leyline-history --test matching` — the new tests FAIL (created/deleted where a guess is expected).
 - [ ] **Step 3: Implement** `referenced`, wire it in, add the debug check, raise `EVENTS_VERSION`, update the fingerprint test's last line (`EVENTS_VERSION=5`).
-- [ ] **Step 4: Run the whole suite.** `cargo test`. Some existing tests will now see a guess where they asserted created and deleted. For each: if the new answer is what the design says, change the assertion and say why in the commit message, naming the test; if not, the pass is wrong. Golden files under `crates/montjoie-cli/tests` change only by the same rule.
+- [ ] **Step 4: Run the whole suite.** `cargo test`. Some existing tests will now see a guess where they asserted created and deleted. For each: if the new answer is what the design says, change the assertion and say why in the commit message, naming the test; if not, the pass is wrong. Golden files under `crates/leyline-cli/tests` change only by the same rule.
 - [ ] **Step 5: Docs.** `docs/json.md`: `guess` is "the score (0 to 1) when a guess linked the definition to its earlier self"; add one paragraph: a guess can rest on a low score, even 0 for a very small definition, when the definitions that used the old name use the new one. `docs/store.md`: version 5 in its list. Main design 6.3: add pass 4 in ten lines or fewer, pointing to the design; 10.2: version 5.
 - [ ] **Step 6: Commit.** `feat(history): a last pass links by what the users of a name did`
 
@@ -353,8 +353,8 @@ fn thousands_renamed_at_once_stay_linear() { /* `grows_linearly` over 500, 1000,
 ### Task 6: The pass through the whole engine
 
 **Files:**
-- Modify: `crates/montjoie-history/tests/generated_histories.rs`
-- Modify: `crates/montjoie-cli/tests/history.rs`
+- Modify: `crates/leyline-history/tests/generated_histories.rs`
+- Modify: `crates/leyline-cli/tests/history.rs`
 
 **Interfaces:**
 - Consumes: the pass. Fact used: a stored guess under `0.5` can only come from this pass (pass 3 links at 0.55 or more, containers at 0.5 or more).
@@ -362,10 +362,10 @@ fn thousands_renamed_at_once_stay_linear() { /* `grows_linearly` over 500, 1000,
 
 - [ ] **Step 1: Write the failing check.** In `generated_histories_keep_the_four_invariants`, after the run: `assert!(shape.low_guesses > 0, "no generated commit exercised the last pass")`. Run: FAIL (the generator makes no such commit, or `low_guesses` does not exist).
 - [ ] **Step 2: Add a generated edit:** rename one function, replace about half its body's statements, and rename its uses in every other definition, all in one commit. Give it a share of commits like the other edits. Count `low_guesses` from the store.
-- [ ] **Step 3:** `cargo test -p montjoie-history --test generated_histories` PASS: the four invariants, the merge-order property and the indexing-order and thread-count checks all hold with the new edit; `low_guesses > 0`.
+- [ ] **Step 3:** `cargo test -p sorcerer-leyline-history --test generated_histories` PASS: the four invariants, the merge-order property and the indexing-order and thread-count checks all hold with the new edit; `low_guesses > 0`.
 - [ ] **Step 4: A scripted history with golden output** in `history.rs`, `a_rename_its_users_followed_is_a_guess_in_lineage_and_diff`: commit 1 has a function and two callers; commit 2 renames and rewrites it and updates the callers. Assert `lineage --json` of the new address shows `renamed` and `body_changed` at commit 2 with the same non-null `guess`, and `diff --json` lists the pair under `moved` with that `guess` and both callers under `changed` (not `references_updated`).
   A second, `a_guessed_rename_on_a_branch_survives_the_merge`: the same change made on a branch and merged with an unrelated commit on the other side; `lineage --json` at the merge shows the two events once, at the branch's commit, with the guess, and nothing at the merge.
-- [ ] **Step 5: The larger sweep, once.** `cargo test --release -p montjoie-history --test generated_histories -- --ignored many_generated_histories_keep_the_four_invariants --nocapture`. Expected: PASS; record the printed counts for the outcome document.
+- [ ] **Step 5: The larger sweep, once.** `cargo test --release -p sorcerer-leyline-history --test generated_histories -- --ignored many_generated_histories_keep_the_four_invariants --nocapture`. Expected: PASS; record the printed counts for the outcome document.
 - [ ] **Step 6: Commit.** `test: generated and scripted histories exercise the last pass`
 
 ---
@@ -373,10 +373,10 @@ fn thousands_renamed_at_once_stay_linear() { /* `grows_linearly` over 500, 1000,
 ### Task 7: Listing the links one engine makes and another does not
 
 **Files:**
-- Modify: `crates/montjoie-cli/tests/corpus.rs`
+- Modify: `crates/leyline-cli/tests/corpus.rs`
 
 **Interfaces:**
-- Produces: ignored test `list_new_links`. Inputs by environment: `MONTJOIE_BASE_BIN` (a `montjoie` binary to compare against; required), `MONTJOIE_HALF` (`tune` or `held-out`; required), `MONTJOIE_LINKS_OUT` (a directory under `target/`; required). For each corpus it indexes the pinned history twice, once per binary, into stores under `target/`, and writes into the directory:
+- Produces: ignored test `list_new_links`. Inputs by environment: `LEYLINE_BASE_BIN` (a `leyline` binary to compare against; required), `LEYLINE_HALF` (`tune` or `held-out`; required), `LEYLINE_LINKS_OUT` (a directory under `target/`; required). For each corpus it indexes the pinned history twice, once per binary, into stores under `target/`, and writes into the directory:
   - `<corpus>-<half>-pairs.tsv`: `commit<TAB>from<TAB>to`, the links the current engine makes and the base does not, in commits of that half with one parent, sorted by commit then `to`. A link is an event that carries a `from` address different from its own address. A link whose container's link is also in the list is carried, and left out.
   - `<corpus>-<half>-scores.tsv`: the same lines with a fourth column, the guess (`certain` when none).
   - `<corpus>-lost.tsv`: links the base makes and the current engine does not, in **any** commit, same three columns. (Design 9.4, item 3.)
@@ -394,8 +394,8 @@ fn a_member_carried_by_its_container_is_not_listed() {
 fn new_and_lost_are_the_two_differences() { /* by (commit, from, to); a changed guess alone is neither */ }
 ```
 
-- [ ] **Step 2:** FAIL to compile. **Step 3:** implement, reading events from each store the way `Indexed` already does. **Step 4:** `cargo test -p montjoie-cli --test corpus` PASS; then run it for real on the tuning half:
-  `MONTJOIE_BASE_BIN=$PWD/target/montjoie-base MONTJOIE_HALF=tune MONTJOIE_LINKS_OUT=$PWD/target/tuning/default cargo test --release -p montjoie-cli --test corpus -- --ignored list_new_links --nocapture`
+- [ ] **Step 2:** FAIL to compile. **Step 3:** implement, reading events from each store the way `Indexed` already does. **Step 4:** `cargo test -p sorcerer-leyline --test corpus` PASS; then run it for real on the tuning half:
+  `LEYLINE_BASE_BIN=$PWD/target/leyline-base LEYLINE_HALF=tune LEYLINE_LINKS_OUT=$PWD/target/tuning/default cargo test --release -p sorcerer-leyline --test corpus -- --ignored list_new_links --nocapture`
   Expected: PASS; `lost` counts are 0 for both corpora; no `certain` line. A non-zero `lost` count is a defect in Task 5 (the design's non-goal) and goes back there.
 - [ ] **Step 5: Commit.** `test: list the links one engine makes and another does not`
 
@@ -405,15 +405,15 @@ fn new_and_lost_are_the_two_differences() { /* by (commit, from, to); a changed 
 
 **Files:**
 - Create: `docs/measurements/2026-11-16-reference-evidence/tuning-labels-httpx.tsv`, `tuning-labels-olifant.tsv`, `tuning.md`
-- Modify: `crates/montjoie-history/src/params.rs` (the two constants, and the fingerprint test), `PINNED_FAILURES` in `corpus.rs`
+- Modify: `crates/leyline-history/src/params.rs` (the two constants, and the fingerprint test), `PINNED_FAILURES` in `corpus.rs`
 
 **Interfaces:**
-- Consumes: `list_new_links`, the `tuning` feature, `MONTJOIE_FACTS_REPORT`.
+- Consumes: `list_new_links`, the `tuning` feature, `LEYLINE_FACTS_REPORT`.
 - Produces: the frozen constants, in one commit tagged `frozen`.
 
-- [ ] **Step 1: The widest list.** Build with `--features tuning`; run `list_new_links` on the tuning half with `MONTJOIE_TUNE_REFERENCED_FLOOR=0 MONTJOIE_TUNE_WITNESS_SPREAD=16` into `target/tuning/f0.00-s16/`.
-- [ ] **Step 2: Label.** One fresh labeller per corpus, given only the `pairs` file and the corpus: "For each line, decide from `git show <commit>` alone whether `to` is the same definition as `from`, carried over (renamed, moved, edited, or all three): `right`; a different definition (new code that took its place, or unrelated): `wrong`; or `unclear` if a careful reader could go either way. Add two columns: the label and one sentence. Do not run `montjoie`." The result is the labels file. The labeller never sees a score.
-- [ ] **Step 3: The grid.** For each floor in `0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50` and each spread in `1, 4, 16`: run `list_new_links` (tuning half) and `labelled_facts_hold` with `MONTJOIE_FACTS=tune MONTJOIE_FACTS_REPORT=1`. Any pair not yet labelled goes to a fresh labeller before the setting is judged, and is appended to the labels file. Record per setting and corpus: links right, wrong, unclear; tune facts not correct.
+- [ ] **Step 1: The widest list.** Build with `--features tuning`; run `list_new_links` on the tuning half with `LEYLINE_TUNE_REFERENCED_FLOOR=0 LEYLINE_TUNE_WITNESS_SPREAD=16` into `target/tuning/f0.00-s16/`.
+- [ ] **Step 2: Label.** One fresh labeller per corpus, given only the `pairs` file and the corpus: "For each line, decide from `git show <commit>` alone whether `to` is the same definition as `from`, carried over (renamed, moved, edited, or all three): `right`; a different definition (new code that took its place, or unrelated): `wrong`; or `unclear` if a careful reader could go either way. Add two columns: the label and one sentence. Do not run `leyline`." The result is the labels file. The labeller never sees a score.
+- [ ] **Step 3: The grid.** For each floor in `0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50` and each spread in `1, 4, 16`: run `list_new_links` (tuning half) and `labelled_facts_hold` with `LEYLINE_FACTS=tune LEYLINE_FACTS_REPORT=1`. Any pair not yet labelled goes to a fresh labeller before the setting is judged, and is appended to the labels file. Record per setting and corpus: links right, wrong, unclear; tune facts not correct.
 - [ ] **Step 4: Choose** (design 9.3). Admissible: every tune fact that is correct today is correct; and in each corpus `wrong / (right + wrong) <= 0.05`. Among admissible settings: the most `right` over both corpora; then the higher floor; then the smaller spread. Write `tuning.md`: the whole table, the chosen row, and the count of unclear pairs.
 - [ ] **Step 5: If no setting is admissible, stop.** Report the table to the owner; the plan does not continue past this step without their decision.
 - [ ] **Step 6: Freeze.** An implementer sets the two constants and the fingerprint test's expected bytes, and removes from `PINNED_FAILURES` the tune facts that now pass (asserting `labelled_facts_hold` green without report mode). A reviewer checks the values against `tuning.md`. Commit `feat(history): the last pass's constants, as tuned` and tag `frozen`. From here the matcher's source does not change.
@@ -423,15 +423,15 @@ fn new_and_lost_are_the_two_differences() { /* by (commit, from, to); a changed 
 ### Task 9: One measurement (controller-run)
 
 **Files:**
-- Create: `crates/montjoie-cli/tests/corpus-expected/httpx-lineage-facts-heldout.toml`, `olifant-lineage-facts-heldout.toml` (copied from `target/heldout/`)
+- Create: `crates/leyline-cli/tests/corpus-expected/httpx-lineage-facts-heldout.toml`, `olifant-lineage-facts-heldout.toml` (copied from `target/heldout/`)
 - Create: `docs/measurements/2026-11-16-reference-evidence/heldout-links-httpx.tsv`, `heldout-links-olifant.tsv`
 - Create: `docs/plans/2026-11-16-matcher-reference-evidence-outcome.md`
 - Modify: `corpus.rs` (`FACT_COUNTS` held-out counts, `PINNED_FAILURES` for held-out facts not correct), main design section 11, `docs/decisions.md`, `README.md` if it states the bar's result
 
-- [ ] **Step 1: Check the hashes.** `(cd target/heldout && shasum -a 256 -c ../../crates/montjoie-cli/tests/corpus-expected/heldout.sha256)` — both `OK`. Keep the output for the outcome document. Copy the two files into `corpus-expected/`.
-- [ ] **Step 2: Judge today's engine on them.** `git worktree add target/base-harness base-harness`, copy the two fact files into its `corpus-expected/`, and there run `MONTJOIE_FACTS=held-out MONTJOIE_FACTS_REPORT=1 cargo test --release -p montjoie-cli --test corpus -- --ignored labelled_facts_hold --nocapture`. Keep the summary lines. Remove the worktree.
+- [ ] **Step 1: Check the hashes.** `(cd target/heldout && shasum -a 256 -c ../../crates/leyline-cli/tests/corpus-expected/heldout.sha256)` — both `OK`. Keep the output for the outcome document. Copy the two files into `corpus-expected/`.
+- [ ] **Step 2: Judge today's engine on them.** `git worktree add target/base-harness base-harness`, copy the two fact files into its `corpus-expected/`, and there run `LEYLINE_FACTS=held-out LEYLINE_FACTS_REPORT=1 cargo test --release -p sorcerer-leyline --test corpus -- --ignored labelled_facts_hold --nocapture`. Keep the summary lines. Remove the worktree.
 - [ ] **Step 3: Judge the frozen engine.** The same command at `frozen` plus the fact files. Keep every line.
-- [ ] **Step 4: The new links in the held-out half.** `list_new_links` with `MONTJOIE_HALF=held-out` against `target/montjoie-base`. If a corpus has more than 60 pairs, take the first 60 of the file. A fresh labeller and then a fresh checker per corpus, briefed as in Task 8 Step 2 (the checker sees the pairs, not the labeller's labels). A pair is `right` or `wrong` when both say so, else `unclear`. Save as the `heldout-links` files.
+- [ ] **Step 4: The new links in the held-out half.** `list_new_links` with `LEYLINE_HALF=held-out` against `target/leyline-base`. If a corpus has more than 60 pairs, take the first 60 of the file. A fresh labeller and then a fresh checker per corpus, briefed as in Task 8 Step 2 (the checker sees the pairs, not the labeller's labels). A pair is `right` or `wrong` when both say so, else `unclear`. Save as the `heldout-links` files.
 - [ ] **Step 5: The bars**, per corpus:
   1. correct held-out facts / all held-out facts `>= 0.90`;
   2. no held-out or tune fact is `WrongUnmarked`, and no line of the held-out `scores` file says `certain`;

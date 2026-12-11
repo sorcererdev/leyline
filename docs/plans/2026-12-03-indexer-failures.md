@@ -6,15 +6,15 @@
 
 **Architecture:** The runner reports what a failed run named. `deps_at` loops over runs, leaving out what was named, and stores the files not covered with what the index says; a failure is stored under the same key. Files left out by request (the ignore set, or a `diff` evening its two revisions) join the key. The command line prints the note and the per-definition marks.
 
-**Tech Stack:** Rust, the existing crates; the `regex` crate (new, in `montjoie-deps`); SQLite through `rusqlite` as today.
+**Tech Stack:** Rust, the existing crates; the `regex` crate (new, in `sorcerer-leyline-deps`); SQLite through `rusqlite` as today.
 
 **Spec:** `docs/design/2026-12-03-indexer-failures.md` ("the design"). Section numbers below are its.
 
 ## Global Constraints
 
-- Frozen: everything under `crates/montjoie-history/src/matching/`, `params.rs`, `EVENTS_VERSION`, `languages/*/language.toml`, `tags.scm`, `likeness.toml`, `tests.toml`. No existing hash moves (`crates/montjoie-lang/tests/pinned_hashes.rs`).
+- Frozen: everything under `crates/leyline-history/src/matching/`, `params.rs`, `EVENTS_VERSION`, `languages/*/language.toml`, `tags.scm`, `likeness.toml`, `tests.toml`. No existing hash moves (`crates/leyline-lang/tests/pinned_hashes.rs`).
 - `languages/python/deps.toml` changes by the `[failure]` table of Task 1 and by nothing else.
-- No language's or indexer's name in any file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). Messages name the indexer through `DepsConfig::indexer`.
+- No language's or indexer's name in any file under `crates/*/src` except `crates/leyline-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). Messages name the indexer through `DepsConfig::indexer`.
 - No test and no builder runs the real indexer, `npm`, `npx` or any installer. Tests use stand-in scripts, which run only programs by absolute path (`/bin/cp`, `/bin/sh`).
 - Unix only, as today, for anything that runs an indexer.
 - An output never holds an absolute path: a file of the tree is named from the tree's root, a file of the dependency directory by its name.
@@ -36,8 +36,8 @@
 ### Task 1: The runner says what a failed run named
 
 **Files:**
-- Modify: `languages/python/deps.toml`, `crates/montjoie-deps/src/config.rs`, `crates/montjoie-deps/src/runner.rs`, `crates/montjoie-deps/src/setup.rs` and `tree.rs` (callers of `run`), `crates/montjoie-deps/src/lib.rs`, `crates/montjoie-deps/Cargo.toml` (`regex`)
-- Test: `crates/montjoie-deps/tests/runner.rs`; fixture `crates/montjoie-deps/tests/data/fatal-error-output.txt` (already in the repository: the indexer's real error output on Django 5.1, with `{export}` where the export's directory was)
+- Modify: `languages/python/deps.toml`, `crates/leyline-deps/src/config.rs`, `crates/leyline-deps/src/runner.rs`, `crates/leyline-deps/src/setup.rs` and `tree.rs` (callers of `run`), `crates/leyline-deps/src/lib.rs`, `crates/leyline-deps/Cargo.toml` (`regex`)
+- Test: `crates/leyline-deps/tests/runner.rs`; fixture `crates/leyline-deps/tests/data/fatal-error-output.txt` (already in the repository: the indexer's real error output on Django 5.1, with `{export}` where the export's directory was)
 
 **Interfaces:**
 - Produces, in `config.rs`: `DepsConfig::failure: Option<FailurePattern>`; `pub struct FailurePattern` holding the compiled expression, with `pub fn find(&self, error_output: &str) -> Option<Named>`: the **last** match, its group `path` and its group `why` (empty when the expression has none or it did not take part), `why` trimmed and cut to `MAX_REASON` characters. Loading a `deps.toml` whose expression does not compile or has no group `path` is the config error other bad keys are. `DepsConfig` must stay `PartialEq`: two patterns are equal when their texts are.
@@ -63,7 +63,7 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
   - `a_run_ended_by_a_signal_says_so`: a script that runs `kill -9 $$`: `signalled` true.
   - `only_the_end_of_a_long_error_output_is_read`: a script that prints 3 MiB of filler and then the two lines of the pattern: `named` is found and `tail.len()` is `64 * 1024`.
   - `a_run_over_its_budget_is_not_signalled`: `why` is `OverBudget`, `signalled` false, `named` none.
-- [ ] **Step 2: Run them; they fail** (`cargo test -p montjoie-deps --test runner`).
+- [ ] **Step 2: Run them; they fail** (`cargo test -p sorcerer-leyline-deps --test runner`).
 - [ ] **Step 3: Implement.** Callers of `run` in `setup.rs` and `tree.rs` take `.why` of a failure for now and behave as today.
 - [ ] **Step 4: Run the task's checks** (Global Constraints). The existing test that pins `scip-python failed: }`-like last lines, if any, is updated to the new rule.
 - [ ] **Step 5: Commit** (`deps: the runner reports the file a failed run named`).
@@ -71,7 +71,7 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
 ### Task 2: The dependency file holds failures
 
 **Files:**
-- Modify: `crates/montjoie-store/src/deps.rs`, `sqlite_deps.rs`, every other `impl DepsStore` in the workspace (search for it), `docs/store.md`
+- Modify: `crates/leyline-store/src/deps.rs`, `sqlite_deps.rs`, every other `impl DepsStore` in the workspace (search for it), `docs/store.md`
 - Test: the store crate's dependency-file tests
 
 **Interfaces:**
@@ -91,8 +91,8 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
 ### Task 3: Running again without the file, and remembering
 
 **Files:**
-- Modify: `crates/montjoie-deps/src/tree.rs`, `runner.rs` (`Unavailable`), `lib.rs`
-- Test: `crates/montjoie-deps/tests/tree.rs`
+- Modify: `crates/leyline-deps/src/tree.rs`, `runner.rs` (`Unavailable`), `lib.rs`
+- Test: `crates/leyline-deps/tests/tree.rs`
 
 **Interfaces:**
 - Consumes: Task 1's `run`, `RunFailure`, `Named`; Task 2's store methods.
@@ -132,8 +132,8 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
 ### Task 4: Files left out by request
 
 **Files:**
-- Modify: `crates/montjoie-deps/src/tree.rs`
-- Test: `crates/montjoie-deps/tests/tree.rs`
+- Modify: `crates/leyline-deps/src/tree.rs`
+- Test: `crates/leyline-deps/tests/tree.rs`
 
 **Interfaces:**
 - `Ask::leave_out: &'a [(String, String)]`: paths a caller asks to have left out, each with the why to record.
@@ -157,13 +157,13 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
 ### Task 5: The commands say what is not covered
 
 **Files:**
-- Modify: `crates/montjoie-cli/src/deps.rs`, `show.rs`, `index.rs`, `main.rs`, `render.rs`, `doctor.rs` if it matches on `Unavailable`; `crates/montjoie-testkit` (stand-ins); `docs/json.md`, `README.md` where they list these commands
-- Test: `crates/montjoie-cli/tests/deps.rs`, `cli.rs`, `common/mod.rs`
+- Modify: `crates/leyline-cli/src/deps.rs`, `show.rs`, `index.rs`, `main.rs`, `render.rs`, `doctor.rs` if it matches on `Unavailable`; `crates/leyline-testkit` (stand-ins); `docs/json.md`, `README.md` where they list these commands
+- Test: `crates/leyline-cli/tests/deps.rs`, `cli.rs`, `common/mod.rs`
 
 **Interfaces:**
 - Consumes: `TreeDeps::not_covered`, `Ask::on_again`, `Ask::leave_out` (empty here), the new `Unavailable` variants, `DepsStore::forget_failures`.
 - Produces, in `deps.rs`: `pub fn note(revision: &str, deps: &TreeDeps) -> Option<String>`, the line of 6.3 with its newline, none when nothing is not covered; `language_half` gains a parameter for `leave_out` and for the line `on_run` prints (Task 6 uses both).
-- `montjoie_testkit`: a stand-in, beside `fake_indexer`, that fails naming each file listed in the tree's `.fake-fails.pyi` (one path a line) that is still present, in order, and otherwise behaves as the fake indexer; and one that always fails with a given last line.
+- `sorcerer_leyline_testkit`: a stand-in, beside `fake_indexer`, that fails naming each file listed in the tree's `.fake-fails.pyi` (one path a line) that is still present, in order, and otherwise behaves as the fake indexer; and one that always fails with a given last line.
 
 **Exact texts** (`{paths}` joined by `, `; `{n}` the count):
 
@@ -174,9 +174,9 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
 - stderr, before each further run: `{indexer} could not analyse {path}; running it again without that file…`
 - stderr of `index --deps`, after a run that failed or left a file out: `The indexer's error output is in errors-{tree hex}.txt beside the dependency file.`
 - Advice (second line of a failure):
-  - `CannotAnalyse`: `Add them to .montjoie/ignore, or {the way to go without}.` (`Add it to` for one file).
+  - `CannotAnalyse`: `Add them to .leyline/ignore, or {the way to go without}.` (`Add it to` for one file).
   - `Remembered` with `over_budget`: `Raise --indexer-budget, or {…}.`
-  - `Remembered` otherwise: ``Run `montjoie index --deps --retry {revision as written}` to run it again, or {…}.``
+  - `Remembered` otherwise: ``Run `leyline index --deps --retry {revision as written}` to run it again, or {…}.``
 - `index --deps --retry`: before asking, `forget_failures` for the tree of each revision named and each language with an indexer. `--retry` without `--deps` is a usage error (exit 2, by `clap`'s `requires`).
 
 - [ ] **Step 1: Failing tests** (stand-ins through `History`):
@@ -194,8 +194,8 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
 ### Task 6: `diff` leaves the same files out at both revisions
 
 **Files:**
-- Modify: `crates/montjoie-cli/src/diff.rs`, `deps.rs`, `render.rs`; `docs/json.md`
-- Test: `crates/montjoie-cli/tests/deps.rs`
+- Modify: `crates/leyline-cli/src/diff.rs`, `deps.rs`, `render.rs`; `docs/json.md`
+- Test: `crates/leyline-cli/tests/deps.rs`
 
 **Interfaces:**
 - Consumes: Task 5's `note`, `language_half` with `leave_out`; `TreeDeps::not_covered`, `TreeDeps::files`.
@@ -205,7 +205,7 @@ file = "currentFilepath: '(?<path>[^'\\n]+)',\\s+error: (?<why>[^\\n]+)"
 1. A file is uneven when one half lists it as not covered and the other half's `files` holds its path without listing it.
 2. While any is uneven: each revision that covers uneven files is asked again with `leave_out` = the files it was last asked to leave out plus those uneven files, each with the why `left out to match the other revision`. Each revision is asked again at most twice.
 3. Before the indexer runs for such an ask, stderr gets: `running {indexer} on {12 hex of the commit} again without {paths}, which is not covered at {the other revision as written}…`
-4. If a file is still uneven after that, or such an ask fails with anything but `Local` or `Store`: the command fails with the first line `montjoie: the dependency half cannot be had for {language} at {a} and {b}: the two revisions cannot be brought to leave out the same files ({paths not covered at either, sorted}).` and the advice `Add them to .montjoie/ignore, or pass --no-deps to compare without it.`
+4. If a file is still uneven after that, or such an ask fails with anything but `Local` or `Store`: the command fails with the first line `leyline: the dependency half cannot be had for {language} at {a} and {b}: the two revisions cannot be brought to leave out the same files ({paths not covered at either, sorted}).` and the advice `Add them to .leyline/ignore, or pass --no-deps to compare without it.`
 
 **Outputs:** the note, one line for each revision that has files not covered, `from`'s first, where the `--no-deps` line would come. The language's JSON entry describes `to` as today: `files_not_covered` is `to`'s, and it gains `files_not_covered_from`. The `Dependencies:` line's count is `to`'s.
 

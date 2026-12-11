@@ -1,7 +1,7 @@
 # The store
 
-The store is one SQLite file: `montjoie/store.db` inside the git common directory
-(`.git/montjoie/store.db`, shared by linked worktrees), or the file `--store PATH` names.
+The store is one SQLite file: `leyline/store.db` inside the git common directory
+(`.git/leyline/store.db`, shared by linked worktrees), or the file `--store PATH` names.
 
 It is a cache. Everything in it is computed from the repository's objects and the
 engine's rules, and nothing else is kept there. It is safe to delete at any time: the
@@ -24,7 +24,7 @@ old and new results are never mixed.
    check when it opens the store. The file is deleted and created again when its schema
    version (`PRAGMA user_version`, now 6) is not the engine's, or when a language's
    normalisation version is not the one recorded for it. A database that is not a
-   Montjoie store (by its `application_id`) is never touched: the command fails.
+   Leyline store (by its `application_id`) is never touched: the command fails.
 
    A language's data files (`language.toml` and `tags.scm`) decide what a definition
    is, so the store records, for each language, the fingerprint of the files its
@@ -38,7 +38,7 @@ old and new results are never mixed.
    every commit, state and event is cleared; the definitions of the blobs are kept (a
    change to a language's data files has dropped that language's under check 1). The
    hash covers:
-   - the constants of `crates/montjoie-history/src/params.rs`: `MIN_SIZE`,
+   - the constants of `crates/leyline-history/src/params.rs`: `MIN_SIZE`,
      `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR`, `MODULE_OVERLAP`, `SHINGLE`,
      `SIMILAR_CANDIDATES`, `REFERENCED_FLOOR`, `WITNESS_SPREAD`, `NAME_FLOOR`;
    - `MAX_FILE_BYTES`, the size over which a file is not read;
@@ -48,7 +48,7 @@ old and new results are never mixed.
      last pass ends with a round that links a deleted and a created definition of one
      name; 7: that round does not link two definitions whose containers are both
      unlinked and differently named);
-   - the ignore set: the pattern lines of `.montjoie/ignore` or `--ignore-file`, trimmed,
+   - the ignore set: the pattern lines of `.leyline/ignore` or `--ignore-file`, trimmed,
      without blank lines and comments;
    - for each language: its name, its normalisation version, and the bytes of its
      `language.toml` and `tags.scm`, which decide which files are the language's, which
@@ -62,7 +62,7 @@ old and new results are never mixed.
    repository is indexed as if it had none, and is marked. When a later run finds a
    marked commit whose parents are now all present, every commit, state and event is
    cleared and the history asked for is computed again, in that run. The command says so
-   on stderr: `montjoie: the history is deeper than when it was indexed (a shallow clone
+   on stderr: `leyline: the history is deeper than when it was indexed (a shallow clone
    was deepened); the stored lineages were cleared and computed again`.
 
 ## Tables
@@ -102,7 +102,7 @@ the score of a guess. `lineage --json` prints them ([`json.md`](json.md)).
 ## The dependency file
 
 Beside the store is a second SQLite file: the store's file with the extension `deps.db`
-in place of its own (`.git/montjoie/store.deps.db`; beside the file `--store PATH`
+in place of its own (`.git/leyline/store.deps.db`; beside the file `--store PATH`
 names, the same: `x/store.db` gives `x/store.deps.db`). It holds what an indexer said
 about a tree (design 8.6), and one thing derived from it: the table of names.
 

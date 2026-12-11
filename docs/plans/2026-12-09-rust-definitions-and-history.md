@@ -12,9 +12,9 @@
 
 ## Global Constraints
 
-- Nothing under `crates/montjoie-history/src/matching/`, nothing in `params.rs`, and no file of `languages/python` or `languages/haskell` changes. `EVENTS_VERSION` stays as it is.
-- No hash of a Python or Haskell definition moves: `crates/montjoie-lang/tests/pinned_hashes.rs`, the snapshot tests and every other pin of those two languages pass unchanged. A pin of theirs that moves stops the task.
-- No language's name in any file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs`. `scripts/check-language-neutral.sh` is extended to the new name (Task 1) and must pass. Tests may name languages.
+- Nothing under `crates/leyline-history/src/matching/`, nothing in `params.rs`, and no file of `languages/python` or `languages/haskell` changes. `EVENTS_VERSION` stays as it is.
+- No hash of a Python or Haskell definition moves: `crates/leyline-lang/tests/pinned_hashes.rs`, the snapshot tests and every other pin of those two languages pass unchanged. A pin of theirs that moves stops the task.
+- No language's name in any file under `crates/*/src` except `crates/leyline-lang/src/registry.rs`. `scripts/check-language-neutral.sh` is extended to the new name (Task 1) and must pass. Tests may name languages.
 - Two Rust definitions that can behave differently never hash the same. Every normalisation choice is guarded by a DIFFERENT row (Task 3).
 - No test and no builder runs an indexer, `npm`, `npx` or any installer, or fetches anything but the one grammar crate through `cargo`.
 - `users`, `uses` and `reach` on Rust answer as they do for a language with no indexer today (`no indexer for this language`). Nothing more is built for them.
@@ -39,11 +39,11 @@ The key was drafted on 9 December from `git log` and `git show` alone: 33 facts 
 
 **Files:**
 - Create: `languages/rust/language.toml`, `languages/rust/tags.scm`, `languages/rust/tests.toml`, `languages/rust/SOURCES`
-- Modify: `crates/montjoie-lang/Cargo.toml`, `crates/montjoie-lang/src/registry.rs`, `scripts/check-language-neutral.sh`
-- Test: `crates/montjoie-lang/tests/extract_rust.rs` (new), `crates/montjoie-lang/tests/registry.rs`, and any test that assumed two languages
+- Modify: `crates/leyline-lang/Cargo.toml`, `crates/leyline-lang/src/registry.rs`, `scripts/check-language-neutral.sh`
+- Test: `crates/leyline-lang/tests/extract_rust.rs` (new), `crates/leyline-lang/tests/registry.rs`, and any test that assumed two languages
 
 **Interfaces:**
-- Produces: the registered language `rust` (`montjoie_lang::by_name("rust")`), files `**/*.rs`, ignoring `target`. Definition kinds: `function` (free functions, methods, and a trait's method signatures), `struct`, `enum`, `union`, `trait`, `type`, `constant`, `static`, `macro`, `module` (an inline `mod`), `impl`. Containers: `trait`, `impl`, `module`.
+- Produces: the registered language `rust` (`sorcerer_leyline_lang::by_name("rust")`), files `**/*.rs`, ignoring `target`. Definition kinds: `function` (free functions, methods, and a trait's method signatures), `struct`, `enum`, `union`, `trait`, `type`, `constant`, `static`, `macro`, `module` (an inline `mod`), `impl`. Containers: `trait`, `impl`, `module`.
 
 - [ ] **Step 1: Check the grammar first.** Add `tree-sitter-rust` and confirm it loads with the `tree-sitter` in use and parses a small file with no error node. If it does not, stop and report; nothing else is built on a guess.
 
@@ -62,15 +62,15 @@ The key was drafted on 9 December from `git log` and `git show` alone: 33 facts 
 
 - [ ] **Step 5: The neutral check** also refuses the new language's name as a whole word, in any case, outside the registry. Test it by hand with a scratch line and remove the line.
 
-- [ ] **Step 6: What assumed two languages.** `crates/montjoie-lang/tests/registry.rs` lists three. Find the rest with `cargo test --workspace` and fix each test to what is now true; a product-code place that assumed two is reported, not patched around.
+- [ ] **Step 6: What assumed two languages.** `crates/leyline-lang/tests/registry.rs` lists three. Find the rest with `cargo test --workspace` and fix each test to what is now true; a product-code place that assumed two is reported, not patched around.
 
 - [ ] **Step 7: Run everything, commit** (`lang: Rust is a language: its definitions and their addresses`).
 
 ### Task 2: A node that joins the definition after it
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/config.rs`, `crates/montjoie-lang/src/extract.rs`, `crates/montjoie-lang/src/rules.rs` (the check of the new key), `languages/rust/language.toml`
-- Test: `crates/montjoie-lang/tests/extract_rust.rs`, and a unit test of the key's check
+- Modify: `crates/leyline-lang/src/config.rs`, `crates/leyline-lang/src/extract.rs`, `crates/leyline-lang/src/rules.rs` (the check of the new key), `languages/rust/language.toml`
+- Test: `crates/leyline-lang/tests/extract_rust.rs`, and a unit test of the key's check
 
 **Interfaces:**
 - Produces: `LanguageConfig::join_next: Vec<String>` (`#[serde(default)]`): node kinds that, among the members of a module or container, become nodes of the next definition under the same parent when only comments and other such nodes lie between. A node with no definition after it stays where it is. Checked at load like `attach`: the grammar has the kind, and it is neither transparent nor a comment.
@@ -96,7 +96,7 @@ The key was drafted on 9 December from `git log` and `git show` alone: 33 facts 
 **Files:**
 - Modify: `languages/rust/language.toml` (`comments`, `identifiers`, `verbatim`, rules if any, `normalization_version = 1`)
 - Create: `languages/rust/likeness.toml`
-- Test: `crates/montjoie-lang/tests/rules_rust.rs`, `likeness_rust.rs`, `parsed_rust.rs` (new, each in the manner of its Haskell twin); `pinned_hashes.rs` gains a Rust source and its rows
+- Test: `crates/leyline-lang/tests/rules_rust.rs`, `likeness_rust.rs`, `parsed_rust.rs` (new, each in the manner of its Haskell twin); `pinned_hashes.rs` gains a Rust source and its rows
 
 - [ ] **Step 1: Write the rows** of `rules_rust.rs`. SAME: comments of every form (line, block, doc, inner doc) added, moved or removed; layout; blank lines. DIFFERENT, at least: an operator, a literal, a called name, a keyword (`pub`, `mut`, `unsafe`, `async`, `const`, `&` against `&mut`); a bound or a `where` clause on a function and on an `impl`; the trait of an `impl`; a lifetime; an attribute; a trailing comma that changes meaning (`(a,)` against `(a)`); the contents of a string and of a raw string, whitespace included; the tokens inside a macro call; a visibility (`pub(crate)` against `pub`); the order of a struct's fields, of a `match`'s arms and of `use` lines.
 - [ ] **Step 2: Run them; make them pass** with comments and layout only: no rule that drops or reorders anything else. A SAME row that cannot pass without such a rule is reported, not forced.
@@ -107,12 +107,12 @@ The key was drafted on 9 December from `git log` and `git show` alone: 33 facts 
 ### Task 4: The commands, the formatter and the corpus
 
 **Files:**
-- Test: `crates/montjoie-lang/tests/formatter_rust.rs` and `tests/corpus/rust/` (new); `crates/montjoie-cli/tests/history.rs`, `questions.rs` (Rust cases); `crates/montjoie-cli/tests/corpus.rs` (the new corpus)
+- Test: `crates/leyline-lang/tests/formatter_rust.rs` and `tests/corpus/rust/` (new); `crates/leyline-cli/tests/history.rs`, `questions.rs` (Rust cases); `crates/leyline-cli/tests/corpus.rs` (the new corpus)
 - Modify: `scripts/fetch-corpora.sh`, `.github/workflows/ci.yml` only as far as the new corpus needs
-- Create: `crates/montjoie-cli/tests/corpus-expected/montjoie-lineage-facts.toml` (the reviewed key, moved in unchanged) and `montjoie-formatter-differences.txt` (written by the controller)
+- Create: `crates/leyline-cli/tests/corpus-expected/montjoie-lineage-facts.toml` (the reviewed key, moved in unchanged) and `montjoie-formatter-differences.txt` (written by the controller)
 
 - [ ] **Step 1: The commands on a small Rust repository,** built in the test as the Python ones are: `defs`, `lineage` across a rename and across a method moved between `impl` blocks, `diff`, `changed`, `changes`, `origin`, `copies`, `dupes`; and `users` answering that the language has no indexer.
-- [ ] **Step 2: The formatter test,** as `formatter_haskell.rs`: each file of `tests/corpus/rust/` formatted by `rustfmt` at two other line widths changes no definition's name or kind; the definitions whose `shape` moves are an exact expected list in the test. `rustfmt` missing is a notice, or an error under `MONTJOIE_REQUIRE_TOOLS`.
+- [ ] **Step 2: The formatter test,** as `formatter_haskell.rs`: each file of `tests/corpus/rust/` formatted by `rustfmt` at two other line widths changes no definition's name or kind; the definitions whose `shape` moves are an exact expected list in the test. `rustfmt` missing is a notice, or an error under `LEYLINE_REQUIRE_TOOLS`.
 - [ ] **Step 3: The corpus.** `fetch-corpora.sh` makes `target/corpora/montjoie` by cloning the checkout it runs in, with no network, at `5b83f47b` (the full id in the script). The facts test and the formatter test of `corpus.rs` take the new corpus; where the harness requires a tuning file beside a held-out one, the harness is changed so a corpus may have held-out facts only. The facts keep `set = "held-out"`.
 - [ ] **Step 4: Run everything, commit** (`cli: the commands on Rust; the engine's own history as a corpus`).
 

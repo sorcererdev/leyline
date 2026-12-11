@@ -57,13 +57,13 @@ definitions it derives, each time it is asked:
 - **`meaning`**: a hash of each definition in which every name is written by what it
   refers to, so that renaming or moving a definition changes no `meaning`, and editing
   one changes its own and that of everything that reaches it;
-- in **`montjoie diff`**, the definitions **changed through a dependency**, grouped by
+- in **`leyline diff`**, the definitions **changed through a dependency**, grouped by
   the changed definitions that caused it, and a group for those with no cause found,
   which says how many have a name resolved differently at the two ends.
 
-`montjoie show` prints a definition's `meaning`, what it uses and what uses it;
-`montjoie index --deps` runs the dependency half for named revisions;
-`montjoie doctor` reports the stores and each language's indexer. Every place that shows
+`leyline show` prints a definition's `meaning`, what it uses and what uses it;
+`leyline index --deps` runs the dependency half for named revisions;
+`leyline doctor` reports the stores and each language's indexer. Every place that shows
 the dependency half names the indexer and its version and says how many names were not
 resolved, and how many of those because the index pointed at a definition of another
 name. When the indexer is missing, fails, or runs too long, the syntactic answer is
@@ -89,7 +89,7 @@ Laptop as in the main design's section 11 (Apple silicon, M1 Max), release build
 | Occurrences of the index on no name | 0.7% of names | 2.0% of names |
 | Indexing and deriving | 5.3 s indexer | 23.0 s |
 
-| `montjoie diff` | httpx `0.27.0`..`0.28.1` | the Django project, its last 10 commits |
+| `leyline diff` | httpx `0.27.0`..`0.28.1` | the Django project, its last 10 commits |
 |---|---|---|
 | Listed as changed through a dependency | 616 of 1,304 | 565 of 7,974 |
 | Causes | 39 | 8 |
@@ -229,7 +229,7 @@ During the tasks:
 10. The export writes every file without the executable bit, and a test plants an
     interpreter in a tree to show it is not run. *None.*
 11. The indexer's helper program (`node`) is data: named in the data file, found on
-    `PATH` or through `MONTJOIE_NODE`, and linked into the child's one-directory
+    `PATH` or through `LEYLINE_NODE`, and linked into the child's one-directory
     `PATH`. *A data-file change.*
 12. The rule that matches a module reference to its file was measured again in a form
     that needs no syntax tree, since the code that applies it has none. *That code
@@ -283,8 +283,8 @@ During the tasks:
 
 ## Files
 
-- The blind facts: `crates/montjoie-cli/tests/corpus-expected/httpx-dependency-facts.toml`,
-  with the six missed pinned in `crates/montjoie-cli/tests/deps_corpus.rs`.
+- The blind facts: `crates/leyline-cli/tests/corpus-expected/httpx-dependency-facts.toml`,
+  with the six missed pinned in `crates/leyline-cli/tests/deps_corpus.rs`.
 - The judged sample: `docs/measurements/2026-11-17-dependency-half/httpx-edge-labels.tsv`.
 - The spikes: `docs/spikes/2026-11-17-engine-m1-part3.md` and
   `spikes/2026-11-part3-resolution/`.

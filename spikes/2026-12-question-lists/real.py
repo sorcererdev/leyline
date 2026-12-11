@@ -5,14 +5,14 @@ real commands, asked every question of the four keys. Throwaway.
     python3 spikes/2026-12-question-lists/real.py measure   # the answers and the bars
 
 `warm` deletes and makes again the stores under `target/qcmd/` (it runs the indexer:
-`MONTJOIE_HOME` must hold the copy `montjoie setup` installed) and writes
+`LEYLINE_HOME` must hold the copy `leyline setup` installed) and writes
 `target/qcmd/timings.json`. `measure` runs no indexer; it writes each answer under
 `target/qcmd/answers/` and the comparison with the keys to `target/qcmd/measure.json`.
 
-Environment: `MONTJOIE_ROOT` (the checkout whose `target/` holds the corpora, the exams
-and the keys; default: this checkout), `MONTJOIE_BIN` (default: its
-`target/release/montjoie`), `MONTJOIE_PLACES` (the built `places` spike beside this
-file), `MONTJOIE_PRIVATE_REPO` (the third exam's project; without it that exam is left
+Environment: `LEYLINE_ROOT` (the checkout whose `target/` holds the corpora, the exams
+and the keys; default: this checkout), `LEYLINE_BIN` (default: its
+`target/release/leyline`), `LEYLINE_PLACES` (the built `places` spike beside this
+file), `LEYLINE_PRIVATE_REPO` (the third exam's project; without it that exam is left
 out). Of the third exam only counts are written to `measure.json`.
 """
 import collections
@@ -25,10 +25,10 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-R = os.environ.get("MONTJOIE_ROOT") or os.path.abspath(os.path.join(HERE, "..", ".."))
-BIN = os.environ.get("MONTJOIE_BIN") or os.path.join(R, "target", "release", "montjoie")
-PLACES = os.environ.get("MONTJOIE_PLACES") or os.path.join(R, "target", "spike-qplaces", "release", "places")
-PRIVATE = os.environ.get("MONTJOIE_PRIVATE_REPO")
+R = os.environ.get("LEYLINE_ROOT") or os.path.abspath(os.path.join(HERE, "..", ".."))
+BIN = os.environ.get("LEYLINE_BIN") or os.path.join(R, "target", "release", "leyline")
+PLACES = os.environ.get("LEYLINE_PLACES") or os.path.join(R, "target", "spike-qplaces", "release", "places")
+PRIVATE = os.environ.get("LEYLINE_PRIVATE_REPO")
 Q = os.path.join(R, "target", "qcmd")
 OLD = os.path.join(R, "target", "qlists")
 DEMO = os.path.join(R, "target", "demo")

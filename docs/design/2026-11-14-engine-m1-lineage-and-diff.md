@@ -3,7 +3,7 @@
 Design, 14 November 2026. Status: approved; amended while part 1 was built, and extended
 with part 4 (section 15) afterwards.
 
-This is the first milestone of the Montjoie engine. It follows `docs/decisions.md`, which
+This is the first milestone of the Leyline engine. It follows `docs/decisions.md`, which
 overrides `docs/PLAN.md` where they disagree. For the engine, this document replaces plan
 sections 5.3 (`bodyHash`), 5.4 (identity) and 7 (the graph store).
 
@@ -13,7 +13,7 @@ anything is built on them (section 12).
 
 ## 1. Intent
 
-Montjoie is a code-graph database. Every definition in a codebase gets an identity based
+Leyline is a code-graph database. Every definition in a codebase gets an identity based
 on its content, in the manner of Unison, so the engine can follow a function through
 renames and moves, tell when its meaning changed, run deterministic algorithms over the
 code's structure, and later compare structure across codebases. The city, Olifant and AI
@@ -29,7 +29,7 @@ a command-line tool that indexes a git repository and answers two questions:
 It also lays the store that every later milestone builds on.
 
 ```
-$ montjoie lineage src/billing/commands.py:cancel_invoice
+$ leyline lineage src/billing/commands.py:cancel_invoice
 2026-03-02  a41f9c2  created as void_invoice in src/invoices/service.py
 2026-04-17  7be0d31  body changed
 2026-06-08  c93a5e0  moved to src/billing/commands.py        (same content)
@@ -37,7 +37,7 @@ $ montjoie lineage src/billing/commands.py:cancel_invoice
 2026-09-21  1d27f44  body changed
 2026-10-30  e8840ab  identifiers changed: total -> amount
 
-$ montjoie diff main~20 main
+$ leyline diff main~20 main
 Changed in meaning (3)
   src/billing/commands.py:cancel_invoice        body changed
   src/billing/totals.py:refund_total            body changed
@@ -52,9 +52,9 @@ Formatting, comments and docs only: 41 files      hidden
 
 ## 2. Goals
 
-1. `montjoie index` builds a store from a repository's git history, for Python and
+1. `leyline index` builds a store from a repository's git history, for Python and
    Haskell.
-2. `montjoie lineage` and `montjoie diff` answer the two questions above from that store.
+2. `leyline lineage` and `leyline diff` answer the two questions above from that store.
 3. Output is deterministic. The same repository at the same commits gives byte-identical
    `--json` output on any machine, with any number of threads, and whatever order the
    history was indexed in. For the dependency half this holds for a given indexer version,
@@ -380,7 +380,7 @@ rename, in indexing or in the diff: otherwise a change elsewhere could be explai
 
 ## 7. Semantic diff
 
-`montjoie diff A B` compares two commits. It first indexes the history reachable from
+`leyline diff A B` compares two commits. It first indexes the history reachable from
 both. Pairing is then always the same two steps, so the answer depends only on the
 history: definitions at `A` and `B` in the same lineage are paired; then the matching
 passes of section 6.3 run between the two trees over what is left unpaired, with the
@@ -475,7 +475,7 @@ the indexer must run at a stable path.
 **The indexer is an outside tool.** `scip-python` (MIT, an npm package) must already be
 on the PATH or named in configuration. The engine does not install it and does not call
 `npx`. If it is missing, or fails on a commit, syntactic answers are still given with a
-note. `montjoie doctor` reports whether it was found.
+note. `leyline doctor` reports whether it was found.
 
 The in-memory graph for these steps (strongly connected components, reverse
 reachability for "affected by") is the first use of in-process graph algorithms, and the
@@ -517,13 +517,13 @@ fix.
 
 | Command | What it does |
 |---|---|
-| `montjoie index [REV...] [--deps]` | Index the history reachable from the given revisions (default `HEAD`). Incremental. `--deps` also runs the dependency half for those revisions |
-| `montjoie lineage ADDRESS [--at REV] [--all]` | The events of one definition, oldest first. A bare name works when it is unambiguous; otherwise the candidates are listed |
-| `montjoie diff A [B] [--all] [--no-deps]` | Semantic diff. `B` defaults to `HEAD` |
-| `montjoie defs [PATH] [--at REV]` | List definitions with their kinds and hashes |
-| `montjoie show ADDRESS-OR-HASH [--at REV]` | One definition: hashes, lineage id, flags, its normalised form, and its references when known |
-| `montjoie dupes [PATH] [--at REV]` | Groups of definitions with equal `tree` (so a class is a copy only if its members are), above the minimum size, counting a definition's size with everything inside it |
-| `montjoie doctor` | The repository, the store's state and schema version, and each language's indexer |
+| `leyline index [REV...] [--deps]` | Index the history reachable from the given revisions (default `HEAD`). Incremental. `--deps` also runs the dependency half for those revisions |
+| `leyline lineage ADDRESS [--at REV] [--all]` | The events of one definition, oldest first. A bare name works when it is unambiguous; otherwise the candidates are listed |
+| `leyline diff A [B] [--all] [--no-deps]` | Semantic diff. `B` defaults to `HEAD` |
+| `leyline defs [PATH] [--at REV]` | List definitions with their kinds and hashes |
+| `leyline show ADDRESS-OR-HASH [--at REV]` | One definition: hashes, lineage id, flags, its normalised form, and its references when known |
+| `leyline dupes [PATH] [--at REV]` | Groups of definitions with equal `tree` (so a class is a copy only if its members are), above the minimum size, counting a definition's size with everything inside it |
+| `leyline doctor` | The repository, the store's state and schema version, and each language's indexer |
 
 `lineage`, `diff`, `defs`, `show` and `dupes` index whatever history they need first,
 with progress on stderr. Every command takes `--json`. The JSON shapes are documented in
@@ -533,7 +533,7 @@ commit id.
 
 ### 10.2 Store
 
-One SQLite file per repository, at `montjoie/store.db` inside the repository's git
+One SQLite file per repository, at `leyline/store.db` inside the repository's git
 common directory, so it is never committed and is shared by worktrees. `--store` moves
 it.
 
@@ -656,11 +656,11 @@ The corpora:
    warm a second run on the same store; Task 10, `report_timings`): httpx at tag 0.28.1,
    1,304 definitions, cold 0.30 s, warm 0.045 s; Olifant at the pinned commit, 4,092
    definitions (2,995 Haskell, 1 partial), cold 0.4 to 0.5 s, warm 0.07 s.
-4. `montjoie diff` between two httpx releases shows "changed through a dependency"
+4. `leyline diff` between two httpx releases shows "changed through a dependency"
    grouped by cause, with the dependency half run on bare checkouts.
 
    MEASURED (part 3, 17 November, `scip-python` 0.6.8; design
-   `docs/design/2026-11-17-engine-m1-part3-dependency-half.md`): `montjoie diff 0.27.0
+   `docs/design/2026-11-17-engine-m1-part3-dependency-half.md`): `leyline diff 0.27.0
    0.28.1` on a bare clone of httpx lists 616 of 1,304 definitions as changed through a
    dependency, 491 under 39 causes (the largest `Request.__init__`, 286) and 125 with no
    cause found, 124 of which have a name the indexer resolves at one release and not at
@@ -712,7 +712,7 @@ Within A, three further calls are the designer's and not yet confirmed by the ow
   `identifiers changed: a -> b` label give most of the benefit safely; `meaning`
   canonicalises locals exactly, using the indexer.
 - **Olifant's address form**, `path:Unit`, in place of the plan's `path#qualifiedName`,
-  because Montjoie will draw Olifant's plans, which already use it.
+  because Leyline will draw Olifant's plans, which already use it.
 - **The indexer runs isolated**, so outside packages carry no version and upgrading one
   is not a change in meaning yet. Determinism across machines was judged worth more in
   this milestone.
@@ -739,7 +739,7 @@ Raised by the build of part 1 (see `docs/plans/2026-11-14-engine-m1-part1-outcom
   generic mechanism.
 
 - The licence. Olifant is Apache-2.0; nothing is published until this is settled.
-- Whether language data moves to a place Olifant and Montjoie both read. Decide after
+- Whether language data moves to a place Olifant and Leyline both read. Decide after
   this milestone, with what Haskell support taught.
 
 ## 15. Part 4: what the tests cover, and what is duplicated

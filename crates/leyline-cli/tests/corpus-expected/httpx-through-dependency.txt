@@ -1,7 +1,7 @@
 # `montjoie diff 0.27.0 0.28.1 --json` on httpx with scip-python 0.6.8 (design section
 # 10, the demonstration): the total changed through a dependency, the number of causes,
 # the unattributed count, and the first ten causes with their two counts.
-# Regenerate with MONTJOIE_BLESS=1; see crates/montjoie-cli/tests/deps_corpus.rs.
+# Regenerate with LEYLINE_BLESS=1; see crates/montjoie-cli/tests/deps_corpus.rs.
 total 583
 causes 49
 unattributed 4

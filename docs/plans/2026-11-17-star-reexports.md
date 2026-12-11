@@ -12,14 +12,14 @@
 
 ## Global Constraints
 
-- **Frozen:** no change to `crates/montjoie-history/src/params.rs`, to anything under `crates/montjoie-history/src/matching/`, to `EVENTS_VERSION`, to `languages/*/language.toml` or `tags.scm`. `crates/montjoie-lang/tests/pinned_hashes.rs` passes untouched. `MEANING_VERSION` and `POSITIONS_VERSION` stay as they are.
+- **Frozen:** no change to `crates/leyline-history/src/params.rs`, to anything under `crates/leyline-history/src/matching/`, to `EVENTS_VERSION`, to `languages/*/language.toml` or `tags.scm`. `crates/leyline-lang/tests/pinned_hashes.rs` passes untouched. `MEANING_VERSION` and `POSITIONS_VERSION` stay as they are.
 - **Nothing the index resolves to a definition that the engine trusts today changes.** The only answer of the index that changes is "this bare name is a module", in the case of design 6.2.
-- **No language name in the core.** `scripts/check-language-neutral.sh` passes: no file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs` contains `python` or `haskell`, in any case, comments included. The node kind of a star import is data in `languages/python/deps.toml`.
+- **No language name in the core.** `scripts/check-language-neutral.sh` passes: no file under `crates/*/src` except `crates/leyline-lang/src/registry.rs` contains `python` or `haskell`, in any case, comments included. The node kind of a star import is data in `languages/python/deps.toml`.
 - **Determinism:** nothing in the graph depends on file order, thread count or map iteration order.
 - **The engine installs and fetches nothing**; `scip-python` is the copy at `spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python` (0.6.8). No new crate.
 - **Other repositories are read-only**; stores, exports and reports for them go under this repository's `target/`.
 - **No personal names** in any committed file. The second project is "a 582-file Django project"; none of its paths, names or commit ids is committed.
-- **The fact files are not yours to read.** No builder or reviewer opens `httpx-reexport-facts.toml` or anything under the directory `MONTJOIE_DEPS_FACTS_DIR` names before Task 6.
+- **The fact files are not yours to read.** No builder or reviewer opens `httpx-reexport-facts.toml` or anything under the directory `LEYLINE_DEPS_FACTS_DIR` names before Task 6.
 - **Checks before every commit:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`, `scripts/check-language-neutral.sh`.
 - **Commits** end with the trailer your session specifies.
 
@@ -36,13 +36,13 @@
 | File | Responsibility |
 |---|---|
 | `languages/python/deps.toml` | `star = ["wildcard_import"]` |
-| `crates/montjoie-lang/src/parsed.rs` | `ParsedFile::import_statements` |
-| `crates/montjoie-deps/src/config.rs` | `DepsConfig.star` |
-| `crates/montjoie-deps/src/graph.rs` | `Rules`; the two uses of the lookup; the counts |
-| `crates/montjoie-deps/src/exports.rs` | What each module's top level binds; `exports(module, name)` |
-| `crates/montjoie-deps/src/testing.rs` | `FakeIndex::refer_text` |
-| `crates/montjoie-cli/src/deps.rs`, `render.rs`, `show.rs` | The count `recovered`, shown |
-| `crates/montjoie-cli/tests/deps_corpus.rs` | The probe package with the real indexer; the measurement harness |
+| `crates/leyline-lang/src/parsed.rs` | `ParsedFile::import_statements` |
+| `crates/leyline-deps/src/config.rs` | `DepsConfig.star` |
+| `crates/leyline-deps/src/graph.rs` | `Rules`; the two uses of the lookup; the counts |
+| `crates/leyline-deps/src/exports.rs` | What each module's top level binds; `exports(module, name)` |
+| `crates/leyline-deps/src/testing.rs` | `FakeIndex::refer_text` |
+| `crates/leyline-cli/src/deps.rs`, `render.rs`, `show.rs` | The count `recovered`, shown |
+| `crates/leyline-cli/tests/deps_corpus.rs` | The probe package with the real indexer; the measurement harness |
 
 ---
 
@@ -51,8 +51,8 @@
 Design section 8. Nothing of Tasks 2 to 5 may exist when the writer reads.
 
 - [ ] **Step 1:** Dispatch a writer for httpx (`target/corpora/httpx` at `26d48e0634e6ee9cdc0533996db289ce4b430177`) with part 3's rules for a fact and the kinds of design section 8 (at least 30 `through a re-export or alias`, of which at least ten `httpx.X`, five imported from the package by name, five through `httpx/_transports`, five that are not classes; at least five of each of the other five kinds). The writer reads source only, and nothing under this repository but that directory. Output: `httpx-reexport-facts.toml` in the facts directory the controller holds.
-- [ ] **Step 2:** Dispatch a checker: every address exists (`montjoie defs`); every fact whose `from` and `to` are both those of a fact of `crates/montjoie-cli/tests/corpus-expected/httpx-dependency-facts.toml` is counted. The writer is told only how many to replace, and replaces them; repeat until none.
-- [ ] **Step 3:** `shasum -a 256` the file into `crates/montjoie-cli/tests/corpus-expected/reexport-facts.sha256` (file name only), commit it (`test: hash of the blind re-export facts`), tag the commit `base-star` locally.
+- [ ] **Step 2:** Dispatch a checker: every address exists (`leyline defs`); every fact whose `from` and `to` are both those of a fact of `crates/leyline-cli/tests/corpus-expected/httpx-dependency-facts.toml` is counted. The writer is told only how many to replace, and replaces them; repeat until none.
+- [ ] **Step 3:** `shasum -a 256` the file into `crates/leyline-cli/tests/corpus-expected/reexport-facts.sha256` (file name only), commit it (`test: hash of the blind re-export facts`), tag the commit `base-star` locally.
 
 ---
 
@@ -61,14 +61,14 @@ Design section 8. Nothing of Tasks 2 to 5 may exist when the writer reads.
 No behaviour changes in this task: it adds what Task 3 reads, and regroups the graph's parameters.
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/parsed.rs`, `lib.rs`; `languages/python/deps.toml`; `crates/montjoie-deps/src/config.rs`, `graph.rs`, `tree.rs`, `lib.rs`
-- Modify: every caller of `graph` in tests (`crates/montjoie-deps/tests/common/mod.rs`, `crates/montjoie-cli/tests/deps_corpus.rs`)
-- Test: `crates/montjoie-lang/tests/names_python.rs`, `crates/montjoie-deps/tests/runner.rs`
+- Modify: `crates/leyline-lang/src/parsed.rs`, `lib.rs`; `languages/python/deps.toml`; `crates/leyline-deps/src/config.rs`, `graph.rs`, `tree.rs`, `lib.rs`
+- Modify: every caller of `graph` in tests (`crates/leyline-deps/tests/common/mod.rs`, `crates/leyline-cli/tests/deps_corpus.rs`)
+- Test: `crates/leyline-lang/tests/names_python.rs`, `crates/leyline-deps/tests/runner.rs`
 
 **Interfaces (produces):**
 
 ```rust
-// montjoie-lang
+// sorcerer-leyline-lang
 /// One node of a file whose kind is in `binds`.
 pub struct ImportStatement {
     pub range: Range<usize>,          // bytes of the node
@@ -86,10 +86,10 @@ impl ParsedFile<'_> {
     pub fn import_statements(&self, binds: &[String], star: &[String]) -> Result<Vec<ImportStatement>, OverBudget>;
 }
 
-// montjoie-deps: config.rs
+// sorcerer-leyline-deps: config.rs
 pub struct DepsConfig { /* ... */ pub star: Vec<String>, }   // required in the data file, like `binds`
 
-// montjoie-deps: graph.rs
+// sorcerer-leyline-deps: graph.rs
 /// What the language's data says the graph needs.
 #[derive(Clone, Copy)]
 pub struct Rules<'a> {
@@ -117,9 +117,9 @@ impl DepsConfig { pub fn rules(&self) -> Rules<'_>; }
 ### Task 3: The lookup and its two uses
 
 **Files:**
-- Create: `crates/montjoie-deps/src/exports.rs`
-- Modify: `crates/montjoie-deps/src/graph.rs`, `lib.rs`, `testing.rs`
-- Test: `crates/montjoie-deps/tests/exports.rs`, additions to `tests/graph.rs` and `tests/through.rs`
+- Create: `crates/leyline-deps/src/exports.rs`
+- Modify: `crates/leyline-deps/src/graph.rs`, `lib.rs`, `testing.rs`
+- Test: `crates/leyline-deps/tests/exports.rs`, additions to `tests/graph.rs` and `tests/through.rs`
 
 **Interfaces:**
 - Consumes: `ImportStatement`, `Rules` (Task 2); `Targets::trusted`, `name_at`, `AliasPairs` in `graph.rs`.
@@ -181,8 +181,8 @@ The two uses (design 6.2), in `classify`, which sees a definition's names in sou
 ### Task 4: The count, shown
 
 **Files:**
-- Modify: `crates/montjoie-cli/src/deps.rs`, `render.rs`, `show.rs`; `docs/json.md`, `README.md` (if it shows the line); `docs/design/2026-11-17-engine-m1-part3-dependency-half.md` (8.3: one sentence pointing at the new design)
-- Test: `crates/montjoie-cli/tests/deps.rs`
+- Modify: `crates/leyline-cli/src/deps.rs`, `render.rs`, `show.rs`; `docs/json.md`, `README.md` (if it shows the line); `docs/design/2026-11-17-engine-m1-part3-dependency-half.md` (8.3: one sentence pointing at the new design)
+- Test: `crates/leyline-cli/tests/deps.rs`
 
 - JSON: `"recovered": n` after `"distrusted"` in a language's entry (`diff`, `index --deps`, `show`'s `dependency_half`), `null` when the half is not `ok`; in `show`, `"recovered"` after `"distrusted"` for the definition.
 - Human, the `Dependencies:` line when `recovered` is greater than 0 gains, after what it says today and before the final full stop: `; <recovered> resolved by the engine where the index was wrong`. Exactly, with `distrusted` 0: `Dependencies: python by scip-python 0.6.8, isolated; 4,998 of 24,750 names not resolved; 712 resolved by the engine where the index was wrong.` With `distrusted` greater than 0 the existing clause about names pointed at a definition of another name stays where it is and this one follows it.
@@ -200,15 +200,15 @@ The two uses (design 6.2), in `classify`, which sees a definition's names in sou
 ### Task 5: The real indexer, and the measurement harness
 
 **Files:**
-- Modify: `crates/montjoie-cli/tests/deps_corpus.rs`, `crates/montjoie-cli/tests/corpus-expected/httpx-through-dependency.txt` (blessed again)
+- Modify: `crates/leyline-cli/tests/deps_corpus.rs`, `crates/leyline-cli/tests/corpus-expected/httpx-through-dependency.txt` (blessed again)
 
-Every test here is `#[ignore]` and follows the file's rules for the indexer, `MONTJOIE_REQUIRE_TOOLS` and `target/`.
+Every test here is `#[ignore]` and follows the file's rules for the indexer, `LEYLINE_REQUIRE_TOOLS` and `target/`.
 
 - [ ] **Step 1: Write the tests.**
   - `the_probe_package_resolves_every_row`: a repository made from the files of `spikes/2026-11-star-reexports/` (read at test time from that directory), indexed with the real indexer. For `tests/test_attr.py:t`: `uses` holds `pkg/_a.py:alpha`, `beta`, `Gamma`, `Gamma.run`, `pkg/_b.py:delta`, `epsilon`, `pkg/sub/deep.py:zeta`, `eta`, `pkg/_c.py:explicit`. For `tests/test_star.py:t`: `beta`, `epsilon`, `eta`, and not the module `pkg/__init__.py`. For `tests/test_two_stars.py:t`: `alpha`, `beta`, `delta`, `epsilon`. For `tests/test_from.py:t`: the five names, with `recovered` 0 for that definition. `pkg/_d.py:own`: `pkg/_a.py:beta` and `pkg/_c.py:explicit`.
   - `httpx_indexes_and_has_edges` also prints `recovered` and `recovered_bare`.
-  - `reexport_facts_hold`: as `dependency_facts_hold`, for `httpx-reexport-facts.toml` (from `MONTJOIE_DEPS_FACTS_DIR`, else `corpus-expected/`, else it prints that it has no facts and returns), checked against `reexport-facts.sha256`. It prints each fact `found` or `MISSING`, and for a found one whether its edge is in `recovered_uses` (`by the engine`); the share found; how many found are by the engine; how many would be found without the lookup (found and not by the engine); `bar 0.90: MET` or `NOT MET`. A constant `PINNED_REEXPORT_MISSING`, empty until Task 6, is compared when the file is read from `corpus-expected/`.
-  - `list_lookup_edge_sample`: writes under `MONTJOIE_EDGES_OUT` (default `target/deps-corpus/edges`) `httpx-lookup-edges.tsv` (every pair of `recovered_uses`, `from<TAB>to`, sorted) and `httpx-lookup-edge-sample.tsv`: the 100 with the smallest `blake3("montjoie-edge-sample-2\0" + from + "\0" + to)`.
+  - `reexport_facts_hold`: as `dependency_facts_hold`, for `httpx-reexport-facts.toml` (from `LEYLINE_DEPS_FACTS_DIR`, else `corpus-expected/`, else it prints that it has no facts and returns), checked against `reexport-facts.sha256`. It prints each fact `found` or `MISSING`, and for a found one whether its edge is in `recovered_uses` (`by the engine`); the share found; how many found are by the engine; how many would be found without the lookup (found and not by the engine); `bar 0.90: MET` or `NOT MET`. A constant `PINNED_REEXPORT_MISSING`, empty until Task 6, is compared when the file is read from `corpus-expected/`.
+  - `list_lookup_edge_sample`: writes under `LEYLINE_EDGES_OUT` (default `target/deps-corpus/edges`) `httpx-lookup-edges.tsv` (every pair of `recovered_uses`, `from<TAB>to`, sorted) and `httpx-lookup-edge-sample.tsv`: the 100 with the smallest `blake3("leyline-edge-sample-2\0" + from + "\0" + to)`.
   - `second_project_report` also prints `recovered`, `recovered_bare` and the number of lookup-only edges, and writes `second-lookup-edges.tsv` and a sample of up to 100 by the same rule.
 - [ ] **Step 2: Run** the file with the real indexer (release; `dependency_facts_hold` runs from its committed copy; skip `reexport_facts_hold` and `second_project_report`). `dependency_facts_hold` is expected to fail: the six facts pinned as missed in part 3 are names re-exported through a star import. Update `PINNED_MISSING` to what is missed now, and say in the report which of the six are found and which is not (`Cookies.set`, the builtin-named method, is expected to stay). Bless the release diff again. Put in the report, beside the old numbers (616 listed, 39 causes, 125 with no cause of which 124 with a name resolved differently; at the pinned commit 3,923 edges, 24,750 names, 5,710 unresolved, 712 distrusted): the new ones, with `recovered`, `recovered_bare` and the number of lookup-only edges.
 - [ ] **Step 3: Commit** (`test: the probe package and httpx with the lookup; the re-export measurement harness`).
@@ -220,7 +220,7 @@ Every test here is `#[ignore]` and follows the file's rules for the indexer, `MO
 After the final whole-branch review and its fix wave.
 
 - [ ] **Step 1:** Run the engine once from the default store on a working tree (the two corpus tests that do so pass; one manual `diff` on the httpx clone from its own `.git`). Tag the commit `frozen-star` locally.
-- [ ] **Step 2: Found.** Run `reexport_facts_hold` with `MONTJOIE_DEPS_FACTS_DIR` set. Keep the log under `target/`.
+- [ ] **Step 2: Found.** Run `reexport_facts_hold` with `LEYLINE_DEPS_FACTS_DIR` set. Keep the log under `target/`.
 - [ ] **Step 3: Wrong.** Run `list_lookup_edge_sample` and `second_project_report`. Dispatch a judge per project with the sample and the source and nothing else; httpx's labels go to `docs/measurements/2026-11-17-star-reexports/httpx-lookup-edge-labels.tsv`, the second project's stay under `target/`.
 - [ ] **Step 4:** Commit httpx's fact file to `corpus-expected/`, set `PINNED_REEXPORT_MISSING`, run the test once more from the committed copy.
 - [ ] **Step 5: Write** `docs/plans/2026-11-17-star-reexports-outcome.md` (both bars with every miss and every wrong edge; how many found facts are by the engine and how many would be found without the lookup; the counts and the release diff before and after for httpx; the second project's counts; what the final review found and left; what is left for the owner), the MEASURED paragraph in the design's section 8, and the decision in `docs/decisions.md`.

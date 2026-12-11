@@ -152,7 +152,7 @@ scip-python>` and nothing else; arguments `index --quiet --project-name <name>
 **The recipe for the engine: (f)**, which gives byte-identical indexes to (a) without
 (a)'s exposure to what sits beside `node`:
 
-1. Find the indexer (section 8.2: `MONTJOIE_SCIP_PYTHON`, else `scip-python` on the
+1. Find the indexer (section 8.2: `LEYLINE_SCIP_PYTHON`, else `scip-python` on the
    user's `PATH`) and find `node` (on the user's `PATH`; the data file can name a
    variable for it as for the indexer). Either missing: the dependency half is
    unavailable.
@@ -417,7 +417,7 @@ relative `_exceptions/__init__:` in `vars(httpx._exceptions)`, 0.23.0).
 
 Recipe (f) of section 1, scip-python 0.6.8, httpx 0.28.1 with only its `*.py` files
 exported. The same export was indexed in four places: inside httpx's own `.git` (where
-the store's default place, `.git/montjoie/`, puts it), under another repository's
+the store's default place, `.git/leyline/`, puts it), under another repository's
 `target/` (where every test's store is), outside any repository, and in the `.git` of
 an empty repository. In each index the references after a dot in the tests (`httpx.X`)
 were counted that point into the index, at a symbol the index defines.
@@ -430,7 +430,7 @@ were counted that point into the index, at a symbol the index defines.
   then in every directory above it. From inside `.git` it found the working tree's
   `pyproject.toml`, took the working tree as its root, and resolved `import httpx` in the
   tests to the working tree's files, not to the exported commit's.
-- `montjoie diff 0.27.0 0.28.1` on httpx: 206 definitions changed through a dependency
+- `leyline diff 0.27.0 0.28.1` on httpx: 206 definitions changed through a dependency
   from the default store, 616 from a store given with `--store`.
 - The fix: a configuration file at the root of the export ends the search. Holding
   `{"pythonPlatform": "All"}`, the index made inside httpx's own `.git` equals the index

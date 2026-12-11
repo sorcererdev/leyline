@@ -6,10 +6,10 @@ Branch `engine-m1-part1`, 14 November 2026.
 
 ## What exists
 
-`montjoie defs` and `montjoie show` list every definition in a Python or Haskell
+`leyline defs` and `leyline show` list every definition in a Python or Haskell
 repository at any commit, each with two content hashes, cached per file version in a
-SQLite store. Five crates: `montjoie-lang`, `montjoie-store`, `montjoie-history`,
-`montjoie-testkit`, `montjoie-cli`.
+SQLite store. Five crates: `sorcerer-leyline-lang`, `sorcerer-leyline-store`, `sorcerer-leyline-history`,
+`sorcerer-leyline-testkit`, `sorcerer-leyline`.
 
 All ten tasks were built by a fresh implementer, reviewed by a fresh reviewer, and fixed
 where the review asked. A whole-branch review followed, then one fix wave and its
@@ -117,7 +117,7 @@ These are design calls, written into design section 14.
    naming the file, plus a way to exclude files, so successful output stays the same on
    every machine.
 3. **The standard in ruling 12**, and the two documented limits in rulings 15 and 18.
-4. **The licence**, still open from the design, and whether Olifant and Montjoie should
+4. **The licence**, still open from the design, and whether Olifant and Leyline should
    share one copy of the language files (ruling 16 makes the copies differ by one
    pattern).
 
@@ -125,7 +125,7 @@ These are design calls, written into design section 14.
 
 From the final review, so the next plan can design for them:
 
-- A parsed-file handle in `montjoie-lang`: re-hashing with a rename map, identifier lists
+- A parsed-file handle in `sorcerer-leyline-lang`: re-hashing with a rename map, identifier lists
   and token similarity over many definitions in one file need the tree kept.
 - The rename-aware re-hash fits at the walker's identifier step. Sort keys must be
   computed under the map; a module rename applies to a qualified name as a unit, which

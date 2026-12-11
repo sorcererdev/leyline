@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** For a commit the user asks about, store which Python definition uses which, give every definition a `meaning` hash, and list in `montjoie diff` the definitions changed through a dependency, grouped by cause.
+**Goal:** For a commit the user asks about, store which Python definition uses which, give every definition a `meaning` hash, and list in `leyline diff` the definitions changed through a dependency, grouped by cause.
 
-**Architecture:** A new crate, `montjoie-deps`, in two layers: a core that turns a tree's parsed files and an index into names by position, a graph and `meaning` hashes; and a runner that exports a tree and runs the language's indexer. What the index says is cached by tree in a second store file; everything else is derived when asked. The diff's new category is an overlay computed after the syntactic diff, which it never changes.
+**Architecture:** A new crate, `sorcerer-leyline-deps`, in two layers: a core that turns a tree's parsed files and an index into names by position, a graph and `meaning` hashes; and a runner that exports a tree and runs the language's indexer. What the index says is cached by tree in a second store file; everything else is derived when asked. The diff's new category is an overlay computed after the syntactic diff, which it never changes.
 
 **Tech Stack:** Rust stable (edition 2024), the existing workspace; new crates `scip` and `petgraph` from crates.io; `scip-python` 0.6.8 as an outside tool; SQLite through `rusqlite` as today.
 
@@ -12,17 +12,17 @@
 
 ## Global Constraints
 
-- **Frozen:** no change to `crates/montjoie-history/src/params.rs`, to anything under `crates/montjoie-history/src/matching/`, to `EVENTS_VERSION`, or to any stored event. `lineage --json` output must not change.
-- **No existing hash moves:** nothing in `languages/*/language.toml` or `languages/*/tags.scm` changes; `crates/montjoie-lang/tests/pinned_hashes.rs` passes untouched.
+- **Frozen:** no change to `crates/leyline-history/src/params.rs`, to anything under `crates/leyline-history/src/matching/`, to `EVENTS_VERSION`, or to any stored event. `lineage --json` output must not change.
+- **No existing hash moves:** nothing in `languages/*/language.toml` or `languages/*/tags.scm` changes; `crates/leyline-lang/tests/pinned_hashes.rs` passes untouched.
 - **The syntactic lists do not depend on the dependency half:** with `--no-deps`, with no indexer and with one, `added`, `removed`, `changed`, `reordered`, `moved`, `references_updated` and `formatting_only_files` of `diff --json` are byte-identical.
-- **No language name in the core.** `crates/montjoie-lang/src/registry.rs` stays the only file that names a language. What the dependency half knows about Python is in `languages/python/deps.toml`.
+- **No language name in the core.** `crates/leyline-lang/src/registry.rs` stays the only file that names a language. What the dependency half knows about Python is in `languages/python/deps.toml`.
 - **The engine installs and fetches nothing.** It never calls `npm`, `npx`, `pip` or `uv` and never uses the network. The only program it runs is the indexer the user installed.
 - **Determinism:** the export path, the machine, the thread count and map iteration order must not reach any output. Sort before writing; use `BTreeMap`/`BTreeSet`.
 - **New dependencies:** `scip` and `petgraph` only, from crates.io. Ask before adding any other.
 - **`scip-python`** is the copy at `spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python` (0.6.8). Never install globally, never `npx`.
 - **Other repositories are read-only.** Stores, exported trees and reports for them go under this repository's `target/`.
 - **No personal names** in any committed file. The second project is "a 582-file Django project"; none of its paths, names or commit ids is committed.
-- **The fact files are not yours to read.** Nothing under the directory `MONTJOIE_DEPS_FACTS_DIR` names is opened by a builder or reviewer before Task 13.
+- **The fact files are not yours to read.** Nothing under the directory `LEYLINE_DEPS_FACTS_DIR` names is opened by a builder or reviewer before Task 13.
 - **Checks before every commit:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`.
 - **Commits** end with the trailer your session specifies.
 
@@ -32,7 +32,7 @@ Inputs the design implies and no golden path exercises. Each has a test in the t
 
 1. **A tree with a symlink, a submodule, or a crafted entry name (`..`, a name containing `/`, `.git`).** The export writes regular files only and never outside its directory. (Task 7)
 2. **An index that is not what was expected:** empty, truncated, not protobuf, with documents for files not in the tree, with a column past the end of its line. The dependency half is unavailable with a reason, or the occurrence is counted and ignored; nothing panics and nothing is cached. (Tasks 4, 7 and 8)
-3. **A file the engine does not read** (over 1 MB, matched by `.montjoie/ignore`) that other files refer to. References into it are "not a definition"; changing the ignore set costs no indexer run. (Task 8)
+3. **A file the engine does not read** (over 1 MB, matched by `.leyline/ignore`) that other files refer to. References into it are "not a definition"; changing the ignore set costs no indexer run. (Task 8)
 4. **A run that was interrupted**, leaving an exported tree behind. The next run removes what it finds at its export path before writing. (Task 8)
 5. **`A` and `B` with the same tree, or with no file of an indexed language.** One indexer run at most, an empty category, and a `dependency_half` entry that says so. (Task 10)
 
@@ -41,23 +41,23 @@ Inputs the design implies and no golden path exercises. Each has a test in the t
 | File | Responsibility |
 |---|---|
 | `languages/python/deps.toml` | The indexer, its isolation, `binds`, `implied_members`, the column unit |
-| `crates/montjoie-lang/src/registry.rs` | Also embeds each language's `deps.toml`, if it has one |
-| `crates/montjoie-lang/src/names.rs` | A definition's identifier leaves and own-name ranges; the `meaning` walk |
-| `crates/montjoie-deps/src/index.rs` | The index model, reading SCIP, columns to bytes |
-| `crates/montjoie-deps/src/positions.rs` | What the index says, by position (8.3, 8.6); its byte encoding |
-| `crates/montjoie-deps/src/graph.rs` | Names classified against definitions; edges; counts (8.3, 8.4) |
-| `crates/montjoie-deps/src/meaning.rs` | `meaning` hashes, cycles, hashing under renames (8.5, 8.7) |
-| `crates/montjoie-deps/src/config.rs` | `deps.toml` parsed |
-| `crates/montjoie-deps/src/runner.rs` | Finding and running the indexer (8.2) |
-| `crates/montjoie-deps/src/tree.rs` | The dependency half of one commit: cache, export, run, derive |
-| `crates/montjoie-deps/src/through.rs` | Changed through a dependency, with causes (8.7) |
-| `crates/montjoie-deps/src/testing.rs` | Hand-made indexes, behind the feature `testing` |
-| `crates/montjoie-store/src/deps.rs`, `sqlite_deps.rs` | `DepsStore` and its SQLite file |
-| `crates/montjoie-history/src/repo.rs` | `Repo::export_tree` |
-| `crates/montjoie-history/src/diff.rs` | `SemanticDiff` also carries its pairs and renames |
-| `crates/montjoie-cli/src/deps.rs`, `doctor.rs` | Shared command plumbing; `montjoie doctor` |
-| `crates/montjoie-cli/tests/deps.rs` | Scripted histories with a fake indexer |
-| `crates/montjoie-cli/tests/deps_corpus.rs` | The real indexer on httpx; the measurement harness |
+| `crates/leyline-lang/src/registry.rs` | Also embeds each language's `deps.toml`, if it has one |
+| `crates/leyline-lang/src/names.rs` | A definition's identifier leaves and own-name ranges; the `meaning` walk |
+| `crates/leyline-deps/src/index.rs` | The index model, reading SCIP, columns to bytes |
+| `crates/leyline-deps/src/positions.rs` | What the index says, by position (8.3, 8.6); its byte encoding |
+| `crates/leyline-deps/src/graph.rs` | Names classified against definitions; edges; counts (8.3, 8.4) |
+| `crates/leyline-deps/src/meaning.rs` | `meaning` hashes, cycles, hashing under renames (8.5, 8.7) |
+| `crates/leyline-deps/src/config.rs` | `deps.toml` parsed |
+| `crates/leyline-deps/src/runner.rs` | Finding and running the indexer (8.2) |
+| `crates/leyline-deps/src/tree.rs` | The dependency half of one commit: cache, export, run, derive |
+| `crates/leyline-deps/src/through.rs` | Changed through a dependency, with causes (8.7) |
+| `crates/leyline-deps/src/testing.rs` | Hand-made indexes, behind the feature `testing` |
+| `crates/leyline-store/src/deps.rs`, `sqlite_deps.rs` | `DepsStore` and its SQLite file |
+| `crates/leyline-history/src/repo.rs` | `Repo::export_tree` |
+| `crates/leyline-history/src/diff.rs` | `SemanticDiff` also carries its pairs and renames |
+| `crates/leyline-cli/src/deps.rs`, `doctor.rs` | Shared command plumbing; `leyline doctor` |
+| `crates/leyline-cli/tests/deps.rs` | Scripted histories with a fake indexer |
+| `crates/leyline-cli/tests/deps_corpus.rs` | The real indexer on httpx; the measurement harness |
 
 Dependency order of crates: `lang` ← `store` ← `history` ← `deps` ← `cli`.
 
@@ -89,17 +89,17 @@ Reuse `target/spike/` (the httpx clone, the three exported tags, `scip2json`, `e
 Section 9, "Facts, written blind" and "Who does what". Nothing of Tasks 3 to 13 may exist when the writers read.
 
 - [ ] **Step 1:** Dispatch one writer agent for httpx (`target/corpora/httpx` at `26d48e0634e6ee9cdc0533996db289ce4b430177`) and one for the second project (a read-only clone under `target/`, at the commit the controller pins). Each gets section 9's rules verbatim, may read source only, and writes `httpx-dependency-facts.toml` or `second-dependency-facts.toml` into the facts directory the controller holds outside the repository.
-- [ ] **Step 2:** Dispatch an address checker per file: every `from` and `to` is an address `montjoie defs --at COMMIT --json` prints (store under `target/`). The writer corrects addresses that do not exist and nothing else.
-- [ ] **Step 3:** `shasum -a 256` both files into `crates/montjoie-cli/tests/corpus-expected/dependency-facts.sha256` (file names only, no paths) and commit it (`test: hashes of the blind dependency facts`). Tag the commit `base-deps` locally.
+- [ ] **Step 2:** Dispatch an address checker per file: every `from` and `to` is an address `leyline defs --at COMMIT --json` prints (store under `target/`). The writer corrects addresses that do not exist and nothing else.
+- [ ] **Step 3:** `shasum -a 256` both files into `crates/leyline-cli/tests/corpus-expected/dependency-facts.sha256` (file names only, no paths) and commit it (`test: hashes of the blind dependency facts`). Tag the commit `base-deps` locally.
 
 ---
 
 ### Task 3: The lang crate: names and the `meaning` walk
 
 **Files:**
-- Create: `crates/montjoie-lang/src/names.rs`
-- Modify: `crates/montjoie-lang/src/normalize.rs` (a third way to write identifier leaves), `parsed.rs`, `hash.rs` (`Flavor::Meaning`), `registry.rs`, `lib.rs`
-- Test: `crates/montjoie-lang/tests/names_python.rs`
+- Create: `crates/leyline-lang/src/names.rs`
+- Modify: `crates/leyline-lang/src/normalize.rs` (a third way to write identifier leaves), `parsed.rs`, `hash.rs` (`Flavor::Meaning`), `registry.rs`, `lib.rs`
+- Test: `crates/leyline-lang/tests/names_python.rs`
 
 **Interfaces (produces):**
 
@@ -130,7 +130,7 @@ impl ParsedFile<'_> {
     pub fn owner_of(&self, byte: usize) -> Option<usize>;
     /// The `meaning` text: the `shape` text with each written identifier leaf written as `write` says.
     pub fn meaning_text(&self, index: usize, write: &mut dyn FnMut(Range<usize>) -> Written) -> Result<Option<String>, OverBudget>;
-    /// BLAKE3 over the header (`montjoie`, language, normalisation version, `meaning`, then
+    /// BLAKE3 over the header (`leyline`, language, normalisation version, `meaning`, then
     /// `version` in decimal, each followed by a zero byte), the same walk, and then each
     /// item of `trailer` preceded by a zero byte.
     pub fn meaning_hash(&self, index: usize, version: u32, write: &mut dyn FnMut(Range<usize>) -> Written, trailer: &[String]) -> Result<Option<Hash>, OverBudget>;
@@ -144,7 +144,7 @@ impl Language {
 
 `registry.rs`: `Entry` gains `deps_toml: Option<&'static str>`; Python's is `Some(include_str!("../../../languages/python/deps.toml"))`, Haskell's `None`. Create `languages/python/deps.toml` holding only a comment line for now; Task 7 fills it. Sort keys (`SortChildren`) stay the `shape` keys under every `write`.
 
-- [ ] **Step 1: Write the failing tests** in `names_python.rs` (use `montjoie_lang::by_name("python")` and `parse_file`):
+- [ ] **Step 1: Write the failing tests** in `names_python.rs` (use `sorcerer_leyline_lang::by_name("python")` and `parse_file`):
   - `names_are_the_leaves_in_source_order`: for `def f(a):\n    return g(a) + h.k\n`, `names(1, &[])` texts are `a, g, a, h, k`, all `written`, none `binds`; `f` is absent.
   - `a_nested_definition_keeps_its_own_names`: for a class with a method, the class's names exclude every leaf of the method; the method's exclude the class's bases.
   - `a_decorator_belongs_to_its_definition`: `@deco\ndef f(): pass` gives `deco` among `f`'s names and not the module's.
@@ -155,9 +155,9 @@ impl Language {
   - `as_and_mark_cannot_collide`: writing a leaf `As("x")` equals the shape text of the same code with that leaf spelled `x`; writing it `Mark("x")` differs from both, and from a source that contains the text `@"x"` in a string.
   - `meaning_hash_separates_version_and_trailer`: versions 1 and 2 differ; trailers `[]`, `["a"]`, `["a",""]` and `["", "a"]` are four different hashes.
   - `deps_toml_is_registered_for_python_only`.
-- [ ] **Step 2: Run** `cargo test -p montjoie-lang --test names_python`. Expected: does not compile.
+- [ ] **Step 2: Run** `cargo test -p sorcerer-leyline-lang --test names_python`. Expected: does not compile.
 - [ ] **Step 3: Implement.** The walk is `Walker::walk` with a third identifier mode that calls `write` at `Step::Identifier` with the leaf's byte range. `names` walks the definition's nodes in the tree (not the normalised walk) to list every identifier-kind leaf, skips holes and own names, and marks as `written` those the normalised walk reaches (collect their ranges with a sink).
-- [ ] **Step 4: Run** the new tests, then `cargo test -p montjoie-lang`. Expected: all pass, `pinned_hashes` included.
+- [ ] **Step 4: Run** the new tests, then `cargo test -p sorcerer-leyline-lang`. Expected: all pass, `pinned_hashes` included.
 - [ ] **Step 5: Commit** (`feat(lang): a definition's names, and the walk the meaning hash is made from`).
 
 ---
@@ -165,10 +165,10 @@ impl Language {
 ### Task 4: The deps crate: the index, and what it says by position
 
 **Files:**
-- Create: `crates/montjoie-deps/Cargo.toml`, `src/lib.rs`, `src/index.rs`, `src/positions.rs`, `src/testing.rs`
-- Test: `crates/montjoie-deps/tests/positions.rs`
+- Create: `crates/leyline-deps/Cargo.toml`, `src/lib.rs`, `src/index.rs`, `src/positions.rs`, `src/testing.rs`
+- Test: `crates/leyline-deps/tests/positions.rs`
 
-`Cargo.toml`: depends on `montjoie-lang`, `scip`, `blake3`, `thiserror`; feature `testing = []`; dev-depends on itself with `features = ["testing"]` and on `tempfile`. This task's modules use nothing of `store` or `history`.
+`Cargo.toml`: depends on `sorcerer-leyline-lang`, `scip`, `blake3`, `thiserror`; feature `testing = []`; dev-depends on itself with `features = ["testing"]` and on `tempfile`. This task's modules use nothing of `store` or `history`.
 
 **Interfaces (produces):**
 
@@ -199,7 +199,7 @@ pub struct At<'a>(pub &'a str, pub &'a str, pub usize);   // path, leaf text, wh
 pub struct FakeIndex { /* private */ }
 impl FakeIndex {
     /// Every definition's own name and every file's module get a definition occurrence, with a symbol made from the address.
-    pub fn new(language: &'static montjoie_lang::Language, files: &[(&str, &str)]) -> FakeIndex;
+    pub fn new(language: &'static sorcerer_leyline_lang::Language, files: &[(&str, &str)]) -> FakeIndex;
     pub fn refer(self, at: At, to_address: &str) -> Self;
     pub fn local(self, at: At, id: u32) -> Self;
     pub fn outside(self, at: At, descriptors: &str) -> Self;
@@ -224,7 +224,7 @@ Rules, from 8.3 and the spike:
   - `what_is_not_there_is_counted`: a column past the end of the line, a line past the end of the file, and a document `source` returns `None` for, each add one to `off_leaf` and no name.
   - `read_scip_round_trips_the_fake` (`read_scip(&fake.scip())` equals `fake.index()`); `read_scip_refuses_garbage` (empty input gives an `Index` with no documents; `b"not protobuf \xff"` and a truncated real encoding give `Unreadable`).
   - `positions_encode_round_trips` and `decode_refuses_an_unknown_version`.
-- [ ] **Step 2: Run** `cargo test -p montjoie-deps`. Expected: does not compile.
+- [ ] **Step 2: Run** `cargo test -p sorcerer-leyline-deps`. Expected: does not compile.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the tests. Expected: pass.
 - [ ] **Step 5: Commit** (`feat(deps): reading an index, and what it says by position`).
@@ -234,15 +234,15 @@ Rules, from 8.3 and the spike:
 ### Task 5: The graph: names against definitions
 
 **Files:**
-- Create: `crates/montjoie-deps/src/graph.rs`
-- Test: `crates/montjoie-deps/tests/graph.rs`
+- Create: `crates/leyline-deps/src/graph.rs`
+- Test: `crates/leyline-deps/tests/graph.rs`
 
 **Interfaces:**
 - Consumes: `Positions`, `What`, `Place` (Task 4); `ParsedFile::{defs, names, own_name_ranges, owner_of}` (Task 3).
 - Produces:
 
 ```rust
-pub struct TreeFile<'a> { pub path: &'a str, pub parsed: &'a montjoie_lang::ParsedFile<'a> }
+pub struct TreeFile<'a> { pub path: &'a str, pub parsed: &'a sorcerer_leyline_lang::ParsedFile<'a> }
 pub type DefId = u32;                              // index into Graph::defs
 pub struct GraphDef { pub file: u32, pub index: u32, pub address: String }
 pub enum Use {
@@ -288,7 +288,7 @@ Rules (8.3, 8.4), in this order for each leaf of `ParsedFile::names`:
   - `a_reference_into_a_file_not_read_is_text`: the target's file is left out of `files`.
   - `an_occurrence_on_no_leaf_is_counted`: `off_leaf == 1`.
   - `the_graph_is_the_same_in_any_file_order`: `files` reversed gives an equal `Graph`.
-- [ ] **Step 2: Run** `cargo test -p montjoie-deps --test graph`. Expected: fails to compile.
+- [ ] **Step 2: Run** `cargo test -p sorcerer-leyline-deps --test graph`. Expected: fails to compile.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: pass.
 - [ ] **Step 5: Commit** (`feat(deps): the reference graph of a tree`).
@@ -298,12 +298,12 @@ Rules (8.3, 8.4), in this order for each leaf of `ParsedFile::names`:
 ### Task 6: `meaning`
 
 **Files:**
-- Create: `crates/montjoie-deps/src/meaning.rs`
-- Modify: `crates/montjoie-deps/Cargo.toml` (`petgraph`)
-- Test: `crates/montjoie-deps/tests/meaning.rs`
+- Create: `crates/leyline-deps/src/meaning.rs`
+- Modify: `crates/leyline-deps/Cargo.toml` (`petgraph`)
+- Test: `crates/leyline-deps/tests/meaning.rs`
 
 **Interfaces:**
-- Consumes: `Graph`, `Use`, `TreeFile` (Task 5); `ParsedFile::meaning_hash`, `Written` (Task 3); `montjoie_lang::Renames`.
+- Consumes: `Graph`, `Use`, `TreeFile` (Task 5); `ParsedFile::meaning_hash`, `Written` (Task 3); `sorcerer_leyline_lang::Renames`.
 - Produces:
 
 ```rust
@@ -327,8 +327,8 @@ for a member d, text(d, fellow) = meaning_hash of d with each written leaf as:
 not recursive:  meaning[d] = text(d, {})
 recursive:      local[d] = text(d, members)
                 order the distinct local hashes; position(d) = rank of local[d] among them
-                component = BLAKE3("montjoie\0meaning-component\0" + the distinct local hashes in order)
-                meaning[d] = BLAKE3("montjoie\0meaning-member\0" + component + position(d) as decimal)
+                component = BLAKE3("leyline\0meaning-component\0" + the distinct local hashes in order)
+                meaning[d] = BLAKE3("leyline\0meaning-member\0" + component + position(d) as decimal)
 ```
 
 - [ ] **Step 1: Write the failing tests** in `meaning.rs`. A helper `hashes(files, build: impl FnOnce(FakeIndex) -> FakeIndex) -> BTreeMap<String, Hash>` maps address to meaning.
@@ -345,7 +345,7 @@ recursive:      local[d] = text(d, members)
   - `self_recursion`: `f` calls `f`; renaming `f` keeps its hash.
   - `formatting_changes_nothing`: the same two files with blank lines, comments, a docstring, other quotes and a parenthesised expression added (the `FakeIndex` built over each text with the same references) give the same hashes.
   - `under_renames_text_follows`: an unresolved `x.frob()` hashed under `{frob: zap}` equals the same code spelled `zap` hashed under none.
-- [ ] **Step 2: Run** `cargo test -p montjoie-deps --test meaning`. Expected: fails to compile.
+- [ ] **Step 2: Run** `cargo test -p sorcerer-leyline-deps --test meaning`. Expected: fails to compile.
 - [ ] **Step 3: Implement** with `petgraph::algo::tarjan_scc` (it yields components in reverse topological order: check and rely on it, or sort).
 - [ ] **Step 4: Run.** Expected: pass.
 - [ ] **Step 5: Commit** (`feat(deps): the meaning hash`).
@@ -356,10 +356,10 @@ recursive:      local[d] = text(d, members)
 
 **Files:**
 - Modify: `languages/python/deps.toml`
-- Create: `crates/montjoie-deps/src/config.rs`, `src/runner.rs`
-- Modify: `crates/montjoie-deps/Cargo.toml` (`serde` and `toml`, at the versions `montjoie-lang` uses), `crates/montjoie-history/src/repo.rs`
-- Modify: `crates/montjoie-testkit/src/lib.rs` (`fake_indexer`)
-- Test: `crates/montjoie-deps/tests/runner.rs`, `crates/montjoie-history/tests/repo.rs`
+- Create: `crates/leyline-deps/src/config.rs`, `src/runner.rs`
+- Modify: `crates/leyline-deps/Cargo.toml` (`serde` and `toml`, at the versions `sorcerer-leyline-lang` uses), `crates/leyline-history/src/repo.rs`
+- Modify: `crates/leyline-testkit/src/lib.rs` (`fake_indexer`)
+- Test: `crates/leyline-deps/tests/runner.rs`, `crates/leyline-history/tests/repo.rs`
 
 **Interfaces (produces):**
 
@@ -368,7 +368,7 @@ recursive:      local[d] = text(d, members)
 pub struct DepsConfig {
     pub indexer: String,            // "scip-python"
     pub program: String,            // looked up on PATH
-    pub program_env: String,        // "MONTJOIE_SCIP_PYTHON": a path that overrides the lookup
+    pub program_env: String,        // "LEYLINE_SCIP_PYTHON": a path that overrides the lookup
     pub version_args: Vec<String>,
     pub run_args: Vec<String>,      // `{output}` and `{empty_list}` are replaced by paths the runner makes
     pub columns: Columns,
@@ -378,7 +378,7 @@ pub struct DepsConfig {
 }
 impl DepsConfig { pub fn parse(toml: &str) -> Result<DepsConfig, String>; pub fn fingerprint(toml: &str) -> [u8; 32]; }
 /// The config of a registered language, parsed once; None for a language without `deps.toml`.
-pub fn config_of(language: &montjoie_lang::Language) -> Option<&'static DepsConfig>;
+pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static DepsConfig>;
 
 // runner.rs
 pub enum Unavailable {
@@ -416,8 +416,8 @@ Runner rules (8.2): the program is `program_env`'s value when set and not empty,
 
 - [ ] **Step 1: Write the failing tests.**
   - `repo.rs`: `export_writes_regular_files_only` (a `TestRepo` with a file, a nested file, an executable, a symlink and a submodule entry made with `git update-index --cacheinfo 160000`: the two files and the executable are written with their bytes, the others are absent); `export_refuses_a_directory_that_is_not_empty`; `export_refuses_a_crafted_name` (build a tree object with an entry named `..` with `git mktree` or `git hash-object -t tree --literally`; the call fails and nothing is written outside `dir`).
-  - `runner.rs` (unix): `config_parses_pythons_file` (the registered Python config has the three `binds` kinds and the two implied members); `finds_the_program_env_names`; `not_found_when_absent` (empty `PATH`, no env); `runs_the_fake_and_reads_its_index`; `a_failing_program_is_failed_with_its_last_line` (a script that prints two lines to stderr and exits 3); `no_output_is_failed`; `a_slow_program_is_over_budget_and_is_killed` (a script that sleeps 30 s, budget 1 s; the call returns within 5 s); `the_child_sees_only_the_recipes_environment` (a script that writes `env` to its output; `HOME` and a variable set in the test are absent); `the_core_names_no_language` (no file under `crates/montjoie-deps/src` contains `python`, `haskell` or `scip`, in any case).
-- [ ] **Step 2: Run** `cargo test -p montjoie-deps --test runner` and `cargo test -p montjoie-history --test repo`. Expected: fail to compile.
+  - `runner.rs` (unix): `config_parses_pythons_file` (the registered Python config has the three `binds` kinds and the two implied members); `finds_the_program_env_names`; `not_found_when_absent` (empty `PATH`, no env); `runs_the_fake_and_reads_its_index`; `a_failing_program_is_failed_with_its_last_line` (a script that prints two lines to stderr and exits 3); `no_output_is_failed`; `a_slow_program_is_over_budget_and_is_killed` (a script that sleeps 30 s, budget 1 s; the call returns within 5 s); `the_child_sees_only_the_recipes_environment` (a script that writes `env` to its output; `HOME` and a variable set in the test are absent); `the_core_names_no_language` (no file under `crates/leyline-deps/src` contains `python`, `haskell` or `scip`, in any case).
+- [ ] **Step 2: Run** `cargo test -p sorcerer-leyline-deps --test runner` and `cargo test -p sorcerer-leyline-history --test repo`. Expected: fail to compile.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: pass.
 - [ ] **Step 5: Commit** (`feat(deps): the indexer's data file, exporting a tree, running the indexer`).
@@ -427,11 +427,11 @@ Runner rules (8.2): the program is `program_env`'s value when set and not empty,
 ### Task 8: The cache, and the dependency half of one commit
 
 **Files:**
-- Create: `crates/montjoie-store/src/deps.rs`, `src/sqlite_deps.rs`; modify `src/lib.rs`
-- Create: `crates/montjoie-deps/src/tree.rs`; modify `Cargo.toml` (`montjoie-store`, `montjoie-history`)
-- Modify: `crates/montjoie-history/src/repo.rs` (`Repo::tree_id`)
+- Create: `crates/leyline-store/src/deps.rs`, `src/sqlite_deps.rs`; modify `src/lib.rs`
+- Create: `crates/leyline-deps/src/tree.rs`; modify `Cargo.toml` (`sorcerer-leyline-store`, `sorcerer-leyline-history`)
+- Modify: `crates/leyline-history/src/repo.rs` (`Repo::tree_id`)
 - Modify: `docs/store.md`
-- Test: `crates/montjoie-store/tests/deps.rs`, `crates/montjoie-deps/tests/tree.rs`
+- Test: `crates/leyline-store/tests/deps.rs`, `crates/leyline-deps/tests/tree.rs`
 
 **Interfaces:**
 - Consumes: Tasks 4 to 7; `Repo::{files_at, read_blob, export_tree}`, `Options`, `for_path`, `parse_file`, `MAX_FILE_BYTES` handling as `syntactic.rs` has it.
@@ -489,9 +489,9 @@ Rules (8.2, 8.6):
 ### Task 9: Changed through a dependency
 
 **Files:**
-- Modify: `crates/montjoie-history/src/diff.rs`, `src/lib.rs`
-- Create: `crates/montjoie-deps/src/through.rs`
-- Test: `crates/montjoie-history/tests/diff.rs` (additions), `crates/montjoie-deps/tests/through.rs`
+- Modify: `crates/leyline-history/src/diff.rs`, `src/lib.rs`
+- Create: `crates/leyline-deps/src/through.rs`
+- Test: `crates/leyline-history/tests/diff.rs` (additions), `crates/leyline-deps/tests/through.rs`
 
 **Interfaces:**
 - Consumes: `TreeDeps` (Task 8).
@@ -535,13 +535,13 @@ Rules (8.7):
 
 ---
 
-### Task 10: `montjoie diff`
+### Task 10: `leyline diff`
 
 **Files:**
-- Create: `crates/montjoie-cli/src/deps.rs`
-- Modify: `crates/montjoie-cli/src/main.rs`, `diff.rs`, `render.rs`, `Cargo.toml` (`montjoie-deps`; dev: `montjoie-deps` with `testing`)
+- Create: `crates/leyline-cli/src/deps.rs`
+- Modify: `crates/leyline-cli/src/main.rs`, `diff.rs`, `render.rs`, `Cargo.toml` (`sorcerer-leyline-deps`; dev: `sorcerer-leyline-deps` with `testing`)
 - Modify: `docs/json.md`, `README.md`
-- Test: `crates/montjoie-cli/tests/deps.rs`, `tests/common/mod.rs`
+- Test: `crates/leyline-cli/tests/deps.rs`, `tests/common/mod.rs`
 
 **Interfaces:**
 - Consumes: `deps_at`, `Ask`, `Unavailable`, `through_dependency`, `SqliteDepsStore`.
@@ -587,16 +587,16 @@ Dependencies: python by scip-python 0.6.8, isolated; 1,204 of 14,870 names not r
 Dependencies: haskell: no indexer for this language.
 ```
 
-- [ ] **Step 1: Write the failing tests** in `tests/deps.rs` (unix; `common::History` gains `fake(&self, key, index)` and a way to run with `MONTJOIE_SCIP_PYTHON` set to the fake):
+- [ ] **Step 1: Write the failing tests** in `tests/deps.rs` (unix; `common::History` gains `fake(&self, key, index)` and a way to run with `LEYLINE_SCIP_PYTHON` set to the fake):
   - `diff_lists_a_caller_with_its_cause`: the JSON equals the expected value above for a two-file history; the human output has the three lines.
   - `all_lists_the_definitions_under_each_cause`.
-  - `the_syntactic_lists_do_not_depend_on_the_half`: for three histories (an edit with callers, a rename, a module move), the seven syntactic keys of `diff --json` are byte-identical under `--no-deps`, with `MONTJOIE_SCIP_PYTHON` naming a file that does not exist and `PATH` without the program, and with the fake.
+  - `the_syntactic_lists_do_not_depend_on_the_half`: for three histories (an edit with callers, a rename, a module move), the seven syntactic keys of `diff --json` are byte-identical under `--no-deps`, with `LEYLINE_SCIP_PYTHON` naming a file that does not exist and `PATH` without the program, and with the fake.
   - `no_deps_says_skipped`; `a_missing_indexer_says_how_to_get_it`; `a_failing_indexer_gives_the_syntactic_answer_and_the_reason` (exit code 0); `an_indexer_over_budget` (`--indexer-budget 1` with a sleeping fake).
   - `the_second_diff_does_not_run_the_indexer` (the fake's log).
   - `the_same_tree_at_both_ends` (`diff HEAD HEAD`: `total` 0, one run) and `no_file_of_an_indexed_language` (a Haskell-only history: `python` is absent from `languages`, `through_dependency` is `null`).
   - `diff_json_is_the_same_from_two_stores_and_thread_counts` (`RAYON_NUM_THREADS=1` and unset; two `--store` paths in different directories).
   - `a_bad_budget_is_refused` (`--indexer-budget 0`, exit code 2).
-- [ ] **Step 2: Run** `cargo test -p montjoie-cli --test deps`. Expected: fails.
+- [ ] **Step 2: Run** `cargo test -p sorcerer-leyline --test deps`. Expected: fails.
 - [ ] **Step 3: Implement.** The diff computes the syntactic diff first, then asks for `a` (with `diff.renames`) and `b`, then `through_dependency` per `ok` language, merged.
 - [ ] **Step 4: Run** it, then the whole workspace: every existing diff test that asserts `"dependency_half": false` or the removed line is updated to the new value under `--no-deps` or without an indexer, and nothing else in those tests changes.
 - [ ] **Step 5: Document** the two keys and the human lines in `docs/json.md`; replace the README's "Not reported yet" paragraph.
@@ -607,15 +607,15 @@ Dependencies: haskell: no indexer for this language.
 ### Task 11: `index --deps`, `show`, `doctor`
 
 **Files:**
-- Create: `crates/montjoie-cli/src/doctor.rs`
-- Modify: `crates/montjoie-cli/src/main.rs`, `index.rs`, `show.rs`, `render.rs`; `docs/json.md`, `README.md`
-- Test: `crates/montjoie-cli/tests/deps.rs` (additions)
+- Create: `crates/leyline-cli/src/doctor.rs`
+- Modify: `crates/leyline-cli/src/main.rs`, `index.rs`, `show.rs`, `render.rs`; `docs/json.md`, `README.md`
+- Test: `crates/leyline-cli/tests/deps.rs` (additions)
 
 **Interfaces:** consumes `half`, `language_json`, `DepsArgs` (Task 10); `find`, `config_of` (Task 7).
 
 - `index [REV...] --deps [--indexer-budget N]`: after indexing, runs the half for each named revision (not its history). JSON gains `"dependency_half": [ { "commit": hex, "languages": [...] } ]`; human output one `Dependencies:` line per revision and language, prefixed by the revision as given.
-- `show ADDRESS [--at REV] [--deps] [--indexer-budget N]`: without `--deps` it asks with `run: false`. When the half is there, JSON gains `"meaning": hex`, `"uses": [addresses]`, `"uses_outside": [strings]`, `"used_by": [addresses]`, `"names": n`, `"unresolved": n`; otherwise those are `null`. Always `"dependency_half": {language entry}` for the definition's language. Human output adds `meaning`, `uses`, `used by` and `names: 85, 12 not resolved`, or one line: `dependencies: not stored for this commit; run montjoie show --deps, or montjoie index --deps REV`.
-- `doctor [--json]`: the git common directory; the store's path and state (`absent`, `schema N`, or `not a Montjoie store`), without creating or changing it; the same for the dependency file; then for each language in name order: `no indexer`, or the indexer's name with `found at PATH, version V`, or `not found; set ENV or put PROGRAM on PATH`. Exit code 0 always when the repository is found.
+- `show ADDRESS [--at REV] [--deps] [--indexer-budget N]`: without `--deps` it asks with `run: false`. When the half is there, JSON gains `"meaning": hex`, `"uses": [addresses]`, `"uses_outside": [strings]`, `"used_by": [addresses]`, `"names": n`, `"unresolved": n`; otherwise those are `null`. Always `"dependency_half": {language entry}` for the definition's language. Human output adds `meaning`, `uses`, `used by` and `names: 85, 12 not resolved`, or one line: `dependencies: not stored for this commit; run leyline show --deps, or leyline index --deps REV`.
+- `doctor [--json]`: the git common directory; the store's path and state (`absent`, `schema N`, or `not a Leyline store`), without creating or changing it; the same for the dependency file; then for each language in name order: `no indexer`, or the indexer's name with `found at PATH, version V`, or `not found; set ENV or put PROGRAM on PATH`. Exit code 0 always when the repository is found.
 
 - [ ] **Step 1: Write the failing tests:** `index_deps_runs_for_the_named_revisions_only` (two commits, `index --deps HEAD`: one run); `show_without_deps_says_how` and does not run the indexer; `show_deps_lists_uses_and_users` (JSON equals an expected value: `uses` holds a class and its `__init__`, `uses_outside` one stdlib symbol, `used_by` one caller, `names` and `unresolved` exact); `show_after_a_diff_has_them_without_deps`; `doctor_reports_a_found_and_a_missing_indexer`; `doctor_creates_no_file` (neither store file exists afterwards); `doctor_names_a_foreign_database`.
 - [ ] **Step 2: Run.** Expected: fails.
@@ -629,10 +629,10 @@ Dependencies: haskell: no indexer for this language.
 ### Task 12: The real indexer on httpx, and the measurement harness
 
 **Files:**
-- Create: `crates/montjoie-cli/tests/deps_corpus.rs`, `crates/montjoie-cli/tests/corpus-expected/httpx-through-dependency.txt`
-- Modify: `.github/workflows/ci.yml` (corpus job), `crates/montjoie-cli/Cargo.toml` (dev: `blake3`, `toml` if not there)
+- Create: `crates/leyline-cli/tests/deps_corpus.rs`, `crates/leyline-cli/tests/corpus-expected/httpx-through-dependency.txt`
+- Modify: `.github/workflows/ci.yml` (corpus job), `crates/leyline-cli/Cargo.toml` (dev: `blake3`, `toml` if not there)
 
-Every test here is `#[ignore]`, needs `target/corpora/httpx` (`scripts/fetch-corpora.sh`) and the indexer named by `MONTJOIE_SCIP_PYTHON`, and keeps its stores and clones under `target/`. With `MONTJOIE_REQUIRE_TOOLS=1` a missing indexer fails the test; otherwise it prints why it skipped.
+Every test here is `#[ignore]`, needs `target/corpora/httpx` (`scripts/fetch-corpora.sh`) and the indexer named by `LEYLINE_SCIP_PYTHON`, and keeps its stores and clones under `target/`. With `LEYLINE_REQUIRE_TOOLS=1` a missing indexer fails the test; otherwise it prints why it skipped.
 
 - [ ] **Step 1: Write the tests.**
   - `httpx_indexes_and_has_edges`: the half at the pinned commit is `ok`; prints definitions, edges, names, unresolved and `off_leaf`; asserts edges > 1,000 and `off_leaf` below 1 percent of names.
@@ -640,22 +640,22 @@ Every test here is `#[ignore]`, needs `target/corpora/httpx` (`scripts/fetch-cor
   - `httpx_rename_changes_no_meaning`: in a throwaway clone under `target/`, for the first five functions in address order whose name is at least 8 characters and whose every word-bounded occurrence in `*.py` files is resolved to it by the index, rename it everywhere (`<name>_renamed`), commit, and diff: `through_dependency.total == 0`.
   - `httpx_edit_changes_exactly_its_reach`: for the first five functions in address order that contain an integer literal and have at least one user, add one to the first such literal, commit, and diff: the set of affected addresses equals the definitions that reach it over `Graph::used_by`, computed in the test by a plain worklist, minus those in `changed`.
   - `httpx_formatting_changes_no_meaning`: reformat the clone with `ruff format --line-length 60`, commit, and diff: `unattributed` is empty and every cause is in `changed` (the formatter's known differences); when `changed` is empty, `total == 0`.
-  - `httpx_release_diff_shows_causes`: `diff 0.27.0 0.28.1 --json` on a bare clone; the file `httpx-through-dependency.txt` pins `total`, the number of causes, the unattributed count, and the first ten causes with their two counts (`MONTJOIE_BLESS=1` rewrites it, as `corpus.rs` does).
+  - `httpx_release_diff_shows_causes`: `diff 0.27.0 0.28.1 --json` on a bare clone; the file `httpx-through-dependency.txt` pins `total`, the number of causes, the unattributed count, and the first ten causes with their two counts (`LEYLINE_BLESS=1` rewrites it, as `corpus.rs` does).
   - `report_dependency_timings`: prints, for httpx, the two indexer runs' time, the diff's time cold and warm; asserts nothing.
-  - `dependency_facts_hold`: reads `httpx-dependency-facts.toml` from `MONTJOIE_DEPS_FACTS_DIR`, or from `corpus-expected/` when that is unset; skips (prints) when neither has it. Checks the file's SHA-256 against `dependency-facts.sha256`. Prints one line per fact (`found` or `MISSING`, with `from`, `to`, `kind`), the share found, and `bar 0.90: MET` or `NOT MET`. When read from `corpus-expected/` it fails if the set of missing facts differs from the constant `PINNED_MISSING` in the test (empty until Task 13).
-  - `list_edge_sample`: writes to the directory `MONTJOIE_EDGES_OUT` names (it must be under `target/`) `httpx-edges.tsv` (every edge, `from<TAB>to`, sorted) and `httpx-edge-sample.tsv`: the 100 edges with the smallest `blake3("montjoie-edge-sample-1\0" + from + "\0" + to)`, in that order.
-  - `second_project_report`: when `MONTJOIE_SECOND_PROJECT` (a path) and `MONTJOIE_SECOND_COMMIT` are set, the same counts, facts (`second-dependency-facts.toml`, from the facts directory only) and sample for that repository, written under `MONTJOIE_EDGES_OUT`; it prints counts and shares only, never an address, and asserts nothing.
-- [ ] **Step 2: Run** `MONTJOIE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python cargo test --release -p montjoie-cli --test deps_corpus -- --ignored --nocapture --skip dependency_facts_hold --skip second_project_report`. Expected: pass; bless the release diff once and read the pinned file for sense (a cause with thousands of definitions, or a total near the number of definitions, is reported to the controller before committing: design section 12, "module shells still carry noise").
+  - `dependency_facts_hold`: reads `httpx-dependency-facts.toml` from `LEYLINE_DEPS_FACTS_DIR`, or from `corpus-expected/` when that is unset; skips (prints) when neither has it. Checks the file's SHA-256 against `dependency-facts.sha256`. Prints one line per fact (`found` or `MISSING`, with `from`, `to`, `kind`), the share found, and `bar 0.90: MET` or `NOT MET`. When read from `corpus-expected/` it fails if the set of missing facts differs from the constant `PINNED_MISSING` in the test (empty until Task 13).
+  - `list_edge_sample`: writes to the directory `LEYLINE_EDGES_OUT` names (it must be under `target/`) `httpx-edges.tsv` (every edge, `from<TAB>to`, sorted) and `httpx-edge-sample.tsv`: the 100 edges with the smallest `blake3("leyline-edge-sample-1\0" + from + "\0" + to)`, in that order.
+  - `second_project_report`: when `LEYLINE_SECOND_PROJECT` (a path) and `LEYLINE_SECOND_COMMIT` are set, the same counts, facts (`second-dependency-facts.toml`, from the facts directory only) and sample for that repository, written under `LEYLINE_EDGES_OUT`; it prints counts and shares only, never an address, and asserts nothing.
+- [ ] **Step 2: Run** `LEYLINE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture --skip dependency_facts_hold --skip second_project_report`. Expected: pass; bless the release diff once and read the pinned file for sense (a cause with thousands of definitions, or a total near the number of definitions, is reported to the controller before committing: design section 12, "module shells still carry noise").
 - [ ] **Step 3: CI.** In the corpus job add a step that installs the indexer and exports its path, and a step that runs this test file:
 
 ```yaml
       - name: Install scip-python 0.6.8
         run: |
           npm install --prefix "$RUNNER_TEMP/scip" @sourcegraph/scip-python@0.6.8
-          echo "MONTJOIE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
-      - run: cargo test --release -p montjoie-cli --test deps_corpus -- --ignored --nocapture
+          echo "LEYLINE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
+      - run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
         env:
-          MONTJOIE_REQUIRE_TOOLS: "1"
+          LEYLINE_REQUIRE_TOOLS: "1"
 ```
 
 - [ ] **Step 4: Commit** (`test: the dependency half on httpx with the real indexer, and the measurement harness`).
@@ -667,7 +667,7 @@ Every test here is `#[ignore]`, needs `target/corpora/httpx` (`scripts/fetch-cor
 Section 9, "Freeze, then one measurement". After the final whole-branch review and its fix wave.
 
 - [ ] **Step 1:** Tag the commit `frozen-deps` locally. From here nothing under `crates/` or `languages/` changes because of what follows, except the pins of step 5.
-- [ ] **Step 2: Found.** Run `dependency_facts_hold` with `MONTJOIE_DEPS_FACTS_DIR` set, and `second_project_report` with the second project's variables. Keep both logs under `target/`.
+- [ ] **Step 2: Found.** Run `dependency_facts_hold` with `LEYLINE_DEPS_FACTS_DIR` set, and `second_project_report` with the second project's variables. Keep both logs under `target/`.
 - [ ] **Step 3: Wrong.** Run `list_edge_sample`. Dispatch a judge per project who gets the sample and the source at the pinned commit and nothing else, and writes for each edge `right`, `wrong` or `unclear` with the line that shows it. httpx's labels go to `docs/measurements/2026-11-17-dependency-half/httpx-edge-labels.tsv`; the second project's stay under `target/`.
 - [ ] **Step 4: Timings.** Run `report_dependency_timings` alone, and time `diff` on the second project cold and warm.
 - [ ] **Step 5:** Commit httpx's fact file to `corpus-expected/`, set `PINNED_MISSING` to the facts found missing, and run the test once more without the directory variable.

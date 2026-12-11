@@ -3,7 +3,7 @@
 # An empty name is the module definition. Each entry is a difference listed under
 # "known formatter differences" in languages/haskell/SOURCES; none is accepted unexplained.
 # Regenerate (after reading and attributing every changed line) with:
-#   MONTJOIE_BLESS=1 cargo test --release -p montjoie-cli --test corpus -- --ignored olifant_is_formatter_invariant
+#   LEYLINE_BLESS=1 cargo test --release -p sorcerer-leyline --test corpus -- --ignored olifant_is_formatter_invariant
 # It must be regenerated when the ormolu version changes.
 src/Olifant/Cli.hs:  ormolu
 src/Olifant/CliSpec.hs:  ormolu

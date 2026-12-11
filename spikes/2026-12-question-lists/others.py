@@ -3,7 +3,7 @@
 
     python3 spikes/2026-12-question-lists/others.py
 
-Runs the built `montjoie` (`diff --no-deps --json`, `lineage --json`,
+Runs the built `leyline` (`diff --no-deps --json`, `lineage --json`,
 `dupes --level identical --json`) on the two public clones, with copies of their stores
 under `target/qlists/`, adds the files to `target/qlists/answers/index.json`, and
 prints how each answer compares with the exam's key.
@@ -17,7 +17,7 @@ import subprocess
 R = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 Q = os.path.join(R, "target", "qlists")
 OUT = os.path.join(Q, "answers")
-BIN = os.path.join(R, "target", "release", "montjoie")
+BIN = os.path.join(R, "target", "release", "leyline")
 CORPORA = {
     "httpx": {"repo": os.path.join(R, "target", "measurement", "star", "httpx-wt"),
               "store": os.path.join(Q, "httpx-hist.db"), "exam": "exp4", "at": "0.28.1"},
@@ -30,7 +30,7 @@ CODE = {"created", "body_changed", "identifiers_changed"}
 CACHE = {}
 
 
-def montjoie(corpus, *args):
+def leyline(corpus, *args):
     key = (corpus,) + args
     if key not in CACHE:
         c = CORPORA[corpus]
@@ -64,14 +64,14 @@ def addresses(text):
 
 def kinds(corpus, rev):
     """What each definition of a revision is, as `defs` says it."""
-    d = montjoie(corpus, "defs", "--json", "--at", rev)
+    d = leyline(corpus, "defs", "--json", "--at", rev)
     return {x["address"]: x["kind"] for x in d.get("definitions", [])}
 
 
 def changed(corpus, a, b, path):
     """One item for each definition `diff` lists, with what it is and how it changed
     (section 16 of the design)."""
-    d = montjoie(corpus, "diff", "--no-deps", "--json", a, b)
+    d = leyline(corpus, "diff", "--no-deps", "--json", a, b)
     if "error" in d:
         return shape("changed", f"{path} {a}..{b}", b, [], [d["error"]], complete=False)
     under = lambda address: bool(address) and address.startswith(path)  # noqa: E731
@@ -102,7 +102,7 @@ def changed(corpus, a, b, path):
 
 
 def lineage(corpus, address):
-    return montjoie(corpus, "lineage", "--json", "--at", CORPORA[corpus]["at"], address)
+    return leyline(corpus, "lineage", "--json", "--at", CORPORA[corpus]["at"], address)
 
 
 def origin(corpus, address):
@@ -150,7 +150,7 @@ def changes(corpus, address, since=None, at_tag=None):
 
 
 def copies(corpus, address):
-    d = montjoie(corpus, "dupes", "--level", "identical", "--json", "--at", CORPORA[corpus]["at"])
+    d = leyline(corpus, "dupes", "--level", "identical", "--json", "--at", CORPORA[corpus]["at"])
     if "error" in d:
         return shape("copies", address, CORPORA[corpus]["at"], [], [d["error"]], complete=False)
     found = []

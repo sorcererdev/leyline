@@ -4,7 +4,7 @@
 # module definition. No name and no kind changes. Every difference is a trailing comma
 # added or removed where a list is wrapped or joined, or a block put around or taken
 # from a match arm or a closure body: Rust's normalisation is comments and layout only
-# (languages/rust/SOURCES). Regenerate, after reading what changed, with MONTJOIE_BLESS=1
+# (languages/rust/SOURCES). Regenerate, after reading what changed, with LEYLINE_BLESS=1
 # and the ignored test montjoie_is_formatter_invariant.
 crates/montjoie-cli/src/answer.rs:impl Remainder.new  rustfmt-max-width-50
 crates/montjoie-cli/src/answer.rs:impl Serialize for Counts.serialize  rustfmt-max-width-50

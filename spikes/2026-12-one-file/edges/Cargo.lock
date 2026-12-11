@@ -228,10 +228,10 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 name = "edges"
 version = "0.0.0"
 dependencies = [
- "montjoie-deps",
- "montjoie-history",
- "montjoie-lang",
- "montjoie-store",
+ "sorcerer-leyline-deps",
+ "sorcerer-leyline-history",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-store",
 ]
 
 [[package]]
@@ -1247,14 +1247,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "montjoie-deps"
+name = "sorcerer-leyline-deps"
 version = "0.0.0"
 dependencies = [
  "blake3",
  "globset",
- "montjoie-history",
- "montjoie-lang",
- "montjoie-store",
+ "sorcerer-leyline-history",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-store",
  "petgraph",
  "protobuf",
  "rayon",
@@ -1266,20 +1266,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "montjoie-history"
+name = "sorcerer-leyline-history"
 version = "0.0.0"
 dependencies = [
  "blake3",
  "gix",
  "ignore",
- "montjoie-lang",
- "montjoie-store",
+ "sorcerer-leyline-lang",
+ "sorcerer-leyline-store",
  "rayon",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "montjoie-lang"
+name = "sorcerer-leyline-lang"
 version = "0.0.0"
 dependencies = [
  "blake3",
@@ -1293,11 +1293,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "montjoie-store"
+name = "sorcerer-leyline-store"
 version = "0.0.0"
 dependencies = [
  "blake3",
- "montjoie-lang",
+ "sorcerer-leyline-lang",
  "rusqlite",
  "serde_json",
  "thiserror 2.0.21",

@@ -1,4 +1,4 @@
-# Montjoie: the plan, version 2
+# Leyline: the plan, version 2
 
 A code navigator built into our editor. The codebase is read into a graph of symbols and
 edges, drawn as a zoomable 2.5D city, and kept live as you type. You navigate by zooming
@@ -6,7 +6,7 @@ instead of by file tree. Zoomed all the way out you see the stack. Zoomed all th
 you are in the editor. The same graph feeds a continuous AI reviewer, team plans drawn as
 ghost buildings, and conventions the city can check.
 
-The name follows Durandal (Roland's sword) and Olifant (his horn): a *montjoie* is the
+The name follows Durandal (Roland's sword) and Olifant (his horn): a *leyline* is the
 cairn of stones that marks the road and tells a traveller where they are, and it was
 Charlemagne's rallying cry. The horn calls, the sword acts, the cairn shows the way.
 
@@ -514,7 +514,7 @@ city does not pretend otherwise.
 
 ### 6.6 Exclusions
 
-A file named `.montjoie/ignore` at the repo root, gitignore syntax, with pack
+A file named `.leyline/ignore` at the repo root, gitignore syntax, with pack
 defaults: generated code directories, vendored dependencies, lockfiles, minified bundles,
 files above one megabyte, binary and data files. Excluded files are not nodes. *Reason:*
 generated and vendored code distorts every lens: size, churn, complexity, coverage. A
@@ -1023,7 +1023,7 @@ the first findings need it then; file persistence, remote refs, and ghosts come 
 6. This mechanism is the thing to get right, because conventions, plans, and findings all
 ride on it.
 
-**Files.** YAML under `.montjoie/` at the repo root: `annotations/<district>.yaml`,
+**Files.** YAML under `.leyline/` at the repo root: `annotations/<district>.yaml`,
 `conventions/<id>.yaml`, `plans/<id>.yaml`. Node references are `path` for files and
 directories and `path#qualifiedName` for symbols. Edge references are
 `{kind, from, to}` with the same name forms.
@@ -1076,7 +1076,7 @@ person is recorded in the labeled set (section 25.3).
 ### 16.3 Conventions
 
 **Superseded by section 32.2.** Conventions are Olifant rules, generators, and
-recognition; Montjoie imports them and writes no convention files. The schema below is
+recognition; Leyline imports them and writes no convention files. The schema below is
 kept only to show what each Olifant concept replaces.
 
 A convention is a node with:
@@ -1813,7 +1813,7 @@ This section was added after reading the two existing repositories under `sorcer
 `olifant` (Haskell, Apache-2.0, about 15,000 lines plus six packs, 420 commits) and
 `durandal.nvim` (Lua, a Neovim plugin that is a thin client of `olifant lsp`). It
 corrects two assumptions the rest of this document made before those were read, and it
-names what Montjoie should consume from Olifant rather than rebuild.
+names what Leyline should consume from Olifant rather than rebuild.
 
 ### 32.1 What already exists
 
@@ -1859,7 +1859,7 @@ supported by the contract in section 19:
 
 | Shape | What it is | What you get | What you lose | When |
 |---|---|---|---|---|
-| A. Companion window | The city is an Electron window beside Neovim. A small durandal.nvim module forwards buffer edits, cursor position, and the current file to the Montjoie server over a local socket, and executes jump commands from it | Everything in this plan except the morph: zoom, lenses, queries, findings, ghosts, chips, and click-to-jump in both directions | Tier 4 is "jump to Neovim" rather than the floor becoming the editor; the docked strip lives in the companion window | Phase 3 |
+| A. Companion window | The city is an Electron window beside Neovim. A small durandal.nvim module forwards buffer edits, cursor position, and the current file to the Leyline server over a local socket, and executes jump commands from it | Everything in this plan except the morph: zoom, lenses, queries, findings, ghosts, chips, and click-to-jump in both directions | Tier 4 is "jump to Neovim" rather than the floor becoming the editor; the docked strip lives in the companion window | Phase 3 |
 | B. Durandal GUI shell | An Electron shell that embeds Neovim (`nvim --embed`, rendered through its UI protocol on a canvas) next to the map. durandal.nvim and olifant run unchanged inside it | The morph: tier 4 becomes the embedded Neovim grid at the symbol, in one surface with the map | Building or adopting a Neovim GUI renderer; precedents exist in Electron and native, licenses to verify | Phase 3b, after A ships |
 
 **Decision: A first, B as the shell the IDE grows into.** *Reason:* A costs a Lua module
@@ -1869,20 +1869,20 @@ Neovim. Monaco is dropped. The `editor-shell` package in section 23 becomes: for
 Electron window plus the durandal.nvim bridge module (Lua, in the durandal.nvim repo); for
 B, the same plus the embedded Neovim renderer. Keybindings in 11.2 apply when the map
 window or pane has focus; inside Neovim, durandal.nvim maps `F12`-family and a "show on
-map" command to Montjoie requests.
+map" command to Leyline requests.
 
 **Conventions are Olifant's, not a new schema.** Section 16.3 defined a convention node
 with its own file format and three enforcement modes. Olifant already has all three, with
 tests, a book, and packs:
 
-| Section 16.3 said | Olifant already has | What Montjoie does |
+| Section 16.3 said | Olifant already has | What Leyline does |
 |---|---|---|
 | `enforcement: query` over a selector | A rule in `rules.toml`: `files` globs plus an ast-grep `match` or `missing` | Imports each rule as a convention node scoped by its `files` glob; takes findings from `textDocument/diagnostic` (source `olifant`, code = rule id) as findings with `rule: convention:<id>` |
 | `enforcement: lint` | A language adapter's `[check]` command | Same path: compiler and lint findings arrive as diagnostics |
 | `enforcement: judge` | `Decide` and recognition: typed questions, validated, with an unsure answer | The judge role calls Olifant's decider for convention questions rather than Jev directly, so one `[model]` config governs both |
 | Exemplars | A generator's fixture app and `exemplar = "fixture:…"` | Exemplar links point at fixture files |
 | Mining, human acceptance | Recognition with a labelled corpus and `olifant/recognitionFeedback` | The conventions lens shows recognition bands; acceptance feeds the corpus |
-| Convention file format under `.montjoie/conventions/` | Packs and `.olifant/` | Deleted. Montjoie writes no convention files |
+| Convention file format under `.leyline/conventions/` | Packs and `.olifant/` | Deleted. Leyline writes no convention files |
 
 The conventions lens (section 10) colors districts by Olifant rule findings. The reviewer
 (section 18) inherits the rules whose `files` glob covers the symbol and cites them by id.
@@ -1890,15 +1890,15 @@ Section 16.3's schema is withdrawn.
 
 **Proposals have a second source: generator plans.** An Olifant generator's plan
 (`olifant/plan`, or `olifant gen --plan`) is a list of files created and edits inserted,
-before anything is written. That is a proposal in the sense of section 16.4. Montjoie
+before anything is written. That is a proposal in the sense of section 16.4. Leyline
 renders a planned generator run as ghost buildings and floors before `<CR>` applies it, so
 "preview this generator on the map" is the first ghost feature to ship, ahead of AI plan
 mode, and it needs no model.
 
-**The project model is a first-class layer.** `olifant/model` gives Montjoie typed
+**The project model is a first-class layer.** `olifant/model` gives Leyline typed
 architecture elements and relations that no language server can derive: which file is a
 command, a port, an adapter, which adapter implements which port, which test covers which
-command. Montjoie imports it as follows:
+command. Leyline imports it as follows:
 
 - Each element attaches to the file or symbol at its `path` and `line`, adding an
   `element` property (`kind`, `id`) to that node. Buildings are colored by element kind
@@ -1914,15 +1914,15 @@ command. Montjoie imports it as follows:
   follow ports and adapters: commands and queries above ports above adapters.
 
 **One model configuration.** `[model]` and `[model.backends.*]` in `.olifant/config.toml`
-are the source of truth for providers. Montjoie' role bindings (17.1) name a backend
+are the source of truth for providers. Leyline' role bindings (17.1) name a backend
 from that table rather than carrying their own endpoint configuration. The privacy policy
 in section 21 is enforced on both sides against the same list.
 
-**Packs are shared.** A Montjoie language pack (6.4) lives inside the Olifant pack
+**Packs are shared.** A Leyline language pack (6.4) lives inside the Olifant pack
 directory as `graph.toml`: the symbol-kind query file for the vendored grammar, the
 language server launcher, `fileKind` rules, and test conventions. `model.toml` is already
 the architecture-level framework adapter. The vendored tree-sitter grammars are reused;
-Montjoie links tree-sitter as a library rather than shelling out to ast-grep, because
+Leyline links tree-sitter as a library rather than shelling out to ast-grep, because
 incremental reparse per keystroke needs the tree in memory.
 
 ### 32.3 Process topology
@@ -1930,21 +1930,21 @@ incremental reparse per keystroke needs the tree in memory.
 ```
 Neovim ──stdio──► olifant lsp (Haskell): buffers, rules, generators, model, decide
   │
-  └─socket──► montjoie server (TypeScript): graph, layout, analyzer tiers, review loop
+  └─socket──► leyline server (TypeScript): graph, layout, analyzer tiers, review loop
                  │                 ▲
                  ├──► tsserver / Pyright / rust-analyzer (semantic tier)
                  └──► Electron window: the map (shape A) or the shell (shape B)
 ```
 
 Neovim is the hub. durandal.nvim already attaches to every buffer for Olifant; the bridge
-module adds an `on_lines` forward to the Montjoie server as `/buffer` edits, sends
+module adds an `on_lines` forward to the Leyline server as `/buffer` edits, sends
 cursor and file changes as `view:state`, relays `olifant/model`, diagnostics, and plan
 previews on project load and on change, and executes `cmd:fly-to` by jumping. The
-Montjoie server never talks to `olifant lsp` directly, because that server has one
+Leyline server never talks to `olifant lsp` directly, because that server has one
 client over stdio. If a second transport is ever wanted, it is an addition to Olifant, not
 a requirement.
 
-The Montjoie server stays in TypeScript as a sibling process. *Reason:* the viewer is
+The Leyline server stays in TypeScript as a sibling process. *Reason:* the viewer is
 JavaScript regardless, graphology and the tree-sitter library bindings are mature there,
 and keeping Olifant unchanged is the cheapest way to protect it. Pyright appears twice,
 once as Olifant's checker through `uv` and once as the semantic tier; they are separate
@@ -1961,7 +1961,7 @@ processes and do not conflict.
   "TypeScript or Python first" in sections 6.4 and 27.
 - **Phase 3** ships shape A. Phase 3b, after it, ships shape B.
 - **Phase 6** drops the conventions file format and keeps plans and annotations under
-  `.montjoie/`. Generator-plan ghosts move into Phase 3, since they need no AI.
+  `.leyline/`. Generator-plan ghosts move into Phase 3, since they need no AI.
 - **Phase 7**'s judge calls go through Olifant's decider for convention questions.
 - **The demo repo** must be an Olifant project with a pack, so `olifant/model` and rules
   exist. The `python-htmx` fixture app is too small to need zoom; the demo repo is a real
@@ -1973,18 +1973,18 @@ processes and do not conflict.
   licenses before adopting.
 - Whether the review loop's findings should also be surfaced through Olifant's diagnostics
   so Neovim shows them in the gutter without a second client. Recommended: yes, through
-  the bridge, as plain Neovim diagnostics from the Montjoie source.
+  the bridge, as plain Neovim diagnostics from the Leyline source.
 
 ### 32.6 Making the city first class in Olifant and Durandal
 
-Sections 32.1 to 32.4 make Montjoie a sibling that reads from Olifant. Nothing in
+Sections 32.1 to 32.4 make Leyline a sibling that reads from Olifant. Nothing in
 either repository knows it exists; the only hook is the project model's documented seam.
 First class means two more things: Olifant reads from the city, and the product names the
 city as its third piece. This section lists what that takes, cheapest first, and when.
 
 **Product and surface.**
 
-- The city is Montjoie, with a repository `montjoie` under the same org, beside `olifant`
+- The city is Leyline, with a repository `leyline` under the same org, beside `olifant`
   and `durandal.nvim`. Check the name on GitHub, npm, and crates before publishing, since
   it is a common French word. The user book gets a chapter after "The language server", and the
   internals book a unit entry for whatever Olifant gains below.
@@ -2000,7 +2000,7 @@ city as its third piece. This section lists what that takes, cheapest first, and
 Olifant" into a supported interface:
 
 - `olifant model --json`: a CLI command over the existing `App.projectModel`, so
-  Montjoie can index a project without Neovim in the loop (cold index, CI, agents).
+  Leyline can index a project without Neovim in the loop (cold index, CI, agents).
 - Elements carry a byte range, not only a line, so the view attaches each one to the exact
   symbol and survives edits above it.
 - `olifant lsp` pushes `olifant/model` changes and plan previews as notifications
@@ -2016,7 +2016,7 @@ Two levels:
 
 | Level | What | Cost | When |
 |---|---|---|---|
-| Command query bridge | Montjoie ships `montjoie query <raw query> --json`. Olifant's command queries call it, so a rule, a `one_of` choice list, or a `model.toml` relation can be a graph query with no Haskell change. "Ports this service has" becomes a graph walk instead of a glob | A CLI entry point in the `server` package | Phase 2, with the query bar |
+| Command query bridge | Leyline ships `leyline query <raw query> --json`. Olifant's command queries call it, so a rule, a `one_of` choice list, or a `model.toml` relation can be a graph query with no Haskell change. "Ports this service has" becomes a graph walk instead of a glob | A CLI entry point in the `server` package | Phase 2, with the query bar |
 | Native `GraphQuery` | A fifth variant in Olifant's `Query` type beside glob, command, AST, and uncovered, speaking to the view server over its socket. Rules gain cross-file reach, recognition gains call-graph features to classify with, generators can anchor on relationships (`after the last caller of X in this file`) rather than only on file structure | A unit in Olifant: parse, run, cache, and a `noGraph` port for tests | Phase 6, with conventions |
 
 *Reason for the order:* the bridge proves the queries are wanted before Olifant takes a

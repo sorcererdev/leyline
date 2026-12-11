@@ -1,12 +1,12 @@
 // Throwaway. Scores pairs of definitions as `State::pair_score` does for a pair without
-// members (crates/montjoie-history/src/matching/similar.rs): no score when either end is
+// members (crates/leyline-history/src/matching/similar.rs): no score when either end is
 // under MIN_SIZE; otherwise the similarity of their shingles, and at least SKELETON_FLOOR
 // when their skeletons are equal.
 //
 // stdin, tab-separated: id, old file on disk, old path, old name, new file on disk, new
 // path, new name. stdout, tab-separated: id, then for each end kind, size, members (0/1),
 // first line, last line; then the score or `-`. An end not found prints `?` for the pair.
-use montjoie_lang::{Budget, for_path, parse_file, similarity};
+use sorcerer_leyline_lang::{Budget, for_path, parse_file, similarity};
 use std::io::{BufRead, Write};
 
 const MIN_SIZE: u32 = 8;
@@ -27,7 +27,7 @@ fn main() {
         };
         let old = parse_file(ol, &old_src, Budget::unlimited()).unwrap();
         let new = parse_file(nl, &new_src, Budget::unlimited()).unwrap();
-        let find = |p: &montjoie_lang::ParsedFile, name: &str| {
+        let find = |p: &sorcerer_leyline_lang::ParsedFile, name: &str| {
             p.defs().defs.iter().position(|d| d.name == name)
         };
         let (Some(o), Some(n)) = (find(&old, old_name), find(&new, new_name)) else {
@@ -35,7 +35,7 @@ fn main() {
             continue;
         };
         let (od, nd) = (&old.defs().defs[o], &new.defs().defs[n]);
-        let members = |p: &montjoie_lang::ParsedFile, i: usize| {
+        let members = |p: &sorcerer_leyline_lang::ParsedFile, i: usize| {
             p.defs().defs.iter().any(|d| d.parent == Some(i as u32)) as u8
         };
         let (om, nm) = (members(&old, o), members(&new, n));

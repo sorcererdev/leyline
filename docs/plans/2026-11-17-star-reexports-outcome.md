@@ -216,9 +216,9 @@ what it costs if wrong.
 - Design: `docs/design/2026-11-17-star-reexports.md` (section 13 is the review's
   corrections); plan: `docs/plans/2026-11-17-star-reexports.md`.
 - The probe package: `spikes/2026-11-star-reexports/`.
-- The facts and their hash: `crates/montjoie-cli/tests/corpus-expected/httpx-reexport-facts.toml`,
+- The facts and their hash: `crates/leyline-cli/tests/corpus-expected/httpx-reexport-facts.toml`,
   `reexport-facts.sha256`; the test that reproduces bar 1 is `reexport_facts_hold` in
-  `crates/montjoie-cli/tests/deps_corpus.rs`.
+  `crates/leyline-cli/tests/deps_corpus.rs`.
 - The judged sample: `docs/measurements/2026-11-17-star-reexports/httpx-lookup-edge-labels.tsv`
   (the edge, the verdict, the line that shows it, and for an `__init__` whether the
   class is called or only mentioned).

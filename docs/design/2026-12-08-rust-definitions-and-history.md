@@ -39,7 +39,7 @@ any of theirs.
 
 A language is a directory under `languages/` (`language.toml`, `tags.scm`,
 `likeness.toml`, `tests.toml`), a grammar crate, and an entry in
-`crates/montjoie-lang/src/registry.rs`, the only source file that names a language.
+`crates/leyline-lang/src/registry.rs`, the only source file that names a language.
 Haskell has exactly this and no dependency half. Haskell's `instance` is already a
 container that keeps its name in its hash, which is what a Rust `impl` needs.
 
@@ -103,7 +103,7 @@ Each of these was put to the owner as a call to correct, and none was objected t
 
 ## Constraints
 
-- Nothing under `crates/montjoie-history/src/matching/`, `params.rs` or `EVENTS_VERSION`
+- Nothing under `crates/leyline-history/src/matching/`, `params.rs` or `EVENTS_VERSION`
   changes. No file of `languages/python` or `languages/haskell` changes. The pinned
   hashes of both stay as they are.
 - A new language is part of the lineage parameters' hash, so existing stores clear their
@@ -127,7 +127,7 @@ Each of these was put to the owner as a call to correct, and none was objected t
   list names.
 - How an `impl` header's name is taken from the tree.
 - The rows of test data that guard each choice, in the manner of
-  `crates/montjoie-lang/tests/rules_python.rs`.
+  `crates/leyline-lang/tests/rules_python.rs`.
 - The values of `likeness.toml`, from the same measurement the other two used.
 
 ## Step two, not designed here
@@ -148,7 +148,7 @@ questions. The document was drafted before the two engine limits were merged
 
 Each is the designer's, and the owner's to reverse.
 
-1. **This step changes `montjoie-lang`, not language data alone.** Attributes need a
+1. **This step changes `sorcerer-leyline-lang`, not language data alone.** Attributes need a
    new key of language data: a node kind that joins the definition that follows it. The
    code is shared with the other two languages, so the guard is the constraint already
    stated: no pinned hash of Python or Haskell moves. Without it, two functions that

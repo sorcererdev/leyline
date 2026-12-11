@@ -4,7 +4,7 @@ Every command but `setup` takes `--json`. Output is one object, two-space indent
 a trailing newline. Keys are written in the order shown here. Fields may be added in
 later versions; none will be removed or reordered.
 
-## `montjoie defs [PATH] --json`
+## `leyline defs [PATH] --json`
 
 `PATH`, when given, keeps the definitions in that file or under that directory. It is
 read like a path given to git: relative to the directory the command runs from (the
@@ -12,8 +12,8 @@ current directory, or `-C DIR`) when that directory is inside the repository's w
 tree, and relative to the root in a bare repository. A leading `./` and a trailing `/` are
 ignored, `.` is that directory and `..` its parent; an absolute path must be inside the
 working tree. A `PATH` that resolves outside the repository is an error (exit code 1,
-`montjoie: path is outside the repository: PATH`). A `PATH` that matches no indexed file
-exits 0 and writes one line to stderr, `montjoie: no indexed file matches PATH`; with
+`leyline: path is outside the repository: PATH`). A `PATH` that matches no indexed file
+exits 0 and writes one line to stderr, `leyline: no indexed file matches PATH`; with
 `--json` stdout is still the usual object, with `"definitions": []` and the `skipped`
 counts, so a successful run always gives a JSON consumer a document; without `--json`
 nothing is written to stdout.
@@ -89,7 +89,7 @@ The counts are the same whether or not `PATH` narrows the list. Every run also w
 them to stderr in one line:
 `indexed N files (P parsed, C cached); skipped L large, U with non-UTF-8 paths, S symlinks, M submodules, I ignored`.
 
-## `montjoie show TARGET [--at REV] [--deps] [--indexer-budget SECONDS] --json`
+## `leyline show TARGET [--at REV] [--deps] [--indexer-budget SECONDS] --json`
 
 One object: the fields of a `defs` entry in the same order (so `tree` and `size` come
 before `normalized`), then:
@@ -98,7 +98,7 @@ before `normalized`), then:
   hashes, except that bytes of the source that are not valid UTF-8 are shown as U+FFFD
   while the hash is computed from the raw bytes (see [Hash input](#hash-input)).
 - `lineage`: the definition's lineage id, 32 hex digits, or `null` when the history
-  reachable from the revision has not been indexed (`montjoie index`, or `montjoie
+  reachable from the revision has not been indexed (`leyline index`, or `leyline
   lineage`). `show` does not index history itself.
 
 Then what the dependency half of the definition's language at the revision says of it
@@ -173,7 +173,7 @@ qualify the unresolved count. For a definition in a file the indexer was not sho
 `uses` and `used by` each begin `incomplete: the file is not covered by the dependency
 half` beside the label, with what was found, if anything, under it, and no `-`. When
 the half is not there, one line instead:
-`dependencies: not stored for this commit; run montjoie show --deps, or montjoie index
+`dependencies: not stored for this commit; run leyline show --deps, or leyline index
 --deps REV`, or `dependencies: <reason>` for any other reason. The last line, after the
 normalised text, is the language's `Dependencies:` line as `diff` writes it, whether the
 half is there or not. When the half shown has files not covered, the first line,
@@ -191,7 +191,7 @@ commit`, its fields from `meaning` to `recovered` `null`; the command still succ
 `skeleton`; the first tier that matches anything decides. Matching nothing or several
 definitions exits with code 2 and writes nothing to stdout.
 
-## `montjoie index [REV...] [--deps [--retry]] [--indexer-budget SECONDS] --json`
+## `leyline index [REV...] [--deps [--retry]] [--indexer-budget SECONDS] --json`
 
 Indexes the history reachable from the revisions (`HEAD` when none is given) and writes
 one object; the same counts go to stderr as `indexed history: N commits (P processed, D
@@ -270,7 +270,7 @@ errors-<tree id>.txt beside the dependency file.`
 remembered for the tree of each revision named (see `diff` below), in each language
 with an indexer, whatever was left out, so that the indexer runs again.
 
-## `montjoie lineage TARGET [--at REV] [--all] --json`
+## `leyline lineage TARGET [--at REV] [--all] --json`
 
 `TARGET` is resolved among the definitions at `REV` (default `HEAD`) as for `show`
 (exit code 2 for none or several), after indexing the history reachable from `REV`. The
@@ -351,11 +351,11 @@ Events of one commit come in the order they were recorded. The human output show
 same events, leaving out `references_updated`, `members_changed` and `moved_with_parent`
 unless `--all`; one of those that carries a `guess` is always shown.
 
-## `montjoie diff A [B] [--all] [--no-deps] [--indexer-budget SECONDS] --json`
+## `leyline diff A [B] [--all] [--no-deps] [--indexer-budget SECONDS] --json`
 
 Compares revision `A` with revision `B` (default `HEAD`) after indexing the history
 reachable from both. A revision that does not exist, or that names something other than
-a commit, exits with code 1 (`montjoie: unknown revision: REV`). `--all` has no effect on
+a commit, exits with code 1 (`leyline: unknown revision: REV`). `--all` has no effect on
 JSON, which always lists every definition. Unless `--no-deps` is given, it then asks for
 the dependency half of both ends (below); `--indexer-budget` is how long one run of an
 indexer may take, a whole number of seconds of 1 or more (default 600; anything else
@@ -369,19 +369,19 @@ the command fails at the first end that cannot, languages in name order and `A` 
 after the lines that say what was done:
 
 ```
-montjoie: the dependency half cannot be had for <language> at <revision as written>: <reason>.
+leyline: the dependency half cannot be had for <language> at <revision as written>: <reason>.
 <advice>
 ```
 
 `<advice>` is one line: what would supply the half, then the way to go without it
 (`pass --no-deps to compare without it`; `leave out --deps` for `show` and `index`):
-``Run `montjoie setup`, or …`` when the indexer is not installed; `Correct or unset
+``Run `leyline setup`, or …`` when the indexer is not installed; `Correct or unset
 <PROGRAM_ENV>, or …` when its variable names something that cannot be run; `Install
 <program> or set <PROGRAM_ENV>, or …` when a helper (or an indexer with no setup recipe)
 is not found; `Raise --indexer-budget, or …` when the indexer ran past its budget, now
-or when it last ran on the tree; `Add them to .montjoie/ignore, or …` (`Add it to` for
+or when it last ran on the tree; `Add them to .leyline/ignore, or …` (`Add it to` for
 one file) when the indexer could not analyse files that could not be left out, now or
-when it last ran on the tree; ``Run `montjoie index --deps --retry <revision as
+when it last ran on the tree; ``Run `leyline index --deps --retry <revision as
 written>` to run it again, or …`` when it failed otherwise when it last ran on the tree;
 for any other reason, only the way to go
 without, capitalised (`Pass --no-deps to compare without it.`). What was done before stays: the indexed history, and the half of an end
@@ -563,7 +563,7 @@ present, `null` where it does not apply:
 - `reason`: `null` when `ok`; otherwise one line: `no indexer for this language`;
   `--no-deps was given`; `<PROGRAM_ENV> names a file that cannot be run` (the variable of
   the indexer or of a helper is set and names no program); `<program> is not installed`
-  (the indexer, which `montjoie setup` installs, is not found); `<program> was not
+  (the indexer, which `leyline setup` installs, is not found); `<program> was not
   found` (a helper, or an indexer with no setup recipe);
   `<indexer> failed: <the last line of its error output that holds a letter or a digit>`,
   passing over the lines the `skip` expression of the `[failure]` table of the
@@ -578,7 +578,7 @@ present, `null` where it does not apply:
   or until its key changes: a new version of the indexer, another `deps.toml`, other
   files left out by request); when a file took longer than
   `--file-budget` to analyse, `<path> took longer than <n> s to analyse; add it to
-  .montjoie/ignore, or raise --file-budget`, or, when the file is not known, `the
+  .leyline/ignore, or raise --file-budget`, or, when the file is not known, `the
   definitions took longer than <n> s to analyse; raise --file-budget`; `not stored for
   this commit` (`show` without `--deps` only); `the tree could not be exported: <why>`,
   among them `it holds more than 500,000 files` and `it holds more than 2 GiB`; `the
@@ -634,11 +634,11 @@ present, `null` where it does not apply:
   some file is not even, each end being asked again at most twice, `A` then `B`, each
   as the two halves are when its turn comes. A file at one end only is never left out of
   the other, and files are compared by path. When a file is still not even and every end
-  that has such files was already asked again twice, the command fails with `montjoie:
+  that has such files was already asked again twice, the command fails with `leyline:
   the dependency half cannot be had for <language> at <A as written> and <B as
   written>: the two revisions cannot be brought to leave out the same files (<the files
   not covered at either end, sorted, separated by ", ">).` and the advice `Add them to
-  .montjoie/ignore, or pass --no-deps to compare without it.`; when a run asked this way
+  .leyline/ignore, or pass --no-deps to compare without it.`; when a run asked this way
   fails, likewise, the first line ending `(<files>): <that run's reason>.` (a failure of
   such a run is remembered like another, and the next `diff` gives it at once, `failed
   when it last ran on this tree`). A failure of the dependency file or the dependency
@@ -721,9 +721,9 @@ what it said about the tree is already kept.
 Every list is sorted by address in byte order: `removed` by the address at `A`, `moved`
 by `to`, the others by the address at `B` (`address` for objects).
 
-## `montjoie doctor --json`
+## `leyline doctor --json`
 
-Says what montjoie finds, and creates and changes nothing: it does not create the store,
+Says what leyline finds, and creates and changes nothing: it does not create the store,
 the dependency file or their directory, and opens neither for writing. It exits 0
 whenever the repository is found; outside one it fails as every command does.
 
@@ -731,11 +731,11 @@ whenever the repository is found; outside one it fails as every command does.
 {
   "repository": "/home/me/shop/.git",
   "store": {
-    "path": "/home/me/shop/.git/montjoie/store.db",
+    "path": "/home/me/shop/.git/leyline/store.db",
     "state": "schema 6"
   },
   "dependency_file": {
-    "path": "/home/me/shop/.git/montjoie/store.deps.db",
+    "path": "/home/me/shop/.git/leyline/store.deps.db",
     "state": "absent"
   },
   "languages": [
@@ -759,7 +759,7 @@ whenever the repository is found; outside one it fails as every command does.
       "pinned": "0.6.8",
       "reason": null,
       "setup": {
-        "folder": "/home/me/.cache/montjoie/indexers/python/scip-python-0.6.8",
+        "folder": "/home/me/.cache/leyline/indexers/python/scip-python-0.6.8",
         "installed": false
       },
       "helpers": [
@@ -777,13 +777,13 @@ whenever the repository is found; outside one it fails as every command does.
 - `store`, `dependency_file`: the path (`--store`, or its place in the git directory;
   the dependency file beside it) and `state`: `absent`; `schema N`, a file of that kind
   at schema version `N` (an empty file is `schema 0`; a version other than the
-  current one is rebuilt by the next command that opens it); or `not a Montjoie store`:
+  current one is rebuilt by the next command that opens it); or `not a Leyline store`:
   a database of another kind, a file that is not a database, a directory, or what
   cannot be read, which no command touches.
 - `languages`: every language, in name order. `indexer` is `null` when the language has
   none, and then so are `found`, `found_by`, `version`, `pinned`, `setup` and
   `helpers`. Otherwise the indexer is looked for as the other commands look for it (its
-  variable, then the copy `montjoie setup` installed, then `PATH`; each helper by its
+  variable, then the copy `leyline setup` installed, then `PATH`; each helper by its
   variable, then `PATH`) and asked its version:
   - `found`: the path it was found at, and `found_by` the way: `variable` (the path its
     variable gives), `setup` (the copy `setup` installed) or `path`; both `null` when it
@@ -798,7 +798,7 @@ whenever the repository is found; outside one it fails as every command does.
     <why>` when the version could not be had.
   - `setup`: the copy `setup` installs: its `folder`, and `installed`, whether a whole
     copy is there (its program is there and can be run). `null` for a language `setup`
-    installs nothing for, or when no user's folder can be told (`MONTJOIE_HOME` unset
+    installs nothing for, or when no user's folder can be told (`LEYLINE_HOME` unset
     and `HOME` unset or not absolute).
   - `helpers`: each program the indexer runs by name, in the order of the language's
     data: `program`, and `found`, its path, or `null` when it was not found or its
@@ -811,16 +811,16 @@ is `by PROGRAM_ENV`, `installed by setup` or `on PATH`, and `(setup installs PIN
 ends the line when the version is not the pinned one. Under a language with an indexer,
 indented by two spaces: `setup's copy: installed in FOLDER`, `setup's copy: not
 installed, would be in FOLDER` or `setup's copy: no folder to look in; set
-MONTJOIE_HOME` (no line for a language `setup` installs nothing for); then a line for
+LEYLINE_HOME` (no line for a language `setup` installs nothing for); then a line for
 each helper, `PROGRAM: found at PATH` or `PROGRAM: not found`.
 
-## `montjoie setup`
+## `leyline setup`
 
 Has no `--json`: it prints what it does, a line at a time, as it does it (see the
 README). It exits 0 when every indexer ended installed, else 1, with the reason on
 stderr.
 
-## `montjoie dupes [PATH] [--at REV] [--level LEVEL] --json`
+## `leyline dupes [PATH] [--at REV] [--level LEVEL] --json`
 
 Indexes the history reachable from `REV` (default `HEAD`), parses the files at it, then
 lists the families of copies at it, as the human report does (see the README): two or
@@ -888,7 +888,7 @@ example, with two of its four families shown:
   it, and the counts are of what is kept; a `PATH` that matches no indexed file writes
   the same line to stderr and gives empty `families`.
 
-## `montjoie users TARGET [PATH]`, `montjoie uses TARGET`, `montjoie reach A B`
+## `leyline users TARGET [PATH]`, `leyline uses TARGET`, `leyline reach A B`
 
 Each also takes `[--at REV] [--json] [--all] [--remainder] [--fresh]
 [--indexer-budget SECONDS]`. The three questions answer from the table of every name of
@@ -908,9 +908,9 @@ but never by a hex prefix, among the definitions of every language that has an i
 and a file at `REV`. The target is every definition with that address, whatever its
 ordinal (`#2`): two parts of one definition, such as a property and its setter, are one
 target. A target that matches none or several exits with code 2 and `show`'s messages;
-one in a language with no indexer exits with code 2 and `montjoie: ADDRESS is in a
+one in a language with no indexer exits with code 2 and `leyline: ADDRESS is in a
 language with no indexer; this question needs the dependency half`. `users` answers for
-a definition, not for a module: `montjoie: ADDRESS is a module; users answers for a
+a definition, not for a module: `leyline: ADDRESS is a module; users answers for a
 definition, not for a module`, exit code 2. `uses` and `reach` take a module.
 
 In `uses` and `reach` a target stands for everything inside it: its definitions and
@@ -926,7 +926,7 @@ the aliases of all files (`f` imported as `g` in one file and `g` as `h` in anot
 not one of that name, is looked at whatever it writes.
 
 `PATH` keeps the places in that file or under that directory, read as for `defs`; a
-`PATH` that matches no file read at `REV` exits with code 2 and `montjoie: no file read
+`PATH` that matches no file read at `REV` exits with code 2 and `leyline: no file read
 at REV matches PATH`. A `PATH` that is the root of the repository (`.` at the root) is
 as no path.
 
@@ -1050,7 +1050,7 @@ file is not covered by the dependency half`. After `complete` the first of these
 parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
 is not complete with every place settled starts with the first of these instead.
 
-## `montjoie changed A B [PATH]`, `montjoie changes TARGET [--since REV]`, `montjoie origin TARGET`, `montjoie copies TARGET`
+## `leyline changed A B [PATH]`, `leyline changes TARGET [--since REV]`, `leyline origin TARGET`, `leyline copies TARGET`
 
 `changes`, `origin` and `copies` also take `[--at REV]`, and all four `[--json]`. These
 are the history questions: each writes the answer in the shape above, from what `diff`,
@@ -1065,7 +1065,7 @@ does.
 resolves it: an address, a name, or a hex prefix of a `shape` or `skeleton`; none or
 several exit with code 2 and `show`'s messages. `PATH` keeps the definitions whose
 address at either revision is in that file or under that directory, read as for `defs`;
-a `PATH` that matches no file read at either revision exits with code 2 and `montjoie:
+a `PATH` that matches no file read at either revision exits with code 2 and `leyline:
 no file read at A or B matches PATH`, `A` and `B` as written.
 
 In all four, addresses are written as `diff` and `lineage` write them, ordinals kept.
@@ -1211,7 +1211,7 @@ step guessed starts with the first of these.
 
 `shape` and `skeleton` are each the BLAKE3 hash (256 bits) of these bytes, in order:
 
-1. the ASCII bytes `montjoie`, then a `0x00` byte;
+1. the ASCII bytes `leyline`, then a `0x00` byte;
 2. the language's registered name (`python`, `haskell`), then `0x00`;
 3. the language's normalisation version (`normalization_version` in
    `languages/<name>/language.toml`) in decimal ASCII, then `0x00`;
@@ -1241,17 +1241,17 @@ Every command takes these, before or after its name:
   repository, match the patterns in `PATH` (relative to the current directory, not to
   `-C DIR`), in gitignore syntax (`!` negates, a leading `/` anchors to the root, a
   trailing `/` matches a directory and everything under it, `#` starts a comment).
-  Without it, `.montjoie/ignore` at the root of the working tree is read when it exists;
+  Without it, `.leyline/ignore` at the root of the working tree is read when it exists;
   a bare repository has none. A file that cannot be read, or holds a pattern that is not
-  a valid glob, is an error: `montjoie: cannot read the ignore file PATH: REASON`. So is
-  an ignore file larger than 1 MB (1,048,576 bytes), and a `.montjoie/ignore` that is
+  a valid glob, is an error: `leyline: cannot read the ignore file PATH: REASON`. So is
+  an ignore file larger than 1 MB (1,048,576 bytes), and a `.leyline/ignore` that is
   not a regular file: a symbolic link there is never followed (the file `PATH` names may
   be one). An ignored file is not shown to the indexer of the dependency half either:
   what it resolves through that file is lost, and changing the ignore file runs the
   indexer again for the trees where it changes what is exported, and only for those.
 - `--file-budget SECONDS`: how long one file may take to analyse; default `10`, and `0`
   is no limit. A file that takes longer fails the command (exit code 1) with
-  `montjoie: PATH took longer than SECONDS s to analyse; add it to .montjoie/ignore, or raise --file-budget`,
+  `leyline: PATH took longer than SECONDS s to analyse; add it to .leyline/ignore, or raise --file-budget`,
   naming the first such file in path order among those analysed together. No file is
   ever skipped or partly analysed for lack of time, so the output of a run that succeeds
   does not depend on the machine.
@@ -1259,11 +1259,11 @@ Every command takes these, before or after its name:
 ## Exit codes
 
 - 0: success.
-- 1: an error: one line on stderr, prefixed `montjoie: `.
+- 1: an error: one line on stderr, prefixed `leyline: `.
 - 2: `show`, `lineage`, `users`, `uses`, `reach`, `changes`, `origin` or `copies`
   matched no definition or several, or the arguments could not be parsed. The messages
   these commands write for no match or several are not prefixed and may be several lines
   (the candidates, one per line); argument errors are clap's usual usage text. `users`, `uses` and `reach` also exit
   with code 2 for a target in a language with no indexer, `users` for a module and for a
-  `PATH` that matches no file read, each with one line prefixed `montjoie: `; so does
+  `PATH` that matches no file read, each with one line prefixed `leyline: `; so does
   `changed` for a `PATH` that matches no file read at either revision.

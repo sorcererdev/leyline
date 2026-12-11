@@ -8,7 +8,7 @@ reaches, section 15.1) is a separate design, after this one.
 
 ## 1. Why
 
-`montjoie dupes` lists exact copies. Real projects repeat themselves less exactly: a
+`leyline dupes` lists exact copies. Real projects repeat themselves less exactly: a
 function carried into eleven modules with one string changed, a client written once for
 blocking calls and once for `async`, a seeding script cloned for each new source and
 edited by a few lines. The owner wants the report section 15.2 describes: copies grouped
@@ -191,7 +191,7 @@ size of at least `ALIKE_MIN_SIZE`.
 1. **Units.** The definitions that take part, with those of equal whole values hash
    taken as one unit (they have the same runs).
 2. **Scores.** The likeness of two units of one kind is the multiset Jaccard of their
-   whole runs (`montjoie_lang::similarity`). Every pair that scores at least
+   whole runs (`sorcerer_leyline_lang::similarity`). Every pair that scores at least
    `ALIKE_THRESHOLD` is found, and no pair is dropped for speed: the result is that of
    scoring every pair.
 3. **Joining.** The pairs at or above the threshold are taken in descending score, ties
@@ -236,13 +236,13 @@ from the source into the tests is not lost.
 
 ### 6.7 The report
 
-`montjoie dupes [PATH] [--at REV] [--level LEVEL] [--json]`. `--level` is the loosest
+`leyline dupes [PATH] [--at REV] [--level LEVEL] [--json]`. `--level` is the loosest
 level reported: `identical`, `names`, `values` or `alike`, the default. It cuts the
 levels before families are formed: with `--level names`, a family is two or more
 definitions equal at the names level.
 
 ```console
-$ montjoie dupes
+$ leyline dupes
 Outside tests: 3 families, 13 definitions, 251 lines repeated
 alike, 65% or more: 4 copies, 46 to 70 lines, 174 repeated
   importers/east.py:load_east
@@ -309,12 +309,12 @@ of one set.
 
 ### 6.8 What this touches
 
-- `montjoie-lang`: the two texts, the runs, the reading of `likeness.toml` and
+- `sorcerer-leyline-lang`: the two texts, the runs, the reading of `likeness.toml` and
   `tests.toml`. No change to `shape`, `skeleton`, `tree`, `meaning`, `shingles`, or to
   any file the matcher reads.
 - A new crate for the families (pure: definitions with their hashes, runs, sizes and
   lines in; families out).
-- `montjoie-cli`: `dupes` indexes and reads the store as today, then parses the files
+- `sorcerer-leyline`: `dupes` indexes and reads the store as today, then parses the files
   of the revision under the same ignore file and file budget, and prints the report.
 - Two new data files for each language. Nothing in the store.
 

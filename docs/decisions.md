@@ -6,7 +6,7 @@ disagrees with it, this file wins. See also
 
 ## Decided, 14 November 2026
 
-1. **Name.** The project is Montjoie, in a private repository under `sorcererdev`. The
+1. **Name.** The project is Leyline, in a private repository under `sorcererdev`. The
    product name may change later. npm and crates.io names are free.
 2. **Engine first.** The graph engine is the heart of the project and is built before the
    city. The city is one client of it. Others are Olifant (cross-file rules), cross-repo
@@ -27,7 +27,7 @@ disagrees with it, this file wins. See also
    detection of a change in meaning, caching keyed by hash, semantic diffs, and exact
    duplicates across repositories. Plan section 5.4's `bodyHash` is the syntactic half of
    this.
-6. **Olifant, Durandal and Alder can be changed** to give Montjoie what it needs. Nothing
+6. **Olifant, Durandal and Alder can be changed** to give Leyline what it needs. Nothing
    has to be relayed through an editor client because of the one-client stdio limit.
 
 ## Decided after part 1 of the engine, 14 November 2026
@@ -166,10 +166,10 @@ Waiting for the owner, from that outcome: what to do about code written by rote.
   choice, reversing part 3's "degrade"): `diff`, `index --deps` and `show --deps` exit
   1 and say what to do; `--no-deps` is the written choice to go without, and says so at
   the top. `docs/design/2026-12-03-setup-and-fail-loudly.md`.
-- **`montjoie setup` installs the pinned indexer** into the user's folder, the owner's
+- **`leyline setup` installs the pinned indexer** into the user's folder, the owner's
   choice among four ways of getting it. It runs `npm ci` from a lockfile the binary
   carries, with install scripts off, and proves the copy before keeping it.
-- **"The engine installs and fetches nothing" now excepts `montjoie setup`**, and only
+- **"The engine installs and fetches nothing" now excepts `leyline setup`**, and only
   when the user runs it. No other command installs or reaches the network.
 - **The indexer is found** by the variable, then `setup`'s copy, then `PATH`.
 - The result: `docs/plans/2026-12-03-setup-and-fail-loudly-outcome.md`.
@@ -272,13 +272,13 @@ on one file (three defects found on Django 5.1).
 
 ## Proposed, not yet confirmed
 
-- **Where Montjoie sits.** It is the third pillar of the Durandal pitch ("organizational
+- **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
   insight"): the comprehension engine beside Olifant's conventions engine. Durandal is the
   product; Alder is a separate bet.
 - **No editor of our own.** The plan's "the floor becomes the editor" is a someday idea.
 - **Hosts for the city.** One viewer bundle served on localhost: a browser tab beside any
   editor first, with a small Neovim bridge, then a VS Code webview.
-- **Olifant's `plans/*.md` replace Montjoie's own plan format.** Montjoie draws them.
+- **Olifant's `plans/*.md` replace Leyline's own plan format.** Leyline draws them.
 
 ## Open
 

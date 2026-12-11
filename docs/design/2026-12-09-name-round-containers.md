@@ -49,7 +49,7 @@ order within the round still decides nothing.
 
 ## Constraints
 
-- The freeze is lifted for `crates/montjoie-history/src/matching/referenced.rs` and for
+- The freeze is lifted for `crates/leyline-history/src/matching/referenced.rs` and for
   `EVENTS_VERSION` in `params.rs`, which becomes 7. Nothing else under `matching/`
   changes, and no language data.
 - `docs/json.md` and `docs/store.md` say what the engine does; both are updated.

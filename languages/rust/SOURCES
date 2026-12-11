@@ -1,5 +1,5 @@
 tags.scm
-  Montjoie's own, not copied: tree-sitter-rust ships a tags.scm, but it names
+  Leyline's own, not copied: tree-sitter-rust ships a tags.scm, but it names
   methods, impl blocks and modules otherwise than the addresses here need.
 
 Grammar: tree-sitter-rust 0.24.2, revision e2bee853694a1d3e0f6ef308fe3674542fec95d7,
@@ -30,7 +30,7 @@ Known extraction limits of tags.scm and the generic extractor:
   (`#![...]`) always stays there.
 
 Known limits of normalisation (comments and layout only; rows in
-crates/montjoie-lang/tests/rules_rust.rs):
+crates/leyline-lang/tests/rules_rust.rs):
 - No rule drops, unwraps or reorders anything. So a trailing comma rustfmt adds or
   removes, the order of `use` lines or of the names in one `use`, the order of derives,
   parentheses that group nothing, and `S { a: a }` against `S { a }` all change a

@@ -34,7 +34,7 @@ Rust is the third language the engine reads. `defs`, `find`, `dupes`, `diff`, `h
   commits), cloned from the checkout with no network, and 33 labelled facts, all held
   out. A formatter test with `rustfmt` at line widths 50 and 140.
 
-Nothing under `crates/montjoie-history/src/matching/`, `params.rs`, `languages/python`
+Nothing under `crates/leyline-history/src/matching/`, `params.rs`, `languages/python`
 or `languages/haskell` changed. No pinned hash of Python or Haskell moved.
 `EVENTS_VERSION` is still 7.
 
@@ -143,7 +143,7 @@ rule; see "For the owner".
   and do not fail: twelve facts sit on commits whose id starts with 0 to 7, and one
   commit carries three facts (R10).
 - **Rust ignores nothing**, where the plan said it ignores `target` (R12).
-- **A new variable for the tests**, `MONTJOIE_FACTS_CORPUS`, runs the facts of one
+- **A new variable for the tests**, `LEYLINE_FACTS_CORPUS`, runs the facts of one
   corpus (R11).
 - The plan's seven rulings stood.
 

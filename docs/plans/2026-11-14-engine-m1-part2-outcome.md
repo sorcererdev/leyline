@@ -6,10 +6,10 @@ Branch `engine-m1-part2`, 16 November 2026. It is stacked on `engine-m1-part1`.
 
 ## What exists
 
-Four new commands. `montjoie index` walks the history and follows every definition
-through it. `montjoie lineage` lists what happened to one definition, oldest first.
-`montjoie diff` says what differs between two commits, definition by definition.
-`montjoie dupes` lists exact copies. Under them: an ignore file and a per-file time
+Four new commands. `leyline index` walks the history and follows every definition
+through it. `leyline lineage` lists what happened to one definition, oldest first.
+`leyline diff` says what differs between two commits, definition by definition.
+`leyline dupes` lists exact copies. Under them: an ignore file and a per-file time
 budget, pragmas attached to the definitions they name, a third hash (`tree`) that covers
 a container with its members, a size, a matcher, and the walk that turns matchings into
 lineages, merges included.
@@ -271,7 +271,7 @@ From the final review and its fix wave:
 45. The similarity step keeps the 64 best candidates of each definition. Cost: where
     more than 64 definitions on each side of a commit all resemble one another, a guess
     may be replaced by another guess, or by created and deleted. Nothing is hidden.
-46. `.montjoie/ignore` must be a regular file of at most 1 MB; a symbolic link there
+46. `.leyline/ignore` must be a regular file of at most 1 MB; a symbolic link there
     fails the command. A commit with a malformed author line is dated by its committer
     line, or 0.
 47. A file can be a copy of a file. A container that follows its members scores no
@@ -307,7 +307,7 @@ From the second fix round, which the owner asked for:
     merges. Neither real history has one.
 56. A change of a language's data files clears every lineage, not only that language's,
     and does so when any command opens the store. Cost: a full index after such an edit.
-57. `montjoie_lang::for_test` became public and hidden from the documentation, so that a
+57. `sorcerer_leyline_lang::for_test` became public and hidden from the documentation, so that a
     test in another crate can build a language with other data files. Cost: one more
     test hook in the public interface.
 58. The four smaller points of the second re-review are recorded as known limits, and
@@ -353,7 +353,7 @@ Not in the README:
   cannot.
 - At a merge, a container's `reordered` comes after its other events of that commit. No
   order within a commit is promised.
-- `.montjoie/ignore` is refused when it is a symbolic link, but a `.montjoie` directory
+- `.leyline/ignore` is refused when it is a symbolic link, but a `.leyline` directory
   that is itself a link is followed. The file read is still a regular file of at most
   1 MB.
 - A commit whose author line has a time zone and no time is dated 1970.
@@ -363,7 +363,7 @@ Not in the README:
 1. **The acceptance bar.** Accept 87 percent with no wrong links for this milestone, or
    put more work into the matcher first. More work needs new held-out facts, since the
    present ones have been seen.
-2. **The two labelled-fact files** (`crates/montjoie-cli/tests/corpus-expected/`): 32
+2. **The two labelled-fact files** (`crates/leyline-cli/tests/corpus-expected/`): 32
    facts for Olifant and 30 for httpx, written before the matcher and checked by a
    reviewer against the commits. They are the yardstick, so they deserve the owner's
    eye.
@@ -371,7 +371,7 @@ Not in the README:
    a red job until the bar moves or the matcher does.
 4. **The new event kind `members_changed`** and the diff's JSON as amended (rulings 28,
    30, 41). Both are documented in `docs/json.md`.
-5. Still open from part 1: the licence; whether Olifant and Montjoie share one copy of
+5. Still open from part 1: the licence; whether Olifant and Leyline share one copy of
    the language files; the "code the language accepts" standard; the documented Haskell
    limits.
 

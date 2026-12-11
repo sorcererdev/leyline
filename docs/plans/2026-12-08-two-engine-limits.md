@@ -12,11 +12,11 @@
 
 ## Global Constraints
 
-- The freeze is lifted for these and no more: `languages/python/language.toml`, `languages/python/tags.scm`, `crates/montjoie-history/src/matching/referenced.rs`, `crates/montjoie-history/src/params.rs`, and `crates/montjoie-history/src/matching/state.rs` only to read the language's data. Still frozen: every other file under `matching/` (`State::link` and `mod.rs` among them), every other constant of `params.rs`, `likeness.toml`, `tests.toml`, `deps.toml`, `POSITIONS_VERSION`, everything under `languages/haskell/`.
-- A hash moves only for a module or class that holds a definition this change makes visible. `crates/montjoie-lang/tests/pinned_hashes.rs` and every other pin are the check: a pin that moves is updated in the same commit with its cause in the commit message, and a pin that moves for any other cause stops the task (status BLOCKED, with the pin named).
-- No language's or indexer's name, and no literal `_` standing for Python's convention, in any file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). Tests may name languages.
+- The freeze is lifted for these and no more: `languages/python/language.toml`, `languages/python/tags.scm`, `crates/leyline-history/src/matching/referenced.rs`, `crates/leyline-history/src/params.rs`, and `crates/leyline-history/src/matching/state.rs` only to read the language's data. Still frozen: every other file under `matching/` (`State::link` and `mod.rs` among them), every other constant of `params.rs`, `likeness.toml`, `tests.toml`, `deps.toml`, `POSITIONS_VERSION`, everything under `languages/haskell/`.
+- A hash moves only for a module or class that holds a definition this change makes visible. `crates/leyline-lang/tests/pinned_hashes.rs` and every other pin are the check: a pin that moves is updated in the same commit with its cause in the commit message, and a pin that moves for any other cause stops the task (status BLOCKED, with the pin named).
+- No language's or indexer's name, and no literal `_` standing for Python's convention, in any file under `crates/*/src` except `crates/leyline-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). Tests may name languages.
 - No test and no builder runs the real indexer, `npm`, `npx` or any installer.
-- A store built under the old language data or under `EVENTS_VERSION` 5 is rebuilt, never read as it is. The tests that hold this today stay green: `a_store_is_kept_under_the_same_language_data_and_extracted_again_under_other` (`crates/montjoie-history/tests/lineage.rs`), `a_store_built_under_other_language_data_answers_as_a_fresh_one` (`crates/montjoie-cli/tests/language_data.rs`), and the fingerprint test of `params.rs`.
+- A store built under the old language data or under `EVENTS_VERSION` 5 is rebuilt, never read as it is. The tests that hold this today stay green: `a_store_is_kept_under_the_same_language_data_and_extracted_again_under_other` (`crates/leyline-history/tests/lineage.rs`), `a_store_built_under_other_language_data_answers_as_a_fresh_one` (`crates/leyline-cli/tests/language_data.rs`), and the fingerprint test of `params.rs`.
 - Each task ends with `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` clean, `scripts/check-language-neutral.sh` passing and `cargo test --workspace` passing (run it in the background; it takes several minutes). The ignored corpus tests are the controller's (see the checkpoints).
 - Commits end with the trailer the builder's own session specifies.
 
@@ -37,7 +37,7 @@
 **Files:**
 - Modify: `languages/python/language.toml` (the `transparent` line)
 - Modify: `docs/json.md` (the `definitions` entry of `defs`), `README.md` only if it says what a definition may sit inside
-- Test: `crates/montjoie-lang/tests/extract_python.rs`, and any pin that moves
+- Test: `crates/leyline-lang/tests/extract_python.rs`, and any pin that moves
 
 **Interfaces:**
 - Produces: `transparent = ["module", "block", "decorated_definition", "expression_statement", "if_statement", "elif_clause", "else_clause", "try_statement", "except_clause", "finally_clause", "with_statement"]`. No code changes: `addressable_parent` already reads the list.
@@ -59,10 +59,10 @@
 ### Task 2: Constants inside those statements
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/config.rs` (the key), `crates/montjoie-lang/src/rules.rs` (`check_config`), `crates/montjoie-lang/src/extract.rs`
+- Modify: `crates/leyline-lang/src/config.rs` (the key), `crates/leyline-lang/src/rules.rs` (`check_config`), `crates/leyline-lang/src/extract.rs`
 - Modify: `languages/python/language.toml`, `languages/python/tags.scm`
 - Modify: `docs/json.md`
-- Test: `crates/montjoie-lang/tests/extract_python.rs`, `crates/montjoie-lang/src/config.rs` (its tests), any pin that moves
+- Test: `crates/leyline-lang/tests/extract_python.rs`, `crates/leyline-lang/src/config.rs` (its tests), any pin that moves
 
 **Interfaces:**
 - `LanguageConfig` gains `#[serde(default)] pub top_level_only: Vec<String>`: definition kinds that are definitions only as members of the module, reached through transparent nodes, and never as members of a container. `check_config` checks it as it checks `containers`.
@@ -77,7 +77,7 @@
   - In `config.rs`: `top_level_only_is_checked`, with `#[should_panic(expected = "top_level_only: tags.scm captures no definition.constnt")]`: the key joins the list `check_config` already checks `containers` by.
 - [ ] **Step 2:** Run; they fail.
 - [ ] **Step 3:** Add the key, the check and the rule in `extract`; change the pattern and the data.
-- [ ] **Step 4: Time it.** Every assignment in every body is now a candidate that extraction discards. Build `--release` before and after this task's change and time `montjoie -C <the main checkout>/target/corpora/django --store <a new file under this worktree's target/> defs --at 5.1 > /dev/null`, three runs each from a new store; report the medians. If the corpus is not there, report that and do not fetch it. If the median after is more than 1.5 times the median before, stop (DONE_WITH_CONCERNS, with the numbers).
+- [ ] **Step 4: Time it.** Every assignment in every body is now a candidate that extraction discards. Build `--release` before and after this task's change and time `leyline -C <the main checkout>/target/corpora/django --store <a new file under this worktree's target/> defs --at 5.1 > /dev/null`, three runs each from a new store; report the medians. If the corpus is not there, report that and do not fetch it. If the median after is more than 1.5 times the median before, stop (DONE_WITH_CONCERNS, with the numbers).
 - [ ] **Step 5:** The whole suite, with pins by the rule of Global Constraints (here the cause is "a module-level constant inside a statement").
 - [ ] **Step 6:** `docs/json.md`: add constants to the sentence of Task 1, and that an assignment in a class body is never one.
 - [ ] **Step 7: Commit** `lang: a module-level constant inside a statement is a definition`.
@@ -99,9 +99,9 @@
 ### Task 3: The prefixes a name may lose
 
 **Files:**
-- Modify: `crates/montjoie-lang/src/config.rs`, `crates/montjoie-lang/src/rules.rs` (`check_config`), `crates/montjoie-lang/src/names.rs` (or where the crate keeps its name helpers), `crates/montjoie-lang/src/lib.rs` (the export)
+- Modify: `crates/leyline-lang/src/config.rs`, `crates/leyline-lang/src/rules.rs` (`check_config`), `crates/leyline-lang/src/names.rs` (or where the crate keeps its name helpers), `crates/leyline-lang/src/lib.rs` (the export)
 - Modify: `languages/python/language.toml`
-- Test: the same files' tests, `crates/montjoie-lang/tests/names_python.rs`
+- Test: the same files' tests, `crates/leyline-lang/tests/names_python.rs`
 
 **Interfaces:**
 - `LanguageConfig` gains `#[serde(default)] pub name_prefixes: Vec<String>`: what a definition's own name may lose at its front, any number of times, when two names are compared as evidence that one definition carries on another. `check_config` panics on an empty entry with `languages/{name}/language.toml: name_prefixes: a prefix is empty`.
@@ -117,13 +117,13 @@
 ### Task 4: The name as evidence
 
 **Files:**
-- Modify: `crates/montjoie-history/src/matching/referenced.rs`, `crates/montjoie-history/src/params.rs`
-- Modify: `crates/montjoie-history/src/matching/state.rs` only if the round needs an accessor for the language of a definition's file (one exists for `separator`; follow it)
+- Modify: `crates/leyline-history/src/matching/referenced.rs`, `crates/leyline-history/src/params.rs`
+- Modify: `crates/leyline-history/src/matching/state.rs` only if the round needs an accessor for the language of a definition's file (one exists for `separator`; follow it)
 - Modify: `docs/json.md` (where a `guess` is described)
-- Test: the tests of `referenced.rs` and `params.rs`, `crates/montjoie-history/tests/lineage.rs`, any pin that moves
+- Test: the tests of `referenced.rs` and `params.rs`, `crates/leyline-history/tests/lineage.rs`, any pin that moves
 
 **Interfaces:**
-- Consumes: `montjoie_lang::bare_name` (Task 3); `State::pair_score`, `State::free`, `State::same_kind`, `State::link`, as the first round uses them.
+- Consumes: `sorcerer_leyline_lang::bare_name` (Task 3); `State::pair_score`, `State::free`, `State::same_kind`, `State::link`, as the first round uses them.
 - `params.rs`: `pub const NAME_FLOOR: f64 = 0.25;` with a doc comment saying what it guards. It has no tuning variable. `fingerprint()` gains the line `NAME_FLOOR=0x3fd0000000000000` between `WITNESS_SPREAD` and `MAX_FILE_BYTES`. `EVENTS_VERSION` is 6, its comment gaining `6: the last pass ends with a round that links a deleted and a created definition of one name.`
 - `referenced()`: the round of 9.1 and 9.2 runs after every link by votes is made, at every depth, and also when there is no vote (today's early return when `votes` is empty must not skip it). The six rules, as the design numbers them:
   1. neither definition has a link;

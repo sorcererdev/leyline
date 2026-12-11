@@ -5,7 +5,7 @@ a tree and write nothing; none executes the code it reads. They are kept as the
 evidence for that section, not as a model for the engine.
 
 - `families_from_defs.py DEFS.json [MIN_ITEMS] [SHOW]`: from the output of
-  `montjoie defs --json`, the families of equal `tree` and of equal `skeleton` (with
+  `leyline defs --json`, the families of equal `tree` and of equal `skeleton` (with
   members), for test code and other code.
 - `levels_by_ast.py REPO MIN_NODES [SHOW]`: with Python's `ast`, functions that are
   identical, the same but for names, the same but for names and literals, and that share
@@ -23,7 +23,7 @@ Written before any code of the design, and committed first.
 
 - `probe/`: planted copies and decoys, as `make_probe.py` wrote them. The tree is what
   the tests read; nothing in it is meant to run.
-- `expected-families.tsv`: what `montjoie dupes` must give for the probe.
+- `expected-families.tsv`: what `leyline dupes` must give for the probe.
 - `oracle.py TREE LISTING [--names]`: which listed Python functions are the same but for
   names and values, by `ast` and `tokenize`, standard library only. It never imports or
   runs what it reads, and declines (`?`) where the design does not settle the answer.

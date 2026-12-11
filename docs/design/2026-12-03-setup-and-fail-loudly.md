@@ -1,4 +1,4 @@
-# The dependency half fails loudly, and `montjoie setup`
+# The dependency half fails loudly, and `leyline setup`
 
 Status: approved by the owner, 3 December 2026. The plan is `docs/plans/2026-12-03-setup-and-fail-loudly.md`.
 
@@ -23,8 +23,8 @@ chose, among four ways of getting it, a command the user runs once.
 
 ## 2. What was looked at
 
-- **Today**, with no indexer: `montjoie diff 0.27.0 0.28.1` on httpx exits 0; its last
-  line is `Dependencies: python: scip-python was not found; set MONTJOIE_SCIP_PYTHON or
+- **Today**, with no indexer: `leyline diff 0.27.0 0.28.1` on httpx exits 0; its last
+  line is `Dependencies: python: scip-python was not found; set LEYLINE_SCIP_PYTHON or
   put it on PATH.`
 - **A spike** (`spikes/2026-12-setup/`): from the lockfile of the copy the measurements
   used, `npm ci --ignore-scripts` installs 61 packages in about a second with a warm
@@ -40,7 +40,7 @@ chose, among four ways of getting it, a command the user runs once.
    says what to do. It prints no partial report.
 2. Going without the dependency half is a choice the user writes, and the output says
    at its top that it was made.
-3. `montjoie setup`, run once, puts the pinned indexer where the engine finds it.
+3. `leyline setup`, run once, puts the pinned indexer where the engine finds it.
 4. Nothing but `setup` ever fetches or installs.
 5. What `setup` installs is the version the measurements were taken with, checked.
 
@@ -80,13 +80,13 @@ the command:
 - exits with status 1, like every other failure.
 
 ```console
-$ montjoie diff 0.27.0 0.28.1
-montjoie: the dependency half cannot be had for python at 0.27.0: scip-python is not installed.
-Run `montjoie setup`, or pass --no-deps to compare without it.
+$ leyline diff 0.27.0 0.28.1
+leyline: the dependency half cannot be had for python at 0.27.0: scip-python is not installed.
+Run `leyline setup`, or pass --no-deps to compare without it.
 ```
 
 The second line follows the reason: for a missing `node`, to install Node.js or set
-`MONTJOIE_NODE`; for a budget, the option that raises it; otherwise the reason alone.
+`LEYLINE_NODE`; for a budget, the option that raises it; otherwise the reason alone.
 It always ends with the way to go without: `--no-deps` for `diff`, leaving out
 `--deps` for `show` and `index`.
 
@@ -105,7 +105,7 @@ Two things are not this failure, and stay as they are:
 cannot be run, the message says so and the advice is to correct or unset the
 variable: an explicit override never falls through to another copy. When the variable
 is unset and there is no copy by `setup` nor on `PATH`, the indexer is not installed,
-and the advice is `montjoie setup`.
+and the advice is `leyline setup`.
 
 **Going without, said at the top.** `diff --no-deps` in text begins with
 
@@ -115,7 +115,7 @@ Without the dependency half (--no-deps): changes through a dependency are not lo
 
 and keeps its last line. The JSON is as today (`"status": "skipped"`).
 
-### 6.2 `montjoie setup`
+### 6.2 `leyline setup`
 
 Run anywhere; it needs no repository. For each language that has a setup recipe it
 installs that language's indexer into the user's folder (6.3) and checks it. Today
@@ -128,7 +128,7 @@ key the cached indexes.
 ```toml
 version = "0.6.8"                              # what the installed program must say
 installer = "npm"                              # found on PATH, or by the variable
-installer_env = "MONTJOIE_NPM"
+installer_env = "LEYLINE_NPM"
 args = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
 files = ["package.json", "package-lock.json"]  # written into the folder first
 program = "node_modules/.bin/scip-python"      # the indexer, inside the folder
@@ -165,9 +165,9 @@ elsewhere it says so and installs nothing.
 
 ### 6.3 The user's folder
 
-`$MONTJOIE_HOME` when set. Otherwise the platform's place for a user's caches:
-`~/Library/Caches/montjoie` on macOS, `$XDG_CACHE_HOME/montjoie` or
-`~/.cache/montjoie` elsewhere on Unix. The
+`$LEYLINE_HOME` when set. Otherwise the platform's place for a user's caches:
+`~/Library/Caches/leyline` on macOS, `$XDG_CACHE_HOME/leyline` or
+`~/.cache/leyline` elsewhere on Unix. The
 indexer goes in `indexers/<language>/<indexer>-<version>/` under it. Deleting the
 folder undoes `setup`; the next command that needs the half says to run it again.
 
@@ -175,7 +175,7 @@ folder undoes `setup`; the next command that needs the half says to run it again
 
 In this order:
 
-1. the variable (`MONTJOIE_SCIP_PYTHON`), as today: the explicit override;
+1. the variable (`LEYLINE_SCIP_PYTHON`), as today: the explicit override;
 2. the copy `setup` installed, for the pinned version;
 3. `PATH`, as today.
 
@@ -190,16 +190,16 @@ installed; and each helper, found or not. In `--json`, the same as new keys.
 
 ### 6.6 The standing rule this relaxes
 
-"The engine installs and fetches nothing" becomes: nothing but `montjoie setup` does,
+"The engine installs and fetches nothing" becomes: nothing but `leyline setup` does,
 and `setup` only when the user runs it. `diff`, `index`, `show` and `doctor` never
 install and never reach the network.
 
 ### 6.7 What this touches
 
-- `montjoie-lang`: the registry carries each language's setup recipe and its files.
-- `montjoie-deps`: the order of 6.4; `setup` itself (the folder, the install, the
+- `sorcerer-leyline-lang`: the registry carries each language's setup recipe and its files.
+- `sorcerer-leyline-deps`: the order of 6.4; `setup` itself (the folder, the install, the
   check); the reasons' advice.
-- `montjoie-cli`: the `setup` command; the failure of 6.1 in `diff`, `index --deps`,
+- `sorcerer-leyline`: the `setup` command; the failure of 6.1 in `diff`, `index --deps`,
   `show --deps`; the top line of `diff --no-deps`; `doctor`.
 - `README.md`, `docs/json.md`, `docs/decisions.md`.
 
@@ -208,7 +208,7 @@ install and never reach the network.
 How the indexer is obtained, put to the owner:
 
 1. A better error only.
-2. **`montjoie setup`**, run once. **Chosen by the owner.**
+2. **`leyline setup`**, run once. **Chosen by the owner.**
 3. Fetching on first use: network access nobody asked for.
 4. Shipping the indexer in the binary or the release: 69 MB of someone else's program.
 
@@ -225,7 +225,7 @@ How `setup` installs, the designer's choice:
 There is no corpus measurement: nothing the dependency half computes changes.
 
 - **No indexer anywhere** (the variable unset, `PATH` without it, an empty
-  `MONTJOIE_HOME`): `diff`, `index --deps` and `show --deps` exit 1 with the message of
+  `LEYLINE_HOME`): `diff`, `index --deps` and `show --deps` exit 1 with the message of
   6.1 and an empty standard output, in text and in JSON; `diff --no-deps` exits 0 and
   begins with the line of 6.1; `show` without `--deps`, `defs`, `lineage`, `dupes` are
   as before.
@@ -234,8 +234,8 @@ There is no corpus measurement: nothing the dependency half computes changes.
 - **`setup` with a stand-in installer** (tests need no network): it installs, checks,
   and says `already installed` the second time; a failing installer, a wrong version
   and a missing helper each leave no folder behind.
-- **One real run**, by hand, with `MONTJOIE_HOME` inside this repository's spikes
-  folder (the approved place for this package): `montjoie setup`, then
+- **One real run**, by hand, with `LEYLINE_HOME` inside this repository's spikes
+  folder (the approved place for this package): `leyline setup`, then
   `diff 0.27.0 0.28.1` on httpx with the variable unset gives the bytes the measured
   copy gives.
 - Every existing test passes. The tests that pin "exit 0 and a last line" for a

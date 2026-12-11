@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use montjoie_deps::{Ask, Settled, Unavailable, candidates, config_of, places_at, target};
-use montjoie_history::{Options, Repo};
-use montjoie_store::SqliteDepsStore;
+use sorcerer_leyline_deps::{Ask, Settled, Unavailable, candidates, config_of, places_at, target};
+use sorcerer_leyline_history::{Options, Repo};
+use sorcerer_leyline_store::SqliteDepsStore;
 use serde_json::{Value, json};
 
 fn main() -> ExitCode {
@@ -48,7 +48,7 @@ fn run() -> Result<(), String> {
     let commit = repo.resolve(&arg("--at")?).map_err(|e| err(&e))?;
     let deps_path = SqliteDepsStore::path_beside(&PathBuf::from(arg("--store")?));
     let deps_dir = deps_path.parent().map(PathBuf::from).unwrap_or_default();
-    let language = montjoie_lang::by_name("python").ok_or("no language python")?;
+    let language = sorcerer_leyline_lang::by_name("python").ok_or("no language python")?;
     config_of(language).ok_or("python has no deps config")?;
     let mut store = SqliteDepsStore::open(&deps_path).map_err(|e| err(&e))?;
     let (on_run, on_again) = (|| {}, |_: &str| {});
@@ -56,7 +56,7 @@ fn run() -> Result<(), String> {
         run: false,
         budget: Duration::from_secs(600),
         renames: None,
-        find: &montjoie_deps::find,
+        find: &sorcerer_leyline_deps::find,
         on_run: &on_run,
         on_again: &on_again,
         leave_out: &[],

@@ -18,9 +18,9 @@ design is `docs/design/2026-12-08-two-engine-limits.md`; section numbers below a
 - **A deleted and a created definition of one name are linked as a guess** (part 2): a
   second round at the end of the matcher's last pass, run whether or not any name had a
   vote. The six rules of 9.1 are in `name_round` in
-  `crates/montjoie-history/src/matching/referenced.rs`. The prefixes a name may lose are
+  `crates/leyline-history/src/matching/referenced.rs`. The prefixes a name may lose are
   language data (`name_prefixes`: `_` for Python, none for Haskell), read through
-  `montjoie_lang::bare_name`. `NAME_FLOOR` is 0.25, in the fingerprint; `EVENTS_VERSION`
+  `sorcerer_leyline_lang::bare_name`. `NAME_FLOOR` is 0.25, in the fingerprint; `EVENTS_VERSION`
   is 6, so every store is rebuilt on first use.
 
 ## How it was checked

@@ -12,10 +12,10 @@
 
 ## Global Constraints
 
-- Frozen: everything under `crates/montjoie-history/src/matching/`, `params.rs`, `EVENTS_VERSION`, `languages/*/language.toml`, `tags.scm`, `likeness.toml`, `tests.toml`, `deps.toml`. No existing hash moves (`crates/montjoie-lang/tests/pinned_hashes.rs`), `meaning` hashes included.
+- Frozen: everything under `crates/leyline-history/src/matching/`, `params.rs`, `EVENTS_VERSION`, `languages/*/language.toml`, `tags.scm`, `likeness.toml`, `tests.toml`, `deps.toml`. No existing hash moves (`crates/leyline-lang/tests/pinned_hashes.rs`), `meaning` hashes included.
 - `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `doctor` and `setup` write what they write today, text and JSON, byte for byte. `POSITIONS_VERSION` does not move.
-- No language's or indexer's name in any file under `crates/*/src` except `crates/montjoie-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). What is particular to a language comes from `DepsConfig::rules()`: the separator, the alias kinds, the implied members.
-- No test and no builder runs the real indexer, `npm`, `npx` or any installer. Tests use hand-made indexes and the stand-ins of `montjoie-testkit`.
+- No language's or indexer's name in any file under `crates/*/src` except `crates/leyline-lang/src/registry.rs` (`scripts/check-language-neutral.sh` must pass). What is particular to a language comes from `DepsConfig::rules()`: the separator, the alias kinds, the implied members.
+- No test and no builder runs the real indexer, `npm`, `npx` or any installer. Tests use hand-made indexes and the stand-ins of `sorcerer-leyline-testkit`.
 - An output never holds an absolute path. Every address, path and text from a repository goes through `render::clean` in text output.
 - Limits: 50 remainder items and 50 directories unless `--all`. A place's `why` is one of five strings, exactly: `unresolved`, `turned away`, `no definition read`, `on no name`, `file not covered`.
 - An address **without ordinals** is the address with every `#<digits>` removed. The **target** of a command is every definition whose address without ordinals is that of the definition the argument names. Every address `users`, `uses` and `reach` write is without ordinals, sorted, each once; the other four commands write addresses as `diff` and `lineage` do.
@@ -35,8 +35,8 @@
 ### Task 1: The graph keeps where every name is
 
 **Files:**
-- Modify: `crates/montjoie-deps/src/graph.rs`
-- Test: `crates/montjoie-deps/tests/graph.rs`
+- Modify: `crates/leyline-deps/src/graph.rs`
+- Test: `crates/leyline-deps/tests/graph.rs`
 
 **Interfaces:**
 - `DefNames` gains, beside what it has:
@@ -51,7 +51,7 @@
   - `a_name_turned_away_is_recorded`: the case of the existing distrust test; its range is in `turned_away`, and an unresolved name the index says nothing of is not.
   - `a_module_s_symbol_is_recorded_whatever_it_became`: one given a file, one given none (`Use::Outside`).
   - `an_occurrence_on_no_name_is_listed`: a position at a range that is no name; `on_no_name` holds it and `off_leaf` counts it once.
-- [ ] **Step 2: Run them; they fail** (`cargo test -p montjoie-deps --test graph`).
+- [ ] **Step 2: Run them; they fail** (`cargo test -p sorcerer-leyline-deps --test graph`).
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: The task's checks** (Global Constraints).
 - [ ] **Step 5: Commit** (`deps: the graph keeps where each name is and why it was not settled`).
@@ -59,9 +59,9 @@
 ### Task 2: The table the questions read
 
 **Files:**
-- Create: `crates/montjoie-deps/src/places.rs`
-- Modify: `crates/montjoie-deps/src/lib.rs`
-- Test: `crates/montjoie-deps/tests/places.rs`
+- Create: `crates/leyline-deps/src/places.rs`
+- Modify: `crates/leyline-deps/src/lib.rs`
+- Test: `crates/leyline-deps/tests/places.rs`
 
 **Interfaces:**
 - Consumes: Task 1's fields; `ParsedFile::names`, `alias_groups`, `owner_of`, `source`.
@@ -135,9 +135,9 @@ impl Places {
 ### Task 3: `users`: the three lists
 
 **Files:**
-- Create: `crates/montjoie-deps/src/lists.rs`
-- Modify: `crates/montjoie-deps/src/lib.rs`
-- Test: `crates/montjoie-deps/tests/lists.rs`
+- Create: `crates/leyline-deps/src/lists.rs`
+- Modify: `crates/leyline-deps/src/lib.rs`
+- Test: `crates/leyline-deps/tests/lists.rs`
 
 **Interfaces:**
 - Consumes: Task 2's `Places`.
@@ -194,8 +194,8 @@ pub fn users(places: &Places, target: &[DefId], inside: &dyn Fn(&str) -> bool) -
 ### Task 4: `uses` and `reach`
 
 **Files:**
-- Modify: `crates/montjoie-deps/src/lists.rs`, `lib.rs`
-- Test: `crates/montjoie-deps/tests/lists.rs`
+- Modify: `crates/leyline-deps/src/lists.rs`, `lib.rs`
+- Test: `crates/leyline-deps/tests/lists.rs`
 
 **Interfaces:**
 - Consumes: Task 3's types and `candidates`.
@@ -231,8 +231,8 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach;
 ### Task 5: The table kept between calls
 
 **Files:**
-- Modify: `crates/montjoie-store/src/deps.rs`, `sqlite_deps.rs`, every other `impl DepsStore` in the workspace; `crates/montjoie-history/src/syntactic.rs`, `repo.rs` (the listing names what it skips); `crates/montjoie-deps/src/tree.rs`, `lib.rs`; `docs/store.md`
-- Test: `crates/montjoie-store/tests/deps.rs`, `crates/montjoie-deps/tests/tree.rs`
+- Modify: `crates/leyline-store/src/deps.rs`, `sqlite_deps.rs`, every other `impl DepsStore` in the workspace; `crates/leyline-history/src/syntactic.rs`, `repo.rs` (the listing names what it skips); `crates/leyline-deps/src/tree.rs`, `lib.rs`; `docs/store.md`
+- Test: `crates/leyline-store/tests/deps.rs`, `crates/leyline-deps/tests/tree.rs`
 
 **Interfaces:**
 - `DEPS_SCHEMA_VERSION` is 3. `DepsStore` gains `fn places(&self, key: &DepsKey, derived: &[u8; 32]) -> Result<Option<Vec<u8>>, StoreError>` and `fn put_places(&mut self, key: &DepsKey, derived: &[u8; 32], bytes: &[u8]) -> Result<(), StoreError>`: one entry a key, the last written kept.
@@ -265,9 +265,9 @@ pub fn places_at<D: DepsStore>(repo: &Repo, deps: &mut D, dir: &Path, commit: &C
 ### Task 6: The answer, and `users`, `uses`, `reach`
 
 **Files:**
-- Create: `crates/montjoie-cli/src/answer.rs`, `crates/montjoie-cli/src/question.rs`
-- Modify: `crates/montjoie-cli/src/main.rs`, `deps.rs`, `show.rs` (the target's resolution, shared); `docs/json.md`, `README.md`
-- Test: `crates/montjoie-cli/tests/questions.rs`, `common/mod.rs`; `crates/montjoie-cli/tests/questions_corpus.rs`
+- Create: `crates/leyline-cli/src/answer.rs`, `crates/leyline-cli/src/question.rs`
+- Modify: `crates/leyline-cli/src/main.rs`, `deps.rs`, `show.rs` (the target's resolution, shared); `docs/json.md`, `README.md`
+- Test: `crates/leyline-cli/tests/questions.rs`, `common/mod.rs`; `crates/leyline-cli/tests/questions_corpus.rs`
 
 **Interfaces:**
 - Consumes: `places_at`, `users`, `uses`, `reach`, `target`.
@@ -276,14 +276,14 @@ pub fn places_at<D: DepsStore>(repo: &Repo, deps: &mut D, dir: &Path, commit: &C
 **The commands:**
 
 ```
-montjoie users TARGET [PATH] [--at REV] [--json] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
-montjoie uses  TARGET        [--at REV] [--json] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
-montjoie reach A B           [--at REV] [--json] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
+leyline users TARGET [PATH] [--at REV] [--json] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
+leyline uses  TARGET        [--at REV] [--json] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
+leyline reach A B           [--at REV] [--json] [--all] [--remainder] [--fresh] [--indexer-budget SECONDS]
 ```
 
 - The half is needed and the indexer runs when nothing is stored, as for `diff`; a half that cannot be had fails the command through `cannot_be_had`, whose advice then names no way to go without.
-- `TARGET` is an address or a name, resolved as `show` resolves them (its first two tiers; never a hex prefix), among the definitions of the tables of every language that has an indexer and a file at the revision. None or several: exit 2 with `show`'s messages. A target `show` would find in a language with no indexer: exit 2, `montjoie: {address} is in a language with no indexer; this question needs the dependency half`.
-- `PATH` is read as `dupes` reads its own (`repo_path`, `within`). One that matches no file of a table: exit 2, `montjoie: no file read at {revision as written} matches {path}`.
+- `TARGET` is an address or a name, resolved as `show` resolves them (its first two tiers; never a hex prefix), among the definitions of the tables of every language that has an indexer and a file at the revision. None or several: exit 2 with `show`'s messages. A target `show` would find in a language with no indexer: exit 2, `leyline: {address} is in a language with no indexer; this question needs the dependency half`.
+- `PATH` is read as `dupes` reads its own (`repo_path`, `within`). One that matches no file of a table: exit 2, `leyline: no file read at {revision as written} matches {path}`.
 - JSON. `target`: the address without ordinals; for `reach`, `{a} -> {b}`. `at`: the full commit id. `answer`: for `users` and `uses` the addresses; for `reach`, `{"answer": "yes" or "no", "chain": [addresses, consecutive equal ones once], "reached": n}`. `remainder.items`: `{"in", "line", "text", "why"}`, `in` the address of the place's definition; for `reach`, `count` is `unsettled` and `items` are `named`. `remainder.files` and `by_directory` as 6.3 (the directory that holds the file, `.` at the root; largest first, then by name). `elsewhere.by`: an object keyed by address, `local` and `outside`, in `Lists::elsewhere`'s order. `within`: the path from the root, or `null`. `files_not_covered`: `{"path", "why"}` for each file not covered of the table. `not_covered`: the two strings of 6.3, as written there.
 - `notes`, exact, when they apply: `implied lists the definitions that write the name of the target's container; which of them call it is not known` (`users` of an implied member), `implied lists the members a mention of their container implies; whether it is called is not known` (`uses` with `implied` not empty), `the target's file is not covered by the dependency half` (`target_not_covered`), `only files under {path}` (`users` with a path).
 - Text: the answer, one address a line (`-` alone when empty); then, when `implied` is not empty, a line `implied:` and its addresses indented by two spaces; for `reach`, `yes` and the chain joined by ` -> `, or `no`; with `--remainder`, the places as `{in}:{line}  {text}  {why}`, all of them with `--all`, else 50 and a line `… {n} more (--all)`; then the status line, last:
@@ -309,18 +309,18 @@ montjoie reach A B           [--at REV] [--json] [--all] [--remainder] [--fresh]
 ### Task 7: `changed`, `changes`, `origin`, `copies`
 
 **Files:**
-- Create: `crates/montjoie-cli/src/history_questions.rs`
-- Modify: `crates/montjoie-cli/src/main.rs`, `lineage.rs` (what it shares); `docs/json.md`, `README.md`
-- Test: `crates/montjoie-cli/tests/questions.rs`
+- Create: `crates/leyline-cli/src/history_questions.rs`
+- Modify: `crates/leyline-cli/src/main.rs`, `lineage.rs` (what it shares); `docs/json.md`, `README.md`
+- Test: `crates/leyline-cli/tests/questions.rs`
 
 **Interfaces:**
 - Consumes: Task 6's `Answer` and `status_line`; `semantic_diff`, `defs_at`, `events_at`, `language_files`.
 
 ```
-montjoie changed A B [PATH] [--json]
-montjoie changes TARGET [--since REV] [--at REV] [--json]
-montjoie origin  TARGET [--at REV] [--json]
-montjoie copies  TARGET [--at REV] [--json]
+leyline changed A B [PATH] [--json]
+leyline changes TARGET [--since REV] [--at REV] [--json]
+leyline origin  TARGET [--at REV] [--json]
+leyline copies  TARGET [--at REV] [--json]
 ```
 
 None of them asks for the dependency half. `TARGET` is resolved as `lineage` resolves it. In all four, `elsewhere` is empty, `implied`, `files_not_covered` and `not_covered` are `[]`, `within` is the path of `changed` or `null`.

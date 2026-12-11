@@ -12,10 +12,10 @@ Alder repos at their 2026-11-14 heads.
   - a TDD loop (test, stub, mutate, survivors), from 12 to 18 October;
   - conjure, steered drafting of a unit's body, from 22 to 24 October;
   - plans, from 25 October to 13 November (the largest theme).
-- **Plans overlap Montjoie.** Plans are Markdown files under `plans/`. They hold claims,
+- **Plans overlap Leyline.** Plans are Markdown files under `plans/`. They hold claims,
   questions and steps, with `@path:Unit` anchors, content fingerprints, ghost blocks,
   branch-scoped sections, and AI errands that run `claude -p`. This is the same ground as
-  Montjoie's plan mode and branch plans.
+  Leyline's plan mode and branch plans.
 - **Languages are data, and tree-sitter is in process.** Languages are defined as data in
   `library/languages/` (elm, haskell, python, rust), with toolchain presets. The
   tree-sitter runtime is linked through `cbits/`, grammars are loaded with `dlopen`, and
@@ -30,7 +30,7 @@ Alder repos at their 2026-11-14 heads.
   - `olifant lsp` runs over stdio only, with one client.
 - **None of the section 32.6 hooks exist.** There is no `olifant model --json`, no element
   ranges, no `modelChanged` or `planPreview` notifications, no `[view]` table, no doctor
-  check for a view server, and no `GraphQuery`. Montjoie is not mentioned anywhere.
+  check for a view server, and no `GraphQuery`. Leyline is not mentioned anywhere.
   `olifant check --json` does exist and gives findings with ranges, without an editor.
 - **Packs:** elm, olifant-dev, python-htmx, python-strangler, rails, redwood, rust-htmx.
   Only four have a `model.toml`. Redwood has one generator, no language adapter and no
@@ -66,9 +66,9 @@ Alder repos at their 2026-11-14 heads.
 - **Same architecture as Durandal.** `alder lsp` does the work, and alder.nvim and
   alder-vscode are thin clients. alder.nvim copied its UI from durandal.nvim, and
   durandal-vscode copied its tooling from alder-vscode.
-- **Reusable for Montjoie:**
+- **Reusable for Leyline:**
   - `alder-ui`: framework-free, light-DOM web components with shadcn-style tokens. It
-    fits Montjoie's panels and chrome, but not the canvas.
+    fits Leyline's panels and chrome, but not the canvas.
   - `GET /_dev/map.json` and `alder routes --json`: a framework model in the same shape as
     `olifant/model`.
   - Conventions: the "footer shows the real command" TUI pattern, `--json` on everything,
@@ -81,7 +81,7 @@ Alder repos at their 2026-11-14 heads.
 | §2 "Not a VS Code extension" | The family now ships VS Code clients for everything. A webview panel can host the city |
 | §32.1–32.2 "Durandal is Neovim" | Neovim and VS Code have parity. The bridge would be needed twice |
 | §32.1 Olifant parses through the ast-grep CLI | tree-sitter is linked in process; grammars and `tags.scm` could be shared |
-| §16.4, §32.4 `.montjoie/` plans and branch plans | Olifant's `plans/*.md` covers this. Montjoie should draw Olifant plans, not define its own format |
+| §16.4, §32.4 `.leyline/` plans and branch plans | Olifant's `plans/*.md` covers this. Leyline should draw Olifant plans, not define its own format |
 | §32.4 TypeScript third, through Redwood | There is no TypeScript language or model in Olifant |
 | §33 Olifant's tallest buildings, file counts, model relations | `Lsp.hs` 2.5k, `Cli.hs` 1.6k, `Server/Conjure.hs` 1.6k; 218 `.hs` files; olifant-dev declares only `covers` |
 | §32.6 hooks | None started |

@@ -209,7 +209,7 @@ what it costs if wrong.
   `oracle-on-probe.txt`). The oracle as it judged has the SHA-256
   `51b7bff8cb598dd9cd4f9c3f375b298b386ab22b5bc77596fc6c181768427b6a`.
 - The tests that write what the oracle reads: `list_module_references` and
-  `second_project_report` in `crates/montjoie-cli/tests/deps_corpus.rs`; the probe with
+  `second_project_report` in `crates/leyline-cli/tests/deps_corpus.rs`; the probe with
   the real indexer is `the_module_probe_gives_every_row_its_file` there.
 - The reader's labels for httpx's 30 undecided references:
   `docs/measurements/2026-11-18-module-files/httpx-undecided-labels.tsv`. The Django
