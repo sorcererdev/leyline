@@ -285,6 +285,35 @@ on one file (three defects found on Django 5.1).
   histories every event is the same before and after.
 - The result: `docs/plans/2026-12-10-rename-to-leyline-outcome.md`.
 
+## After the CI fixes, 11 December 2026
+
+CI had been red since 3 December, for three causes. None was a fault in the engine, and
+the engine's code did not change.
+
+- **The time bound on finding near-duplicates is 10 s, not 3 s.** A debug build on the
+  CI machine takes 3 to 4 s for the 3,500 units; scoring every pair would take about
+  14 s there, so the bound still catches that method on CI. On a fast machine it no
+  longer does. The sibling test already had 10 s.
+- **The dependency tests read the store's entry through a function that exists only for
+  tests** (`testing::stored_positions`). The entry itself stays private to its crate.
+  Fifteen of the 23 tests with the real indexer had decoded the stored bytes as raw
+  positions, which they stopped being when the store began to remember failed runs.
+- **"Reach stops at a module" is tested on a planted package, with the real indexer.**
+  httpx no longer has a case: its one function used by a module that is itself used was
+  an accident. `httpx/__init__.py` holds `try: from ._main import main` and, under
+  `except ImportError:`, a fallback `def main()`. The indexer gives the fallback's name
+  the imported function's identity, so while the fallback was module code the module
+  counted as a user. Since a definition inside a `try` is a definition (8 December),
+  the fallback is one of its own and the edge is gone, rightly. On httpx that change
+  lost this one edge and gained three true ones (5,012 to 5,014). The httpx test keeps
+  its other five cases and takes the sixth if a corpus ever has one.
+- **Known, not fixed: a name re-exported through a package's `__init__` by a plain
+  import is not followed.** The eleven calls of `httpx.main` in httpx's tests are not
+  seen as uses of `httpx/_main.py:main`, before or after 8 December. Not measured on
+  the other corpora. It needs a design of its own.
+- The tests with the real indexer are ignored by default and no builder runs them, so
+  for a week only CI saw them fail. They now number 24.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
