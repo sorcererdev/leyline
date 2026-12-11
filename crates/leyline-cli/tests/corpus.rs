@@ -2226,6 +2226,11 @@ fn an_output_directory_outside_target_is_refused() {
 #[test]
 #[ignore]
 fn list_new_links() {
+    // A tool run by hand: it does nothing, and says so, when LEYLINE_BASE_BIN is not set.
+    if std::env::var_os("LEYLINE_BASE_BIN").is_none() {
+        eprintln!("list_new_links: nothing done; it runs when LEYLINE_BASE_BIN is set");
+        return;
+    }
     let base_bin = PathBuf::from(
         std::env::var_os("LEYLINE_BASE_BIN").expect("LEYLINE_BASE_BIN: the base leyline binary"),
     );
