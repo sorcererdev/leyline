@@ -2174,6 +2174,85 @@ fn a_module_is_reached_but_its_users_are_not_through_it() {
     assert_eq!(reach(&used_by, &|d| d == 1, 1), BTreeSet::from([2]));
 }
 
+/// A package in which a function is used by a module, and that module by a function of
+/// another module, with the real indexer: an edit of the function lists the module it
+/// is used by under `through_dependency`, and not the module's user. Reach stops at a
+/// module (design 8.5); httpx at the pinned commit has no such case.
+#[test]
+#[ignore]
+fn an_edit_reaches_a_module_but_not_its_users() {
+    let _lock = heavy();
+    let Some(found) = indexer("an_edit_reaches_a_module_but_not_its_users") else {
+        return;
+    };
+    let root = work("module-reach-tree");
+    for (path, text) in [
+        ("one/__init__.py", ""),
+        ("one/a.py", "def f():\n    return 1\n"),
+        ("one/b.py", "from one.a import f\n\nf()\n"),
+        (
+            "one/c.py",
+            "from one import b\n\n\ndef g():\n    return b\n",
+        ),
+    ] {
+        let at = root.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    let p = probe_repo(&root, &[], "module-reach", &[], &found);
+    let g = &p.half.graph;
+    let is_module = |d: DefId| g.defs[d as usize].index == 0;
+    let address = |d: DefId| g.defs[d as usize].address.clone();
+    let f = g.id("one/a.py:f").expect("one/a.py:f");
+    let b = g.id("one/b.py").expect("one/b.py");
+    let c_g = g.id("one/c.py:g").expect("one/c.py:g");
+    let users_of = |d: DefId| -> BTreeSet<String> {
+        g.used_by[d as usize].iter().map(|&u| address(u)).collect()
+    };
+    assert!(
+        is_module(b) && g.used_by[f as usize].contains(&b),
+        "one/a.py:f is not used by the module one/b.py: used by {:?}",
+        users_of(f)
+    );
+    assert!(
+        g.used_by[b as usize].contains(&c_g),
+        "one/c.py:g is not among the users of one/b.py: {:?}",
+        users_of(b)
+    );
+    let reached = reach(&g.used_by, &is_module, f);
+    assert_eq!(
+        reached,
+        BTreeSet::from([b]),
+        "reach of one/a.py:f stopping at modules: {:?}",
+        reached.iter().map(|&d| address(d)).collect::<Vec<_>>()
+    );
+    let beyond = reach(&g.used_by, &|_| false, f);
+    assert!(
+        beyond.contains(&c_g),
+        "without stopping at modules, one/a.py:f reaches only {:?}",
+        beyond.iter().map(|&d| address(d)).collect::<Vec<_>>()
+    );
+    let dir = p.tree.parent().unwrap().to_path_buf();
+    let store = dir.join("s.db");
+    let before = git(&p.tree, &["rev-parse", "HEAD"]);
+    std::fs::write(p.tree.join("one/a.py"), "def f():\n    return 2\n").unwrap();
+    let after = commit_all(&p.tree, "edit one/a.py:f");
+    let v = mj_json(&p.tree, &store, &["diff", &before, &after, "--json"]);
+    assert_ok(&v["dependency_half"]["languages"]);
+    assert_eq!(
+        changed(&v),
+        BTreeSet::from(["one/a.py:f".to_string()]),
+        "changed: {}",
+        v["changed"]
+    );
+    assert_eq!(
+        affected(&v),
+        BTreeSet::from(["one/b.py".to_string()]),
+        "through a dependency: {}",
+        v["through_dependency"]
+    );
+}
+
 #[test]
 #[ignore]
 fn httpx_edit_changes_exactly_its_reach() {
@@ -2205,8 +2284,11 @@ fn httpx_edit_changes_exactly_its_reach() {
                 .map(|l| (d, l))
         })
         .collect();
-    // The first five; then the first used by a module that is itself used, where the
-    // module's users are not reached through it.
+    // The first five; then, if there is one, the first used by a module that is itself
+    // used, where the module's users are not reached through it. httpx at the pinned
+    // commit has none: its one module-level user was the name of a fallback definition
+    // (`def main()` under `except ImportError:`), which is a definition of its own.
+    // `an_edit_reaches_a_module_but_not_its_users` plants the case.
     let mut cases: Vec<(DefId, Range<usize>)> =
         editable.iter().take(PROPERTY_CASES).cloned().collect();
     assert_eq!(cases.len(), PROPERTY_CASES, "too few functions to edit");
@@ -2217,9 +2299,10 @@ fn httpx_edit_changes_exactly_its_reach() {
                 .iter()
                 .any(|&m| is_module(m) && g.used_by[m as usize].iter().any(|&u| u != m))
         })
-        .cloned()
-        .expect("a function with a literal, used by a module that is itself used");
-    if !cases.contains(&through_module) {
+        .cloned();
+    if let Some(through_module) = through_module
+        && !cases.contains(&through_module)
+    {
         cases.push(through_module);
     }
     let dir = work("edit");
