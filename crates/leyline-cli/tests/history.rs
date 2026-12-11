@@ -1,4 +1,4 @@
-//! Scripted histories through `montjoie index` and `montjoie lineage`, with golden output.
+//! Scripted histories through `leyline index` and `leyline lineage`, with golden output.
 
 mod common;
 
@@ -461,10 +461,10 @@ fn a_shallow_clone_says_so() {
         clone.to_str().unwrap(),
     ]);
     let home = common::empty_home();
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    let mut cmd = Command::cargo_bin("leyline").unwrap();
     let store = dest.path().join("s.db");
     let out = cmd
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(&clone)
         .arg("--store")
@@ -487,9 +487,9 @@ fn a_shallow_clone_says_so() {
             &ids[3][..7]
         )
     );
-    let idx = Command::cargo_bin("montjoie")
+    let idx = Command::cargo_bin("leyline")
         .unwrap()
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(&clone)
         .arg("--store")
@@ -512,9 +512,9 @@ fn a_shallow_clone_says_so() {
         "--unshallow",
     ]);
     let lineage = |store: &std::path::Path| {
-        let out = Command::cargo_bin("montjoie")
+        let out = Command::cargo_bin("leyline")
             .unwrap()
-            .env("MONTJOIE_HOME", home.path())
+            .env("LEYLINE_HOME", home.path())
             .arg("-C")
             .arg(&clone)
             .arg("--store")
@@ -532,7 +532,7 @@ fn a_shallow_clone_says_so() {
     let (stdout, stderr) = lineage(&store);
     assert_eq!(
         stderr,
-        "montjoie: the history is deeper than when it was indexed (a shallow clone was \
+        "leyline: the history is deeper than when it was indexed (a shallow clone was \
          deepened); the stored lineages were cleared and computed again\n\
          indexed history: 4 commits (4 processed, 0 already done), 5 events\n"
     );
@@ -817,7 +817,7 @@ fn the_readme_lineage_example_is_real_output() {
     let readme =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
     let block = format!(
-        "$ montjoie lineage cancel_invoice\n{}{}```",
+        "$ leyline lineage cancel_invoice\n{}{}```",
         out.stderr, out.stdout
     );
     assert!(
@@ -1108,7 +1108,7 @@ fn diff_with_an_unknown_revision_exits_1() {
         let dir = tempfile::tempdir().unwrap();
         let out = run_in(&dir.path().join("s.db"), &r, &args, 1);
         assert_eq!(out.stdout, "");
-        assert_eq!(out.stderr, format!("montjoie: unknown revision: {named}\n"));
+        assert_eq!(out.stderr, format!("leyline: unknown revision: {named}\n"));
     }
 }
 
@@ -1131,7 +1131,7 @@ fn the_readme_diff_example_is_real_output() {
     let readme =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
     let block = format!(
-        "$ montjoie diff HEAD~1 --no-deps\n{}{}```",
+        "$ leyline diff HEAD~1 --no-deps\n{}{}```",
         out.stderr, out.stdout
     );
     assert!(
@@ -1231,7 +1231,7 @@ fn copies_repo() -> TestRepo {
     r
 }
 
-/// `montjoie dupes --level identical` and `args`.
+/// `leyline dupes --level identical` and `args`.
 fn identical(r: &TestRepo, args: &[&str]) -> String {
     let mut all = vec!["dupes", "--level", "identical"];
     all.extend_from_slice(args);
@@ -1369,7 +1369,7 @@ fn the_path_filter_keeps_groups_touching_it() {
     );
     assert!(
         none.stderr
-            .contains("montjoie: no indexed file matches nowhere\n"),
+            .contains("leyline: no indexed file matches nowhere\n"),
         "{}",
         none.stderr
     );
@@ -1723,7 +1723,7 @@ fn dupes_over_the_file_budget_fails_naming_the_file() {
     assert_eq!(out.stdout, "");
     assert!(
         out.stderr
-            .contains("montjoie: src/east.py took longer than 0.000000001 s to analyse"),
+            .contains("leyline: src/east.py took longer than 0.000000001 s to analyse"),
         "{}",
         out.stderr
     );
@@ -1750,7 +1750,7 @@ fn the_readme_dupes_example_is_real_output() {
     let out = run(&r, &["dupes"]);
     let readme =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
-    let block = format!("$ montjoie dupes\n{}{}```", out.stderr, out.stdout);
+    let block = format!("$ leyline dupes\n{}{}```", out.stderr, out.stdout);
     assert!(
         readme.contains(&block),
         "README is stale; real output:\n{block}"

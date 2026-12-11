@@ -1,4 +1,4 @@
-//! `montjoie setup` in the library: installing a language's indexer into the user's
+//! `leyline setup` in the library: installing a language's indexer into the user's
 //! folder, and proving the copy before it takes its final name (design 6.2).
 //!
 //! Only a folder under its final name ([`copy_dir`]) is ever looked in. A copy is made

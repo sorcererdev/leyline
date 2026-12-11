@@ -23,10 +23,10 @@ use common::corpora::{
 /// How many Olifant files ormolu may reject before the formatter test fails.
 const MAX_ORMOLU_REJECTED: usize = 5;
 
-/// `montjoie defs --json --at <commit>` on `repo` with the store at `store`; stdout bytes.
+/// `leyline defs --json --at <commit>` on `repo` with the store at `store`; stdout bytes.
 fn defs_json(repo: &Path, store: &Path, commit: &str, threads: u32) -> Vec<u8> {
-    let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
-        .env("MONTJOIE_HOME", corpus_home())
+    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
+        .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
         .arg("--store")
@@ -34,10 +34,10 @@ fn defs_json(repo: &Path, store: &Path, commit: &str, threads: u32) -> Vec<u8> {
         .args(["defs", "--json", "--at", commit])
         .env("RAYON_NUM_THREADS", threads.to_string())
         .output()
-        .expect("run montjoie");
+        .expect("run leyline");
     assert!(
         out.status.success(),
-        "montjoie defs failed: {}",
+        "leyline defs failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     out.stdout
@@ -387,11 +387,11 @@ const CORPORA: [(&str, &str); 2] = [("httpx", HTTPX_COMMIT), ("olifant", OLIFANT
 /// How many definitions the determinism and timing tests read lineages for.
 const SAMPLE: usize = 50;
 
-/// `montjoie -C <repo> --store <store> <args>` with `threads` worker threads and no
+/// `leyline -C <repo> --store <store> <args>` with `threads` worker threads and no
 /// indexer found: whether it succeeded, stdout, and stderr.
 fn mj_status(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> (bool, Vec<u8>, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
-        .env("MONTJOIE_HOME", corpus_home())
+    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
+        .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
         .arg("--store")
@@ -399,11 +399,11 @@ fn mj_status(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> (bool, V
         .args(args)
         .env("RAYON_NUM_THREADS", threads.to_string())
         .env(
-            "MONTJOIE_SCIP_PYTHON",
-            "/nonexistent/montjoie-tests/scip-python",
+            "LEYLINE_SCIP_PYTHON",
+            "/nonexistent/leyline-tests/scip-python",
         )
         .output()
-        .expect("run montjoie");
+        .expect("run leyline");
     (
         out.status.success(),
         out.stdout,
@@ -414,7 +414,7 @@ fn mj_status(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> (bool, V
 /// [`mj_status`], expecting success; stdout.
 fn mj(repo: &Path, store: &Path, threads: u32, args: &[&str]) -> Vec<u8> {
     let (ok, stdout, stderr) = mj_status(repo, store, threads, args);
-    assert!(ok, "montjoie {args:?} failed: {stderr}");
+    assert!(ok, "leyline {args:?} failed: {stderr}");
     stdout
 }
 
@@ -536,24 +536,24 @@ fn toml_string(value: &str) -> Option<String> {
 
 /// The facts of `<corpus>-lineage-facts.toml`, in file order, followed by those of
 /// `<corpus>-lineage-facts-heldout.toml` when that file exists: in `tests/corpus-expected`,
-/// or in the directory `MONTJOIE_HELDOUT_DIR` names if that is set. The first file is
+/// or in the directory `LEYLINE_HELDOUT_DIR` names if that is set. The first file is
 /// required unless `FACT_COUNTS` gives the corpus 0 tuning facts (montjoie). A corpus
-/// that `MONTJOIE_FACTS_CORPUS` names must have a fact file.
+/// that `LEYLINE_FACTS_CORPUS` names must have a fact file.
 fn read_facts(corpus: &str) -> Vec<Fact> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
-    let heldout_dir = std::env::var_os("MONTJOIE_HELDOUT_DIR")
+    let heldout_dir = std::env::var_os("LEYLINE_HELDOUT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.clone());
     let (_, in_tune, _) = FACT_COUNTS
         .into_iter()
         .find(|c| c.0 == corpus)
         .unwrap_or_else(|| panic!("{corpus} is not a corpus of FACT_COUNTS"));
-    let named = std::env::var("MONTJOIE_FACTS_CORPUS").is_ok_and(|n| n == corpus);
+    let named = std::env::var("LEYLINE_FACTS_CORPUS").is_ok_and(|n| n == corpus);
     read_facts_in(corpus, in_tune, named, &dir, &heldout_dir)
 }
 
 /// [`read_facts`] with its inputs given: the corpus's tuning count, whether
-/// `MONTJOIE_FACTS_CORPUS` names it, and the two directories.
+/// `LEYLINE_FACTS_CORPUS` names it, and the two directories.
 fn read_facts_in(
     corpus: &str,
     in_tune: usize,
@@ -568,7 +568,7 @@ fn read_facts_in(
     let heldout = heldout.exists().then_some(heldout.as_path());
     assert!(
         !named || first.is_some() || heldout.is_some(),
-        "{corpus}: MONTJOIE_FACTS_CORPUS names it, but it has no fact file in {} or {}",
+        "{corpus}: LEYLINE_FACTS_CORPUS names it, but it has no fact file in {} or {}",
         dir.display(),
         heldout_dir.display()
     );
@@ -1282,7 +1282,7 @@ fn a_missing_first_file_fails_for_a_corpus_with_tuning_facts() {
 }
 
 /// A corpus with no tuning facts reads without a first file, and with no file at all
-/// has no facts, unless `MONTJOIE_FACTS_CORPUS` names it.
+/// has no facts, unless `LEYLINE_FACTS_CORPUS` names it.
 #[test]
 fn a_corpus_with_no_tuning_facts_needs_no_first_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -1293,7 +1293,7 @@ fn a_corpus_with_no_tuning_facts_needs_no_first_file() {
 }
 
 #[test]
-#[should_panic(expected = "x: MONTJOIE_FACTS_CORPUS names it, but it has no fact file")]
+#[should_panic(expected = "x: LEYLINE_FACTS_CORPUS names it, but it has no fact file")]
 fn a_named_corpus_with_no_fact_file_fails() {
     let dir = tempfile::tempdir().unwrap();
     read_facts_in("x", 0, true, dir.path(), dir.path());
@@ -1317,23 +1317,23 @@ fn fact_line(f: &Fact) -> String {
 }
 
 /// The facts per corpus: (corpus, tune facts, held-out facts). A count of 0 means no
-/// file of that set is expected: montjoie has no tuning file. Per corpus the acceptance
+/// file of that set is expected: leyline has no tuning file. Per corpus the acceptance
 /// bar is at least 90 percent of the held-out facts correct: httpx 36 of 40, Olifant 36
-/// of 39, so it is met; montjoie 29 of 33, one short of its 30 (the four are pinned below
+/// of 39, so it is met; leyline 29 of 33, one short of its 30 (the four are pinned below
 /// and the outcome of Rust, step one, gives the cause of each).
 const FACT_COUNTS: [(&str, usize, usize); 3] =
     [("httpx", 30, 40), ("olifant", 32, 39), ("montjoie", 0, 33)];
 
 /// The entries of `FACT_COUNTS` the facts tests run on: all, or with
-/// `MONTJOIE_FACTS_CORPUS=<name>` that corpus's only.
+/// `LEYLINE_FACTS_CORPUS=<name>` that corpus's only.
 fn fact_corpora() -> Vec<(&'static str, usize, usize)> {
-    match std::env::var("MONTJOIE_FACTS_CORPUS") {
+    match std::env::var("LEYLINE_FACTS_CORPUS") {
         Err(_) => FACT_COUNTS.to_vec(),
         Ok(name) => {
             let chosen: Vec<_> = FACT_COUNTS.into_iter().filter(|c| c.0 == name).collect();
             assert!(
                 !chosen.is_empty(),
-                "MONTJOIE_FACTS_CORPUS is the name of a corpus of FACT_COUNTS, not `{name}`"
+                "LEYLINE_FACTS_CORPUS is the name of a corpus of FACT_COUNTS, not `{name}`"
             );
             chosen
         }
@@ -1458,20 +1458,20 @@ fn tally(outcomes: &[Outcome]) -> String {
 /// one line per corpus and set, and for the held-out set one per kind of fact. Changing
 /// what is pinned is the owner's decision.
 ///
-/// All sets by default; `MONTJOIE_FACTS=tune` (or `held-out`) checks one only. All
-/// corpora by default; `MONTJOIE_FACTS_CORPUS=montjoie` (or another) checks one only.
-/// `MONTJOIE_FACTS_REPORT=1` prints every line and asserts nothing about pins or
+/// All sets by default; `LEYLINE_FACTS=tune` (or `held-out`) checks one only. All
+/// corpora by default; `LEYLINE_FACTS_CORPUS=leyline` (or another) checks one only.
+/// `LEYLINE_FACTS_REPORT=1` prints every line and asserts nothing about pins or
 /// counts: it is for judging another engine against the same facts.
 #[test]
 #[ignore]
 fn labelled_facts_hold() {
-    let sets: &[&str] = match std::env::var("MONTJOIE_FACTS").as_deref() {
+    let sets: &[&str] = match std::env::var("LEYLINE_FACTS").as_deref() {
         Ok("tune") => &["tune"],
         Ok("held-out") => &["held-out"],
         Err(_) => &["held-out", "tune"],
-        Ok(other) => panic!("MONTJOIE_FACTS is `tune` or `held-out`, not `{other}`"),
+        Ok(other) => panic!("LEYLINE_FACTS is `tune` or `held-out`, not `{other}`"),
     };
-    let report = std::env::var_os("MONTJOIE_FACTS_REPORT").is_some_and(|v| v == "1");
+    let report = std::env::var_os("LEYLINE_FACTS_REPORT").is_some_and(|v| v == "1");
     let mut failures = Vec::new();
     let mut summary = Vec::new();
     for (name, in_tune, in_heldout) in fact_corpora() {
@@ -1591,7 +1591,7 @@ fn labelled_facts_hold() {
 #[ignore]
 fn fresh_facts_are_well_formed() {
     // The committed copies must be the frozen ones (skipped when another directory is used).
-    if std::env::var_os("MONTJOIE_HELDOUT_DIR").is_none() {
+    if std::env::var_os("LEYLINE_HELDOUT_DIR").is_none() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
         let out = Command::new("shasum")
             .args(["-a", "256", "-c", "heldout.sha256"])
@@ -1605,7 +1605,7 @@ fn fresh_facts_are_well_formed() {
         );
     }
     const QUOTA: &str = "24 continues (12 edited, 12 not), 8 created, 8 deleted";
-    // Every corpus with facts (or the one `MONTJOIE_FACTS_CORPUS` names), montjoie's
+    // Every corpus with facts (or the one `LEYLINE_FACTS_CORPUS` names), montjoie's
     // included; not `CORPORA`, which the tests of the other two corpora loop over.
     for (name, in_tune, _) in fact_corpora() {
         let all = read_facts(name);
@@ -1995,7 +1995,7 @@ fn in_tuning_half(commit: &str) -> bool {
 /// environment of this process.
 fn index_with(bin: &Path, repo: &Path, store: &Path, commit: &str) {
     let out = Command::new(bin)
-        .env("MONTJOIE_HOME", corpus_home())
+        .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
         .arg("--store")
@@ -2003,7 +2003,7 @@ fn index_with(bin: &Path, repo: &Path, store: &Path, commit: &str) {
         .args(["index", commit])
         .env("RAYON_NUM_THREADS", "8")
         .output()
-        .expect("run montjoie");
+        .expect("run leyline");
     assert!(
         out.status.success(),
         "{} index failed: {}",
@@ -2227,19 +2227,18 @@ fn an_output_directory_outside_target_is_refused() {
 #[ignore]
 fn list_new_links() {
     let base_bin = PathBuf::from(
-        std::env::var_os("MONTJOIE_BASE_BIN").expect("MONTJOIE_BASE_BIN: the base montjoie binary"),
+        std::env::var_os("LEYLINE_BASE_BIN").expect("LEYLINE_BASE_BIN: the base leyline binary"),
     );
     assert!(base_bin.is_file(), "{} is not a file", base_bin.display());
-    let half = match std::env::var("MONTJOIE_HALF").as_deref() {
+    let half = match std::env::var("LEYLINE_HALF").as_deref() {
         Ok("tune") => "tune",
         Ok("held-out") => "held-out",
-        _ => panic!("MONTJOIE_HALF is `tune` or `held-out`"),
+        _ => panic!("LEYLINE_HALF is `tune` or `held-out`"),
     };
-    let out_dir = target_dir_from_env("MONTJOIE_LINKS_OUT")
-        .expect("MONTJOIE_LINKS_OUT: a directory under target/");
-    let base_dir =
-        target_dir_from_env("MONTJOIE_BASE_STORE_DIR").unwrap_or_else(|| out_dir.clone());
-    let current_bin = Path::new(env!("CARGO_BIN_EXE_montjoie"));
+    let out_dir = target_dir_from_env("LEYLINE_LINKS_OUT")
+        .expect("LEYLINE_LINKS_OUT: a directory under target/");
+    let base_dir = target_dir_from_env("LEYLINE_BASE_STORE_DIR").unwrap_or_else(|| out_dir.clone());
+    let current_bin = Path::new(env!("CARGO_BIN_EXE_leyline"));
     for (name, commit) in CORPORA {
         let repo = corpus(name);
         // The base engine's store is reused when present: `index` is incremental.

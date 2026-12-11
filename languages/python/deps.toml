@@ -6,7 +6,7 @@
 # when set and not empty, is the program's path instead.
 indexer = "scip-python"
 program = "scip-python"
-program_env = "MONTJOIE_SCIP_PYTHON"
+program_env = "LEYLINE_SCIP_PYTHON"
 version_args = ["--version"]
 # The isolation recipe (spike of 17 November, recipe (f)): the program runs in the
 # exported tree with an empty environment plus PATH set to a directory holding only
@@ -55,7 +55,7 @@ implied_members = ["__init__", "__new__"]
 # no Python interpreter is reachable.
 [[helpers]]
 program = "node"
-program_env = "MONTJOIE_NODE"
+program_env = "LEYLINE_NODE"
 
 # Files the engine writes at the root of the export before the indexer runs, with
 # exactly this text (design 8.2). Required: a language that writes nothing says

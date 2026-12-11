@@ -1,18 +1,15 @@
-# Montjoie
+# Leyline
 
 A code navigator for the editor. The codebase is read into a graph of symbols and edges,
 drawn as a zoomable 2.5D city, and kept live as you type. Zoomed all the way out you see
 the stack; zoomed all the way in you are in the editor. The same graph feeds a continuous
 AI reviewer, team plans drawn as ghost buildings, and conventions the city can check.
 
-The name follows [Durandal](https://github.com/sorcererdev/durandal-vscode) (Roland's
-sword) and [Olifant](https://github.com/sorcererdev/olifant) (his horn): a *montjoie* is
-the cairn of stones that marks the road and tells a traveller where they are. The horn
-calls, the sword acts, the cairn shows the way.
+The name: a ley line is a line of power under the land that other things draw on. Leyline is the layer the other tools read from. Its command is `leyline`; its crates are `sorcerer-leyline` and `sorcerer-leyline-*`. Until December 2026 it was called Montjoie.
 
 ## Status
 
-The syntactic layer is built: `montjoie` reads a commit's tree, finds every definition in
+The syntactic layer is built: `leyline` reads a commit's tree, finds every definition in
 each source file, and gives each one an identity based on its content. Fifteen commands exist
 so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`, `uses`, `reach`,
 `changed`, `changes`, `origin`, `copies`, `doctor`, `setup`); the plan below is the longer road.
@@ -20,47 +17,47 @@ so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`, `uses`, `r
 Build:
 
 ```sh
-cargo build --release    # the binary is target/release/montjoie
+cargo build --release    # the binary is target/release/leyline
 ```
 
 The dependency half, what each definition uses and what changed through a dependency
 (`diff`, `index --deps`, `show --deps`, `users`, `uses`, `reach`), needs the language's indexer: for Python,
 `scip-python`, which runs on [Node.js](https://nodejs.org). Install Node.js, then run
-`montjoie setup` once:
+`leyline setup` once:
 
 ```console
-$ montjoie setup
-installing scip-python 0.6.8 into /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
+$ leyline setup
+installing scip-python 0.6.8 into /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
 running npm ci --ignore-scripts --no-audit --no-fund (/usr/bin/npm) in a new folder beside it: npm fetches what its files list, from where its own configuration says
 checking scip-python 0.6.8 on a one-file tree
-scip-python 0.6.8: installed in /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
+scip-python 0.6.8: installed in /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
 ```
 
 `setup` installs each language's indexer at the version the engine was measured with
 into the user's folder, under `indexers/<language>/<indexer>-<version>/`: the folder is
-`$MONTJOIE_HOME` when it is set, else `~/Library/Caches/montjoie` on macOS and
-`$XDG_CACHE_HOME/montjoie` or `~/.cache/montjoie` elsewhere. It fetches from npm, with
+`$LEYLINE_HOME` when it is set, else `~/Library/Caches/leyline` on macOS and
+`$XDG_CACHE_HOME/leyline` or `~/.cache/leyline` elsewhere. It fetches from npm, with
 your own npm configuration, and only when you run it: `npm ci` on a lockfile the binary
 carries, which pins every package with its hash, with no package's scripts run (`npm`
-is found through `MONTJOIE_NPM`, then `PATH`; `node` through `MONTJOIE_NODE`, then
+is found through `LEYLINE_NPM`, then `PATH`; `node` through `LEYLINE_NODE`, then
 `PATH`). It keeps the copy only once it gives the pinned version and, run isolated as
 any other command runs it, indexes a one-file tree into an index that holds that file.
 It needs no repository; run again, it says `already installed` and fetches
 nothing. Deleting the folder undoes it. When it cannot install, it says why on one line
 and exits 1; for a missing program, a second line says what to install or which
-variable to set (`Install node or set MONTJOIE_NODE.`), and for a variable that names
+variable to set (`Install node or set LEYLINE_NODE.`), and for a variable that names
 something that cannot be run, to correct or unset it (`Correct or unset
-MONTJOIE_NODE.`). It runs on Unix systems only.
+LEYLINE_NODE.`). It runs on Unix systems only.
 
 The indexer is found in this order: the path its variable gives (for Python,
-`MONTJOIE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first
+`LEYLINE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first
 on `PATH`. No other command installs or fetches anything: `diff`, `index`, `show`, the
 questions and `doctor` never do, and a command that needs the half and cannot have it fails and says
-to run `montjoie setup`.
+to run `leyline setup`.
 
 List the definitions at a revision (`--at`, default `HEAD`), optionally only those in a
 file or under a directory. The path is read like git reads one: relative to the directory
-you run from (or `-C DIR`), so `montjoie defs .` in `src/` lists `src/`. A path that
+you run from (or `-C DIR`), so `leyline defs .` in `src/` lists `src/`. A path that
 matches no indexed file prints no rows (with `--json`, an empty `definitions` list) and
 says so on stderr.
 
@@ -70,7 +67,7 @@ named `top`, a class with a static method and a nested class, and a function und
 `src/util.py` (the fixture of the CLI tests), the first run indexes the commit:
 
 ```console
-$ montjoie defs src/shop.py
+$ leyline defs src/shop.py
 indexed 2 files (2 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules, 0 ignored
 src/shop.py                 module    5d5c633fe02b
 src/shop.py:LIMIT           constant  9dd08388c23e
@@ -102,7 +99,7 @@ a hex prefix (six or more characters) of its shape or skeleton; anything but exa
 match exits with code 2 and lists the candidates:
 
 ```console
-$ montjoie show src/shop.py:Shop.open
+$ leyline show src/shop.py:Shop.open
 indexed 2 files (2 parsed, 0 cached); skipped 0 large, 0 with non-UTF-8 paths, 0 symlinks, 0 submodules, 0 ignored
 address   src/shop.py:Shop.open
 lineage   -
@@ -132,7 +129,7 @@ then symbols from outside the repository), what it is `used by`, and how many of
 names (outside its import statements) the indexer did not resolve (`names     5, 1 not
 resolved`). Otherwise the line
 after `flags` says why not, as above: the indexer is not installed, or `dependencies: not
-stored for this commit; run montjoie show --deps, or montjoie index --deps REV`. `show`
+stored for this commit; run leyline show --deps, or leyline index --deps REV`. `show`
 never runs the indexer unless `--deps` asks it to (`--indexer-budget SECONDS` as for
 `diff`); with `--deps` it needs the dependency half, and when the half cannot be had it
 fails as `diff` does (below), its advice ending `leave out --deps`. A definition the
@@ -146,7 +143,7 @@ may be missing.`), and for a definition in one of them `uses` and `used by` begi
 `incomplete: the file is not covered by the dependency half`, with what was found under
 it.
 
-`montjoie index [REV...]` indexes the history reachable from the revisions (default
+`leyline index [REV...]` indexes the history reachable from the revisions (default
 `HEAD`) and reports on stderr; a second run finds every commit done. With `--deps` it
 also runs the dependency half (below) for each revision named, not its history, and
 prints one `Dependencies:` line per revision and language, prefixed by the revision as
@@ -161,7 +158,7 @@ dependency file that keeps the end of its error output (`errors-<tree id>.txt`).
 the half of a revision cannot be had, `index --deps` fails as `diff` does (below), at
 the first revision and language that cannot, its advice ending `leave out --deps`; the
 history it indexed stays. `--retry` (with `--deps`) forgets the failures remembered for
-the trees of the revisions named and runs the indexer again. `montjoie lineage
+the trees of the revisions named and runs the indexer again. `leyline lineage
 TARGET` (`--at REV`, `--all`) indexes the history of `REV` and then lists the events in
 the life of one definition, oldest first: the author date in UTC, the commit, and what
 happened. A guessed link, a rename with an edit for instance, ends with `(guess 0.82)`.
@@ -174,7 +171,7 @@ renamed in one commit, then had a local variable renamed (the fixture of the his
 tests, whose clock puts every commit on the same day):
 
 ```console
-$ montjoie lineage cancel_invoice
+$ leyline lineage cancel_invoice
 indexed history: 4 commits (4 processed, 0 already done), 11 events
 lineage cc4708d26927  src/billing/commands.py:cancel_invoice
 2026-01-01  2a6c03b  created as src/invoices/service.py:void_invoice
@@ -184,7 +181,7 @@ lineage cc4708d26927  src/billing/commands.py:cancel_invoice
 2026-01-01  a30de69  identifiers changed: total -> amount
 ```
 
-`montjoie diff A [B]` (`B` defaults to `HEAD`, `--all`) indexes the history reachable
+`leyline diff A [B]` (`B` defaults to `HEAD`, `--all`) indexes the history reachable
 from both revisions and says what differs between them, definition by definition.
 Definitions that share a lineage are paired; what is left is matched between the two
 trees, so a function deleted and later restored counts as unchanged. Each definition
@@ -217,7 +214,7 @@ statements are left out of what is compared (a class that gains a method, or a m
 whose import lines were rewritten, lists none of its users), and a reference to a module
 carries nothing of the module: its own top-level code is reported for the module. To know what each name refers to, the diff runs the
 language's indexer on each end's tree, found as said above (for Python, `scip-python`; its
-helper `node` through `MONTJOIE_NODE` or `PATH`), isolated in an exported copy of the source files (never the
+helper `node` through `LEYLINE_NODE` or `PATH`), isolated in an exported copy of the source files (never the
 project's own indexer configuration), and keeps what it said beside
 the store, so a tree is indexed once. A line on stderr says when it runs; it may take
 tens of seconds, at most `--indexer-budget SECONDS` (600 by default) for each run. When
@@ -228,7 +225,7 @@ then **not covered**: the engine still reads its definitions, but what they use 
 known, and the JSON lists it under `files_not_covered`. So one tree may take up to six
 runs of the budget each, and a `diff` may ask each revision up to twice more (below),
 each ask as many runs again. A run that fails is remembered: the indexer is not run on
-that tree again until `montjoie index --deps --retry REV`, a larger `--indexer-budget`
+that tree again until `leyline index --deps --retry REV`, a larger `--indexer-budget`
 after a run over its budget, a change to the ignore file that changes what is exported,
 or a new version of the indexer. `--retry` does not try again the files already left out
 of a stored result; only deleting the dependency file does. The other sections never
@@ -244,7 +241,7 @@ scip-python on 26d48e0634e6 again without tests/model_enums/tests.py, which is n
 covered at 5.1…`); the JSON gives it the why `left out to match the other revision`.
 Each end is asked again at most twice; when a file still differs then, or such a run
 fails, the diff fails, naming the files not covered at either end (and the reason of the
-run that failed), with the advice `Add them to .montjoie/ignore, or pass --no-deps to
+run that failed), with the advice `Add them to .leyline/ignore, or pass --no-deps to
 compare without it.`
 
 The dependency half is needed for every language that has an indexer and a file at
@@ -254,18 +251,18 @@ budget, a file over the file budget, or the dependency file damaged: it is a cac
 delete it), the diff fails at the first end that cannot, in the order asked: nothing on
 stdout, exit status 1, and on stderr, after the lines that say what was done (the
 history it indexed, any indexer it ran), two lines: what could not be had and why, then
-what to do. For `montjoie diff 0.27.0 0.28.1` with no indexer installed, they are:
+what to do. For `leyline diff 0.27.0 0.28.1` with no indexer installed, they are:
 
 ```text
-montjoie: the dependency half cannot be had for python at 0.27.0: scip-python is not installed.
-Run `montjoie setup`, or pass --no-deps to compare without it.
+leyline: the dependency half cannot be had for python at 0.27.0: scip-python is not installed.
+Run `leyline setup`, or pass --no-deps to compare without it.
 ```
 
 The second line says what would supply the half: `Correct or unset
-MONTJOIE_SCIP_PYTHON` for a variable that names nothing usable, `Install node or set
-MONTJOIE_NODE` for a missing helper, `Raise --indexer-budget` for the budget, `Add them
-to .montjoie/ignore` for files the indexer could not analyse and that could not be left
-out, ``Run `montjoie index --deps --retry 0.27.0` to run it again`` for a failure
+LEYLINE_SCIP_PYTHON` for a variable that names nothing usable, `Install node or set
+LEYLINE_NODE` for a missing helper, `Raise --indexer-budget` for the budget, `Add them
+to .leyline/ignore` for files the indexer could not analyse and that could not be left
+out, ``Run `leyline index --deps --retry 0.27.0` to run it again`` for a failure
 remembered from the last run on that tree; for any other reason it is only the way to go
 without. What was done before the failure stays:
 the indexed history, and the half of an end already kept. A repository with no file of
@@ -278,7 +275,7 @@ updates its caller, moves a function to a new file, and reformats a file (the fi
 the history tests):
 
 ```console
-$ montjoie diff HEAD~1 --no-deps
+$ leyline diff HEAD~1 --no-deps
 indexed history: 2 commits (2 processed, 0 already done), 38 events
 Without the dependency half (--no-deps): changes through a dependency are not looked for.
 Added (5)
@@ -304,7 +301,7 @@ Formatting, comments and docs only: 1 file
 Dependencies: python: --no-deps was given.
 ```
 
-`montjoie dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a
+`leyline dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a
 revision: two or more definitions of the same kind, not modules, the largest at least 20
 items long counting everything inside it. It indexes the history first, then parses the files
 of the revision under the same ignore file and file budget; a file whose parse does not
@@ -350,7 +347,7 @@ changed, one with a string changed, and a 30-statement function copied with thre
 statements added:
 
 ```console
-$ montjoie dupes
+$ leyline dupes
 indexed history: 1 commits (1 processed, 0 already done), 16 events
 Outside tests: 4 families, 8 definitions, 53 lines repeated
 alike, 91% or more: 2 copies, 32 to 35 lines, 32 repeated
@@ -372,10 +369,10 @@ Three commands answer questions about dependencies, from the dependency half of 
 revision (`--at REV`, default `HEAD`), which they need: the indexer runs when nothing is
 stored, and a half that cannot be had fails the command.
 
-- `montjoie users TARGET [PATH]` lists the definitions that use `TARGET`; `PATH` keeps
+- `leyline users TARGET [PATH]` lists the definitions that use `TARGET`; `PATH` keeps
   the files in it or under it, read as `defs` reads it.
-- `montjoie uses TARGET` lists the definitions `TARGET` uses.
-- `montjoie reach A B` says whether `A` reaches `B` through the definitions each uses,
+- `leyline uses TARGET` lists the definitions `TARGET` uses.
+- `leyline reach A B` says whether `A` reaches `B` through the definitions each uses,
   and by which chain.
 
 In `uses` and `reach` a class stands for its members and a module for everything in it.
@@ -395,17 +392,17 @@ The table of names these commands read is kept beside the dependency file, so a 
 question on the same revision runs nothing; `--fresh` builds it again.
 
 ```console
-$ montjoie users src/billing/totals.py:net_total
+$ leyline users src/billing/totals.py:net_total
 src/billing/report.py:summary
 src/billing/service.py:close_invoice
 2 places not settled (--remainder lists them); 1 resolved to other definitions of that name
-$ montjoie users src/billing/totals.py:net_total --remainder
+$ leyline users src/billing/totals.py:net_total --remainder
 src/billing/report.py:summary
 src/billing/service.py:close_invoice
 tests/test_totals.py:test_rounding:12  net_total  unresolved
 tests/test_totals.py:test_zero:20  net_total  unresolved
 2 places not settled (--remainder lists them); 1 resolved to other definitions of that name
-$ montjoie reach src/billing/service.py:close_invoice src/billing/util.py:format_amount
+$ leyline reach src/billing/service.py:close_invoice src/billing/util.py:format_amount
 yes
 src/billing/service.py:close_invoice -> src/billing/totals.py:net_total -> src/billing/util.py:format_amount
 complete
@@ -415,14 +412,14 @@ Four more answer questions about history, in the same shape, from what `diff`,
 `lineage` and `defs` compute; they never need the dependency half. A target is resolved
 as `lineage` resolves it.
 
-- `montjoie changed A B [PATH]` lists the definitions added, removed, changed, reordered
+- `leyline changed A B [PATH]` lists the definitions added, removed, changed, reordered
   or moved from `A` to `B`, each with what it is and how it changed; `PATH` keeps those
   whose file at either revision is in it or under it, and is written from the root.
-- `montjoie changes TARGET [--since REV]` lists the commits that changed `TARGET`, with
+- `leyline changes TARGET [--since REV]` lists the commits that changed `TARGET`, with
   the kinds of change of each; `--since` leaves out those already in `REV`'s history.
-- `montjoie origin TARGET` says where and as what `TARGET` was first created, and each
+- `leyline origin TARGET` says where and as what `TARGET` was first created, and each
   rename and move since.
-- `montjoie copies TARGET` lists the definitions with the same code as `TARGET`, apart
+- `leyline copies TARGET` lists the definitions with the same code as `TARGET`, apart
   from formatting, comments, docstrings and their own names, however small.
 
 A guess is shown with its score and does not make `changed` incomplete; a step of
@@ -431,33 +428,33 @@ left unread makes `changed` and `copies` incomplete (for `copies`, one of the ta
 language).
 
 ```console
-$ montjoie changed HEAD~1 HEAD src/billing
+$ leyline changed HEAD~1 HEAD src/billing
 body_changed  src/billing/commands.py:cancel_invoice
 moved  src/billing/util.py:format_amount (was src/billing/util.py:fmt)
 complete
-$ montjoie origin cancel_invoice
+$ leyline origin cancel_invoice
 2026-01-01  0c1f9a2b3d4e  created at src/invoices/service.py:void_invoice
 2026-01-03  7a8b9c0d1e2f  moved to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)
 2026-01-03  7a8b9c0d1e2f  renamed to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)
 complete
 ```
 
-`montjoie doctor` says what montjoie finds, and creates and changes nothing: the
+`leyline doctor` says what leyline finds, and creates and changes nothing: the
 repository's git directory, the store and the dependency file beside it (each
-`absent`, `schema N`, or `not a Montjoie store`), and for each language whether it has
-an indexer, where it was found and which way (`by MONTJOIE_SCIP_PYTHON`, `installed by
+`absent`, `schema N`, or `not a Leyline store`), and for each language whether it has
+an indexer, where it was found and which way (`by LEYLINE_SCIP_PYTHON`, `installed by
 setup`, `on PATH`) and the version it gives, with `(setup installs V)` when that is not
 the pinned version, or why it was not found; then, indented, whether `setup`'s copy is
 installed and its folder, and each helper, found or not:
 
 ```console
-$ montjoie doctor
+$ leyline doctor
 repository: /home/me/shop/.git
-store: schema 6 (/home/me/shop/.git/montjoie/store.db)
-dependency file: absent (/home/me/shop/.git/montjoie/store.deps.db)
+store: schema 6 (/home/me/shop/.git/leyline/store.db)
+dependency file: absent (/home/me/shop/.git/leyline/store.deps.db)
 haskell: no indexer
-python: scip-python found at /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python (installed by setup), version 0.6.8
-  setup's copy: installed in /home/me/.cache/montjoie/indexers/python/scip-python-0.6.8
+python: scip-python found at /home/me/.cache/leyline/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python (installed by setup), version 0.6.8
+  setup's copy: installed in /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
   node: found at /usr/bin/node
 rust: no indexer
 ```
@@ -471,8 +468,8 @@ names and source text are shown escaped (`\n`, `\t`, `\u{1b}`), so a file name c
 add a line or send an escape sequence to the terminal; JSON carries every string
 exactly.
 
-The store is a cache, safe to delete. It lives at `montjoie/store.db` inside the git
-common directory (`.git/montjoie/store.db`, shared by linked worktrees); `--store PATH`
+The store is a cache, safe to delete. It lives at `leyline/store.db` inside the git
+common directory (`.git/leyline/store.db`, shared by linked worktrees); `--store PATH`
 moves it. [`docs/store.md`](docs/store.md) says what it holds and what makes it rebuild.
 
 ### Known limits
@@ -511,7 +508,7 @@ libraries (tree-sitter's query cursor, and the Haskell grammar's layout scanner)
 
 Each file therefore has a time budget, 10 seconds unless `--file-budget SECONDS` says
 otherwise (`0` is no limit). A file that takes longer fails the command, naming it:
-`montjoie: PATH took longer than 10 s to analyse; add it to .montjoie/ignore, or raise
+`leyline: PATH took longer than 10 s to analyse; add it to .leyline/ignore, or raise
 --file-budget`. A file is never skipped or half analysed for lack of time, so a run either
 gives the same output as on any other machine or fails; files finished before the failure
 stay in the store. The budget interrupts the parse and the tags query from tree-sitter's
@@ -519,9 +516,9 @@ progress callbacks. The query's callback comes after every thousand steps of its
 and on the parentheses above one step can visit every sibling, so there the command
 stops about half a second after the budget runs out (a release build, on 1 MB).
 
-`.montjoie/ignore` at the root of the working tree, or the file `--ignore-file PATH`
+`.leyline/ignore` at the root of the working tree, or the file `--ignore-file PATH`
 names, lists paths to leave out, in gitignore syntax; they are counted as `ignored`.
-`.montjoie/ignore` is read only when it is a regular file (a symbolic link there fails
+`.leyline/ignore` is read only when it is a regular file (a symbolic link there fails
 the command; it is never followed), and no ignore file larger than 1 MB is read. An
 ignored file is not shown to the indexer either, so the dependency half resolves nothing
 through it; changing the ignore file runs the indexer again for the trees where it
@@ -532,5 +529,5 @@ about 1.2 GB before the extractor's per-node records were made smaller, and abou
 since.
 
 - [`docs/PLAN.md`](docs/PLAN.md): the plan, version 2 (2026-10-08). It is the starting
-  point for discussion, not a settled spec. Open questions include whether Montjoie is a
+  point for discussion, not a settled spec. Open questions include whether Leyline is a
   standalone app or an add-on to VS Code, Neovim and other editors.

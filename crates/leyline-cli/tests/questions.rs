@@ -470,7 +470,7 @@ fn users_with_a_path() {
         assert_eq!(
             after_progress(&out),
             format!(
-                "montjoie: no file read at {} matches {}\n",
+                "leyline: no file read at {} matches {}\n",
                 args.get(4).unwrap_or(&"HEAD"),
                 args[2]
             )
@@ -675,11 +675,11 @@ fn the_half_is_needed() {
     let failing = h.failing("cannot read the project");
     let cannot = |reason: &str, advice: &str| {
         format!(
-            "montjoie: the dependency half cannot be had for python at HEAD: {reason}.\n\
+            "leyline: the dependency half cannot be had for python at HEAD: {reason}.\n\
              {advice}\n"
         )
     };
-    let retry = "Run `montjoie index --deps --retry HEAD` to run it again.";
+    let retry = "Run `leyline index --deps --retry HEAD` to run it again.";
     // The second call is told of the failure the first remembered, without running.
     let reasons = [
         "scip-python failed: cannot read the project",
@@ -698,7 +698,7 @@ fn the_half_is_needed() {
     assert_eq!(out.stdout, "");
     assert_eq!(
         after_progress(&out),
-        cannot("scip-python is not installed", "Run `montjoie setup`.")
+        cannot("scip-python is not installed", "Run `leyline setup`.")
     );
 }
 
@@ -729,19 +729,19 @@ fn a_target_that_is_not_one() {
         ),
         (
             &["users", "qq"],
-            "montjoie: q.hs:qq is in a language with no indexer; this question needs the \
+            "leyline: q.hs:qq is in a language with no indexer; this question needs the \
              dependency half\n"
                 .to_string(),
         ),
         (
             &["reach", "b.py:g", "q.hs:qq"],
-            "montjoie: q.hs:qq is in a language with no indexer; this question needs the \
+            "leyline: q.hs:qq is in a language with no indexer; this question needs the \
              dependency half\n"
                 .to_string(),
         ),
         (
             &["users", "a.py", "--json"],
-            "montjoie: a.py is a module; users answers for a definition, not for a module\n"
+            "leyline: a.py is a module; users answers for a definition, not for a module\n"
                 .to_string(),
         ),
     ];
@@ -1154,7 +1154,7 @@ fn changed_under_a_path_takes_either_address() {
         assert_eq!(out.stdout, "");
         assert_eq!(
             after_progress(&out),
-            "montjoie: no file read at HEAD~1 or HEAD matches nowhere\n"
+            "leyline: no file read at HEAD~1 or HEAD matches nowhere\n"
         );
     }
 }
@@ -1213,7 +1213,7 @@ fn changed_with_an_unread_file_is_not_complete() {
     h.commit("first");
     h.write("a.py", "def f():\n    return 2\n");
     h.commit("second");
-    h.write(".montjoie/ignore", "skip/\n");
+    h.write(".leyline/ignore", "skip/\n");
     let v = parsed(&h.run(&["changed", "HEAD~1", "HEAD", "--json"]));
     assert_eq!(
         v["answer"],
@@ -1563,10 +1563,10 @@ fn origin_gives_the_first_event_and_each_move() {
 /// Runs the binary in `dir` with the store `store`, expecting success.
 fn run_at(dir: &std::path::Path, store: &std::path::Path, args: &[&str]) -> String {
     let home = common::empty_home();
-    let out = assert_cmd::Command::cargo_bin("montjoie")
+    let out = assert_cmd::Command::cargo_bin("leyline")
         .unwrap()
-        .env("MONTJOIE_HOME", home.path())
-        .env("MONTJOIE_SCIP_PYTHON", common::NO_INDEXER)
+        .env("LEYLINE_HOME", home.path())
+        .env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
         .arg("-C")
         .arg(dir)
         .arg("--store")
@@ -1706,7 +1706,7 @@ fn copies_are_by_shape_with_no_floor() {
     // A file left unread makes the answer incomplete.
     h.write("skip/x.py", "def g():\n    return 1\n");
     h.commit("one more");
-    h.write(".montjoie/ignore", "skip/\n");
+    h.write(".leyline/ignore", "skip/\n");
     let v = parsed(&h.run(&["copies", "add_tax", "--json"]));
     assert_eq!(v["answer"], json!(["b.py:with_tax"]));
     assert_eq!(v["files_not_read"], json!(1));
@@ -1719,7 +1719,7 @@ fn copies_counts_the_unread_files_of_its_own_language() {
     h.write("a.py", "def f(x):\n    return x + 1\n")
         .write("skip/m.hs", "module M where\n\ng x = x\n");
     h.commit("one of each");
-    h.write(".montjoie/ignore", "skip/\n");
+    h.write(".leyline/ignore", "skip/\n");
     // A copy is in the language of the target: an unread file of another does not count.
     let v = parsed(&h.run(&["copies", "a.py:f", "--json"]));
     assert_eq!(v["files_not_read"], json!(0));
@@ -1873,7 +1873,7 @@ fn rust_users_uses_and_reach_say_the_language_has_no_indexer() {
     h.commit("haskell");
     let refusal = |address: &str| {
         format!(
-            "montjoie: {address} is in a language with no indexer; this question needs the \
+            "leyline: {address} is in a language with no indexer; this question needs the \
              dependency half\n"
         )
     };

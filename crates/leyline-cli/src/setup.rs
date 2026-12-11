@@ -1,4 +1,4 @@
-//! `montjoie setup`: installs each language's pinned indexer into the user's folder
+//! `leyline setup`: installs each language's pinned indexer into the user's folder
 //! (design 6.2). The only command that installs or fetches anything; it needs no
 //! repository.
 
@@ -42,7 +42,7 @@ impl Lines {
     }
 }
 
-/// `montjoie: INDEXER could not be installed: REASON.`, and for a program not found, what
+/// `leyline: INDEXER could not be installed: REASON.`, and for a program not found, what
 /// to install or set; for a variable that names what cannot be run, to correct or unset
 /// it.
 fn cannot_install(indexer: &str, error: SetupError) -> Failure {
@@ -68,7 +68,7 @@ fn cannot_install(indexer: &str, error: SetupError) -> Failure {
     };
     let reason = reason.trim_end().trim_end_matches('.');
     let mut message = format!(
-        "montjoie: {}",
+        "leyline: {}",
         clean(&format!("{indexer} could not be installed: {reason}."))
     );
     if let Some(advice) = advice {
@@ -88,8 +88,8 @@ pub fn run() -> Result<String, Failure> {
     let Some(home) = home(&env) else {
         return Err(Failure {
             code: 1,
-            message: "montjoie: cannot tell where to install, as HOME is unset or not \
-                      absolute; set MONTJOIE_HOME to a folder."
+            message: "leyline: cannot tell where to install, as HOME is unset or not \
+                      absolute; set LEYLINE_HOME to a folder."
                 .to_string(),
         });
     };

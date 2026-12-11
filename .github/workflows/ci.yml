@@ -25,7 +25,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
         env:
-          MONTJOIE_REQUIRE_TOOLS: "1"
+          LEYLINE_REQUIRE_TOOLS: "1"
   corpus:
     runs-on: ubuntu-latest
     # An estimate, not a measurement on a hosted runner: the tests of this job take
@@ -59,13 +59,13 @@ jobs:
       - name: Install scip-python 0.6.8
         run: |
           npm install --prefix "$RUNNER_TEMP/scip" @sourcegraph/scip-python@0.6.8
-          echo "MONTJOIE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
+          echo "LEYLINE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
       # The dependency half on httpx with the real indexer: the properties, the
       # demonstration's pinned counts, and the timings (a report only). The fact files and
       # the second project are read only when their variables are set, never here.
       - run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
         env:
-          MONTJOIE_REQUIRE_TOOLS: "1"
+          LEYLINE_REQUIRE_TOOLS: "1"
       # Includes the formatter tests of all three corpora (rustfmt for this repository's)
       # and the full-history tests: determinism on httpx and Olifant, the labelled lineage
       # facts (both halves of httpx and Olifant, the held-out facts of this repository,
@@ -76,7 +76,7 @@ jobs:
       # no guess mark. See section 11 of docs/design/2026-11-14-engine-m1-lineage-and-diff.md.
       - run: cargo test --release -p sorcerer-leyline --test corpus -- --ignored --nocapture
         env:
-          MONTJOIE_REQUIRE_TOOLS: "1"
+          LEYLINE_REQUIRE_TOOLS: "1"
       # The one corpus-dependent property test, by exact name: the other ignored tests in
       # that file are not swept in.
       - run: cargo test --release -p sorcerer-leyline --test properties -- --ignored --exact mechanical_rename_property

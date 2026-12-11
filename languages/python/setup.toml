@@ -1,4 +1,4 @@
-# How `montjoie setup` installs Python's indexer into the user's folder (design 6.2).
+# How `leyline setup` installs Python's indexer into the user's folder (design 6.2).
 # Not part of deps.toml: these bytes key no cached index.
 
 # The version the installed program must print when asked its version.
@@ -7,7 +7,7 @@ version = "0.6.8"
 # the arguments it is run with in the new folder: exactly what the lockfile lists, with
 # no package's scripts run.
 installer = "npm"
-installer_env = "MONTJOIE_NPM"
+installer_env = "LEYLINE_NPM"
 args = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
 # The files written into the new folder before the installer runs, from setup/ beside
 # this file.

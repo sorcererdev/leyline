@@ -180,7 +180,7 @@ impl Fixture {
         let installer = self.installer.as_os_str().to_owned();
         move |name: &str| match name {
             INSTALLER_ENV => Some(installer.clone()),
-            "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
+            "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
             _ => None,
         }
     }
@@ -284,8 +284,8 @@ fn a_wrong_version_leaves_nothing() {
     let installer = f.installer.clone();
     let env = move |name: &str| match name {
         INSTALLER_ENV => Some(installer.clone().into_os_string()),
-        "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
-        "MONTJOIE_SCIP_PYTHON" => Some(good.clone().into_os_string()),
+        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_SCIP_PYTHON" => Some(good.clone().into_os_string()),
         _ => None,
     };
     let path = std::env::join_paths([&elsewhere]).unwrap();
@@ -418,7 +418,7 @@ fn a_missing_helper_stops_before_the_installer() {
         f.setup_with(&env, &|_| {}),
         Err(SetupError::Missing {
             program: "node".to_string(),
-            program_env: "MONTJOIE_NODE".to_string(),
+            program_env: "LEYLINE_NODE".to_string(),
         })
     );
     assert_eq!(f.runs(), 0);
@@ -431,14 +431,14 @@ fn a_helper_named_by_its_variable_and_not_runnable() {
     let installer = f.installer.clone();
     let env = move |name: &str| match name {
         INSTALLER_ENV => Some(installer.clone().into_os_string()),
-        "MONTJOIE_NODE" => Some(OsString::from("/nonexistent/node")),
+        "LEYLINE_NODE" => Some(OsString::from("/nonexistent/node")),
         _ => None,
     };
     assert_eq!(
         f.setup_with(&env, &|_| {}),
         Err(SetupError::Unusable {
             program: "node".to_string(),
-            program_env: "MONTJOIE_NODE".to_string(),
+            program_env: "LEYLINE_NODE".to_string(),
         })
     );
     assert_eq!(f.runs(), 0);
@@ -453,14 +453,14 @@ fn a_missing_installer() {
         program_env: INSTALLER_ENV.to_string(),
     });
     // Not named, and not on PATH.
-    let unset = |name: &str| (name == "MONTJOIE_NODE").then(|| OsString::from("/bin/sh"));
+    let unset = |name: &str| (name == "LEYLINE_NODE").then(|| OsString::from("/bin/sh"));
     assert_eq!(f.setup_with(&unset, &|_| {}), missing);
     // Named, and not something that can be run.
     let plain = f.root.join("plain");
     std::fs::write(&plain, "not a program").unwrap();
     let unusable = move |name: &str| match name {
         INSTALLER_ENV => Some(plain.clone().into_os_string()),
-        "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
         _ => None,
     };
     assert_eq!(
@@ -478,7 +478,7 @@ fn a_missing_installer() {
 fn the_installer_is_found_on_path() {
     let f = Fixture::new();
     std::fs::copy(&f.installer, f.empty_bin.join("stand-in-installer")).unwrap();
-    let env = |name: &str| (name == "MONTJOIE_NODE").then(|| OsString::from("/bin/sh"));
+    let env = |name: &str| (name == "LEYLINE_NODE").then(|| OsString::from("/bin/sh"));
     assert_eq!(f.setup_with(&env, &|_| {}), Ok(SetupDone::Installed));
     assert!(f.installed());
 }

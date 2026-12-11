@@ -1,4 +1,4 @@
-; Montjoie's own; tree-sitter-rust's tags.scm is not used. Node kinds are those of
+; Leyline's own; tree-sitter-rust's tags.scm is not used. Node kinds are those of
 ; tree-sitter-rust 0.24.2.
 ;
 ; Free functions, methods and a trait's method signatures are one kind.

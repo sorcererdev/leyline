@@ -190,7 +190,7 @@ pub fn cannot_be_had(
     without: Without,
 ) -> Failure {
     let mut message = format!(
-        "montjoie: the dependency half cannot be had for {} at {}: {}.",
+        "leyline: the dependency half cannot be had for {} at {}: {}.",
         clean(language),
         clean(revision),
         clean(&why.reason()),
@@ -205,13 +205,13 @@ pub fn cannot_be_had(
 /// What would supply the half of `revision` (as written), when something would, then the
 /// way to go without, when there is one. None when neither is.
 fn advice(why: &Unavailable, revision: &str, without: Without) -> Option<String> {
-    let retry = format!("Run `montjoie index --deps --retry {revision}` to run it again");
+    let retry = format!("Run `leyline index --deps --retry {revision}` to run it again");
     let supply = match why {
         Unavailable::NotFound {
             helper: false,
             recipe: true,
             ..
-        } => "Run `montjoie setup`".to_string(),
+        } => "Run `leyline setup`".to_string(),
         Unavailable::Unusable { program_env, .. } => format!("Correct or unset {program_env}"),
         Unavailable::NotFound {
             program,
@@ -228,7 +228,7 @@ fn advice(why: &Unavailable, revision: &str, without: Without) -> Option<String>
             if !files.is_empty() =>
         {
             format!(
-                "Add {} to .montjoie/ignore",
+                "Add {} to .leyline/ignore",
                 if files.len() == 1 { "it" } else { "them" }
             )
         }
@@ -581,30 +581,30 @@ mod tests {
         let not_found = |helper, recipe| Unavailable::NotFound {
             program: if helper { "node" } else { "scip-x" }.to_string(),
             program_env: if helper {
-                "MONTJOIE_NODE"
+                "LEYLINE_NODE"
             } else {
-                "MONTJOIE_SCIP_X"
+                "LEYLINE_SCIP_X"
             }
             .to_string(),
             helper,
             recipe,
         };
         let cases = [
-            (not_found(false, true), "Run `montjoie setup`, or "),
+            (not_found(false, true), "Run `leyline setup`, or "),
             (
                 Unavailable::Unusable {
                     program: "scip-x".to_string(),
-                    program_env: "MONTJOIE_SCIP_X".to_string(),
+                    program_env: "LEYLINE_SCIP_X".to_string(),
                 },
-                "Correct or unset MONTJOIE_SCIP_X, or ",
+                "Correct or unset LEYLINE_SCIP_X, or ",
             ),
             (
                 not_found(true, false),
-                "Install node or set MONTJOIE_NODE, or ",
+                "Install node or set LEYLINE_NODE, or ",
             ),
             (
                 not_found(false, false),
-                "Install scip-x or set MONTJOIE_SCIP_X, or ",
+                "Install scip-x or set LEYLINE_SCIP_X, or ",
             ),
             (
                 Unavailable::OverBudget {
@@ -613,8 +613,8 @@ mod tests {
                 },
                 "Raise --indexer-budget, or ",
             ),
-            (cannot_analyse(1), "Add it to .montjoie/ignore, or "),
-            (cannot_analyse(6), "Add them to .montjoie/ignore, or "),
+            (cannot_analyse(1), "Add it to .leyline/ignore, or "),
+            (cannot_analyse(6), "Add them to .leyline/ignore, or "),
             (
                 Unavailable::Remembered {
                     indexer: "scip-x".to_string(),
@@ -631,15 +631,15 @@ mod tests {
                     over_budget: None,
                     files: Vec::new(),
                 },
-                "Run `montjoie index --deps --retry v1~2` to run it again, or ",
+                "Run `leyline index --deps --retry v1~2` to run it again, or ",
             ),
             (
                 remembered(&cannot_analyse(1)),
-                "Add it to .montjoie/ignore, or ",
+                "Add it to .leyline/ignore, or ",
             ),
             (
                 remembered(&cannot_analyse(6)),
-                "Add them to .montjoie/ignore, or ",
+                "Add them to .leyline/ignore, or ",
             ),
         ];
         for (why, start) in &cases {
@@ -686,7 +686,7 @@ mod tests {
         let (failed, rest) = others.split_first().unwrap();
         assert_eq!(
             advice(failed, "HEAD", Without::NoWay).as_deref(),
-            Some("Run `montjoie index --deps --retry HEAD` to run it again.")
+            Some("Run `leyline index --deps --retry HEAD` to run it again.")
         );
         for why in rest {
             assert_eq!(advice(why, "HEAD", Without::NoWay), None);

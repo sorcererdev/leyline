@@ -16,23 +16,23 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use sorcerer_leyline_testkit::{Snapshot, TestRepo};
 
-/// `montjoie -C <repo> --store <store> <args>` with `threads` worker threads; stdout.
-fn montjoie(repo: &Path, store: &Path, args: &[&str], threads: u32) -> String {
+/// `leyline -C <repo> --store <store> <args>` with `threads` worker threads; stdout.
+fn leyline(repo: &Path, store: &Path, args: &[&str], threads: u32) -> String {
     let home = common::empty_home();
-    let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
+    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
         .arg("-C")
         .arg(repo)
         .arg("--store")
         .arg(store)
         .args(args)
         .env("RAYON_NUM_THREADS", threads.to_string())
-        .env("MONTJOIE_SCIP_PYTHON", common::NO_INDEXER)
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
+        .env("LEYLINE_HOME", home.path())
         .output()
-        .expect("run montjoie");
+        .expect("run leyline");
     assert!(
         out.status.success(),
-        "montjoie {args:?} failed: {}",
+        "leyline {args:?} failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap()
@@ -41,7 +41,7 @@ fn montjoie(repo: &Path, store: &Path, args: &[&str], threads: u32) -> String {
 /// Address to `shape` of every definition at `rev`.
 fn shapes(repo: &Path, store: &Path, rev: &str) -> BTreeMap<String, String> {
     let v: Value =
-        serde_json::from_str(&montjoie(repo, store, &["defs", "--json", "--at", rev], 8)).unwrap();
+        serde_json::from_str(&leyline(repo, store, &["defs", "--json", "--at", rev], 8)).unwrap();
     v["definitions"]
         .as_array()
         .unwrap()
@@ -82,7 +82,7 @@ fn replace_word(text: &str, old: &str, new: &str) -> String {
 
 /// The `diff --json --no-deps` of two commits, parsed, with `from` and `to` removed.
 fn diff(repo: &Path, store: &Path, a: &str, b: &str) -> Value {
-    let mut v: Value = serde_json::from_str(&montjoie(
+    let mut v: Value = serde_json::from_str(&leyline(
         repo,
         store,
         &["diff", a, b, "--json", "--no-deps"],
@@ -627,7 +627,7 @@ fn generated_history() -> (TestRepo, Vec<String>) {
 /// The addresses of every definition at HEAD.
 fn addresses_at_head(repo: &Path, store: &Path, threads: u32) -> Vec<String> {
     let v: Value =
-        serde_json::from_str(&montjoie(repo, store, &["defs", "--json"], threads)).unwrap();
+        serde_json::from_str(&leyline(repo, store, &["defs", "--json"], threads)).unwrap();
     v["definitions"]
         .as_array()
         .unwrap()
@@ -642,7 +642,7 @@ fn every_lineage(repo: &Path, store: &Path, threads: u32) -> String {
     assert!(addresses.len() > 10, "{addresses:?}");
     addresses
         .iter()
-        .map(|a| montjoie(repo, store, &["lineage", a, "--json"], threads))
+        .map(|a| leyline(repo, store, &["lineage", a, "--json"], threads))
         .collect()
 }
 
@@ -670,10 +670,10 @@ fn output_is_identical_across_threads_and_indexing_orders() {
                 scope.spawn(move || {
                     let store = fresh_store(dir, &format!("{threads}-{}", order.join("-")));
                     for rev in order {
-                        montjoie(repo, &store, &["index", rev], threads);
+                        leyline(repo, &store, &["index", rev], threads);
                     }
                     let lineages = every_lineage(repo, &store, threads);
-                    let diff = montjoie(
+                    let diff = leyline(
                         repo,
                         &store,
                         &["diff", &ids[0], "HEAD", "--json", "--no-deps"],
@@ -720,7 +720,7 @@ fn an_interrupted_index_matches_an_uninterrupted_one_through_the_binary() {
     // A commit on `branch-a` midway through the two branches: an index that stopped
     // there, then resumed.
     let mid = &ids[39];
-    let first: Value = serde_json::from_str(&montjoie(
+    let first: Value = serde_json::from_str(&leyline(
         r.path(),
         &interrupted,
         &["index", mid, "--json"],
@@ -728,7 +728,7 @@ fn an_interrupted_index_matches_an_uninterrupted_one_through_the_binary() {
     ))
     .unwrap();
     assert!(first["commits"].as_u64().unwrap() < 60, "{first}");
-    let second: Value = serde_json::from_str(&montjoie(
+    let second: Value = serde_json::from_str(&leyline(
         r.path(),
         &interrupted,
         &["index", "HEAD", "--json"],
@@ -738,7 +738,7 @@ fn an_interrupted_index_matches_an_uninterrupted_one_through_the_binary() {
     assert_eq!(second["commits"], 60);
     assert_eq!(second["already_done"], first["commits"]);
     let whole = fresh_store(&dir, "whole");
-    montjoie(r.path(), &whole, &["index", "HEAD"], 8);
+    leyline(r.path(), &whole, &["index", "HEAD"], 8);
     let repo = r.path();
     let (resumed, fresh) = std::thread::scope(|scope| {
         let resumed = scope.spawn(|| every_lineage(repo, &interrupted, 8));
@@ -767,9 +767,9 @@ fn guesses_are_shown(repo: &Path, store: &Path) -> usize {
     let mut quiet = 0;
     for address in addresses_at_head(repo, store, 8) {
         let v: Value =
-            serde_json::from_str(&montjoie(repo, store, &["lineage", &address, "--json"], 8))
+            serde_json::from_str(&leyline(repo, store, &["lineage", &address, "--json"], 8))
                 .unwrap();
-        let human = montjoie(repo, store, &["lineage", &address], 8);
+        let human = leyline(repo, store, &["lineage", &address], 8);
         // (short commit, score as printed), sorted.
         let mut expected: Vec<(String, String)> = Vec::new();
         for e in v["events"].as_array().unwrap() {

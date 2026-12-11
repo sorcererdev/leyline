@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "montjoie"
+name = "leyline"
 path = "src/main.rs"
 
 [features]

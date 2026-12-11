@@ -1,4 +1,4 @@
-//! `montjoie changed`, `changes`, `origin` and `copies`: the four history questions, in
+//! `leyline changed`, `changes`, `origin` and `copies`: the four history questions, in
 //! the answer's shape (design 6.3), from what `diff`, `lineage` and `defs` compute. None
 //! of them asks for the dependency half.
 
@@ -195,7 +195,7 @@ fn changed_items(
     Ok(items)
 }
 
-/// `montjoie changed A B [PATH]`.
+/// `leyline changed A B [PATH]`.
 pub fn changed(
     env: &Env,
     a: &str,
@@ -227,7 +227,7 @@ pub fn changed(
         return Err(Failure {
             code: 2,
             message: format!(
-                "montjoie: no file read at {} or {} matches {}",
+                "leyline: no file read at {} or {} matches {}",
                 clean(a),
                 clean(b),
                 clean(path)
@@ -392,7 +392,7 @@ fn dated(seconds: i64, commit: &str) -> String {
     format!("{}  {}  ", date(seconds), &commit[..12.min(commit.len())])
 }
 
-/// `montjoie changes TARGET [--since REV] [--at REV]`.
+/// `leyline changes TARGET [--since REV] [--at REV]`.
 pub fn changes(
     env: &Env,
     target: &str,
@@ -488,7 +488,7 @@ fn step_line(s: &Step, seconds: i64) -> String {
     line
 }
 
-/// `montjoie origin TARGET [--at REV]`.
+/// `leyline origin TARGET [--at REV]`.
 pub fn origin(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
     let l = lineage_of(env, target, at, &[])?;
     let Some((first, rest)) = l.events.split_first() else {
@@ -564,7 +564,7 @@ pub fn origin(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
 
 // ---- copies ----
 
-/// `montjoie copies TARGET [--at REV]`.
+/// `leyline copies TARGET [--at REV]`.
 pub fn copies(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
     let commit = env.repo.resolve(at)?;
     let mut store = env.open_store()?;
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(failure.code, 1);
         assert_eq!(
             failure.message,
-            "montjoie: the diff names a.x:gone, which is no definition of either revision"
+            "leyline: the diff names a.x:gone, which is no definition of either revision"
         );
         assert!(!failure.message.contains('\n'));
     }

@@ -34,7 +34,7 @@ impl std::fmt::Display for StoreState {
         match self {
             StoreState::Absent => f.write_str("absent"),
             StoreState::Schema(n) => write!(f, "schema {n}"),
-            StoreState::Foreign => f.write_str("not a Montjoie store"),
+            StoreState::Foreign => f.write_str("not a Leyline store"),
         }
     }
 }
@@ -89,7 +89,7 @@ pub enum StoreError {
     /// module that uses it.
     #[error("store database error: {0}")]
     Sqlite(String),
-    #[error("{0} is a database but not a Montjoie store; refusing to touch it")]
+    #[error("{0} is a database but not a Leyline store; refusing to touch it")]
     Foreign(String),
     #[error("stored data is invalid: {0}; the store is a cache: delete it, or pass --store")]
     Corrupt(String),

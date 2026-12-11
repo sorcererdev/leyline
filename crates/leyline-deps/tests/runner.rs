@@ -34,8 +34,8 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 fn env_for(program: &Path) -> impl Fn(&str) -> Option<OsString> {
     let program = program.as_os_str().to_owned();
     move |name: &str| match name {
-        "MONTJOIE_SCIP_PYTHON" => Some(program.clone()),
-        "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_SCIP_PYTHON" => Some(program.clone()),
+        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
         _ => None,
     }
 }
@@ -63,7 +63,7 @@ fn config_parses_pythons_file() {
     let config = python_config();
     assert_eq!(config.indexer, "scip-python");
     assert_eq!(config.program, "scip-python");
-    assert_eq!(config.program_env, "MONTJOIE_SCIP_PYTHON");
+    assert_eq!(config.program_env, "LEYLINE_SCIP_PYTHON");
     assert_eq!(config.version_args, ["--version"]);
     assert_eq!(
         config.run_args,
@@ -120,7 +120,7 @@ fn config_parses_pythons_file() {
         .iter()
         .map(|h| (h.program.as_str(), h.program_env.as_str()))
         .collect();
-    assert_eq!(helpers, [("node", "MONTJOIE_NODE")]);
+    assert_eq!(helpers, [("node", "LEYLINE_NODE")]);
     assert_eq!(config.modules.symbol_suffix, "/__init__:");
     assert_eq!(config.modules.separator, ".");
     assert_eq!(
@@ -270,7 +270,7 @@ fn not_found_when_absent() {
         err,
         Unavailable::NotFound {
             program: "scip-python".to_string(),
-            program_env: "MONTJOIE_SCIP_PYTHON".to_string(),
+            program_env: "LEYLINE_SCIP_PYTHON".to_string(),
             helper: false,
             recipe: false,
         }
@@ -298,7 +298,7 @@ fn a_variable_naming_what_is_not_an_executable_file_is_unusable() {
 fn a_missing_helper_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let fake = fake_indexer(dir.path(), &[]);
-    let env = |name: &str| (name == "MONTJOIE_SCIP_PYTHON").then(|| fake.as_os_str().to_owned());
+    let env = |name: &str| (name == "LEYLINE_SCIP_PYTHON").then(|| fake.as_os_str().to_owned());
     let err = find_in(
         python_config(),
         None,
@@ -976,7 +976,7 @@ fn vars(pairs: &[(&str, &OsStr)]) -> impl Fn(&str) -> Option<OsString> + use<> {
 #[test]
 fn the_variable_comes_first() {
     let p = Places::new();
-    let env = vars(&[("MONTJOIE_SCIP_PYTHON", p.variable.as_os_str())]);
+    let env = vars(&[("LEYLINE_SCIP_PYTHON", p.variable.as_os_str())]);
     let path = p.path();
     let found = find_in(python_config(), Some(&p.setup), &env, Some(&path)).unwrap();
     assert_eq!(found.by, FoundBy::Variable);
@@ -1013,31 +1013,28 @@ fn path_is_last() {
 fn an_unusable_variable_is_its_own_reason() {
     let p = Places::new();
     let missing = p.variable.with_file_name("missing");
-    let env = vars(&[("MONTJOIE_SCIP_PYTHON", missing.as_os_str())]);
+    let env = vars(&[("LEYLINE_SCIP_PYTHON", missing.as_os_str())]);
     let path = p.path();
     let err = find_in(python_config(), Some(&p.setup), &env, Some(&path)).unwrap_err();
     assert_eq!(
         err,
         Unavailable::Unusable {
             program: "scip-python".to_string(),
-            program_env: "MONTJOIE_SCIP_PYTHON".to_string(),
+            program_env: "LEYLINE_SCIP_PYTHON".to_string(),
         }
     );
     assert_eq!(err.status(), "unavailable");
     assert_eq!(
         err.reason(),
-        "MONTJOIE_SCIP_PYTHON names a file that cannot be run"
+        "LEYLINE_SCIP_PYTHON names a file that cannot be run"
     );
     // A helper's variable likewise.
     let env = vars(&[
-        ("MONTJOIE_SCIP_PYTHON", p.variable.as_os_str()),
-        ("MONTJOIE_NODE", missing.as_os_str()),
+        ("LEYLINE_SCIP_PYTHON", p.variable.as_os_str()),
+        ("LEYLINE_NODE", missing.as_os_str()),
     ]);
     let err = find_in(python_config(), None, &env, Some(&path)).unwrap_err();
-    assert_eq!(
-        err.reason(),
-        "MONTJOIE_NODE names a file that cannot be run"
-    );
+    assert_eq!(err.reason(), "LEYLINE_NODE names a file that cannot be run");
 }
 
 #[test]
@@ -1050,7 +1047,7 @@ fn not_installed_anywhere() {
         err,
         Unavailable::NotFound {
             program: "scip-python".to_string(),
-            program_env: "MONTJOIE_SCIP_PYTHON".to_string(),
+            program_env: "LEYLINE_SCIP_PYTHON".to_string(),
             helper: false,
             recipe: true,
         }
@@ -1086,7 +1083,7 @@ fn a_missing_helper_says_which() {
         err,
         Unavailable::NotFound {
             program: "node".to_string(),
-            program_env: "MONTJOIE_NODE".to_string(),
+            program_env: "LEYLINE_NODE".to_string(),
             helper: true,
             recipe: false,
         }
@@ -1109,25 +1106,22 @@ fn a_damaged_setup_copy_is_skipped() {
 
 #[test]
 fn home_from_the_variable() {
-    let env = vars(&[("MONTJOIE_HOME", OsStr::new("/somewhere/my home"))]);
+    let env = vars(&[("LEYLINE_HOME", OsStr::new("/somewhere/my home"))]);
     assert_eq!(home(&env), Some(PathBuf::from("/somewhere/my home")));
-    let env = vars(&[("MONTJOIE_HOME", OsStr::new("relative/home"))]);
+    let env = vars(&[("LEYLINE_HOME", OsStr::new("relative/home"))]);
     let cwd = std::env::current_dir().unwrap();
     assert_eq!(home(&env), Some(cwd.join("relative/home")));
     // Not UTF-8: taken as it is.
     use std::os::unix::ffi::OsStrExt;
     let odd = OsStr::from_bytes(b"/odd/\xff");
     assert_eq!(
-        home(&vars(&[("MONTJOIE_HOME", odd)])),
+        home(&vars(&[("LEYLINE_HOME", odd)])),
         Some(PathBuf::from(odd))
     );
     // Empty is unset.
-    let env = vars(&[("MONTJOIE_HOME", OsStr::new(""))]);
+    let env = vars(&[("LEYLINE_HOME", OsStr::new(""))]);
     assert_eq!(home(&env), None);
-    let env = vars(&[
-        ("MONTJOIE_HOME", OsStr::new("")),
-        ("HOME", OsStr::new("/h")),
-    ]);
+    let env = vars(&[("LEYLINE_HOME", OsStr::new("")), ("HOME", OsStr::new("/h"))]);
     assert_ne!(home(&env), None);
 }
 
@@ -1144,20 +1138,20 @@ fn home_without_the_variable() {
     {
         assert_eq!(
             home(&only_home),
-            Some(PathBuf::from("/h/Library/Caches/montjoie"))
+            Some(PathBuf::from("/h/Library/Caches/leyline"))
         );
         assert_eq!(
             home(&both),
-            Some(PathBuf::from("/h/Library/Caches/montjoie"))
+            Some(PathBuf::from("/h/Library/Caches/leyline"))
         );
     }
     #[cfg(not(target_os = "macos"))]
     {
-        assert_eq!(home(&only_home), Some(PathBuf::from("/h/.cache/montjoie")));
-        assert_eq!(home(&both), Some(PathBuf::from("/x/montjoie")));
+        assert_eq!(home(&only_home), Some(PathBuf::from("/h/.cache/leyline")));
+        assert_eq!(home(&both), Some(PathBuf::from("/x/leyline")));
         assert_eq!(
             home(&vars(&[("XDG_CACHE_HOME", OsStr::new("/x"))])),
-            Some(PathBuf::from("/x/montjoie"))
+            Some(PathBuf::from("/x/leyline"))
         );
         // A relative or empty XDG_CACHE_HOME is not used.
         for xdg in ["", "relative"] {
@@ -1165,7 +1159,7 @@ fn home_without_the_variable() {
                 ("HOME", OsStr::new("/h")),
                 ("XDG_CACHE_HOME", OsStr::new(xdg)),
             ]);
-            assert_eq!(home(&env), Some(PathBuf::from("/h/.cache/montjoie")));
+            assert_eq!(home(&env), Some(PathBuf::from("/h/.cache/leyline")));
         }
     }
 }
@@ -1182,7 +1176,7 @@ fn copy_dir_is_under_indexers() {
 /// user's folder.
 #[test]
 fn the_setup_program_is_the_recipes() {
-    let env = vars(&[("MONTJOIE_HOME", OsStr::new("/h"))]);
+    let env = vars(&[("LEYLINE_HOME", OsStr::new("/h"))]);
     assert_eq!(
         setup_program(python_config(), &env),
         Some(PathBuf::from(
@@ -1236,7 +1230,7 @@ fn the_recipe_parses() {
     let recipe = setup_of(python).expect("python has a setup.toml");
     assert_eq!(recipe.version, "0.6.8");
     assert_eq!(recipe.installer, "npm");
-    assert_eq!(recipe.installer_env, "MONTJOIE_NPM");
+    assert_eq!(recipe.installer_env, "LEYLINE_NPM");
     assert_eq!(
         recipe.args,
         ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]

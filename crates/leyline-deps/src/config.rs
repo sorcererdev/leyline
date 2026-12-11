@@ -317,7 +317,7 @@ pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static 
     all.get(language.name)
 }
 
-/// A language's `setup.toml`: how `montjoie setup` installs its indexer into the user's
+/// A language's `setup.toml`: how `leyline setup` installs its indexer into the user's
 /// folder (design 6.2). Not part of the key of a cached index.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -2,13 +2,13 @@
 //! answers of the exam's twelve `users` and `uses` questions, pinned.
 //!
 //! The test that needs the indexer is ignored: it needs `target/corpora/httpx`
-//! (`scripts/fetch-corpora.sh`) and the program `MONTJOIE_SCIP_PYTHON` names, with `node`
-//! on `PATH`. Without the indexer it says why and returns; with `MONTJOIE_REQUIRE_TOOLS`
+//! (`scripts/fetch-corpora.sh`) and the program `LEYLINE_SCIP_PYTHON` names, with `node`
+//! on `PATH`. Without the indexer it says why and returns; with `LEYLINE_REQUIRE_TOOLS`
 //! set it fails instead. Its store is under `target/questions-corpus/`, emptied by each
-//! run; the corpus clone is only read. With `MONTJOIE_BLESS=1` it writes the expected
+//! run; the corpus clone is only read. With `LEYLINE_BLESS=1` it writes the expected
 //! files instead of comparing.
 //!
-//! Run: `MONTJOIE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python
+//! Run: `LEYLINE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python
 //! cargo test --release -p sorcerer-leyline --test questions_corpus -- --ignored --nocapture`
 #![cfg(unix)]
 
@@ -28,20 +28,20 @@ fn heavy() -> MutexGuard<'static, ()> {
 }
 
 /// Whether the indexer is found as the command line finds it; else says why the test
-/// skips, or fails when `MONTJOIE_REQUIRE_TOOLS` is set.
+/// skips, or fails when `LEYLINE_REQUIRE_TOOLS` is set.
 fn indexer(test: &str) -> bool {
     let python = sorcerer_leyline_lang::by_name("python").expect("python is registered");
     let config = sorcerer_leyline_deps::config_of(python).expect("python has deps.toml");
-    let why = match std::env::var_os("MONTJOIE_SCIP_PYTHON") {
-        None => "MONTJOIE_SCIP_PYTHON is not set".to_string(),
+    let why = match std::env::var_os("LEYLINE_SCIP_PYTHON") {
+        None => "LEYLINE_SCIP_PYTHON is not set".to_string(),
         Some(_) => match sorcerer_leyline_deps::find(config) {
             Ok(_) => return true,
             Err(e) => e.reason(),
         },
     };
     assert!(
-        std::env::var_os("MONTJOIE_REQUIRE_TOOLS").is_none(),
-        "{test} needs the indexer and MONTJOIE_REQUIRE_TOOLS is set: {why}"
+        std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none(),
+        "{test} needs the indexer and LEYLINE_REQUIRE_TOOLS is set: {why}"
     );
     eprintln!("{test}: skipped: {why}");
     false
@@ -76,21 +76,21 @@ fn expected_path(n: usize) -> PathBuf {
     expected_dir().join("questions").join(format!("{n}.json"))
 }
 
-/// `montjoie -C <repo> --store <store> <args>` with this process's environment (the
+/// `leyline -C <repo> --store <store> <args>` with this process's environment (the
 /// indexer included), expecting success: stdout.
 fn mj(repo: &Path, store: &Path, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(env!("CARGO_BIN_EXE_montjoie"))
-        .env("MONTJOIE_HOME", corpus_home())
+    let out = Command::new(env!("CARGO_BIN_EXE_leyline"))
+        .env("LEYLINE_HOME", corpus_home())
         .arg("-C")
         .arg(repo)
         .arg("--store")
         .arg(store)
         .args(args)
         .output()
-        .expect("run montjoie");
+        .expect("run leyline");
     assert!(
         out.status.success(),
-        "montjoie {args:?} failed: {}",
+        "leyline {args:?} failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     out.stdout
@@ -135,7 +135,7 @@ fn the_answers_on_httpx_are_pinned() {
         let expected = std::fs::read(&path).unwrap_or_else(|e| {
             panic!(
                 "cannot read {} ({e}), the answer expected of `{row}`: run with \
-                 MONTJOIE_BLESS=1 to write it",
+                 LEYLINE_BLESS=1 to write it",
                 path.display()
             )
         });

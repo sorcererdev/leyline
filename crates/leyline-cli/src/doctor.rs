@@ -1,4 +1,4 @@
-//! `montjoie doctor`: what montjoie finds, without creating or changing anything.
+//! `leyline doctor`: what leyline finds, without creating or changing anything.
 
 use std::path::Path;
 
@@ -119,7 +119,7 @@ fn language_lines(l: &DoctorLanguageJson, program_env: Option<&str>) -> String {
             clean(&setup.folder)
         )),
         (Some(_), None) => {
-            out.push_str("  setup's copy: no folder to look in; set MONTJOIE_HOME\n");
+            out.push_str("  setup's copy: no folder to look in; set LEYLINE_HOME\n");
         }
         (None, _) => {}
     }

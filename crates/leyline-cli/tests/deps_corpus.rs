@@ -3,14 +3,14 @@
 //! measurement (the facts and the edge sample).
 //!
 //! Every test that needs the indexer is ignored: they need `target/corpora/httpx`
-//! (`scripts/fetch-corpora.sh`) and the program `MONTJOIE_SCIP_PYTHON` names, with `node`
+//! (`scripts/fetch-corpora.sh`) and the program `LEYLINE_SCIP_PYTHON` names, with `node`
 //! on `PATH`. Without the indexer a test says why and returns; with
-//! `MONTJOIE_REQUIRE_TOOLS` set it fails instead. Stores, clones and outputs are under
+//! `LEYLINE_REQUIRE_TOOLS` set it fails instead. Stores, clones and outputs are under
 //! `target/deps-corpus/`, emptied by each test for its own part; the corpus clone is only
 //! read. The tests take one lock, so that no two indexer runs overlap and the timings are
 //! of one thing at a time.
 //!
-//! Run: `MONTJOIE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python
+//! Run: `LEYLINE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python
 //! cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture`
 #![cfg(unix)]
 
@@ -78,10 +78,10 @@ const PINNED_REEXPORT_MISSING: &[(&str, &str)] = &[
 ];
 
 /// The seed of the edge sample (design section 9).
-const SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-1\0";
+const SAMPLE_SEED: &[u8] = b"leyline-edge-sample-1\0";
 /// The seed of the sample of edges that exist only because of the lookup (star re-export
 /// design, section 8).
-const LOOKUP_SAMPLE_SEED: &[u8] = b"montjoie-edge-sample-2\0";
+const LOOKUP_SAMPLE_SEED: &[u8] = b"leyline-edge-sample-2\0";
 const SAMPLE_SIZE: usize = 100;
 
 /// A fixed identity and date for the commits the tests make in their clones.
@@ -103,19 +103,19 @@ fn config() -> &'static DepsConfig {
 }
 
 /// Whether a test that needs `what` goes on without it: no when
-/// `MONTJOIE_REQUIRE_TOOLS` is set (it fails), else it prints why it skips.
+/// `LEYLINE_REQUIRE_TOOLS` is set (it fails), else it prints why it skips.
 fn skip(test: &str, what: &str, why: &str) {
     assert!(
-        std::env::var_os("MONTJOIE_REQUIRE_TOOLS").is_none(),
-        "{test} needs {what} and MONTJOIE_REQUIRE_TOOLS is set: {why}"
+        std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none(),
+        "{test} needs {what} and LEYLINE_REQUIRE_TOOLS is set: {why}"
     );
     eprintln!("{test}: skipped: {why}");
 }
 
 /// The indexer, found as the command line finds it, or `None` after [`skip`].
 fn indexer(test: &str) -> Option<Found> {
-    let why = match std::env::var_os("MONTJOIE_SCIP_PYTHON") {
-        None => "MONTJOIE_SCIP_PYTHON is not set".to_string(),
+    let why = match std::env::var_os("LEYLINE_SCIP_PYTHON") {
+        None => "LEYLINE_SCIP_PYTHON is not set".to_string(),
         Some(_) => match sorcerer_leyline_deps::find(config()) {
             Ok(found) => return Some(found),
             Err(e) => e.reason(),
@@ -169,9 +169,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "Montjoie Tests")
+        .env("GIT_AUTHOR_NAME", "Leyline Tests")
         .env("GIT_AUTHOR_EMAIL", "tests@example.invalid")
-        .env("GIT_COMMITTER_NAME", "Montjoie Tests")
+        .env("GIT_COMMITTER_NAME", "Leyline Tests")
         .env("GIT_COMMITTER_EMAIL", "tests@example.invalid")
         .env("GIT_AUTHOR_DATE", GIT_DATE)
         .env("GIT_COMMITTER_DATE", GIT_DATE)
@@ -212,7 +212,7 @@ fn commit_all(repo: &Path, message: &str) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-/// `montjoie -C <repo> --store <store> <args>` with this process's environment (the
+/// `leyline -C <repo> --store <store> <args>` with this process's environment (the
 /// indexer included), expecting success: stdout.
 fn mj(repo: &Path, store: &Path, args: &[&str]) -> Vec<u8> {
     mj_at(repo, Some(store), args)
@@ -225,18 +225,18 @@ fn mj_default(repo: &Path, args: &[&str]) -> Vec<u8> {
 }
 
 fn mj_at(repo: &Path, store: Option<&Path>, args: &[&str]) -> Vec<u8> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_montjoie"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
     command
-        .env("MONTJOIE_HOME", common::corpora::corpus_home())
+        .env("LEYLINE_HOME", common::corpora::corpus_home())
         .arg("-C")
         .arg(repo);
     if let Some(store) = store {
         command.arg("--store").arg(store);
     }
-    let out = command.args(args).output().expect("run montjoie");
+    let out = command.args(args).output().expect("run leyline");
     assert!(
         out.status.success(),
-        "montjoie {args:?} failed: {}",
+        "leyline {args:?} failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     out.stdout
@@ -656,10 +656,10 @@ fn share_line(found: &[bool]) -> String {
     )
 }
 
-/// The fact file `name`: from the directory `MONTJOIE_DEPS_FACTS_DIR` names when set,
+/// The fact file `name`: from the directory `LEYLINE_DEPS_FACTS_DIR` names when set,
 /// where it must be ([`fact_file_in`]), else from `corpus-expected/`.
 fn fact_file(name: &str) -> Option<(PathBuf, bool)> {
-    let dir = std::env::var_os("MONTJOIE_DEPS_FACTS_DIR").map(PathBuf::from);
+    let dir = std::env::var_os("LEYLINE_DEPS_FACTS_DIR").map(PathBuf::from);
     let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
     fact_file_in(dir.as_deref(), &committed, name)
 }
@@ -672,7 +672,7 @@ fn fact_file_in(dir: Option<&Path>, committed: &Path, name: &str) -> Option<(Pat
         let path = dir.join(name);
         assert!(
             path.exists(),
-            "the fact file {name} is not in {} (MONTJOIE_DEPS_FACTS_DIR)",
+            "the fact file {name} is not in {} (LEYLINE_DEPS_FACTS_DIR)",
             dir.display()
         );
         return Some((path, false));
@@ -886,7 +886,7 @@ fn dependency_facts_hold() {
     const NAME: &str = "httpx-dependency-facts.toml";
     let Some((path, committed)) = fact_file(NAME) else {
         eprintln!(
-            "dependency_facts_hold: no facts (MONTJOIE_DEPS_FACTS_DIR is not set and {NAME} is not in corpus-expected/)"
+            "dependency_facts_hold: no facts (LEYLINE_DEPS_FACTS_DIR is not set and {NAME} is not in corpus-expected/)"
         );
         return;
     };
@@ -925,7 +925,7 @@ fn reexport_facts_hold() {
     const NAME: &str = "httpx-reexport-facts.toml";
     let Some((path, committed)) = fact_file(NAME) else {
         eprintln!(
-            "reexport_facts_hold: no facts (MONTJOIE_DEPS_FACTS_DIR is not set and {NAME} is not in corpus-expected/)"
+            "reexport_facts_hold: no facts (LEYLINE_DEPS_FACTS_DIR is not set and {NAME} is not in corpus-expected/)"
         );
         return;
     };
@@ -1358,10 +1358,10 @@ fn write_module_refs(
     rows.len()
 }
 
-/// The directory the listings are written to: `MONTJOIE_MODULES_OUT`, else
+/// The directory the listings are written to: `LEYLINE_MODULES_OUT`, else
 /// `target/deps-corpus/modules`.
 fn modules_out() -> PathBuf {
-    target_dir_from_env("MONTJOIE_MODULES_OUT").unwrap_or_else(|| kept("modules"))
+    target_dir_from_env("LEYLINE_MODULES_OUT").unwrap_or_else(|| kept("modules"))
 }
 
 /// How many rows of `rows` have a file, and how many have none.
@@ -1775,7 +1775,7 @@ fn the_result_does_not_depend_on_where_the_store_is() {
     let addresses = httpx_test_functions(&clone);
     let from_default = shown_from_the_default_store(&clone, &addresses);
     assert!(
-        clone.join(".git").join("montjoie").is_dir(),
+        clone.join(".git").join("leyline").is_dir(),
         "the default store is not in the clone's git directory"
     );
     for (address, default) in addresses.iter().zip(&from_default) {
@@ -1829,7 +1829,7 @@ fn the_working_tree_is_not_read() {
         + "\n\ndef added_in_the_working_tree() -> int:\n    return 1\n";
     std::fs::write(&models, text).unwrap();
     assert!(!git(&clone, &["status", "--porcelain"]).is_empty());
-    std::fs::remove_dir_all(clone.join(".git").join("montjoie")).unwrap();
+    std::fs::remove_dir_all(clone.join(".git").join("leyline")).unwrap();
 
     let after = shown_from_the_default_store(&clone, &addresses);
     for ((address, before), after) in addresses.iter().zip(&before).zip(&after) {
@@ -2363,10 +2363,10 @@ fn demonstration_lines(v: &Value) -> Vec<String> {
 }
 
 const DEMONSTRATION_HEADER: &str = "\
-# `montjoie diff 0.27.0 0.28.1 --json` on httpx with scip-python 0.6.8 (design section
+# `leyline diff 0.27.0 0.28.1 --json` on httpx with scip-python 0.6.8 (design section
 # 10, the demonstration): the total changed through a dependency, the number of causes,
 # the unattributed count, and the first ten causes with their two counts.
-# Regenerate with MONTJOIE_BLESS=1; see crates/leyline-cli/tests/deps_corpus.rs.
+# Regenerate with LEYLINE_BLESS=1; see crates/leyline-cli/tests/deps_corpus.rs.
 ";
 
 #[test]
@@ -2430,7 +2430,7 @@ fn httpx_release_diff_shows_causes() {
         .collect();
     assert_eq!(
         lines, expected,
-        "the demonstration's counts changed (MONTJOIE_BLESS=1 rewrites them)"
+        "the demonstration's counts changed (LEYLINE_BLESS=1 rewrites them)"
     );
 }
 
@@ -2441,7 +2441,7 @@ fn list_edge_sample() {
     let Some(found) = indexer("list_edge_sample") else {
         return;
     };
-    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| kept("edges"));
+    let out = target_dir_from_env("LEYLINE_EDGES_OUT").unwrap_or_else(|| kept("edges"));
     let p = Pinned::new(&found);
     let n = write_edges(&out, "httpx", &edges(&p.half.graph), SAMPLE_SEED);
     eprintln!(
@@ -2458,7 +2458,7 @@ fn list_lookup_edge_sample() {
     let Some(found) = indexer("list_lookup_edge_sample") else {
         return;
     };
-    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").unwrap_or_else(|| kept("edges"));
+    let out = target_dir_from_env("LEYLINE_EDGES_OUT").unwrap_or_else(|| kept("edges"));
     let p = Pinned::new(&found);
     let n = write_edges(
         &out,
@@ -2477,11 +2477,11 @@ fn list_lookup_edge_sample() {
 #[ignore]
 fn second_project_report() {
     let (Some(project), Some(commit)) = (
-        std::env::var_os("MONTJOIE_SECOND_PROJECT"),
-        std::env::var("MONTJOIE_SECOND_COMMIT").ok(),
+        std::env::var_os("LEYLINE_SECOND_PROJECT"),
+        std::env::var("LEYLINE_SECOND_COMMIT").ok(),
     ) else {
         eprintln!(
-            "second_project_report: MONTJOIE_SECOND_PROJECT and MONTJOIE_SECOND_COMMIT are not both set"
+            "second_project_report: LEYLINE_SECOND_PROJECT and LEYLINE_SECOND_COMMIT are not both set"
         );
         return;
     };
@@ -2489,8 +2489,8 @@ fn second_project_report() {
     let Some(found) = indexer("second_project_report") else {
         return;
     };
-    let out = target_dir_from_env("MONTJOIE_EDGES_OUT").expect(
-        "MONTJOIE_EDGES_OUT: a directory under target/ for the second project's store and outputs",
+    let out = target_dir_from_env("LEYLINE_EDGES_OUT").expect(
+        "LEYLINE_EDGES_OUT: a directory under target/ for the second project's store and outputs",
     );
     let store = out.join("second-store");
     std::fs::create_dir_all(&store).unwrap();
@@ -2558,9 +2558,9 @@ fn second_project_report() {
     let n = write_module_refs(&out, "second", &refs, &sources);
     eprintln!("the second project: wrote {n} module references");
     // The second project's facts are optional, and never committed: read only from the
-    // directory `MONTJOIE_DEPS_FACTS_DIR` names, when they are there.
+    // directory `LEYLINE_DEPS_FACTS_DIR` names, when they are there.
     const NAME: &str = "second-dependency-facts.toml";
-    let facts_path = std::env::var_os("MONTJOIE_DEPS_FACTS_DIR")
+    let facts_path = std::env::var_os("LEYLINE_DEPS_FACTS_DIR")
         .map(|dir| PathBuf::from(dir).join(NAME))
         .filter(|path| path.exists());
     if let Some(path) = facts_path {

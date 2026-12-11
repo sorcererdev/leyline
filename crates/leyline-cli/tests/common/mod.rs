@@ -18,26 +18,26 @@ pub struct Out {
     pub stderr: String,
 }
 
-/// A path where no indexer is: what `MONTJOIE_SCIP_PYTHON` names for every run unless a
+/// A path where no indexer is: what `LEYLINE_SCIP_PYTHON` names for every run unless a
 /// test names another, so that no test runs an indexer installed on the machine.
-pub const NO_INDEXER: &str = "/nonexistent/montjoie-tests/scip-python";
+pub const NO_INDEXER: &str = "/nonexistent/leyline-tests/scip-python";
 
-/// The binary, with `MONTJOIE_SCIP_PYTHON` set to [`NO_INDEXER`] and `MONTJOIE_HOME` set
+/// The binary, with `LEYLINE_SCIP_PYTHON` set to [`NO_INDEXER`] and `LEYLINE_HOME` set
 /// to `home`, so that no copy of an indexer installed on the machine is ever found.
-fn montjoie(home: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
-    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
-        .env("MONTJOIE_HOME", home);
+fn leyline(home: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env("LEYLINE_HOME", home);
     cmd
 }
 
-/// `montjoie -C <repo> --store <store> <args>`, expecting `code`.
+/// `leyline -C <repo> --store <store> <args>`, expecting `code`.
 pub fn run_in(store: &Path, r: &TestRepo, args: &[&str], code: i32) -> Out {
     run_in_env(store, r, args, code, &[])
 }
 
 /// [`run_in`] with these variables set in the child's environment, after
-/// `MONTJOIE_SCIP_PYTHON` set to [`NO_INDEXER`] and `MONTJOIE_HOME` to an empty folder of
+/// `LEYLINE_SCIP_PYTHON` set to [`NO_INDEXER`] and `LEYLINE_HOME` to an empty folder of
 /// this run's own, which they may replace.
 pub fn run_in_env(
     store: &Path,
@@ -47,16 +47,16 @@ pub fn run_in_env(
     env: &[(&str, OsString)],
 ) -> Out {
     let home = tempfile::tempdir().unwrap();
-    let mut cmd = montjoie(home.path());
+    let mut cmd = leyline(home.path());
     for (name, value) in env {
         cmd.env(name, value);
     }
     finish(cmd, store, r, args, code)
 }
 
-/// `montjoie -C <repo> --store <store> <args>` as on a machine where no indexer is
-/// installed, expecting `code`: `MONTJOIE_SCIP_PYTHON` and `MONTJOIE_NODE` unset,
-/// `MONTJOIE_HOME` an empty folder of this run's own, and `PATH` an empty folder; then
+/// `leyline -C <repo> --store <store> <args>` as on a machine where no indexer is
+/// installed, expecting `code`: `LEYLINE_SCIP_PYTHON` and `LEYLINE_NODE` unset,
+/// `LEYLINE_HOME` an empty folder of this run's own, and `PATH` an empty folder; then
 /// these variables, which may replace them.
 pub fn run_not_installed(
     store: &Path,
@@ -67,9 +67,9 @@ pub fn run_not_installed(
 ) -> Out {
     let home = tempfile::tempdir().unwrap();
     let path = tempfile::tempdir().unwrap();
-    let mut cmd = montjoie(home.path());
-    cmd.env_remove("MONTJOIE_SCIP_PYTHON")
-        .env_remove("MONTJOIE_NODE")
+    let mut cmd = leyline(home.path());
+    cmd.env_remove("LEYLINE_SCIP_PYTHON")
+        .env_remove("LEYLINE_NODE")
         .env("PATH", path.path());
     for (name, value) in env {
         cmd.env(name, value);
@@ -91,13 +91,13 @@ fn finish(mut cmd: Command, store: &Path, r: &TestRepo, args: &[&str], code: i32
     }
 }
 
-/// `montjoie -C <repo> <args>` with the store where it goes by default, in the
-/// repository's git directory, and these variables after `MONTJOIE_SCIP_PYTHON` set to
-/// [`NO_INDEXER`] and `MONTJOIE_HOME` to an empty folder of this run's own, expecting
+/// `leyline -C <repo> <args>` with the store where it goes by default, in the
+/// repository's git directory, and these variables after `LEYLINE_SCIP_PYTHON` set to
+/// [`NO_INDEXER`] and `LEYLINE_HOME` to an empty folder of this run's own, expecting
 /// success: stdout.
 pub fn run_default_store(r: &TestRepo, args: &[&str], env: &[(&str, OsString)]) -> String {
     let home = tempfile::tempdir().unwrap();
-    let mut cmd = montjoie(home.path());
+    let mut cmd = leyline(home.path());
     for (name, value) in env {
         cmd.env(name, value);
     }
@@ -105,7 +105,7 @@ pub fn run_default_store(r: &TestRepo, args: &[&str], env: &[(&str, OsString)]) 
     String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap()
 }
 
-/// An empty folder for `MONTJOIE_HOME`, for a test that runs the binary itself.
+/// An empty folder for `LEYLINE_HOME`, for a test that runs the binary itself.
 pub fn empty_home() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
 }
@@ -189,10 +189,10 @@ impl History {
     pub fn fake_env(&self) -> Vec<(&'static str, OsString)> {
         vec![
             (
-                "MONTJOIE_SCIP_PYTHON",
+                "LEYLINE_SCIP_PYTHON",
                 self.tools().join("fake-indexer").into_os_string(),
             ),
-            ("MONTJOIE_NODE", OsString::from("/bin/sh")),
+            ("LEYLINE_NODE", OsString::from("/bin/sh")),
         ]
     }
 
@@ -221,8 +221,8 @@ impl History {
     /// does.
     pub fn run_with(&self, program: &Path, args: &[&str], code: i32) -> Out {
         let env = [
-            ("MONTJOIE_SCIP_PYTHON", program.as_os_str().to_owned()),
-            ("MONTJOIE_NODE", OsString::from("/bin/sh")),
+            ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
+            ("LEYLINE_NODE", OsString::from("/bin/sh")),
         ];
         run_in_env(&self.store(), &self.r, args, code, &env)
     }
@@ -691,7 +691,7 @@ pub fn setup_copy(home: &Path) -> (PathBuf, PathBuf) {
     (folder, program)
 }
 
-/// A stand-in installer at `dir/installer`, named through `MONTJOIE_NPM` in place of
+/// A stand-in installer at `dir/installer`, named through `LEYLINE_NPM` in place of
 /// the real one: it adds a line to `dir/installs.log` each time it runs, then writes
 /// `indexer` at the recipe's program, in the folder it runs in. It fetches nothing.
 #[cfg(unix)]
@@ -722,9 +722,9 @@ pub fn installs(dir: &Path) -> usize {
     std::fs::read_to_string(dir.join("installs.log")).map_or(0, |t| t.lines().count())
 }
 
-/// `montjoie setup` run from `cwd`, expecting `code`, with `MONTJOIE_HOME` set to `home`,
-/// `MONTJOIE_SCIP_PYTHON` unset, `PATH` an empty folder, `MONTJOIE_NODE` set to
-/// `/bin/sh`, and `MONTJOIE_NPM` to `installer`; then these variables, which may
+/// `leyline setup` run from `cwd`, expecting `code`, with `LEYLINE_HOME` set to `home`,
+/// `LEYLINE_SCIP_PYTHON` unset, `PATH` an empty folder, `LEYLINE_NODE` set to
+/// `/bin/sh`, and `LEYLINE_NPM` to `installer`; then these variables, which may
 /// replace them, and those of `remove` unset.
 pub fn run_setup(
     home: &Path,
@@ -735,12 +735,12 @@ pub fn run_setup(
     remove: &[&str],
 ) -> Out {
     let path = tempfile::tempdir().unwrap();
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
-    cmd.env_remove("MONTJOIE_SCIP_PYTHON")
-        .env("MONTJOIE_HOME", home)
+    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    cmd.env_remove("LEYLINE_SCIP_PYTHON")
+        .env("LEYLINE_HOME", home)
         .env("PATH", path.path())
-        .env("MONTJOIE_NODE", "/bin/sh")
-        .env("MONTJOIE_NPM", installer);
+        .env("LEYLINE_NODE", "/bin/sh")
+        .env("LEYLINE_NPM", installer);
     for (name, value) in env {
         cmd.env(name, value);
     }

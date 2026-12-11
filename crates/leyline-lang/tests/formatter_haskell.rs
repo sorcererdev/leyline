@@ -16,7 +16,7 @@ fn hs() -> &'static Language {
 /// name, a known difference listed in `languages/haskell/SOURCES`.
 const CONFIGS: &[&[&str]] = &[&[]];
 
-/// Whether `ormolu` runs. When it does not: an error if `MONTJOIE_REQUIRE_TOOLS` is
+/// Whether `ormolu` runs. When it does not: an error if `LEYLINE_REQUIRE_TOOLS` is
 /// set, otherwise a notice.
 fn ormolu_available() -> bool {
     let ok = Command::new("ormolu")
@@ -25,8 +25,8 @@ fn ormolu_available() -> bool {
         .is_ok_and(|o| o.status.success());
     if !ok {
         assert!(
-            std::env::var_os("MONTJOIE_REQUIRE_TOOLS").is_none(),
-            "ormolu is not on the PATH and MONTJOIE_REQUIRE_TOOLS is set"
+            std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none(),
+            "ormolu is not on the PATH and LEYLINE_REQUIRE_TOOLS is set"
         );
         eprintln!("notice: ormolu is not on the PATH; skipping the formatter test");
     }

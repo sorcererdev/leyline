@@ -83,7 +83,7 @@ const EXPECTED: &[&str] = &[
     "signatures.rs:Store.load_many  max_width=140",
 ];
 
-/// Whether `rustfmt` runs. When it does not: an error if `MONTJOIE_REQUIRE_TOOLS` is
+/// Whether `rustfmt` runs. When it does not: an error if `LEYLINE_REQUIRE_TOOLS` is
 /// set, otherwise a notice.
 fn rustfmt_available() -> bool {
     let ok = Command::new("rustfmt")
@@ -92,8 +92,8 @@ fn rustfmt_available() -> bool {
         .is_ok_and(|o| o.status.success());
     if !ok {
         assert!(
-            std::env::var_os("MONTJOIE_REQUIRE_TOOLS").is_none(),
-            "rustfmt is not on the PATH and MONTJOIE_REQUIRE_TOOLS is set"
+            std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none(),
+            "rustfmt is not on the PATH and LEYLINE_REQUIRE_TOOLS is set"
         );
         eprintln!("notice: rustfmt is not on the PATH; skipping the formatter test");
     }

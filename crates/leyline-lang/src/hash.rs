@@ -60,6 +60,7 @@ pub(crate) fn hasher(language: &str, norm_version: u32, flavor: Flavor) -> blake
         Flavor::Frame => "frame",
     };
     let mut h = blake3::Hasher::new();
+    // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
     for part in ["montjoie", language, &norm_version.to_string(), flavor] {
         h.update(part.as_bytes());
         h.update(&[0]);

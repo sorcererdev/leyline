@@ -147,7 +147,7 @@ impl Repo {
     }
 
     pub fn default_store_path(&self) -> PathBuf {
-        self.common_dir().join("montjoie").join("store.db")
+        self.common_dir().join("leyline").join("store.db")
     }
 
     pub fn resolve(&self, rev: &str) -> Result<CommitId, Error> {

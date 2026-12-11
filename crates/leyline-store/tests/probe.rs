@@ -1,4 +1,4 @@
-//! What a file is, as `montjoie doctor` reports it: looked at without opening it for
+//! What a file is, as `leyline doctor` reports it: looked at without opening it for
 //! writing, and without creating anything beside it.
 
 use std::path::{Path, PathBuf};
@@ -125,5 +125,5 @@ fn what_is_not_a_store_is_foreign() {
 fn the_states_are_written_as_doctor_says_them() {
     assert_eq!(StoreState::Absent.to_string(), "absent");
     assert_eq!(StoreState::Schema(6).to_string(), "schema 6");
-    assert_eq!(StoreState::Foreign.to_string(), "not a Montjoie store");
+    assert_eq!(StoreState::Foreign.to_string(), "not a Leyline store");
 }

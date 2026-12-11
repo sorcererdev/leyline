@@ -295,8 +295,8 @@ fn script(path: &Path, body: &str) {
 fn env_for(program: &Path) -> impl Fn(&str) -> Option<OsString> {
     let program = program.as_os_str().to_owned();
     move |name: &str| match name {
-        "MONTJOIE_SCIP_PYTHON" => Some(program.clone()),
-        "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_SCIP_PYTHON" => Some(program.clone()),
+        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
         _ => None,
     }
 }
@@ -1107,7 +1107,7 @@ fn a_file_over_the_budget_makes_the_half_unavailable() {
     assert_eq!(expected.status(), "unavailable");
     assert_eq!(
         expected.reason(),
-        "a.py took longer than 0 s to analyse; add it to .montjoie/ignore, or raise \
+        "a.py took longer than 0 s to analyse; add it to .leyline/ignore, or raise \
          --file-budget"
     );
     // What the index says is valid whatever the budget: it was stored.

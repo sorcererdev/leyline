@@ -1,4 +1,4 @@
-//! `montjoie index`, and with `--deps` the dependency half of the revisions named.
+//! `leyline index`, and with `--deps` the dependency half of the revisions named.
 
 use std::collections::BTreeSet;
 
@@ -24,7 +24,7 @@ pub fn index_revs(
     let s = index_history(&env.repo, store, &tips, &env.options)?;
     if s.rebuilt {
         eprintln!(
-            "montjoie: the history is deeper than when it was indexed (a shallow clone was \
+            "leyline: the history is deeper than when it was indexed (a shallow clone was \
              deepened); the stored lineages were cleared and computed again"
         );
     }

@@ -24,7 +24,7 @@ const CONFIGS: &[&[&str]] = &[
     ],
 ];
 
-/// Whether `ruff` runs. When it does not: an error if `MONTJOIE_REQUIRE_TOOLS` is set,
+/// Whether `ruff` runs. When it does not: an error if `LEYLINE_REQUIRE_TOOLS` is set,
 /// otherwise a notice.
 fn ruff_available() -> bool {
     let ok = Command::new("ruff")
@@ -33,8 +33,8 @@ fn ruff_available() -> bool {
         .is_ok_and(|o| o.status.success());
     if !ok {
         assert!(
-            std::env::var_os("MONTJOIE_REQUIRE_TOOLS").is_none(),
-            "ruff is not on the PATH and MONTJOIE_REQUIRE_TOOLS is set"
+            std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none(),
+            "ruff is not on the PATH and LEYLINE_REQUIRE_TOOLS is set"
         );
         eprintln!("notice: ruff is not on the PATH; skipping the formatter test");
     }

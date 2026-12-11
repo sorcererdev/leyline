@@ -72,7 +72,7 @@ pub const DUPES_MIN_SIZE: u32 = 20;
 /// and differently named.
 pub const EVENTS_VERSION: u32 = 7;
 
-/// [`REFERENCED_FLOOR`], or under the `tuning` feature `MONTJOIE_TUNE_REFERENCED_FLOOR`
+/// [`REFERENCED_FLOOR`], or under the `tuning` feature `LEYLINE_TUNE_REFERENCED_FLOOR`
 /// when it is set.
 #[cfg(not(feature = "tuning"))]
 pub fn referenced_floor() -> f64 {
@@ -82,10 +82,10 @@ pub fn referenced_floor() -> f64 {
 #[cfg(feature = "tuning")]
 pub fn referenced_floor() -> f64 {
     static VALUE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *VALUE.get_or_init(|| tuned("MONTJOIE_TUNE_REFERENCED_FLOOR", REFERENCED_FLOOR))
+    *VALUE.get_or_init(|| tuned("LEYLINE_TUNE_REFERENCED_FLOOR", REFERENCED_FLOOR))
 }
 
-/// [`WITNESS_SPREAD`], or under the `tuning` feature `MONTJOIE_TUNE_WITNESS_SPREAD` when
+/// [`WITNESS_SPREAD`], or under the `tuning` feature `LEYLINE_TUNE_WITNESS_SPREAD` when
 /// it is set.
 #[cfg(not(feature = "tuning"))]
 pub fn witness_spread() -> u64 {
@@ -96,10 +96,10 @@ pub fn witness_spread() -> u64 {
 pub fn witness_spread() -> u64 {
     static VALUE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        let spread = tuned("MONTJOIE_TUNE_WITNESS_SPREAD", WITNESS_SPREAD);
+        let spread = tuned("LEYLINE_TUNE_WITNESS_SPREAD", WITNESS_SPREAD);
         assert!(
             spread <= 16,
-            "MONTJOIE_TUNE_WITNESS_SPREAD is {spread}, more than 16"
+            "LEYLINE_TUNE_WITNESS_SPREAD is {spread}, more than 16"
         );
         spread
     })

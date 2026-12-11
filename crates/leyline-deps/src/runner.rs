@@ -137,7 +137,7 @@ impl Unavailable {
                 path: Some(path),
                 seconds,
             } => format!(
-                "{path} took longer than {seconds} s to analyse; add it to .montjoie/ignore, \
+                "{path} took longer than {seconds} s to analyse; add it to .leyline/ignore, \
                  or raise --file-budget"
             ),
             Unavailable::OverFileBudget {
@@ -220,7 +220,7 @@ pub struct Found {
 pub enum FoundBy {
     /// The path its variable gives.
     Variable,
-    /// The copy `montjoie setup` installed in the user's folder.
+    /// The copy `leyline setup` installed in the user's folder.
     Setup,
     /// The first of its name on `PATH`.
     Path,
@@ -751,7 +751,7 @@ impl TempDir {
         let base = std::env::temp_dir();
         loop {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let dir = base.join(format!("montjoie-{}-{n}", std::process::id()));
+            let dir = base.join(format!("leyline-{}-{n}", std::process::id()));
             match std::fs::create_dir(&dir) {
                 Ok(()) => return Ok(TempDir(std::path::absolute(dir)?)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

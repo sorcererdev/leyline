@@ -100,7 +100,7 @@ impl SqliteStore {
     /// and the fingerprint of its data files.
     /// If the file's schema version differs, or a language's recorded version differs
     /// from the one given, the file is deleted and recreated. A language with no
-    /// recorded version is recorded. A database that is not recognisably a Montjoie
+    /// recorded version is recorded. A database that is not recognisably a Leyline
     /// store (by `application_id`) is never deleted: it is an error.
     ///
     /// A language whose data fingerprint is not the one recorded had its definitions
@@ -231,7 +231,7 @@ pub(crate) fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
 }
 
 /// Whether the existing file can be used as is. `Ok(false)` means it is a stale
-/// Montjoie store (or empty) and may be rebuilt; a foreign database is an error.
+/// Leyline store (or empty) and may be rebuilt; a foreign database is an error.
 fn is_current(conn: &Connection, path: &Path, languages: &[Language]) -> Result<bool, StoreError> {
     let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
     let app_id: u32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;

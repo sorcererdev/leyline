@@ -3,6 +3,7 @@ mod common;
 use assert_cmd::Command;
 use serde_json::Value;
 use sorcerer_leyline_testkit::TestRepo;
+use std::path::Path;
 
 const SHOP: &str = r#"import os
 
@@ -41,18 +42,18 @@ fn shop_repo() -> (TestRepo, String) {
 }
 
 /// A path where no indexer is, as in the shared runner of `tests/common`: what
-/// `MONTJOIE_SCIP_PYTHON` names for the runs below, so that none of them runs an
+/// `LEYLINE_SCIP_PYTHON` names for the runs below, so that none of them runs an
 /// indexer installed on the machine.
-const NO_INDEXER: &str = "/nonexistent/montjoie-tests/scip-python";
+const NO_INDEXER: &str = "/nonexistent/leyline-tests/scip-python";
 
-/// `montjoie -C <repo> --store <fresh> <args>`, with no indexer to be found: none named
-/// by its variable, and `MONTJOIE_HOME` a folder of the run's own that holds nothing.
+/// `leyline -C <repo> --store <fresh> <args>`, with no indexer to be found: none named
+/// by its variable, and `LEYLINE_HOME` a folder of the run's own that holds nothing.
 /// The returned dir holds the store.
 fn run(r: &TestRepo, args: &[&str]) -> (Command, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
-    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
-        .env("MONTJOIE_HOME", dir.path().join("home"))
+    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env("LEYLINE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -229,15 +230,15 @@ fn output_is_byte_identical_across_runs_and_thread_counts() {
 fn the_store_defaults_to_the_git_common_dir() {
     let (r, _) = shop_repo();
     let home = common::empty_home();
-    Command::cargo_bin("montjoie")
+    Command::cargo_bin("leyline")
         .unwrap()
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(r.path())
         .arg("defs")
         .assert()
         .success();
-    assert!(r.path().join(".git/montjoie/store.db").exists());
+    assert!(r.path().join(".git/leyline/store.db").exists());
 }
 
 #[test]
@@ -246,9 +247,9 @@ fn store_flag_moves_the_store() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("s.db");
     let home = common::empty_home();
-    Command::cargo_bin("montjoie")
+    Command::cargo_bin("leyline")
         .unwrap()
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -257,7 +258,7 @@ fn store_flag_moves_the_store() {
         .assert()
         .success();
     assert!(store.exists());
-    assert!(!r.path().join(".git/montjoie").exists());
+    assert!(!r.path().join(".git/leyline").exists());
 }
 
 #[test]
@@ -338,9 +339,9 @@ fn show_json_carries_the_normalised_text() {
 fn outside_a_repository_exits_1() {
     let dir = tempfile::tempdir().unwrap();
     let home = common::empty_home();
-    let mut cmd = Command::cargo_bin("montjoie").unwrap();
+    let mut cmd = Command::cargo_bin("leyline").unwrap();
     let out = cmd
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(dir.path())
         .arg("defs")
@@ -348,7 +349,7 @@ fn outside_a_repository_exits_1() {
         .code(1);
     assert_eq!(
         text(&out.get_output().stderr),
-        format!("montjoie: not a git repository: {}\n", dir.path().display())
+        format!("leyline: not a git repository: {}\n", dir.path().display())
     );
 }
 
@@ -357,7 +358,7 @@ fn an_empty_repository_exits_1() {
     let r = TestRepo::new();
     let (mut cmd, _d) = run(&r, &["defs"]);
     let out = cmd.assert().code(1);
-    assert!(text(&out.get_output().stderr).starts_with("montjoie: the repository has no commits"));
+    assert!(text(&out.get_output().stderr).starts_with("leyline: the repository has no commits"));
 }
 
 #[test]
@@ -367,7 +368,7 @@ fn an_unknown_revision_exits_1() {
     let out = cmd.assert().code(1);
     assert_eq!(
         text(&out.get_output().stderr),
-        "montjoie: unknown revision: nope\n"
+        "leyline: unknown revision: nope\n"
     );
 }
 
@@ -385,17 +386,17 @@ fn works_from_a_linked_worktree() {
         wt.to_str().unwrap(),
     ]);
     let home = common::empty_home();
-    let out = Command::cargo_bin("montjoie")
+    let out = Command::cargo_bin("leyline")
         .unwrap()
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(&wt)
         .arg("defs")
         .assert()
         .success();
     assert_eq!(text(&out.get_output().stdout), main_out);
-    assert!(r.path().join(".git/montjoie/store.db").exists());
-    assert!(!wt.join(".git").join("montjoie").exists());
+    assert!(r.path().join(".git/leyline/store.db").exists());
+    assert!(!wt.join(".git").join("leyline").exists());
 }
 
 #[test]
@@ -431,16 +432,16 @@ fn a_repository_that_cannot_be_opened_names_the_git_error() {
         return;
     }
     let home = common::empty_home();
-    let out = Command::cargo_bin("montjoie")
+    let out = Command::cargo_bin("leyline")
         .unwrap()
-        .env("MONTJOIE_HOME", home.path())
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(dir.path())
         .arg("defs")
         .assert()
         .code(1);
     let err = text(&out.get_output().stderr);
-    assert!(err.starts_with("montjoie: git: "), "{err}");
+    assert!(err.starts_with("leyline: git: "), "{err}");
     assert!(!err.contains("not a git repository"), "{err}");
     assert_eq!(err.lines().count(), 1, "{err}");
 }
@@ -576,14 +577,14 @@ fn show_exact_address_beats_a_name() {
     );
 }
 
-/// `montjoie -C <dir> --store <fresh> <args>`, with no indexer to be found: (exit
+/// `leyline -C <dir> --store <fresh> <args>`, with no indexer to be found: (exit
 /// code, stdout, stderr).
 fn run_in(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     let store = tempfile::tempdir().unwrap();
-    let out = Command::cargo_bin("montjoie")
+    let out = Command::cargo_bin("leyline")
         .unwrap()
-        .env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
-        .env("MONTJOIE_HOME", store.path().join("home"))
+        .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env("LEYLINE_HOME", store.path().join("home"))
         .arg("-C")
         .arg(dir)
         .arg("--store")
@@ -651,7 +652,7 @@ fn defs_path_is_a_whole_component() {
     let (code, out, err) = run_in(r.path(), &["defs", "src/shop"]);
     assert_eq!((code, out.as_str()), (0, ""));
     assert!(
-        err.ends_with("montjoie: no indexed file matches src/shop\n"),
+        err.ends_with("leyline: no indexed file matches src/shop\n"),
         "{err}"
     );
 }
@@ -667,7 +668,7 @@ fn defs_path_matching_nothing_says_so_on_stderr() {
         let (code, out, err) = run_in(r.path(), &args);
         assert_eq!(code, 0, "{args:?}");
         let last = err.lines().last().unwrap();
-        assert_eq!(last, "montjoie: no indexed file matches nothing-here");
+        assert_eq!(last, "leyline: no indexed file matches nothing-here");
         assert_eq!(err.lines().count(), 2, "{err}"); // the summary, then this
         if json {
             // A JSON consumer always gets a document from a successful run.
@@ -689,7 +690,7 @@ fn defs_path_outside_the_repository_is_an_error() {
     assert_eq!((code, out.as_str()), (1, ""));
     assert_eq!(
         err.lines().last().unwrap(),
-        "montjoie: path is outside the repository: ../elsewhere"
+        "leyline: path is outside the repository: ../elsewhere"
     );
     let (code, _, err) = run_in(&r.path().join("src"), &["defs", "../../x.py"]);
     assert_eq!(code, 1);
@@ -728,8 +729,8 @@ fn a_stdout_that_cannot_be_written_is_an_error() {
     // reading would fail with EBADF, which Rust's stdout ignores.)
     let socket = std::os::unix::net::UnixDatagram::unbound().unwrap();
     let stdout = std::process::Stdio::from(std::os::fd::OwnedFd::from(socket));
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_montjoie"))
-        .env("MONTJOIE_HOME", dir.path().join("home"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leyline"))
+        .env("LEYLINE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -744,7 +745,7 @@ fn a_stdout_that_cannot_be_written_is_an_error() {
         err.lines()
             .last()
             .unwrap()
-            .starts_with("montjoie: cannot write output: "),
+            .starts_with("leyline: cannot write output: "),
         "{err}"
     );
 }
@@ -759,8 +760,8 @@ fn a_closed_pipe_on_stdout_is_a_quiet_exit() {
     r.write("many.py", body);
     r.commit("many");
     let dir = tempfile::tempdir().unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_montjoie"))
-        .env("MONTJOIE_HOME", dir.path().join("home"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_leyline"))
+        .env("LEYLINE_HOME", dir.path().join("home"))
         .arg("-C")
         .arg(r.path())
         .arg("--store")
@@ -807,7 +808,7 @@ fn a_linked_worktree_at_an_older_commit_lists_that_commit() {
 #[test]
 fn the_ignore_file_at_the_root_is_read() {
     let (r, _) = shop_repo();
-    r.write(".montjoie/ignore", "src/util.py\n");
+    r.write(".leyline/ignore", "src/util.py\n");
     let (mut cmd, _d) = run(&r, &["defs"]);
     let out = cmd.assert().success();
     let o = out.get_output();
@@ -828,7 +829,7 @@ fn the_ignore_file_at_the_root_is_read() {
 #[test]
 fn ignore_file_flag_overrides_it() {
     let (r, _) = shop_repo();
-    r.write(".montjoie/ignore", "src/util.py\n");
+    r.write(".leyline/ignore", "src/util.py\n");
     let elsewhere = tempfile::tempdir().unwrap();
     let flag_file = elsewhere.path().join("ignore");
     std::fs::write(&flag_file, "src/shop.py\n").unwrap();
@@ -855,7 +856,7 @@ fn a_missing_ignore_file_flag_is_an_error() {
     assert_eq!(text(&o.stdout), "");
     let err = text(&o.stderr);
     assert!(
-        err.starts_with("montjoie: cannot read the ignore file nope: "),
+        err.starts_with("leyline: cannot read the ignore file nope: "),
         "{err}"
     );
     assert_eq!(err.lines().count(), 1, "{err}");
@@ -870,7 +871,7 @@ fn ignore_refusal(r: &TestRepo, args: &[&str], path: &std::path::Path) -> String
     assert_eq!(text(&o.stdout), "");
     let err = text(&o.stderr);
     assert_eq!(err.lines().count(), 1, "{err}");
-    let prefix = format!("montjoie: cannot read the ignore file {}: ", path.display());
+    let prefix = format!("leyline: cannot read the ignore file {}: ", path.display());
     err.strip_prefix(&prefix)
         .unwrap_or_else(|| panic!("{err}"))
         .trim_end()
@@ -883,33 +884,33 @@ fn default_ignore(r: &TestRepo) -> std::path::PathBuf {
     r.path()
         .canonicalize()
         .unwrap()
-        .join(".montjoie")
+        .join(".leyline")
         .join("ignore")
 }
 
-/// A repository can commit `.montjoie/ignore` as a symbolic link to anything on the
+/// A repository can commit `.leyline/ignore` as a symbolic link to anything on the
 /// machine (`/dev/zero`, say): it is never followed, whatever it points to.
 #[cfg(unix)]
 #[test]
 fn a_symlinked_ignore_file_is_refused() {
     let (r, _) = shop_repo();
-    r.write(".montjoie/patterns", "src/util.py\n");
-    std::os::unix::fs::symlink("patterns", r.path().join(".montjoie/ignore")).unwrap();
+    r.write(".leyline/patterns", "src/util.py\n");
+    std::os::unix::fs::symlink("patterns", r.path().join(".leyline/ignore")).unwrap();
     assert_eq!(
         ignore_refusal(&r, &["defs"], &default_ignore(&r)),
         "it is a symbolic link, which is not followed"
     );
     // One that points nowhere is refused all the same, not taken for no file.
-    std::fs::remove_file(r.path().join(".montjoie/ignore")).unwrap();
-    std::os::unix::fs::symlink("nowhere", r.path().join(".montjoie/ignore")).unwrap();
+    std::fs::remove_file(r.path().join(".leyline/ignore")).unwrap();
+    std::os::unix::fs::symlink("nowhere", r.path().join(".leyline/ignore")).unwrap();
     assert_eq!(
         ignore_refusal(&r, &["defs"], &default_ignore(&r)),
         "it is a symbolic link, which is not followed"
     );
     // The file the user names may be a link; it is read.
-    std::fs::remove_file(r.path().join(".montjoie/ignore")).unwrap();
-    std::os::unix::fs::symlink("patterns", r.path().join(".montjoie/ignore")).unwrap();
-    let link = r.path().join(".montjoie/ignore");
+    std::fs::remove_file(r.path().join(".leyline/ignore")).unwrap();
+    std::os::unix::fs::symlink("patterns", r.path().join(".leyline/ignore")).unwrap();
+    let link = r.path().join(".leyline/ignore");
     let (mut cmd, _d) = run(&r, &["--ignore-file", link.to_str().unwrap(), "defs"]);
     let out = cmd.assert().success();
     assert!(
@@ -922,7 +923,7 @@ fn a_symlinked_ignore_file_is_refused() {
 #[test]
 fn an_ignore_file_that_is_not_a_regular_file_is_refused() {
     let (r, _) = shop_repo();
-    std::fs::create_dir_all(r.path().join(".montjoie/ignore")).unwrap();
+    std::fs::create_dir_all(r.path().join(".leyline/ignore")).unwrap();
     assert_eq!(
         ignore_refusal(&r, &["defs"], &default_ignore(&r)),
         "it is not a regular file"
@@ -935,7 +936,7 @@ fn an_oversized_ignore_file_is_refused() {
     // One byte over the limit, all of it a comment.
     let mut big = vec![b'#'; 1_048_576];
     big.push(b'\n');
-    r.write(".montjoie/ignore", &big);
+    r.write(".leyline/ignore", &big);
     let reason = "it is larger than 1048576 bytes";
     assert_eq!(ignore_refusal(&r, &["defs"], &default_ignore(&r)), reason);
     // The same limit for the file the user names.
@@ -950,7 +951,7 @@ fn an_oversized_ignore_file_is_refused() {
     // Exactly the limit is read.
     big.truncate(1_048_575);
     big.push(b'\n');
-    r.write(".montjoie/ignore", &big);
+    r.write(".leyline/ignore", &big);
     let (mut cmd, _d) = run(&r, &["defs"]);
     cmd.assert().success();
 }
@@ -964,8 +965,8 @@ fn file_budget_failure_message() {
     assert_eq!(text(&o.stdout), "");
     assert_eq!(
         text(&o.stderr),
-        "montjoie: src/shop.py took longer than 0.000000001 s to analyse; \
-         add it to .montjoie/ignore, or raise --file-budget\n"
+        "leyline: src/shop.py took longer than 0.000000001 s to analyse; \
+         add it to .leyline/ignore, or raise --file-budget\n"
     );
 }
 
@@ -989,7 +990,7 @@ fn the_readme_defs_example_is_real_output() {
     let (mut cmd, _d) = run(&r, &["defs", "src/shop.py"]);
     let out = cmd.assert().success().get_output().clone();
     let block = format!(
-        "$ montjoie defs src/shop.py\n{}{}```",
+        "$ leyline defs src/shop.py\n{}{}```",
         text(&out.stderr),
         text(&out.stdout)
     );
@@ -1014,7 +1015,7 @@ fn the_readme_show_example_is_real_output() {
         &[],
     );
     let block = format!(
-        "$ montjoie show src/shop.py:Shop.open\n{}{}```",
+        "$ leyline show src/shop.py:Shop.open\n{}{}```",
         out.stderr, out.stdout
     );
     let readme =
@@ -1105,7 +1106,7 @@ fn setup_runs_outside_a_repository() {
         "{}",
         again.stdout
     );
-    assert!(!r.path().join(".git").join("montjoie").exists());
+    assert!(!r.path().join(".git").join("leyline").exists());
 }
 
 #[cfg(unix)]
@@ -1150,12 +1151,12 @@ fn setup_twice_says_already_installed() {
 #[test]
 fn setup_without_node_says_what_to_install() {
     let p = SetupPlaces::new();
-    let out = p.setup(1, &[], &["MONTJOIE_NODE"]);
+    let out = p.setup(1, &[], &["LEYLINE_NODE"]);
     assert_eq!(out.stdout, "");
     assert_eq!(
         out.stderr,
-        "montjoie: scip-python could not be installed: node was not found.\n\
-         Install node or set MONTJOIE_NODE.\n"
+        "leyline: scip-python could not be installed: node was not found.\n\
+         Install node or set LEYLINE_NODE.\n"
     );
     assert_eq!(common::installs(&p.tools), 0);
     assert!(
@@ -1163,11 +1164,11 @@ fn setup_without_node_says_what_to_install() {
         "something was left in the home"
     );
     // The installer, likewise.
-    let out = p.setup(1, &[], &["MONTJOIE_NPM"]);
+    let out = p.setup(1, &[], &["LEYLINE_NPM"]);
     assert_eq!(
         out.stderr,
-        "montjoie: scip-python could not be installed: npm was not found.\n\
-         Install npm or set MONTJOIE_NPM.\n"
+        "leyline: scip-python could not be installed: npm was not found.\n\
+         Install npm or set LEYLINE_NPM.\n"
     );
     assert!(!p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none());
 }
@@ -1179,7 +1180,7 @@ fn setup_with_a_variable_that_names_nothing_runnable_says_so() {
     let out = p.setup(
         1,
         &[(
-            "MONTJOIE_NODE",
+            "LEYLINE_NODE",
             std::ffi::OsString::from("/nonexistent/node"),
         )],
         &[],
@@ -1187,23 +1188,23 @@ fn setup_with_a_variable_that_names_nothing_runnable_says_so() {
     assert_eq!(out.stdout, "");
     assert_eq!(
         out.stderr,
-        "montjoie: scip-python could not be installed: MONTJOIE_NODE names a file that \
+        "leyline: scip-python could not be installed: LEYLINE_NODE names a file that \
          cannot be run.\n\
-         Correct or unset MONTJOIE_NODE.\n"
+         Correct or unset LEYLINE_NODE.\n"
     );
     assert_eq!(common::installs(&p.tools), 0);
     // The installer, likewise.
     let out = p.setup(
         1,
-        &[("MONTJOIE_NPM", std::ffi::OsString::from("/nonexistent/npm"))],
+        &[("LEYLINE_NPM", std::ffi::OsString::from("/nonexistent/npm"))],
         &[],
     );
     assert_eq!(out.stdout, "");
     assert_eq!(
         out.stderr,
-        "montjoie: scip-python could not be installed: MONTJOIE_NPM names a file that \
+        "leyline: scip-python could not be installed: LEYLINE_NPM names a file that \
          cannot be run.\n\
-         Correct or unset MONTJOIE_NPM.\n"
+         Correct or unset LEYLINE_NPM.\n"
     );
     assert_eq!(common::installs(&p.tools), 0);
     assert!(!p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none());
@@ -1217,7 +1218,7 @@ fn setup_with_a_failing_installer_says_why() {
         &p.tools.join("failing"),
         "#!/bin/sh\necho 'npm ERR! the registry cannot be reached' >&2\nexit 1\n",
     );
-    let out = p.setup(1, &[("MONTJOIE_NPM", failing.into_os_string())], &[]);
+    let out = p.setup(1, &[("LEYLINE_NPM", failing.into_os_string())], &[]);
     assert!(
         out.stdout.starts_with("installing scip-python 0.6.8 into "),
         "{}",
@@ -1225,7 +1226,7 @@ fn setup_with_a_failing_installer_says_why() {
     );
     assert_eq!(
         out.stderr,
-        "montjoie: scip-python could not be installed: npm ERR! the registry cannot be reached.\n"
+        "leyline: scip-python could not be installed: npm ERR! the registry cannot be reached.\n"
     );
     assert!(!common::setup_copy(&p.home).0.exists());
 }
@@ -1234,12 +1235,104 @@ fn setup_with_a_failing_installer_says_why() {
 #[test]
 fn setup_with_no_home_says_so() {
     let p = SetupPlaces::new();
-    let out = p.setup(1, &[], &["MONTJOIE_HOME", "HOME", "XDG_CACHE_HOME"]);
+    let out = p.setup(1, &[], &["LEYLINE_HOME", "HOME", "XDG_CACHE_HOME"]);
     assert_eq!(out.stdout, "");
     assert_eq!(
         out.stderr,
-        "montjoie: cannot tell where to install, as HOME is unset or not absolute; \
-         set MONTJOIE_HOME to a folder.\n"
+        "leyline: cannot tell where to install, as HOME is unset or not absolute; \
+         set LEYLINE_HOME to a folder.\n"
     );
     assert_eq!(common::installs(&p.tools), 0);
+}
+
+/// A repository of two files, `a.py` and `b.py`, each with one function.
+fn two_file_repo() -> TestRepo {
+    let r = TestRepo::new();
+    r.write("a.py", "def fa():\n    pass\n");
+    r.write("b.py", "def fb():\n    pass\n");
+    r.commit("two files");
+    r
+}
+
+#[test]
+fn the_old_ignore_file_is_not_read() {
+    let r = two_file_repo();
+    r.write(".montjoie/ignore", "b.py\n"); // the old name, which must not be read
+    let listed = stdout_of(&r, &["defs"]);
+    assert!(
+        addresses(&listed).contains(&"b.py:fb"),
+        "the old ignore file was read: {listed}"
+    );
+
+    let r = two_file_repo();
+    r.write(".leyline/ignore", "b.py\n");
+    let listed = stdout_of(&r, &["defs"]);
+    assert!(
+        addresses(&listed).iter().all(|a| !a.starts_with("b.py")),
+        "the ignore file was not read: {listed}"
+    );
+    assert!(addresses(&listed).contains(&"a.py:fa"), "{listed}");
+}
+
+#[test]
+fn nothing_is_kept_under_the_old_name() {
+    let r = two_file_repo();
+    let home = common::empty_home();
+    Command::cargo_bin("leyline")
+        .unwrap()
+        .env("LEYLINE_HOME", home.path())
+        .arg("-C")
+        .arg(r.path())
+        .arg("index")
+        .assert()
+        .success();
+    assert!(r.path().join(".git/leyline/store.db").exists());
+    assert!(!r.path().join(".git/montjoie").exists());
+}
+
+/// The folder `doctor --json` gives for `setup`'s copy of Python's indexer, with the
+/// given variables set (and the other of the two removed).
+fn doctor_setup_folder(r: &TestRepo, old: Option<&Path>, new: Option<&Path>) -> String {
+    let mut cmd = Command::cargo_bin("leyline").unwrap();
+    cmd.env_remove("MONTJOIE_HOME").env_remove("LEYLINE_HOME");
+    if let Some(old) = old {
+        cmd.env("MONTJOIE_HOME", old);
+    }
+    if let Some(new) = new {
+        cmd.env("LEYLINE_HOME", new);
+    }
+    let out = cmd
+        .arg("-C")
+        .arg(r.path())
+        .args(["doctor", "--json"])
+        .assert()
+        .success();
+    let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    v["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["language"] == "python")
+        .unwrap()["setup"]["folder"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn the_old_variable_is_not_read() {
+    let r = two_file_repo();
+    let old = tempfile::tempdir().unwrap();
+    let new = tempfile::tempdir().unwrap();
+    let folder = doctor_setup_folder(&r, Some(old.path()), Some(new.path()));
+    assert!(
+        folder.starts_with(new.path().to_str().unwrap()),
+        "{folder} is not under {}",
+        new.path().display()
+    );
+    let folder = doctor_setup_folder(&r, Some(old.path()), None);
+    assert!(
+        !folder.starts_with(old.path().to_str().unwrap()),
+        "the old variable was read: {folder}"
+    );
 }

@@ -1,4 +1,4 @@
-//! `montjoie dupes`: families of copies at a revision, at four levels (design 6.7).
+//! `leyline dupes`: families of copies at a revision, at four levels (design 6.7).
 
 use sorcerer_leyline_dupes::{
     ALIKE_RUN, Def, Family, GatherError, Level, Member, Params, Section, definitions, report,
@@ -116,7 +116,7 @@ pub fn run(
     if let Some(path) = path
         && !paths.iter().any(|p| under(p))
     {
-        eprintln!("montjoie: no indexed file matches {}", clean(path));
+        eprintln!("leyline: no indexed file matches {}", clean(path));
     }
     let found = report(&defs, level.into(), &Params::new(u64::from(DUPES_MIN_SIZE)));
     // The families with a member under `PATH`, counted again.

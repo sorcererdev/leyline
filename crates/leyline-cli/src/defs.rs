@@ -1,4 +1,4 @@
-//! `montjoie defs`.
+//! `leyline defs`.
 
 use std::path::{Component, Path};
 
@@ -106,7 +106,7 @@ pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Fai
     if let Some(path) = path
         && defs.is_empty()
     {
-        eprintln!("montjoie: no indexed file matches {}", clean(path));
+        eprintln!("leyline: no indexed file matches {}", clean(path));
     }
     if !as_json {
         return Ok(defs_table(&defs));

@@ -1,4 +1,4 @@
-//! `montjoie show`, and the resolution of a target that `lineage` shares.
+//! `leyline show`, and the resolution of a target that `lineage` shares.
 
 use sorcerer_leyline_deps::{DefId, TreeDeps, Unavailable};
 use sorcerer_leyline_history::DefAt;
@@ -147,7 +147,7 @@ impl ForDef {
         match self {
             ForDef::Has(_) => String::new(),
             ForDef::Without(why @ Unavailable::NotStored) => format!(
-                "{}; run montjoie show --deps, or montjoie index --deps REV",
+                "{}; run leyline show --deps, or leyline index --deps REV",
                 why.reason()
             ),
             ForDef::Without(why) => why.reason(),

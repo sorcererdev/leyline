@@ -9,8 +9,8 @@ pub const HTTPX_COMMIT: &str = "26d48e0634e6ee9cdc0533996db289ce4b430177";
 /// This repository's own history, cloned from the checkout the script runs in.
 pub const MONTJOIE_COMMIT: &str = "5b83f47183284a5484ad04221995c214d8865607";
 
-/// Regenerate an expected file instead of comparing: `MONTJOIE_BLESS=1` (exactly `1`).
-pub const BLESS: &str = "MONTJOIE_BLESS";
+/// Regenerate an expected file instead of comparing: `LEYLINE_BLESS=1` (exactly `1`).
+pub const BLESS: &str = "LEYLINE_BLESS";
 
 /// Whether expected files are to be regenerated.
 pub fn blessing() -> bool {
@@ -22,9 +22,9 @@ pub fn target_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target")
 }
 
-/// The user's folder (`MONTJOIE_HOME`) for every run of the binary on a corpus: a
+/// The user's folder (`LEYLINE_HOME`) for every run of the binary on a corpus: a
 /// folder under `target/` that nothing writes to, so that a copy of an indexer
-/// installed on the machine by `montjoie setup` is never found.
+/// installed on the machine by `leyline setup` is never found.
 pub fn corpus_home() -> PathBuf {
     target_dir().join("corpus-tests-home")
 }

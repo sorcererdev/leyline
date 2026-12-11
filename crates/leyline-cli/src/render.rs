@@ -333,7 +333,7 @@ pub struct DoctorJson {
     pub languages: Vec<DoctorLanguageJson>,
 }
 
-/// A file's path and what is there: `absent`, `schema N` or `not a Montjoie store`.
+/// A file's path and what is there: `absent`, `schema N` or `not a Leyline store`.
 #[derive(Serialize)]
 pub struct FileStateJson {
     pub path: String,

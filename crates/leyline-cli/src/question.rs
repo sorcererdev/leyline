@@ -1,4 +1,4 @@
-//! `montjoie users`, `uses` and `reach`: the three dependency questions, each answered
+//! `leyline users`, `uses` and `reach`: the three dependency questions, each answered
 //! from the table of every name of the revision (design 6.2), with the places it could
 //! not settle.
 
@@ -241,7 +241,7 @@ fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
         [(_, address)] => Failure {
             code: 2,
             message: format!(
-                "montjoie: {} is in a language with no indexer; this question needs the \
+                "leyline: {} is in a language with no indexer; this question needs the \
                  dependency half",
                 clean(address)
             ),
@@ -267,7 +267,7 @@ fn users_of(
         return Err(Failure {
             code: 2,
             message: format!(
-                "montjoie: {} is a module; users answers for a definition, not for a module",
+                "leyline: {} is a module; users answers for a definition, not for a module",
                 clean(&without_ordinals(&d.address))
             ),
         });
@@ -283,7 +283,7 @@ fn users_of(
         return Err(Failure {
             code: 2,
             message: format!(
-                "montjoie: no file read at {} matches {}",
+                "leyline: no file read at {} matches {}",
                 clean(&asked.at),
                 clean(path)
             ),

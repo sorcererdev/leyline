@@ -4,11 +4,11 @@
 //! `the_duplication_probe_holds_every_row` runs with the other tests and needs only
 //! `git`. The others are ignored: they need `target/corpora/httpx` and
 //! `target/corpora/olifant` (`scripts/fetch-corpora.sh`), and write stores, listings and
-//! reports under `{out}`, which is `MONTJOIE_DUPES_OUT` (under this repository's
+//! reports under `{out}`, which is `LEYLINE_DUPES_OUT` (under this repository's
 //! `target/`) when set, else `target/dupes-corpus`. The corpus clones are only read.
 //!
-//! The second project is read when `MONTJOIE_SECOND_PROJECT` (its working tree) and
-//! `MONTJOIE_SECOND_COMMIT` are both set, and skipped quietly otherwise. No message of
+//! The second project is read when `LEYLINE_SECOND_PROJECT` (its working tree) and
+//! `LEYLINE_SECOND_COMMIT` are both set, and skipped quietly otherwise. No message of
 //! these tests names a path, an address or a commit of it: every failure about it is a
 //! fixed sentence.
 //!
@@ -285,9 +285,9 @@ fn the_duplication_probe_holds_every_row() {
 // The corpora
 // ---------------------------------------------------------------------------------------
 
-/// `{out}`: `MONTJOIE_DUPES_OUT`, else `target/dupes-corpus`, created.
+/// `{out}`: `LEYLINE_DUPES_OUT`, else `target/dupes-corpus`, created.
 fn out_dir() -> PathBuf {
-    target_dir_from_env("MONTJOIE_DUPES_OUT").unwrap_or_else(|| {
+    target_dir_from_env("LEYLINE_DUPES_OUT").unwrap_or_else(|| {
         let dir = target_dir().join("dupes-corpus");
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()
@@ -339,10 +339,10 @@ impl Project {
     /// The second project, when its two variables are set.
     fn second() -> Option<Project> {
         let (Some(dir), Some(commit)) = (
-            std::env::var_os("MONTJOIE_SECOND_PROJECT"),
-            std::env::var("MONTJOIE_SECOND_COMMIT").ok(),
+            std::env::var_os("LEYLINE_SECOND_PROJECT"),
+            std::env::var("LEYLINE_SECOND_COMMIT").ok(),
         ) else {
-            eprintln!("MONTJOIE_SECOND_PROJECT and MONTJOIE_SECOND_COMMIT are not both set");
+            eprintln!("LEYLINE_SECOND_PROJECT and LEYLINE_SECOND_COMMIT are not both set");
             return None;
         };
         Some(Project {
@@ -381,9 +381,9 @@ fn store_path(p: &Project, out: &Path) -> PathBuf {
 /// `dupes` does before it reads.
 fn index_project(p: &Project, out: &Path) {
     let store_path = store_path(p, out);
-    let output = Command::new(env!("CARGO_BIN_EXE_montjoie"))
-        .env("MONTJOIE_SCIP_PYTHON", common::NO_INDEXER)
-        .env("MONTJOIE_HOME", common::corpora::corpus_home())
+    let output = Command::new(env!("CARGO_BIN_EXE_leyline"))
+        .env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
+        .env("LEYLINE_HOME", common::corpora::corpus_home())
         .arg("-C")
         .arg(&p.dir)
         .arg("--store")
@@ -410,7 +410,7 @@ fn read_project(p: &Project, out: &Path, run: usize) -> Read {
         .collect();
     let store = SqliteStore::open(&store_path, &languages)
         .unwrap_or_else(|e| p.fail("its store cannot be opened", &e.to_string()));
-    // None of the measured trees has a `.montjoie/ignore`; the command's default options.
+    // None of the measured trees has a `.leyline/ignore`; the command's default options.
     let options = Options::default();
     let defs = definitions(&repo, &store, &commit, &options, run)
         .unwrap_or_else(|e| p.fail("its definitions cannot be read", &e.to_string()));
@@ -492,10 +492,10 @@ fn list_exact_sets() {
     }
 }
 
-/// `MONTJOIE_DUPES_PARAMS`: `run,threshold,min_size,share`, or `None` when unset.
+/// `LEYLINE_DUPES_PARAMS`: `run,threshold,min_size,share`, or `None` when unset.
 fn tuning() -> Option<(usize, Params)> {
-    let value = std::env::var("MONTJOIE_DUPES_PARAMS").ok()?;
-    let form = "MONTJOIE_DUPES_PARAMS must be run,threshold,min_size,share: four numbers \
+    let value = std::env::var("LEYLINE_DUPES_PARAMS").ok()?;
+    let form = "LEYLINE_DUPES_PARAMS must be run,threshold,min_size,share: four numbers \
                 such as 5,0.8,50,0.5, the run a whole number of at least 1, the min_size \
                 a whole number, the threshold and the share from 0 to 1";
     let parts: Vec<&str> = value.split(',').map(str::trim).collect();

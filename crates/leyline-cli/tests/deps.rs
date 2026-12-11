@@ -1,4 +1,4 @@
-//! `montjoie diff` with the dependency half (design 8.7): scripted histories whose
+//! `leyline diff` with the dependency half (design 8.7): scripted histories whose
 //! commits each name their index in `.fake-index.pyi`, and the fake indexer found through
 //! the child's environment.
 #![cfg(unix)]
@@ -78,8 +78,8 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 /// The variables that make `program` the indexer found.
 fn indexer_env(program: &Path) -> Vec<(&'static str, OsString)> {
     vec![
-        ("MONTJOIE_SCIP_PYTHON", program.as_os_str().to_owned()),
-        ("MONTJOIE_NODE", OsString::from("/bin/sh")),
+        ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
+        ("LEYLINE_NODE", OsString::from("/bin/sh")),
     ]
 }
 
@@ -182,7 +182,7 @@ fn python_not(status: &str, reason: &str) -> Value {
     })
 }
 
-const NOT_FOUND: &str = "MONTJOIE_SCIP_PYTHON names a file that cannot be run";
+const NOT_FOUND: &str = "LEYLINE_SCIP_PYTHON names a file that cannot be run";
 
 #[test]
 fn diff_lists_a_caller_with_its_cause() {
@@ -394,7 +394,7 @@ fn no_deps_says_skipped() {
 /// What a command that cannot have the half writes on stderr after its progress lines.
 fn cannot(revision: &str, reason: &str, advice: &str) -> String {
     format!(
-        "montjoie: the dependency half cannot be had for python at {revision}: {reason}.\n\
+        "leyline: the dependency half cannot be had for python at {revision}: {reason}.\n\
          {advice}\n"
     )
 }
@@ -414,7 +414,7 @@ fn diff_without_the_indexer_fails_and_says_setup() {
     let expected = cannot(
         "HEAD~1",
         "scip-python is not installed",
-        &format!("Run `montjoie setup`, or {WITHOUT}."),
+        &format!("Run `leyline setup`, or {WITHOUT}."),
     );
     for args in [
         &["diff", "HEAD~1", "HEAD"][..],
@@ -431,7 +431,7 @@ fn diff_with_an_unusable_variable_says_so() {
     let expected = cannot(
         "HEAD~1",
         NOT_FOUND,
-        &format!("Correct or unset MONTJOIE_SCIP_PYTHON, or {WITHOUT}."),
+        &format!("Correct or unset LEYLINE_SCIP_PYTHON, or {WITHOUT}."),
     );
     for args in [&["diff", "HEAD~1"][..], &["diff", "HEAD~1", "--json"][..]] {
         fails_with(&run_in_env(&h.store(), &h.r, args, 1, &[]), &expected);
@@ -442,7 +442,7 @@ fn diff_with_an_unusable_variable_says_so() {
         &h.r,
         &["diff", "HEAD~1"],
         1,
-        &[("MONTJOIE_SCIP_PYTHON", OsString::from(NO_INDEXER))],
+        &[("LEYLINE_SCIP_PYTHON", OsString::from(NO_INDEXER))],
     );
     fails_with(&out, &expected);
 }
@@ -456,14 +456,14 @@ fn diff_without_node_says_to_install_it() {
         &h.r,
         &["diff", "HEAD~1", "--json"],
         1,
-        &[("MONTJOIE_SCIP_PYTHON", fake.into_os_string())],
+        &[("LEYLINE_SCIP_PYTHON", fake.into_os_string())],
     );
     fails_with(
         &out,
         &cannot(
             "HEAD~1",
             "node was not found",
-            &format!("Install node or set MONTJOIE_NODE, or {WITHOUT}."),
+            &format!("Install node or set LEYLINE_NODE, or {WITHOUT}."),
         ),
     );
     assert_eq!(h.fake_runs(), 0);
@@ -486,7 +486,7 @@ fn diff_with_a_failing_indexer_fails() {
         ),
         (
             "scip-python failed when it last ran on this tree: cannot read the project",
-            "Run `montjoie index --deps --retry HEAD~1` to run it again, or pass --no-deps \
+            "Run `leyline index --deps --retry HEAD~1` to run it again, or pass --no-deps \
              to compare without it.",
         ),
     ];
@@ -610,7 +610,7 @@ fn diff_fails_when_one_end_cannot_be_had() {
         &cannot(
             "HEAD~1",
             NOT_FOUND,
-            &format!("Correct or unset MONTJOIE_SCIP_PYTHON, or {WITHOUT}."),
+            &format!("Correct or unset LEYLINE_SCIP_PYTHON, or {WITHOUT}."),
         ),
     );
     // An indexer of the same version that fails: the first end is had from the cache,
@@ -744,7 +744,7 @@ fn a_language_with_no_indexer_does_not_spare_one_that_has() {
         &cannot(
             "HEAD",
             "scip-python is not installed",
-            &format!("Run `montjoie setup`, or {WITHOUT}."),
+            &format!("Run `leyline setup`, or {WITHOUT}."),
         ),
     );
 }
@@ -758,7 +758,7 @@ fn index_deps_without_the_indexer_fails() {
         &cannot(
             "HEAD",
             "scip-python is not installed",
-            "Run `montjoie setup`, or leave out --deps.",
+            "Run `leyline setup`, or leave out --deps.",
         ),
     );
     assert!(
@@ -786,7 +786,7 @@ fn index_deps_without_the_indexer_fails() {
         &cannot(
             "HEAD~1",
             "scip-python is not installed",
-            "Run `montjoie setup`, or leave out --deps.",
+            "Run `leyline setup`, or leave out --deps.",
         ),
     );
 }
@@ -803,7 +803,7 @@ fn show_deps_without_the_indexer_fails() {
             &cannot(
                 "HEAD",
                 "scip-python is not installed",
-                "Run `montjoie setup`, or leave out --deps.",
+                "Run `leyline setup`, or leave out --deps.",
             ),
         );
     }
@@ -819,7 +819,7 @@ fn show_deps_without_the_indexer_fails() {
         &cannot(
             "HEAD^{commit}",
             NOT_FOUND,
-            "Correct or unset MONTJOIE_SCIP_PYTHON, or leave out --deps.",
+            "Correct or unset LEYLINE_SCIP_PYTHON, or leave out --deps.",
         ),
     );
 }
@@ -1009,7 +1009,7 @@ fn a_language_at_one_end_only_runs_once_and_is_ok() {
 /// that is a lineage store: it names the file without its directory.
 fn foreign_reason(h: &History) -> String {
     format!(
-        "the dependency file cannot be used: {} is a database but not a Montjoie store; \
+        "the dependency file cannot be used: {} is a database but not a Leyline store; \
          refusing to touch it",
         deps_file(h).file_name().unwrap().to_str().unwrap()
     )
@@ -1104,7 +1104,7 @@ fn box_and_make() -> History {
     h
 }
 
-const NOT_STORED_LINE: &str = "dependencies: not stored for this commit; run montjoie show --deps, or montjoie index --deps REV\n";
+const NOT_STORED_LINE: &str = "dependencies: not stored for this commit; run leyline show --deps, or leyline index --deps REV\n";
 
 #[test]
 fn show_without_deps_says_how() {
@@ -1336,11 +1336,11 @@ impl Places {
     }
 
     fn home_env(&self) -> (&'static str, OsString) {
-        ("MONTJOIE_HOME", self.home.clone().into_os_string())
+        ("LEYLINE_HOME", self.home.clone().into_os_string())
     }
 }
 
-const NODE: (&str, &str) = ("MONTJOIE_NODE", "/bin/sh");
+const NODE: (&str, &str) = ("LEYLINE_NODE", "/bin/sh");
 
 fn node() -> (&'static str, OsString) {
     (NODE.0, OsString::from(NODE.1))
@@ -1363,7 +1363,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
         doctor_languages(&out),
         format!(
             "haskell: no indexer\n\
-             python: scip-python found at {} (by MONTJOIE_SCIP_PYTHON), version fake 1.0 \
+             python: scip-python found at {} (by LEYLINE_SCIP_PYTHON), version fake 1.0 \
              (setup installs 0.6.8)\n\
              \x20 setup's copy: installed in {}\n\
              \x20 node: found at /bin/sh\n\
@@ -1493,14 +1493,14 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
     );
 
     // A helper's variable that names nothing usable.
-    let env = [p.home_env(), ("MONTJOIE_NODE", OsString::from(NO_INDEXER))];
+    let env = [p.home_env(), ("LEYLINE_NODE", OsString::from(NO_INDEXER))];
     let v: Value = serde_json::from_str(
         &common::run_not_installed(&h.store(), &h.r, &["doctor", "--json"], 0, &env).stdout,
     )
     .unwrap();
     assert_eq!(
         v["languages"][1]["reason"],
-        json!("unavailable: MONTJOIE_NODE names a file that cannot be run")
+        json!("unavailable: LEYLINE_NODE names a file that cannot be run")
     );
     assert_eq!(
         v["languages"][1]["helpers"],
@@ -1528,9 +1528,9 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
     );
 
     // No folder can be told: there is no copy to report.
-    let mut cmd = assert_cmd::Command::cargo_bin("montjoie").unwrap();
-    cmd.env_remove("MONTJOIE_SCIP_PYTHON")
-        .env_remove("MONTJOIE_HOME")
+    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    cmd.env_remove("LEYLINE_SCIP_PYTHON")
+        .env_remove("LEYLINE_HOME")
         .env_remove("HOME")
         .env_remove("XDG_CACHE_HOME")
         .env(NODE.0, NODE.1)
@@ -1545,7 +1545,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         doctor_languages(&out),
         "haskell: no indexer\n\
          python: scip-python unavailable: scip-python was not found\n\
-         \x20 setup's copy: no folder to look in; set MONTJOIE_HOME\n\
+         \x20 setup's copy: no folder to look in; set LEYLINE_HOME\n\
          \x20 node: found at /bin/sh\n\
          rust: no indexer\n"
     );
@@ -1683,7 +1683,7 @@ fn only_setup_starts_the_installer() {
     let env = [
         p.home_env(),
         node(),
-        ("MONTJOIE_NPM", installer.clone().into_os_string()),
+        ("LEYLINE_NPM", installer.clone().into_os_string()),
         ("PATH", p.bin.clone().into_os_string()),
     ];
     for (args, code) in [
@@ -1727,7 +1727,7 @@ fn doctor_creates_no_file() {
     // Nor in the git directory, where the store goes by default.
     let out = common::run_default_store(&h.r, &["doctor"], &env);
     assert!(out.contains("store: absent ("), "{out}");
-    assert!(!h.r.path().join(".git").join("montjoie").exists());
+    assert!(!h.r.path().join(".git").join("leyline").exists());
     // Nor in the user's folder.
     assert_eq!(p.home_listing(), Vec::<OsString>::new());
 }
@@ -1738,12 +1738,12 @@ fn doctor_names_a_foreign_database() {
     foreign_dependency_file(&h);
     std::fs::write(h.store(), "not a database, though long enough to have a header....................................................\n").unwrap();
     let v = doctor_json(&h, &h.store(), &h.fake_env());
-    assert_eq!(v["store"]["state"], "not a Montjoie store");
-    assert_eq!(v["dependency_file"]["state"], "not a Montjoie store");
+    assert_eq!(v["store"]["state"], "not a Leyline store");
+    assert_eq!(v["dependency_file"]["state"], "not a Leyline store");
     let human = h.run_fake(&["doctor"], 0).stdout;
     assert!(
         human.contains(&format!(
-            "store: not a Montjoie store ({})\ndependency file: not a Montjoie store ({})\n",
+            "store: not a Leyline store ({})\ndependency file: not a Leyline store ({})\n",
             h.store().display(),
             deps_file(&h).display()
         )),
@@ -1755,9 +1755,9 @@ fn doctor_names_a_foreign_database() {
 fn doctor_outside_a_repository_fails() {
     let dir = tempfile::tempdir().unwrap();
     let home = common::empty_home();
-    let mut cmd = assert_cmd::Command::cargo_bin("montjoie").unwrap();
-    cmd.env("MONTJOIE_SCIP_PYTHON", NO_INDEXER)
-        .env("MONTJOIE_HOME", home.path())
+    let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env("LEYLINE_HOME", home.path())
         .arg("-C")
         .arg(dir.path())
         .arg("doctor");
@@ -1766,7 +1766,7 @@ fn doctor_outside_a_repository_fails() {
     assert!(
         String::from_utf8(out.stderr)
             .unwrap()
-            .starts_with("montjoie: ")
+            .starts_with("leyline: ")
     );
 }
 
@@ -2066,7 +2066,7 @@ fn a_remembered_failure_fails_at_once_and_retry_runs_again() {
     let remembered = cannot(
         "HEAD",
         "scip-python failed when it last ran on this tree: cannot read the project",
-        "Run `montjoie index --deps --retry HEAD` to run it again, or leave out --deps.",
+        "Run `leyline index --deps --retry HEAD` to run it again, or leave out --deps.",
     );
     let out = h.run_with(&failing, &["show", "b.py:g", "--deps"], 1);
     fails_with(&out, &remembered);
@@ -2451,9 +2451,9 @@ fn an_ask_that_names_a_new_file_evens_again() {
 /// out the same files, `paths` being those not covered at either.
 fn never_even(paths: &str) -> String {
     format!(
-        "montjoie: the dependency half cannot be had for python at HEAD~1 and HEAD: the two \
+        "leyline: the dependency half cannot be had for python at HEAD~1 and HEAD: the two \
          revisions cannot be brought to leave out the same files ({paths}).\n\
-         Add them to .montjoie/ignore, or pass --no-deps to compare without it.\n"
+         Add them to .leyline/ignore, or pass --no-deps to compare without it.\n"
     )
 }
 
@@ -2516,9 +2516,9 @@ fn revisions_that_never_come_even_fail() {
         let out = h.run_with(&then, args, 1);
         assert_eq!(out.stdout, "");
         let expected = format!(
-            "montjoie: the dependency half cannot be had for python at HEAD~1 and HEAD: the \
+            "leyline: the dependency half cannot be had for python at HEAD~1 and HEAD: the \
              two revisions cannot be brought to leave out the same files (bad.py): {reason}.\n\
-             Add them to .montjoie/ignore, or pass --no-deps to compare without it.\n"
+             Add them to .leyline/ignore, or pass --no-deps to compare without it.\n"
         );
         assert!(out.stderr.ends_with(&expected), "{}", out.stderr);
         assert_eq!(h.fake_runs(), 4);

@@ -1,4 +1,4 @@
-//! The `montjoie` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
+//! The `leyline` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
 //! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `doctor` and `setup`.
 
 mod answer;
@@ -29,7 +29,7 @@ use sorcerer_leyline_store::{LineageId, SqliteDepsStore, SqliteStore};
 
 #[derive(Parser)]
 #[command(
-    name = "montjoie",
+    name = "leyline",
     version,
     about = "Definitions with content-based identity"
 )]
@@ -37,12 +37,12 @@ struct Cli {
     /// Find the repository starting from DIR instead of the current directory.
     #[arg(short = 'C', value_name = "DIR", global = true)]
     dir: Option<PathBuf>,
-    /// Use this store file instead of `montjoie/store.db` in the git directory. PATH
+    /// Use this store file instead of `leyline/store.db` in the git directory. PATH
     /// is relative to the current directory, not to `-C DIR`.
     #[arg(long, value_name = "PATH", global = true)]
     store: Option<PathBuf>,
     /// Leave out the paths this file matches, in gitignore syntax, instead of those
-    /// `.montjoie/ignore` at the root of the working tree matches. PATH is relative to
+    /// `.leyline/ignore` at the root of the working tree matches. PATH is relative to
     /// the current directory, not to `-C DIR`.
     #[arg(long, value_name = "PATH", global = true)]
     ignore_file: Option<PathBuf>,
@@ -243,14 +243,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Say what montjoie finds: the repository, the state of the store and of the
+    /// Say what leyline finds: the repository, the state of the store and of the
     /// dependency file, and each language's indexer. Creates and changes nothing.
     Doctor {
         /// Write JSON.
         #[arg(long)]
         json: bool,
     },
-    /// Install each language's pinned indexer into the user's folder (`MONTJOIE_HOME`,
+    /// Install each language's pinned indexer into the user's folder (`LEYLINE_HOME`,
     /// else the platform's cache folder), from where its installer fetches. The only
     /// command that installs or fetches anything; it needs no repository.
     Setup,
@@ -300,11 +300,11 @@ pub struct Failure {
 }
 
 impl Failure {
-    /// Exit code 1 with `montjoie: ` and the error's text, made safe by [`render::clean`].
+    /// Exit code 1 with `leyline: ` and the error's text, made safe by [`render::clean`].
     fn error(e: impl std::fmt::Display) -> Failure {
         Failure {
             code: 1,
-            message: format!("montjoie: {}", render::clean(&e.to_string())),
+            message: format!("leyline: {}", render::clean(&e.to_string())),
         }
     }
 }
@@ -364,12 +364,12 @@ fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, Error> {
     })
 }
 
-/// The indexing options: `--ignore-file`, else `.montjoie/ignore` at the root of the
+/// The indexing options: `--ignore-file`, else `.leyline/ignore` at the root of the
 /// working tree when there is one; and `--file-budget`, where 0 is no limit.
 fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<Options, Error> {
     let ignore = match ignore_file {
         Some(path) => read_ignore(path, false)?,
-        None => match repo.work_dir().map(|w| w.join(".montjoie").join("ignore")) {
+        None => match repo.work_dir().map(|w| w.join(".leyline").join("ignore")) {
             Some(path) => read_ignore(&path, true)?,
             None => None,
         },
@@ -460,7 +460,7 @@ pub struct Indexed {
 }
 
 /// The commit's definitions, indexed. With `with_lineages`, also their lineages when the
-/// history has been indexed (`montjoie index`, `montjoie lineage`); this never indexes
+/// history has been indexed (`leyline index`, `leyline lineage`); this never indexes
 /// history itself.
 fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
     let env = Env::new(cli)?;

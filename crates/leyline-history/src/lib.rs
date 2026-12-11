@@ -56,7 +56,7 @@ pub enum Error {
     #[error("cannot export the tree: {0}")]
     Export(String),
     #[error(
-        "{path} took longer than {seconds} s to analyse; add it to .montjoie/ignore, \
+        "{path} took longer than {seconds} s to analyse; add it to .leyline/ignore, \
          or raise --file-budget"
     )]
     OverBudget { path: String, seconds: f64 },

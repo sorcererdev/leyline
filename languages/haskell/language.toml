@@ -44,7 +44,7 @@ name = '''^\{-#\s*(?i:(?:INLINE|NOINLINE|NOTINLINE)(?:\s+CONLIKE)?|INLINABLE|INL
 
 # Normalisation rules. Node kinds are those of tree-sitter-haskell 0.24.1. A rule must
 # never make two definitions that could behave differently hash the same: each is
-# guarded by DIFFERENT rows in crates/montjoie-lang/tests/rules_haskell.rs.
+# guarded by DIFFERENT rows in crates/leyline-lang/tests/rules_haskell.rs.
 #
 # Layout needs no rule: the grammar's scanner turns indentation into the tree's
 # blocks, so the whitespace the walker drops between nodes holds nothing the tree

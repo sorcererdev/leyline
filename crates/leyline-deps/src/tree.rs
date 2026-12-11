@@ -126,6 +126,7 @@ pub struct Ask<'a> {
 /// what `positions` computes, hashed together.
 pub fn key_config(deps_toml: &str, positions_version: u32) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
+    // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
     hasher.update(b"montjoie\0deps-key\0");
     hasher.update(&DepsConfig::fingerprint(deps_toml));
     hasher.update(positions_version.to_string().as_bytes());
@@ -144,6 +145,7 @@ pub fn key_config_without(config: [u8; 32], ignored: &[String], asked: &[String]
         return config;
     }
     let mut hasher = blake3::Hasher::new();
+    // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
     hasher.update(b"montjoie\0deps-key-left-out\0");
     hasher.update(&config);
     for list in [ignored, asked] {
@@ -1057,6 +1059,7 @@ fn places_derived(
     language: &Language,
 ) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
+    // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
     hasher.update(b"montjoie\0deps-places\0");
     hasher.update(&PLACES_VERSION.to_le_bytes());
     let mut put = |bytes: &[u8]| {

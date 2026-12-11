@@ -38,7 +38,7 @@ impl Language {
         self.deps
     }
 
-    /// The text of the language's `setup.toml`, if it has one: how `montjoie setup`
+    /// The text of the language's `setup.toml`, if it has one: how `leyline setup`
     /// installs its indexer. Not part of [`Language::data_fingerprint`], nor of the key
     /// of any cached index.
     pub fn setup_toml(&self) -> Option<&'static str> {

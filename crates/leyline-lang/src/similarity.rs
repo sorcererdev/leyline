@@ -30,12 +30,14 @@ pub fn similarity(a: &[u64], b: &[u64]) -> f64 {
 /// byte; an item, a piece of normalised text, never holds a zero byte (JSON escapes
 /// control characters), so different runs are different input.
 pub(crate) fn shingle_hashes(items: &[String]) -> Vec<u64> {
+    // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
     window_hashes(items, SHINGLE, b"montjoie\0shingle\0")
 }
 
 /// The runs of a blank text's items: as [`shingle_hashes`], with runs of `run` items
 /// (at least 1) and a header of their own, so that no run is ever a shingle.
 pub(crate) fn run_hashes(items: &[String], run: usize) -> Vec<u64> {
+    // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
     window_hashes(items, run.max(1), b"montjoie\0run\0")
 }
 

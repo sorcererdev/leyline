@@ -3,7 +3,7 @@ files = ["**/*.rs"]
 # Nothing is left out by name. The engine reads committed trees only, so a build
 # directory that is not committed is never read, and `target` can be a source directory
 # (`src/target/mod.rs`). A build directory that is committed belongs in
-# `.montjoie/ignore`.
+# `.leyline/ignore`.
 ignore = []
 normalization_version = 1
 # Names: what a rename can change and what the skeleton numbers. Values (`identifier`),
@@ -54,7 +54,7 @@ module_path = { separator = "::", drop_stems = ["mod", "lib", "main"] }
 
 # Normalisation is comments and layout only (the design's call): no rule drops, unwraps
 # or reorders anything. Node kinds are those of tree-sitter-rust 0.24.2. Each choice is
-# guarded by DIFFERENT rows in crates/montjoie-lang/tests/rules_rust.rs.
+# guarded by DIFFERENT rows in crates/leyline-lang/tests/rules_rust.rs.
 #
 # A string's prefix is in its opening token, whose kind is `"` whatever its text: `"a"`,
 # `b"a"` and `c"a"` have one tree. A string is written as its exact source, so the

@@ -250,6 +250,7 @@ impl<'s, 'a> Table<'s, 'a> {
             }
             members.sort();
             let mut h = blake3::Hasher::new();
+            // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
             h.update(b"montjoie\0deep\0");
             h.update(&own.0);
             for (name, kind, hash) in members {

@@ -1,4 +1,4 @@
-//! `montjoie lineage`.
+//! `leyline lineage`.
 
 use std::collections::BTreeMap;
 

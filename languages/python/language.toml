@@ -21,7 +21,7 @@ name_prefixes = ["_"]
 
 # Normalisation rules. Node kinds are those of tree-sitter-python 0.25.0. A rule must
 # never make two definitions that could behave differently hash the same: each is
-# guarded by DIFFERENT rows in crates/montjoie-lang/tests/rules_python.rs.
+# guarded by DIFFERENT rows in crates/leyline-lang/tests/rules_python.rs.
 
 [[rules]]
 kind = "source"               # f'{x=}' prints its own source, spaces included

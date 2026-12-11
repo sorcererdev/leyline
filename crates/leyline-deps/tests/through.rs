@@ -184,8 +184,8 @@ fn deps(
 ) -> TreeDeps {
     let program = program.as_os_str().to_owned();
     let env = move |name: &str| match name {
-        "MONTJOIE_SCIP_PYTHON" => Some(program.clone()),
-        "MONTJOIE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_SCIP_PYTHON" => Some(program.clone()),
+        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
         _ => None,
     };
     let find =

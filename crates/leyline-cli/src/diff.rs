@@ -1,4 +1,4 @@
-//! `montjoie diff`.
+//! `leyline diff`.
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -389,9 +389,9 @@ fn never_even(
     Failure {
         code: 1,
         message: format!(
-            "montjoie: the dependency half cannot be had for {} at {} and {}: the two \
+            "leyline: the dependency half cannot be had for {} at {} and {}: the two \
              revisions cannot be brought to leave out the same files ({}){reason}.\n\
-             Add them to .montjoie/ignore, or pass --no-deps to compare without it.",
+             Add them to .leyline/ignore, or pass --no-deps to compare without it.",
             clean(language.name),
             clean(a),
             clean(b),

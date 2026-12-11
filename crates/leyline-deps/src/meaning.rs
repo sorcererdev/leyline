@@ -104,6 +104,7 @@ pub fn meanings(
             .into_iter()
             .collect();
         let mut hasher = blake3::Hasher::new();
+        // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
         hasher.update(b"montjoie\0meaning-component\0");
         for h in &distinct {
             hasher.update(&h.0);
@@ -114,6 +115,7 @@ pub fn meanings(
                 .binary_search(&h)
                 .expect("among the distinct hashes");
             let mut hasher = blake3::Hasher::new();
+            // The tag is mixed into hashes and keeps the engine's first name, so that no hash moves.
             hasher.update(b"montjoie\0meaning-member\0");
             hasher.update(component.as_bytes());
             hasher.update(position.to_string().as_bytes());
