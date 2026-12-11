@@ -275,6 +275,39 @@ mod tests {
         assert_eq!(Remembered::decode(&remembered().encode()), Ok(remembered()));
     }
 
+    /// What the store holds for a key is an entry; the positions in it are read with
+    /// `stored_positions`, and the bare positions are not an entry.
+    #[test]
+    fn stored_positions_reads_an_entry() {
+        use crate::testing::stored_positions;
+        use crate::{FilePositions, NameAt, What};
+        let positions = Positions {
+            files: vec![FilePositions {
+                path: "a.py".to_string(),
+                names: vec![NameAt {
+                    range: 4..9,
+                    what: What::Defined(vec![]),
+                }],
+            }],
+            off_leaf: 3,
+        };
+        let entry = Entry {
+            not_covered: vec![
+                NotCovered {
+                    path: "b.py".to_string(),
+                    why: "no".to_string(),
+                },
+                NotCovered {
+                    path: "c.py".to_string(),
+                    why: "none".to_string(),
+                },
+            ],
+            positions: positions.clone(),
+        };
+        assert_eq!(stored_positions(&entry.encode()), Ok(positions.clone()));
+        assert!(stored_positions(&positions.encode()).is_err());
+    }
+
     /// Cut anywhere short, neither reads anything nor panics.
     #[test]
     fn input_cut_short_is_an_error() {

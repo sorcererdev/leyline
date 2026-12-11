@@ -369,7 +369,9 @@ fn three_thousand_five_hundred_distinct_units_in_seconds() {
     let found: Vec<(usize, usize)> = pairs.iter().map(|&(i, j, _)| (i, j)).collect();
     assert_eq!(found, planted);
     // About 0.1 s in a release build, 1 s in a debug one; scoring every pair took 4 s.
-    assert!(took.as_secs_f64() < 3.0, "{took:?}");
+    // On the CI machine a debug build takes 3 to 4 s, and scoring every pair would take
+    // about 14 s there.
+    assert!(took.as_secs_f64() < 10.0, "{took:?}");
 }
 
 #[test]

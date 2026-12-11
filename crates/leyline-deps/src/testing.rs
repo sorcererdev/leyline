@@ -8,7 +8,16 @@ use std::ops::Range;
 use protobuf::Message;
 use sorcerer_leyline_lang::{Budget, Language, address, parse_address, parse_file};
 
+use crate::Positions;
+use crate::entry::Entry;
 use crate::index::{Document, Index, Occurrence};
+
+/// The positions in what the dependency store holds for a key. That is an entry: a
+/// header of the files not covered, then the positions' bytes. An error is the entry's
+/// not being readable.
+pub fn stored_positions(bytes: &[u8]) -> Result<Positions, String> {
+    Entry::decode(bytes).map(|entry| entry.positions)
+}
 
 /// A leaf of a file: its path, its text, and which leaf with that text it is, the
 /// first being 1.

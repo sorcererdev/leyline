@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::Value;
+use sorcerer_leyline_deps::testing::stored_positions;
 use sorcerer_leyline_deps::{
     Ask, DefId, DepsConfig, Found, Graph, ModuleRef, POSITIONS_VERSION, Positions, TreeDeps,
     TreeFile, Use, What, config_of, deps_at, graph, key_config, meanings, module_references,
@@ -320,7 +321,8 @@ fn key_of_tree(tree: sorcerer_leyline_store::Oid, found: &Found) -> DepsKey {
     }
 }
 
-/// The bytes stored for the commit in the dependency file of `dir`.
+/// The entry stored for the commit in the dependency file of `dir`: read its positions
+/// with `stored_positions`.
 fn stored(repo: &Repo, dir: &Path, commit: &CommitId, found: &Found) -> Vec<u8> {
     SqliteDepsStore::open(&deps_path(dir))
         .unwrap()
@@ -342,7 +344,7 @@ impl Pinned {
         let repo = Repo::discover(&corpus("httpx")).unwrap();
         let commit = repo.resolve(HTTPX_COMMIT).unwrap();
         let half = half(&repo, &pinned_dir(), &commit, None);
-        let positions = Positions::decode(&stored(&repo, &pinned_dir(), &commit, found)).unwrap();
+        let positions = stored_positions(&stored(&repo, &pinned_dir(), &commit, found)).unwrap();
         let mut py = BTreeMap::new();
         for f in repo.files_at(&commit, &IgnoreSet::empty()).unwrap().files {
             if f.path.ends_with(".py") {
@@ -1027,7 +1029,7 @@ fn probe_repo(
     let store = dir.join("store");
     std::fs::create_dir_all(&store).unwrap();
     let half = half(&repo, &store, &commit, None);
-    let positions = Positions::decode(&stored(&repo, &store, &commit, found)).unwrap();
+    let positions = stored_positions(&stored(&repo, &store, &commit, found)).unwrap();
     Probe {
         half,
         positions,
@@ -2544,7 +2546,7 @@ fn second_project_report() {
     let positions = SqliteDepsStore::open(&deps_path(&store))
         .ok()
         .and_then(|deps| deps.positions(&key).ok().flatten())
-        .and_then(|bytes| Positions::decode(&bytes).ok())
+        .and_then(|bytes| stored_positions(&bytes).ok())
         .unwrap_or_else(|| panic!("the second project's positions cannot be read"));
     let sources: BTreeMap<String, Vec<u8>> = h
         .files
@@ -2679,7 +2681,7 @@ fn report_dependency_timings() {
             .positions(&key(&repo, commit, &found))
             .unwrap()
             .unwrap();
-        let positions = Positions::decode(&bytes).unwrap();
+        let positions = stored_positions(&bytes).unwrap();
         read += t.elapsed();
 
         let t = Instant::now();
