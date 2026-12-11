@@ -271,6 +271,20 @@ on one file (three defects found on Django 5.1).
 - **A new language makes every existing store compute its history again, once.**
 - The result: `docs/plans/2026-12-09-rust-definitions-and-history-outcome.md`.
 
+## After the rename to Leyline, 10 December 2026
+
+- **The engine is Leyline.** The command is `leyline`; the crates are `sorcerer-leyline`
+  and `sorcerer-leyline-*`. The owner chose the name and the crates' names knowing that
+  `leyline` and `leyline-cli` belong to another project on crates.io. No name is
+  reserved there. `docs/design/2026-12-10-rename-to-leyline.md`.
+- **Nothing old is read.** `.montjoie/ignore`, `MONTJOIE_*` variables, an old store and
+  the old cache folder are not looked at; each is moved or set again by hand, and
+  history is computed again once.
+- **Data keeps the old name:** the bytes mixed into hashes, the corpus of the engine's
+  own history, the fact files, the hashed sample files. No hash moved, and on four
+  histories every event is the same before and after.
+- The result: `docs/plans/2026-12-10-rename-to-leyline-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

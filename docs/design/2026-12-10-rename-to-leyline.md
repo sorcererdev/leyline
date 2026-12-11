@@ -2,7 +2,9 @@
 
 Design, 10 December 2026. Status: **approved by the owner on 10 December 2026**. Short,
 because the change is mechanical; what needed deciding is where the old name stays. The
-plan is `docs/plans/2026-12-10-rename-to-leyline.md`.
+plan is `docs/plans/2026-12-10-rename-to-leyline.md`; the result, with what the build
+added to the list of what keeps the old name, is
+`docs/plans/2026-12-10-rename-to-leyline-outcome.md`.
 
 ## Why
 
