@@ -356,3 +356,138 @@ fn a_broken_file_whose_head_version_is_over_the_limit_is_not_read() {
     assert!(f.held.is_empty());
     assert_eq!(f.broken, vec!["big.py"]);
 }
+
+/// `git mktree` of the given listing; returns the tree's id.
+fn mktree(r: &TestRepo, listing: &str) -> String {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .args(["mktree"])
+        .current_dir(r.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(listing.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A tree object written as given, bypassing git's checks of entry names; returns its id.
+fn literal_tree(r: &TestRepo, entries: &[(&[u8], &[u8], &str)]) -> String {
+    let mut bytes = Vec::new();
+    for (mode, name, id) in entries {
+        bytes.extend_from_slice(mode);
+        bytes.push(b' ');
+        bytes.extend_from_slice(name);
+        bytes.push(0);
+        for i in (0..id.len()).step_by(2) {
+            bytes.push(u8::from_str_radix(&id[i..i + 2], 16).unwrap());
+        }
+    }
+    let file = r.path().join("tree.bin");
+    std::fs::write(&file, bytes).unwrap();
+    let id = r.git(&["hash-object", "-w", "-t", "tree", "--literally", "tree.bin"]);
+    std::fs::remove_file(&file).unwrap();
+    id
+}
+
+/// A repository whose HEAD is a commit of a tree holding `a.py` (on disk as in HEAD)
+/// and the entry `crafted`, a tree holding `inner`, a tree holding `x.py` with
+/// `bytes`; `inner` left out when empty. Made without a checkout.
+fn crafted_head(crafted: &[u8], inner: &str, bytes: &str) -> (TestRepo, CommitId) {
+    isolate();
+    let r = TestRepo::new();
+    r.write("a.py", A);
+    r.write("x.py", bytes);
+    let a = r.git(&["hash-object", "-w", "a.py"]);
+    let x = r.git(&["hash-object", "-w", "x.py"]);
+    r.remove("x.py");
+    let mut tree = mktree(&r, &format!("100644 blob {x}\tx.py\n"));
+    if !inner.is_empty() {
+        tree = mktree(&r, &format!("040000 tree {tree}\t{inner}\n"));
+    }
+    let a_tree = (b"100644".as_slice(), b"a.py".as_slice(), a.as_str());
+    let c_tree = (b"40000".as_slice(), crafted, tree.as_str());
+    let mut entries = vec![a_tree, c_tree];
+    entries.sort_by(|x, y| x.1.cmp(y.1));
+    let outer = literal_tree(&r, &entries);
+    let commit = r.git(&["commit-tree", &outer, "-m", "crafted"]);
+    r.git(&["update-ref", "refs/heads/main", &commit]);
+    let head = Repo::discover(r.path()).unwrap().resolve("HEAD").unwrap();
+    (r, head)
+}
+
+/// The id git gives `bytes` as a blob.
+fn blob_of(r: &TestRepo, bytes: &str) -> BlobId {
+    r.write("probe.txt", bytes);
+    let hex = r.git(&["hash-object", "probe.txt"]);
+    r.remove("probe.txt");
+    let oid: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    BlobId(sorcerer_leyline_store::Oid(oid))
+}
+
+#[test]
+fn a_tree_entry_named_dotdot_is_not_read() {
+    // A file beside the repository, which HEAD's tree names through `..`.
+    let beside = tempfile::tempdir().unwrap();
+    let name = beside.path().file_name().unwrap().to_str().unwrap();
+    let secret = "def secret():\n    return 'outside'\n";
+    std::fs::write(beside.path().join("x.py"), secret).unwrap();
+    let (r, head) = crafted_head(b"..", name, "def x():\n    return 0\n");
+    assert_eq!(
+        r.path().parent().unwrap().canonicalize().unwrap(),
+        beside.path().parent().unwrap().canonicalize().unwrap()
+    );
+    let f = read(&r, &head);
+    let path = format!("../{name}/x.py");
+    let outside = blob_of(&r, secret);
+    assert!(f.bytes(&outside).is_none());
+    for c in f.changes() {
+        assert_ne!(c.new.as_ref(), Some(&outside), "{}", c.path);
+    }
+    // The path counts as gone.
+    let changes = f.changes();
+    let c = changes
+        .iter()
+        .find(|c| c.path == path)
+        .expect("the path is gone");
+    assert!(c.new.is_none());
+}
+
+#[test]
+fn a_tree_entry_named_dot_git_is_not_read() {
+    for crafted in [b".git".as_slice(), b".GIT"] {
+        let (r, head) = crafted_head(crafted, "", "def x():\n    return 0\n");
+        // The repository's own directory holds a file at the path the tree names.
+        let inside = "def x():\n    return 'from the git directory'\n";
+        r.write(".git/x.py", inside);
+        let f = read(&r, &head);
+        let held = blob_of(&r, inside);
+        assert!(f.bytes(&held).is_none());
+        for c in f.changes() {
+            assert!(c.new.is_none(), "{} read", c.path);
+        }
+    }
+}
+
+#[test]
+fn a_held_file_keeps_the_bytes_read() {
+    let (r, head) = setup();
+    let broken = "def one(:\n    return (1\n";
+    r.write("a.py", broken);
+    let f = read(&r, &head);
+    assert_eq!(f.held, vec!["a.py"]);
+    // Changed on disk after the read: the folder answers with what it read.
+    r.write("a.py", "def one():\n    return 1\n");
+    assert_eq!(f.held_bytes("a.py"), Some(broken.as_bytes()));
+    assert_eq!(f.held_bytes("pkg/b.py"), None);
+}

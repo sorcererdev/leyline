@@ -576,16 +576,22 @@ fn in_bytes(n: u64) -> String {
     }
 }
 
+/// Whether `name` may be one component of a path under a directory: not empty, not `.`
+/// or `..`, not `.git` in any letter case, and holding no `/`, `\\` or zero byte. Any
+/// other could leave the directory or reach a repository's own files.
+pub(crate) fn path_component(name: &[u8]) -> bool {
+    !(name.is_empty()
+        || name == b"."
+        || name == b".."
+        || name.eq_ignore_ascii_case(b".git")
+        || name.iter().any(|b| matches!(b, b'/' | b'\\' | 0)))
+}
+
 /// A tree entry's name as one path component, refusing any that could leave the
 /// directory or reach a repository's own files.
 fn exported_name(name: &gix::bstr::BStr) -> Result<&std::ffi::OsStr, Error> {
     let bytes: &[u8] = name.as_ref();
-    let refused = bytes.is_empty()
-        || bytes == b"."
-        || bytes == b".."
-        || bytes.eq_ignore_ascii_case(b".git")
-        || bytes.iter().any(|b| matches!(b, b'/' | b'\\' | 0));
-    if refused {
+    if !path_component(bytes) {
         return Err(git_err(format!(
             "the tree has an entry named {:?}, which is not exported",
             String::from_utf8_lossy(bytes)

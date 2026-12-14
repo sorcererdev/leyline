@@ -218,16 +218,17 @@ impl Worktree {
             .collect()
     }
 
-    /// The bytes of the folder's file at `path`: on disk for a file held at HEAD's
-    /// reading, else those read.
+    /// The bytes of the folder's file at `path`: those the folder read for a file held
+    /// at HEAD's reading, else those of its blob. No file of the folder is opened here:
+    /// each is read once, when the folder is.
     fn bytes(&self, env: &Env, path: &str) -> Result<Vec<u8>, Failure> {
         if self.held(path) {
-            let root = env
+            return env
                 .repo
-                .work_dir()
-                .ok_or_else(|| Failure::error("the working folder has no root"))?;
-            return std::fs::read(root.join(path))
-                .map_err(|e| Failure::error(format!("cannot read {path}: {e}")));
+                .folder()
+                .and_then(|f| f.held_bytes(path))
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| Failure::error(format!("{path} was not read")));
         }
         Ok(env.repo.read_blob(&self.files[path].blob)?)
     }
@@ -513,4 +514,18 @@ pub(super) fn aliases(places: &Places, target: &[DefId], own: TextId) -> BTreeSe
         .iter()
         .map(|&t| places.texts[t as usize].clone())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    /// The folder's part of the questions opens no file of the folder itself: what it
+    /// reads comes from the folder as read, so that each file is read once.
+    #[test]
+    fn no_file_of_the_folder_is_opened_here() {
+        let source = include_str!("folder.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        for opening in ["std::fs", "File::open", "OpenOptions", "work_dir"] {
+            assert!(!code.contains(opening), "{opening}");
+        }
+    }
 }

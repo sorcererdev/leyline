@@ -5,7 +5,7 @@ use std::path::Path;
 
 use sorcerer_leyline_lang::{Budget, for_path, parse_file};
 
-use crate::repo::from_gix;
+use crate::repo::{from_gix, path_component};
 use crate::{BlobId, Change, CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo, git_err};
 
 /// The working folder, read once: the language files that differ from `base`'s.
@@ -22,6 +22,8 @@ pub struct Folder {
     files: BTreeMap<String, (Option<BlobId>, Option<BlobId>)>,
     /// The bytes of each new blob.
     contents: BTreeMap<BlobId, Vec<u8>>,
+    /// The bytes of each held file, as read.
+    held_contents: BTreeMap<String, Vec<u8>>,
 }
 
 impl Folder {
@@ -53,6 +55,7 @@ impl Folder {
             broken: Vec::new(),
             files: BTreeMap::new(),
             contents: BTreeMap::new(),
+            held_contents: BTreeMap::new(),
         };
         let seconds = options.file_budget_seconds;
         for path in candidates {
@@ -78,6 +81,7 @@ impl Folder {
             })?;
             if parsed.defs().defs.first().is_some_and(|m| m.partial) {
                 if before.is_some() {
+                    folder.held_contents.insert(path.clone(), bytes);
                     folder.held.push(path);
                 } else {
                     folder.broken.push(path);
@@ -113,6 +117,12 @@ impl Folder {
     pub fn bytes(&self, blob: &BlobId) -> Option<&[u8]> {
         self.contents.get(blob).map(Vec::as_slice)
     }
+
+    /// The bytes of a held file, by its path, as they were read: nothing of the folder
+    /// is read twice.
+    pub fn held_bytes(&self, path: &str) -> Option<&[u8]> {
+        self.held_contents.get(path).map(Vec::as_slice)
+    }
 }
 
 /// The first bytes of BLAKE3 over a tag and `base`'s id, as many as an object id has.
@@ -126,11 +136,18 @@ fn folder_id(base: &CommitId) -> CommitId {
 }
 
 /// The bytes of the regular file at `path` under `root`, or none when it is not one (a
-/// link, a directory, gone, under a linked directory or another repository) or is over the size limit.
+/// link, a directory, gone, under a linked directory or another repository), is over
+/// the size limit, or has a component that is no name of the folder's (empty, `.`,
+/// `..`, `.git` in any letter case): such a path could lead the read out of the folder.
+/// The file is opened first, refusing a link where the system can, and what it is is
+/// taken from the open handle, so it is the file read that is checked.
 fn read_regular(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if !parts.iter().all(|p| path_component(p.as_bytes())) {
+        return Ok(None);
+    }
     // Every directory above the file must be a real one, and none a repository of its own.
     let mut dir = root.to_path_buf();
-    let parts: Vec<&str> = path.split('/').collect();
     for part in &parts[..parts.len() - 1] {
         dir.push(part);
         match std::fs::symlink_metadata(&dir) {
@@ -142,18 +159,55 @@ fn read_regular(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
         }
     }
     let full = root.join(path);
-    let Ok(meta) = std::fs::symlink_metadata(&full) else {
-        return Ok(None);
+    let not_read = |e: std::io::Error| git_err(format!("cannot read {path}: {e}"));
+    match std::fs::symlink_metadata(&full) {
+        Ok(m) if m.is_file() => {}
+        _ => return Ok(None),
+    }
+    let mut file = match open_no_link(&full) {
+        Ok(file) => file,
+        Err(e) if gone_or_link(&e) => return Ok(None),
+        Err(e) => return Err(not_read(e)),
     };
+    let meta = file.metadata().map_err(not_read)?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
         return Ok(None);
     }
-    match std::fs::read(&full) {
-        Ok(bytes) if bytes.len() as u64 <= MAX_FILE_BYTES => Ok(Some(bytes)),
-        Ok(_) => Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(git_err(format!("cannot read {path}: {e}"))),
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    use std::io::Read;
+    // One byte past the limit is enough to know the file is over it.
+    (&mut file)
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(not_read)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Ok(None);
     }
+    Ok(Some(bytes))
+}
+
+/// Opens `path` to read, refusing a link at its last component where the system can.
+fn open_no_link(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path)
+}
+
+/// Whether opening a file failed because it is gone, or is a link the open refused.
+fn gone_or_link(e: &std::io::Error) -> bool {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        return true;
+    }
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::ELOOP) {
+        return true;
+    }
+    false
 }
 
 /// The paths of the files a walk of the folder finds that git's ignore rules allow and
