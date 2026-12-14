@@ -1293,23 +1293,47 @@ not differ continues the one at its address).
 - Every address of `answer`, `implied`, `chain`, `remainder` (`in`) and `elsewhere` is
   written as it is in the folder. A definition the folder removed is left out of every
   list, and the names written inside it count nowhere: a chain that passed through it
-  is not found, and its places are neither in `remainder` nor in `elsewhere`. The line
+  is not found, and its places are neither in `remainder` nor in `elsewhere`; each
+  definition that used it counts as edited (c below). The line
   of a place in `remainder` is its line at HEAD; its `files` and `by_directory` count
   the folder's paths. `files_not_covered` and `files_not_read` are HEAD's.
-- A definition is **edited** when `changed HEAD WORKTREE` gives it as `added`,
-  `body_changed` or `identifiers_changed`, or when it is in a file listed in `held`. One
-  that only moved, was renamed, was reordered or had its references updated is not.
-- After `broken`, the key `edited` lists, sorted and without ordinals, the edited
-  definitions the answer cannot speak for:
-  - `users X`: the edited definitions that were users of `X` at HEAD (in `answer` or
-    `implied`), and those whose identifiers in the folder include `X`'s own name, as it
-    is at HEAD or in the folder; of a held file, every definition when the file's bytes
-    on disk hold that name as a whole word (no character that, by Unicode's rule,
-    continues an identifier just before or after it). With a `PATH`, only those under
-    it.
-  - `uses X`: `X` and the definitions inside it, those that are edited.
-  - `reach A B`: for a `yes`, the edited definitions on the chain, its ends included;
-    for a `no`, the edited definitions among those reached from `A`.
+- A definition of the folder **counts as edited** when any of these holds:
+  - a. `changed HEAD WORKTREE` gives it as `added`, `body_changed` or
+    `identifiers_changed`, or it is in a file listed in `held`. Having its references
+    updated alone does not make it edited by this;
+  - b. it is in another file than the definition at HEAD it continues, since its names
+    are bound by the file it is in;
+  - c. at HEAD it used a definition that the folder removed;
+  - d. at HEAD it used a definition whose address differs in the folder (renamed or
+    moved), unless that definition stayed in its file and its own identifiers in the
+    folder include that definition's new own name;
+  - e. its file's module counts as edited by a, c or d, since the text at a module's
+    top level binds names for every definition of the file: then every definition of
+    the file counts.
+
+  "Used at HEAD" is what HEAD's table gives: a name the definition writes that resolved
+  to the other one. Identifiers that cannot be had for a definition count, for d, as not
+  holding the new name.
+- After `broken`, the key `edited` lists, sorted and without ordinals, the definitions
+  the answer cannot speak for:
+  - `users X`: those counting as edited that were users of `X` at HEAD (in `answer` or
+    `implied`); those counting as edited whose identifiers in the folder include `X`'s
+    own name, as it is at HEAD or in the folder, or a name under which an occurrence of
+    their file resolved to `X` at HEAD, with the names an import alias of that file
+    pairs with those (an alias bound in the file); and, when `X`'s own name in the
+    folder differs from HEAD's, every definition, counting as edited or not, that was no
+    user of `X` at HEAD and whose identifiers include the new name, but for one whose
+    references alone were updated (the diff gives it as `references_updated`, moved or
+    not) and that wrote no name of that text at HEAD. Of a held file, every definition
+    counts when the file's bytes on disk hold one of those names as a whole word (no
+    character that, by Unicode's rule, continues an identifier just before or after it);
+    a file whose bytes hold none of them as a whole word is not looked into, and
+    identifiers that cannot be had count as writing the name. With a `PATH`, only those
+    under it.
+  - `uses X`: `X` and the definitions inside it, those that count as edited.
+  - `reach A B`: for a `yes`, those counting as edited on the chain, its ends included;
+    for a `no`, those counting as edited among those reached from `A`, and `B` itself
+    when its address in the folder differs from HEAD's.
   - A target new in the folder, which has no definition at HEAD: the answer is empty
     (for `reach`, `no`, with `reached` as the search from `A` gives it when `A` is at
     HEAD, else 0), and the target is in `edited`.

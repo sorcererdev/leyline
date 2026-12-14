@@ -98,6 +98,11 @@ fn at_folder(h: &History, args: &[&str]) -> Value {
     json_at(h, args, "WORKTREE")
 }
 
+/// Whether the list `list` holds `address`.
+fn contains(list: &Value, address: &str) -> bool {
+    list.as_array().is_some_and(|l| l.contains(&json!(address)))
+}
+
 fn head(h: &History) -> String {
     h.r.git(&["rev-parse", "HEAD"])
 }
@@ -153,8 +158,11 @@ fn an_edit_that_does_not_write_the_name_is_settled() {
     h.write("d.py", "def k():\n    return 5 + 6\n");
     let v = at_folder(&h, &["users", "f"]);
     assert_eq!(v["edited"], json!([]));
-    assert_eq!(v["complete"], at_head["complete"]);
+    assert_eq!(v["complete"], json!(true));
     assert_eq!(v["answer"], at_head["answer"]);
+    // `k` is seen as edited.
+    let v = at_folder(&h, &["uses", "k"]);
+    assert_eq!(v["edited"], json!(["d.py:k"]));
 }
 
 #[test]
@@ -183,6 +191,10 @@ fn a_removed_user_is_left_out() {
     h.remove("b.py");
     let v = at_folder(&h, &["users", "f"]);
     assert_eq!(v["answer"], json!([]));
+    // `c.py:h` counts as edited, since it used the removed `g`; but it was no user of
+    // `f` and does not write its name, so nothing is left unsettled.
+    assert_eq!(v["edited"], json!([]));
+    assert_eq!(v["complete"], json!(true));
 }
 
 #[test]
@@ -198,8 +210,8 @@ fn a_renamed_target_is_asked_at_head() {
     assert_eq!(v["target"], json!("a.py:f2"));
     assert_eq!(v["answer"], json!(["b.py:g"]));
     // Its references alone were updated.
-    let edited = v["edited"].as_array().unwrap();
-    assert!(!edited.contains(&json!("b.py:g")), "{v}");
+    assert_eq!(v["edited"], json!([]));
+    assert_eq!(v["complete"], json!(true));
 }
 
 #[test]
@@ -300,30 +312,112 @@ fn a_chain_through_a_removed_definition_is_not_found() {
     );
     h.remove("b.py");
     let v = at_folder(&h, &["reach", "h", "f"]);
-    // `h` still writes `g`, which the folder no longer has.
+    // `h` still writes `g`, which the folder no longer has: no chain, and `h`, which
+    // used it, counts as edited.
     assert_eq!(v["answer"]["answer"], json!("no"));
     assert_eq!(v["answer"]["chain"], json!([]));
-    assert_eq!(v["edited"], json!([]));
+    assert_eq!(v["edited"], json!(["c.py:h"]));
     let v = at_folder(&h, &["uses", "h"]);
     assert_eq!(v["answer"], json!([]));
 }
 
 #[test]
-fn a_moved_and_edited_target_keeps_its_users() {
+fn a_moved_target_leaves_its_users_unsettled() {
     let h = package_of(BIG_F, BIG_G, C, D);
-    let at_head = json_at(&h, &["users", "f"], "HEAD");
     h.remove("a.py");
     h.write("e.py", BIG_F.replace("* 2", "* 3"));
     let v = at_folder(&h, &["users", "f"]);
     assert_eq!(v["target"], json!("e.py:f"));
     assert_eq!(v["answer"], json!(["b.py:g"]));
-    // Its own edit does not change who uses it.
-    assert_eq!(v["edited"], json!([]));
-    assert_eq!(v["complete"], at_head["complete"]);
-    // On a chain, it is edited.
+    // `b.py` still imports `f` from `a`, which the commit would not have.
+    assert!(contains(&v["edited"], "b.py:g"), "{v}");
+    assert_eq!(v["complete"], json!(false));
     let v = at_folder(&h, &["reach", "h", "f"]);
-    assert_eq!(v["answer"]["chain"], json!(["c.py:h", "b.py:g", "e.py:f"]));
-    assert_eq!(v["edited"], json!(["e.py:f"]));
+    assert!(contains(&v["edited"], "b.py:g"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn a_renamed_target_with_a_stale_user_is_not_settled() {
+    let h = package();
+    h.write("a.py", A.replace("def f()", "def f2()"));
+    let v = at_folder(&h, &["users", "f2"]);
+    assert!(contains(&v["edited"], "b.py:g"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn a_use_of_a_removed_definition_is_not_settled() {
+    let h = package();
+    h.remove("b.py");
+    let v = at_folder(&h, &["uses", "h"]);
+    assert_eq!(v["edited"], json!(["c.py:h"]));
+    assert_eq!(v["complete"], json!(false));
+    let v = at_folder(&h, &["reach", "h", "f"]);
+    assert_eq!(v["answer"]["answer"], json!("no"));
+    assert!(contains(&v["edited"], "c.py:h"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn an_unpaired_move_does_not_hide_a_chain() {
+    let h = package();
+    h.write("b.py", "from a import f\n");
+    h.write(
+        "e.py",
+        "from a import f\n\n\ndef g():\n    total = [f() for _ in range(3)]\n    \
+         return sum(total) * 7\n",
+    );
+    h.write("c.py", C.replace("from b import g", "from e import g"));
+    let v = at_folder(&h, &["reach", "h", "f"]);
+    assert_eq!(v["complete"], json!(false));
+    assert!(contains(&v["edited"], "c.py:h"), "{v}");
+}
+
+#[test]
+fn an_alias_counts_as_the_name() {
+    let d = "from a import f as ff\n\n\ndef k():\n    return 0\n";
+    let h = package_of(A, B, C, d);
+    h.write("d.py", d.replace("return 0", "return ff()"));
+    let v = at_folder(&h, &["users", "f"]);
+    assert_eq!(v["edited"], json!(["d.py:k"]));
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn a_changed_import_leaves_the_file_unsettled() {
+    let h = package();
+    h.write("e.py", B);
+    h.write("c.py", C.replace("from b import g", "from e import g"));
+    let v = at_folder(&h, &["reach", "h", "f"]);
+    assert!(contains(&v["edited"], "c.py:h"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+    let v = at_folder(&h, &["users", "b.py:g"]);
+    assert!(contains(&v["edited"], "c.py:h"), "{v}");
+}
+
+#[test]
+fn a_definition_moved_to_another_file_is_not_settled() {
+    let h = package();
+    h.write("b.py", "from a import f\n");
+    h.write("e.py", B);
+    let v = at_folder(&h, &["users", "f"]);
+    assert_eq!(v["answer"], json!(["e.py:g"]));
+    assert!(contains(&v["edited"], "e.py:g"), "{v}");
+}
+
+#[test]
+fn a_definition_that_already_wrote_the_new_name_counts() {
+    let d = "def k():\n    return f2()\n";
+    let h = package_of(A, B, C, d);
+    h.write("a.py", A.replace("def f()", "def f2()"));
+    h.write(
+        "b.py",
+        B.replace("import f\n", "import f2\n")
+            .replace("f()", "f2()"),
+    );
+    let v = at_folder(&h, &["users", "f2"]);
+    assert!(contains(&v["edited"], "d.py:k"), "{v}");
     assert_eq!(v["complete"], json!(false));
 }
 
