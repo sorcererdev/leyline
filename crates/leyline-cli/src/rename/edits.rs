@@ -321,6 +321,20 @@ impl<'a> Tree<'a> {
         })
     }
 
+    /// What the graph has each name of each definition as, by file, start and end.
+    fn settled(&self) -> BTreeMap<(usize, usize, usize), &Use> {
+        let mut settled = BTreeMap::new();
+        for (def, names) in self.deps.graph.defs.iter().zip(&self.deps.graph.names) {
+            let written = names.written.iter().map(|(range, u)| (range, u));
+            for (range, u) in written.chain(names.hidden_at.iter().zip(&names.hidden)) {
+                settled
+                    .entry((def.file as usize, range.start, range.end))
+                    .or_insert(u);
+            }
+        }
+        settled
+    }
+
     /// Whether `start..end` of the file `file` is one of its identifier leaves.
     pub(super) fn is_leaf(&self, file: usize, start: usize, end: usize) -> bool {
         self.leaves[file].contains(&(start, end))
@@ -420,9 +434,40 @@ pub struct Renamed {
     /// Sorted by path then start, none overlapping.
     pub edits: Vec<Edit>,
     /// The places of the index's occurrences of the target, or of a member of its
-    /// family, that are not edits, and those found that are no whole name; by path then
-    /// range, each once.
-    pub unedited: Vec<(String, Range<usize>)>,
+    /// family, that are not edits and are listed, and those found that are no whole
+    /// name; by path then range, each once.
+    pub unedited: Vec<Unedited>,
+}
+
+/// A place the index gives the target, or a member of its family, that is no edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unedited {
+    pub path: String,
+    pub range: Range<usize>,
+    pub left: Left,
+}
+
+/// Why such a place is no edit, as the lists give it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    /// Its bytes are not the old name, or it is no whole name.
+    AnotherText,
+    /// Its bytes are the old name, and the graph settles it on other definitions.
+    AnotherDefinition,
+}
+
+/// Whether an occurrence of a member that is no edit is listed, and why: `is_old`, its
+/// bytes are the old name; `graph`, what the graph has at its range. One whose bytes are
+/// another text and that the graph settles on definitions none of which is a member
+/// was read right by the engine, and is not listed.
+fn left_as(is_old: bool, graph: Option<&Use>, members: &BTreeSet<DefId>) -> Option<Left> {
+    let elsewhere =
+        matches!(graph, Some(Use::Defs(ids)) if !ids.iter().any(|d| members.contains(d)));
+    match (is_old, elsewhere) {
+        (false, true) => None,
+        (true, true) => Some(Left::AnotherDefinition),
+        (_, false) => Some(Left::AnotherText),
+    }
 }
 
 /// What renaming `target`, the definitions of the graph that share an address, to `new`
@@ -499,7 +544,7 @@ pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Renamed, Refusa
     }
     imported(tree, &edits, new)?;
     let members: Vec<DefId> = groups.into_iter().flatten().collect();
-    let unedited = unedited(tree, &members, &edits, dropped);
+    let unedited = unedited(tree, &members, &edits, dropped, &old);
     Ok(Renamed {
         old,
         family,
@@ -546,16 +591,7 @@ fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, us
         .collect();
     let wanted: BTreeSet<DefId> = target.iter().copied().collect();
     let refers = |u: &Use| matches!(u, Use::Defs(ids) if ids.iter().any(|d| wanted.contains(d)));
-    // What the graph has each name of each definition as, by file, start and end.
-    let mut settled: BTreeMap<(usize, usize, usize), &Use> = BTreeMap::new();
-    for (def, names) in tree.deps.graph.defs.iter().zip(&tree.deps.graph.names) {
-        let written = names.written.iter().map(|(range, u)| (range, u));
-        for (range, u) in written.chain(names.hidden_at.iter().zip(&names.hidden)) {
-            settled
-                .entry((def.file as usize, range.start, range.end))
-                .or_insert(u);
-        }
-    }
+    let settled = tree.settled();
     let positions = tree.positions;
     let occurrences = positions.files.iter().map(|at| (at, false));
     for (at, defines) in occurrences.chain(positions.definitions.iter().map(|at| (at, true))) {
@@ -655,13 +691,17 @@ fn admit(
 /// that are not `edits`, with `dropped`, the places found that are no whole name; by
 /// path then range, each once. An occurrence that is an import clause with an alias whose
 /// imported name is an edit, or a use written as such an alias in the clause's file, is
-/// right as it stands and left out: the imported name is edited and the alias kept.
+/// right as it stands and left out: the imported name is edited and the alias kept. So
+/// is one that [`left_as`] does not list.
 fn unedited(
     tree: &Tree,
     members: &[DefId],
     edits: &[Edit],
     dropped: Vec<InFile>,
-) -> Vec<(String, Range<usize>)> {
+    old: &str,
+) -> Vec<Unedited> {
+    let settled = tree.settled();
+    let wanted: BTreeSet<DefId> = members.iter().copied().collect();
     let mut own: BTreeSet<Place> = BTreeSet::new();
     for &d in members {
         let (file, index) = tree.at(d);
@@ -707,9 +747,9 @@ fn unedited(
                     .is_some_and(|alias| tree.bytes(file, range) == Some(alias))
         })
     };
-    let mut out: BTreeSet<(usize, usize, usize)> = dropped
+    let mut out: BTreeMap<(usize, usize, usize), Left> = dropped
         .into_iter()
-        .map(|(file, range)| (file, range.start, range.end))
+        .map(|(file, range)| ((file, range.start, range.end), Left::AnotherText))
         .collect();
     let positions = tree.positions;
     for at in positions.files.iter().chain(&positions.definitions) {
@@ -727,14 +767,23 @@ fn unedited(
             if edited.contains(&key) || right_as_it_stands(file, &name.range) {
                 continue;
             }
-            out.insert(key);
+            let is_old = tree.bytes(file, &name.range) == Some(old.as_bytes());
+            if let Some(left) = left_as(is_old, settled.get(&key).copied(), &wanted) {
+                out.entry(key).or_insert(left);
+            }
         }
     }
-    let mut out: Vec<(String, Range<usize>)> = out
+    let mut out: Vec<Unedited> = out
         .into_iter()
-        .map(|(file, start, end)| (tree.deps.files[file].0.clone(), start..end))
+        .map(|((file, start, end), left)| Unedited {
+            path: tree.deps.files[file].0.clone(),
+            range: start..end,
+            left,
+        })
         .collect();
-    out.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
+    out.sort_by(|a, b| {
+        (&a.path, a.range.start, a.range.end).cmp(&(&b.path, b.range.start, b.range.end))
+    });
     out
 }
 
@@ -843,6 +892,39 @@ mod tests {
             refusal.message(),
             "leyline: two edits overlap in a.x, at bytes 0..2 and 1..3: nothing is edited"
         );
+    }
+
+    /// The rule that lists an occurrence of the target that is no edit. The graph keeps
+    /// a definition the index gives at a name spelled as its own name, so a planted
+    /// tree cannot give the old name settled on another definition; the rule is checked
+    /// here.
+    #[test]
+    fn an_occurrence_that_is_no_edit_is_listed_by_what_the_graph_reads() {
+        let members: BTreeSet<DefId> = [3, 4].into_iter().collect();
+        let other = Use::Defs(vec![7]);
+        let with_member = Use::Defs(vec![4, 7]);
+        // Another text, settled on another definition: read right, not listed.
+        assert_eq!(left_as(false, Some(&other), &members), None);
+        // The old name, settled on another definition.
+        assert_eq!(
+            left_as(true, Some(&other), &members),
+            Some(Left::AnotherDefinition)
+        );
+        // Settled on a member, on nothing of the graph, or not settled at all.
+        for graph in [
+            Some(&with_member),
+            Some(&Use::Unresolved),
+            Some(&Use::Binds),
+            None,
+        ] {
+            for is_old in [false, true] {
+                assert_eq!(
+                    left_as(is_old, graph, &members),
+                    Some(Left::AnotherText),
+                    "{graph:?} {is_old}"
+                );
+            }
+        }
     }
 
     #[test]

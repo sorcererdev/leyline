@@ -25,11 +25,11 @@ fn index(files: &[(&str, &str)]) -> FakeIndex {
 }
 
 /// The tree's `files`, committed, with a fake indexer serving `index` for its tree: the
-/// one way every test of this file plants its repository.
-fn planted(files: &[(&str, &str)], index: FakeIndex) -> History {
+/// one way every test of this file plants its repository. A file is text or any bytes.
+fn planted<T: AsRef<[u8]>>(files: &[(&str, T)], index: FakeIndex) -> History {
     let mut h = History::new();
-    for (path, text) in files {
-        h.write(path, *text);
+    for (path, bytes) in files {
+        h.write(path, bytes);
     }
     h.fake("head", index.scip());
     h.commit("head");
@@ -1527,6 +1527,67 @@ fn an_export_entry_that_is_an_edit_is_not_a_mention() {
     let v = dry_run(&exported(), "pkg/a.py:f", "start");
     // The entries of `pkg` are edits; that of `other.py` names its own `f`.
     assert_eq!(v["mentions"], json!([{"path": "other.py", "line": 1}]));
+}
+
+#[test]
+fn a_binary_file_over_the_limit_is_not_listed() {
+    let mut big = String::from("\u{0}fetch\n");
+    big.push_str(&"#".repeat(1_048_577 - big.len()));
+    let h = fetching(&[("logo.png", &big)]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(list(&v, "mentions"), &Vec::<Value>::new());
+    assert_eq!(list(&v, "files_not_read"), &Vec::<Value>::new());
+}
+
+/// The bytes of `d.py`: a comment with bytes that are not UTF-8, a comment that names
+/// the old name, and a constant whose name starts six bytes after the comment's word,
+/// where a search over the text with each bad byte replaced would put that word.
+const NOT_UTF8: &[u8] = b"# \xff\xff\xff\n# fetch\nabcde = 1\n";
+
+#[test]
+fn a_mention_after_bytes_that_are_not_utf8_is_listed() {
+    let sources: &[(&str, &str)] = &[("a.py", FETCH_A), ("b.py", FETCH_B)];
+    let files: &[(&str, &[u8])] = &[
+        ("a.py", FETCH_A.as_bytes()),
+        ("b.py", FETCH_B.as_bytes()),
+        ("d.py", NOT_UTF8),
+    ];
+    let h = planted(
+        files,
+        index(sources)
+            .refer(At("b.py", "fetch", 1), "a.py:fetch")
+            .refer(At("b.py", "fetch", 2), "a.py:fetch"),
+    );
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(v["mentions"], json!([{"path": "d.py", "line": 2}]));
+}
+
+/// The index labels `Base` in `pkg.Base` with `Basic`, another class of the module, as
+/// the real indexer does behind a star import; the engine's graph turns the label away
+/// and settles the name on `Base`. Renaming `Basic`, that name is no edit and in no list.
+#[test]
+fn an_occurrence_the_engine_settled_on_another_definition_is_not_listed() {
+    let files: &[(&str, &str)] = &[
+        (
+            "pkg/_a.py",
+            "class Base:\n    pass\n\n\nclass Basic:\n    pass\n",
+        ),
+        ("pkg/__init__.py", STAR_INIT),
+        (
+            "tests/test_a.py",
+            "import pkg\n\n\ndef test_b():\n    return pkg.Base()\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+            .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py")
+            .refer(At("tests/test_a.py", "Base", 1), "pkg/_a.py:Basic"),
+    );
+    let v = dry_run(&h, "Basic", "Plain");
+    assert_eq!(edits(&v), counted(&[("pkg/_a.py:Basic", 1)]));
+    assert_eq!(list(&v, "not_settled"), &Vec::<Value>::new());
 }
 
 #[test]

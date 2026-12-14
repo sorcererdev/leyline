@@ -4,7 +4,6 @@
 //! mentions, whole words that are no identifier; and the files that were not read.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
 
 use serde::Serialize;
 use sorcerer_leyline_deps::{
@@ -13,13 +12,17 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::{CommitId, Error, Folder, MAX_FILE_BYTES};
 use sorcerer_leyline_lang::{Budget, ParsedFile, address, for_path, parse_file};
 
-use super::edits::{Edit, EditKind, Tree, leaves_of};
+use super::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
 use crate::question::{whole_word, whole_words};
 use crate::render::clean;
 use crate::{Env, Failure};
 
 /// The reason of an occurrence of the target in the index that is not an edit.
 const ANOTHER_TEXT: &str = "the index gives the target here, under another text";
+/// The reason of an occurrence of the target in the index, spelled as the old name, that
+/// the engine's graph settles on another definition.
+const ANOTHER_DEFINITION: &str =
+    "the index gives the target here; the engine reads another definition";
 /// The reason of a name of the working folder's uncommitted work.
 const NOT_COMMITTED: &str = "not committed";
 /// The reason of a file of the working folder that a syntax error keeps from being read.
@@ -82,7 +85,7 @@ pub struct Sources<'a> {
     pub members: &'a [DefId],
     pub edits: &'a [Edit],
     /// The places of the index's occurrences of a member that are not edits, by path.
-    pub unedited: &'a [(String, Range<usize>)],
+    pub unedited: &'a [Unedited],
     pub folder: &'a Folder,
     pub old: &'a str,
     pub new: &'a str,
@@ -123,20 +126,27 @@ pub fn lists(from: &Sources) -> Result<Lists, Failure> {
         if read.contains(path) || unread.contains(path) {
             continue;
         }
-        if file.size > MAX_FILE_BYTES {
-            files_not_read.push(NotRead {
-                path: file.path.clone(),
-                reason: over_the_limit(),
-            });
+        let over = file.size > MAX_FILE_BYTES;
+        let not_read = || NotRead {
+            path: file.path.clone(),
+            reason: over_the_limit(),
+        };
+        // A file of another language is text: over the limit, it is not read. One that
+        // no language claims is probed for text first, whatever its size.
+        if over && for_path(path).is_some() {
+            files_not_read.push(not_read());
             continue;
         }
         let bytes = from.env.repo.read_blob(&file.blob)?;
         if bytes[..bytes.len().min(TEXT_PROBE)].contains(&0) {
             continue;
         }
-        let text = String::from_utf8_lossy(&bytes);
-        let lines = Lines::new(text.as_bytes());
-        mentions.extend(whole_words(&text, from.old).map(|at| Mention {
+        if over {
+            files_not_read.push(not_read());
+            continue;
+        }
+        let lines = Lines::new(&bytes);
+        mentions.extend(hits(&bytes, from.old).into_iter().map(|at| Mention {
             path: file.path.clone(),
             line: lines.at(at),
         }));
@@ -179,6 +189,20 @@ pub fn lists(from: &Sources) -> Result<Lists, Failure> {
 /// The reason of a file over the size limit.
 fn over_the_limit() -> String {
     format!("over the size limit of {MAX_FILE_BYTES} bytes")
+}
+
+/// Where `bytes` holds `word` as a whole word ([`whole_words`]): each run of valid UTF-8
+/// is searched as it is, so each hit is the byte of the file at which it starts. A byte
+/// that is not UTF-8 continues no identifier.
+fn hits(bytes: &[u8], word: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    for chunk in bytes.utf8_chunks() {
+        let valid = chunk.valid();
+        out.extend(whole_words(valid, word).map(|at| offset + at));
+        offset += valid.len() + chunk.invalid().len();
+    }
+    out
 }
 
 /// The starts of the lines of a text, to give the line of a byte.
@@ -245,10 +269,14 @@ fn not_settled(from: &Sources) -> Vec<NotSettled> {
         .enumerate()
         .map(|(i, (path, _))| (path.as_str(), i))
         .collect();
-    for (path, range) in from.unedited {
+    for Unedited { path, range, left } in from.unedited {
         if seen.contains(&(path.clone(), range.start)) {
             continue;
         }
+        let reason = match left {
+            Left::AnotherText => ANOTHER_TEXT,
+            Left::AnotherDefinition => ANOTHER_DEFINITION,
+        };
         let file = &from.tree.parsed[file_of[path.as_str()]];
         let source = file.source();
         out.push(NotSettled {
@@ -256,7 +284,7 @@ fn not_settled(from: &Sources) -> Vec<NotSettled> {
             line: Some(Lines::new(&source[..range.start]).at(range.start)),
             definition: Some(holder(file, path, range.start)),
             text: String::from_utf8_lossy(&source[range.clone()]).into_owned(),
-            reason: ANOTHER_TEXT.to_string(),
+            reason: reason.to_string(),
         });
     }
     out
@@ -344,10 +372,8 @@ fn in_the_language(from: &Sources) -> Vec<Mention> {
     let mut out = Vec::new();
     for (file, (path, _)) in from.tree.deps.files.iter().enumerate() {
         let source = from.tree.parsed[file].source();
-        // Borrowed, with the file's own offsets, when the file is UTF-8.
-        let text = String::from_utf8_lossy(source);
-        let lines = Lines::new(text.as_bytes());
-        for at in whole_words(&text, from.old) {
+        let lines = Lines::new(source);
+        for at in hits(source, from.old) {
             let end = at + from.old.len();
             if from.tree.is_leaf(file, at, end) || exported.contains(&(path.as_str(), at, end)) {
                 continue;
