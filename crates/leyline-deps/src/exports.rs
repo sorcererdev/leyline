@@ -9,6 +9,22 @@ use sorcerer_leyline_lang::{ImportStatement, ParsedFile, container, own_name};
 use crate::graph::{AliasPairs, DefId, Targets, without_ordinal};
 use crate::modules::{Imports, Named};
 use crate::positions::{NameAt, What};
+use crate::tree::TreeDeps;
+
+/// The definitions the top level of `deps.files[file]` binds `text` to: a member of its
+/// own, a name it imports, or a name a star import brings; the last binding of the text
+/// decides, as it does when the graph resolves a star re-export. Empty when it binds none
+/// or the engine cannot tell.
+pub fn top_level_binding(deps: &TreeDeps, file: usize, text: &str) -> Vec<DefId> {
+    let Some((path, _)) = deps.files.get(file) else {
+        return Vec::new();
+    };
+    deps.graph
+        .bound
+        .get(&(path.clone(), text.to_string()))
+        .cloned()
+        .unwrap_or_default()
+}
 
 /// The last binding of a name at a module's top level other than a star import.
 enum Bound {
@@ -214,6 +230,34 @@ impl<'a> Exports<'a> {
             }
             returned = Some(answer);
         }
+    }
+
+    /// What the top level of `module` binds each text to, for every text it binds to some
+    /// definition, in text order: [`Exports::lookup`] over the texts the module binds
+    /// itself and those the modules of its star imports, and theirs in turn, bind.
+    pub(crate) fn bindings(&mut self, module: DefId) -> Vec<(&'a [u8], Vec<DefId>)> {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![module];
+        let mut texts: BTreeSet<&'a [u8]> = BTreeSet::new();
+        while let Some(m) = pending.pop() {
+            let Some(shell) = self.shells.get(&m) else {
+                continue;
+            };
+            if !seen.insert(m) {
+                continue;
+            }
+            texts.extend(shell.bound.keys().copied());
+            texts.extend(shell.members.keys().copied());
+            pending.extend(shell.stars.iter().map(|&(_, n)| n));
+        }
+        let mut found = Vec::new();
+        for text in texts {
+            let ids = self.lookup(module, text);
+            if !ids.is_empty() {
+                found.push((text, ids));
+            }
+        }
+        found
     }
 
     /// The lookup of a bare name in the star imports of the top level of `module`'s

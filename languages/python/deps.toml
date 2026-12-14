@@ -49,6 +49,27 @@ module_field = "module_name"
 name_field = "name"
 # Members a class has without defining them, called through the class (design 8.4).
 implied_members = ["__init__", "__new__"]
+# Names the language itself calls: a name that starts with the prefix and ends with the
+# suffix. No definition is renamed to one, and none is renamed from one.
+called = { prefix = "__", suffix = "__" }
+# A query whose capture `entry` is the content of each string that is an element of a
+# list or tuple assigned, or added with `+=`, to `__all__` by a statement at the top of
+# the module: the entries of its export list. A list built any other way (`__all__ +
+# other`, `.append`) is not read.
+exports = '''
+(module
+  [
+    (expression_statement
+      (assignment
+        left: (identifier) @list
+        right: [(list (string (string_content) @entry)) (tuple (string (string_content) @entry))]))
+    (expression_statement
+      (augmented_assignment
+        left: (identifier) @list
+        right: [(list (string (string_content) @entry)) (tuple (string (string_content) @entry))]))
+  ]
+  (#eq? @list "__all__"))
+'''
 
 # Programs the indexer runs by name, found like the indexer. The program's
 # `#!/usr/bin/env node` line finds `node` on the child's PATH, which holds nothing else:

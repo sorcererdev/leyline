@@ -47,6 +47,11 @@ pub struct DepsConfig {
     pub name_field: String,
     /// Members a class has without defining them.
     pub implied_members: Vec<String>,
+    /// A query of the language's grammar whose capture `entry` is the text of each
+    /// entry of a module's export list. Optional: a language may give none.
+    pub exports: Option<String>,
+    /// The names the language itself calls. Optional.
+    pub called: Option<Affixes>,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
     pub helpers: Vec<Helper>,
     /// Files the engine writes at the root of the export before the indexer runs: its
@@ -59,6 +64,16 @@ pub struct DepsConfig {
     pub failure: Option<FailurePattern>,
     /// How a module's symbol is matched to a file.
     pub modules: ModuleRule,
+}
+
+/// What a name the language calls starts and ends with.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Affixes {
+    /// The text a called name starts with.
+    pub prefix: String,
+    /// The text a called name ends with.
+    pub suffix: String,
 }
 
 /// The `[failure]` table of a `deps.toml`: a regular expression that finds, in an
@@ -155,6 +170,8 @@ struct File {
     module_field: String,
     name_field: String,
     implied_members: Vec<String>,
+    exports: Option<String>,
+    called: Option<Affixes>,
     #[serde(default)]
     helpers: Vec<Helper>,
     write: Vec<WriteFile>,
@@ -212,6 +229,8 @@ impl DepsConfig {
             module_field: file.module_field,
             name_field: file.name_field,
             implied_members: file.implied_members,
+            exports: file.exports,
+            called: file.called,
             helpers: file.helpers,
             write: file.write,
             failure,
@@ -220,6 +239,17 @@ impl DepsConfig {
                 separator: file.modules.separator,
                 files: file.modules.files,
             },
+        })
+    }
+
+    /// Whether the language itself calls `name`: it starts with the prefix of `called`
+    /// and ends with its suffix, the two not overlapping. False when the language gives
+    /// no `called`.
+    pub fn calls(&self, name: &str) -> bool {
+        self.called.as_ref().is_some_and(|a| {
+            name.len() >= a.prefix.len() + a.suffix.len()
+                && name.starts_with(&a.prefix)
+                && name.ends_with(&a.suffix)
         })
     }
 
@@ -299,7 +329,8 @@ fn check_write(files: &[WriteFile], exported: &GlobSet) -> Result<(), String> {
 }
 
 /// The config of a registered language, parsed once; None for a language without
-/// `deps.toml`. A registered file that does not parse is a bug of the build: a panic.
+/// `deps.toml`. A registered file that does not parse, or whose `exports` query does
+/// not compile for the language's grammar, is a bug of the build: a panic.
 pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static DepsConfig> {
     static ALL: OnceLock<BTreeMap<&'static str, DepsConfig>> = OnceLock::new();
     language.deps_toml()?;
@@ -310,6 +341,10 @@ pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static 
                 let text = l.deps_toml()?;
                 let config = DepsConfig::parse(text)
                     .unwrap_or_else(|e| panic!("languages/{}/deps.toml: {e}", l.name));
+                if let Some(query) = &config.exports {
+                    l.check_query(query)
+                        .unwrap_or_else(|e| panic!("languages/{}/deps.toml: exports: {e}", l.name));
+                }
                 Some((l.name, config))
             })
             .collect()

@@ -150,6 +150,11 @@ pub struct Graph {
     pub recovered_uses: Vec<Vec<DefId>>,
     /// Each definition by address.
     by_address: BTreeMap<String, DefId>,
+    /// What the top level of each file binds each text to ([`crate::top_level_binding`]),
+    /// by the file's path and the text, so that the order of the files given does not
+    /// show; only the texts it binds
+    /// to some definition. Empty when the graph was built only for its module references.
+    pub(crate) bound: BTreeMap<(String, String), Vec<DefId>>,
 }
 
 /// What the language's data says the graph needs.
@@ -368,6 +373,16 @@ fn build<'a>(
         );
     }
     exports.seal();
+    let mut bound = BTreeMap::new();
+    if refs.is_none() {
+        for &f in &order {
+            for (text, ids) in exports.bindings(first[files[f].path]) {
+                if let Ok(text) = String::from_utf8(text.to_vec()) {
+                    bound.insert((files[f].path.to_string(), text), ids);
+                }
+            }
+        }
+    }
     let mut names = Vec::with_capacity(defs.len());
     let mut recovered_uses = Vec::with_capacity(defs.len());
     let mut on_no_name = Vec::new();
@@ -482,6 +497,7 @@ fn build<'a>(
         recovered,
         recovered_bare,
         recovered_uses,
+        bound,
     })
 }
 

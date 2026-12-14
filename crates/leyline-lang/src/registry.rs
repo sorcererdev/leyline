@@ -79,6 +79,13 @@ impl Language {
         &self.grammar
     }
 
+    /// Whether `query` compiles for this language's grammar; the error says why not.
+    pub fn check_query(&self, query: &str) -> Result<(), String> {
+        tree_sitter::Query::new(&self.grammar, query)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     /// The compiled tags query.
     pub(crate) fn tags(&self) -> &tree_sitter::Query {
         &self.tags

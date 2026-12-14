@@ -15,7 +15,7 @@ use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{
     Ask, DepsConfig, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION,
     Places, TreeDeps, TreePlaces, TreePositions, Unavailable, deps_at, find_in, key_config,
-    key_config_without, places_at, positions_at, positions_edited,
+    key_config_without, places_at, positions_at, positions_edited, top_level_binding,
 };
 use sorcerer_leyline_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use sorcerer_leyline_lang::Renames;
@@ -2489,4 +2489,52 @@ fn the_directories_are_removed() {
     let failed = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
     assert!(failed.is_err());
     s.assert_no_directory();
+}
+
+#[test]
+fn a_top_level_binding_follows_imports_and_stars() {
+    let tree: &[(&str, &str)] = &[
+        (
+            "pkg/m.py",
+            "def f():\n    return 1\n\n\ndef g():\n    return 2\n",
+        ),
+        ("pkg/own.py", "def own():\n    return 0\n"),
+        ("pkg/imp.py", "from .m import f\n"),
+        ("pkg/star.py", "from .m import *\n"),
+        (
+            "pkg/twice.py",
+            "def g():\n    return 0\n\n\nfrom .m import g\n",
+        ),
+    ];
+    let index = FakeIndex::new(python(), tree)
+        .refer(At("pkg/imp.py", "f", 1), "pkg/m.py:f")
+        .refer(At("pkg/twice.py", "g", 2), "pkg/m.py:g")
+        .scip();
+    let setup = Setup::new(&[("k", index)]);
+    for (path, text) in tree {
+        setup.repo.write(path, text);
+    }
+    setup.repo.write(".fake-index.pyi", "k\n");
+    let commit = setup.resolve(&setup.repo.commit("pkg"));
+    let deps = setup.deps(&commit);
+    let file = |path: &str| deps.files.iter().position(|(p, _)| p == path).unwrap();
+    let addresses = |path: &str, text: &str| -> Vec<String> {
+        top_level_binding(&deps, file(path), text)
+            .iter()
+            .map(|&d| deps.graph.defs[d as usize].address.clone())
+            .collect()
+    };
+    // A member of its own.
+    assert_eq!(addresses("pkg/own.py", "own"), ["pkg/own.py:own"]);
+    // A name it imports.
+    assert_eq!(addresses("pkg/imp.py", "f"), ["pkg/m.py:f"]);
+    // A name a star import brings.
+    assert_eq!(addresses("pkg/star.py", "f"), ["pkg/m.py:f"]);
+    assert_eq!(addresses("pkg/star.py", "g"), ["pkg/m.py:g"]);
+    // A name bound twice: the later binding, the import, gives it.
+    assert_eq!(addresses("pkg/twice.py", "g"), ["pkg/m.py:g"]);
+    // A name not bound.
+    assert!(addresses("pkg/own.py", "f").is_empty());
+    assert!(addresses("pkg/imp.py", "g").is_empty());
+    assert!(addresses("pkg/star.py", "missing").is_empty());
 }

@@ -5,7 +5,8 @@
 mod common;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
-use sorcerer_leyline_deps::{DefId, Graph, Use, graph};
+use sorcerer_leyline_deps::{DefId, Graph, Use, config_of, graph};
+use sorcerer_leyline_lang::{Budget, parse_file};
 
 use common::{parse_read, positions_of, python, rules, tree_files};
 
@@ -975,4 +976,24 @@ fn a_star_imported_module_not_given_is_not_spelled_again() {
     );
     assert_eq!(l.use_of("T"), &Use::Unresolved);
     assert_eq!(l.recovered(), 0);
+}
+
+#[test]
+fn export_entries_are_found() {
+    let src = "__all__ = [\"a\", \"b\"]\n__all__ += (\"c\",)\n\n\ndef f():\n    __all__ = [\"inner\"]\n\n\nother = [\"x\"]\n__all__ = base + [\"d\"]\n";
+    let query = config_of(python())
+        .expect("python has a deps.toml")
+        .exports
+        .as_deref()
+        .expect("python gives exports");
+    let parsed = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let ranges = parsed.captured(query, "entry").unwrap();
+    let entries: Vec<&str> = ranges.iter().map(|r| &src[r.clone()]).collect();
+    assert_eq!(entries, ["a", "b", "c"]);
+    // A query that does not compile for the grammar is refused when checked.
+    assert!(python().check_query("(no_such_node) @entry").is_err());
+    // A budget already spent is over budget.
+    let mut late = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    late.set_budget(Budget::seconds(0.0));
+    assert!(late.captured(query, "entry").is_err());
 }

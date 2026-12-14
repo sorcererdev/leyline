@@ -5,7 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use tree_sitter::{Node, Tree};
+use std::cell::Cell;
+use std::ops::ControlFlow;
+
+use tree_sitter::{
+    Node, QueryCursor, QueryCursorOptions, QueryCursorState, StreamingIterator, Tree,
+};
 
 use crate::budget::{Budget, Meter, OverBudget};
 use crate::extract::{DefNodes, FileDefs, extract, fill_trees, parse};
@@ -372,6 +377,48 @@ impl<'s> ParsedFile<'s> {
             stack.extend(children.into_iter().rev());
         }
         Ok(groups)
+    }
+
+    /// The byte range of the text of each node that `query` captures as `capture`, in
+    /// source order. `query` is a tree-sitter query of the file's grammar: one that does
+    /// not compile for it is a bug of whoever wrote it, and a panic, never an empty
+    /// answer ([`Language::check_query`] tells beforehand).
+    pub fn captured(&self, query: &str, capture: &str) -> Result<Vec<Range<usize>>, OverBudget> {
+        let query = tree_sitter::Query::new(self.lang.grammar(), query)
+            .unwrap_or_else(|e| panic!("{}: query does not compile: {e}", self.lang.name));
+        let budget = self.budget.restarted();
+        Meter::new(budget).check()?;
+        let halted = Cell::new(false);
+        let mut progress = |_: &QueryCursorState| {
+            if budget.exceeded() {
+                halted.set(true);
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let options = QueryCursorOptions::new().progress_callback(&mut progress);
+        let mut cursor = QueryCursor::new();
+        let mut matches =
+            cursor.matches_with_options(&query, self.tree.root_node(), self.source, options);
+        let names = query.capture_names();
+        let mut found = Vec::new();
+        while let Some(m) = matches.next() {
+            if halted.get() {
+                break;
+            }
+            for c in m.captures() {
+                if names[c.index as usize] == capture {
+                    found.push(c.node.byte_range());
+                }
+            }
+        }
+        if halted.get() || budget.exceeded() {
+            return Err(OverBudget);
+        }
+        found.sort_by_key(|r| (r.start, r.end));
+        found.dedup();
+        Ok(found)
     }
 
     /// Every node of the file of a kind in `shape.binds`, in source order, whichever

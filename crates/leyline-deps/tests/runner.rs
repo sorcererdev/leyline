@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_deps::{
-    Columns, DepsConfig, Found, FoundBy, Named, SetupConfig, Unavailable, config_of, copy_dir,
-    find_in, home, run, setup_of, setup_program,
+    Affixes, Columns, DepsConfig, Found, FoundBy, Named, SetupConfig, Unavailable, config_of,
+    copy_dir, find_in, home, run, setup_of, setup_program,
 };
 use sorcerer_leyline_testkit::fake_indexer;
 
@@ -91,6 +91,30 @@ fn config_parses_pythons_file() {
     );
     assert_eq!(config.alias, ["aliased_import"]);
     assert_eq!(config.implied_members, ["__init__", "__new__"]);
+    // `exports` and `called` are optional: left out, the file is still read.
+    assert!(config.exports.as_deref().unwrap().contains("@entry"));
+    assert_eq!(
+        config.called,
+        Some(Affixes {
+            prefix: "__".to_string(),
+            suffix: "__".to_string()
+        })
+    );
+    let text = sorcerer_leyline_lang::by_name("python")
+        .unwrap()
+        .deps_toml()
+        .unwrap();
+    let start = text.find("called = ").unwrap();
+    let without_called = format!(
+        "{}{}",
+        &text[..start],
+        &text[text[start..].find('\n').unwrap() + start + 1..]
+    );
+    assert_eq!(DepsConfig::parse(&without_called).unwrap().called, None);
+    let start = text.find("exports = '''").unwrap();
+    let end = text[start + 12..].find("'''").unwrap() + start + 15;
+    let without_exports = format!("{}{}", &text[..start], &text[end..]);
+    assert_eq!(DepsConfig::parse(&without_exports).unwrap().exports, None);
     assert_eq!(config.star, ["wildcard_import"]);
     // `star` is required, like `binds`: left out, the file is refused.
     let text = sorcerer_leyline_lang::by_name("python")
@@ -1288,4 +1312,15 @@ fn the_recipe_parses() {
     let haskell = sorcerer_leyline_lang::by_name("haskell").unwrap();
     assert_eq!(haskell.setup_toml(), None);
     assert!(setup_of(haskell).is_none());
+}
+
+#[test]
+fn a_name_the_language_calls() {
+    let config = python_config();
+    assert!(config.calls("__init__"));
+    assert!(config.calls("__all__"));
+    for name in ["_private", "__mangled", "run", "__", "___", ""] {
+        assert!(!config.calls(name), "{name:?}");
+    }
+    assert!(config.calls("____"));
 }
