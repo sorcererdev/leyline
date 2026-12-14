@@ -1,6 +1,7 @@
-//! The edits of a rename (structural rename design, decisions 1, 2 and 5): every byte
+//! The edits of a rename (structural rename design, decisions 1, 2, 3 and 5): every byte
 //! range of HEAD's files that holds the old name and is to hold the new one, taken from
-//! the index, and the refusals that come before any of them is used.
+//! the index, for the target or for each member of a method's family, and the refusals
+//! that come before any of them is used.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -12,6 +13,7 @@ use sorcerer_leyline_lang::{
     Definition, ImportStatement, Imported, Language, ParsedFile, address, container, own_name,
 };
 
+use super::family::{self, Base};
 use crate::render::clean;
 
 /// The kinds of definition a rename takes, as the tags name them.
@@ -55,8 +57,18 @@ pub enum Refusal {
     SameName { address: String, new: String },
     /// The old name (`old`) or the new one is a name the language itself calls.
     Called { name: String, old: bool },
-    /// The target is a method, renamed with its family by a later build.
-    Method { address: String },
+    /// The target is a method, and the language gives no way to read a class's bases.
+    NoBases { address: String, language: String },
+    /// A member of the family implements `symbol`, outside the repository.
+    Outside { member: String, symbol: String },
+    /// The index puts a symbol related to a member where the graph has no definition.
+    Unplaced { member: String },
+    /// The class that holds `member` names `base`, which the index did not settle.
+    Unsettled {
+        class: String,
+        base: String,
+        member: String,
+    },
     /// A stub the indexer is shown, and the engine does not read, is beside the
     /// target's file.
     Stub { stub: String, path: String },
@@ -68,8 +80,13 @@ pub enum Refusal {
         differ: Vec<String>,
         missing: Vec<String>,
     },
-    /// The new name is the own name of `other`, in the target's container.
-    Taken { new: String, other: String },
+    /// The new name is the own name of `other`, in the container of `beside`, the
+    /// target or a member of its family.
+    Taken {
+        new: String,
+        other: String,
+        beside: String,
+    },
     /// The target is at the top of the module `path`, and the new name is bound there.
     Bound { new: String, path: String },
     /// These files hold an edit and import something under the new name; sorted.
@@ -110,9 +127,33 @@ impl Refusal {
                 "{} is a name the language itself calls: no definition is renamed to it",
                 clean(name)
             ),
-            Refusal::Method { address } => format!(
-                "{} is a method; methods are renamed with their family: not built yet",
-                clean(address)
+            Refusal::NoBases { address, language } => format!(
+                "{} is a method, and the {} language data gives no way to read a class's \
+                 bases: its family cannot be worked out, and no method of the language is \
+                 renamed",
+                clean(address),
+                clean(language)
+            ),
+            Refusal::Outside { member, symbol } => format!(
+                "{} implements {}, outside the repository: its family is not renamed",
+                clean(member),
+                clean(symbol)
+            ),
+            Refusal::Unplaced { member } => format!(
+                "the index relates {} to a symbol where the engine reads no definition: its \
+                 family cannot be worked out",
+                clean(member)
+            ),
+            Refusal::Unsettled {
+                class,
+                base,
+                member,
+            } => format!(
+                "{} names the base {}, which the index did not settle: what {} implements \
+                 cannot be worked out",
+                clean(class),
+                clean(base),
+                clean(member)
             ),
             Refusal::Stub { stub, path } => format!(
                 "{} is a stub beside {}: the index resolves its names through the stub, \
@@ -142,10 +183,11 @@ impl Refusal {
                 }
                 lines.join("\n")
             }
-            Refusal::Taken { new, other } => format!(
-                "{} is already the own name of {}, in the target's container",
+            Refusal::Taken { new, other, beside } => format!(
+                "{} is already the own name of {}, in the container of {}",
                 clean(new),
-                clean(other)
+                clean(other),
+                clean(beside)
             ),
             Refusal::Bound { new, path } => format!(
                 "{} is already bound at the top of {}",
@@ -202,12 +244,15 @@ pub struct Tree<'a> {
     /// Each file's identifier leaves, by start then end: the names of every definition's
     /// nodes, import statements included, and every own name.
     leaves: Vec<BTreeSet<(usize, usize)>>,
+    /// Each file's bases of classes, by start; none when the language gives no query of
+    /// them.
+    pub(super) bases: Vec<Vec<Base>>,
 }
 
 impl<'a> Tree<'a> {
-    /// The tree, with each file's import statements, export-list entries and identifier
-    /// leaves found. The path of a file that takes longer than its budget to search
-    /// fails it.
+    /// The tree, with each file's import statements, export-list entries, identifier
+    /// leaves and bases of classes found. The path of a file that takes longer than its
+    /// budget to search fails it.
     pub fn new(
         language: &'static Language,
         config: &'a DepsConfig,
@@ -220,6 +265,7 @@ impl<'a> Tree<'a> {
         let mut imports = Vec::with_capacity(parsed.len());
         let mut entries = Vec::with_capacity(parsed.len());
         let mut leaves = Vec::with_capacity(parsed.len());
+        let mut bases = Vec::with_capacity(parsed.len());
         for ((path, _), file) in deps.files.iter().zip(parsed) {
             let mut found = BTreeSet::new();
             for index in 0..file.defs().defs.len() {
@@ -243,6 +289,10 @@ impl<'a> Tree<'a> {
                 Some(query) => file.captured(query, "entry").map_err(|_| path.clone())?,
                 None => Vec::new(),
             });
+            bases.push(match &config.bases {
+                Some(query) => family::bases_of(file, query).map_err(|_| path.clone())?,
+                None => Vec::new(),
+            });
         }
         Ok(Tree {
             language,
@@ -253,11 +303,12 @@ impl<'a> Tree<'a> {
             imports,
             entries,
             leaves,
+            bases,
         })
     }
 
     /// The file and the index in it of the definition `def` of the graph.
-    fn at(&self, def: DefId) -> (usize, usize) {
+    pub(super) fn at(&self, def: DefId) -> (usize, usize) {
         let d = &self.deps.graph.defs[def as usize];
         (d.file as usize, d.index as usize)
     }
@@ -297,7 +348,7 @@ impl<'a> Tree<'a> {
 
     /// Whether the definition at `index` of the file `file` is a method: of the kind of
     /// one, or a function whose container is of a container kind.
-    fn is_method(&self, file: usize, index: usize) -> bool {
+    pub(super) fn is_method(&self, file: usize, index: usize) -> bool {
         let defs = self.defs(file);
         defs[index].kind == METHOD
             || (defs[index].kind == FUNCTION
@@ -318,11 +369,20 @@ fn is_identifier(name: &str) -> bool {
         && chars.all(unicode_ident::is_xid_continue)
 }
 
-/// Every edit of renaming `target`, the definitions of the graph that share an address,
-/// to `new`: sorted by path then start, none overlapping; or why the rename is refused.
-/// The refusals of the target and of the names come first, then the edits are found,
-/// then the clashes are looked for among them.
-pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Vec<Edit>, Refusal> {
+/// What renaming a target does: the family renamed with it, empty when it is no method;
+/// and the edits.
+pub struct Renamed {
+    /// Sorted by address, then by id.
+    pub family: Vec<DefId>,
+    /// Sorted by path then start, none overlapping.
+    pub edits: Vec<Edit>,
+}
+
+/// What renaming `target`, the definitions of the graph that share an address, to `new`
+/// does; or why the rename is refused. The refusals of the target and of the names come
+/// first, then the family, then the edits are found, of the target or of each member of
+/// its family, then the clashes are looked for among them.
+pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Renamed, Refusal> {
     let first = *target.first().expect("a target has a definition");
     let address = without_ordinals(&tree.deps.graph.defs[first as usize].address);
     for &d in target {
@@ -359,15 +419,39 @@ pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Vec<Edit>, Refu
             });
         }
     }
-    if target.iter().any(|&d| {
-        let (file, index) = tree.at(d);
-        tree.is_method(file, index)
-    }) {
-        return Err(Refusal::Method { address });
+    let family = family::family(tree, target)?;
+    // The target, or each member of its family with those that share its address.
+    let mut groups: Vec<Vec<DefId>> = Vec::new();
+    if family.is_empty() {
+        groups.push(target.to_vec());
     }
-    let edits = admit(tree, found(tree, target, &old), &old)?;
-    clashes(tree, target, &edits, new)?;
-    Ok(edits)
+    for &d in &family {
+        let address = without_ordinals(&tree.deps.graph.defs[d as usize].address);
+        match groups.last_mut() {
+            Some(group)
+                if without_ordinals(&tree.deps.graph.defs[group[0] as usize].address)
+                    == address =>
+            {
+                group.push(d)
+            }
+            _ => groups.push(vec![d]),
+        }
+    }
+    let mut places = BTreeMap::new();
+    for group in &groups {
+        for (place, kind) in found(tree, group, &old) {
+            let slot = places.entry(place).or_insert(kind);
+            if kind == EditKind::OwnName {
+                *slot = kind;
+            }
+        }
+    }
+    let edits = admit(tree, places, &old)?;
+    for group in &groups {
+        beside(tree, group, new)?;
+    }
+    imported(tree, &edits, new)?;
+    Ok(Renamed { family, edits })
 }
 
 /// The places that may be edits, by file, start and end, with what each is: the
@@ -524,11 +608,11 @@ fn apart(edits: &[Edit]) -> Result<(), Refusal> {
     }
 }
 
-/// The three clashes refused before any edit is used (design, decision 5): `new` is the
-/// own name of another definition in the target's container; the target is at the top
-/// of its module and `new` is bound there; a file that holds an edit has an import
-/// statement with a leaf spelled `new`.
-fn clashes(tree: &Tree, target: &[DefId], edits: &[Edit], new: &str) -> Result<(), Refusal> {
+/// Two of the three clashes refused before any edit is used (design, decision 5), for
+/// `target`, the definitions of the graph that share an address, renamed itself or as a
+/// member of a family: `new` is the own name of another definition in its container; it
+/// is at the top of its module and `new` is bound there.
+fn beside(tree: &Tree, target: &[DefId], new: &str) -> Result<(), Refusal> {
     let (file, index) = tree.at(target[0]);
     let defs = tree.defs(file);
     let path = &tree.deps.files[file].0;
@@ -542,6 +626,7 @@ fn clashes(tree: &Tree, target: &[DefId], edits: &[Edit], new: &str) -> Result<(
         return Err(Refusal::Taken {
             new: new.to_string(),
             other: without_ordinals(&address(path, &defs[other].name)),
+            beside: without_ordinals(&tree.deps.graph.defs[target[0] as usize].address),
         });
     }
     if holder == Some(0) && !top_level_binding(tree.deps, file, new).is_empty() {
@@ -550,6 +635,12 @@ fn clashes(tree: &Tree, target: &[DefId], edits: &[Edit], new: &str) -> Result<(
             path: path.clone(),
         });
     }
+    Ok(())
+}
+
+/// The third clash refused before any edit is used (design, decision 5): a file that
+/// holds one of `edits` has an import statement with a leaf spelled `new`.
+fn imported(tree: &Tree, edits: &[Edit], new: &str) -> Result<(), Refusal> {
     let holding: BTreeSet<&str> = edits.iter().map(|e| e.path.as_str()).collect();
     let paths: Vec<String> = tree
         .deps

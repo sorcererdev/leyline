@@ -104,6 +104,32 @@ exports = '''
   (#not-match? @entry "\\\\"))
 '''
 
+# A query of the bases each class names (structural rename design, decision 3). Its
+# capture `base` is each element of the list of bases of a class; one also captured
+# `not_base` is no base: a keyword argument (`metaclass=M`), a `**` argument, a comment.
+# Its capture `name` is the name a base designates: the base itself when it is a name,
+# the last name of a dotted path (`Base` in `mod.Base`), and the same of what a
+# subscript subscripts (`Generic` in `Generic[T]`). A base with no such name (a call, a
+# `*` argument) is a base the index cannot settle. Optional: a language that gives none
+# has no method a rename takes.
+bases = '''
+(class_definition
+  superclasses: (argument_list (_) @base))
+
+(class_definition
+  superclasses: (argument_list
+    [(keyword_argument) (dictionary_splat) (comment)] @not_base))
+
+(class_definition
+  superclasses: (argument_list
+    [
+      (identifier) @name
+      (attribute attribute: (identifier) @name)
+      (subscript value: (identifier) @name)
+      (subscript value: (attribute attribute: (identifier) @name))
+    ]))
+'''
+
 # Programs the indexer runs by name, found like the indexer. The program's
 # `#!/usr/bin/env node` line finds `node` on the child's PATH, which holds nothing else:
 # no Python interpreter is reachable.

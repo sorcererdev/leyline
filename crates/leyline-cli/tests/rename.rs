@@ -139,6 +139,7 @@ fn every_occurrence_of_the_target_is_an_edit() {
         json!({
             "target": "a.py:f",
             "new": "start",
+            "family": [],
             "edits": [
                 {"address": "a.py:f", "places": 1},
                 {"address": "a.py:g", "places": 1},
@@ -162,7 +163,10 @@ fn every_occurrence_of_the_target_is_an_edit() {
         text.find(&format!("\n  \"{key}\":"))
             .unwrap_or_else(|| panic!("{key}: {text}"))
     };
-    let order = ["target", "new", "edits", "files", "exports", "written"].map(place);
+    let order = [
+        "target", "new", "family", "edits", "files", "exports", "written",
+    ]
+    .map(place);
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
     // The text says the same.
     assert_eq!(
@@ -641,18 +645,6 @@ fn a_name_the_language_calls_is_refused() {
 }
 
 #[test]
-fn a_method_is_refused() {
-    let files: &[(&str, &str)] = &[("a.py", "class C:\n    def run(self):\n        return 1\n")];
-    let h = planted(files, index(files));
-    let message = refused(&h, "C.run", "go");
-    assert!(
-        message.contains("methods are renamed with their family: not built yet"),
-        "{message}"
-    );
-    assert!(message.contains("a.py:C.run"), "{message}");
-}
-
-#[test]
 fn a_target_with_a_stub_beside_it_is_refused() {
     let files: &[(&str, &str)] = &[
         ("pkg/a.py", "def f():\n    return 1\n"),
@@ -852,4 +844,280 @@ fn a_range_inside_a_longer_name_is_no_edit() {
     );
     let v = dry_run(&h, "a.py:f", "start");
     assert_eq!(edits(&v), counted(&[("a.py:f", 1)]));
+}
+
+/// The answer's `family`, as addresses.
+fn family(v: &Value) -> Vec<String> {
+    v["family"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"))
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// `names` as owned addresses.
+fn addresses(names: &[&str]) -> Vec<String> {
+    names.iter().map(|a| a.to_string()).collect()
+}
+
+const FAMILY_A: &str = "class Base:\n    def run(self):\n        return 1\n\n\n\
+                        class Child(Base):\n    def run(self):\n        return 2\n\n\n\
+                        class Other(Base):\n    def run(self):\n        return 3\n";
+const FAMILY_B: &str = "from a import Base, Child, Other\n\n\n\
+                        def use():\n    return Base().run(), Child().run(), Other().run()\n";
+
+/// `Base.run`, overridden by `Child.run` and by `Other.run`, each used once in `b.py`;
+/// the index says which method implements which, and each class's base.
+fn a_family() -> History {
+    let files: &[(&str, &str)] = &[("a.py", FAMILY_A), ("b.py", FAMILY_B)];
+    planted(
+        files,
+        index(files)
+            .refer(At("a.py", "Base", 2), "a.py:Base")
+            .refer(At("a.py", "Base", 3), "a.py:Base")
+            .refer(At("b.py", "Base", 1), "a.py:Base")
+            .refer(At("b.py", "Child", 1), "a.py:Child")
+            .refer(At("b.py", "Other", 1), "a.py:Other")
+            .refer(At("b.py", "Base", 2), "a.py:Base")
+            .refer(At("b.py", "Child", 2), "a.py:Child")
+            .refer(At("b.py", "Other", 2), "a.py:Other")
+            .refer(At("b.py", "run", 1), "a.py:Base.run")
+            .refer(At("b.py", "run", 2), "a.py:Child.run")
+            .refer(At("b.py", "run", 3), "a.py:Other.run")
+            .implements("a.py:Child", "a.py:Base")
+            .implements("a.py:Other", "a.py:Base")
+            .implements("a.py:Child.run", "a.py:Base.run")
+            .implements("a.py:Other.run", "a.py:Base.run"),
+    )
+}
+
+#[test]
+fn a_method_is_renamed_with_what_it_overrides_and_what_overrides_it() {
+    let h = a_family();
+    let v = dry_run(&h, "Child.run", "go");
+    assert_eq!(
+        family(&v),
+        addresses(&["a.py:Base.run", "a.py:Child.run", "a.py:Other.run"])
+    );
+    assert_eq!(
+        edits(&v),
+        counted(&[
+            ("a.py:Base.run", 1),
+            ("a.py:Child.run", 1),
+            ("a.py:Other.run", 1),
+            ("b.py:use", 3),
+        ])
+    );
+    // The key directly after `new`.
+    let text = run(&h, &["rename", "Child.run", "go", "--dry-run", "--json"], 0).stdout;
+    let place = |key: &str| {
+        text.find(&format!("\n  \"{key}\":"))
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    let order = ["target", "new", "family", "edits"].map(place);
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
+    // The text names each member on a line of its own, before the edits.
+    assert_eq!(
+        run(&h, &["rename", "Child.run", "go", "--dry-run"], 0).stdout,
+        "family:\n\
+         \x20 a.py:Base.run\n\
+         \x20 a.py:Child.run\n\
+         \x20 a.py:Other.run\n\
+         a.py:Base.run  1\n\
+         a.py:Child.run  1\n\
+         a.py:Other.run  1\n\
+         b.py:use  3\n\
+         files:\n\
+         \x20 a.py  3\n\
+         \x20 b.py  3\n\
+         dry run: a.py:Child.run to go, 6 places in 2 files; nothing written\n"
+    );
+    // Asked of the method overridden, the family is the same.
+    assert_eq!(family(&dry_run(&h, "Base.run", "go")), family(&v));
+}
+
+#[test]
+fn a_method_no_one_overrides_is_renamed_alone() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class C:\n    def run(self):\n        return 1\n\n    def stop(self):\n        \
+         return 0\n\n\ndef use():\n    return C().run()\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "C", 2), "a.py:C")
+            .refer(At("a.py", "run", 2), "a.py:C.run"),
+    );
+    let v = dry_run(&h, "C.run", "go");
+    assert_eq!(family(&v), addresses(&["a.py:C.run"]));
+    assert_eq!(edits(&v), counted(&[("a.py:C.run", 1), ("a.py:use", 1)]));
+}
+
+const ERR: &str = "class Err(Exception):\n    def with_traceback(self, tb):\n        return self\n\n\
+                   \x20   def mine(self):\n        return 0\n";
+
+/// `Err`, whose base is the language's own `Exception`; `Err.with_traceback` implements
+/// a method of it, `Err.mine` nothing.
+fn beside_a_library_base() -> History {
+    let files: &[(&str, &str)] = &[("a.py", ERR)];
+    planted(
+        files,
+        index(files)
+            .outside(At("a.py", "Exception", 1), "builtins/Exception#")
+            .implements_outside("a.py:Err", "builtins/Exception#")
+            .implements_outside(
+                "a.py:Err.with_traceback",
+                "builtins/BaseException#with_traceback().",
+            ),
+    )
+}
+
+#[test]
+fn a_family_that_reaches_outside_is_refused() {
+    let message = refused(&beside_a_library_base(), "Err.with_traceback", "again");
+    assert!(
+        message.contains("builtins/BaseException#with_traceback()."),
+        "{message}"
+    );
+    assert!(message.contains("a.py:Err.with_traceback"), "{message}");
+}
+
+#[test]
+fn a_method_beside_a_library_base_that_it_does_not_implement_is_renamed() {
+    let v = dry_run(&beside_a_library_base(), "Err.mine", "yours");
+    assert_eq!(family(&v), addresses(&["a.py:Err.mine"]));
+    assert_eq!(edits(&v), counted(&[("a.py:Err.mine", 1)]));
+}
+
+#[test]
+fn a_base_that_is_not_settled_refuses() {
+    // The base's name has no occurrence in the index: an installed package's class.
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "from lib import Thing\n\n\nclass C(Thing):\n    def run(self):\n        return 1\n",
+    )];
+    let h = planted(files, index(files));
+    let message = refused(&h, "C.run", "go");
+    assert!(message.contains("a.py:C"), "{message}");
+    assert!(message.contains("Thing"), "{message}");
+
+    // The base's name is settled, and the index gives no relation from the class to it.
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class B:\n    pass\n\n\nclass C(B):\n    def run(self):\n        return 1\n",
+    )];
+    let h = planted(files, index(files).refer(At("a.py", "B", 2), "a.py:B"));
+    let message = refused(&h, "C.run", "go");
+    assert!(message.contains("a.py:C"), "{message}");
+    assert!(message.contains(" B"), "{message}");
+
+    // A base that is no name, nor a dotted path, nor a subscript of one.
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "def make():\n    return object\n\n\nclass C(make()):\n    def run(self):\n        \
+         return 1\n",
+    )];
+    let h = planted(
+        files,
+        index(files).refer(At("a.py", "make", 2), "a.py:make"),
+    );
+    let message = refused(&h, "C.run", "go");
+    assert!(message.contains("a.py:C"), "{message}");
+    assert!(message.contains("make()"), "{message}");
+}
+
+/// A dotted base is its last name, a subscripted one the name of what is subscripted,
+/// and a keyword argument is no base.
+#[test]
+fn the_name_a_base_designates_is_settled() {
+    let files: &[(&str, &str)] = &[
+        (
+            "lib.py",
+            "class Base:\n    pass\n\n\nclass Generic:\n    pass\n",
+        ),
+        (
+            "a.py",
+            "import lib\n\n\nclass C(lib.Base, lib.Generic[int], metaclass=type):\n    \
+             def run(self):\n        return 1\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "lib", 1), "lib.py")
+            .refer(At("a.py", "lib", 2), "lib.py")
+            .refer(At("a.py", "lib", 3), "lib.py")
+            .refer(At("a.py", "Base", 1), "lib.py:Base")
+            .refer(At("a.py", "Generic", 1), "lib.py:Generic")
+            .implements("a.py:C", "lib.py:Base")
+            .implements("a.py:C", "lib.py:Generic"),
+    );
+    let v = dry_run(&h, "C.run", "go");
+    assert_eq!(family(&v), addresses(&["a.py:C.run"]));
+}
+
+#[test]
+fn a_call_on_an_unknown_value_is_not_an_edit() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class C:\n    def run(self):\n        return 1\n\n\n\
+         def use(thing):\n    return thing.run(), C().run()\n",
+    )];
+    // The index says nothing at `thing.run`.
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "C", 2), "a.py:C")
+            .refer(At("a.py", "run", 3), "a.py:C.run"),
+    );
+    let v = dry_run(&h, "C.run", "go");
+    assert_eq!(edits(&v), counted(&[("a.py:C.run", 1), ("a.py:use", 1)]));
+}
+
+#[test]
+fn the_new_name_in_a_members_class_refuses() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class Base:\n    def run(self):\n        return 1\n\n\n\
+         class Child(Base):\n    def run(self):\n        return 2\n\n    \
+         def go(self):\n        return 3\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "Base", 2), "a.py:Base")
+            .implements("a.py:Child", "a.py:Base")
+            .implements("a.py:Child.run", "a.py:Base.run"),
+    );
+    let message = refused(&h, "Base.run", "go");
+    assert!(message.contains("a.py:Child.go"), "{message}");
+}
+
+#[test]
+fn a_real_property_is_renamed_with_its_setter() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class Base:\n    @property\n    def size(self):\n        return 1\n\n    \
+         @size.setter\n    def size(self, value):\n        pass\n\n\n\
+         class Sub(Base):\n    @property\n    def size(self):\n        return 2\n\n\n\
+         def use(obj):\n    return obj.size\n",
+    )];
+    // The decorator's name and the use are references to the first definition.
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "size", 2), "a.py:Base.size")
+            .refer(At("a.py", "Base", 2), "a.py:Base")
+            .refer(At("a.py", "size", 5), "a.py:Base.size")
+            .implements("a.py:Sub", "a.py:Base")
+            .implements("a.py:Sub.size", "a.py:Base.size"),
+    );
+    let v = dry_run(&h, "Sub.size", "extent");
+    assert_eq!(family(&v), addresses(&["a.py:Base.size", "a.py:Sub.size"]));
+    assert_eq!(
+        edits(&v),
+        counted(&[("a.py:Base.size", 3), ("a.py:Sub.size", 1), ("a.py:use", 1)])
+    );
 }

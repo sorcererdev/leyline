@@ -1,14 +1,15 @@
-//! `leyline rename TARGET NEW` (structural rename design, decisions 1, 2, 4 and 5): the
-//! target found among HEAD's definitions as `users` finds one, the refusals, and the
-//! edits taken from HEAD's index. This build gives the dry run alone: nothing is written
+//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 5): the target
+//! found among HEAD's definitions as `users` finds one, the family of a method, the
+//! refusals, and the edits taken from HEAD's index. This build gives the dry run alone: nothing is written
 //! in the working folder, and nothing goes into the lineage store.
 
 mod edits;
+mod family;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
-use sorcerer_leyline_deps::{DepsConfig, Unavailable, config_of, without_ordinals};
+use sorcerer_leyline_deps::{DefId, DepsConfig, Unavailable, config_of, without_ordinals};
 use sorcerer_leyline_history::{CommitId, Error, Folder, language_files};
 use sorcerer_leyline_lang::{
     Budget, Language, ParsedFile, address, analyze_within, by_name, for_path, parse_file,
@@ -58,6 +59,9 @@ struct DryRun {
     /// The target's address, without ordinals.
     target: String,
     new: String,
+    /// The address of each member of the target's family, sorted; empty when the target
+    /// is no method.
+    family: Vec<String>,
     /// One item per definition that holds an edit, by address.
     edits: Vec<Held>,
     /// Each file that holds an edit, by path.
@@ -162,10 +166,11 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
     let ids: Vec<u32> = (0..deps.graph.defs.len() as u32)
         .filter(|&d| without_ordinals(&deps.graph.defs[d as usize].address) == target_address)
         .collect();
-    let edits = edits::edits(&tree, &ids, new).map_err(refused)?;
+    let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
+    let edits = renamed.edits;
     unchanged_in_folder(env, &commit, &edits)?;
 
-    let answer = dry_run(&tree, target_address, new, &edits);
+    let answer = dry_run(&tree, target_address, new, &renamed.family, &edits);
     if json_out {
         return Ok(json(&answer)?);
     }
@@ -264,7 +269,7 @@ fn unchanged_in_folder(env: &Env, commit: &CommitId, edits: &[Edit]) -> Result<(
 
 /// What the dry run of `edits` says. An edit belongs to the innermost definition that
 /// holds it; one at a module's top level that no definition holds, to the module.
-fn dry_run(tree: &Tree, target: String, new: &str, edits: &[Edit]) -> DryRun {
+fn dry_run(tree: &Tree, target: String, new: &str, family: &[DefId], edits: &[Edit]) -> DryRun {
     let file_of: BTreeMap<&str, usize> = tree
         .deps
         .files
@@ -292,9 +297,14 @@ fn dry_run(tree: &Tree, target: String, new: &str, edits: &[Edit]) -> DryRun {
             });
         }
     }
+    let members: BTreeSet<String> = family
+        .iter()
+        .map(|&d| without_ordinals(&tree.deps.graph.defs[d as usize].address))
+        .collect();
     DryRun {
         target,
         new: new.to_string(),
+        family: members.into_iter().collect(),
         edits: held
             .into_iter()
             .map(|(address, places)| Held { address, places })
@@ -311,10 +321,17 @@ fn dry_run(tree: &Tree, target: String, new: &str, edits: &[Edit]) -> DryRun {
     }
 }
 
-/// The dry run in text: each definition that holds edits with how many; the files; the
-/// export-list entries, when there are any; then a line that says what would be done.
+/// The dry run in text: the members of the family, when there are any; each definition
+/// that holds edits with how many; the files; the export-list entries, when there are
+/// any; then a line that says what would be done.
 fn text(answer: &DryRun, places: usize) -> String {
     let mut out = String::new();
+    if !answer.family.is_empty() {
+        out.push_str("family:\n");
+        for member in &answer.family {
+            out.push_str(&format!("  {}\n", clean(member)));
+        }
+    }
     for held in &answer.edits {
         out.push_str(&format!("{}  {}\n", clean(&held.address), held.places));
     }

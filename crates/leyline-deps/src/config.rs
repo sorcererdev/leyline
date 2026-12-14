@@ -50,6 +50,10 @@ pub struct DepsConfig {
     /// A query of the language's grammar whose capture `entry` is the text of each
     /// entry of a module's export list. Optional: a language may give none.
     pub exports: Option<String>,
+    /// A query of the language's grammar whose capture `base` is each element of the
+    /// list of bases a class names, `not_base` each of those that is no base, and `name`
+    /// the name a base designates. Optional: a language may give none.
+    pub bases: Option<String>,
     /// The names the language itself calls. Optional.
     pub called: Option<Affixes>,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
@@ -171,6 +175,7 @@ struct File {
     name_field: String,
     implied_members: Vec<String>,
     exports: Option<String>,
+    bases: Option<String>,
     called: Option<Affixes>,
     #[serde(default)]
     helpers: Vec<Helper>,
@@ -230,6 +235,7 @@ impl DepsConfig {
             name_field: file.name_field,
             implied_members: file.implied_members,
             exports: file.exports,
+            bases: file.bases,
             called: file.called,
             helpers: file.helpers,
             write: file.write,
@@ -329,8 +335,8 @@ fn check_write(files: &[WriteFile], exported: &GlobSet) -> Result<(), String> {
 }
 
 /// The config of a registered language, parsed once; None for a language without
-/// `deps.toml`. A registered file that does not parse, or whose `exports` query does
-/// not compile for the language's grammar, is a bug of the build: a panic.
+/// `deps.toml`. A registered file that does not parse, or whose `exports` or `bases`
+/// query does not compile for the language's grammar, is a bug of the build: a panic.
 pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static DepsConfig> {
     static ALL: OnceLock<BTreeMap<&'static str, DepsConfig>> = OnceLock::new();
     language.deps_toml()?;
@@ -341,9 +347,12 @@ pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static 
                 let text = l.deps_toml()?;
                 let config = DepsConfig::parse(text)
                     .unwrap_or_else(|e| panic!("languages/{}/deps.toml: {e}", l.name));
-                if let Some(query) = &config.exports {
-                    l.check_query(query)
-                        .unwrap_or_else(|e| panic!("languages/{}/deps.toml: exports: {e}", l.name));
+                for (key, query) in [("exports", &config.exports), ("bases", &config.bases)] {
+                    if let Some(query) = query {
+                        l.check_query(query).unwrap_or_else(|e| {
+                            panic!("languages/{}/deps.toml: {key}: {e}", l.name)
+                        });
+                    }
                 }
                 Some((l.name, config))
             })
