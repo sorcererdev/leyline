@@ -125,19 +125,23 @@ fn a_clean_folder_answers_as_head() {
         o.insert("held".to_string(), json!([]));
         o.insert("broken".to_string(), json!([]));
         o.insert("edited".to_string(), json!([]));
+        o.insert("inputs_changed".to_string(), json!([]));
         assert_eq!(at_folder(&h, args), expected, "{args:?}");
 
-        // The folder's keys come last, `edited` after `broken`.
+        // The folder's keys come last, `edited` after `broken`, `inputs_changed` after
+        // `edited`.
         let mut text_args = args.to_vec();
         text_args.extend(["--at", "WORKTREE", "--json"]);
         let text = run(&h, &text_args, 0).stdout;
         let place = |key: &str| text.find(&format!("\n  \"{key}\":")).unwrap();
         assert!(place("notes") < place("base"), "{text}");
         assert!(place("broken") < place("edited"), "{text}");
+        assert!(place("edited") < place("inputs_changed"), "{text}");
     }
     // A question about a commit carries none of the folder's keys.
     let v = json_at(&h, &["users", "f"], "HEAD");
     assert!(v.get("edited").is_none() && v.get("base").is_none(), "{v}");
+    assert!(v.get("inputs_changed").is_none(), "{v}");
 }
 
 #[test]
@@ -578,4 +582,95 @@ fn a_file_the_folder_cannot_read_is_counted_as_the_commit_counts_it() {
     let v = at_folder(&h, &["users", "f"]);
     assert_eq!(v["files_not_read"], json!(1), "{v}");
     assert_eq!(v["complete"], json!(false));
+}
+
+/// HEAD's package with a class `K` of one method that calls nothing, in a file that
+/// already imports `f`.
+const K_ONE: &str = "from a import f\n\n\nclass K:\n    def m(self):\n        return 0\n";
+
+#[test]
+fn reach_from_a_container_that_gained_a_member_is_not_settled() {
+    let files = [("a.py", A), ("k.py", K_ONE)];
+    let h = plant(&files, FakeIndex::new(python(), &files));
+    let at_head = json_at(&h, &["reach", "k.py:K", "a.py:f"], "HEAD");
+    assert_eq!(at_head["answer"]["answer"], json!("no"));
+    h.write(
+        "k.py",
+        format!("{K_ONE}\n    def n(self):\n        return f()\n"),
+    );
+    let v = at_folder(&h, &["reach", "k.py:K", "a.py:f"]);
+    assert_eq!(v["answer"]["answer"], json!("no"));
+    assert!(contains(&v["edited"], "k.py:K.n"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn reach_from_a_module_that_gained_a_function_is_not_settled() {
+    let files = [("a.py", A), ("k.py", K_ONE)];
+    let h = plant(&files, FakeIndex::new(python(), &files));
+    h.write("k.py", format!("{K_ONE}\n\ndef n():\n    return f()\n"));
+    let v = at_folder(&h, &["reach", "k.py", "a.py:f"]);
+    assert_eq!(v["answer"]["answer"], json!("no"));
+    assert!(contains(&v["edited"], "k.py:n"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn a_name_inside_an_interpolation_counts() {
+    let h = package();
+    h.write("d.py", "def k():\n    return f\"{f()=}\"\n");
+    let v = at_folder(&h, &["users", "f"]);
+    assert!(contains(&v["edited"], "d.py:k"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn a_use_through_an_implied_member_counts() {
+    let foo = "class Foo:\n    def __init__(self):\n        self.x = 1\n";
+    let h = package_of(&format!("{A}\n\n{foo}"), B, C, D);
+    h.write("d.py", "def k():\n    return Foo()\n");
+    let v = at_folder(&h, &["users", "a.py:Foo.__init__"]);
+    assert!(contains(&v["edited"], "d.py:k"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn a_changed_stub_leaves_the_answer_unsettled() {
+    // A stub beside the source: the indexer is shown it, and no language claims it.
+    let files = [("a.py", A), ("b.py", B), ("c.py", C), ("d.py", D)];
+    let mut h = History::new();
+    for (path, text) in files {
+        h.write(path, text);
+    }
+    h.write("a.pyi", "def f() -> int: ...\n");
+    let index = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .refer(At("c.py", "g", 2), "b.py:g");
+    h.fake("one", index.scip());
+    h.commit("one");
+    let v = at_folder(&h, &["users", "f"]);
+    assert_eq!(v["inputs_changed"], json!([]), "{v}");
+    assert_eq!(v["complete"], json!(true));
+    h.write("a.pyi", "def f() -> str: ...\n");
+    for args in [&["users", "f"][..], &["uses", "g"], &["reach", "h", "f"]] {
+        let v = at_folder(&h, args);
+        assert_eq!(v["inputs_changed"], json!(["a.pyi"]), "{args:?} {v}");
+        assert_eq!(v["complete"], json!(false), "{args:?}");
+    }
+    let text = run(&h, &["users", "f", "--at", "WORKTREE"], 0).stdout;
+    assert_eq!(
+        text,
+        "b.py:g\n1 file shown to the indexer differs from HEAD\n"
+    );
+    // New and gone count too.
+    h.write("e.pyi", "x: int\n");
+    let v = at_folder(&h, &["users", "f"]);
+    assert_eq!(v["inputs_changed"], json!(["a.pyi", "e.pyi"]));
+    h.remove("a.pyi");
+    h.remove("e.pyi");
+    let v = at_folder(&h, &["users", "f"]);
+    assert_eq!(v["inputs_changed"], json!(["a.pyi"]));
+    // Nothing is said of them for the other commands.
+    let v = json_at(&h, &["defs"], "WORKTREE");
+    assert!(v.get("inputs_changed").is_none(), "{v}");
 }

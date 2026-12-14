@@ -14,7 +14,7 @@ mod walk;
 pub use diff::{
     ChangedDef, MovedDef, PairedDef, ReorderedDef, SemanticDiff, UpdatedDef, semantic_diff,
 };
-pub use folder::Folder;
+pub use folder::{Folder, inputs_changed};
 pub use ignore::IgnoreSet;
 pub use lineage::{
     HistorySummary, Tracked, copy_work_on_this_thread, events_at, file_lineages,

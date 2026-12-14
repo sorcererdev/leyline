@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_deps::{DefId, Places, Settled, TextId, without_ordinals};
-use sorcerer_leyline_history::{BlobId, CommitId, Error, defs_at, semantic_diff};
+use sorcerer_leyline_deps::{DefId, Places, Settled, TextId, config_of, without_ordinals};
+use sorcerer_leyline_history::{BlobId, CommitId, Error, defs_at, inputs_changed, semantic_diff};
 use sorcerer_leyline_lang::{
     Budget, Definition, Language, address, by_name, container, own_name, parse_file,
 };
@@ -56,10 +56,12 @@ impl View {
             return;
         };
         let edited: BTreeSet<String> = edited.iter().map(|a| without_ordinals(a)).collect();
-        answer.complete = answer.complete && edited.is_empty() && w.keys.whole();
+        answer.complete =
+            answer.complete && edited.is_empty() && w.keys.whole() && w.inputs_changed.is_empty();
         answer.notes.push(FROM_HEAD.to_string());
         answer.folder = Some(w.keys.clone());
         answer.edited = Some(edited.into_iter().collect());
+        answer.inputs_changed = Some(w.inputs_changed.clone());
     }
 }
 
@@ -92,6 +94,9 @@ pub(super) struct Worktree {
     /// The definitions the diff gives as having only their references updated (moved or
     /// not): every name they write that differs from HEAD's is a rename.
     pub(super) renamed_only: BTreeSet<String>,
+    /// The files the indexer would be shown that no language claims and that differ
+    /// from HEAD's, sorted.
+    pub(super) inputs_changed: Vec<String>,
 }
 
 impl Worktree {
@@ -153,6 +158,7 @@ impl Worktree {
             )
             .collect();
         Ok(Worktree {
+            inputs_changed: Vec::new(),
             renamed_only,
             keys,
             forth,
@@ -238,9 +244,12 @@ impl Worktree {
         self.keys.held.iter().any(|h| h == path)
     }
 
-    /// The identifiers of each definition of the folder's file at `path`, in the
-    /// file's order; none for one whose identifiers cannot be had.
-    fn identifiers(&self, env: &Env, path: &str) -> Result<Vec<Option<Vec<String>>>, Failure> {
+    /// The names each definition of the folder's file at `path` writes, as the
+    /// dependency half reads them at a commit: the texts of its name leaves, in the
+    /// file's order; none for one whose names cannot be had. Those that bind are kept:
+    /// an import binds the names a commit's alias pairs are made of, which HEAD's table
+    /// cannot have for the folder.
+    fn names(&self, env: &Env, path: &str) -> Result<Vec<Option<Vec<String>>>, Failure> {
         let file = &self.files[path];
         let source = env.repo.read_blob(&file.blob)?;
         let seconds = env.options.file_budget_seconds;
@@ -252,7 +261,16 @@ impl Worktree {
         };
         let parsed = parse_file(file.language, &source, Budget::seconds(seconds)).map_err(over)?;
         (0..file.defs.len())
-            .map(|i| parsed.identifiers(i).map_err(over))
+            .map(|i| {
+                let names = parsed.names(i, &[]).map_err(over)?;
+                Ok(names.map(|names| {
+                    names
+                        .iter()
+                        .filter_map(|n| source.get(n.range.clone()))
+                        .map(|t| String::from_utf8_lossy(t).into_owned())
+                        .collect()
+                }))
+            })
             .collect()
     }
 
@@ -261,14 +279,32 @@ impl Worktree {
         self.defs.get(here).map(|(path, _)| path.as_str())
     }
 
+    /// Compares with HEAD's the files the indexers of `languages` would be shown that no
+    /// language claims: those that differ are the answer's `inputs_changed`.
+    pub(super) fn compare_inputs(&mut self, env: &Env, languages: &[&str]) -> Result<(), Failure> {
+        let exports: Vec<_> = languages
+            .iter()
+            .filter_map(|l| by_name(l).and_then(config_of))
+            .map(|c| c.export_set())
+            .collect();
+        let shown = |path: &str| exports.iter().any(|e| e.is_match(path));
+        let base = env
+            .repo
+            .folder()
+            .map(|f| f.base.clone())
+            .ok_or_else(|| Failure::error("the working folder was not read"))?;
+        self.inputs_changed = inputs_changed(&env.repo, &base, &env.options, &shown)?;
+        Ok(())
+    }
+
     /// Adds to the definitions that count as edited (design, section 6, as ruled):
     ///
     /// - b. those in another file than the definition at HEAD they continue;
     /// - c. those that, at HEAD, use a definition the folder removed (a name whose
     ///   candidates were all turned away uses each of them, here and in d);
     /// - d. those that, at HEAD, use a definition whose address differs in the folder,
-    ///   unless it stayed in its file and their identifiers in the folder hold its new
-    ///   own name (identifiers that cannot be had hold nothing);
+    ///   unless it stayed in its file and their names in the folder hold its new own
+    ///   name (names that cannot be had hold nothing);
     /// - e. every definition inside one that counts as edited by a, c or d: the text of
     ///   a container (a module, a class) binds names for what it holds.
     pub(super) fn widen(&mut self, env: &Env, tables: &Tables) -> Result<(), Failure> {
@@ -314,7 +350,7 @@ impl Worktree {
                     let writes_new = match (stayed, self.def(&user), self.own_name(&now)) {
                         (true, Some((path, _, index)), Some(own)) => {
                             if !cache.contains_key(path) {
-                                cache.insert(path.to_string(), self.identifiers(env, path)?);
+                                cache.insert(path.to_string(), self.names(env, path)?);
                             }
                             cache[path][index]
                                 .as_ref()
@@ -341,7 +377,7 @@ impl Worktree {
 
     /// Of the folder's definitions that `among` keeps (by address and path), those whose
     /// text in the folder writes one of the names `names` gives for their file's path:
-    /// whose identifiers hold it, or cannot be had; or, in a file held at HEAD's
+    /// whose names ([`Worktree::names`]) hold it, or cannot be had; or, in a file held at HEAD's
     /// reading, every definition of the file when its bytes on disk hold one as a whole
     /// word. A file whose bytes hold none of its names as a whole word is not parsed.
     pub(super) fn writers(
@@ -370,11 +406,11 @@ impl Worktree {
                 out.extend(defs.iter().map(|(here, _)| here.to_string()));
                 continue;
             }
-            let identifiers = self.identifiers(env, path)?;
+            let written = self.names(env, path)?;
             for (here, index) in defs {
-                let writes = match identifiers.get(index) {
+                let writes = match written.get(index) {
                     Some(Some(ids)) => ids.iter().any(|i| names.contains(i)),
-                    // Identifiers that cannot be had count as writing the name.
+                    // Names that cannot be had count as writing the name.
                     _ => true,
                 };
                 if writes {

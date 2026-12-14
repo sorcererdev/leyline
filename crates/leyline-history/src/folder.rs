@@ -80,10 +80,8 @@ impl Folder {
             .filter(|(path, _)| for_path(path).is_some())
             .collect();
 
-        // Names are compared as git compares them under the repository's settings.
-        let precompose = repo.config_flag("core.precomposeUnicode");
-        let ignore_case = repo.config_flag("core.ignoreCase");
-        let found = walk(&root, repo.excludes_file()?.as_deref(), ignore_case)?;
+        let claimed = |path: &str| for_path(path).is_some();
+        let found = walk(&root, repo, &claimed)?;
         let mut candidates: BTreeSet<String> = old.keys().cloned().collect();
         // A path that is not UTF-8 is known by its lossy form, which cannot be looked
         // up: the walk finds it again if it is there.
@@ -93,32 +91,12 @@ impl Folder {
                 .filter(|(_, kind)| **kind != Skipped::NonUtf8)
                 .map(|(path, _)| path.clone()),
         );
-        // Each name from the disk as the path git has for it, with the name it is
-        // opened by: one file on disk is one path.
-        let at_head = |path: &str| old.contains_key(path) || skipped.contains_key(path);
-        let mut by_case: BTreeMap<String, &String> = BTreeMap::new();
-        if ignore_case {
-            for path in old.keys().chain(skipped.keys()) {
-                by_case.entry(path.to_ascii_lowercase()).or_insert(path);
-            }
-        }
-        let mut on_disk: BTreeMap<String, String> = BTreeMap::new();
-        for name in found.paths {
-            let mut path = if precompose {
-                name.nfc().collect()
-            } else {
-                name.clone()
-            };
-            if ignore_case
-                && !at_head(&path)
-                && let Some(head) = by_case.get(&path.to_ascii_lowercase())
-            {
-                path = (*head).clone();
-            }
-            if for_path(&path).is_some() {
-                on_disk.entry(path).or_insert(name);
-            }
-        }
+        let on_disk = as_git_names(
+            repo,
+            found.paths,
+            old.keys().chain(skipped.keys()),
+            &claimed,
+        );
         candidates.extend(on_disk.keys().cloned());
 
         let mut folder = Folder {
@@ -229,6 +207,97 @@ impl Folder {
     pub fn held_bytes(&self, path: &str) -> Option<&[u8]> {
         self.held_contents.get(path).map(Vec::as_slice)
     }
+}
+
+/// Each of `names`, names from the disk, as the path git has for it, with the name it
+/// is opened by, those that `keep` refuses left out: one file on disk is one path. Names
+/// are compared as git compares them under the repository's settings: with
+/// `core.precomposeUnicode`, a name in its composed form; with `core.ignoreCase`, a name
+/// that is one of `head` but for letter case is that one, in its spelling.
+fn as_git_names<'h>(
+    repo: &Repo,
+    names: Vec<String>,
+    head: impl Iterator<Item = &'h String>,
+    keep: &dyn Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    let precompose = repo.config_flag("core.precomposeUnicode");
+    let ignore_case = repo.config_flag("core.ignoreCase");
+    let head: BTreeSet<&String> = head.collect();
+    let mut by_case: BTreeMap<String, &String> = BTreeMap::new();
+    if ignore_case {
+        for path in &head {
+            by_case.entry(path.to_ascii_lowercase()).or_insert(path);
+        }
+    }
+    let mut on_disk: BTreeMap<String, String> = BTreeMap::new();
+    for name in names {
+        let mut path = if precompose {
+            name.nfc().collect()
+        } else {
+            name.clone()
+        };
+        if ignore_case
+            && !head.contains(&path)
+            && let Some(at_head) = by_case.get(&path.to_ascii_lowercase())
+        {
+            path = (*at_head).clone();
+        }
+        if keep(&path) {
+            on_disk.entry(path).or_insert(name);
+        }
+    }
+    on_disk
+}
+
+/// The paths that `shown` accepts and no language claims whose file in the working
+/// folder of `repo` differs from `base`'s, which is its HEAD: changed, new or gone,
+/// sorted. Read under the folder's rules (links, the size limit, git's ignore rules and
+/// the engine's, names as git compares them) and compared by the hash of their bytes;
+/// none is parsed. A file over the size limit is compared by its hash too; a path with a
+/// component that is no name of the folder's counts as differing.
+pub fn inputs_changed(
+    repo: &Repo,
+    base: &CommitId,
+    options: &Options,
+    shown: &dyn Fn(&str) -> bool,
+) -> Result<Vec<String>, Error> {
+    let root = repo.work_dir().ok_or(Error::NoWorkingFolder)?;
+    let hash_kind = repo.object_hash();
+    let other = |path: &str| shown(path) && for_path(path).is_none();
+    let (listing, kinds) = repo.listing(base, &options.ignore)?;
+    let old: BTreeMap<String, BlobId> = listing
+        .files
+        .into_iter()
+        .filter(|f| other(&f.path))
+        .map(|f| (f.path, f.blob))
+        .collect();
+    let skipped: Vec<String> = listing
+        .skipped_paths
+        .into_iter()
+        .zip(kinds)
+        .filter(|(path, kind)| *kind != Skipped::NonUtf8 && other(path))
+        .map(|(path, _)| path)
+        .collect();
+    let found = walk(&root, repo, &other)?;
+    let on_disk = as_git_names(repo, found.paths, old.keys().chain(&skipped), &other);
+    let candidates: BTreeSet<&String> = old.keys().chain(&skipped).chain(on_disk.keys()).collect();
+    let mut out = Vec::new();
+    for path in candidates {
+        let name = on_disk.get(path).unwrap_or(path);
+        let now = match look(&root, path, name, &options.ignore, hash_kind)? {
+            Look::Bytes(bytes) => Some(BlobId(from_gix(blob_id(hash_kind, &bytes)?))),
+            Look::Unread(Unread::Large { blob, .. }) => Some(blob),
+            Look::Unread(Unread::Refused) => {
+                out.push(path.clone());
+                continue;
+            }
+            Look::Unread(_) | Look::Gone => None,
+        };
+        if old.get(path) != now.as_ref() {
+            out.push(path.clone());
+        }
+    }
+    Ok(out)
 }
 
 /// The first bytes of BLAKE3 over a tag and `base`'s id, as many as an object id has.
@@ -362,11 +431,14 @@ struct Found {
     non_utf8: Vec<(String, bool)>,
 }
 
-/// The files a walk of the folder finds that git's ignore rules allow and a language
-/// claims: the `.gitignore` files, the repository's `info/exclude` and `excludes`, the
-/// excludes file of its configuration, without regard to letter case when `ignore_case`.
-/// Links are not followed, `.git` and any directory holding a `.git` entry are skipped.
-fn walk(root: &Path, excludes: Option<&Path>, ignore_case: bool) -> Result<Found, Error> {
+/// The files a walk of the folder of `repo` finds that git's ignore rules allow and
+/// whose names `keep` accepts, as they are or composed: the `.gitignore` files, the
+/// repository's `info/exclude`, and the excludes file of its configuration, without
+/// regard to letter case under `core.ignoreCase`. Links are not followed, `.git` and any
+/// directory holding a `.git` entry are skipped.
+fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, Error> {
+    let ignore_case = repo.config_flag("core.ignoreCase");
+    let excludes = repo.excludes_file()?;
     let mut builder = ignore::WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -385,7 +457,7 @@ fn walk(root: &Path, excludes: Option<&Path>, ignore_case: bool) -> Result<Found
     // whatever it is told: without regard to it, a matcher of the same file is applied
     // after the walk (`case_blind`).
     let mut case_blind = None;
-    if let Some(excludes) = excludes.filter(|p| p.is_file()) {
+    if let Some(excludes) = excludes.as_deref().filter(|p| p.is_file()) {
         builder.add_ignore(excludes);
         if ignore_case {
             let mut b = ignore::gitignore::GitignoreBuilder::new(root);
@@ -429,8 +501,8 @@ fn walk(root: &Path, excludes: Option<&Path>, ignore_case: bool) -> Result<Found
         match rel.to_str() {
             Some(rel) => {
                 let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
-                // The composed form may be the one a language claims.
-                if for_path(&rel).is_some() || for_path(&rel.nfc().collect::<String>()).is_some() {
+                // The composed form may be the one `keep` accepts.
+                if keep(&rel) || keep(&rel.nfc().collect::<String>()) {
                     found.paths.push(rel);
                 }
             }
@@ -438,7 +510,7 @@ fn walk(root: &Path, excludes: Option<&Path>, ignore_case: bool) -> Result<Found
                 let lossy = rel
                     .to_string_lossy()
                     .replace(std::path::MAIN_SEPARATOR, "/");
-                if for_path(&lossy).is_some() {
+                if keep(&lossy) {
                     found.non_utf8.push((lossy, t.is_symlink()));
                 }
             }

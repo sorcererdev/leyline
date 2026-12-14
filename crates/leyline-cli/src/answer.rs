@@ -64,6 +64,12 @@ pub struct Answer<T, I = Item> {
     /// cannot speak for, sorted. An answer with any is not complete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edited: Option<Vec<String>>,
+    /// Only in the answer of a dependency question about the working folder, after
+    /// `edited`: the paths of the files the indexer would be shown that no language
+    /// claims and that differ from HEAD's (changed, new or gone), sorted. An answer with
+    /// any is not complete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs_changed: Option<Vec<String>>,
 }
 
 /// The places the engine did not settle, or the steps it guessed.
@@ -258,6 +264,11 @@ pub fn status_line<T, I>(answer: &Answer<T, I>) -> String {
             "{n} definitions of the working folder edited since HEAD"
         )),
     }
+    match answer.inputs_changed.as_ref().map_or(0, Vec::len) {
+        0 => {}
+        1 => parts.push("1 file shown to the indexer differs from HEAD".to_string()),
+        n => parts.push(format!("{n} files shown to the indexer differ from HEAD")),
+    }
     if answer.complete {
         return match parts.split_first() {
             None => "complete".to_string(),
@@ -322,6 +333,7 @@ mod tests {
             shallow: false,
             folder: None,
             edited: None,
+            inputs_changed: None,
         }
     }
 

@@ -84,6 +84,7 @@ fn answer<T, I>(
         shallow,
         folder,
         edited: None,
+        inputs_changed: None,
     }
 }
 

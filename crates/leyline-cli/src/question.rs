@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sorcerer_leyline_deps::{
     DefId, Elsewhere as To, Lists, Places, Reach, Unsettled, config_of, reach, reached, target,
-    users, uses, whole, without_ordinals,
+    users, uses, wanted_texts, whole, without_ordinals,
 };
 use sorcerer_leyline_history::{CommitId, defs_at, index_tree, language_files};
 use sorcerer_leyline_lang::{address, by_name, for_path};
@@ -140,6 +140,7 @@ fn at_folder(env: &mut Env, question: Question, asked: &Asked) -> Result<String,
     let mut tables = tables(env, &base, "HEAD", asked)?;
     let mut w = Worktree::read(env, &base, &folder)?;
     w.widen(env, &tables)?;
+    w.compare_inputs(env, &tables.languages)?;
     // The files of each language not read are those of the commit the folder becomes.
     let unread = language_files(&env.repo, &folder, &env.options)?.unread;
     for (places, language) in tables.tables.iter_mut().zip(&tables.languages) {
@@ -461,7 +462,14 @@ fn users_of(
             let own = places.defs[f.def as usize].own;
             own_at_head = Some(places.texts[own as usize].clone());
             names.extend(own_at_head.clone());
-            names.extend(aliases(places, &self::target(places, f.def), own));
+            let whole = self::target(places, f.def);
+            names.extend(aliases(places, &whole, own));
+            // And every text the commit's path wants for the target.
+            names.extend(
+                wanted_texts(places, &whole)
+                    .into_iter()
+                    .map(|t| places.texts[t as usize].clone()),
+            );
         }
         let names_in = |_: &str| names.clone();
         let edited_here = |here: &str, path: &str| w.edited.contains(here) && inside_here(path);
@@ -667,6 +675,7 @@ fn answer(
         shallow: false,
         folder: None,
         edited: None,
+        inputs_changed: None,
     }
 }
 
@@ -798,6 +807,7 @@ fn reach_of(
         shallow: false,
         folder: None,
         edited: None,
+        inputs_changed: None,
     };
     if let Some(w) = &view.folder {
         // For a `yes`, the definitions on the chain; for a `no`, those reached.
@@ -806,11 +816,14 @@ fn reach_of(
             (None, Some(fa)) => reached(places, &target(places, fa.def)),
             (None, None) => Vec::new(),
         };
-        let mut edited = w.edited_of(
-            on_the_way
-                .iter()
-                .filter_map(|&d| view.here(&places.defs[d as usize].address)),
-        );
+        // Each of them with what is inside it in the folder, and `A`'s whole: a
+        // definition added inside one is a way on that HEAD's table does not have.
+        let on_the_way: BTreeSet<String> = on_the_way
+            .iter()
+            .filter_map(|&d| view.here(&places.defs[d as usize].address))
+            .chain([a.here.clone()])
+            .collect();
+        let mut edited = w.edited_of(on_the_way.iter().flat_map(|here| w.within(here)));
         for t in [a, b] {
             if t.found.is_none() {
                 edited.insert(t.here.clone());

@@ -276,6 +276,16 @@ fn joined(places: &Places) -> Joined {
     joined
 }
 
+/// The texts a place may write and be a candidate of `target` ([`candidates`]): the
+/// target's own name, its container's when it is an implied member, and every text
+/// joined to a top-level one's through the alias pairs of any file. Sorted, each once.
+pub fn wanted_texts(places: &Places, target: &[DefId]) -> Vec<TextId> {
+    Wanted::of(places, target, &joined(places))
+        .texts
+        .into_keys()
+        .collect()
+}
+
 /// What makes a place a candidate of one target.
 struct Wanted<'t> {
     target: &'t [DefId],

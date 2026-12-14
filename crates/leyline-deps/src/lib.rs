@@ -28,7 +28,7 @@ pub use home::{copy_dir, home};
 pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, read_scip};
 pub use lists::{
     Elsewhere, Lists, Reach, Unsettled, Why, candidates, reach, reached, target, users, uses,
-    whole, without_ordinals,
+    wanted_texts, whole, without_ordinals,
 };
 pub use meaning::{MEANING_VERSION, meanings};
 pub use places::{
