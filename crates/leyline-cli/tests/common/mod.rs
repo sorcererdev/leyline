@@ -185,6 +185,19 @@ impl History {
         self.write(".fake-index.pyi", format!("{key}\n"))
     }
 
+    /// Gives the fake indexer `index` under `key` for the tree of a commit with edits
+    /// laid over it, and writes `.fake-index-edited.pyi` naming it, so that the next
+    /// commit's tree, edited, is indexed with it; the commit's own run still gives what
+    /// [`History::fake`] named.
+    #[cfg(unix)]
+    pub fn fake_edited(&self, key: &str, index: Vec<u8>) -> &Self {
+        sorcerer_leyline_testkit::fake_indexer(self.tools(), &[(key, index)]);
+        self.write(
+            sorcerer_leyline_testkit::EDITED_INDEX_FILE,
+            format!("{key}\n"),
+        )
+    }
+
     /// The child's variables that make the fake indexer the one found.
     pub fn fake_env(&self) -> Vec<(&'static str, OsString)> {
         vec![

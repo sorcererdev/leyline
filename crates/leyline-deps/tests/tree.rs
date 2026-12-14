@@ -15,7 +15,7 @@ use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{
     Ask, DepsConfig, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION,
     Places, TreeDeps, TreePlaces, TreePositions, Unavailable, deps_at, find_in, key_config,
-    key_config_without, places_at, positions_at,
+    key_config_without, places_at, positions_at, positions_edited,
 };
 use sorcerer_leyline_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use sorcerer_leyline_lang::Renames;
@@ -2309,4 +2309,184 @@ fn a_commit_is_read_as_before() {
         s.deps(&commit)
     };
     assert_eq!(read(plain.scip()), read(rich.scip()));
+}
+
+/// `a.py` as an edit makes it: a longer first line.
+const A_EDITED: &str = "def target():\n    return 12345\n\n\ndef extra():\n    return 2\n";
+
+/// The index of `a.py` as `A_EDITED` and `b.py` as `B`.
+fn index_edited() -> Vec<u8> {
+    FakeIndex::new(python(), &[("a.py", A_EDITED), ("b.py", B)])
+        .refer(At("b.py", "target", 2), "a.py:target")
+        .scip()
+}
+
+/// The edits that give `a.py` the text `A_EDITED`.
+fn edit_a() -> std::collections::BTreeMap<String, Vec<u8>> {
+    [("a.py".to_string(), A_EDITED.as_bytes().to_vec())].into()
+}
+
+/// `positions_edited` for `commit`, run with the indexer `program`.
+fn edited_with(
+    s: &Setup,
+    program: &Path,
+    commit: &CommitId,
+    edits: &std::collections::BTreeMap<String, Vec<u8>>,
+    left_out: &[NotCovered],
+) -> Result<Result<sorcerer_leyline_deps::Positions, Unavailable>, Error> {
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+    let ask = Ask {
+        run: true,
+        budget: MINUTE,
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+        on_again: &|_| {},
+        leave_out: &[],
+    };
+    positions_edited(
+        &s.git_repo(),
+        s.dir(),
+        commit,
+        python(),
+        &Options::default(),
+        &ask,
+        edits,
+        left_out,
+    )
+}
+
+#[test]
+fn an_edited_tree_is_indexed_with_its_own_bytes() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    let got = edited_with(&s, &s.program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    // What a commit holding the edited text says of it, from the same index.
+    let t = Setup::new(&[("k", index_edited())]);
+    t.repo
+        .write("a.py", A_EDITED)
+        .write("b.py", B)
+        .write(".fake-index.pyi", "k\n");
+    let expected = positions_with(&t, &t.program, &t.resolve(&t.repo.commit("e")), true).unwrap();
+    assert_eq!(got, expected.positions);
+    // It is not what the commit says of its own bytes.
+    let own = positions_with(&s, &s.program, &commit, true).unwrap();
+    assert_ne!(got, own.positions);
+}
+
+#[test]
+fn a_file_left_out_is_not_exported() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["x.py"]);
+    let seen = s.tools.path().join("seen");
+    let program = stand_in(
+        &s,
+        "looks",
+        &format!(
+            "if [ -e x.py ]; then echo present > '{0}'; else echo absent > '{0}'; fi\n\
+             copy_index \"$@\"",
+            seen.display()
+        ),
+    );
+    edited_with(&s, &program, &commit, &edit_a(), &[not_covered("x.py")])
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "absent\n");
+    // Without being left out it is there.
+    edited_with(&s, &program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "present\n");
+    // A path to edit that the export does not hold is an error.
+    let missing = edited_with(&s, &program, &commit, &edit_a(), &[not_covered("a.py")]);
+    assert!(matches!(missing, Err(Error::Export(_))), "{missing:?}");
+    s.assert_no_directory();
+}
+
+#[test]
+fn nothing_is_stored_for_an_edited_tree() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    edited_with(&s, &s.program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert!(!s.is_stored(&commit));
+    assert!(!s.is_remembered(&commit));
+    assert_eq!(s.runs(), 1);
+    // The commit's own answer is the commit's, and runs.
+    let own = positions_with(&s, &s.program, &commit, true).unwrap();
+    assert_eq!(s.runs(), 2);
+    assert!(s.is_stored(&commit));
+    let again = edited_with(&s, &s.program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert_ne!(again, own.positions);
+    assert_eq!(positions_with(&s, &s.program, &commit, false).unwrap(), own);
+    assert_eq!(s.runs(), 3);
+}
+
+#[test]
+fn a_failed_run_is_not_remembered() {
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo.write(".fake-fails.pyi", "a.py\n");
+    let commit = s.commit_ab("k");
+    let picky = sorcerer_leyline_testkit::picky_indexer(s.tools.path(), &[]);
+    let expected = Unavailable::CannotAnalyse {
+        indexer: "scip-python".to_string(),
+        files: vec!["a.py".to_string()],
+        outside: false,
+    };
+    let first = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
+    assert_eq!(first, Err(expected.clone()));
+    assert_eq!(s.runs(), 1);
+    let second = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
+    assert_eq!(second, Err(expected));
+    assert_eq!(s.runs(), 2);
+    assert!(!s.is_remembered(&commit));
+    assert!(!s.is_stored(&commit));
+}
+
+#[test]
+fn the_directories_are_removed() {
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo.write(".fake-fails.pyi", "b.py\n");
+    let commit = s.commit_ab("k");
+    // While it runs, the directories are there, beside the commit's names.
+    let during = s.tools.path().join("during");
+    let program = stand_in(
+        &s,
+        "lists",
+        &format!(
+            "/bin/ls '{}' > '{}'\ncopy_index \"$@\"",
+            s.dir().display(),
+            during.display()
+        ),
+    );
+    edited_with(&s, &program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    let tree = s.tree(&commit);
+    let listed = std::fs::read_to_string(&during).unwrap();
+    assert!(
+        listed.contains(&format!("export-edited-{tree}")),
+        "{listed}"
+    );
+    assert!(
+        listed.contains(&format!("scratch-edited-{tree}")),
+        "{listed}"
+    );
+    assert!(!listed.contains(&format!("export-{tree}")), "{listed}");
+    s.assert_no_directory();
+    // And after a failure.
+    let picky = sorcerer_leyline_testkit::picky_indexer(s.tools.path(), &[]);
+    let failed = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
+    assert!(failed.is_err());
+    s.assert_no_directory();
 }

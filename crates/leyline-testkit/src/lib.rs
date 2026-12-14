@@ -385,13 +385,21 @@ impl TestRepo {
 /// `--output`, where `<key>` is the first line of the tree's file `.fake-index.pyi`,
 /// trimmed; but when the tree's file `.fake-index-when.pyi` has a line `PATH KEY` and the
 /// tree holds the file `PATH`, `<key>` is the `KEY` of the first such line, so that what
-/// the index says can depend on whether a file was exported. `indexes` are written as
-/// those `<key>.scip` files. The script runs only programs by absolute path: the child's
+/// the index says can depend on whether a file was exported. Run in an edited tree (one
+/// the engine exports into a directory whose name has `export-edited-` in it, the tree
+/// of a commit with edits laid over it) it gives instead the index named by the first
+/// line of the tree's file `.fake-index-edited.pyi`, when the tree has that file
+/// ([`EDITED_INDEX_FILE`]); a commit's own run, in a directory named `export-<tree>`,
+/// never reads it, and nothing is added to the tree for the real indexer to see.
+/// `indexes` are written as those `<key>.scip` files. The script runs only programs by absolute path: the child's
 /// `PATH` holds only the indexer's helpers.
 #[cfg(unix)]
 pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
     stand_in(dir, "fake-indexer", indexes, "copy_index \"$@\"")
 }
+
+/// The file of a tree that names the index the stand-ins give when run on an edited tree.
+pub const EDITED_INDEX_FILE: &str = ".fake-index-edited.pyi";
 
 /// The line of why with which [`picky_indexer`] names a file it could not analyse.
 pub const PICKY_WHY: &str = "Error: Debug Failure. False expression.";
@@ -469,6 +477,10 @@ fn stand_in(dir: &Path, name: &str, indexes: &[(&str, Vec<u8>)], body: &str) -> 
          \x20     if [ -n \"$other\" ] && [ -e \"$path\" ]; then key=$other; break; fi\n\
          \x20   done < .fake-index-when.pyi\n\
          \x20 fi\n\
+         \x20 case \"$PWD\" in\n\
+         \x20   */export-edited-*)\n\
+         \x20     if [ -f {EDITED_INDEX_FILE} ]; then read -r key < {EDITED_INDEX_FILE}; fi;;\n\
+         \x20 esac\n\
          \x20 exec /bin/cp \"{shown}/$key.scip\" \"$out\"\n\
          }}\n\
          {body}\n"

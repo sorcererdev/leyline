@@ -330,6 +330,106 @@ pub fn positions_at<D: DepsStore>(
     }))
 }
 
+/// What the indexer says of `commit`'s tree with `edits` laid over: each path of `edits`
+/// holds these bytes instead of the commit's. `left_out` is left out from the start,
+/// with what the ignore set and `ask.leave_out` leave out. The indexer runs once, in
+/// directories of its own, `dir/export-edited-<tree>` and `dir/scratch-edited-<tree>`,
+/// both removed afterwards, while the tree's lock is held: a run that fails, or that
+/// names a file it could not analyse, is the [`Unavailable`] of that failure. Nothing is
+/// stored and no failure is remembered; `ask.run`, `ask.on_run` and `ask.on_again` are not used. The
+/// byte ranges are those of the edited bytes. A path of `edits` that the export does not
+/// hold is an error.
+#[allow(clippy::too_many_arguments)]
+pub fn positions_edited(
+    repo: &Repo,
+    dir: &Path,
+    commit: &CommitId,
+    language: &'static Language,
+    options: &Options,
+    ask: &Ask,
+    edits: &BTreeMap<String, Vec<u8>>,
+    left_out: &[NotCovered],
+) -> Result<Result<Positions, Unavailable>, Error> {
+    let keyed = match keyed(repo, commit, language, options, ask)? {
+        Ok(keyed) => keyed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let Keyed {
+        config,
+        found,
+        by_request,
+        key,
+    } = &keyed;
+    let _lock = match lock_tree(dir, &key.tree) {
+        Ok(file) => file,
+        Err(why) => return Ok(Err(why)),
+    };
+    let (dirs, spellings) = match RunDirs::at(dir, &key.tree, "edited-") {
+        Ok(made) => made,
+        Err(why) => return Ok(Err(why)),
+    };
+    let Ran {
+        result,
+        exported,
+        unexported,
+        removed,
+    } = run_once(
+        repo,
+        commit,
+        config,
+        found,
+        &dirs,
+        &by_request.paths,
+        left_out,
+        edits,
+        ask.budget,
+    );
+    if let Some(path) = unexported {
+        return Err(Error::Export(format!(
+            "{path} is not a file of the export, so it cannot be edited"
+        )));
+    }
+    if let Err(why) = removed {
+        return Ok(Err(why));
+    }
+    let bytes = match result {
+        Ok(bytes) => bytes,
+        Err(failure) => {
+            let RunFailure {
+                why,
+                named,
+                signalled,
+                engine,
+                ..
+            } = failure;
+            let Some(named) = named.filter(|_| !signalled && !engine) else {
+                return Ok(Err(why));
+            };
+            let path = within(&named.path, &spellings);
+            let (files, outside) = if exported.contains(path) {
+                (vec![path.to_string()], false)
+            } else {
+                (vec![outside_name(path)], true)
+            };
+            return Ok(Err(Unavailable::CannotAnalyse {
+                indexer: config.indexer.clone(),
+                files,
+                outside,
+            }));
+        }
+    };
+    let index = match read_scip(&bytes) {
+        Ok(index) => index,
+        Err(e) => {
+            return Ok(Err(Unavailable::Failed {
+                indexer: config.indexer.clone(),
+                reason: one_line(&e.to_string()),
+            }));
+        }
+    };
+    Ok(Ok(positions_read(repo, commit, config, &index, edits)?))
+}
+
 /// How a table of names was had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kept {
@@ -423,6 +523,23 @@ pub fn places_at<D: DepsStore>(
     }))
 }
 
+/// Takes the exclusive lock on the file `dir/lock-<tree>`, made if it is not there; the
+/// system releases it when the file is closed or the process ends.
+fn lock_tree(dir: &Path, tree: &Oid) -> Result<std::fs::File, Unavailable> {
+    let lock_name = format!("lock-{}", tree.to_hex());
+    let lock_path = dir.join(&lock_name);
+    std::fs::create_dir_all(dir)
+        .and_then(|()| {
+            OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)
+        })
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|e| directory_unusable(format!("cannot lock {lock_name}: {e}")))
+}
+
 /// What one call has of its key: the language's data file, its indexer, the files left
 /// out by request, and the key they make.
 struct Keyed {
@@ -499,24 +616,9 @@ fn half<D: DepsStore>(
                 Ok(Some(why)) => return Ok(Err(why)),
                 Ok(None) => {}
             }
-            let lock_name = format!("lock-{}", key.tree.to_hex());
-            let lock_path = dir.join(&lock_name);
-            let lock = std::fs::create_dir_all(dir)
-                .and_then(|()| {
-                    OpenOptions::new()
-                        .create(true)
-                        .truncate(false)
-                        .write(true)
-                        .open(&lock_path)
-                })
-                .and_then(|file| file.lock().map(|()| file));
-            let _lock = match lock {
+            let _lock = match lock_tree(dir, &key.tree) {
                 Ok(file) => file,
-                Err(e) => {
-                    return Ok(Err(directory_unusable(format!(
-                        "cannot lock {lock_name}: {e}"
-                    ))));
-                }
+                Err(why) => return Ok(Err(why)),
             };
             match stored(deps, key) {
                 Err(e) => return Ok(Err(store_failed(e))),
@@ -624,6 +726,32 @@ struct RunDirs {
 }
 
 impl RunDirs {
+    /// The directories of a run on `tree` under `dir`: `export-<tree>` and
+    /// `scratch-<tree>` with `kind` after the first word, with `dir`'s links resolved, as
+    /// the indexer sees its working directory, so that the export can be taken off the
+    /// front of a path it names; and the spellings of the export a path may be named
+    /// under.
+    fn at(dir: &Path, tree: &Oid, kind: &str) -> Result<(RunDirs, Vec<String>), Unavailable> {
+        let real = std::fs::canonicalize(dir)
+            .map_err(|e| directory_unusable(format!("cannot resolve it: {e}")))?;
+        let hex = tree.to_hex();
+        let (export_name, scratch_name) = (
+            format!("export-{kind}{hex}"),
+            format!("scratch-{kind}{hex}"),
+        );
+        let dirs = RunDirs {
+            export: real.join(&export_name),
+            scratch: real.join(&scratch_name),
+            export_name,
+            scratch_name,
+        };
+        let spellings = [dirs.export.clone(), dir.join(&dirs.export_name)]
+            .iter()
+            .filter_map(|p| std::path::absolute(p).ok()?.to_str().map(str::to_string))
+            .collect();
+        Ok((dirs, spellings))
+    }
+
     /// Removes both, whatever is in them; the first that cannot be removed is said.
     fn remove(&self) -> Result<(), Unavailable> {
         let mut removed = Ok(());
@@ -661,31 +789,10 @@ fn indexed(
         indexer: config.indexer.clone(),
         reason: one_line(&reason),
     };
-    let (export_name, scratch_name) = (
-        format!("export-{}", tree.to_hex()),
-        format!("scratch-{}", tree.to_hex()),
-    );
-    // With its links resolved, as the indexer sees its working directory, so that the
-    // export can be taken off the front of a path it names.
-    let real = match std::fs::canonicalize(dir) {
-        Ok(real) => real,
-        Err(e) => {
-            return Ok(Err(
-                directory_unusable(format!("cannot resolve it: {e}")).into()
-            ));
-        }
+    let (dirs, spellings) = match RunDirs::at(dir, tree, "") {
+        Ok(made) => made,
+        Err(why) => return Ok(Err(why.into())),
     };
-    let dirs = RunDirs {
-        export: real.join(&export_name),
-        scratch: real.join(&scratch_name),
-        export_name,
-        scratch_name,
-    };
-    // The spellings of the export the indexer may name a file under.
-    let spellings: Vec<String> = [dirs.export.clone(), dir.join(&dirs.export_name)]
-        .iter()
-        .filter_map(|p| std::path::absolute(p).ok()?.to_str().map(str::to_string))
-        .collect();
     let errors = dir.join(format!("errors-{}.txt", tree.to_hex()));
     let mut not_covered: Vec<NotCovered> = Vec::new();
     let bytes = loop {
@@ -693,6 +800,7 @@ fn indexed(
             result,
             exported,
             removed,
+            ..
         } = run_once(
             repo,
             commit,
@@ -701,6 +809,7 @@ fn indexed(
             &dirs,
             &by_request.paths,
             &not_covered,
+            &BTreeMap::new(),
             ask.budget,
         );
         let failure = match result {
@@ -735,19 +844,9 @@ fn indexed(
         let why = if !exported.contains(path) {
             // An absolute name outside the export is given by its last part only: it may
             // be a path of this machine.
-            let shown = match path.strip_prefix('/') {
-                Some(rest) => rest.trim_end_matches('/').rsplit('/').next().unwrap_or(""),
-                None => path,
-            };
             Unavailable::CannotAnalyse {
                 indexer: config.indexer.clone(),
-                files: vec![
-                    shown
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(MAX_REASON)
-                        .collect(),
-                ],
+                files: vec![outside_name(path)],
                 outside: true,
             }
         } else if not_covered.len() >= MAX_NOT_COVERED {
@@ -775,26 +874,7 @@ fn indexed(
         Ok(index) => index,
         Err(e) => return Ok(Err(Failure::remembered(failed(e.to_string())))),
     };
-    // Every regular file the index has a document for, whatever the ignore set and the
-    // size limit: what the index says depends on the tree alone.
-    let listing = repo.files_at(commit, &IgnoreSet::empty())?;
-    let blobs: BTreeMap<&str, &BlobId> = listing
-        .files
-        .iter()
-        .map(|f| (f.path.as_str(), &f.blob))
-        .collect();
-    let mut sources: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
-    for document in &index.documents {
-        if let Some(blob) = blobs.get(document.path.as_str()) {
-            sources.insert(&document.path, repo.read_blob(blob)?);
-        }
-    }
-    let positions = crate::positions(
-        &index,
-        &|path| sources.get(path).cloned(),
-        config.columns,
-        &config.modules,
-    );
+    let positions = positions_read(repo, commit, config, &index, &BTreeMap::new())?;
     Ok(Ok(Entry {
         not_covered: by_request
             .recorded
@@ -806,9 +886,57 @@ fn indexed(
     }))
 }
 
+/// What `index` says by position, read against the bytes of the tree: the bytes `edits`
+/// gives for a path it holds, else the commit's. Every regular file the index has a
+/// document for is read, whatever the ignore set and the size limit: what the index says
+/// depends on the tree alone.
+fn positions_read(
+    repo: &Repo,
+    commit: &CommitId,
+    config: &DepsConfig,
+    index: &crate::Index,
+    edits: &BTreeMap<String, Vec<u8>>,
+) -> Result<Positions, Error> {
+    let listing = repo.files_at(commit, &IgnoreSet::empty())?;
+    let blobs: BTreeMap<&str, &BlobId> = listing
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), &f.blob))
+        .collect();
+    let mut sources: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    for document in &index.documents {
+        if let Some(edited) = edits.get(&document.path) {
+            sources.insert(&document.path, edited.clone());
+        } else if let Some(blob) = blobs.get(document.path.as_str()) {
+            sources.insert(&document.path, repo.read_blob(blob)?);
+        }
+    }
+    Ok(crate::positions(
+        index,
+        &|path| sources.get(path).cloned(),
+        config.columns,
+        &config.modules,
+    ))
+}
+
+/// How a name outside the export is shown: an absolute one by its last part only, as it
+/// may be a path of this machine, without control characters.
+fn outside_name(path: &str) -> String {
+    let shown = match path.strip_prefix('/') {
+        Some(rest) => rest.trim_end_matches('/').rsplit('/').next().unwrap_or(""),
+        None => path,
+    };
+    shown
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON)
+        .collect()
+}
+
 /// One run of the indexer on the tree exported without the files `by_request` and
-/// `left_out`: both directories removed first, the export made with the files the data
-/// file writes, the indexer run there, and both removed again.
+/// `left_out`: both directories removed first, the export made, each path of `edits` in
+/// it rewritten with its new bytes, the files the data file writes added, the indexer
+/// run there, and both removed again.
 #[allow(clippy::too_many_arguments)]
 fn run_once(
     repo: &Repo,
@@ -818,12 +946,14 @@ fn run_once(
     dirs: &RunDirs,
     by_request: &BTreeSet<String>,
     left_out: &[NotCovered],
+    edits: &BTreeMap<String, Vec<u8>>,
     budget: Duration,
 ) -> Ran {
     if let Err(why) = dirs.remove() {
         return Ran {
             result: Err(why.into()),
             exported: BTreeSet::new(),
+            unexported: None,
             removed: Ok(()),
         };
     }
@@ -843,6 +973,7 @@ fn run_once(
         }
         shown
     };
+    let mut unexported = None;
     let ran = match repo.export_tree(commit, &dirs.export, &include, EXPORT_LIMITS) {
         Err(e) => {
             // `export_tree` names paths from `dir`, which holds the export.
@@ -851,14 +982,22 @@ fn run_once(
                 other => other.to_string(),
             }))
         }
-        Ok(_) => match write_files(&dirs.export, &config.write) {
-            Err(why) => Err(not_exported(why)),
-            Ok(()) => run(config, found, &dirs.export, &dirs.scratch, budget),
+        Ok(_) => match edit_export(&dirs.export, &exported.borrow(), edits) {
+            Err(Edit::Missing(path)) => {
+                unexported = Some(path.clone());
+                Err(not_exported(format!("{path} is not in the export")))
+            }
+            Err(Edit::Write(why)) => Err(not_exported(why)),
+            Ok(()) => match write_files(&dirs.export, &config.write) {
+                Err(why) => Err(not_exported(why)),
+                Ok(()) => run(config, found, &dirs.export, &dirs.scratch, budget),
+            },
         },
     };
     Ran {
         result: ran,
         exported: exported.into_inner(),
+        unexported,
         removed: dirs.remove(),
     }
 }
@@ -869,8 +1008,36 @@ struct Ran {
     result: Result<Vec<u8>, RunFailure>,
     /// The paths of the files exported, from the tree's root.
     exported: BTreeSet<String>,
+    /// The first path of the edits that the export does not hold.
+    unexported: Option<String>,
     /// Whether both directories were removed afterwards.
     removed: Result<(), Unavailable>,
+}
+
+/// Why the edits could not be laid over the export.
+enum Edit {
+    /// The path is not among the files exported.
+    Missing(String),
+    /// The file could not be rewritten.
+    Write(String),
+}
+
+/// Rewrites each path of `edits` in `export` with its new bytes. Every path is checked to
+/// be among `exported` before any is written.
+fn edit_export(
+    export: &Path,
+    exported: &BTreeSet<String>,
+    edits: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), Edit> {
+    if let Some(path) = edits.keys().find(|p| !exported.contains(*p)) {
+        return Err(Edit::Missing(path.clone()));
+    }
+    for (path, bytes) in edits {
+        let at = export.join(path);
+        let wrote = remove(&at).and_then(|()| std::fs::write(&at, bytes));
+        wrote.map_err(|e| Edit::Write(format!("cannot write {path}: {e}")))?;
+    }
+    Ok(())
 }
 
 /// `name` from the root of the export when it starts with one of `spellings` of the
