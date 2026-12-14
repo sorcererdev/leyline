@@ -143,7 +143,10 @@ or is new. The result is one record, as a commit's, held in memory.
 `changes`, `origin`, `copies`, `changed` and `diff` index HEAD's history first, as they
 do today, and run the step. `defs` and `dupes` read the folder's definitions and run no
 step. `show` gives the definition's lineage when HEAD's history is stored, and `null`
-when it is not, as today.
+when it is not, as today. The one exception: `users`, `uses` and `reach` index HEAD's
+history when asked of the folder, which they do not for a commit, because they have to
+know which definition at HEAD each definition of the folder continues (section 6).
+Found while planning, the designer's.
 
 ### 4. What the commands answer
 
