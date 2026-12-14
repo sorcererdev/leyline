@@ -10,7 +10,8 @@ use sorcerer_leyline_deps::{
     DefId, DepsConfig, Place, Positions, TreeDeps, Use, What, top_level_binding, without_ordinals,
 };
 use sorcerer_leyline_lang::{
-    Definition, ImportStatement, Imported, Language, ParsedFile, address, container, own_name,
+    Definition, ImportStatement, Imported, Language, OverBudget, ParsedFile, address, container,
+    own_name,
 };
 
 use super::family::{self, Base};
@@ -23,6 +24,9 @@ const METHOD: &str = "method";
 /// The kind a method has when the tags give it none of its own: it is a function whose
 /// container is of a container kind.
 const FUNCTION: &str = "function";
+
+/// A range of a file of the tree, by the file's index in its files.
+type InFile = (usize, Range<usize>);
 
 /// One place to rewrite: `range` of `path` at HEAD, whose bytes are the old name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,23 +297,7 @@ impl<'a> Tree<'a> {
         let mut leaves = Vec::with_capacity(parsed.len());
         let mut bases = Vec::with_capacity(parsed.len());
         for ((path, _), file) in deps.files.iter().zip(parsed) {
-            let mut found = BTreeSet::new();
-            for index in 0..file.defs().defs.len() {
-                let names = file.names(index, &[]).map_err(|_| path.clone())?;
-                found.extend(
-                    names
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|n| (n.range.start, n.range.end)),
-                );
-                found.extend(
-                    file.own_name_ranges(index)
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|r| (r.start, r.end)),
-                );
-            }
-            leaves.push(found);
+            leaves.push(leaves_of(file).map_err(|_| path.clone())?);
             imports.push(file.import_statements(shape).map_err(|_| path.clone())?);
             entries.push(match &config.exports {
                 Some(query) => file.captured(query, "entry").map_err(|_| path.clone())?,
@@ -331,6 +319,11 @@ impl<'a> Tree<'a> {
             leaves,
             bases,
         })
+    }
+
+    /// Whether `start..end` of the file `file` is one of its identifier leaves.
+    pub(super) fn is_leaf(&self, file: usize, start: usize, end: usize) -> bool {
+        self.leaves[file].contains(&(start, end))
     }
 
     /// The file and the index in it of the definition `def` of the graph.
@@ -384,6 +377,28 @@ impl<'a> Tree<'a> {
     }
 }
 
+/// The identifier leaves of `file`, by start then end: the names of every definition's
+/// nodes, import statements included, and every own name.
+pub(super) fn leaves_of(file: &ParsedFile) -> Result<BTreeSet<(usize, usize)>, OverBudget> {
+    let mut found = BTreeSet::new();
+    for index in 0..file.defs().defs.len() {
+        let names = file.names(index, &[])?;
+        found.extend(
+            names
+                .unwrap_or_default()
+                .iter()
+                .map(|n| (n.range.start, n.range.end)),
+        );
+        found.extend(
+            file.own_name_ranges(index)
+                .unwrap_or_default()
+                .iter()
+                .map(|r| (r.start, r.end)),
+        );
+    }
+    Ok(found)
+}
+
 /// Whether `name` is an identifier by the rule `unicode-ident` gives for one: a
 /// character that starts an identifier, or the connector `_`, then characters that
 /// continue one.
@@ -396,12 +411,18 @@ fn is_identifier(name: &str) -> bool {
 }
 
 /// What renaming a target does: the family renamed with it, empty when it is no method;
-/// and the edits.
+/// the old name; and the edits.
 pub struct Renamed {
+    /// The target's own name, without its ordinal.
+    pub old: String,
     /// Sorted by address, then by id.
     pub family: Vec<DefId>,
     /// Sorted by path then start, none overlapping.
     pub edits: Vec<Edit>,
+    /// The places of the index's occurrences of the target, or of a member of its
+    /// family, that are not edits, and those found that are no whole name; by path then
+    /// range, each once.
+    pub unedited: Vec<(String, Range<usize>)>,
 }
 
 /// What renaming `target`, the definitions of the graph that share an address, to `new`
@@ -472,12 +493,19 @@ pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Renamed, Refusa
             }
         }
     }
-    let edits = admit(tree, places, &old)?;
+    let (edits, dropped) = admit(tree, places, &old)?;
     for group in &groups {
         beside(tree, group, new)?;
     }
     imported(tree, &edits, new)?;
-    Ok(Renamed { family, edits })
+    let members: Vec<DefId> = groups.into_iter().flatten().collect();
+    let unedited = unedited(tree, &members, &edits, dropped);
+    Ok(Renamed {
+        old,
+        family,
+        edits,
+        unedited,
+    })
 }
 
 /// The places that may be edits, by file, start and end, with what each is: the
@@ -591,30 +619,123 @@ fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, us
 /// [`EditKind::Export`]; an identifier leaf, for any other kind. Whoever found a place,
 /// one that is anything else, such as the old name's letters inside a longer name, is
 /// never an edit. Sorted by path then start; edits that overlap refuse the rename.
+/// Beside the edits, the places whose bytes are the old name and that are no whole name,
+/// by file and range: they are listed with what was not updated.
 fn admit(
     tree: &Tree,
     found: BTreeMap<(usize, usize, usize), EditKind>,
     old: &str,
-) -> Result<Vec<Edit>, Refusal> {
+) -> Result<(Vec<Edit>, Vec<InFile>), Refusal> {
     let whole = |file: usize, range: &Range<usize>, kind: EditKind| match kind {
         EditKind::Export => tree.entries[file].contains(range),
         _ => tree.leaves[file].contains(&(range.start, range.end)),
     };
-    let mut edits: Vec<Edit> = found
-        .into_iter()
-        .filter(|&((file, start, end), kind)| {
-            tree.bytes(file, &(start..end)) == Some(old.as_bytes())
-                && whole(file, &(start..end), kind)
-        })
-        .map(|((file, start, end), kind)| Edit {
+    let mut edits = Vec::new();
+    let mut dropped = Vec::new();
+    for ((file, start, end), kind) in found {
+        if tree.bytes(file, &(start..end)) != Some(old.as_bytes()) {
+            continue;
+        }
+        if !whole(file, &(start..end), kind) {
+            dropped.push((file, start..end));
+            continue;
+        }
+        edits.push(Edit {
             path: tree.deps.files[file].0.clone(),
             range: start..end,
             kind,
-        })
-        .collect();
+        });
+    }
     edits.sort_by(|a, b| (&a.path, a.range.start).cmp(&(&b.path, b.range.start)));
     apart(&edits)?;
-    Ok(edits)
+    Ok((edits, dropped))
+}
+
+/// The places of the index's occurrences of `members`, in the files the engine reads,
+/// that are not `edits`, with `dropped`, the places found that are no whole name; by
+/// path then range, each once. An occurrence that is an import clause with an alias whose
+/// imported name is an edit, or a use written as such an alias in the clause's file, is
+/// right as it stands and left out: the imported name is edited and the alias kept.
+fn unedited(
+    tree: &Tree,
+    members: &[DefId],
+    edits: &[Edit],
+    dropped: Vec<InFile>,
+) -> Vec<(String, Range<usize>)> {
+    let mut own: BTreeSet<Place> = BTreeSet::new();
+    for &d in members {
+        let (file, index) = tree.at(d);
+        for range in tree.parsed[file].own_name_ranges(index).unwrap_or_default() {
+            own.insert(Place {
+                path: tree.deps.files[file].0.clone(),
+                range,
+            });
+        }
+    }
+    let file_of: BTreeMap<&str, usize> = tree
+        .deps
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, (path, _))| (path.as_str(), i))
+        .collect();
+    let edited: BTreeSet<(usize, usize, usize)> = edits
+        .iter()
+        .map(|e| (file_of[e.path.as_str()], e.range.start, e.range.end))
+        .collect();
+    // Each file's import clauses with an alias whose imported name is an edit.
+    let kept: Vec<Vec<&Imported>> = (0..tree.deps.files.len())
+        .map(|file| {
+            tree.imports[file]
+                .iter()
+                .flat_map(|s| &s.imported)
+                .filter(|c| c.alias.is_some())
+                .filter(|c| {
+                    c.path
+                        .last()
+                        .is_some_and(|last| edited.contains(&(file, last.start, last.end)))
+                })
+                .collect()
+        })
+        .collect();
+    let right_as_it_stands = |file: usize, range: &Range<usize>| {
+        kept[file].iter().any(|c| {
+            c.range == *range
+                || c.alias
+                    .as_ref()
+                    .and_then(|alias| tree.bytes(file, alias))
+                    .is_some_and(|alias| tree.bytes(file, range) == Some(alias))
+        })
+    };
+    let mut out: BTreeSet<(usize, usize, usize)> = dropped
+        .into_iter()
+        .map(|(file, range)| (file, range.start, range.end))
+        .collect();
+    let positions = tree.positions;
+    for at in positions.files.iter().chain(&positions.definitions) {
+        let Some(&file) = file_of.get(at.path.as_str()) else {
+            continue;
+        };
+        for name in &at.names {
+            let What::Defined(places) = &name.what else {
+                continue;
+            };
+            if !places.iter().any(|p| own.contains(p)) {
+                continue;
+            }
+            let key = (file, name.range.start, name.range.end);
+            if edited.contains(&key) || right_as_it_stands(file, &name.range) {
+                continue;
+            }
+            out.insert(key);
+        }
+    }
+    let mut out: Vec<(String, Range<usize>)> = out
+        .into_iter()
+        .map(|(file, start, end)| (tree.deps.files[file].0.clone(), start..end))
+        .collect();
+    out.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
+    out
 }
 
 /// Refuses `edits`, sorted by path then start, when two of one file overlap, naming the

@@ -25,6 +25,7 @@ use crate::render::{NotCoveredJson, clean, json};
 use crate::show::{by_address_or_name, not_one};
 use crate::{Env, Failure, WORKTREE};
 use folder::{View, Worktree, aliases, find_in_folder, leave_out_removed};
+pub(crate) use folder::{whole_word, whole_words};
 
 /// The note of `users` of an implied member.
 const IMPLIED_USERS: &str = "implied lists the definitions that write the name of the target's \

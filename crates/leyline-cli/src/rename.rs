@@ -1,15 +1,17 @@
-//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 5): the target
-//! found among HEAD's definitions as `users` finds one, the family of a method, the
-//! refusals, and the edits taken from HEAD's index. This build gives the dry run alone: nothing is written
-//! in the working folder, and nothing goes into the lineage store.
+//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 5 and 8): the
+//! target found among HEAD's definitions as `users` finds one, the family of a method,
+//! the refusals, the edits taken from HEAD's index, and the three lists of what was not
+//! updated. This build gives the dry run alone: nothing is written in the working
+//! folder, and nothing goes into the lineage store.
 
 mod edits;
 mod family;
+mod lists;
+mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
-use sorcerer_leyline_deps::{DefId, DepsConfig, Unavailable, config_of, without_ordinals};
+use sorcerer_leyline_deps::{DepsConfig, Unavailable, config_of, without_ordinals};
 use sorcerer_leyline_history::{CommitId, Error, Folder, language_files};
 use sorcerer_leyline_lang::{
     Budget, Language, ParsedFile, address, analyze_within, by_name, for_path, parse_file,
@@ -19,10 +21,11 @@ use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, language_half, language_positions, needed,
 };
 use crate::question::{Asked, find_with, no_indexer_failure, tables};
-use crate::render::{clean, json};
+use crate::render::json;
 use crate::show::not_one;
 use crate::{Env, Failure};
-use edits::{Edit, EditKind, Refusal, Tree};
+use edits::{Edit, Refusal, Tree};
+use lists::Sources;
 
 /// The revision a rename reads.
 const HEAD: &str = "HEAD";
@@ -51,46 +54,6 @@ fn had<T>(language: &'static Language, half: Result<T, Unavailable>) -> Result<T
         Ok(half) => Ok(half),
         Err(why) => Err(cannot_be_had(language.name, HEAD, &why, Without::NoWay)),
     }
-}
-
-/// What the dry run says, in this order.
-#[derive(Serialize)]
-struct DryRun {
-    /// The target's address, without ordinals.
-    target: String,
-    new: String,
-    /// The address of each member of the target's family, sorted; empty when the target
-    /// is no method.
-    family: Vec<String>,
-    /// One item per definition that holds an edit, by address.
-    edits: Vec<Held>,
-    /// Each file that holds an edit, by path.
-    files: Vec<InFile>,
-    /// Each export-list entry that is an edit, by path then line.
-    exports: Vec<ExportAt>,
-    /// Whether anything was written: never, in a dry run.
-    written: bool,
-}
-
-/// A definition that holds edits, and how many.
-#[derive(Serialize)]
-struct Held {
-    address: String,
-    places: u32,
-}
-
-/// A file that holds edits, and how many.
-#[derive(Serialize)]
-struct InFile {
-    path: String,
-    places: u32,
-}
-
-/// An export-list entry that is an edit: its file and its line, from 1.
-#[derive(Serialize)]
-struct ExportAt {
-    path: String,
-    line: u32,
 }
 
 /// `rename TARGET NEW --dry-run`: the edits renaming `target` to `new` would make, in
@@ -168,13 +131,32 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
         .collect();
     let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
     let edits = renamed.edits;
-    unchanged_in_folder(env, &commit, &edits)?;
+    let folder = Folder::read(&env.repo, &commit, &env.options)?;
+    unchanged_in_folder(&folder, &edits)?;
 
-    let answer = dry_run(&tree, target_address, new, &renamed.family, &edits);
+    let members = if renamed.family.is_empty() {
+        &ids
+    } else {
+        &renamed.family
+    };
+    let lists = lists::lists(&Sources {
+        env,
+        commit: &commit,
+        tree: &tree,
+        places,
+        not_covered: &positions.not_covered,
+        members,
+        edits: &edits,
+        unedited: &renamed.unedited,
+        folder: &folder,
+        old: &renamed.old,
+        new,
+    })?;
+    let answer = report::dry_run(&tree, target_address, new, &renamed.family, &edits, lists);
     if json_out {
         return Ok(json(&answer)?);
     }
-    Ok(text(&answer, edits.len()))
+    Ok(report::text(&answer, edits.len()))
 }
 
 /// The failure of a `target` that no table holds when a language with no indexer has a
@@ -243,8 +225,7 @@ fn stem(path: &str) -> &str {
 /// Refuses the rename when a file that holds an edit differs from HEAD in the working
 /// folder, or is missing from it, read as the working-folder step reads it: a file held
 /// at HEAD's reading, or not read, for a syntax error differs.
-fn unchanged_in_folder(env: &Env, commit: &CommitId, edits: &[Edit]) -> Result<(), Failure> {
-    let folder = Folder::read(&env.repo, commit, &env.options)?;
+fn unchanged_in_folder(folder: &Folder, edits: &[Edit]) -> Result<(), Failure> {
     let gone: BTreeMap<String, bool> = folder
         .changes()
         .into_iter()
@@ -265,94 +246,4 @@ fn unchanged_in_folder(env: &Env, commit: &CommitId, edits: &[Edit]) -> Result<(
         return Ok(());
     }
     Err(refused(Refusal::Folder { differ, missing }))
-}
-
-/// What the dry run of `edits` says. An edit belongs to the innermost definition that
-/// holds it; one at a module's top level that no definition holds, to the module.
-fn dry_run(tree: &Tree, target: String, new: &str, family: &[DefId], edits: &[Edit]) -> DryRun {
-    let file_of: BTreeMap<&str, usize> = tree
-        .deps
-        .files
-        .iter()
-        .enumerate()
-        .map(|(i, (path, _))| (path.as_str(), i))
-        .collect();
-    let mut held: BTreeMap<String, u32> = BTreeMap::new();
-    let mut files: BTreeMap<&str, u32> = BTreeMap::new();
-    let mut exports = Vec::new();
-    for edit in edits {
-        let file = file_of[edit.path.as_str()];
-        let parsed = &tree.parsed[file];
-        let owner = parsed.owner_of(edit.range.start).unwrap_or(0);
-        let name = &parsed.defs().defs[owner].name;
-        *held
-            .entry(without_ordinals(&address(&edit.path, name)))
-            .or_default() += 1;
-        *files.entry(&edit.path).or_default() += 1;
-        if edit.kind == EditKind::Export {
-            let before = &parsed.source()[..edit.range.start];
-            exports.push(ExportAt {
-                path: edit.path.clone(),
-                line: before.iter().filter(|&&b| b == b'\n').count() as u32 + 1,
-            });
-        }
-    }
-    let members: BTreeSet<String> = family
-        .iter()
-        .map(|&d| without_ordinals(&tree.deps.graph.defs[d as usize].address))
-        .collect();
-    DryRun {
-        target,
-        new: new.to_string(),
-        family: members.into_iter().collect(),
-        edits: held
-            .into_iter()
-            .map(|(address, places)| Held { address, places })
-            .collect(),
-        files: files
-            .into_iter()
-            .map(|(path, places)| InFile {
-                path: path.to_string(),
-                places,
-            })
-            .collect(),
-        exports,
-        written: false,
-    }
-}
-
-/// The dry run in text: the members of the family, when there are any; each definition
-/// that holds edits with how many; the files; the export-list entries, when there are
-/// any; then a line that says what would be done.
-fn text(answer: &DryRun, places: usize) -> String {
-    let mut out = String::new();
-    if !answer.family.is_empty() {
-        out.push_str("family:\n");
-        for member in &answer.family {
-            out.push_str(&format!("  {}\n", clean(member)));
-        }
-    }
-    for held in &answer.edits {
-        out.push_str(&format!("{}  {}\n", clean(&held.address), held.places));
-    }
-    out.push_str("files:\n");
-    for file in &answer.files {
-        out.push_str(&format!("  {}  {}\n", clean(&file.path), file.places));
-    }
-    if !answer.exports.is_empty() {
-        out.push_str("exports:\n");
-        for entry in &answer.exports {
-            out.push_str(&format!("  {}:{}\n", clean(&entry.path), entry.line));
-        }
-    }
-    let plural =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    out.push_str(&format!(
-        "dry run: {} to {}, {} in {}; nothing written\n",
-        clean(&answer.target),
-        clean(&answer.new),
-        plural(places, "place", "places"),
-        plural(answer.files.len(), "file", "files"),
-    ));
-    out
 }

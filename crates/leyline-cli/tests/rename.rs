@@ -1,7 +1,8 @@
-//! `leyline rename TARGET NEW --dry-run` (structural rename design, decisions 1, 2, 4
-//! and 5): the target found among HEAD's definitions, the refusals, and the byte ranges
-//! of HEAD's files that would be rewritten, each the old name's bytes. Every repository
-//! is planted by [`planted`], with a fake indexer serving the index given.
+//! `leyline rename TARGET NEW --dry-run` (structural rename design, decisions 1, 2, 4,
+//! 5 and 8): the target found among HEAD's definitions, the refusals, the byte ranges of
+//! HEAD's files that would be rewritten, each the old name's bytes, and the three lists
+//! of what was not updated. Every repository is planted by [`planted`], with a fake
+//! indexer serving the index given.
 #![cfg(unix)]
 
 mod common;
@@ -154,6 +155,9 @@ fn every_occurrence_of_the_target_is_an_edit() {
                 {"path": "pkg/__init__.py", "places": 1},
             ],
             "exports": [],
+            "not_settled": [],
+            "mentions": [],
+            "files_not_read": [],
             "written": false,
         })
     );
@@ -164,7 +168,16 @@ fn every_occurrence_of_the_target_is_an_edit() {
             .unwrap_or_else(|| panic!("{key}: {text}"))
     };
     let order = [
-        "target", "new", "family", "edits", "files", "exports", "written",
+        "target",
+        "new",
+        "family",
+        "edits",
+        "files",
+        "exports",
+        "not_settled",
+        "mentions",
+        "files_not_read",
+        "written",
     ]
     .map(place);
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
@@ -181,6 +194,9 @@ fn every_occurrence_of_the_target_is_an_edit() {
          \x20 b.py  1\n\
          \x20 c.py  1\n\
          \x20 pkg/__init__.py  1\n\
+         not settled: 0\n\
+         mentions: 0\n\
+         files not read: 0\n\
          dry run: a.py:f to start, 5 places in 4 files; nothing written\n"
     );
 }
@@ -931,6 +947,9 @@ fn a_method_is_renamed_with_what_it_overrides_and_what_overrides_it() {
          files:\n\
          \x20 a.py  3\n\
          \x20 b.py  3\n\
+         not settled: 0\n\
+         mentions: 0\n\
+         files not read: 0\n\
          dry run: a.py:Child.run to go, 6 places in 2 files; nothing written\n"
     );
     // Asked of the method overridden, the family is the same.
@@ -1267,4 +1286,418 @@ fn a_base_settled_on_something_that_is_no_class_refuses() {
     assert!(message.contains("a.py:make"), "{message}");
     assert!(!message.contains("did not settle"), "{message}");
     assert!(!message.contains("not settled"), "{message}");
+}
+
+// What was not updated: the three lists (design, decisions 4 and 8).
+
+/// The answer's list at `key`, which every answer has.
+fn list<'v>(v: &'v Value, key: &str) -> &'v Vec<Value> {
+    v[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("no list {key}: {v}"))
+}
+
+const FETCH_A: &str = "def fetch():\n    return 1\n";
+const FETCH_B: &str = "from a import fetch\n\n\ndef use():\n    return fetch()\n";
+const OTHER: &str = "def other():\n    return 0\n";
+
+/// `a.py:fetch`, imported and called by `b.py`; `c.py`, which does not name it; and
+/// `more`, planted beside them.
+fn fetching(more: &[(&str, &str)]) -> History {
+    let mut files: Vec<(&str, &str)> = vec![("a.py", FETCH_A), ("b.py", FETCH_B), ("c.py", OTHER)];
+    files.extend(more);
+    let sources: Vec<(&str, &str)> = files
+        .iter()
+        .copied()
+        .filter(|(path, _)| path.ends_with(".py"))
+        .collect();
+    planted(
+        &files,
+        index(&sources)
+            .refer(At("b.py", "fetch", 1), "a.py:fetch")
+            .refer(At("b.py", "fetch", 2), "a.py:fetch"),
+    )
+}
+
+#[test]
+fn with_nothing_left_out_the_three_lists_are_empty() {
+    let v = dry_run(&fetching(&[]), "fetch", "retrieve");
+    for key in ["not_settled", "mentions", "files_not_read"] {
+        assert_eq!(list(&v, key), &Vec::<Value>::new(), "{key}");
+    }
+}
+
+#[test]
+fn a_place_the_engine_did_not_settle_is_listed() {
+    let h = fetching(&[("d.py", "def use(thing):\n    return thing.fetch()\n")]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "d.py",
+            "line": 2,
+            "definition": "d.py:use",
+            "text": "fetch",
+            "reason": "unresolved",
+        }])
+    );
+}
+
+#[test]
+fn an_occurrence_of_the_target_that_is_no_edit_is_listed() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", FETCH_A),
+        ("c.py", OTHER),
+        (
+            "b.py",
+            "from a import fetch as get\nfrom c import other\n\n\ndef h():\n    return get(), \
+             other()\n",
+        ),
+    ];
+    // The index puts the target on the name `b.py` imports from `c`: a name that binds,
+    // in no list of `users`.
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("b.py", "fetch as get", 1, "a.py:fetch")
+            .refer(At("b.py", "get", 2), "a.py:fetch")
+            .refer(At("b.py", "other", 1), "a.py:fetch"),
+    );
+    let v = dry_run(&h, "fetch", "retrieve");
+    // The clause and the use under its alias are right as they stand; `other` is not.
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "b.py",
+            "line": 2,
+            "definition": "b.py",
+            "text": "other",
+            "reason": "the index gives the target here, under another text",
+        }])
+    );
+}
+
+/// A place `users` gives as not settled, and that is also an occurrence of the target in
+/// the index that is no edit, is listed once, with the reason `users` gives.
+#[test]
+fn a_place_not_settled_and_in_the_index_is_listed_once() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", FETCH_A),
+        ("b.py", "class C:\n    pass\n\n\ndef h():\n    return C()\n"),
+    ];
+    let h = planted(files, index(files).refer(At("b.py", "C", 2), "a.py:fetch"));
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "b.py",
+            "line": 6,
+            "definition": "b.py:h",
+            "text": "C",
+            "reason": "turned away",
+        }])
+    );
+}
+
+/// The index puts the target on the letters of `fetcher`: no edit, and listed, with the
+/// reason `users` gives a place that is no name.
+#[test]
+fn a_range_inside_a_longer_name_is_listed() {
+    let files: &[(&str, &str)] = &[
+        (
+            "a.py",
+            "def fetch():\n    return 1\n\n\ndef fetcher():\n    return 2\n",
+        ),
+        ("b.py", "import a\n\n\ndef h():\n    return a.fetcher()\n"),
+    ];
+    let h = planted(
+        files,
+        index(files).refer_text("b.py", "fetch", 1, "a.py:fetch"),
+    );
+    let v = dry_run(&h, "a.py:fetch", "retrieve");
+    assert_eq!(edits(&v), counted(&[("a.py:fetch", 1)]));
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "b.py",
+            "line": 5,
+            "definition": "b.py:h",
+            "text": "fetch",
+            "reason": "on no name",
+        }])
+    );
+}
+
+#[test]
+fn a_changed_file_that_writes_the_old_name_is_listed() {
+    let h = fetching(&[]);
+    h.write("c.py", "def other():\n    return fetch()\n");
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "c.py",
+            "line": 2,
+            "definition": "c.py:other",
+            "text": "fetch",
+            "reason": "not committed",
+        }])
+    );
+}
+
+#[test]
+fn a_new_file_that_writes_the_new_name_is_listed() {
+    let h = fetching(&[]);
+    h.write("d.py", "def retrieve():\n    return 2\n");
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "d.py",
+            "line": 1,
+            "definition": "d.py:retrieve",
+            "text": "retrieve",
+            "reason": "not committed",
+        }])
+    );
+}
+
+#[test]
+fn a_held_file_that_holds_the_old_name_is_listed_whole() {
+    let h = fetching(&[]);
+    h.write("c.py", "def other(:\n    return fetch()\n");
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "c.py",
+            "text": "fetch",
+            "reason": "not committed, and not parsed for a syntax error",
+        }])
+    );
+}
+
+#[test]
+fn a_broken_file_that_holds_the_new_name_is_listed_whole() {
+    let h = fetching(&[]);
+    h.write("d.py", "def (:\n    retrieve\n");
+    // A broken file that holds neither word is not listed.
+    h.write("e.py", "def (:\n    other\n");
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "d.py",
+            "text": "retrieve",
+            "reason": "not committed, and not parsed for a syntax error",
+        }])
+    );
+}
+
+#[test]
+fn a_string_of_the_language_is_a_mention() {
+    let h = fetching(&[("d.py", "def name():\n    return \"fetch\"\n")]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(v["mentions"], json!([{"path": "d.py", "line": 2}]));
+}
+
+#[test]
+fn a_comment_of_the_language_is_a_mention() {
+    let h = fetching(&[(
+        "d.py",
+        "# Call fetch first.\n# Not prefetch, nor fetched.\ndef name():\n    return 3\n",
+    )]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(v["mentions"], json!([{"path": "d.py", "line": 1}]));
+}
+
+#[test]
+fn a_whole_word_in_another_file_is_a_mention() {
+    let h = fetching(&[(
+        "docs/guide.md",
+        "# Guide\n\nCall `fetch()`, then fetch again.\nfetching is another word.\n",
+    )]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    // Two hits on one line are one item.
+    assert_eq!(v["mentions"], json!([{"path": "docs/guide.md", "line": 3}]));
+}
+
+#[test]
+fn an_export_entry_that_is_an_edit_is_not_a_mention() {
+    let v = dry_run(&exported(), "pkg/a.py:f", "start");
+    // The entries of `pkg` are edits; that of `other.py` names its own `f`.
+    assert_eq!(v["mentions"], json!([{"path": "other.py", "line": 1}]));
+}
+
+#[test]
+fn a_binary_file_is_not_searched() {
+    let h = fetching(&[("data.bin", "\u{0}fetch\n")]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(list(&v, "mentions"), &Vec::<Value>::new());
+    assert_eq!(list(&v, "files_not_read"), &Vec::<Value>::new());
+}
+
+/// One byte over the limit on what the engine reads of a file.
+fn over_the_limit(word: &str) -> String {
+    let mut text = format!("{word}\n");
+    text.push_str(&"#".repeat(1_048_577 - text.len()));
+    text
+}
+
+#[test]
+fn a_file_over_the_size_limit_is_not_searched() {
+    let big = over_the_limit("fetch");
+    let h = fetching(&[("big.txt", &big)]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(list(&v, "mentions"), &Vec::<Value>::new());
+    assert_eq!(
+        v["files_not_read"],
+        json!([{"path": "big.txt", "reason": "over the size limit of 1048576 bytes"}])
+    );
+}
+
+#[test]
+fn a_file_of_the_language_the_engine_did_not_read_is_listed() {
+    let big = over_the_limit("# fetch");
+    let h = fetching(&[("big.py", &big)]);
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["files_not_read"],
+        json!([{"path": "big.py", "reason": "over the size limit of 1048576 bytes"}])
+    );
+}
+
+#[test]
+fn a_file_the_indexer_did_not_analyse_is_listed() {
+    let sources: &[(&str, &str)] = &[("a.py", FETCH_A), ("b.py", FETCH_B), ("c.py", OTHER)];
+    let mut files = sources.to_vec();
+    files.push((".fake-fails.pyi", "c.py\n"));
+    let h = planted(
+        &files,
+        index(sources)
+            .refer(At("b.py", "fetch", 1), "a.py:fetch")
+            .refer(At("b.py", "fetch", 2), "a.py:fetch"),
+    );
+    let env = [
+        ("LEYLINE_SCIP_PYTHON", h.picky().into_os_string()),
+        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+    ];
+    let out = run_in_env(
+        &h.store(),
+        &h.r,
+        &["rename", "fetch", "retrieve", "--dry-run", "--json"],
+        0,
+        &isolated(env.to_vec()),
+    );
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(
+        v["files_not_read"],
+        json!([{
+            "path": "c.py",
+            "reason": format!(
+                "the indexer did not analyse it: {}",
+                sorcerer_leyline_testkit::PICKY_WHY
+            ),
+        }])
+    );
+}
+
+#[test]
+fn a_stub_with_an_occurrence_of_the_target_is_listed() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", FETCH_A),
+        ("b.py", FETCH_B),
+        ("lib/b.pyi", "from a import fetch\n"),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("b.py", "fetch", 1), "a.py:fetch")
+            .refer(At("b.py", "fetch", 2), "a.py:fetch")
+            .refer(At("lib/b.pyi", "fetch", 1), "a.py:fetch"),
+    );
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["files_not_read"],
+        json!([{
+            "path": "lib/b.pyi",
+            "reason": "an occurrence of the target, in a file that is not read",
+        }])
+    );
+    // A stub is a file of the tree that is no file of the language: a mention there too.
+    assert_eq!(v["mentions"], json!([{"path": "lib/b.pyi", "line": 1}]));
+}
+
+#[test]
+fn the_lists_are_sorted() {
+    let h = fetching(&[
+        ("z.md", "fetch\n\nfetch\n"),
+        (
+            "d.py",
+            "def use(thing):\n    return thing.fetch(), \"fetch\"\n",
+        ),
+        (
+            "e.py",
+            "# fetch\ndef use(thing):\n    return thing.fetch()\n",
+        ),
+        ("docs/a.txt", "x\nfetch\n"),
+    ]);
+    h.write("c.py", "def retrieve():\n    return fetch()\n");
+    h.write("aa.py", "def (:\n    fetch\n");
+    let v = dry_run(&h, "fetch", "retrieve");
+    let at = |item: &Value| {
+        (
+            item["path"].as_str().unwrap().to_string(),
+            item["line"].as_u64(),
+            item["text"].as_str().map(str::to_string),
+        )
+    };
+    for key in ["not_settled", "mentions", "files_not_read"] {
+        let items: Vec<_> = list(&v, key).iter().map(at).collect();
+        let mut sorted = items.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(items, sorted, "{key}: {v}");
+    }
+    assert_eq!(
+        list(&v, "not_settled").iter().map(at).collect::<Vec<_>>(),
+        vec![
+            ("aa.py".to_string(), None, Some("fetch".to_string())),
+            ("c.py".to_string(), Some(1), Some("retrieve".to_string())),
+            ("c.py".to_string(), Some(2), Some("fetch".to_string())),
+            ("d.py".to_string(), Some(2), Some("fetch".to_string())),
+            ("e.py".to_string(), Some(3), Some("fetch".to_string())),
+        ]
+    );
+    assert_eq!(
+        v["mentions"],
+        json!([
+            {"path": "d.py", "line": 2},
+            {"path": "docs/a.txt", "line": 2},
+            {"path": "e.py", "line": 1},
+            {"path": "z.md", "line": 1},
+            {"path": "z.md", "line": 3},
+        ])
+    );
+    // The text heads each list with its count and gives it whole.
+    let text = run(&h, &["rename", "fetch", "retrieve", "--dry-run"], 0).stdout;
+    assert!(
+        text.contains(
+            "not settled: 5\n\
+             \x20 aa.py  fetch  not committed, and not parsed for a syntax error\n\
+             \x20 c.py:1  retrieve  c.py:retrieve  not committed\n\
+             \x20 c.py:2  fetch  c.py:retrieve  not committed\n\
+             \x20 d.py:2  fetch  d.py:use  unresolved\n\
+             \x20 e.py:3  fetch  e.py:use  unresolved\n\
+             mentions: 5\n\
+             \x20 d.py:2\n\
+             \x20 docs/a.txt:2\n\
+             \x20 e.py:1\n\
+             \x20 z.md:1\n\
+             \x20 z.md:3\n\
+             files not read: 0\n\
+             dry run: a.py:fetch to retrieve, 3 places in 2 files; nothing written\n"
+        ),
+        "{text}"
+    );
 }
