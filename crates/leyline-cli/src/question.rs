@@ -3,11 +3,11 @@
 //! not settle. Asked of the working folder, each is answered from HEAD's table, with
 //! the definitions edited since that the answer cannot speak for.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use sorcerer_leyline_deps::{
-    DefId, Elsewhere as To, Lists, Places, Reach, Settled, Unsettled, config_of, reach, target,
-    users, uses, whole, without_ordinals,
+    DefId, Elsewhere as To, Lists, Places, Reach, Settled, Unsettled, config_of, reach, reached,
+    target, users, uses, whole, without_ordinals,
 };
 use sorcerer_leyline_history::{BlobId, CommitId, Error, defs_at, index_tree, semantic_diff};
 use sorcerer_leyline_lang::{
@@ -1013,48 +1013,6 @@ fn reach_between(tables: &[Places], a: Found, b: Found) -> (Reach, Vec<String>) 
     (reach(places, &from, &target(places, b.def)), Vec::new())
 }
 
-/// The definitions reached from the whole of `a`, as [`reach`] searches: an edge from a
-/// definition to each one a name of it is resolved to, but between two parts of one
-/// definition.
-fn reached(places: &Places, a: DefId) -> Vec<DefId> {
-    let address: Vec<String> = places
-        .defs
-        .iter()
-        .map(|d| without_ordinals(&d.address))
-        .collect();
-    let mut parts: BTreeMap<&str, u32> = BTreeMap::new();
-    for a in &address {
-        *parts.entry(a.as_str()).or_default() += 1;
-    }
-    let mut edges: Vec<Vec<DefId>> = vec![Vec::new(); places.defs.len()];
-    for name in &places.names {
-        if let Settled::Defs(ids) = &name.what {
-            let from = &address[name.def as usize];
-            let taken = |d: DefId| &address[d as usize] != from || parts[from.as_str()] == 1;
-            edges[name.def as usize].extend(ids.iter().copied().filter(|&d| taken(d)));
-        }
-    }
-    let mut seen = vec![false; places.defs.len()];
-    let mut queue: VecDeque<DefId> = VecDeque::new();
-    for d in whole(places, &target(places, a)) {
-        if !seen[d as usize] {
-            seen[d as usize] = true;
-            queue.push_back(d);
-        }
-    }
-    while let Some(d) = queue.pop_front() {
-        for &e in &edges[d as usize] {
-            if !seen[e as usize] {
-                seen[e as usize] = true;
-                queue.push_back(e);
-            }
-        }
-    }
-    (0..places.defs.len() as DefId)
-        .filter(|&d| seen[d as usize])
-        .collect()
-}
-
 /// The addresses of `chain` as `view` writes them, without ordinals, consecutive equal
 /// ones once.
 fn chain_addresses(places: &Places, chain: &[DefId], view: &View) -> Vec<String> {
@@ -1141,7 +1099,7 @@ fn reach_of(
         // For a `yes`, the definitions on the chain; for a `no`, those reached.
         let on_the_way = match (&r.chain, a.found) {
             (Some(chain), _) => chain.clone(),
-            (None, Some(fa)) => reached(places, fa.def),
+            (None, Some(fa)) => reached(places, &target(places, fa.def)),
             (None, None) => Vec::new(),
         };
         let mut edited = w.edited_of(

@@ -529,76 +529,22 @@ pub struct Reach {
 /// breadth-first from the definitions of the whole of `a`, neighbours in id order, and
 /// stops at the first of the whole of `b` reached by an edge.
 pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
-    // Each definition's address without ordinals, as a number, and how many definitions
-    // have each.
-    let mut numbers: BTreeMap<String, usize> = BTreeMap::new();
-    let mut parts: Vec<u32> = Vec::new();
-    let address: Vec<usize> = places
-        .defs
-        .iter()
-        .map(|def| {
-            let next = numbers.len();
-            let n = *numbers
-                .entry(without_ordinals(&def.address))
-                .or_insert(next);
-            if n == parts.len() {
-                parts.push(0);
-            }
-            parts[n] += 1;
-            n
-        })
-        .collect();
-    let mut edges: Vec<Vec<DefId>> = vec![Vec::new(); places.defs.len()];
-    for name in &places.names {
-        if let Settled::Defs(ids) = &name.what {
-            let from = address[name.def as usize];
-            let taken = |d: DefId| address[d as usize] != from || parts[from] == 1;
-            edges[name.def as usize].extend(ids.iter().copied().filter(|&d| taken(d)));
-        }
-    }
-    for to in &mut edges {
-        to.sort_unstable();
-        to.dedup();
-    }
-    // Whether each definition was reached, and the one it was reached from, none for
-    // `a`'s own.
-    let mut seen = vec![false; places.defs.len()];
-    let mut from: Vec<Option<DefId>> = vec![None; places.defs.len()];
     let ends = whole(places, b);
     let is_end = marks(places, &ends);
-    let mut queue = VecDeque::new();
-    for d in whole(places, a) {
-        if !seen[d as usize] {
-            seen[d as usize] = true;
-            queue.push_back(d);
-        }
-    }
-    let mut reached = queue.len() as u32;
-    while let Some(d) = queue.pop_front() {
-        for &e in &edges[d as usize] {
-            if is_end[e as usize] {
-                let mut chain = vec![e, d];
-                while let Some(back) = from[chain[chain.len() - 1] as usize] {
-                    chain.push(back);
-                }
-                chain.reverse();
-                reached += u32::from(!seen[e as usize]);
-                return Reach {
-                    chain: Some(chain),
-                    reached,
-                    unsettled: 0,
-                    named: Vec::new(),
-                    files_not_read: 0,
-                    complete: true,
-                };
-            }
-            if !seen[e as usize] {
-                seen[e as usize] = true;
-                from[e as usize] = Some(d);
-                reached += 1;
-                queue.push_back(e);
-            }
-        }
+    let Search {
+        seen,
+        reached,
+        chain,
+    } = search(places, a, &is_end);
+    if let Some(chain) = chain {
+        return Reach {
+            chain: Some(chain),
+            reached,
+            unsettled: 0,
+            named: Vec::new(),
+            files_not_read: 0,
+            complete: true,
+        };
     }
     let on_the_way = |n: usize| seen[places.names[n].def as usize];
     let why = |n: usize| match Kind::of(&places.names[n].what) {
@@ -640,5 +586,104 @@ pub fn reach(places: &Places, a: &[DefId], b: &[DefId]) -> Reach {
         named,
         files_not_read,
         complete: unsettled == 0 && files_not_read == 0,
+    }
+}
+
+/// The definitions reached from the whole of `a` ([`whole`]), as [`reach`] searches with
+/// no end: every one, in id order.
+pub fn reached(places: &Places, a: &[DefId]) -> Vec<DefId> {
+    let seen = search(places, a, &vec![false; places.defs.len()]).seen;
+    (0..places.defs.len() as DefId)
+        .filter(|&d| seen[d as usize])
+        .collect()
+}
+
+/// What [`search`] found.
+struct Search {
+    /// Whether each definition was reached.
+    seen: Vec<bool>,
+    /// How many were reached: every one without a chain; with one, those reached when
+    /// it was found, its end included.
+    reached: u32,
+    /// A shortest chain to a definition marked in `is_end`, when one is reached by an
+    /// edge.
+    chain: Option<Vec<DefId>>,
+}
+
+/// The search of [`reach`] from the whole of `a`: breadth-first, neighbours in id order,
+/// stopping at the first definition marked in `is_end` reached by an edge. An edge goes
+/// from a definition to every definition a name of it is resolved to, except between
+/// the parts of a definition written more than once.
+fn search(places: &Places, a: &[DefId], is_end: &[bool]) -> Search {
+    // Each definition's address without ordinals, as a number, and how many definitions
+    // have each.
+    let mut numbers: BTreeMap<String, usize> = BTreeMap::new();
+    let mut parts: Vec<u32> = Vec::new();
+    let address: Vec<usize> = places
+        .defs
+        .iter()
+        .map(|def| {
+            let next = numbers.len();
+            let n = *numbers
+                .entry(without_ordinals(&def.address))
+                .or_insert(next);
+            if n == parts.len() {
+                parts.push(0);
+            }
+            parts[n] += 1;
+            n
+        })
+        .collect();
+    let mut edges: Vec<Vec<DefId>> = vec![Vec::new(); places.defs.len()];
+    for name in &places.names {
+        if let Settled::Defs(ids) = &name.what {
+            let from = address[name.def as usize];
+            let taken = |d: DefId| address[d as usize] != from || parts[from] == 1;
+            edges[name.def as usize].extend(ids.iter().copied().filter(|&d| taken(d)));
+        }
+    }
+    for to in &mut edges {
+        to.sort_unstable();
+        to.dedup();
+    }
+    // Whether each definition was reached, and the one it was reached from, none for
+    // `a`'s own.
+    let mut seen = vec![false; places.defs.len()];
+    let mut from: Vec<Option<DefId>> = vec![None; places.defs.len()];
+    let mut queue = VecDeque::new();
+    for d in whole(places, a) {
+        if !seen[d as usize] {
+            seen[d as usize] = true;
+            queue.push_back(d);
+        }
+    }
+    let mut reached = queue.len() as u32;
+    while let Some(d) = queue.pop_front() {
+        for &e in &edges[d as usize] {
+            if is_end[e as usize] {
+                let mut chain = vec![e, d];
+                while let Some(back) = from[chain[chain.len() - 1] as usize] {
+                    chain.push(back);
+                }
+                chain.reverse();
+                reached += u32::from(!seen[e as usize]);
+                return Search {
+                    seen,
+                    reached,
+                    chain: Some(chain),
+                };
+            }
+            if !seen[e as usize] {
+                seen[e as usize] = true;
+                from[e as usize] = Some(d);
+                reached += 1;
+                queue.push_back(e);
+            }
+        }
+    }
+    Search {
+        seen,
+        reached,
+        chain: None,
     }
 }
