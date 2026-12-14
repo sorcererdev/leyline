@@ -15,7 +15,7 @@ use std::cell::Cell;
 
 use sorcerer_leyline_store::{LineageId, LineageStore, Store};
 
-use crate::{CommitId, DefAt, Error, Options, Repo, params};
+use crate::{CommitId, CommitInfo, DefAt, Error, Options, Repo, params};
 
 pub(crate) use lookup::check_state;
 pub use lookup::{events_at, file_lineages, lineages_at, names_at};
@@ -138,16 +138,25 @@ pub fn index_history<S: Store + LineageStore>(
         store.clear_lineages()?;
     }
     let walk = repo.walk(tips)?;
+    // The working folder, when it is a tip, is walked last and is not a commit of the
+    // repository: it is processed and held, but not counted.
+    let folder_in_walk = walk
+        .iter()
+        .filter(|c| repo.folder_of(&c.id).is_some())
+        .count();
     let mut summary = HistorySummary {
-        commits: walk.len() as u32,
+        commits: (walk.len() - folder_in_walk) as u32,
         shallow: walk.iter().any(|c| c.missing_parents),
         rebuilt,
         ..HistorySummary::default()
     };
     let mut graph = lookup::Graph::default();
     for info in &walk {
+        let is_folder = repo.folder_of(&info.id).is_some();
         if store.has_commit(&info.id.0)? {
-            summary.already_done += 1;
+            if !is_folder {
+                summary.already_done += 1;
+            }
             continue;
         }
         let done = commit::process(repo, &*store, &mut graph, info, options)?;
@@ -156,8 +165,48 @@ pub fn index_history<S: Store + LineageStore>(
             store.put_blob_defs(&done.cache)?;
         }
         store.put_commit(&done.record)?;
-        summary.processed += 1;
-        summary.events += done.record.events.len() as u32;
+        if !is_folder {
+            summary.processed += 1;
+            summary.events += done.record.events.len() as u32;
+        }
     }
     Ok(summary)
+}
+
+/// Runs, for the working folder attached to `repo`, the one step that processes it as
+/// a commit on top of its base, and holds the record (the store must keep it
+/// unwritten). It does so only when the base's record is stored under the parameters
+/// of `options`; then it reads the store and writes nothing but definitions cached by
+/// content. It never clears a lineage, changes the recorded parameters, walks history
+/// or puts a commit into the file. Says whether the folder's record is now held.
+pub fn index_folder_step<S: Store + LineageStore>(
+    repo: &Repo,
+    store: &mut S,
+    options: &Options,
+) -> Result<bool, Error> {
+    let Some(folder) = repo.folder() else {
+        return Ok(false);
+    };
+    if store.has_commit(&folder.id.0)? {
+        return Ok(true);
+    }
+    if store.recorded_params()? != Some(lineage_params(options))
+        || !store.has_commit(&folder.base.0)?
+    {
+        return Ok(false);
+    }
+    let info = CommitInfo {
+        id: folder.id.clone(),
+        parents: vec![folder.base.clone()],
+        author_time: 0,
+        missing_parents: false,
+    };
+    let mut graph = lookup::Graph::default();
+    let done = commit::process(repo, &*store, &mut graph, &info, options)?;
+    count_parses(done.parses);
+    if !done.cache.is_empty() {
+        store.put_blob_defs(&done.cache)?;
+    }
+    store.put_commit(&done.record)?;
+    Ok(true)
 }

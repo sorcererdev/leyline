@@ -128,6 +128,10 @@ fn through_section(out: &mut String, t: &Through, all: bool) {
 const WITHOUT_LINE: &str =
     "Without the dependency half (--no-deps): changes through a dependency are not looked for.\n";
 
+/// Why the dependency half is skipped in a diff that has the working folder as its second
+/// end, when `--no-deps` was not given.
+const NOT_LOOKED_FOR: &str = "not looked for in the working folder";
+
 /// The first line of a diff that has the working folder as its second end.
 const FOLDER_LINE: &str =
     "Changes through a dependency are not looked for in the working folder.\n";
@@ -514,15 +518,22 @@ pub fn run(
     let env = &*env;
     // The dependency half is not asked of the working folder: it answers as `--no-deps`.
     let at_folder = env.repo.folder().is_some();
+    // Whether the dependency half was not asked by the folder, not by `--no-deps`.
+    let not_asked_here = at_folder && deps.is_some();
     let deps = if at_folder { None } else { deps };
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[from.clone(), to.clone()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
     let ends = ends(env, (&from, a), (&to, b), &d, deps)?;
-    let languages: Vec<DepLanguageJson> = ends
+    let mut languages: Vec<DepLanguageJson> = ends
         .iter()
         .map(|(language, both)| diff_language_json(language, both))
         .collect();
+    if not_asked_here {
+        for entry in languages.iter_mut().filter(|e| e.status == "skipped") {
+            entry.reason = Some(NOT_LOOKED_FOR.to_string());
+        }
+    }
     let through = through(&ends, &d);
     if !as_json {
         let first = match deps {

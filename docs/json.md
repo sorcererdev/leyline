@@ -1050,7 +1050,7 @@ file is not covered by the dependency half`. After `complete` the first of these
 parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
 is not complete with every place settled starts with the first of these instead.
 
-## `leyline changed [A B [PATH]]`, `leyline changes TARGET [--since REV]`, `leyline origin TARGET`, `leyline copies TARGET`
+## `leyline changed [A B|WORKTREE [PATH]]`, `leyline changes TARGET [--since REV] [--at REV|WORKTREE]`, `leyline origin TARGET [--at REV|WORKTREE]`, `leyline copies TARGET [--at REV|WORKTREE]`
 
 `changes`, `origin` and `copies` also take `[--at REV|WORKTREE]`, and all four `[--json]`. `changed` with no revision is `changed HEAD WORKTREE`; with one it is an error (exit code 2). These
 are the history questions: each writes the answer in the shape above, from what `diff`,
@@ -1226,7 +1226,9 @@ Where it is accepted, and what the command does there:
   and as the second revision of `changed` and `diff`. `changed` with no revision is
   `changed HEAD WORKTREE`, and its `target` is `HEAD..WORKTREE`.
 - `defs` reads the folder's definitions, and `show` gives the lineage when HEAD's
-  history is stored (`null` when it is not): it does not index history. `dupes`,
+  history is stored under the options in force (`null` when it is not, or when it is
+  stored under others): it never indexes history, clears a stored lineage or changes
+  what is stored. `dupes`,
   `lineage`, `changes`, `origin`, `copies`, `changed` and `diff` index HEAD's history as
   they do for a commit, then run for the folder the step that processes a commit with
   one parent (HEAD), in memory.
@@ -1237,7 +1239,11 @@ Where it is accepted, and what the command does there:
 - `diff A WORKTREE` answers as with `--no-deps`: it does not look for changes through a
   dependency, and its text begins with the line `Changes through a dependency are not
   looked for in the working folder.`. Its lists are those `diff` gives on a commit of
-  the same content with `--no-deps`.
+  the same content with `--no-deps`. In its JSON and text, each language's
+  `dependency_half` entry has the status `skipped` and the reason `not looked for in the
+  working folder`; when `--no-deps` is also given the reason stays `--no-deps was given`.
+- The line `indexed history: N commits (...)` on stderr counts the commits of the
+  repository only: the folder's step is neither counted nor stored.
 - It is refused, exit code 1, with `leyline: WORKTREE can be read with --at, or as the
   second revision of changed and diff`, as the first revision of `changed` and `diff`,
   as `--since` of `changes`, and by `index`.
@@ -1254,7 +1260,9 @@ In every answer about the folder:
   lists are sorted. An answer about a commit has none of the three, and is what it was
   without the folder;
 - an answer that has `complete` is not complete when `held` or `broken` is not empty;
-  its status line says how many files of each;
+  its status line adds, after the parts it has, `N file(s) of the working folder held at
+  HEAD's reading` (`1 file of the working folder held at HEAD's reading`, `3 files of ...`)
+  and `N file(s) of the working folder not read`, each once, held first;
 - in `lineage`, `changes` and `origin`, what the folder did to the definition is the
   last step: its `commit` is `WORKTREE` and its `time` is `null`. In text, `not
   committed` stands where the commit and the date stand.

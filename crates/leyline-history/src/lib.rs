@@ -18,7 +18,7 @@ pub use folder::Folder;
 pub use ignore::IgnoreSet;
 pub use lineage::{
     HistorySummary, Tracked, copy_work_on_this_thread, events_at, file_lineages,
-    history_parses_on_this_thread, index_history, lineages_at, names_at,
+    history_parses_on_this_thread, index_folder_step, index_history, lineages_at, names_at,
     tree_listings_on_this_thread,
 };
 pub use matching::{

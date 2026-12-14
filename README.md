@@ -452,7 +452,7 @@ what each command does with it.
 
 ```console
 $ leyline changed
-indexed history: 2 commits (2 processed, 0 already done), 3 events
+indexed history: 1 commits (1 processed, 0 already done), 2 events
 moved  src/billing/commands.py:void_invoice (was src/billing/commands.py:cancel_invoice)
 complete
 ```

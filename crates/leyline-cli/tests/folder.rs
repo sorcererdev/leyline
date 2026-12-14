@@ -65,6 +65,10 @@ impl World {
     }
 
     fn command(&self, store: &Path, env: &[(&str, OsString)]) -> Command {
+        self.command_in(self.r.path(), store, env)
+    }
+
+    fn command_in(&self, dir: &Path, store: &Path, env: &[(&str, OsString)]) -> Command {
         let mut cmd = Command::cargo_bin("leyline").unwrap();
         let home = home();
         cmd.env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
@@ -77,7 +81,7 @@ impl World {
         for (name, value) in env {
             cmd.env(name, value);
         }
-        cmd.arg("-C").arg(self.r.path()).arg("--store").arg(store);
+        cmd.arg("-C").arg(dir).arg("--store").arg(store);
         cmd
     }
 
@@ -364,6 +368,33 @@ fn diff_at_the_folder_asks_no_dependency_half() {
     assert!(!tools.path().join("runs.log").exists());
     assert_eq!(at_folder["to"], "WORKTREE");
     assert_eq!(at_folder["base"], Value::String(w.head()));
+    let reasons = |v: &Value| -> Vec<String> {
+        v["dependency_half"]["languages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["reason"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        reasons(&at_folder),
+        ["not looked for in the working folder"]
+    );
+    assert!(
+        text.contains("python: not looked for in the working folder"),
+        "{text}"
+    );
+    // `--no-deps` given on top of the folder keeps its own reason.
+    let both: Value = serde_json::from_str(
+        &w.run_with(
+            &["diff", "HEAD", "WORKTREE", "--no-deps", "--json"],
+            0,
+            &env,
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(reasons(&both), ["--no-deps was given"]);
 
     w.r.commit("three");
     let committed = w.json(&["diff", "HEAD~1", "HEAD", "--no-deps"]);
@@ -528,6 +559,17 @@ fn a_question_about_the_folder_writes_nothing_into_it() {
         .assert()
         .success();
     assert_eq!(state(&w), before);
+    // That store never had a row for the folder either.
+    let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
+        .iter()
+        .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
+        .collect();
+    let store = SqliteStore::open(&fresh.path().join("f.db"), &languages).unwrap();
+    use sorcerer_leyline_store::LineageStore;
+    let repo = Repo::discover(w.r.path()).unwrap();
+    let head = repo.resolve("HEAD").unwrap();
+    let id = Folder::read(&repo, &head, &Options::default()).unwrap().id;
+    assert!(!store.has_commit(&id.0).unwrap());
 }
 
 #[test]
@@ -572,4 +614,103 @@ fn the_readme_changed_example_is_real_output() {
         readme.contains(&block),
         "README is stale; real output:\n{block}"
     );
+}
+
+#[test]
+fn show_at_the_folder_never_rewrites_the_store() {
+    let w = world();
+    w.run(&["index"]);
+    let commits = |w: &World| w.r.git(&["rev-list", "--count", "HEAD"]);
+    assert_eq!(commits(&w), "2");
+    w.edit_the_folder();
+    let ignore = w.dir.path().join("ignore");
+    std::fs::write(&ignore, "e.py\n").unwrap();
+    let ignore = ignore.to_str().unwrap();
+    let out = w.run(&[
+        "--ignore-file",
+        ignore,
+        "show",
+        "a.py:edit_me",
+        "--at",
+        "WORKTREE",
+        "--json",
+    ]);
+    let shown: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert!(shown["lineage"].is_null(), "{shown}");
+    assert!(!out.stderr.contains("indexed history"), "{}", out.stderr);
+    // The history is still stored, under the original options.
+    let again = w.run(&["lineage", "a.py:edit_me", "--json"]);
+    assert!(
+        again
+            .stderr
+            .contains("2 commits (0 processed, 2 already done)"),
+        "{}",
+        again.stderr
+    );
+    // And under the same options, `show` at the folder says nothing of indexing.
+    let same = w.run(&["show", "a.py:edit_me", "--at", "WORKTREE", "--json"]);
+    assert!(!same.stderr.contains("indexed history"), "{}", same.stderr);
+    let shown: Value = serde_json::from_str(&same.stdout).unwrap();
+    assert!(shown["lineage"].is_string());
+    assert!(!w.folder_has_a_row());
+}
+
+#[test]
+fn the_indexed_history_line_counts_commits_of_the_repository_only() {
+    let w = world();
+    w.edit_the_folder();
+    let first = w.run(&["changed"]);
+    assert!(
+        first
+            .stderr
+            .contains("indexed history: 2 commits (2 processed, 0 already done), "),
+        "{}",
+        first.stderr
+    );
+    let again = w.run(&["changed"]);
+    assert!(
+        again
+            .stderr
+            .contains("indexed history: 2 commits (0 processed, 2 already done), 0 events"),
+        "{}",
+        again.stderr
+    );
+}
+
+#[test]
+fn a_bare_repository_and_a_sparse_checkout_are_refused() {
+    let w = world();
+    // A bare clone.
+    let bare = w.dir.path().join("bare.git");
+    w.r.git(&["clone", "--quiet", "--bare", ".", bare.to_str().unwrap()]);
+    let mut cmd = w.command_in(&bare, &w.dir.path().join("b.db"), &[]);
+    let out = cmd
+        .args(["defs", "--at", "WORKTREE"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "leyline: the repository has no working folder\n"
+    );
+    // Sparse checkout switched on.
+    w.r.git(&["config", "core.sparseCheckout", "true"]);
+    let out = w.fails(&["defs", "--at", "WORKTREE"], 1);
+    assert_eq!(out.stdout, "");
+    assert!(
+        out.stderr.starts_with("leyline: ") && out.stderr.contains("sparse"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_new_broken_file_is_said_once_in_the_status_line() {
+    let w = world();
+    w.r.write("z.py", "def broken(:\n    return (1\n");
+    let text = w.run(&["changed"]).stdout;
+    let last = text.lines().last().unwrap();
+    assert_eq!(last, "1 file of the working folder not read", "{text}");
 }

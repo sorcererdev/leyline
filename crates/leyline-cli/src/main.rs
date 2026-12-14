@@ -23,10 +23,10 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
 use sorcerer_leyline_history::{
-    CommitId, DefAt, Error, Folder, IgnoreSet, IndexSummary, Options, Repo, defs_at, index_history,
-    index_tree, lineages_at,
+    CommitId, DefAt, Error, Folder, IgnoreSet, IndexSummary, Options, Repo, defs_at,
+    index_folder_step, index_tree, lineages_at,
 };
-use sorcerer_leyline_store::{LineageId, LineageStore, Oid, SqliteDepsStore, SqliteStore};
+use sorcerer_leyline_store::{LineageId, Oid, SqliteDepsStore, SqliteStore};
 
 #[derive(Parser)]
 #[command(
@@ -571,19 +571,10 @@ fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
         summary.skipped_ignored,
     );
     let defs = defs_at(&env.repo, &store, &commit, &env.options)?;
-    // The folder's step is run when, and only when, HEAD's history is stored.
-    if with_lineages
-        && env
-            .repo
-            .folder()
-            .is_some_and(|f| store.has_commit(&f.base.0).unwrap_or(false))
-    {
-        index_history(
-            &env.repo,
-            &mut store,
-            std::slice::from_ref(&commit),
-            &env.options,
-        )?;
+    // The folder's step alone, and only when HEAD's record is stored under the options in
+    // force: `show` never indexes history, at a commit or at the folder.
+    if with_lineages {
+        index_folder_step(&env.repo, &mut store, &env.options)?;
     }
     let lineages = if with_lineages {
         match lineages_at(&env.repo, &store, &commit, &env.options) {

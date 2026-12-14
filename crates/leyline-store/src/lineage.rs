@@ -134,6 +134,11 @@ pub trait LineageStore {
     /// The parameters lineages were computed under. A store holding lineages computed
     /// under different parameters has them cleared (the blob cache is kept).
     fn begin_lineages(&mut self, params: &[u8; 32]) -> Result<(), StoreError>;
+    /// The parameters the stored lineages were computed under, if any are recorded and
+    /// the store can say. Reads only; a store that cannot say answers `None`.
+    fn recorded_params(&self) -> Result<Option<[u8; 32]>, StoreError> {
+        Ok(None)
+    }
     fn has_commit(&self, commit: &Oid) -> Result<bool, StoreError>;
     /// Writes the record in one transaction. Writing a commit that is present is a no-op.
     fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError>;

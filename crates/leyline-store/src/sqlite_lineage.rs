@@ -236,6 +236,17 @@ impl LineageStore for SqliteStore {
         Ok(())
     }
 
+    fn recorded_params(&self) -> Result<Option<[u8; 32]>, StoreError> {
+        let recorded: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [PARAMS_KEY], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(read_err)?;
+        Ok(recorded.and_then(|v| <[u8; 32]>::try_from(v.as_slice()).ok()))
+    }
+
     fn has_commit(&self, commit: &Oid) -> Result<bool, StoreError> {
         if self.held(commit).is_some() {
             return Ok(true);

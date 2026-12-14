@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::Once;
 
 use sorcerer_leyline_history::{
-    CommitId, Folder, IgnoreSet, Options, Repo, events_at, index_history, lineages_at,
-    semantic_diff,
+    CommitId, Folder, IgnoreSet, Options, Repo, events_at, index_folder_step, index_history,
+    lineages_at, semantic_diff,
 };
 use sorcerer_leyline_store::{Event, EventKind, LineageId, LineageStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
@@ -309,4 +309,45 @@ fn a_held_file_changes_nothing() {
         held_defs(&repo, &store, &fid),
         held_defs(&repo, &store, &base)
     );
+}
+
+#[test]
+fn the_folder_step_alone_runs_only_on_a_stored_base_under_the_same_parameters() {
+    let w = world();
+    folder_on_c1(&w);
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, fid) = with_folder(&w);
+    let plain = Repo::discover(w.r.path()).unwrap();
+    let options = Options::default();
+
+    // Nothing stored: nothing is run, and nothing is held.
+    let mut a = open(&dir, "a.db");
+    a.keep_unwritten(&fid.0);
+    assert!(!index_folder_step(&repo, &mut a, &options).unwrap());
+    assert!(!a.has_commit(&fid.0).unwrap());
+
+    // The base stored: the folder's step is run, and equals the full run's.
+    let summary = index_history(&plain, &mut a, std::slice::from_ref(&w.c0), &options).unwrap();
+    assert!(index_folder_step(&repo, &mut a, &options).unwrap());
+    let mut b = open(&dir, "b.db");
+    b.keep_unwritten(&fid.0);
+    let full = index_history(&repo, &mut b, std::slice::from_ref(&fid), &options).unwrap();
+    assert_eq!(held_defs(&repo, &a, &fid), held_defs(&repo, &b, &fid));
+    // The folder is not counted among the commits.
+    assert_eq!(full.commits, summary.commits);
+    assert_eq!(full.processed, summary.processed);
+    assert_eq!(full.events, summary.events);
+    drop((a, b));
+
+    // Other parameters: refused, and the store is left as it was.
+    let other = Options {
+        ignore: IgnoreSet::parse("e.py\n").unwrap(),
+        ..Options::default()
+    };
+    let mut c = open(&dir, "a.db");
+    c.keep_unwritten(&fid.0);
+    assert!(!index_folder_step(&repo, &mut c, &other).unwrap());
+    assert!(!c.has_commit(&fid.0).unwrap());
+    assert!(c.has_commit(&w.c0.0).unwrap());
+    assert!(c.recorded_params().unwrap().is_some());
 }
