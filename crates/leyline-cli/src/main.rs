@@ -635,8 +635,9 @@ fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
     })
 }
 
-fn run(cli: Cli) -> Result<String, Failure> {
-    match &cli.command {
+/// The command's output and its exit status.
+fn run(cli: Cli) -> Result<(String, u8), Failure> {
+    let out = match &cli.command {
         // Before anything looks for a repository: `setup` runs anywhere.
         Command::Setup => setup::run(),
         Command::Defs { path, at, json } => {
@@ -743,31 +744,27 @@ fn run(cli: Cli) -> Result<String, Failure> {
             new,
             dry_run,
             json,
-        } => {
-            if !dry_run {
-                return Err(rename::writes_nothing_yet());
-            }
-            rename::run(&Env::new(&cli)?, target, new, *json)
-        }
+        } => return rename::run(&Env::new(&cli)?, target, new, *dry_run, *json),
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&cli))?;
             doctor::run(&repo, &store_path(&cli, &repo), *json)
         }
-    }
+    };
+    out.map(|out| (out, 0))
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
-        Ok(out) => {
+        Ok((out, code)) => {
             let mut stdout = std::io::stdout().lock();
             match stdout
                 .write_all(out.as_bytes())
                 .and_then(|()| stdout.flush())
             {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(()) => ExitCode::from(code),
                 // A reader that stops early (`| head -1`) is not an error worth a message.
-                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::from(code),
                 Err(e) => {
                     eprintln!(
                         "{}",

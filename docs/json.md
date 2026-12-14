@@ -1208,6 +1208,131 @@ guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files 
 read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
 step guessed starts with the first of these.
 
+## `leyline rename TARGET NEW [--dry-run] --json`
+
+**This command writes in the working folder**, the one command that does. It renames
+the definition `TARGET` to `NEW` and every reference to it that `HEAD`'s index settled,
+and lists what was not updated. `--dry-run` says what it would do and writes nothing;
+`--json` writes the answer below in place of the text.
+
+`TARGET` is an address or a name, found among `HEAD`'s definitions as `users` finds
+its target (none or several exit with code 2 and `show`'s messages); every definition
+with that address is one target. A function, a class, a constant or a method is
+renamed; a method together with what it overrides and what overrides it. The edits are
+taken from `HEAD`'s dependency half, which is needed as for `users`: the indexer runs
+when nothing is stored, and the half is then stored in the dependency file. No history
+is indexed and nothing is written into the lineage store.
+
+The rename is refused (exit code 1, a message, nothing written) when it cannot be made
+safely: among other reasons, when a file to be edited differs from `HEAD` in the
+working folder or is missing from it, when `NEW` is not an identifier or would take the
+place of another name, or when the family of a method cannot be worked out. Before
+anything is written, two checks run on `HEAD`'s files with the edits laid over them:
+the edited text is read back by the engine's matcher, and the indexer runs on the
+edited tree, whose index and graph must say what `HEAD`'s said, carried through the
+edits. A check that fails exits with code 1, naming the places that failed, and nothing
+is written.
+
+When both checks pass, and without `--dry-run`, each file that holds an edit is
+written, all or none. Each is read again just before and must still be the bytes of
+`HEAD` the edits were made from: a file changed since stops the write, naming it. Each
+new content goes to a temporary file in the same directory, with the file's mode, and
+when all are written each is moved into place. If a move fails, the files already moved
+are put back, and the message says which file failed and why, and that the others were
+put back or which could not be. A path is never written through a symbolic link,
+neither the file nor a directory on the way to it. A file with several hard links is
+replaced by a new file under its name, and its other links keep the old content. No
+temporary file is left. **It never touches** the index of git (nothing is staged),
+commits, or any file that holds no edit. Since only files that were as committed are
+written, `git restore` of those files undoes the rename.
+
+```json
+{
+  "target": "billing/totals.py:net_total",
+  "new": "total_due",
+  "family": [],
+  "edits": [
+    { "address": "billing/report.py", "places": 1 },
+    { "address": "billing/report.py:summary", "places": 1 }
+  ],
+  "files": [
+    { "path": "billing/report.py", "places": 2 }
+  ],
+  "exports": [],
+  "not_settled": [
+    { "path": "billing/service.py", "line": 5, "definition": "billing/service.py:close_invoice",
+      "text": "net_total", "reason": "unresolved" }
+  ],
+  "mentions": [ { "path": "docs/billing.md", "line": 3 } ],
+  "files_not_read": [],
+  "read_as_changed": ["billing/service.py:close_invoice"],
+  "written": true
+}
+```
+
+Every address is written without `#<digits>`. Every list is sorted by path, then by
+line, and holds each item once; the same tree and the same request give the same bytes.
+
+- `target`: the target's address. `new`: the new name.
+- `family`: the address of each member of a method's family, sorted; `[]` when the
+  target is no method.
+- `edits`: one item for each definition that holds an edit, by `address`, with how many
+  `places` it holds. An edit belongs to the innermost definition that holds it; one at
+  a module's top level, to the module.
+- `files`: one item for each file that holds an edit, by `path`, with its `places`.
+- `exports`: each entry of an export list (for Python, `__all__`) that is an edit, with
+  its `path` and `line` (from 1).
+- `not_settled`, the first list of what was not updated: the places that write the old
+  name, or, in uncommitted work, the old or the new name, and were not updated. Each
+  item has `path`, `line` (from 1), `definition` (the address of the definition that
+  holds the place), `text` (the name as written) and `reason`; a file listed whole has
+  no `line` and no `definition`. `reason` is one of:
+  - `unresolved`, `turned away`, `no definition read`, `on no name` or `file not
+    covered`: a place `users` could not settle, with the reason `users` gives;
+  - `the index gives the target here, under another text`: the index puts the target
+    on a place whose text is not the old name, or on part of a longer name;
+  - `the index gives the target here; the engine reads another definition`;
+  - `not committed`: a name in a file of the language that holds no edit and differs
+    from `HEAD`, or is new, in the working folder;
+  - `not committed, and not parsed for a syntax error`: such a file, listed whole, that
+    a syntax error keeps from being read and that holds the old or the new name.
+- `mentions`, the second list: each line that holds the old name as a whole word that
+  is no identifier: in strings and comments of the language's files, and anywhere in
+  the other text files of `HEAD`'s tree (documents, configuration). Each item has
+  `path` and `line`.
+- `files_not_read`, the third list: the files that were not read, each with `path` and
+  `reason`, one of:
+  - `over the size limit of 1048576 bytes`;
+  - `ignored`: a file of the language that the ignore file leaves out;
+  - `a symbolic link, or a path that is not UTF-8`;
+  - `the indexer did not analyse it: WHY`, with the indexer's reason;
+  - `an occurrence of the target, in a file that is not read` (a stub, say).
+- `read_as_changed`: the addresses, sorted, of the users the read-back reads as changed
+  in their body because they also write a name of the old spelling that was not
+  settled, or already wrote the new name. It is none of the three lists.
+- `written`: `true` when the files were written; always `false` with `--dry-run`.
+
+The text output gives the members of the family under `family:`, when there are any;
+each definition that holds edits, `ADDRESS  N`; `files:` and each file, `PATH  N`;
+`exports:` and each entry, `PATH:LINE`, when there are any; then each list headed by
+its count: `not settled: N` with items `PATH:LINE  TEXT  DEFINITION  REASON`, `mentions:
+N` with items `PATH:LINE`, `files not read: N` with items `PATH  REASON`; then `read as
+changed: N` and its addresses, when there are any. Each item is two spaces in. The last
+line is `renamed ADDRESS to NEW, N places in M files` after a write, and `dry run:
+ADDRESS to NEW, N places in M files; nothing written` with `--dry-run`.
+
+On stderr, beside the indexer's progress, one line gives the time of the checks that
+ran, pass or fail: `checks: read back N s, indexed again N s`, or `checks: read back N
+s` when the read-back failed and the indexer did not run. It is not in the answer, so
+that one request gives the same bytes each time.
+
+Exit codes: 0, written and the three lists empty; 3, written and a list not empty
+(`exports` and `read_as_changed` are not lists of what was not updated); 1, refused, a
+check failed or the write did not happen, with nothing written, and, as for `users`,
+when the indexer is not installed or the half cannot be had; 2, a target that is not
+one definition, one in a language with no indexer, or wrong usage. `--dry-run` exits
+with the code the same run without it would give, 0 or 3, and writes nothing.
+
 ## The working folder
 
 `WORKTREE`, written where a revision is written, names the working folder: the files as
@@ -1471,11 +1596,15 @@ Every command takes these, before or after its name:
 ## Exit codes
 
 - 0: success.
-- 1: an error: one line on stderr, prefixed `leyline: `.
-- 2: `show`, `lineage`, `users`, `uses`, `reach`, `changes`, `origin` or `copies`
-  matched no definition or several, or the arguments could not be parsed. The messages
+- 1: an error: one line on stderr, prefixed `leyline: `. A check of `rename` that
+  failed writes its places on the lines after, two spaces in.
+- 2: `show`, `lineage`, `users`, `uses`, `reach`, `changes`, `origin`, `copies` or
+  `rename` matched no definition or several, or the arguments could not be parsed. The messages
   these commands write for no match or several are not prefixed and may be several lines
-  (the candidates, one per line); argument errors are clap's usual usage text. `users`, `uses` and `reach` also exit
+  (the candidates, one per line); argument errors are clap's usual usage text. `users`, `uses`, `reach` and `rename` also exit
   with code 2 for a target in a language with no indexer, `users` for a module and for a
   `PATH` that matches no file read, each with one line prefixed `leyline: `; so does
   `changed` for a `PATH` that matches no file read at either revision.
+- 3: `rename` wrote the files, or with `--dry-run` would have, and one of its three
+  lists of what was not updated (`not_settled`, `mentions`, `files_not_read`) is not
+  empty. The answer is written on stdout as for 0.

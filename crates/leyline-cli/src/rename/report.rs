@@ -1,6 +1,7 @@
-//! What a rename's dry run says (structural rename design, decision 8): the family, the
-//! edits by definition and by file, the export-list entries edited, the three lists of
-//! what was not updated, and the users that read as changed, in JSON and in text.
+//! What a rename says (structural rename design, decision 8): the family, the edits by
+//! definition and by file, the export-list entries edited, the three lists of what was
+//! not updated, the users that read as changed and whether the files were written, in
+//! JSON and in text.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,9 +13,9 @@ use super::edits::{Edit, EditKind, Tree};
 use super::lists::{Lists, Mention, NotRead, NotSettled};
 use crate::render::clean;
 
-/// What the dry run says, in this order.
+/// What a rename says, in this order.
 #[derive(Serialize)]
-pub struct DryRun {
+pub struct Report {
     /// The target's address, without ordinals.
     target: String,
     new: String,
@@ -36,8 +37,23 @@ pub struct DryRun {
     /// The addresses, sorted, of the users that read as changed under the read-back's
     /// first exception.
     read_as_changed: Vec<String>,
-    /// Whether anything was written: never, in a dry run.
+    /// Whether the files were written: never, in a dry run.
     written: bool,
+}
+
+impl Report {
+    /// Whether one of the three lists of what was not updated holds an item.
+    pub fn a_list_is_not_empty(&self) -> bool {
+        !(self.not_settled.is_empty() && self.mentions.is_empty() && self.files_not_read.is_empty())
+    }
+
+    /// The same report, saying that the files were written.
+    pub fn written(self) -> Report {
+        Report {
+            written: true,
+            ..self
+        }
+    }
 }
 
 /// A definition that holds edits, and how many.
@@ -61,8 +77,8 @@ struct ExportAt {
     line: u32,
 }
 
-/// What the dry run of `edits` says, with `lists` and the users that `read_as_changed`.
-/// An edit belongs to the innermost definition that holds
+/// What the rename of `edits` says, with `lists` and the users that `read_as_changed`,
+/// before anything is written. An edit belongs to the innermost definition that holds
 /// it; one at a module's top level that no definition holds, to the module.
 pub fn dry_run(
     tree: &Tree,
@@ -72,7 +88,7 @@ pub fn dry_run(
     edits: &[Edit],
     lists: Lists,
     read_as_changed: Vec<String>,
-) -> DryRun {
+) -> Report {
     let file_of: BTreeMap<&str, usize> = tree
         .deps
         .files
@@ -104,7 +120,7 @@ pub fn dry_run(
         .iter()
         .map(|&d| without_ordinals(&tree.deps.graph.defs[d as usize].address))
         .collect();
-    DryRun {
+    Report {
         target,
         new: new.to_string(),
         family: members.into_iter().collect(),
@@ -128,11 +144,12 @@ pub fn dry_run(
     }
 }
 
-/// The dry run in text: the members of the family, when there are any; each definition
+/// The report in text: the members of the family, when there are any; each definition
 /// that holds edits with how many; the files; the export-list entries, when there are
 /// any; each of the three lists, headed by its count and given whole; the users that
-/// read as changed, when there are any; then a line that says what would be done.
-pub fn text(answer: &DryRun, places: usize) -> String {
+/// read as changed, when there are any; then a line that says what was written, or, when
+/// nothing was, what would be.
+pub fn text(answer: &Report, places: usize) -> String {
     let mut out = String::new();
     if !answer.family.is_empty() {
         out.push_str("family:\n");
@@ -186,13 +203,18 @@ pub fn text(answer: &DryRun, places: usize) -> String {
     }
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    out.push_str(&format!(
-        "dry run: {} to {}, {} in {}; nothing written\n",
+    let what = format!(
+        "{} to {}, {} in {}",
         clean(&answer.target),
         clean(&answer.new),
         plural(places, "place", "places"),
         plural(answer.files.len(), "file", "files"),
-    ));
+    );
+    if answer.written {
+        out.push_str(&format!("renamed {what}\n"));
+    } else {
+        out.push_str(&format!("dry run: {what}; nothing written\n"));
+    }
     out
 }
 

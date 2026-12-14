@@ -91,6 +91,33 @@ fn finish(mut cmd: Command, store: &Path, r: &TestRepo, args: &[&str], code: i32
     }
 }
 
+/// [`run_in_env`] expecting no particular code: the output, and the code the binary
+/// exited with.
+pub fn run_in_env_any(
+    store: &Path,
+    r: &TestRepo,
+    args: &[&str],
+    env: &[(&str, OsString)],
+) -> (Out, i32) {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = leyline(home.path());
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    cmd.arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(store)
+        .args(args);
+    let out = cmd.output().unwrap();
+    let code = out.status.code().expect("the binary exits with a code");
+    let out = Out {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    };
+    (out, code)
+}
+
 /// `leyline -C <repo> <args>` with the store where it goes by default, in the
 /// repository's git directory, and these variables after `LEYLINE_SCIP_PYTHON` set to
 /// [`NO_INDEXER`] and `LEYLINE_HOME` to an empty folder of this run's own, expecting

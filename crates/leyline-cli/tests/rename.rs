@@ -1,8 +1,8 @@
-//! `leyline rename TARGET NEW --dry-run` (structural rename design, decisions 1, 2, 4,
-//! 5 and 8): the target found among HEAD's definitions, the refusals, the byte ranges of
-//! HEAD's files that would be rewritten, each the old name's bytes, and the three lists
-//! of what was not updated. Every repository is planted by [`planted`], with a fake
-//! indexer serving the index given.
+//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 8): the target
+//! found among HEAD's definitions, the refusals, the byte ranges of HEAD's files that
+//! are rewritten, each the old name's bytes, the three lists of what was not updated,
+//! the write and the exit statuses. Every repository is planted by [`planted`], with a
+//! fake indexer serving the index given.
 #![cfg(unix)]
 
 mod common;
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use common::{History, Out, run_in_env};
+use common::{History, Out, run_in_env, run_in_env_any};
 use serde_json::{Value, json};
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 
@@ -89,10 +89,27 @@ fn run_env(h: &History, args: &[&str], code: i32, more: &[(&'static str, OsStrin
     run_in_env(&h.store(), &h.r, args, code, &isolated(env))
 }
 
-/// `rename TARGET NEW --dry-run --json`, which succeeds, parsed.
+/// The binary on the repository's store, with the fake indexer: its output and the code
+/// it exited with.
+fn run_any(h: &History, args: &[&str]) -> (Out, i32) {
+    run_in_env_any(&h.store(), &h.r, args, &isolated(h.fake_env()))
+}
+
+/// Whether any of the three lists of what was not updated holds an item.
+fn a_list_is_not_empty(v: &Value) -> bool {
+    ["not_settled", "mentions", "files_not_read"]
+        .iter()
+        .any(|key| v[key].as_array().is_some_and(|l| !l.is_empty()))
+}
+
+/// `rename TARGET NEW --dry-run --json`, which succeeds, parsed: its status is 0 when
+/// the three lists are empty and 3 when one is not, the status of the run that writes.
 fn dry_run(h: &History, target: &str, new: &str) -> Value {
-    let out = run(h, &["rename", target, new, "--dry-run", "--json"], 0);
-    serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+    let (out, code) = run_any(h, &["rename", target, new, "--dry-run", "--json"]);
+    let v: Value = serde_json::from_str(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}{}", out.stdout, out.stderr));
+    assert_eq!(code, if a_list_is_not_empty(&v) { 3 } else { 0 }, "{v}");
+    v
 }
 
 /// The message of `rename TARGET NEW --dry-run --json`, which fails with `code`.
@@ -591,16 +608,6 @@ fn a_file_with_an_engine_settled_edit_that_differs_from_head_is_refused() {
     assert!(
         message.contains("differ from HEAD in the working folder: tests/test_a.py"),
         "{message}"
-    );
-}
-
-#[test]
-fn rename_without_dry_run_writes_nothing_yet() {
-    let h = five_places();
-    let out = run(&h, &["rename", "f", "start"], 1);
-    assert_eq!(
-        out.stderr,
-        "leyline: rename writes nothing yet: pass --dry-run\n"
     );
 }
 
@@ -1691,7 +1698,7 @@ fn a_file_the_indexer_did_not_analyse_is_listed() {
         &h.store(),
         &h.r,
         &["rename", "fetch", "retrieve", "--dry-run", "--json"],
-        0,
+        3,
         &isolated(env.to_vec()),
     );
     let v: Value = serde_json::from_str(&out.stdout).unwrap();
@@ -1786,7 +1793,7 @@ fn the_lists_are_sorted() {
         ])
     );
     // The text heads each list with its count and gives it whole.
-    let text = run(&h, &["rename", "fetch", "retrieve", "--dry-run"], 0).stdout;
+    let text = run(&h, &["rename", "fetch", "retrieve", "--dry-run"], 3).stdout;
     assert!(
         text.contains(
             "not settled: 5\n\
@@ -2392,4 +2399,266 @@ fn another_place_of_a_stub_that_changes_fails() {
             .any(|p| p.starts_with("lib/b.pyi:6")),
         "{message}"
     );
+}
+
+// The write (design, decision 7) and the exit statuses (decision 8).
+
+/// `rename TARGET NEW --json` with `code` expected, parsed.
+fn written(h: &History, target: &str, new: &str, code: i32) -> Value {
+    let out = run(h, &["rename", target, new, "--json"], code);
+    serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+}
+
+/// What `git status --porcelain` lists, each line without its leading blanks.
+fn status(h: &History) -> Vec<String> {
+    h.r.git(&["status", "--porcelain"])
+        .lines()
+        .map(|l| l.trim_start().to_string())
+        .collect()
+}
+
+/// The files of the working folder whose names hold `leyline-rename`: a temporary file
+/// of the write left behind.
+fn temporaries(root: &Path) -> Vec<PathBuf> {
+    folder_files(root)
+        .into_keys()
+        .filter(|p| p.to_string_lossy().contains("leyline-rename"))
+        .collect()
+}
+
+/// [`five_places`] after the rename of `a.py:f` to `start`, file by file.
+const A_START: &str = "def start():\n    return 1\n\n\ndef g():\n    return start()\n";
+const PKG_START: &str = "from a import start\n";
+const B_START: &str = "import a\n\n\ndef h():\n    return a.start()\n";
+const C_START: &str = "import pkg\n\n\ndef k():\n    return pkg.start()\n";
+
+#[test]
+fn a_rename_is_written_and_reads_back_as_one() {
+    let h = five_places();
+    let v = written(&h, "f", "start", 0);
+    assert_eq!(v["written"], json!(true), "{v}");
+    for (path, text) in [
+        ("a.py", A_START),
+        ("pkg/__init__.py", PKG_START),
+        ("b.py", B_START),
+        ("c.py", C_START),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(h.r.path().join(path)).unwrap(),
+            text,
+            "{path}"
+        );
+    }
+    // `changed`, the working folder against HEAD: the target moved from its old name,
+    // each user with its references updated, and nothing else.
+    let out = run(&h, &["changed", "--json"], 0);
+    let v: Value =
+        serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout));
+    let items: Vec<Value> = list(&v, "answer")
+        .iter()
+        .map(|i| json!([i["address"], i["from"], i["change"]]))
+        .collect();
+    assert_eq!(
+        items,
+        vec![
+            json!(["a.py:g", null, "references_updated"]),
+            json!(["a.py:start", "a.py:f", "moved"]),
+            json!(["b.py:h", null, "references_updated"]),
+            json!(["c.py:k", null, "references_updated"]),
+            json!(["pkg/__init__.py", null, "references_updated"]),
+        ],
+        "{v}"
+    );
+}
+
+#[test]
+fn status_three_when_a_list_is_not_empty() {
+    // A place not settled.
+    let h = fetching(&[("d.py", "def use(thing):\n    return thing.fetch()\n")]);
+    let v = written(&h, "fetch", "retrieve", 3);
+    assert_eq!(v["written"], json!(true));
+    assert_eq!(list(&v, "not_settled").len(), 1, "{v}");
+    assert_eq!(
+        std::fs::read_to_string(h.r.path().join("a.py")).unwrap(),
+        "def retrieve():\n    return 1\n"
+    );
+    // A mention.
+    let h = fetching(&[("d.py", "def name():\n    return \"fetch\"\n")]);
+    let v = written(&h, "fetch", "retrieve", 3);
+    assert_eq!(list(&v, "mentions").len(), 1, "{v}");
+    // A file not read.
+    let big = over_the_limit("fetch");
+    let h = fetching(&[("big.txt", big.as_str())]);
+    let v = written(&h, "fetch", "retrieve", 3);
+    assert_eq!(list(&v, "files_not_read").len(), 1, "{v}");
+    // Export entries are no list of what was not updated.
+    let files: &[(&str, &str)] = &[
+        (
+            "pkg/a.py",
+            "__all__ = [\"f\"]\n\n\ndef f():\n    return 1\n",
+        ),
+        ("pkg/__init__.py", "from .a import f\n\n__all__ = [\"f\"]\n"),
+    ];
+    let h = planted(
+        files,
+        index(files).refer(At("pkg/__init__.py", "f", 1), "pkg/a.py:f"),
+        Edited::Renaming(&["pkg/a.py:f"], "start"),
+    );
+    let v = written(&h, "pkg/a.py:f", "start", 0);
+    assert_eq!(v["written"], json!(true));
+    assert_eq!(list(&v, "exports").len(), 2, "{v}");
+}
+
+#[test]
+fn a_dry_run_gives_the_status_of_the_run() {
+    let h = fetching(&[("d.py", "def use(thing):\n    return thing.fetch()\n")]);
+    let files = folder_files(h.r.path());
+    let out = run(
+        &h,
+        &["rename", "fetch", "retrieve", "--dry-run", "--json"],
+        3,
+    );
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(v["written"], json!(false));
+    let out = run(&h, &["rename", "fetch", "retrieve", "--dry-run"], 3);
+    assert!(
+        out.stdout.ends_with("; nothing written\n"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(folder_files(h.r.path()), files);
+    // With the three lists empty, 0.
+    let h = fetching(&[]);
+    let out = run(
+        &h,
+        &["rename", "fetch", "retrieve", "--dry-run", "--json"],
+        0,
+    );
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(v["written"], json!(false));
+}
+
+#[test]
+fn nothing_is_written_when_a_check_fails() {
+    let h = five_places_edited(five_places_renamed().without(At("b.py", "start", 1)));
+    let files = folder_files(h.r.path());
+    let out = run(&h, &["rename", "f", "start"], 1);
+    assert_eq!(out.stdout, "");
+    assert!(out.stderr.contains("indexed again"), "{}", out.stderr);
+    // Every file byte for byte, and no temporary file.
+    assert_eq!(folder_files(h.r.path()), files);
+    assert_eq!(temporaries(h.r.path()), Vec::<PathBuf>::new());
+    assert_eq!(status(&h), Vec::<String>::new());
+}
+
+#[test]
+fn a_file_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = five_places();
+    let set = |path: &str, mode: u32| {
+        std::fs::set_permissions(h.r.path().join(path), std::fs::Permissions::from_mode(mode))
+            .unwrap();
+    };
+    // Modes git does not record: the files are still as committed.
+    set("a.py", 0o600);
+    set("b.py", 0o640);
+    written(&h, "f", "start", 0);
+    let mode = |path: &str| {
+        std::fs::metadata(h.r.path().join(path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    };
+    assert_eq!(mode("a.py"), 0o600);
+    assert_eq!(mode("b.py"), 0o640);
+    assert_eq!(
+        std::fs::read_to_string(h.r.path().join("b.py")).unwrap(),
+        B_START
+    );
+}
+
+#[test]
+fn a_link_is_never_written_through() {
+    use std::os::unix::fs::symlink;
+    // The file itself a link, to a copy of its bytes outside the repository.
+    let h = five_places();
+    let outside = tempfile::tempdir().unwrap();
+    let copy = outside.path().join("b.py");
+    std::fs::write(&copy, B).unwrap();
+    std::fs::remove_file(h.r.path().join("b.py")).unwrap();
+    symlink(&copy, h.r.path().join("b.py")).unwrap();
+    let files = folder_files(h.r.path());
+    let out = run(&h, &["rename", "f", "start"], 1);
+    assert_eq!(out.stdout, "");
+    assert!(out.stderr.contains("b.py"), "{}", out.stderr);
+    let meta = std::fs::symlink_metadata(h.r.path().join("b.py")).unwrap();
+    assert!(meta.file_type().is_symlink(), "the link is not replaced");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), B);
+    assert_eq!(folder_files(h.r.path()), files);
+    assert_eq!(temporaries(outside.path()), Vec::<PathBuf>::new());
+
+    // A directory on the way a link, to a copy of it outside the repository.
+    let h = five_places();
+    let outside = tempfile::tempdir().unwrap();
+    let pkg = outside.path().join("pkg");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(pkg.join("__init__.py"), PKG).unwrap();
+    std::fs::remove_dir_all(h.r.path().join("pkg")).unwrap();
+    symlink(&pkg, h.r.path().join("pkg")).unwrap();
+    let files = folder_files(h.r.path());
+    let out = run(&h, &["rename", "f", "start"], 1);
+    assert_eq!(out.stdout, "");
+    assert!(out.stderr.contains("pkg"), "{}", out.stderr);
+    let meta = std::fs::symlink_metadata(h.r.path().join("pkg")).unwrap();
+    assert!(meta.file_type().is_symlink(), "the link is not replaced");
+    assert_eq!(
+        std::fs::read_to_string(pkg.join("__init__.py")).unwrap(),
+        PKG
+    );
+    assert_eq!(folder_files(h.r.path()), files);
+    assert_eq!(temporaries(outside.path()), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn nothing_else_is_in_the_folder_afterwards() {
+    let h = five_places();
+    let out = run(&h, &["rename", "f", "start"], 0);
+    assert!(
+        out.stdout
+            .ends_with("\nrenamed a.py:f to start, 5 places in 4 files\n"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        status(&h),
+        ["M a.py", "M b.py", "M c.py", "M pkg/__init__.py"]
+    );
+    assert_eq!(temporaries(h.r.path()), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn git_restore_undoes_it() {
+    let h = five_places();
+    let files = folder_files(h.r.path());
+    run(&h, &["rename", "f", "start"], 0);
+    assert_ne!(folder_files(h.r.path()), files);
+    h.r.git(&["restore", "a.py", "b.py", "c.py", "pkg/__init__.py"]);
+    assert_eq!(folder_files(h.r.path()), files);
+    assert_eq!(status(&h), Vec::<String>::new());
+}
+
+#[test]
+fn rename_stores_no_lineage() {
+    // No store before: none after.
+    let h = five_places();
+    assert!(!h.store().exists());
+    run(&h, &["rename", "f", "start"], 0);
+    assert!(!h.store().exists());
+    // A store made by another command: unchanged.
+    let h = five_places();
+    run(&h, &["defs"], 0);
+    let store = std::fs::read(h.store()).unwrap();
+    run(&h, &["rename", "f", "start"], 0);
+    assert_eq!(std::fs::read(h.store()).unwrap(), store);
 }

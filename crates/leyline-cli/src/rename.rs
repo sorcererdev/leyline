@@ -1,14 +1,16 @@
-//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 6 and 8): the
-//! target found among HEAD's definitions as `users` finds one, the family of a method,
-//! the refusals, the edits taken from HEAD's index, the two checks of the edited text,
-//! and the three lists of what was not updated. This build gives the dry run alone:
-//! nothing is written in the working folder, and nothing goes into the lineage store.
+//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 8): the target
+//! found among HEAD's definitions as `users` finds one, the family of a method, the
+//! refusals, the edits taken from HEAD's index, the two checks of the edited text, the
+//! three lists of what was not updated, and the write of the files that hold an edit,
+//! all or none, once both checks pass. The one command that writes in the working
+//! folder; nothing goes into the lineage store.
 
 mod check;
 mod edits;
 mod family;
 mod lists;
 mod report;
+mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -38,14 +40,6 @@ const HEAD: &str = "HEAD";
 /// How long one run of the indexer may take, in seconds: the questions' default.
 const INDEXER_BUDGET: u64 = 600;
 
-/// The failure of `rename` without `--dry-run`, until the command writes.
-pub fn writes_nothing_yet() -> Failure {
-    Failure {
-        code: 1,
-        message: "leyline: rename writes nothing yet: pass --dry-run".to_string(),
-    }
-}
-
 /// The failure of a refused rename: status 1 and the refusal's message.
 fn refused(refusal: Refusal) -> Failure {
     Failure {
@@ -62,9 +56,23 @@ fn had<T>(language: &'static Language, half: Result<T, Unavailable>) -> Result<T
     }
 }
 
-/// `rename TARGET NEW --dry-run`: the edits renaming `target` to `new` would make, in
-/// JSON or in text; status 1 when the rename is refused.
-pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String, Failure> {
+/// The status of a rename whose three lists of what was not updated are empty.
+const SETTLED: u8 = 0;
+/// The status of a rename with an item in one of the three lists.
+const LISTED: u8 = 3;
+
+/// `rename TARGET NEW`: the edits renaming `target` to `new`, written in the working
+/// folder unless `dry_run`, and the report, in JSON or in text, with its status: 0, or 3
+/// when a list of what was not updated holds an item, whether or not the files were
+/// written. A rename refused, a check failed or a write that did not happen is a
+/// failure, status 1, with nothing written.
+pub fn run(
+    env: &Env,
+    target: &str,
+    new: &str,
+    dry_run: bool,
+    json_out: bool,
+) -> Result<(String, u8), Failure> {
     let commit = env.repo.resolve(HEAD)?;
     let asked = Asked {
         at: HEAD.to_string(),
@@ -228,7 +236,7 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
         old: &renamed.old,
         new,
     })?;
-    let answer = report::dry_run(
+    let mut answer = report::dry_run(
         &tree,
         target_address,
         new,
@@ -237,10 +245,25 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
         lists,
         read_as_changed,
     );
-    if json_out {
-        return Ok(json(&answer)?);
+    if !dry_run {
+        let root = env.repo.work_dir().ok_or(Error::NoWorkingFolder)?;
+        write::write_all(&root, &head, &edited).map_err(|failure| Failure {
+            code: 1,
+            message: failure.message(),
+        })?;
+        answer = answer.written();
     }
-    Ok(report::text(&answer, edits.len()))
+    let status = if answer.a_list_is_not_empty() {
+        LISTED
+    } else {
+        SETTLED
+    };
+    let out = if json_out {
+        json(&answer)?
+    } else {
+        report::text(&answer, edits.len())
+    };
+    Ok((out, status))
 }
 
 /// Refuses the rename when the edited bytes take a file past the size limit the engine

@@ -10,9 +10,9 @@ The name: a ley line is a line of power under the land that other things draw on
 ## Status
 
 The syntactic layer is built: `leyline` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Fifteen commands exist
+each source file, and gives each one an identity based on its content. Sixteen commands exist
 so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`, `uses`, `reach`,
-`changed`, `changes`, `origin`, `copies`, `doctor`, `setup`); the plan below is the longer road.
+`changed`, `changes`, `origin`, `copies`, `rename`, `doctor`, `setup`); the plan below is the longer road.
 
 Build:
 
@@ -460,6 +460,63 @@ indexed history: 1 commits (1 processed, 0 already done), 2 events
 moved  src/billing/commands.py:void_invoice (was src/billing/commands.py:cancel_invoice)
 complete
 ```
+
+`leyline rename TARGET NEW` renames a definition and every reference to it that
+`HEAD`'s index settled. **It writes in the working folder**, the one command that does;
+`--dry-run` says what it would do and writes nothing. A function, a class, a constant or
+a method can be renamed, a method with what it overrides and what overrides it. The
+edits are taken from `HEAD`'s dependency half, so a file to be edited that differs from
+`HEAD` stops the command, as does anything that would make a name mean something else.
+Before anything is written, the edited text is read back by the engine and indexed
+again, and both must say what `HEAD` said, carried through the edits; a check that
+fails writes nothing. Then each file that holds an edit is written, all or none, keeping
+its mode, never through a symbolic link, and no temporary file is left. It never
+touches the index of git (nothing is staged), commits, or any file that holds no edit,
+so `git restore` of the files it wrote undoes it.
+
+What was not updated is listed: places that write the old name and were not settled,
+mentions of it in strings, comments and other files, and files that were not read. The
+command exits with 0 when the three lists are empty, with 3 when the files were written
+and a list is not, and with 1, writing nothing, when it refused or a check failed;
+`--dry-run` exits as the run would. On a small tree:
+
+```console
+$ leyline rename net_total total_due
+running scip-python on 0175c5ea2dcc…
+checks: read back 0.002 s, indexed again 0.038 s
+billing/report.py  1
+billing/report.py:summary  1
+billing/service.py:close_invoice  1
+billing/totals.py:net_total  1
+files:
+  billing/report.py  2
+  billing/service.py  1
+  billing/totals.py  1
+not settled: 1
+  billing/service.py:5  net_total  billing/service.py:close_invoice  unresolved
+mentions: 1
+  docs/billing.md:3
+files not read: 0
+read as changed: 1
+  billing/service.py:close_invoice
+renamed billing/totals.py:net_total to total_due, 4 places in 3 files
+$ echo $?
+3
+$ git status --short
+ M billing/report.py
+ M billing/service.py
+ M billing/totals.py
+$ leyline changed
+indexed history: 1 commits (1 processed, 0 already done), 6 events
+references_updated  billing/report.py (module)
+references_updated  billing/report.py:summary
+body_changed  billing/service.py:close_invoice
+moved  billing/totals.py:total_due (was billing/totals.py:net_total)
+complete
+```
+
+`billing/service.py` calls `invoice.net_total()` on a value the index could not settle:
+that place is listed and left as it was, so its definition reads as changed.
 
 `leyline doctor` says what leyline finds, and creates and changes nothing: the
 repository's git directory, the store and the dependency file beside it (each
