@@ -568,3 +568,14 @@ fn a_path_is_a_path_of_the_folder() {
         "leyline: no file read at WORKTREE matches b.py\n"
     );
 }
+
+#[test]
+fn a_file_the_folder_cannot_read_is_counted_as_the_commit_counts_it() {
+    let h = package();
+    // `d.py` replaced by a link: the commit the folder becomes reads no file there.
+    h.remove("d.py");
+    std::os::unix::fs::symlink("a.py", h.r.path().join("d.py")).unwrap();
+    let v = at_folder(&h, &["users", "f"]);
+    assert_eq!(v["files_not_read"], json!(1), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}

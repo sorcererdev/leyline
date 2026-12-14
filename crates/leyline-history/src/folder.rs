@@ -5,8 +5,31 @@ use std::path::Path;
 
 use sorcerer_leyline_lang::{Budget, for_path, parse_file};
 
-use crate::repo::{from_gix, path_component};
+use crate::repo::{Skipped, from_gix, path_component};
 use crate::{BlobId, Change, CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo, git_err};
+
+/// Why the folder did not read a language path, in the kinds a commit's listing has.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Unread {
+    /// Over the size limit: a file of the listing all the same, with its id and size,
+    /// that counts as absent.
+    Large { blob: BlobId, size: u64 },
+    /// A symbolic link, never followed or read.
+    Link,
+    /// A path that is not UTF-8, in its lossy form.
+    NonUtf8,
+    /// A path the engine's ignore set matches.
+    Ignored,
+    /// A path with a component that is no name of the folder's: read as gone.
+    Refused,
+}
+
+/// What reading one path of the folder found.
+enum Look {
+    Bytes(Vec<u8>),
+    Unread(Unread),
+    Gone,
+}
 
 /// The working folder, read once: the language files that differ from `base`'s.
 pub struct Folder {
@@ -24,6 +47,10 @@ pub struct Folder {
     contents: BTreeMap<BlobId, Vec<u8>>,
     /// The bytes of each held file, as read.
     held_contents: BTreeMap<String, Vec<u8>>,
+    /// Each language path the folder did not read, and why.
+    unread: BTreeMap<String, Unread>,
+    /// The language paths the base's listing skips that the folder no longer skips.
+    cleared: BTreeSet<String>,
 }
 
 impl Folder {
@@ -35,8 +62,9 @@ impl Folder {
         }
         let hash_kind = repo.object_hash();
 
-        // What the base has, by path: language files within the limit, not ignored.
-        let listing = repo.files_at(base, &options.ignore)?;
+        // What the base has, by path: language files within the limit, not ignored, and
+        // the language paths its listing skips, with why.
+        let (listing, kinds) = repo.listing(base, &options.ignore)?;
         let mut old: BTreeMap<String, Option<BlobId>> = BTreeMap::new();
         for file in listing.files {
             if for_path(&file.path).is_some() {
@@ -44,9 +72,24 @@ impl Folder {
                 old.insert(file.path, kept);
             }
         }
+        let skipped: BTreeMap<String, Skipped> = listing
+            .skipped_paths
+            .into_iter()
+            .zip(kinds)
+            .filter(|(path, _)| for_path(path).is_some())
+            .collect();
 
+        let found = walk(&root)?;
         let mut candidates: BTreeSet<String> = old.keys().cloned().collect();
-        candidates.extend(walk(&root, &options.ignore)?);
+        // A path that is not UTF-8 is known by its lossy form, which cannot be looked
+        // up: the walk finds it again if it is there.
+        candidates.extend(
+            skipped
+                .iter()
+                .filter(|(_, kind)| **kind != Skipped::NonUtf8)
+                .map(|(path, _)| path.clone()),
+        );
+        candidates.extend(found.paths);
 
         let mut folder = Folder {
             id: folder_id(base),
@@ -56,19 +99,29 @@ impl Folder {
             files: BTreeMap::new(),
             contents: BTreeMap::new(),
             held_contents: BTreeMap::new(),
+            unread: BTreeMap::new(),
+            cleared: BTreeSet::new(),
         };
         let seconds = options.file_budget_seconds;
         for path in candidates {
             let before = old.get(&path).cloned().flatten();
-            let Some(bytes) = read_regular(&root, &path)? else {
-                if before.is_some() {
-                    folder.files.insert(path, (before, None));
+            let bytes = match look(&root, &path, &options.ignore, hash_kind)? {
+                Look::Bytes(bytes) => bytes,
+                Look::Unread(why) => {
+                    if before.is_some() {
+                        folder.files.insert(path.clone(), (before, None));
+                    }
+                    folder.unread.insert(path, why);
+                    continue;
                 }
-                continue;
+                Look::Gone => {
+                    if before.is_some() {
+                        folder.files.insert(path, (before, None));
+                    }
+                    continue;
+                }
             };
-            let id = gix::objs::compute_hash(hash_kind, gix::objs::Kind::Blob, &bytes)
-                .map_err(git_err)?;
-            let new = BlobId(from_gix(id));
+            let new = BlobId(from_gix(blob_id(hash_kind, &bytes)?));
             if before.as_ref() == Some(&new) {
                 continue;
             }
@@ -92,7 +145,29 @@ impl Folder {
             folder.files.insert(path, (before, Some(new.clone())));
             folder.contents.insert(new, bytes);
         }
+        // A commit names such a link among its links, else among such paths.
+        for (path, link) in found.non_utf8 {
+            let why = if link { Unread::Link } else { Unread::NonUtf8 };
+            folder.unread.insert(path, why);
+        }
+        folder.cleared = skipped
+            .into_keys()
+            .filter(|path| !folder.unread.contains_key(path))
+            .collect();
         Ok(folder)
+    }
+
+    /// Whether the folder looked again at `path`, a path of the base's listing, and
+    /// found something else there: its listing has what the folder found in its place.
+    pub(crate) fn touches(&self, path: &str) -> bool {
+        self.files.contains_key(path)
+            || self.unread.contains_key(path)
+            || self.cleared.contains(path)
+    }
+
+    /// Each language path the folder did not read, and why, sorted.
+    pub(crate) fn unread(&self) -> &BTreeMap<String, Unread> {
+        &self.unread
     }
 
     /// The files that differ from `base`'s, sorted by path, as `Repo::changed_paths`
@@ -135,16 +210,22 @@ fn folder_id(base: &CommitId) -> CommitId {
     CommitId(sorcerer_leyline_store::Oid(digest.as_bytes()[..n].to_vec()))
 }
 
-/// The bytes of the regular file at `path` under `root`, or none when it is not one (a
-/// link, a directory, gone, under a linked directory or another repository), is over
-/// the size limit, or has a component that is no name of the folder's (empty, `.`,
-/// `..`, `.git` in any letter case): such a path could lead the read out of the folder.
-/// The file is opened first, refusing a link where the system can, and what it is is
-/// taken from the open handle, so it is the file read that is checked.
-fn read_regular(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
+/// The id git gives `bytes` as a blob.
+fn blob_id(kind: gix::hash::Kind, bytes: &[u8]) -> Result<gix::ObjectId, Error> {
+    gix::objs::compute_hash(kind, gix::objs::Kind::Blob, bytes).map_err(git_err)
+}
+
+/// What is at `path` under `root`: the bytes of a regular file; or why it is not read
+/// (a link, over the size limit, matched by `ignore`, or a component that is no name of
+/// the folder's: empty, `.`, `..`, `.git` in any letter case, which could lead the read
+/// out of the folder); or nothing (gone, a directory, under a linked directory or
+/// another repository). The file is opened first, refusing a link where the system
+/// can, and what it is is taken from the open handle, so it is the file read that is
+/// checked.
+fn look(root: &Path, path: &str, ignore: &IgnoreSet, kind: gix::hash::Kind) -> Result<Look, Error> {
     let parts: Vec<&str> = path.split('/').collect();
     if !parts.iter().all(|p| path_component(p.as_bytes())) {
-        return Ok(None);
+        return Ok(Look::Unread(Unread::Refused));
     }
     // Every directory above the file must be a real one, and none a repository of its own.
     let mut dir = root.to_path_buf();
@@ -152,38 +233,63 @@ fn read_regular(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
         dir.push(part);
         match std::fs::symlink_metadata(&dir) {
             Ok(m) if m.is_dir() => {}
-            _ => return Ok(None),
+            _ => return Ok(Look::Gone),
         }
         if dir.join(".git").exists() {
-            return Ok(None);
+            return Ok(Look::Gone);
         }
     }
     let full = root.join(path);
     let not_read = |e: std::io::Error| git_err(format!("cannot read {path}: {e}"));
     match std::fs::symlink_metadata(&full) {
+        Ok(m) if m.file_type().is_symlink() => return Ok(Look::Unread(Unread::Link)),
         Ok(m) if m.is_file() => {}
-        _ => return Ok(None),
+        _ => return Ok(Look::Gone),
+    }
+    if ignore.is_ignored(path) {
+        return Ok(Look::Unread(Unread::Ignored));
     }
     let mut file = match open_no_link(&full) {
         Ok(file) => file,
-        Err(e) if gone_or_link(&e) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Look::Gone),
+        Err(e) if refused_link(&e) => return Ok(Look::Unread(Unread::Link)),
         Err(e) => return Err(not_read(e)),
     };
     let meta = file.metadata().map_err(not_read)?;
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Ok(None);
+    if !meta.is_file() {
+        return Ok(Look::Gone);
+    }
+    use std::io::Read;
+    if meta.len() > MAX_FILE_BYTES {
+        // Not read, but hashed, as git hashes it, so that the listing names its blob.
+        let id = gix::objs::compute_stream_hash(
+            kind,
+            gix::objs::Kind::Blob,
+            &mut file,
+            meta.len(),
+            &mut gix::progress::Discard,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .map_err(|e| git_err(format!("cannot read {path}: {e}")))?;
+        return Ok(Look::Unread(Unread::Large {
+            blob: BlobId(from_gix(id)),
+            size: meta.len(),
+        }));
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    use std::io::Read;
-    // One byte past the limit is enough to know the file is over it.
+    // One byte past the limit is enough to know the file grew over it.
     (&mut file)
         .take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(not_read)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Ok(None);
+        file.read_to_end(&mut bytes).map_err(not_read)?;
+        return Ok(Look::Unread(Unread::Large {
+            blob: BlobId(from_gix(blob_id(kind, &bytes)?)),
+            size: bytes.len() as u64,
+        }));
     }
-    Ok(Some(bytes))
+    Ok(Look::Bytes(bytes))
 }
 
 /// Opens `path` to read, refusing a link at its last component where the system can.
@@ -198,22 +304,29 @@ fn open_no_link(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-/// Whether opening a file failed because it is gone, or is a link the open refused.
-fn gone_or_link(e: &std::io::Error) -> bool {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        return true;
-    }
+/// Whether opening a file failed because it is a link the open refused.
+fn refused_link(e: &std::io::Error) -> bool {
     #[cfg(unix)]
     if e.raw_os_error() == Some(libc::ELOOP) {
         return true;
     }
+    let _ = e;
     false
 }
 
-/// The paths of the files a walk of the folder finds that git's ignore rules allow and
-/// a language claims. Links are not followed, `.git` and any directory holding a `.git`
-/// entry are skipped.
-fn walk(root: &Path, engine_ignore: &IgnoreSet) -> Result<Vec<String>, Error> {
+/// The paths a walk of the folder finds.
+struct Found {
+    /// The language paths of the regular files git's ignore rules allow.
+    paths: Vec<String>,
+    /// The same, for paths that are not UTF-8, in their lossy form, each with whether
+    /// it is a link.
+    non_utf8: Vec<(String, bool)>,
+}
+
+/// The files a walk of the folder finds that git's ignore rules allow and a language
+/// claims. Links are not followed, `.git` and any directory holding a `.git` entry are
+/// skipped.
+fn walk(root: &Path) -> Result<Found, Error> {
     let mut builder = ignore::WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -235,19 +348,34 @@ fn walk(root: &Path, engine_ignore: &IgnoreSet) -> Result<Vec<String>, Error> {
         }
         entry.path() == top || !entry.path().join(".git").exists()
     });
-    let mut found = Vec::new();
+    let mut found = Found {
+        paths: Vec::new(),
+        non_utf8: Vec::new(),
+    };
     for entry in builder.build() {
         let entry = entry.map_err(git_err)?;
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
+        let Some(t) = entry.file_type() else { continue };
+        if !t.is_file() && !t.is_symlink() {
             continue;
         }
         let Ok(rel) = entry.path().strip_prefix(root) else {
             continue;
         };
-        let Some(rel) = rel.to_str() else { continue };
-        let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
-        if for_path(&rel).is_some() && !engine_ignore.is_ignored(&rel) {
-            found.push(rel);
+        match rel.to_str() {
+            Some(rel) => {
+                let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
+                if for_path(&rel).is_some() {
+                    found.paths.push(rel);
+                }
+            }
+            None => {
+                let lossy = rel
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                if for_path(&lossy).is_some() {
+                    found.non_utf8.push((lossy, t.is_symlink()));
+                }
+            }
         }
     }
     Ok(found)

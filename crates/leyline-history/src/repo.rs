@@ -7,6 +7,7 @@ use gix::objs::tree::EntryKind;
 
 use sorcerer_leyline_store::Oid;
 
+use crate::folder::Unread;
 use crate::{Error, Folder, IgnoreSet, MAX_FILE_BYTES, git_err};
 
 /// A commit's object id.
@@ -109,6 +110,14 @@ pub struct TreeListing {
     /// the symbolic links, in no order. A path that is not UTF-8 is in its lossy form, as
     /// `String::from_utf8_lossy` gives it. Submodules are not named.
     pub skipped_paths: Vec<String>,
+}
+
+/// What a skipped path of a commit's listing is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Skipped {
+    Ignored,
+    NonUtf8,
+    Link,
 }
 
 pub struct Repo {
@@ -233,13 +242,31 @@ impl Repo {
     /// are only counted and named: they are left out by path, before their blobs are
     /// looked at.
     ///
-    /// For the working folder's id, the base's listing with the folder's changes applied
-    /// (the folder's files are language files within the limit and not ignored).
+    /// For the working folder's id, the base's listing with what the folder found at
+    /// each language path it looked at in place of the base's: the files it read, and
+    /// those it did not read counted and named as the commit the folder becomes would
+    /// count and name them. A path refused for a name that could lead out of the folder
+    /// is named and counted under no kind.
     pub fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
         if let Some(folder) = self.folder_of(commit) {
-            let mut listing = self.files_at(&folder.base, ignore)?;
+            let (mut listing, kinds) = self.listing(&folder.base, ignore)?;
+            // What the folder looked at again is taken out of the base's listing, then
+            // put back as the folder found it.
+            listing.files.retain(|f| !folder.touches(&f.path));
+            let mut skipped = Vec::new();
+            for (path, kind) in listing.skipped_paths.drain(..).zip(kinds) {
+                if !folder.touches(&path) {
+                    skipped.push(path);
+                    continue;
+                }
+                match kind {
+                    Skipped::Ignored => listing.skipped_ignored -= 1,
+                    Skipped::NonUtf8 => listing.skipped_non_utf8 -= 1,
+                    Skipped::Link => listing.skipped_symlinks -= 1,
+                }
+            }
+            listing.skipped_paths = skipped;
             for change in folder.changes() {
-                listing.files.retain(|f| f.path != change.path);
                 if let Some(blob) = change.new {
                     let size = folder.bytes(&blob).map_or(0, |b| b.len() as u64);
                     listing.files.push(TreeFile {
@@ -249,9 +276,38 @@ impl Repo {
                     });
                 }
             }
+            for (path, why) in folder.unread() {
+                match why {
+                    Unread::Large { blob, size } => {
+                        listing.files.push(TreeFile {
+                            path: path.clone(),
+                            blob: blob.clone(),
+                            size: *size,
+                        });
+                        continue;
+                    }
+                    Unread::Link => listing.skipped_symlinks += 1,
+                    Unread::NonUtf8 => listing.skipped_non_utf8 += 1,
+                    Unread::Ignored => listing.skipped_ignored += 1,
+                    // Named among the paths not read, and counted under no kind of a
+                    // commit's listing: a commit has no such kind.
+                    Unread::Refused => {}
+                }
+                listing.skipped_paths.push(path.clone());
+            }
             listing.files.sort_by(|a, b| a.path.cmp(&b.path));
             return Ok(listing);
         }
+        Ok(self.listing(commit, ignore)?.0)
+    }
+
+    /// The listing of a commit's tree, as [`Repo::files_at`] gives it, with what each of
+    /// its skipped paths is, in their order.
+    pub(crate) fn listing(
+        &self,
+        commit: &CommitId,
+        ignore: &IgnoreSet,
+    ) -> Result<(TreeListing, Vec<Skipped>), Error> {
         let repo = self.local();
         let tree = tree_of(&repo, commit)?;
         let mut listing = TreeListing {
@@ -262,9 +318,10 @@ impl Repo {
             skipped_ignored: 0,
             skipped_paths: Vec::new(),
         };
-        walk(&repo, tree, ignore, &mut listing)?;
+        let mut kinds = Vec::new();
+        walk(&repo, tree, ignore, &mut listing, &mut kinds)?;
         listing.files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(listing)
+        Ok((listing, kinds))
     }
 
     /// The files that differ between two commits' trees, sorted by path. Regular files
@@ -657,6 +714,7 @@ fn walk(
     root: gix::ObjectId,
     ignore: &IgnoreSet,
     out: &mut TreeListing,
+    kinds: &mut Vec<Skipped>,
 ) -> Result<(), Error> {
     let mut pending: Vec<(gix::ObjectId, Vec<u8>)> = vec![(root, Vec::new())];
     while let Some((tree_id, prefix)) = pending.pop() {
@@ -675,6 +733,7 @@ fn walk(
                     Ok(path) if ignore.is_ignored(&path) => {
                         out.skipped_ignored += 1;
                         out.skipped_paths.push(path);
+                        kinds.push(Skipped::Ignored);
                     }
                     Ok(path) => {
                         let id = entry.oid.to_owned();
@@ -688,12 +747,14 @@ fn walk(
                     Err(e) => {
                         out.skipped_non_utf8 += 1;
                         out.skipped_paths.push(lossy(e.as_bytes()));
+                        kinds.push(Skipped::NonUtf8);
                     }
                 },
                 // Symlinks and submodules are not read, only counted; symlinks are named.
                 EntryKind::Link => {
                     out.skipped_symlinks += 1;
                     out.skipped_paths.push(lossy(&path));
+                    kinds.push(Skipped::Link);
                 }
                 EntryKind::Commit => out.skipped_submodules += 1,
             }

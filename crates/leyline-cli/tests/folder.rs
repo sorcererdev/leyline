@@ -714,3 +714,51 @@ fn a_new_broken_file_is_said_once_in_the_status_line() {
     let last = text.lines().last().unwrap();
     assert_eq!(last, "1 file of the working folder not read", "{text}");
 }
+
+/// `a.py` grown past the size limit.
+fn grow_past_the_limit(w: &World) {
+    let mut big = format!("{RENAME_ME}\n\n{EDIT_ME}\n\n{KEEP}");
+    while (big.len() as u64) <= sorcerer_leyline_history::MAX_FILE_BYTES {
+        big.push_str("# padding padding padding padding padding padding\n");
+    }
+    w.r.write("a.py", big);
+}
+
+#[cfg(unix)]
+fn link_in_place_of_a_file(w: &World) {
+    w.r.remove("c.py");
+    std::os::unix::fs::symlink("b.py", w.r.path().join("c.py")).unwrap();
+}
+
+#[cfg(unix)]
+fn new_link(w: &World) {
+    std::os::unix::fs::symlink("b.py", w.r.path().join("n.py")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn what_the_folder_cannot_read_is_counted_as_the_commit_counts_it() {
+    type Make = fn(&World);
+    let cases: [(&str, Make); 3] = [
+        ("a file grown past the limit", grow_past_the_limit),
+        ("a file replaced by a link", link_in_place_of_a_file),
+        ("a new link", new_link),
+    ];
+    for (case, make) in cases {
+        let w = world();
+        make(&w);
+        let changed = w.json(&["changed", "HEAD", "WORKTREE"]);
+        let defs = w.json(&["defs", "--at", "WORKTREE"]);
+        w.r.commit("three");
+        let committed = w.json(&["changed", "HEAD~1", "HEAD"]);
+        let committed_defs = w.json(&["defs"]);
+        assert_eq!(changed["complete"], committed["complete"], "{case}");
+        assert_eq!(
+            changed["files_not_read"], committed["files_not_read"],
+            "{case}"
+        );
+        assert_ne!(changed["files_not_read"], serde_json::json!(0), "{case}");
+        assert_eq!(items(&changed), items(&committed), "{case}");
+        assert_eq!(defs["skipped"], committed_defs["skipped"], "{case}");
+    }
+}

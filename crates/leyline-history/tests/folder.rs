@@ -491,3 +491,83 @@ fn a_held_file_keeps_the_bytes_read() {
     assert_eq!(f.held_bytes("a.py"), Some(broken.as_bytes()));
     assert_eq!(f.held_bytes("pkg/b.py"), None);
 }
+
+/// The listing of the folder: its files' paths, its counts of what was skipped, and
+/// the language paths not read, sorted.
+fn folder_listing(
+    r: &TestRepo,
+    head: &CommitId,
+    options: &Options,
+) -> (Vec<String>, [u32; 4], Vec<String>) {
+    let repo = Repo::discover(r.path()).unwrap();
+    let folder = Folder::read(&repo, head, options).unwrap();
+    let id = folder.id.clone();
+    let repo = repo.with_folder(folder);
+    let listing = repo.files_at(&id, &options.ignore).unwrap();
+    let counts = [
+        listing.skipped_non_utf8,
+        listing.skipped_symlinks,
+        listing.skipped_ignored,
+        listing.skipped_submodules,
+    ];
+    let files = listing.files.into_iter().map(|f| f.path).collect();
+    let unread = sorcerer_leyline_history::language_files(&repo, &id, options)
+        .unwrap()
+        .unread;
+    (files, counts, unread)
+}
+
+#[test]
+fn a_refused_path_is_among_the_paths_not_read() {
+    let beside = tempfile::tempdir().unwrap();
+    let name = beside
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    std::fs::write(beside.path().join("x.py"), "s = 1\n").unwrap();
+    let (r, head) = crafted_head(b"..", &name, "def x():\n    return 0\n");
+    let (files, counts, unread) = folder_listing(&r, &head, &Options::default());
+    let path = format!("../{name}/x.py");
+    assert!(!files.contains(&path), "{files:?}");
+    assert_eq!(counts, [0, 0, 0, 0]);
+    assert_eq!(unread, vec![path]);
+}
+
+#[test]
+fn a_file_the_engine_ignores_is_counted_as_ignored() {
+    let (r, head) = setup();
+    r.write("gen/new.py", "x = 1\n");
+    let options = Options {
+        ignore: IgnoreSet::parse("gen/\n").unwrap(),
+        ..Options::default()
+    };
+    let (files, counts, unread) = folder_listing(&r, &head, &options);
+    assert_eq!(files, vec!["a.py", "notes.txt", "pkg/b.py"]);
+    assert_eq!(counts, [0, 0, 1, 0]);
+    assert_eq!(unread, vec!["gen/new.py"]);
+    // A clean folder lists as HEAD does.
+    let (r, head) = setup();
+    let (files, counts, unread) = folder_listing(&r, &head, &Options::default());
+    assert_eq!(files, vec!["a.py", "notes.txt", "pkg/b.py"]);
+    assert_eq!(counts, [0, 0, 0, 0]);
+    assert!(unread.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_counted() {
+    use std::os::unix::ffi::OsStrExt;
+    let (r, head) = setup();
+    let name = std::ffi::OsStr::from_bytes(b"bad\xff.py");
+    if let Err(e) = std::fs::write(r.path().join(name), "x = 1\n") {
+        println!("skipped: this file system refuses a name that is not UTF-8 ({e})");
+        return;
+    }
+    let (files, counts, unread) = folder_listing(&r, &head, &Options::default());
+    assert_eq!(files, vec!["a.py", "notes.txt", "pkg/b.py"]);
+    assert_eq!(counts, [1, 0, 0, 0]);
+    assert_eq!(unread, vec!["bad\u{fffd}.py"]);
+}

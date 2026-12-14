@@ -11,8 +11,8 @@ use sorcerer_leyline_deps::{
     DefId, Elsewhere as To, Lists, Places, Reach, Unsettled, config_of, reach, reached, target,
     users, uses, whole, without_ordinals,
 };
-use sorcerer_leyline_history::{CommitId, defs_at, index_tree};
-use sorcerer_leyline_lang::{address, by_name};
+use sorcerer_leyline_history::{CommitId, defs_at, index_tree, language_files};
+use sorcerer_leyline_lang::{address, by_name, for_path};
 
 use crate::answer::{
     Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
@@ -140,8 +140,15 @@ fn at_folder(env: &mut Env, question: Question, asked: &Asked) -> Result<String,
     let mut tables = tables(env, &base, "HEAD", asked)?;
     let mut w = Worktree::read(env, &base, &folder)?;
     w.widen(env, &tables)?;
-    for places in &mut tables.tables {
+    // The files of each language not read are those of the commit the folder becomes.
+    let unread = language_files(&env.repo, &folder, &env.options)?.unread;
+    for (places, language) in tables.tables.iter_mut().zip(&tables.languages) {
         leave_out_removed(places, &w);
+        places.unread = unread
+            .iter()
+            .filter(|path| for_path(path).is_some_and(|l| l.name == *language))
+            .cloned()
+            .collect();
     }
     let view = View {
         at: env.shown(&folder),
@@ -431,6 +438,11 @@ fn users_of(
         asked,
     );
     if let Some(w) = &view.folder {
+        // The files not read are paths of the folder: under the path as they are there.
+        let counted = places.unread.iter().filter(|p| inside(p)).count() as u32;
+        let unread = places.unread.iter().filter(|p| inside_here(p)).count() as u32;
+        answer.files_not_read = answer.files_not_read - counted + unread;
+        answer.complete = answer.complete && answer.files_not_read == 0;
         // The edited users at HEAD.
         let were: BTreeSet<String> = lists
             .answer
