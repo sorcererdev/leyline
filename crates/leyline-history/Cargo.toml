@@ -16,6 +16,9 @@ gix = { version = "0.90", default-features = false, features = ["sha1", "revisio
 rayon = "1.12"
 ignore = "0.4"
 thiserror = "2"
+# The composed form of a name from the disk, as git compares names with
+# `core.precomposeUnicode`.
+unicode-normalization = "0.1"
 
 # The flag that refuses to open a link, for reading the working folder.
 [target.'cfg(unix)'.dependencies]

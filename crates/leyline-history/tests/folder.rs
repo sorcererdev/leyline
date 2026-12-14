@@ -571,3 +571,40 @@ fn a_path_that_is_not_utf8_is_counted() {
     assert_eq!(counts, [1, 0, 0, 0]);
     assert_eq!(unread, vec!["bad\u{fffd}.py"]);
 }
+
+#[test]
+fn the_excludes_file_of_the_repository_configuration_applies() {
+    let holder = tempfile::tempdir().unwrap();
+    let excludes = holder.path().join("excludes");
+    std::fs::write(&excludes, "local_only.py\n").unwrap();
+    // Set in the repository's own configuration, then through an include.
+    let included = holder.path().join("included.config");
+    std::fs::write(
+        &included,
+        format!("[core]\n\texcludesFile = {}\n", excludes.display()),
+    )
+    .unwrap();
+    let ways: [&[&str]; 2] = [
+        &["config", "core.excludesFile", excludes.to_str().unwrap()],
+        &["config", "include.path", included.to_str().unwrap()],
+    ];
+    for way in ways {
+        let (r, head) = setup();
+        r.git(way);
+        r.write("local_only.py", "x = 1\n");
+        r.write("kept.py", "y = 1\n");
+        assert_eq!(r.git(&["status", "--porcelain"]), "?? kept.py", "{way:?}");
+        assert_eq!(paths(&read(&r, &head)), vec!["kept.py"], "{way:?}");
+    }
+}
+
+#[test]
+fn ignore_rules_follow_core_ignorecase() {
+    let (r, head) = setup();
+    r.write(".gitignore", "Generated/\n");
+    r.write("generated/x.py", "x = 1\n");
+    r.git(&["config", "core.ignorecase", "true"]);
+    assert!(paths(&read(&r, &head)).is_empty());
+    r.git(&["config", "core.ignorecase", "false"]);
+    assert_eq!(paths(&read(&r, &head)), vec!["generated/x.py"]);
+}

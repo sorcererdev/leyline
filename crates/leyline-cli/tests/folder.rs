@@ -762,3 +762,77 @@ fn what_the_folder_cannot_read_is_counted_as_the_commit_counts_it() {
         assert_eq!(defs["skipped"], committed_defs["skipped"], "{case}");
     }
 }
+
+/// The definitions `defs` lists at `rev`, as addresses.
+fn def_addresses(w: &World, rev: &str) -> Vec<String> {
+    w.json(&["defs", "--at", rev])["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            format!(
+                "{}:{}",
+                d["path"].as_str().unwrap(),
+                d["name"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+/// Asserts the folder of `w` answers as HEAD: `changed` lists nothing and `defs` lists
+/// each definition once, as at HEAD.
+fn answers_as_head(w: &World) {
+    let changed = w.json(&["changed"]);
+    assert!(items(&changed).is_empty(), "{changed}");
+    let here = def_addresses(w, "WORKTREE");
+    let mut once = here.clone();
+    once.dedup();
+    assert_eq!(here, once, "listed twice");
+    assert_eq!(here, def_addresses(w, "HEAD"));
+}
+
+#[test]
+fn a_name_stored_decomposed_is_the_path_git_has() {
+    let composed = "caf\u{e9}.py";
+    let decomposed = "cafe\u{301}.py";
+    let w = world();
+    w.r.git(&["config", "core.precomposeunicode", "true"]);
+    w.r.write(composed, FRESH);
+    w.r.commit("composed");
+    // The same file, its name stored decomposed.
+    w.r.remove(composed);
+    w.r.write(decomposed, FRESH);
+    let stored: Vec<String> = std::fs::read_dir(w.r.path())
+        .unwrap()
+        .filter_map(|e| e.unwrap().file_name().into_string().ok())
+        .collect();
+    if !stored.iter().any(|n| n == decomposed) || !w.r.path().join(composed).exists() {
+        println!(
+            "skipped: this file system does not keep a decomposed name that the composed one \
+             also opens"
+        );
+        return;
+    }
+    assert_eq!(w.r.git(&["status", "--porcelain"]), "");
+    answers_as_head(&w);
+}
+
+#[test]
+fn a_name_differing_in_case_is_the_path_git_has() {
+    let w = world();
+    w.r.git(&["config", "core.ignorecase", "true"]);
+    w.r.write("Utils.py", FRESH);
+    w.r.commit("utils");
+    if !w.r.path().join("utils.py").exists() {
+        println!("skipped: this file system keeps names apart by letter case");
+        return;
+    }
+    w.r.git(&["mv", "Utils.py", "utils.py"]);
+    let stored: Vec<String> = std::fs::read_dir(w.r.path())
+        .unwrap()
+        .filter_map(|e| e.unwrap().file_name().into_string().ok())
+        .collect();
+    assert!(stored.iter().any(|n| n == "utils.py"), "{stored:?}");
+    // A rename in letter case alone is not seen where the file system folds case.
+    answers_as_head(&w);
+}
