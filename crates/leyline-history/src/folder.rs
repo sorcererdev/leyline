@@ -220,8 +220,25 @@ fn as_git_names<'h>(
     head: impl Iterator<Item = &'h String>,
     keep: &dyn Fn(&str) -> bool,
 ) -> BTreeMap<String, String> {
-    let precompose = repo.config_flag("core.precomposeUnicode");
-    let ignore_case = repo.config_flag("core.ignoreCase");
+    git_names(
+        repo.config_flag("core.precomposeUnicode"),
+        repo.config_flag("core.ignoreCase"),
+        names,
+        head,
+        keep,
+    )
+}
+
+/// `as_git_names` under the two settings given. When several disk names map to one path
+/// (two that differ in letter case on a file system that keeps them apart), the name
+/// equal to the path wins, whatever the order of `names`; else the first.
+fn git_names<'h>(
+    precompose: bool,
+    ignore_case: bool,
+    names: Vec<String>,
+    head: impl Iterator<Item = &'h String>,
+    keep: &dyn Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
     let head: BTreeSet<&String> = head.collect();
     let mut by_case: BTreeMap<String, &String> = BTreeMap::new();
     if ignore_case {
@@ -243,7 +260,11 @@ fn as_git_names<'h>(
             path = (*at_head).clone();
         }
         if keep(&path) {
-            on_disk.entry(path).or_insert(name);
+            if name == path {
+                on_disk.insert(path, name);
+            } else {
+                on_disk.entry(path).or_insert(name);
+            }
         }
     }
     on_disk
@@ -433,8 +454,9 @@ struct Found {
 
 /// The files a walk of the folder of `repo` finds that git's ignore rules allow and
 /// whose names `keep` accepts, as they are or composed: the `.gitignore` files, the
-/// repository's `info/exclude`, and the excludes file of its configuration, without
-/// regard to letter case under `core.ignoreCase`. Links are not followed, `.git` and any
+/// repository's `info/exclude`, and the excludes file of its configuration. Under
+/// `core.ignoreCase` a path the excludes file matches by letter case alone is left out
+/// too, even where a `.gitignore` would take it back. Links are not followed, `.git` and any
 /// directory holding a `.git` entry are skipped.
 fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, Error> {
     let ignore_case = repo.config_flag("core.ignoreCase");
@@ -454,16 +476,19 @@ fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, 
         .require_git(false)
         .current_dir(root);
     // The walk matches an excludes file it is given with regard to letter case,
-    // whatever it is told: without regard to it, a matcher of the same file is applied
-    // after the walk (`case_blind`).
-    let mut case_blind = None;
+    // whatever it is told. Without regard to it, the file is matched again after the
+    // walk, by two matchers of the file (`case_blind`, `case_regarding`): see below.
+    let mut matchers = None;
     if let Some(excludes) = excludes.as_deref().filter(|p| p.is_file()) {
         builder.add_ignore(excludes);
         if ignore_case {
-            let mut b = ignore::gitignore::GitignoreBuilder::new(root);
-            b.case_insensitive(true).map_err(git_err)?;
-            b.add(excludes);
-            case_blind = Some(b.build().map_err(git_err)?);
+            let matcher = |blind: bool| -> Result<_, Error> {
+                let mut b = ignore::gitignore::GitignoreBuilder::new(root);
+                b.case_insensitive(blind).map_err(git_err)?;
+                b.add(excludes);
+                b.build().map_err(git_err)
+            };
+            matchers = Some((matcher(true)?, matcher(false)?));
         }
     }
     let top = root.to_path_buf();
@@ -490,12 +515,16 @@ fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, 
         let Ok(rel) = entry.path().strip_prefix(root) else {
             continue;
         };
-        // Without regard to letter case, the excludes file leaves out whatever it
-        // matches, even what a `.gitignore` takes back: it errs towards not read.
-        if case_blind
-            .as_ref()
-            .is_some_and(|m| m.matched_path_or_any_parents(rel, false).is_ignore())
-        {
+        // A path the excludes file matches only without regard to letter case is
+        // ignored, which the walk, matching with regard to it, could not see. One the
+        // excludes file matches with regard to it too, and the walk still gave, was
+        // taken back by a `.gitignore`: it is kept.
+        if matchers.as_ref().is_some_and(|(blind, regarding)| {
+            blind.matched_path_or_any_parents(rel, false).is_ignore()
+                && !regarding
+                    .matched_path_or_any_parents(rel, false)
+                    .is_ignore()
+        }) {
             continue;
         }
         match rel.to_str() {
@@ -517,4 +546,20 @@ fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, 
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disk_name_equal_to_the_path_wins_in_either_order() {
+        let head = ["Utils.py".to_string()];
+        for names in [["Utils.py", "utils.py"], ["utils.py", "Utils.py"]] {
+            let names = names.iter().map(|n| n.to_string()).collect();
+            let got = git_names(false, true, names, head.iter(), &|_| true);
+            assert_eq!(got.len(), 1);
+            assert_eq!(got["Utils.py"], "Utils.py");
+        }
+    }
 }

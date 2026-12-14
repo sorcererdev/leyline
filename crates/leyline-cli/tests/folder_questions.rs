@@ -238,6 +238,21 @@ fn a_new_target_answers_empty_and_not_complete() {
 }
 
 #[test]
+fn a_new_target_with_an_unread_file_does_not_fail() {
+    // HEAD holds a language file that is a link: the commit reads no file there.
+    let mut h = History::new();
+    h.write("a.py", A);
+    std::os::unix::fs::symlink("a.py", h.r.path().join("l.py")).unwrap();
+    h.fake("one", FakeIndex::new(python(), &[("a.py", A)]).scip());
+    h.commit("one");
+    h.write("a.py", format!("{A}\n\ndef n():\n    return 2\n"));
+    let v = at_folder(&h, &["users", "n"]);
+    assert_eq!(v["target"], json!("a.py:n"));
+    assert_eq!(v["complete"], json!(false), "{v}");
+    assert_eq!(v["files_not_read"], json!(1), "{v}");
+}
+
+#[test]
 fn uses_of_an_edited_target_is_not_settled() {
     let h = package();
     h.write("b.py", B_EDITED);

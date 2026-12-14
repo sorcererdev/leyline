@@ -442,7 +442,7 @@ fn users_of(
         // The files not read are paths of the folder: under the path as they are there.
         let counted = places.unread.iter().filter(|p| inside(p)).count() as u32;
         let unread = places.unread.iter().filter(|p| inside_here(p)).count() as u32;
-        answer.files_not_read = answer.files_not_read - counted + unread;
+        answer.files_not_read = answer.files_not_read.saturating_sub(counted) + unread;
         answer.complete = answer.complete && answer.files_not_read == 0;
         // The edited users at HEAD.
         let were: BTreeSet<String> = lists

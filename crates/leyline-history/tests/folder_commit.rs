@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Once;
 
 use sorcerer_leyline_history::{
-    CommitId, Folder, IgnoreSet, Options, Repo, events_at, index_folder_step, index_history,
+    CommitId, Error, Folder, IgnoreSet, Options, Repo, events_at, index_folder_step, index_history,
     lineages_at, semantic_diff,
 };
 use sorcerer_leyline_store::{Event, EventKind, LineageId, LineageStore, SqliteStore};
@@ -362,7 +362,10 @@ fn a_store_not_told_to_keep_the_folder_is_refused() {
     let mut store = open(&dir, "s.db");
     let tips = [w.c0.clone(), fid.clone()];
     let refused = index_history(&repo, &mut store, &tips, &options);
-    assert!(refused.is_err(), "the folder was indexed");
+    assert!(
+        matches!(refused, Err(Error::FolderNotKept)),
+        "the folder was indexed or the error is another: {refused:?}"
+    );
     assert!(!store.has_commit(&fid.0).unwrap());
     // Nothing of the folder in the file, whatever was done before the refusal.
     drop(store);
@@ -371,7 +374,10 @@ fn a_store_not_told_to_keep_the_folder_is_refused() {
     // The step alone, with the base indexed, is refused too.
     let mut store = open(&dir, "s.db");
     index_history(&repo, &mut store, std::slice::from_ref(&w.c0), &options).unwrap();
-    assert!(index_folder_step(&repo, &mut store, &options).is_err());
+    assert!(matches!(
+        index_folder_step(&repo, &mut store, &options),
+        Err(Error::FolderNotKept)
+    ));
     assert!(!store.has_commit(&fid.0).unwrap());
     // Told, it is held.
     store.keep_unwritten(&fid.0);

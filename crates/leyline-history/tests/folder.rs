@@ -609,6 +609,41 @@ fn ignore_rules_follow_core_ignorecase() {
     assert_eq!(paths(&read(&r, &head)), vec!["generated/x.py"]);
 }
 
+/// Sets `core.excludesFile` to a new file holding `rules`, and `core.ignoreCase` on, in
+/// the repository's own configuration. The returned directory keeps the file alive.
+fn exclude_with_ignore_case(r: &TestRepo, rules: &str) -> tempfile::TempDir {
+    let holder = tempfile::tempdir().unwrap();
+    let excludes = holder.path().join("excludes");
+    std::fs::write(&excludes, rules).unwrap();
+    r.git(&["config", "core.excludesFile", excludes.to_str().unwrap()]);
+    r.git(&["config", "core.ignoreCase", "true"]);
+    holder
+}
+
+#[test]
+fn an_excluded_file_a_gitignore_takes_back_is_read() {
+    let (r, head) = setup();
+    let _holder = exclude_with_ignore_case(&r, "keep*.py\n");
+    r.write(".gitignore", "!keep2.py\n");
+    r.write("keep2.py", "k = 2\n");
+    r.write("keep1.py", "k = 1\n");
+    let status = r.git(&["status", "--porcelain"]);
+    assert!(status.contains("keep2.py"), "{status}");
+    assert!(!status.contains("keep1.py"), "{status}");
+    let f = read(&r, &head);
+    let changes = f.changes();
+    assert_eq!(paths(&f), vec!["keep2.py"]);
+    assert!(changes[0].old.is_none() && changes[0].new.is_some());
+}
+
+#[test]
+fn an_excludes_pattern_matches_without_regard_to_case() {
+    let (r, head) = setup();
+    let _holder = exclude_with_ignore_case(&r, "Generated/\n");
+    r.write("generated/g.py", "g = 1\n");
+    assert!(paths(&read(&r, &head)).is_empty());
+}
+
 #[test]
 fn changes_from_a_commit_before_the_base_are_those_of_the_commit_the_folder_becomes() {
     let (r, c0) = setup();

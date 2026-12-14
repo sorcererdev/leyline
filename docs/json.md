@@ -1290,14 +1290,16 @@ What is read, and how:
   `core.precomposeUnicode` on, a name from the disk is taken in its composed form; with
   `core.ignoreCase` on, a name from the disk that is a path of HEAD but for letter case is
   that path, spelled as HEAD spells it, and the ignore rules match without regard to
-  letter case. So one file on disk is one path. The excludes file is
+  letter case. Letter case is folded for ASCII letters only, as git itself does: a rename
+  of `Été.py` to `été.py` on disk shows a second path, at the folder as in `git status`.
+  The excludes file is
   `core.excludesFile` of the repository's resolved configuration (its own, an included
   file, the user's or the system's), else git's default place (`git/ignore` under
   `$XDG_CONFIG_HOME`, else under `$HOME/.config`). Where the file system folds letter
   case, a rename that changes only letter case is not seen at the folder (the staging
-  area, which would say, is not read). With `core.ignoreCase` on, the excludes file
-  leaves out what it matches without regard to letter case even where a `.gitignore`
-  takes it back.
+  area, which would say, is not read). With `core.ignoreCase` on, a path the excludes
+  file matches by letter case alone is left out, even where a `.gitignore` would take it
+  back.
 - Each file is read once; the answer is about what was read.
 
 About files with a syntax error:
