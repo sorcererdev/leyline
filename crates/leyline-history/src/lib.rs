@@ -2,6 +2,7 @@
 //! commit's lineages, and compares two commits.
 
 mod diff;
+mod folder;
 mod ignore;
 mod lineage;
 mod matching;
@@ -13,6 +14,7 @@ mod walk;
 pub use diff::{
     ChangedDef, MovedDef, PairedDef, ReorderedDef, SemanticDiff, UpdatedDef, semantic_diff,
 };
+pub use folder::Folder;
 pub use ignore::IgnoreSet;
 pub use lineage::{
     HistorySummary, Tracked, copy_work_on_this_thread, events_at, file_lineages,
@@ -62,6 +64,12 @@ pub enum Error {
     OverBudget { path: String, seconds: f64 },
     #[error("cannot read the ignore file {0}: {1}")]
     IgnoreFile(String, String),
+    #[error("the repository has no working folder")]
+    NoWorkingFolder,
+    #[error(
+        "WORKTREE cannot be read with sparse checkout on: the files git left out would read as deleted"
+    )]
+    SparseCheckout,
 }
 
 /// How a tree is indexed.

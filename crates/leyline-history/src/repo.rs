@@ -146,6 +146,14 @@ impl Repo {
         Some(dir.canonicalize().unwrap_or(dir))
     }
 
+    /// Whether the repository's configuration has `core.sparseCheckout` on.
+    pub fn sparse_checkout(&self) -> bool {
+        self.local()
+            .config_snapshot()
+            .boolean("core.sparseCheckout")
+            .unwrap_or(false)
+    }
+
     pub fn default_store_path(&self) -> PathBuf {
         self.common_dir().join("leyline").join("store.db")
     }
@@ -407,6 +415,11 @@ impl Repo {
             Some(b) if self.blob_size(&b)? <= MAX_FILE_BYTES => Ok(Some(b)),
             _ => Ok(None),
         }
+    }
+
+    /// The kind of hash the repository's objects have.
+    pub(crate) fn object_hash(&self) -> gix::hash::Kind {
+        self.local().object_hash()
     }
 
     /// A handle for the calling thread.
