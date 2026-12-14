@@ -335,6 +335,11 @@ impl<'a> Tree<'a> {
         settled
     }
 
+    /// The identifier leaves of the file `file`, by start then end.
+    pub(super) fn leaves_in(&self, file: usize) -> &BTreeSet<(usize, usize)> {
+        &self.leaves[file]
+    }
+
     /// Whether `start..end` of the file `file` is one of its identifier leaves.
     pub(super) fn is_leaf(&self, file: usize, start: usize, end: usize) -> bool {
         self.leaves[file].contains(&(start, end))

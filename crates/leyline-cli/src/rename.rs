@@ -1,18 +1,23 @@
-//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 5 and 8): the
+//! `leyline rename TARGET NEW` (structural rename design, decisions 1 to 6 and 8): the
 //! target found among HEAD's definitions as `users` finds one, the family of a method,
-//! the refusals, the edits taken from HEAD's index, and the three lists of what was not
-//! updated. This build gives the dry run alone: nothing is written in the working
-//! folder, and nothing goes into the lineage store.
+//! the refusals, the edits taken from HEAD's index, the two checks of the edited text,
+//! and the three lists of what was not updated. This build gives the dry run alone:
+//! nothing is written in the working folder, and nothing goes into the lineage store.
 
+mod check;
 mod edits;
 mod family;
 mod lists;
 mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
-use sorcerer_leyline_deps::{DepsConfig, Unavailable, config_of, without_ordinals};
-use sorcerer_leyline_history::{CommitId, Error, Folder, language_files};
+use sorcerer_leyline_deps::{
+    Ask, DefId, DepsConfig, NotCovered, TreeDeps, TreePositions, Unavailable, config_of,
+    edited_tree, without_ordinals,
+};
+use sorcerer_leyline_history::{CommitId, Error, Folder, MAX_FILE_BYTES, language_files};
 use sorcerer_leyline_lang::{
     Budget, Language, ParsedFile, address, analyze_within, by_name, for_path, parse_file,
 };
@@ -21,9 +26,10 @@ use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, language_half, language_positions, needed,
 };
 use crate::question::{Asked, find_with, no_indexer_failure, tables};
-use crate::render::json;
+use crate::render::{clean, json};
 use crate::show::not_one;
 use crate::{Env, Failure};
+use check::{Check, CheckFailure, ReadBack};
 use edits::{Edit, Refusal, Tree};
 use lists::Sources;
 
@@ -139,6 +145,76 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
     } else {
         &renamed.family
     };
+    let head: BTreeMap<String, Vec<u8>> = edits
+        .iter()
+        .map(|e| &e.path)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|path| {
+            let file = deps.files.iter().position(|(p, _)| p == path);
+            let file = file.expect("a file that holds an edit is read");
+            (path.clone(), sources[file].clone())
+        })
+        .collect();
+    let edited = check::apply(&head, &edits, &renamed.old, new);
+    within_the_limit(&edited)?;
+    let line_of = |path: &str, byte: usize| -> u32 {
+        let bytes = edited.get(path).or_else(|| {
+            let file = deps.files.iter().position(|(p, _)| p == path)?;
+            Some(&sources[file])
+        });
+        match bytes {
+            Some(bytes) => line_at(bytes, byte),
+            None => line_in_tree(env, &commit, path, byte),
+        }
+    };
+    let failed = |failures: Vec<CheckFailure>| Failure {
+        code: 1,
+        message: failures
+            .iter()
+            .map(|f| f.message(&line_of))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+
+    // The read-back first; the indexer runs only when it passes. The time of each check
+    // run goes to stderr, pass or fail, so that the answer of one request is the same
+    // bytes each time.
+    let started = Instant::now();
+    let read = check::read_back(&ReadBack {
+        tree: &tree,
+        edited: &edited,
+        edits: &edits,
+        renamed: members,
+        old: &renamed.old,
+        new,
+        seconds,
+    })?;
+    let read_back = started.elapsed().as_secs_f64();
+    let read_as_changed = match read {
+        Ok(read) => read,
+        Err(failure) => {
+            eprintln!("checks: read back {read_back:.3} s");
+            return Err(failed(vec![failure]));
+        }
+    };
+    let started = Instant::now();
+    let second = second_check(
+        env,
+        &commit,
+        language,
+        &deps,
+        &positions,
+        &edited,
+        &edits,
+        &tree,
+        members,
+        (&renamed.old, new),
+    )?;
+    let indexed_again = started.elapsed().as_secs_f64();
+    eprintln!("checks: read back {read_back:.3} s, indexed again {indexed_again:.3} s");
+    second.map_err(failed)?;
+
     let lists = lists::lists(&Sources {
         env,
         commit: &commit,
@@ -152,11 +228,130 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
         old: &renamed.old,
         new,
     })?;
-    let answer = report::dry_run(&tree, target_address, new, &renamed.family, &edits, lists);
+    let answer = report::dry_run(
+        &tree,
+        target_address,
+        new,
+        &renamed.family,
+        &edits,
+        lists,
+        read_as_changed,
+    );
     if json_out {
         return Ok(json(&answer)?);
     }
     Ok(report::text(&answer, edits.len()))
+}
+
+/// Refuses the rename when the edited bytes take a file past the size limit the engine
+/// applies to a file it reads: a commit of that text would not be read, so no check of
+/// it would mean anything. The first such file, by path, is named.
+fn within_the_limit(edited: &BTreeMap<String, Vec<u8>>) -> Result<(), Failure> {
+    match edited
+        .iter()
+        .find(|(_, bytes)| bytes.len() as u64 > MAX_FILE_BYTES)
+    {
+        Some((path, bytes)) => Err(Failure {
+            code: 1,
+            message: format!(
+                "leyline: renaming makes {} {} bytes long, over the size limit of \
+                 {MAX_FILE_BYTES} bytes on a file the engine reads: a commit of it would \
+                 not be read",
+                clean(path),
+                bytes.len()
+            ),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The second check: the indexer run once on HEAD's tree with `edited` laid over, shown
+/// the files HEAD's run was shown, then "indexed again" and "resolved again" both judged
+/// from that one run; the failures of either or both. The places of files the engine
+/// does not read where HEAD's index gives one of `members`, the definitions renamed, are
+/// not compared: they are told as not updated. A run that cannot be had fails
+/// the check with its reason.
+#[allow(clippy::too_many_arguments)]
+fn second_check(
+    env: &Env,
+    commit: &CommitId,
+    language: &'static Language,
+    deps: &TreeDeps,
+    positions: &TreePositions,
+    edited: &BTreeMap<String, Vec<u8>>,
+    edits: &[Edit],
+    tree: &Tree,
+    members: &[DefId],
+    (old, new): (&str, &str),
+) -> Result<Result<(), Vec<CheckFailure>>, Failure> {
+    let ask = Ask {
+        run: true,
+        budget: Duration::from_secs(INDEXER_BUDGET),
+        renames: None,
+        find: &sorcerer_leyline_deps::find,
+        on_run: &|| {},
+        on_again: &|_| {},
+        leave_out: &[],
+    };
+    let left_out: &[NotCovered] = &positions.not_covered;
+    let run = edited_tree(
+        &env.repo,
+        &env.deps_dir(),
+        commit,
+        language,
+        &env.options,
+        &ask,
+        edited,
+        left_out,
+    )?;
+    let run = match run {
+        Ok(run) => run,
+        Err(why) => {
+            return Ok(Err(vec![CheckFailure::because(
+                Check::IndexedAgain,
+                format!(
+                    "the indexer's run on the edited tree failed: {}",
+                    why.reason()
+                ),
+            )]));
+        }
+    };
+    let failures: Vec<CheckFailure> = [
+        check::indexed_again(
+            positions,
+            &run.positions,
+            edits,
+            old,
+            new,
+            &check::told(tree, members),
+        ),
+        check::resolved_again(deps, &run.graph, edits, old, new),
+    ]
+    .into_iter()
+    .filter_map(Result::err)
+    .collect();
+    Ok(if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures)
+    })
+}
+
+/// The line, from 1, of `byte` of `bytes`.
+fn line_at(bytes: &[u8], byte: usize) -> u32 {
+    let before = &bytes[..byte.min(bytes.len())];
+    before.iter().filter(|&&b| b == b'\n').count() as u32 + 1
+}
+
+/// The line, from 1, of `byte` of the file `path` of `commit`'s tree, a file the engine
+/// does not read; 1 when the tree has no such file to be read.
+fn line_in_tree(env: &Env, commit: &CommitId, path: &str, byte: usize) -> u32 {
+    let listing = env.repo.files_at(commit, &env.options.ignore);
+    let blob = listing
+        .ok()
+        .and_then(|l| l.files.into_iter().find(|f| f.path == path))
+        .and_then(|f| env.repo.read_blob(&f.blob).ok());
+    blob.map_or(1, |bytes| line_at(&bytes, byte))
 }
 
 /// The failure of a `target` that no table holds when a language with no indexer has a

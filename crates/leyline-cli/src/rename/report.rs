@@ -1,6 +1,6 @@
 //! What a rename's dry run says (structural rename design, decision 8): the family, the
-//! edits by definition and by file, the export-list entries edited, and the three lists
-//! of what was not updated, in JSON and in text.
+//! edits by definition and by file, the export-list entries edited, the three lists of
+//! what was not updated, and the users that read as changed, in JSON and in text.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +33,9 @@ pub struct DryRun {
     mentions: Vec<Mention>,
     /// The files that were not read, and why.
     files_not_read: Vec<NotRead>,
+    /// The addresses, sorted, of the users that read as changed under the read-back's
+    /// first exception.
+    read_as_changed: Vec<String>,
     /// Whether anything was written: never, in a dry run.
     written: bool,
 }
@@ -58,9 +61,9 @@ struct ExportAt {
     line: u32,
 }
 
-/// What the dry run of `edits` says, with `lists`. An edit belongs to the innermost
-/// definition that holds it; one at a module's top level that no definition holds, to
-/// the module.
+/// What the dry run of `edits` says, with `lists` and the users that `read_as_changed`.
+/// An edit belongs to the innermost definition that holds
+/// it; one at a module's top level that no definition holds, to the module.
 pub fn dry_run(
     tree: &Tree,
     target: String,
@@ -68,6 +71,7 @@ pub fn dry_run(
     family: &[DefId],
     edits: &[Edit],
     lists: Lists,
+    read_as_changed: Vec<String>,
 ) -> DryRun {
     let file_of: BTreeMap<&str, usize> = tree
         .deps
@@ -119,14 +123,15 @@ pub fn dry_run(
         not_settled: lists.not_settled,
         mentions: lists.mentions,
         files_not_read: lists.files_not_read,
+        read_as_changed,
         written: false,
     }
 }
 
 /// The dry run in text: the members of the family, when there are any; each definition
 /// that holds edits with how many; the files; the export-list entries, when there are
-/// any; each of the three lists, headed by its count and given whole; then a line that
-/// says what would be done.
+/// any; each of the three lists, headed by its count and given whole; the users that
+/// read as changed, when there are any; then a line that says what would be done.
 pub fn text(answer: &DryRun, places: usize) -> String {
     let mut out = String::new();
     if !answer.family.is_empty() {
@@ -169,6 +174,15 @@ pub fn text(answer: &DryRun, places: usize) -> String {
             clean(&item.path),
             clean(&item.reason)
         ));
+    }
+    if !answer.read_as_changed.is_empty() {
+        out.push_str(&format!(
+            "read as changed: {}\n",
+            answer.read_as_changed.len()
+        ));
+        for address in &answer.read_as_changed {
+            out.push_str(&format!("  {}\n", clean(address)));
+        }
     }
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });

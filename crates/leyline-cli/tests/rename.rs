@@ -24,14 +24,33 @@ fn index(files: &[(&str, &str)]) -> FakeIndex {
     FakeIndex::new(python(), files)
 }
 
-/// The tree's `files`, committed, with a fake indexer serving `index` for its tree: the
-/// one way every test of this file plants its repository. A file is text or any bytes.
-fn planted<T: AsRef<[u8]>>(files: &[(&str, T)], index: FakeIndex) -> History {
+/// What the fake indexer serves for HEAD's tree with a rename's edits laid over it.
+enum Edited<'a> {
+    /// HEAD's index carried through renaming the definitions at these addresses to the
+    /// new name ([`FakeIndex::renamed`]): what the indexer would say of a rename that is
+    /// right.
+    Renaming(&'a [&'a str], &'a str),
+    /// HEAD's index as it is: for a tree no rename of which reaches the checks.
+    Head,
+    /// This index.
+    Index(FakeIndex),
+}
+
+/// The tree's `files`, committed, with a fake indexer serving `index` for its tree and
+/// `edited` for its tree with a rename's edits laid over it: the one way every test of
+/// this file plants its repository. A file is text or any bytes.
+fn planted<T: AsRef<[u8]>>(files: &[(&str, T)], index: FakeIndex, edited: Edited) -> History {
     let mut h = History::new();
     for (path, bytes) in files {
         h.write(path, bytes);
     }
+    let edited = match edited {
+        Edited::Renaming(addresses, new) => index.renamed(addresses, new),
+        Edited::Head => index.renamed(&[], ""),
+        Edited::Index(given) => given,
+    };
     h.fake("head", index.scip());
+    h.fake_edited("edited", edited.scip());
     h.commit("head");
     h
 }
@@ -129,6 +148,7 @@ fn five_places() -> History {
             .refer(At("pkg/__init__.py", "f", 1), "a.py:f")
             .refer(At("b.py", "f", 1), "a.py:f")
             .refer(At("c.py", "f", 1), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
     )
 }
 
@@ -158,6 +178,7 @@ fn every_occurrence_of_the_target_is_an_edit() {
             "not_settled": [],
             "mentions": [],
             "files_not_read": [],
+            "read_as_changed": [],
             "written": false,
         })
     );
@@ -177,6 +198,7 @@ fn every_occurrence_of_the_target_is_an_edit() {
         "not_settled",
         "mentions",
         "files_not_read",
+        "read_as_changed",
         "written",
     ]
     .map(place);
@@ -215,6 +237,7 @@ fn an_alias_is_kept() {
         index(files)
             .refer_text("b.py", "f as g", 1, "a.py:f")
             .refer(At("b.py", "g", 2), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
     );
     let v = dry_run(&h, "f", "start");
     // The imported name, inside the clause; not the alias, nor its use in `h`.
@@ -235,6 +258,7 @@ fn an_alias_spelled_as_the_old_name_is_renamed() {
         index(files)
             .refer_text("b.py", "f as f", 1, "a.py:f")
             .refer(At("b.py", "f", 3), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
     );
     let v = dry_run(&h, "f", "start");
     assert_eq!(
@@ -259,6 +283,7 @@ fn a_property_is_renamed_with_its_second_definition() {
             .refer(At("a.py", "size", 2), "a.py:size")
             .refer(At("a.py", "size", 3), "a.py:size")
             .refer(At("a.py", "size", 4), "a.py:size"),
+        Edited::Renaming(&["a.py:size"], "extent"),
     );
     let v = dry_run(&h, "size", "extent");
     // Both definitions' own names and the decorator, in the two definitions of the
@@ -279,6 +304,7 @@ fn a_constant_assigned_again_is_renamed_everywhere() {
             .refer(At("a.py", "X", 3), "a.py:X")
             .define(At("a.py", "X", 4), "a.py:X")
             .refer(At("a.py", "X", 5), "a.py:X"),
+        Edited::Renaming(&["a.py:X"], "Y"),
     );
     let v = dry_run(&h, "X", "Y");
     assert_eq!(
@@ -289,8 +315,9 @@ fn a_constant_assigned_again_is_renamed_everywhere() {
 
 /// `pkg/a.py:f`, listed in its own module's export list, in that of `pkg`, which imports
 /// it plainly, and in that of `star`, which imports it through a star; and `other.py`,
-/// whose export list names an `f` of its own.
-fn exported() -> History {
+/// whose export list names an `f` of its own. The edited tree's index is that of
+/// renaming `target` to `start`.
+fn exported(target: &str) -> History {
     let files: &[(&str, &str)] = &[
         (
             "pkg/a.py",
@@ -306,12 +333,13 @@ fn exported() -> History {
     planted(
         files,
         index(files).refer(At("pkg/__init__.py", "f", 1), "pkg/a.py:f"),
+        Edited::Renaming(&[target], "start"),
     )
 }
 
 #[test]
 fn an_export_entry_is_an_edit_where_the_module_binds_the_name() {
-    let v = dry_run(&exported(), "pkg/a.py:f", "start");
+    let v = dry_run(&exported("pkg/a.py:f"), "pkg/a.py:f", "start");
     // An entry belongs to the definition of the list, a constant of the module.
     assert_eq!(
         edits(&v),
@@ -335,7 +363,7 @@ fn an_export_entry_is_an_edit_where_the_module_binds_the_name() {
 
 #[test]
 fn an_export_entry_elsewhere_is_not() {
-    let v = dry_run(&exported(), "pkg/a.py:f", "start");
+    let v = dry_run(&exported("pkg/a.py:f"), "pkg/a.py:f", "start");
     assert!(
         edits(&v).iter().all(|(a, _)| !a.starts_with("other.py")),
         "{v}"
@@ -349,7 +377,7 @@ fn an_export_entry_elsewhere_is_not() {
         "{v}"
     );
     // Renamed itself, `other.py:f` has its own entry, and none of `pkg`'s.
-    let v = dry_run(&exported(), "other.py:f", "start");
+    let v = dry_run(&exported("other.py:f"), "other.py:f", "start");
     assert_eq!(
         edits(&v),
         counted(&[("other.py:__all__", 1), ("other.py:f", 1)])
@@ -372,6 +400,7 @@ fn an_edit_is_only_ever_the_old_name() {
             .refer_text("b.py", "f as g", 1, "a.py:f")
             .refer(At("b.py", "g", 2), "a.py:f")
             .refer(At("b.py", "C", 2), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
     );
     let v = dry_run(&h, "f", "start");
     // The use written under the alias and the class are not the old name.
@@ -392,6 +421,7 @@ fn a_name_after_wide_characters() {
         index(files)
             .refer(At("b.py", "f", 1), "a.py:f")
             .refer(At("b.py", "f", 2), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
     );
     let v = dry_run(&h, "f", "start");
     // The use after the astral characters is an edit: its range holds the old name.
@@ -408,7 +438,11 @@ fn an_occurrence_in_a_file_not_read_is_not_an_edit() {
         ("a.py", "def f():\n    return 1\n"),
         ("b.pyi", "from a import f\n"),
     ];
-    let h = planted(files, index(files).refer(At("b.pyi", "f", 1), "a.py:f"));
+    let h = planted(
+        files,
+        index(files).refer(At("b.pyi", "f", 1), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
+    );
     let v = dry_run(&h, "f", "start");
     assert_eq!(edits(&v), counted(&[("a.py:f", 1)]));
 }
@@ -433,6 +467,7 @@ fn five_places_and_a_star() -> History {
             .refer(At("c.py", "f", 1), "a.py:f")
             .refer(At("star/__init__.py", "a", 1), "a.py")
             .refer(At("d.py", "star", 2), "star/__init__.py"),
+        Edited::Renaming(&["a.py:f"], "start"),
     )
 }
 
@@ -470,6 +505,7 @@ fn star_reexport() -> History {
         index(files)
             .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
             .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py"),
+        Edited::Renaming(&["pkg/_a.py:f"], "start"),
     )
 }
 
@@ -508,13 +544,18 @@ fn a_bare_name_brought_by_a_star_import_is_an_edit() {
         ),
     ];
     // At `u.py`'s `f` the index says it is the module it star-imports; at `v.py`'s it
-    // says nothing.
-    let h = planted(
-        files,
+    // says nothing. The edit at `u.py`'s `f`, which the engine settles, is no occurrence
+    // of the target in the index, so the edited tree's index is told of it.
+    let head = || {
         index(files)
             .refer_text("u.py", "pkg._a", 1, "pkg/_a.py")
             .refer(At("u.py", "f", 1), "pkg/_a.py")
-            .refer_text("v.py", "pkg._a", 1, "pkg/_a.py"),
+            .refer_text("v.py", "pkg._a", 1, "pkg/_a.py")
+    };
+    let h = planted(
+        files,
+        head(),
+        Edited::Index(head().renamed_with(&["pkg/_a.py:f"], "start", &[At("u.py", "f", 1)])),
     );
     let v = dry_run(&h, "f", "start");
     assert_eq!(edits(&v), counted(&[("pkg/_a.py:f", 1), ("u.py:t", 1)]));
@@ -536,38 +577,10 @@ fn a_name_the_engine_turned_away_is_not_an_edit() {
         index(files)
             .refer(At("b.py", "a", 2), "a.py")
             .refer(At("b.py", "Response", 1), "a.py:Request"),
+        Edited::Renaming(&["a.py:Request"], "Reply"),
     );
     let v = dry_run(&h, "Request", "Reply");
     assert_eq!(edits(&v), counted(&[("a.py:Request", 1)]));
-}
-
-#[test]
-fn a_name_settled_on_the_target_and_another_definition_is_an_edit() {
-    let files: &[(&str, &str)] = &[
-        ("pkg/_a.py", "def f():\n    return 1\n"),
-        ("pkg/_b.py", "def f():\n    return 2\n"),
-        ("pkg/__init__.py", "from ._a import f\n"),
-        ("u.py", "import pkg\n\n\ndef t():\n    return pkg.f()\n"),
-    ];
-    // The index makes `pkg/_b.py:f`'s own name a definition of `pkg/_a.py:f`'s symbol,
-    // so the name `pkg` imports is both definitions, and so is `pkg.f` in `u.py`.
-    let h = planted(
-        files,
-        index(files)
-            .define(At("pkg/_b.py", "f", 1), "pkg/_a.py:f")
-            .refer(At("pkg/__init__.py", "f", 1), "pkg/_a.py:f")
-            .refer(At("u.py", "pkg", 2), "pkg/__init__.py"),
-    );
-    let v = dry_run(&h, "pkg/_a.py:f", "start");
-    assert_eq!(
-        edits(&v),
-        counted(&[
-            ("pkg/__init__.py", 1),
-            ("pkg/_a.py:f", 1),
-            ("pkg/_b.py:f", 1),
-            ("u.py:t", 1),
-        ])
-    );
 }
 
 #[test]
@@ -597,7 +610,7 @@ fn several_candidates_are_listed() {
         ("a.py", "def f():\n    return 1\n"),
         ("b.py", "def f():\n    return 2\n"),
     ];
-    let h = planted(files, index(files));
+    let h = planted(files, index(files), Edited::Head);
     let message = refused_with(&h, "f", "start", 2);
     assert!(
         message.ends_with("f matches 2 definitions:\n  a.py:f\n  b.py:f\n"),
@@ -647,7 +660,7 @@ fn a_name_the_language_calls_is_refused() {
         "a.py",
         "def f():\n    return 1\n\n\ndef __getattr__(name):\n    return name\n",
     )];
-    let h = planted(files, index(files));
+    let h = planted(files, index(files), Edited::Head);
     let message = refused(&h, "__getattr__", "lookup");
     assert!(
         message.contains("__getattr__ is a name the language itself calls"),
@@ -666,7 +679,7 @@ fn a_target_with_a_stub_beside_it_is_refused() {
         ("pkg/a.py", "def f():\n    return 1\n"),
         ("pkg/a.pyi", "def f() -> int: ...\n"),
     ];
-    let h = planted(files, index(&files[..1]));
+    let h = planted(files, index(&files[..1]), Edited::Head);
     let message = refused(&h, "f", "start");
     assert!(message.contains("pkg/a.pyi"), "{message}");
     assert!(message.contains("stub beside pkg/a.py"), "{message}");
@@ -680,7 +693,11 @@ fn a_target_the_indexer_did_not_read_is_refused() {
     ];
     let mut files = sources.to_vec();
     files.push((".fake-fails.pyi", "a.py\n"));
-    let h = planted(&files, index(sources).refer(At("b.py", "f", 1), "a.py:f"));
+    let h = planted(
+        &files,
+        index(sources).refer(At("b.py", "f", 1), "a.py:f"),
+        Edited::Head,
+    );
     let picky = h.picky();
     let env = [
         ("LEYLINE_SCIP_PYTHON", picky.into_os_string()),
@@ -733,7 +750,7 @@ fn a_new_name_bound_at_the_top_of_the_module_is_refused() {
         ("pkg/a.py", "from .b import *\n\n\ndef f():\n    return 1\n"),
         ("pkg/b.py", "def g():\n    return 2\n"),
     ];
-    let h = planted(files, index(files));
+    let h = planted(files, index(files), Edited::Head);
     let message = refused(&h, "f", "g");
     assert!(
         message.contains("g is already bound at the top of pkg/a.py"),
@@ -758,6 +775,7 @@ fn a_file_that_imports_the_new_name_is_refused() {
             .refer(At("b.py", "f", 2), "a.py:f")
             .refer(At("b.py", "g", 1), "c.py:g")
             .refer(At("b.py", "g", 2), "c.py:g"),
+        Edited::Head,
     );
     let message = refused(&h, "f", "g");
     assert!(
@@ -817,7 +835,7 @@ fn a_target_no_table_holds_writes_no_store() {
     let sources: &[(&str, &str)] = &[("a.py", "def f():\n    return 1\n")];
     let mut files = sources.to_vec();
     files.push(("src/lib.rs", "fn helper() -> u32 {\n    1\n}\n"));
-    let h = planted(&files, index(sources));
+    let h = planted(&files, index(sources), Edited::Head);
     let message = refused_with(&h, "nothing", "start", 2);
     assert!(
         message.ends_with("no definition matches nothing\n"),
@@ -857,6 +875,7 @@ fn a_range_inside_a_longer_name_is_no_edit() {
             .refer_text("b.py", "f", 1, "a.py:f")
             .refer_text("b.py", "f", 2, "a.py:f")
             .refer_text("b.py", "f", 3, "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
     );
     let v = dry_run(&h, "a.py:f", "start");
     assert_eq!(edits(&v), counted(&[("a.py:f", 1)]));
@@ -905,6 +924,7 @@ fn a_family() -> History {
             .implements("a.py:Other", "a.py:Base")
             .implements("a.py:Child.run", "a.py:Base.run")
             .implements("a.py:Other.run", "a.py:Base.run"),
+        Edited::Renaming(&["a.py:Base.run", "a.py:Child.run", "a.py:Other.run"], "go"),
     )
 }
 
@@ -968,6 +988,7 @@ fn a_method_no_one_overrides_is_renamed_alone() {
         index(files)
             .refer(At("a.py", "C", 2), "a.py:C")
             .refer(At("a.py", "run", 2), "a.py:C.run"),
+        Edited::Renaming(&["a.py:C.run"], "go"),
     );
     let v = dry_run(&h, "C.run", "go");
     assert_eq!(family(&v), addresses(&["a.py:C.run"]));
@@ -990,6 +1011,7 @@ fn beside_a_library_base() -> History {
                 "a.py:Err.with_traceback",
                 "builtins/BaseException#with_traceback().",
             ),
+        Edited::Renaming(&["a.py:Err.mine"], "yours"),
     )
 }
 
@@ -1017,7 +1039,7 @@ fn a_base_that_is_not_settled_refuses() {
         "a.py",
         "from lib import Thing\n\n\nclass C(Thing):\n    def run(self):\n        return 1\n",
     )];
-    let h = planted(files, index(files));
+    let h = planted(files, index(files), Edited::Head);
     let message = refused(&h, "C.run", "go");
     assert!(message.contains("a.py:C"), "{message}");
     assert!(message.contains("Thing"), "{message}");
@@ -1031,6 +1053,7 @@ fn a_base_that_is_not_settled_refuses() {
     let h = planted(
         files,
         index(files).refer(At("a.py", "make", 2), "a.py:make"),
+        Edited::Head,
     );
     let message = refused(&h, "C.run", "go");
     assert!(message.contains("a.py:C"), "{message}");
@@ -1062,6 +1085,7 @@ fn the_name_a_base_designates_is_settled() {
             .refer(At("a.py", "Generic", 1), "lib.py:Generic")
             .implements("a.py:C", "lib.py:Base")
             .implements("a.py:C", "lib.py:Generic"),
+        Edited::Renaming(&["a.py:C.run"], "go"),
     );
     let v = dry_run(&h, "C.run", "go");
     assert_eq!(family(&v), addresses(&["a.py:C.run"]));
@@ -1080,6 +1104,7 @@ fn a_call_on_an_unknown_value_is_not_an_edit() {
         index(files)
             .refer(At("a.py", "C", 2), "a.py:C")
             .refer(At("a.py", "run", 3), "a.py:C.run"),
+        Edited::Renaming(&["a.py:C.run"], "go"),
     );
     let v = dry_run(&h, "C.run", "go");
     assert_eq!(edits(&v), counted(&[("a.py:C.run", 1), ("a.py:use", 1)]));
@@ -1099,6 +1124,7 @@ fn the_new_name_in_a_members_class_refuses() {
             .refer(At("a.py", "Base", 2), "a.py:Base")
             .implements("a.py:Child", "a.py:Base")
             .implements("a.py:Child.run", "a.py:Base.run"),
+        Edited::Head,
     );
     let message = refused(&h, "Base.run", "go");
     assert!(message.contains("a.py:Child.go"), "{message}");
@@ -1122,6 +1148,7 @@ fn a_real_property_is_renamed_with_its_setter() {
             .refer(At("a.py", "size", 5), "a.py:Base.size")
             .implements("a.py:Sub", "a.py:Base")
             .implements("a.py:Sub.size", "a.py:Base.size"),
+        Edited::Renaming(&["a.py:Base.size", "a.py:Sub.size"], "extent"),
     );
     let v = dry_run(&h, "Sub.size", "extent");
     assert_eq!(family(&v), addresses(&["a.py:Base.size", "a.py:Sub.size"]));
@@ -1145,6 +1172,7 @@ fn a_base_two_levels_up_that_is_not_settled_refuses() {
         index(files)
             .refer(At("a.py", "B", 2), "a.py:B")
             .implements("a.py:C", "a.py:B"),
+        Edited::Head,
     );
     let message = refused(&h, "C.run", "go");
     assert!(message.contains("a.py:B names the base Thing"), "{message}");
@@ -1173,6 +1201,7 @@ fn a_base_the_engine_settled_is_known() {
             .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py")
             .implements("tests/test_a.py:T", "pkg/_a.py:Base")
             .implements("tests/test_a.py:T.run", "pkg/_a.py:Base.run"),
+        Edited::Renaming(&["pkg/_a.py:Base.run", "tests/test_a.py:T.run"], "go"),
     );
     let v = dry_run(&h, "T.run", "go");
     assert_eq!(
@@ -1195,6 +1224,7 @@ fn a_base_labelled_under_another_package_is_known() {
         index(files)
             .outside(At("a.py", "MutableMapping", 1), "builtins/MutableMapping#")
             .implements_outside("a.py:H", "typing/MutableMapping#"),
+        Edited::Renaming(&["a.py:H.run"], "go"),
     );
     let v = dry_run(&h, "H.run", "go");
     assert_eq!(family(&v), addresses(&["a.py:H.run"]));
@@ -1211,6 +1241,7 @@ fn a_base_every_class_has_needs_no_relation() {
     let h = planted(
         files,
         index(files).outside(At("a.py", "object", 1), "builtins/object#"),
+        Edited::Renaming(&["a.py:Old.run"], "go"),
     );
     let v = dry_run(&h, "Old.run", "go");
     assert_eq!(family(&v), addresses(&["a.py:Old.run"]));
@@ -1243,6 +1274,7 @@ fn a_base_the_index_mislabels_is_read_from_the_graph() {
             .implements("pkg/_a.py:Basic", "pkg/_a.py:Base")
             .implements("tests/test_a.py:T", "pkg/_a.py:Base")
             .implements("tests/test_a.py:T.run", "pkg/_a.py:Base.run"),
+        Edited::Renaming(&["pkg/_a.py:Base.run", "tests/test_a.py:T.run"], "go"),
     );
     let v = dry_run(&h, "Base.run", "go");
     assert_eq!(
@@ -1265,6 +1297,7 @@ fn a_base_with_no_class_relation_is_known() {
         index(files)
             .refer(At("a.py", "B", 2), "a.py:B")
             .outside(At("a.py", "Exception", 1), "builtins/Exception#"),
+        Edited::Renaming(&["a.py:C.run"], "go"),
     );
     let v = dry_run(&h, "C.run", "go");
     assert_eq!(family(&v), addresses(&["a.py:C.run"]));
@@ -1280,6 +1313,7 @@ fn a_base_settled_on_something_that_is_no_class_refuses() {
     let h = planted(
         files,
         index(files).refer(At("a.py", "make", 2), "a.py:make"),
+        Edited::Head,
     );
     let message = refused(&h, "C.run", "go");
     assert!(message.contains("a.py:C names the base make"), "{message}");
@@ -1316,6 +1350,7 @@ fn fetching(more: &[(&str, &str)]) -> History {
         index(&sources)
             .refer(At("b.py", "fetch", 1), "a.py:fetch")
             .refer(At("b.py", "fetch", 2), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
     )
 }
 
@@ -1362,6 +1397,7 @@ fn an_occurrence_of_the_target_that_is_no_edit_is_listed() {
             .refer_text("b.py", "fetch as get", 1, "a.py:fetch")
             .refer(At("b.py", "get", 2), "a.py:fetch")
             .refer(At("b.py", "other", 1), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
     );
     let v = dry_run(&h, "fetch", "retrieve");
     // The clause and the use under its alias are right as they stand; `other` is not.
@@ -1385,7 +1421,11 @@ fn a_place_not_settled_and_in_the_index_is_listed_once() {
         ("a.py", FETCH_A),
         ("b.py", "class C:\n    pass\n\n\ndef h():\n    return C()\n"),
     ];
-    let h = planted(files, index(files).refer(At("b.py", "C", 2), "a.py:fetch"));
+    let h = planted(
+        files,
+        index(files).refer(At("b.py", "C", 2), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
+    );
     let v = dry_run(&h, "fetch", "retrieve");
     assert_eq!(
         v["not_settled"],
@@ -1413,6 +1453,7 @@ fn a_range_inside_a_longer_name_is_listed() {
     let h = planted(
         files,
         index(files).refer_text("b.py", "fetch", 1, "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
     );
     let v = dry_run(&h, "a.py:fetch", "retrieve");
     assert_eq!(edits(&v), counted(&[("a.py:fetch", 1)]));
@@ -1524,7 +1565,7 @@ fn a_whole_word_in_another_file_is_a_mention() {
 
 #[test]
 fn an_export_entry_that_is_an_edit_is_not_a_mention() {
-    let v = dry_run(&exported(), "pkg/a.py:f", "start");
+    let v = dry_run(&exported("pkg/a.py:f"), "pkg/a.py:f", "start");
     // The entries of `pkg` are edits; that of `other.py` names its own `f`.
     assert_eq!(v["mentions"], json!([{"path": "other.py", "line": 1}]));
 }
@@ -1557,6 +1598,7 @@ fn a_mention_after_bytes_that_are_not_utf8_is_listed() {
         index(sources)
             .refer(At("b.py", "fetch", 1), "a.py:fetch")
             .refer(At("b.py", "fetch", 2), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
     );
     let v = dry_run(&h, "fetch", "retrieve");
     assert_eq!(v["mentions"], json!([{"path": "d.py", "line": 2}]));
@@ -1584,6 +1626,7 @@ fn an_occurrence_the_engine_settled_on_another_definition_is_not_listed() {
             .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
             .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py")
             .refer(At("tests/test_a.py", "Base", 1), "pkg/_a.py:Basic"),
+        Edited::Renaming(&["pkg/_a.py:Basic"], "Plain"),
     );
     let v = dry_run(&h, "Basic", "Plain");
     assert_eq!(edits(&v), counted(&[("pkg/_a.py:Basic", 1)]));
@@ -1638,6 +1681,7 @@ fn a_file_the_indexer_did_not_analyse_is_listed() {
         index(sources)
             .refer(At("b.py", "fetch", 1), "a.py:fetch")
             .refer(At("b.py", "fetch", 2), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
     );
     let env = [
         ("LEYLINE_SCIP_PYTHON", h.picky().into_os_string()),
@@ -1676,6 +1720,7 @@ fn a_stub_with_an_occurrence_of_the_target_is_listed() {
             .refer(At("b.py", "fetch", 1), "a.py:fetch")
             .refer(At("b.py", "fetch", 2), "a.py:fetch")
             .refer(At("lib/b.pyi", "fetch", 1), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
     );
     let v = dry_run(&h, "fetch", "retrieve");
     assert_eq!(
@@ -1760,5 +1805,591 @@ fn the_lists_are_sorted() {
              dry run: a.py:fetch to retrieve, 3 places in 2 files; nothing written\n"
         ),
         "{text}"
+    );
+}
+
+// The two checks (design, decision 6): the read-back and the second run of the indexer,
+// with what the engine concludes from it, on HEAD's tree with the edits laid over.
+
+/// The answer's `read_as_changed`, as addresses.
+fn read_as_changed(v: &Value) -> Vec<String> {
+    list(v, "read_as_changed")
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The lines of a failed check's message that name a place, without their indent.
+fn places(message: &str) -> Vec<&str> {
+    message
+        .lines()
+        .filter_map(|l| l.strip_prefix("  "))
+        .collect()
+}
+
+/// The index of [`five_places`], made again: one for HEAD and one to edit.
+fn five_places_index() -> FakeIndex {
+    let files: &[(&str, &str)] = &[
+        ("a.py", A),
+        ("pkg/__init__.py", PKG),
+        ("b.py", B),
+        ("c.py", C),
+    ];
+    index(files)
+        .refer(At("a.py", "f", 2), "a.py:f")
+        .refer(At("pkg/__init__.py", "f", 1), "a.py:f")
+        .refer(At("b.py", "f", 1), "a.py:f")
+        .refer(At("c.py", "f", 1), "a.py:f")
+}
+
+/// The tree of [`five_places`], with `edited` the index of its edited tree.
+fn five_places_edited(edited: FakeIndex) -> History {
+    let files: &[(&str, &str)] = &[
+        ("a.py", A),
+        ("pkg/__init__.py", PKG),
+        ("b.py", B),
+        ("c.py", C),
+    ];
+    planted(files, five_places_index(), Edited::Index(edited))
+}
+
+/// [`five_places_index`] carried through renaming `a.py:f` to `start`.
+fn five_places_renamed() -> FakeIndex {
+    five_places_index().renamed(&["a.py:f"], "start")
+}
+
+/// Whether `line` is `checks: read back <s> s`, then, when `again`, `, indexed again <s>
+/// s`, each time with three decimals.
+fn is_checks_line(line: &str, again: bool) -> bool {
+    let seconds = |s: &str| {
+        s.strip_suffix(" s").is_some_and(|n| {
+            n.split_once('.').is_some_and(|(w, d)| {
+                !w.is_empty()
+                    && w.bytes().all(|b| b.is_ascii_digit())
+                    && d.len() == 3
+                    && d.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+    };
+    let Some(rest) = line.strip_prefix("checks: read back ") else {
+        return false;
+    };
+    match rest.split_once(", indexed again ") {
+        Some((first, second)) => again && seconds(first) && seconds(second),
+        None => !again && seconds(rest),
+    }
+}
+
+#[test]
+fn a_clean_rename_passes_both() {
+    let h = five_places_edited(five_places_renamed());
+    let v = dry_run(&h, "f", "start");
+    assert_eq!(read_as_changed(&v), Vec::<String>::new());
+    assert!(v.get("checks").is_none(), "{v}");
+    // The key after `files_not_read`, before `written`.
+    let out = run(&h, &["rename", "f", "start", "--dry-run", "--json"], 0);
+    let text = out.stdout;
+    let place = |key: &str| {
+        text.find(&format!("\n  \"{key}\":"))
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    let order = ["files_not_read", "read_as_changed", "written"].map(place);
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
+    // The time of each check, on the error stream, after the checks.
+    let lines: Vec<&str> = out.stderr.lines().collect();
+    assert!(
+        lines.last().is_some_and(|l| is_checks_line(l, true)),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn the_time_of_the_checks_is_said_when_they_fail() {
+    // The read-back fails: the indexer does not run, and its time is not said.
+    let h = planted(
+        &[
+            ("a.py", A),
+            ("pkg/__init__.py", PKG),
+            ("b.py", B),
+            ("c.py", C),
+        ],
+        five_places_index(),
+        Edited::Renaming(&["a.py:f"], "class"),
+    );
+    let out = run(&h, &["rename", "f", "class", "--dry-run"], 1);
+    assert!(
+        out.stderr.lines().any(|l| is_checks_line(l, false)),
+        "{}",
+        out.stderr
+    );
+    // The second check fails: both times are said.
+    let h = five_places_edited(five_places_renamed().without(At("b.py", "start", 1)));
+    let out = run(&h, &["rename", "f", "start", "--dry-run"], 1);
+    assert!(
+        out.stderr.lines().any(|l| is_checks_line(l, true)),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_use_captured_by_a_local_fails() {
+    // At `g`'s call, the edited tree's index says the new name is a local.
+    let h = five_places_edited(
+        five_places_renamed()
+            .without(At("a.py", "start", 2))
+            .local(At("a.py", "start", 2), 1),
+    );
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("indexed again"), "{message}");
+    assert!(
+        places(&message).iter().any(|p| p.starts_with("a.py:6")),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_new_name_answering_for_another_fails() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "def f():\n    return 1\n\n\ndef g():\n    return start()\n",
+    )];
+    // At HEAD the index says nothing at `start`; on the edited tree it is the target.
+    let h = planted(
+        files,
+        index(files),
+        Edited::Index(
+            index(files)
+                .renamed(&["a.py:f"], "start")
+                .refer(At("a.py", "start", 2), "a.py:f"),
+        ),
+    );
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("indexed again"), "{message}");
+    assert!(
+        places(&message).iter().any(|p| p.starts_with("a.py:6")),
+        "{message}"
+    );
+}
+
+const OVERRIDE_A: &str = "class Base:\n    def go(self):\n        return 1\n\n\n\
+                          class Child(Base):\n    def run(self):\n        return 2\n";
+
+#[test]
+fn a_new_override_fails() {
+    let files: &[(&str, &str)] = &[("a.py", OVERRIDE_A)];
+    let head = || {
+        index(files)
+            .refer(At("a.py", "Base", 2), "a.py:Base")
+            .implements("a.py:Child", "a.py:Base")
+    };
+    // Renamed `go`, `Child.run` overrides `Base.go`.
+    let h = planted(
+        files,
+        head(),
+        Edited::Index(
+            head()
+                .renamed(&["a.py:Child.run"], "go")
+                .implements("a.py:Child.run", "a.py:Base.go"),
+        ),
+    );
+    let message = refused(&h, "Child.run", "go");
+    assert!(message.contains("indexed again"), "{message}");
+    assert!(
+        places(&message).iter().any(|p| p.starts_with("a.py:7")),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_reference_that_no_longer_resolves_fails() {
+    let h = five_places_edited(five_places_renamed().without(At("b.py", "start", 1)));
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("indexed again"), "{message}");
+    assert!(
+        places(&message).iter().any(|p| p.starts_with("b.py:5")),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_file_no_longer_analysed_fails() {
+    let sources: &[(&str, &str)] = &[("a.py", FETCH_A), ("b.py", FETCH_B)];
+    let mut files = sources.to_vec();
+    files.push((".fake-fails.pyi", "b.py\n"));
+    let h = planted(
+        &files,
+        index(sources)
+            .refer(At("b.py", "fetch", 1), "a.py:fetch")
+            .refer(At("b.py", "fetch", 2), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
+    );
+    // HEAD's index is stored by a run of the fake indexer; the picky one, which cannot
+    // analyse `b.py`, runs only on the edited tree.
+    dry_run(&h, "fetch", "retrieve");
+    let env = [
+        ("LEYLINE_SCIP_PYTHON", h.picky().into_os_string()),
+        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+    ];
+    let out = run_in_env(
+        &h.store(),
+        &h.r,
+        &["rename", "fetch", "retrieve", "--dry-run", "--json"],
+        1,
+        &isolated(env.to_vec()),
+    );
+    assert_eq!(out.stdout, "");
+    assert!(out.stderr.contains("indexed again"), "{}", out.stderr);
+    assert!(out.stderr.contains("could not analyse"), "{}", out.stderr);
+    assert!(out.stderr.contains("b.py"), "{}", out.stderr);
+}
+
+/// A second definition of the target's address that names the target: the matcher reads
+/// it as new, so this rename, right as it is, is refused. The refusal is the safe side.
+#[test]
+fn a_second_definition_the_matcher_reads_as_new_refuses() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "def f():\n    return 1\n\n\ndef f():\n    return f\n",
+    )];
+    let h = planted(
+        files,
+        index(files).refer(At("a.py", "f", 3), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
+    );
+    let message = refused(&h, "a.py:f", "start");
+    assert!(message.contains("read back"), "{message}");
+    assert!(
+        places(&message)
+            .iter()
+            .any(|p| p.starts_with("a.py:5") && p.ends_with("found a new definition")),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_user_with_an_unsettled_name_of_the_same_spelling_reads_as_changed() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", FETCH_A),
+        (
+            "d.py",
+            "from a import fetch\n\n\ndef use(thing):\n    return thing.fetch(), fetch()\n",
+        ),
+        (
+            "e.py",
+            "from a import fetch\n\n\ndef take(obj):\n    return obj.retrieve, fetch()\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("d.py", "fetch", 1), "a.py:fetch")
+            .refer(At("d.py", "fetch", 3), "a.py:fetch")
+            .refer(At("e.py", "fetch", 1), "a.py:fetch")
+            .refer(At("e.py", "fetch", 2), "a.py:fetch"),
+        Edited::Renaming(&["a.py:fetch"], "retrieve"),
+    );
+    let v = dry_run(&h, "fetch", "retrieve");
+    // `use` keeps an unsettled `fetch`; `take` already wrote `retrieve`.
+    assert_eq!(read_as_changed(&v), addresses(&["d.py:use", "e.py:take"]));
+}
+
+#[test]
+fn an_export_edit_reads_as_changed_and_passes() {
+    let v = dry_run(&exported("pkg/a.py:f"), "pkg/a.py:f", "start");
+    assert_eq!(list(&v, "exports").len(), 3, "{v}");
+    // An export edit is the second exception, not the first.
+    assert_eq!(read_as_changed(&v), Vec::<String>::new());
+}
+
+#[test]
+fn a_class_is_renamed_with_its_members_carried() {
+    let files: &[(&str, &str)] = &[
+        (
+            "a.py",
+            "class Shop:\n    def open(self):\n        return 1\n\n    def close(self):\n        \
+             return Shop()\n",
+        ),
+        (
+            "b.py",
+            "from a import Shop\n\n\ndef use():\n    return Shop().open()\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "Shop", 2), "a.py:Shop")
+            .refer(At("b.py", "Shop", 1), "a.py:Shop")
+            .refer(At("b.py", "Shop", 2), "a.py:Shop")
+            .refer(At("b.py", "open", 1), "a.py:Shop.open"),
+        Edited::Renaming(&["a.py:Shop"], "Store"),
+    );
+    let v = dry_run(&h, "Shop", "Store");
+    assert_eq!(
+        edits(&v),
+        counted(&[
+            ("a.py:Shop", 1),
+            ("a.py:Shop.close", 1),
+            ("b.py", 1),
+            ("b.py:use", 1)
+        ])
+    );
+    assert_eq!(read_as_changed(&v), Vec::<String>::new());
+}
+
+#[test]
+fn a_recursive_function_passes() {
+    let files: &[(&str, &str)] = &[("a.py", "def f(n):\n    return f(n - 1) if n else 0\n")];
+    let h = planted(
+        files,
+        index(files).refer(At("a.py", "f", 2), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
+    );
+    let v = dry_run(&h, "f", "start");
+    assert_eq!(edits(&v), counted(&[("a.py:f", 2)]));
+}
+
+#[test]
+fn a_name_the_engine_settled_is_checked_again() {
+    // The index says nothing at `pkg.f` in the test, before or after; the engine
+    // settles it on the target through the star import, and after the edit settles
+    // `pkg.start` there again only if the edit was written into the edited tree.
+    let v = dry_run(&star_reexport(), "f", "start");
+    assert!(
+        edits(&v).contains(&("tests/test_a.py:test_f".to_string(), 1)),
+        "{v}"
+    );
+}
+
+const ELSEWHERE_A: &str = "class Base:\n    def run(self):\n        return 1\n\n\n\
+                           class Child(Base):\n    def run(self):\n        return 2\n\n\n\
+                           def use(obj):\n    return obj.run()\n";
+
+#[test]
+fn a_name_that_refers_elsewhere_after_the_edit_fails() {
+    let files: &[(&str, &str)] = &[("a.py", ELSEWHERE_A)];
+    // At HEAD the index defines the target's symbol at `Child.run` too, so the engine
+    // settles `obj.run` on both methods; on the edited tree `Child.go` is a symbol of its
+    // own, and `obj.go` refers to the target alone.
+    let head = || {
+        index(files)
+            .refer(At("a.py", "Base", 2), "a.py:Base")
+            .define(At("a.py", "run", 2), "a.py:Base.run")
+            .refer(At("a.py", "run", 3), "a.py:Base.run")
+            .implements("a.py:Child", "a.py:Base")
+            .implements("a.py:Child.run", "a.py:Base.run")
+    };
+    let renamed = ["a.py:Base.run", "a.py:Child.run"];
+    let h = planted(
+        files,
+        head(),
+        Edited::Index(
+            head()
+                .renamed(&renamed, "go")
+                .without(At("a.py", "go", 2))
+                .define(At("a.py", "go", 2), "a.py:Child.run"),
+        ),
+    );
+    let message = refused(&h, "Base.run", "go");
+    let resolved = message
+        .split("leyline: ")
+        .find(|m| m.starts_with("the rename fails the check resolved again"))
+        .unwrap_or_else(|| panic!("{message}"));
+    assert!(
+        places(resolved).iter().any(|p| p.starts_with("a.py:12")),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_new_name_already_written_after_a_module_fails() {
+    let files: &[(&str, &str)] = &[
+        ("pkg/_a.py", STAR_A),
+        ("pkg/__init__.py", STAR_INIT),
+        ("tests/test_a.py", STAR_TEST),
+        (
+            "tests/test_b.py",
+            "import pkg\n\n\ndef test_s():\n    return pkg.start()\n",
+        ),
+    ];
+    // `pkg.start` settles on nothing at HEAD, and on the target after the edit.
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+            .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py")
+            .refer(At("tests/test_b.py", "pkg", 2), "pkg/__init__.py"),
+        Edited::Renaming(&["pkg/_a.py:f"], "start"),
+    );
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("resolved again"), "{message}");
+    assert!(
+        places(&message)
+            .iter()
+            .any(|p| p.starts_with("tests/test_b.py:5")),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_new_name_that_does_not_parse_fails() {
+    let h = planted(
+        &[
+            ("a.py", A),
+            ("pkg/__init__.py", PKG),
+            ("b.py", B),
+            ("c.py", C),
+        ],
+        five_places_index(),
+        Edited::Renaming(&["a.py:f"], "class"),
+    );
+    let files = folder_files(h.r.path());
+    let message = refused(&h, "f", "class");
+    assert!(message.contains("read back"), "{message}");
+    assert_eq!(folder_files(h.r.path()), files);
+}
+
+#[test]
+fn a_failed_check_names_its_places() {
+    // Twelve uses of `f` in `b.py`, none of which the edited tree's index has.
+    let a = "def f():\n    return 1\n";
+    let b: String = (1..=12).map(|i| format!("x{i} = a.f()\n")).collect();
+    let b = format!("import a\n{b}");
+    let edited_b = b.replace("a.f()", "a.start()");
+    let files: &[(&str, &str)] = &[("a.py", a), ("b.py", &b)];
+    let edited_files: &[(&str, &str)] =
+        &[("a.py", &a.replace("f()", "start()")), ("b.py", &edited_b)];
+    let mut head = index(files);
+    for n in 1..=12 {
+        head = head.refer(At("b.py", "f", n), "a.py:f");
+    }
+    let h = planted(files, head, Edited::Index(index(edited_files)));
+    let out = run(&h, &["rename", "f", "start", "--dry-run"], 1);
+    assert_eq!(out.stdout, "");
+    let message = out.stderr;
+    // The first check named, after the line that says the indexer runs; the second,
+    // which fails too, follows.
+    let from = message
+        .find("leyline: ")
+        .unwrap_or_else(|| panic!("{message}"));
+    let first = message[from..].split("\nleyline: ").next().unwrap();
+    assert!(first.contains("indexed again"), "{message}");
+    let named = places(first);
+    assert_eq!(named.len(), 11, "{message}");
+    let lines: Vec<&str> = named[..10]
+        .iter()
+        .map(|p| p.split(' ').next().unwrap())
+        .collect();
+    let expected: Vec<String> = (2..=11).map(|l| format!("b.py:{l}")).collect();
+    assert_eq!(lines, expected, "{message}");
+    assert_eq!(named[10], "and 2 more", "{message}");
+}
+
+#[test]
+fn an_edit_that_takes_a_file_past_the_size_limit_refuses() {
+    let mut a = String::from("def f():\n    return 1\n");
+    a.push_str(&"#".repeat(1_048_576 - a.len()));
+    let files: &[(&str, &str)] = &[("a.py", &a)];
+    let h = planted(files, index(files), Edited::Renaming(&["a.py:f"], "start"));
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("a.py"), "{message}");
+    assert!(message.contains("1048576"), "{message}");
+    assert!(!message.contains("read back"), "{message}");
+}
+
+/// Task 4b's tree of two definitions: the index makes `pkg/_b.py:f`'s own name a
+/// definition of the target's symbol, so that name is an edit, and `pkg/_b.py:f`, no
+/// member of the target, would read as renamed.
+#[test]
+fn a_definition_of_another_address_renamed_fails_the_read_back() {
+    let files: &[(&str, &str)] = &[
+        ("pkg/_a.py", "def f():\n    return 1\n"),
+        ("pkg/_b.py", "def f():\n    return 2\n"),
+        ("pkg/__init__.py", "from ._a import f\n"),
+        ("u.py", "import pkg\n\n\ndef t():\n    return pkg.f()\n"),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .define(At("pkg/_b.py", "f", 1), "pkg/_a.py:f")
+            .refer(At("pkg/__init__.py", "f", 1), "pkg/_a.py:f")
+            .refer(At("u.py", "pkg", 2), "pkg/__init__.py"),
+        Edited::Renaming(&["pkg/_a.py:f"], "start"),
+    );
+    let message = refused(&h, "pkg/_a.py:f", "start");
+    assert!(message.contains("read back"), "{message}");
+    assert!(
+        places(&message)
+            .iter()
+            .any(|p| p.starts_with("pkg/_b.py:1")),
+        "{message}"
+    );
+}
+
+const STUB_B: &str = "from a import fetch\nfrom c import other\n\n\ndef use() -> int:\n    return fetch() + other()\n";
+
+/// `a.py:fetch`, used by `b.py`, and the stub `lib/b.pyi`, which the engine does not read,
+/// importing and using it, and using `c.py:other` too; the edited tree's index is
+/// `edited` made from HEAD's.
+fn with_a_stub(edited: impl Fn(FakeIndex) -> FakeIndex) -> History {
+    let files: &[(&str, &str)] = &[
+        ("a.py", FETCH_A),
+        ("b.py", FETCH_B),
+        ("c.py", OTHER),
+        ("lib/b.pyi", STUB_B),
+    ];
+    let head = || {
+        index(files)
+            .refer(At("b.py", "fetch", 1), "a.py:fetch")
+            .refer(At("b.py", "fetch", 2), "a.py:fetch")
+            .refer(At("lib/b.pyi", "fetch", 1), "a.py:fetch")
+            .refer(At("lib/b.pyi", "fetch", 2), "a.py:fetch")
+            .refer(At("lib/b.pyi", "other", 1), "c.py:other")
+            .refer(At("lib/b.pyi", "other", 2), "c.py:other")
+    };
+    planted(
+        files,
+        head(),
+        Edited::Index(edited(head().renamed(&["a.py:fetch"], "retrieve"))),
+    )
+}
+
+#[test]
+fn a_stub_that_names_the_target_does_not_fail_the_check() {
+    // As the real indexer does, the edited tree's index says the stub's two `fetch` are
+    // a local.
+    let h = with_a_stub(|edited| {
+        edited
+            .without(At("lib/b.pyi", "fetch", 1))
+            .local(At("lib/b.pyi", "fetch", 1), 1)
+            .without(At("lib/b.pyi", "fetch", 2))
+            .local(At("lib/b.pyi", "fetch", 2), 1)
+    });
+    let v = dry_run(&h, "fetch", "retrieve");
+    assert_eq!(
+        v["files_not_read"],
+        json!([{
+            "path": "lib/b.pyi",
+            "reason": "an occurrence of the target, in a file that is not read",
+        }])
+    );
+}
+
+#[test]
+fn another_place_of_a_stub_that_changes_fails() {
+    // The stub's `other`, no place of the target, is a local on the edited tree.
+    let h = with_a_stub(|edited| {
+        edited
+            .without(At("lib/b.pyi", "other", 2))
+            .local(At("lib/b.pyi", "other", 2), 1)
+    });
+    let message = refused(&h, "fetch", "retrieve");
+    assert!(message.contains("indexed again"), "{message}");
+    assert!(
+        places(&message)
+            .iter()
+            .any(|p| p.starts_with("lib/b.pyi:6")),
+        "{message}"
     );
 }
