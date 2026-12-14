@@ -77,9 +77,9 @@ default, now a step of the CI job `corpus`):
 **The CI job `corpus`, every step, run locally.** The dependency tests with the real
 indexer: 24 passed. The history tests: 11 passed and one failed, `list_new_links`, which
 fails on `main` for the same cause (it wants a variable that only a person sets); its
-fix is on the branch `ci-fix`, not yet merged. The held-out facts are answered as
-before: 36 of 40 on httpx, 36 of 39 on Olifant, 29 of 33 on this repository. The folder
-tests: 3 passed. The property test and the four invariant tests passed. httpx has the
+fix was on the branch `ci-fix`, merged into `main` with this one. The held-out facts are
+answered as before: 36 of 40 on httpx, 36 of 39 on Olifant, 29 of 33 on this
+repository. The folder tests: 3 passed. The property test and the four invariant tests passed. httpx has the
 5,014 edges it had.
 
 **Bar 7, time.** Django 5.1: 2,788 Python files, 41,006 definitions, the history of
@@ -210,9 +210,9 @@ Each is the owner's to reverse. The cost if the ruling is wrong follows each.
 
 ## Found while measuring
 
-- **`list_new_links` fails on this branch as on `main`.** The fix is two commits on
-  `ci-fix`, which this branch does not hold. Both branches add to `docs/decisions.md`,
-  so merging both needs that file joined by hand.
+- **`list_new_links` failed on this branch as on `main`.** The fix was two commits on
+  `ci-fix`, which this branch did not hold. Both were merged into `main` on
+  14 December; the test passes on the merged code.
 - Nothing else. No number moved on any history.
 
 ## Known after this
@@ -239,7 +239,7 @@ Beside the design's own list:
 
 ## What is left
 
-- The owner's word on the rulings above, and on merging: this branch and `ci-fix` are
-  both unmerged.
+- The owner's word on the rulings above. The owner said to merge and push on
+  14 December.
 - Later, not designed: reading a broken file per definition; running the indexer on
   the folder; the folder as the first of two revisions; text that is not saved.
