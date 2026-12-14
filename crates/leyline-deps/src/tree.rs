@@ -283,7 +283,8 @@ pub fn deps_at<D: DepsStore>(
         language,
         keyed.config,
         options,
-        ask.renames,
+        &BTreeMap::new(),
+        Meanings::Hashed(ask.renames),
         &entry,
         indexer,
     )
@@ -330,17 +331,33 @@ pub fn positions_at<D: DepsStore>(
     }))
 }
 
-/// What the indexer says of `commit`'s tree with `edits` laid over: each path of `edits`
-/// holds these bytes instead of the commit's. `left_out` is left out from the start,
-/// with what the ignore set and `ask.leave_out` leave out. The indexer runs once, in
-/// directories of its own, `dir/export-edited-<tree>` and `dir/scratch-edited-<tree>`,
-/// both removed afterwards, while the tree's lock is held: a run that fails, or that
-/// names a file it could not analyse, is the [`Unavailable`] of that failure. Nothing is
-/// stored and no failure is remembered; `ask.run`, `ask.on_run` and `ask.on_again` are not used. The
-/// byte ranges are those of the edited bytes. A path of `edits` that the export does not
-/// hold is an error.
+/// What the indexer says of a commit's tree with edits laid over, and the graph the
+/// engine derives from it as it derives a commit's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edited {
+    pub positions: Positions,
+    pub graph: Graph,
+}
+
+/// What the indexer says of `commit`'s tree with `edits` laid over, and the graph the
+/// engine derives from it: each path of `edits` holds these bytes instead of the
+/// commit's. `left_out` is left out from the start, with what the ignore set and
+/// `ask.leave_out` leave out. The indexer runs once, in directories of its own,
+/// `dir/export-edited-<tree>` and `dir/scratch-edited-<tree>`, both removed afterwards,
+/// while the tree's lock is held: a run that fails, or that names a file it could not
+/// analyse, is the [`Unavailable`] of that failure. Nothing is stored and no failure is
+/// remembered; `ask.run`, `ask.on_run` and `ask.on_again` are not used. The byte ranges
+/// are those of the edited bytes. A path of `edits` that the export does not hold is an
+/// error.
+///
+/// The graph is derived as [`deps_at`] derives a commit's, by the same code, from the
+/// same files of the language under `options`: those the commit's tree gives, each read
+/// with the bytes of `edits` when it has them, else with the commit's. The edits change
+/// the bytes of the files read, not which are. The files left out, by request and
+/// `left_out`, are not covered, as a commit's are. No `meaning` hash is derived, and
+/// the graph is neither stored nor remembered: [`deps_at`] of the commit is unchanged.
 #[allow(clippy::too_many_arguments)]
-pub fn positions_edited(
+pub fn edited_tree(
     repo: &Repo,
     dir: &Path,
     commit: &CommitId,
@@ -349,7 +366,7 @@ pub fn positions_edited(
     ask: &Ask,
     edits: &BTreeMap<String, Vec<u8>>,
     left_out: &[NotCovered],
-) -> Result<Result<Positions, Unavailable>, Error> {
+) -> Result<Result<Edited, Unavailable>, Error> {
     let keyed = match keyed(repo, commit, language, options, ask)? {
         Ok(keyed) => keyed,
         Err(unavailable) => return Ok(Err(unavailable)),
@@ -360,7 +377,7 @@ pub fn positions_edited(
         by_request,
         key,
     } = &keyed;
-    let _lock = match lock_tree(dir, &key.tree) {
+    let lock = match lock_tree(dir, &key.tree) {
         Ok(file) => file,
         Err(why) => return Ok(Err(why)),
     };
@@ -384,6 +401,8 @@ pub fn positions_edited(
         edits,
         ask.budget,
     );
+    // The directories are removed: deriving the graph needs no lock.
+    drop(lock);
     if let Some(path) = unexported {
         return Err(Error::Export(format!(
             "{path} is not a file of the export, so it cannot be edited"
@@ -427,7 +446,35 @@ pub fn positions_edited(
             }));
         }
     };
-    Ok(Ok(positions_read(repo, commit, config, &index, edits)?))
+    let entry = Entry {
+        not_covered: by_request
+            .recorded
+            .iter()
+            .chain(left_out)
+            .cloned()
+            .collect(),
+        positions: positions_read(repo, commit, config, &index, edits)?,
+    };
+    let indexer = IndexerId {
+        name: key.indexer.clone(),
+        version: key.version.clone(),
+        mode: key.mode.clone(),
+    };
+    let derived = derive(
+        repo,
+        commit,
+        language,
+        config,
+        options,
+        edits,
+        Meanings::None,
+        &entry,
+        indexer,
+    )?;
+    Ok(derived.map(|deps| Edited {
+        positions: entry.positions,
+        graph: deps.graph,
+    }))
 }
 
 /// How a table of names was had.
@@ -494,7 +541,7 @@ pub fn places_at<D: DepsStore>(
         Ok(entry) => entry,
         Err(unavailable) => return Ok(Err(unavailable)),
     };
-    let sources = sources(repo, &files)?;
+    let sources = sources(repo, &files, &BTreeMap::new())?;
     let parsed = match parsed(language, options, &files, &sources) {
         Ok(parsed) => parsed,
         Err(unavailable) => return Ok(Err(unavailable)),
@@ -1121,11 +1168,21 @@ fn one_line(text: &str) -> String {
         .join(" ")
 }
 
-/// The graph and the `meaning` hashes of the language's files the engine reads at the
-/// commit, by what the stored entry's positions say, with the entry's files not covered
-/// that are among them. A file that cannot be parsed within the file budget makes the
-/// half unavailable, naming it; a walk of the graph or of `meaning` over the budget,
-/// which says no file, makes it unavailable without a name.
+/// Which `meaning` hashes [`derive`] derives beside the graph.
+enum Meanings<'r> {
+    /// None: the graph alone, and the hashes of the half left empty.
+    None,
+    /// The hashes, and under the renames too when they are given and their renamed
+    /// names are not empty.
+    Hashed(Option<&'r Renames>),
+}
+
+/// The graph and the `meaning` hashes `wanted` of the language's files the engine reads
+/// at the commit, each read with the bytes `edits` gives for its path, else with the
+/// commit's, by what the entry's positions say, with the entry's files not covered that
+/// are among them. A file that cannot be parsed within the file budget makes the half
+/// unavailable, naming it; a walk of the graph or of `meaning` over the budget, which
+/// says no file, makes it unavailable without a name.
 #[allow(clippy::too_many_arguments)]
 fn derive(
     repo: &Repo,
@@ -1133,12 +1190,13 @@ fn derive(
     language: &'static Language,
     config: &DepsConfig,
     options: &Options,
-    renames: Option<&Renames>,
+    edits: &BTreeMap<String, Vec<u8>>,
+    wanted: Meanings,
     entry: &Entry,
     indexer: IndexerId,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
     let files = read_files(repo, commit, language, options)?.read;
-    let sources = sources(repo, &files)?;
+    let sources = sources(repo, &files, edits)?;
     let parsed = match parsed(language, options, &files, &sources) {
         Ok(parsed) => parsed,
         Err(unavailable) => return Ok(Err(unavailable)),
@@ -1151,6 +1209,9 @@ fn derive(
         .collect();
     let derived = (|| {
         let graph = graph(&tree, &entry.positions, config.rules())?;
+        let Meanings::Hashed(renames) = wanted else {
+            return Ok((graph, Vec::new(), None));
+        };
         let plain = meanings(&tree, &graph, &config.binds, None)?;
         // Only names written as text are rewritten: renamed modules alone change no hash.
         let renamed = match renames.filter(|r| !r.names.is_empty()) {
@@ -1207,13 +1268,21 @@ fn read_files(
     Ok(Files { read, unread })
 }
 
-/// The bytes of `files`, in their order.
-fn sources(repo: &Repo, files: &[(String, BlobId)]) -> Result<Vec<Vec<u8>>, Error> {
+/// The bytes of `files`, in their order: those `edits` gives for a path it holds, else
+/// the blob's.
+fn sources(
+    repo: &Repo,
+    files: &[(String, BlobId)],
+    edits: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<Vec<u8>>, Error> {
     // In parallel, then in path order, so that the first failure is the same whatever
     // the thread count.
     files
         .par_iter()
-        .map(|(_, blob)| repo.read_blob(blob))
+        .map(|(path, blob)| match edits.get(path) {
+            Some(edited) => Ok(edited.clone()),
+            None => repo.read_blob(blob),
+        })
         .collect::<Vec<_>>()
         .into_iter()
         .collect()

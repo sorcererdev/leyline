@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{
-    Ask, DepsConfig, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION,
-    Places, TreeDeps, TreePlaces, TreePositions, Unavailable, deps_at, find_in, key_config,
-    key_config_without, places_at, positions_at, positions_edited, top_level_binding,
+    Ask, DepsConfig, Edited, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered,
+    POSITIONS_VERSION, Places, TreeDeps, TreePlaces, TreePositions, Unavailable, deps_at,
+    edited_tree, find_in, key_config, key_config_without, places_at, positions_at,
+    top_level_binding,
 };
 use sorcerer_leyline_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use sorcerer_leyline_lang::Renames;
@@ -2326,14 +2327,14 @@ fn edit_a() -> std::collections::BTreeMap<String, Vec<u8>> {
     [("a.py".to_string(), A_EDITED.as_bytes().to_vec())].into()
 }
 
-/// `positions_edited` for `commit`, run with the indexer `program`.
-fn edited_with(
+/// `edited_tree` for `commit`, run with the indexer `program`.
+fn edited_tree_with(
     s: &Setup,
     program: &Path,
     commit: &CommitId,
     edits: &std::collections::BTreeMap<String, Vec<u8>>,
     left_out: &[NotCovered],
-) -> Result<Result<sorcerer_leyline_deps::Positions, Unavailable>, Error> {
+) -> Result<Result<Edited, Unavailable>, Error> {
     let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
     let ask = Ask {
         run: true,
@@ -2344,7 +2345,7 @@ fn edited_with(
         on_again: &|_| {},
         leave_out: &[],
     };
-    positions_edited(
+    edited_tree(
         &s.git_repo(),
         s.dir(),
         commit,
@@ -2354,6 +2355,18 @@ fn edited_with(
         edits,
         left_out,
     )
+}
+
+/// What `edited_tree` says by position for `commit`, run with the indexer `program`.
+fn edited_with(
+    s: &Setup,
+    program: &Path,
+    commit: &CommitId,
+    edits: &std::collections::BTreeMap<String, Vec<u8>>,
+    left_out: &[NotCovered],
+) -> Result<Result<sorcerer_leyline_deps::Positions, Unavailable>, Error> {
+    edited_tree_with(s, program, commit, edits, left_out)
+        .map(|edited| edited.map(|edited| edited.positions))
 }
 
 #[test]
@@ -2489,6 +2502,129 @@ fn the_directories_are_removed() {
     let failed = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
     assert!(failed.is_err());
     s.assert_no_directory();
+}
+
+/// `b.py` as an edit makes it: `other` now calls `extra`, which `a.py` as `A_EDITED`
+/// defines.
+const B_EDITED: &str = "from a import target, extra\n\n\ndef caller():\n    return target()\n\n\ndef other():\n    return extra()\n";
+
+/// The index of `a.py` as `A_EDITED` and `b.py` as `B_EDITED`.
+fn index_edited_two() -> Vec<u8> {
+    FakeIndex::new(python(), &[("a.py", A_EDITED), ("b.py", B_EDITED)])
+        .refer(At("b.py", "target", 2), "a.py:target")
+        .refer(At("b.py", "extra", 2), "a.py:extra")
+        .scip()
+}
+
+/// The edits that give `a.py` the text `A_EDITED` and `b.py` the text `B_EDITED`.
+fn edit_two() -> std::collections::BTreeMap<String, Vec<u8>> {
+    [
+        ("a.py".to_string(), A_EDITED.as_bytes().to_vec()),
+        ("b.py".to_string(), B_EDITED.as_bytes().to_vec()),
+    ]
+    .into()
+}
+
+/// The addresses `address` uses in `graph`.
+fn uses_of(graph: &sorcerer_leyline_deps::Graph, address: &str) -> Vec<String> {
+    let at = graph
+        .defs
+        .iter()
+        .position(|d| d.address == address)
+        .unwrap();
+    graph.uses[at]
+        .iter()
+        .map(|&d| graph.defs[d as usize].address.clone())
+        .collect()
+}
+
+#[test]
+fn the_graph_of_an_edited_tree_is_that_of_the_commit_it_would_be() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited_two())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    let got = edited_tree_with(&s, &s.program, &commit, &edit_two(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    assert_eq!(uses_of(&got.graph, "b.py:other"), ["a.py:extra"]);
+    // What a commit holding the edited text, and the same other files, makes of the
+    // same index.
+    let t = Setup::new(&[("k", index_edited_two())]);
+    t.repo
+        .write("a.py", A_EDITED)
+        .write("b.py", B_EDITED)
+        .write(".fake-index.pyi", "k\n")
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let second = t.resolve(&t.repo.commit("edited"));
+    let expected = t.deps(&second);
+    assert_eq!(got.graph, expected.graph);
+    assert_eq!(
+        got.positions,
+        positions_with(&t, &t.program, &second, false)
+            .unwrap()
+            .positions
+    );
+    // It is not the graph of the commit's own bytes.
+    let own = s.deps(&commit);
+    assert_ne!(got.graph, own.graph);
+    assert!(uses_of(&own.graph, "b.py:other").is_empty());
+}
+
+#[test]
+fn no_edits_give_the_commits_graph() {
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "k\n");
+    let commit = s.commit_ab("k");
+    let got = edited_tree_with(&s, &s.program, &commit, &Default::default(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    assert!(!s.is_stored(&commit));
+    let own = s.deps(&commit);
+    assert_eq!(got.graph, own.graph);
+    assert_eq!(
+        got.positions,
+        positions_with(&s, &s.program, &commit, false)
+            .unwrap()
+            .positions
+    );
+    assert_eq!(uses_of(&got.graph, "b.py:caller"), ["a.py:target"]);
+}
+
+#[test]
+fn a_commit_asked_after_its_edited_tree_is_unchanged() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited_two())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    let before = s.deps(&commit);
+    assert_eq!(s.runs(), 1);
+    let edited = edited_tree_with(&s, &s.program, &commit, &edit_two(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_ne!(edited.graph, before.graph);
+    // Asked again in the same process, from the dependency file and without running.
+    let after = s
+        .at(&commit, &Options::default(), false, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, before);
+    assert_eq!(s.runs(), 2);
+    // A commit asked first after an edited tree, with nothing stored, is its own too.
+    let fresh = Setup::new(&[("k", index_ab()), ("e", index_edited_two())]);
+    fresh
+        .repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = fresh.commit_ab("k");
+    edited_tree_with(&fresh, &fresh.program, &commit, &edit_two(), &[])
+        .unwrap()
+        .unwrap();
+    assert!(!fresh.is_stored(&commit));
+    assert_eq!(fresh.deps(&commit), before);
 }
 
 #[test]
