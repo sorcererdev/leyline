@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use crate::FolderKeys;
 use crate::render::{NotCoveredJson, clean};
 
 /// What no answer covers, as every answer says it.
@@ -54,6 +55,10 @@ pub struct Answer<T, I = Item> {
     /// status line says so.
     #[serde(skip)]
     pub shallow: bool,
+    /// Only in an answer about the working folder: after every other key. An answer
+    /// with a file held or not read is not complete.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderKeys>,
 }
 
 /// The places the engine did not settle, or the steps it guessed.
@@ -227,6 +232,20 @@ pub fn status_line<T, I>(answer: &Answer<T, I>) -> String {
     if answer.shallow {
         parts.push(SHALLOW.to_string());
     }
+    if let Some(folder) = &answer.folder {
+        let files = |n: usize| if n == 1 { "file" } else { "files" };
+        match folder.held.len() {
+            0 => {}
+            n => parts.push(format!(
+                "{n} {} of the working folder held at HEAD's reading",
+                files(n)
+            )),
+        }
+        match folder.broken.len() {
+            0 => {}
+            n => parts.push(format!("{n} {} of the working folder not read", files(n))),
+        }
+    }
     if answer.complete {
         return match parts.split_first() {
             None => "complete".to_string(),
@@ -289,6 +308,7 @@ mod tests {
             notes: Vec::new(),
             target_not_covered: false,
             shallow: false,
+            folder: None,
         }
     }
 

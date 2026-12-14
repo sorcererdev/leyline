@@ -42,6 +42,15 @@ pub fn timestamp(seconds: i64) -> String {
     )
 }
 
+/// What stands where a commit and its date would, for the step of the working folder.
+pub const NOT_COMMITTED: &str = "not committed";
+
+/// `YYYY-MM-DDTHH:MM:SSZ` of a commit's time; none for the working folder, which is not
+/// committed.
+pub fn stamp(env: &Env, commit: &Oid, seconds: i64) -> Option<String> {
+    (!env.is_folder(commit)).then(|| timestamp(seconds))
+}
+
 /// The definition's address after the event (before it, for a deletion).
 pub fn event_address(e: &Event) -> String {
     address(&e.path, &e.name)
@@ -183,10 +192,17 @@ fn describe(e: &Event, copied: Option<&str>, names: &Names) -> String {
     text
 }
 
-pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Result<String, Failure> {
-    let commit = env.repo.resolve(at)?;
+pub fn run(
+    env: &mut Env,
+    target: &str,
+    at: &str,
+    all: bool,
+    as_json: bool,
+) -> Result<String, Failure> {
+    let commit = env.resolve(at)?;
+    let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, &[at.to_string()])?;
+    index_revs(env, &mut store, std::slice::from_ref(&commit))?;
     let (defs, lineages, at_index) = tracked(env, &store, &commit, target)?;
     let chosen = &defs[at_index];
     let lineage = lineages[at_index];
@@ -206,8 +222,8 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
         let events = events
             .iter()
             .map(|e| EventJson {
-                commit: e.commit.to_hex(),
-                time: timestamp(times[&e.commit]),
+                commit: env.shown_oid(&e.commit),
+                time: stamp(env, &e.commit, times[&e.commit]),
                 kind: e.kind.as_str().to_string(),
                 address: event_address(e),
                 from: from_address(e),
@@ -223,8 +239,9 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
         return Ok(json(&LineageJson {
             lineage: lineage.to_hex(),
             address: here,
-            commit: commit.0.to_hex(),
+            commit: env.shown(&commit),
             events,
+            folder: env.folder_keys(),
         })?);
     }
 
@@ -239,10 +256,13 @@ pub fn run(env: &Env, target: &str, at: &str, all: bool, as_json: bool) -> Resul
             continue;
         }
         let names = names(env, &store, e)?;
+        let when = if env.is_folder(&e.commit) {
+            NOT_COMMITTED.to_string()
+        } else {
+            format!("{}  {}", date(times[&e.commit]), e.commit.short())
+        };
         out.push_str(&format!(
-            "{}  {}  {}\n",
-            date(times[&e.commit]),
-            e.commit.short(),
+            "{when}  {}\n",
             clean(&describe(e, copied.as_deref(), &names))
         ));
     }

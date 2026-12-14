@@ -439,6 +439,24 @@ $ leyline origin cancel_invoice
 complete
 ```
 
+The working folder is asked about under the revision `WORKTREE`, as the commit it would
+become if committed now; nothing is written to git or to the folder. `leyline changed`
+with no revision is `leyline changed HEAD WORKTREE`: what has been edited and not yet
+committed. A definition renamed, moved or edited there keeps its lineage, and `lineage`,
+`changes` and `origin` end with that step, shown as `not committed`. A file that does not
+parse is held as HEAD has it, or is not read when HEAD has no file there, and the answer
+says so and is not complete. `WORKTREE` is accepted by `--at` of `defs`, `show`, `lineage`,
+`dupes`, `changes`, `origin` and `copies`, and as the second revision of `changed` and
+`diff` (which, there, does not look for changes through a dependency); `docs/json.md` says
+what each command does with it.
+
+```console
+$ leyline changed
+indexed history: 2 commits (2 processed, 0 already done), 3 events
+moved  src/billing/commands.py:void_invoice (was src/billing/commands.py:cancel_invoice)
+complete
+```
+
 `leyline doctor` says what leyline finds, and creates and changes nothing: the
 repository's git directory, the store and the dependency file beside it (each
 `absent`, `schema N`, or `not a Leyline store`), and for each language whether it has

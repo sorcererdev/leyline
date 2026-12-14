@@ -418,6 +418,7 @@ fn answer(
         notes,
         target_not_covered: lists.target_not_covered,
         shallow: false,
+        folder: None,
     }
 }
 
@@ -511,6 +512,7 @@ fn reach_of(
         notes,
         target_not_covered: false,
         shallow: false,
+        folder: None,
     };
     if asked.json {
         return Ok(json(&answer)?);

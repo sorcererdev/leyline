@@ -117,7 +117,12 @@ enum ForDef {
     Without(Unavailable),
     /// The half was had and does not have the definition: an answer, not a failure.
     NotHeld,
+    /// The working folder has no dependency half: it is not asked for.
+    NotAsked,
 }
+
+/// The reason given for [`ForDef::NotAsked`].
+const NOT_ASKED: &str = "not asked for the working folder: ask users and uses";
 
 /// The reason given for [`ForDef::NotHeld`].
 const NOT_HELD: &str = "the definition is not in the dependency half of its commit";
@@ -139,6 +144,7 @@ impl ForDef {
             ForDef::Has(tree) => ok_json(language, tree),
             ForDef::Without(why) => unavailable_json(language, why),
             ForDef::NotHeld => without_json(language, "unavailable", NOT_HELD.to_string()),
+            ForDef::NotAsked => without_json(language, "unavailable", NOT_ASKED.to_string()),
         }
     }
 
@@ -152,6 +158,7 @@ impl ForDef {
             ),
             ForDef::Without(why) => why.reason(),
             ForDef::NotHeld => NOT_HELD.to_string(),
+            ForDef::NotAsked => NOT_ASKED.to_string(),
         }
     }
 }
@@ -181,22 +188,26 @@ pub fn run(
     let normalized = normalized_text(lang, &source, d.index as usize, Idents::Keep)
         .ok_or_else(|| Failure::error("definition is out of range"))?;
     let def = DefJson::new(d);
-    let half = language_half(
-        &ix.env,
-        &mut DepsFile::new(&ix.env),
-        &ix.commit,
-        lang,
-        deps,
-        None,
-        &[],
-        None,
-    )?;
-    let half = if deps.run {
-        needed(lang.name, at, Without::LeaveOutDeps, half)?
+    let half = if ix.env.repo.folder().is_some() {
+        ForDef::NotAsked
     } else {
-        half
+        let half = language_half(
+            &ix.env,
+            &mut DepsFile::new(&ix.env),
+            &ix.commit,
+            lang,
+            deps,
+            None,
+            &[],
+            None,
+        )?;
+        let half = if deps.run {
+            needed(lang.name, at, Without::LeaveOutDeps, half)?
+        } else {
+            half
+        };
+        ForDef::of(half, &def.address)
     };
-    let half = ForDef::of(half, &def.address);
     let refs = match &half {
         ForDef::Has(tree) => Some(refs(tree, &def.address, &def.path)),
         _ => None,
@@ -217,6 +228,7 @@ pub fn run(
             distrusted: refs.as_ref().map(|r| r.distrusted),
             recovered: refs.as_ref().map(|r| r.recovered),
             dependency_half,
+            folder: ix.env.folder_keys(),
         })?);
     }
     let line = half.line();

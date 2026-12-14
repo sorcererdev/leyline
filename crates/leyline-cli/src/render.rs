@@ -5,6 +5,8 @@ use sorcerer_leyline_deps::NotCovered;
 use sorcerer_leyline_history::DefAt;
 use sorcerer_leyline_lang::address;
 
+use crate::FolderKeys;
+
 #[derive(Serialize)]
 pub struct DefJson {
     pub address: String,
@@ -58,6 +60,9 @@ pub struct DefsJson {
     pub commit: String,
     pub definitions: Vec<DefJson>,
     pub skipped: Skipped,
+    /// Only in an answer about the working folder: after every other key.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderKeys>,
 }
 
 #[derive(Serialize)]
@@ -84,6 +89,9 @@ pub struct ShowJson {
     pub recovered: Option<u32>,
     /// The definition's language: its entry.
     pub dependency_half: DepLanguageJson,
+    /// Only in an answer about the working folder: after every other key.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderKeys>,
 }
 
 /// What `show` says of a definition when the dependency half is there.
@@ -130,7 +138,8 @@ pub struct IndexDepsJson {
 #[derive(Serialize)]
 pub struct EventJson {
     pub commit: String,
-    pub time: String,
+    /// Null for the step of the working folder, which is not committed.
+    pub time: Option<String>,
     pub kind: String,
     pub address: String,
     pub from: Option<String>,
@@ -145,6 +154,9 @@ pub struct LineageJson {
     pub address: String,
     pub commit: String,
     pub events: Vec<EventJson>,
+    /// Only in an answer about the working folder: after every other key.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderKeys>,
 }
 
 #[derive(Serialize)]
@@ -191,6 +203,9 @@ pub struct DiffJson {
     pub dependency_half: DepsHalfJson,
     /// Null unless some language has the dependency half at both ends.
     pub through_dependency: Option<ThroughJson>,
+    /// Only in an answer about the working folder: after every other key.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderKeys>,
 }
 
 /// The dependency half of a diff: one entry per language with a file at either end, in
@@ -284,6 +299,9 @@ pub struct DupesJson {
     pub commit: String,
     pub code: DupeSectionJson,
     pub tests: DupeSectionJson,
+    /// Only in an answer about the working folder: after every other key.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderKeys>,
 }
 
 /// The families under one heading.

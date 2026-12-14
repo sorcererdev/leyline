@@ -21,11 +21,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use serde::Serialize;
 use sorcerer_leyline_history::{
-    CommitId, DefAt, Error, IgnoreSet, IndexSummary, Options, Repo, defs_at, index_tree,
-    lineages_at,
+    CommitId, DefAt, Error, Folder, IgnoreSet, IndexSummary, Options, Repo, defs_at, index_history,
+    index_tree, lineages_at,
 };
-use sorcerer_leyline_store::{LineageId, SqliteDepsStore, SqliteStore};
+use sorcerer_leyline_store::{LineageId, LineageStore, Oid, SqliteDepsStore, SqliteStore};
 
 #[derive(Parser)]
 #[command(
@@ -191,12 +192,14 @@ enum Command {
         asked: QuestionArgs,
     },
     /// List the definitions that were added, removed, changed, reordered or moved between
-    /// two revisions, and how each changed.
+    /// two revisions, and how each changed. With no revision, between HEAD and the
+    /// working folder (`HEAD WORKTREE`).
     Changed {
         /// The revision to compare from.
-        a: String,
+        #[arg(requires = "b")]
+        a: Option<String>,
         /// The revision to compare to.
-        b: String,
+        b: Option<String>,
         /// Only definitions whose file, at either revision, is this file or under this
         /// directory, relative to the directory the command runs from (`-C DIR`, or the
         /// current directory).
@@ -396,6 +399,27 @@ pub struct Env {
     pub store_path: PathBuf,
 }
 
+/// The revision that names the working folder.
+pub const WORKTREE: &str = "WORKTREE";
+
+/// What an answer about the working folder adds to its keys, after those it has.
+#[derive(Serialize, Clone)]
+pub struct FolderKeys {
+    /// HEAD's full id: the commit the folder stands on.
+    pub base: String,
+    /// The paths whose syntax error was answered with HEAD's reading of the file.
+    pub held: Vec<String>,
+    /// The paths not read: a syntax error, and HEAD has no file there.
+    pub broken: Vec<String>,
+}
+
+impl FolderKeys {
+    /// Whether every file of the folder was read.
+    pub fn whole(&self) -> bool {
+        self.held.is_empty() && self.broken.is_empty()
+    }
+}
+
 /// The directory a command runs from: `-C DIR`, or the current directory.
 fn start_dir(cli: &Cli) -> PathBuf {
     cli.dir
@@ -425,12 +449,79 @@ impl Env {
         })
     }
 
+    /// The commit a revision names. `WORKTREE` reads the folder on HEAD, once, and
+    /// attaches it to `self.repo`; the id returned is the folder's.
+    pub fn resolve(&mut self, rev: &str) -> Result<CommitId, Failure> {
+        if rev != WORKTREE {
+            return Ok(self.repo.resolve(rev)?);
+        }
+        if let Some(folder) = self.repo.folder() {
+            return Ok(folder.id.clone());
+        }
+        let head = self.repo.resolve("HEAD")?;
+        let folder = Folder::read(&self.repo, &head, &self.options)?;
+        let id = folder.id.clone();
+        self.repo.set_folder(folder);
+        Ok(id)
+    }
+
+    /// Fails, as every place that does not read the folder does, when `rev` is the word
+    /// that names it.
+    pub fn refuse_worktree(rev: &str) -> Result<(), Failure> {
+        if rev == WORKTREE {
+            return Err(Failure::error(
+                "WORKTREE can be read with --at, or as the second revision of changed and diff",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Fails when the dependency half is asked of the word that names the folder.
+    pub fn refuse_deps_at_worktree(rev: &str) -> Result<(), Failure> {
+        if rev == WORKTREE {
+            return Err(Failure::error("--deps cannot be asked of WORKTREE"));
+        }
+        Ok(())
+    }
+
+    /// Whether `commit` is the working folder's id.
+    pub fn is_folder(&self, commit: &Oid) -> bool {
+        self.repo.folder().is_some_and(|f| &f.id.0 == commit)
+    }
+
+    /// A revision as an answer names it: `WORKTREE` for the folder's id, else the full id.
+    pub fn shown(&self, commit: &CommitId) -> String {
+        match self.repo.folder() {
+            Some(f) if f.id == *commit => WORKTREE.to_string(),
+            _ => commit.0.to_hex(),
+        }
+    }
+
+    /// [`Env::shown`] of a commit of the store's.
+    pub fn shown_oid(&self, commit: &Oid) -> String {
+        self.shown(&CommitId(commit.clone()))
+    }
+
+    /// The keys an answer about the folder adds; `None` for a commit.
+    pub fn folder_keys(&self) -> Option<FolderKeys> {
+        self.repo.folder().map(|f| FolderKeys {
+            base: f.base.0.to_hex(),
+            held: f.held.clone(),
+            broken: f.broken.clone(),
+        })
+    }
+
+    /// The store, with the folder's record, if one is attached, kept in memory only.
     pub fn open_store(&self) -> Result<SqliteStore, Failure> {
         let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
             .iter()
             .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
             .collect();
-        Ok(SqliteStore::open(&self.store_path, &languages)?)
+        let mut store = SqliteStore::open(&self.store_path, &languages)?;
+        if let Some(folder) = self.repo.folder() {
+            store.keep_unwritten(&folder.id.0);
+        }
+        Ok(store)
     }
 
     /// The dependency file, beside the store.
@@ -463,8 +554,8 @@ pub struct Indexed {
 /// history has been indexed (`leyline index`, `leyline lineage`); this never indexes
 /// history itself.
 fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
-    let env = Env::new(cli)?;
-    let commit = env.repo.resolve(rev)?;
+    let mut env = Env::new(cli)?;
+    let commit = env.resolve(rev)?;
     let mut store = env.open_store()?;
     let summary = index_tree(&env.repo, &mut store, &commit, &env.options)?;
     eprintln!(
@@ -480,6 +571,20 @@ fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
         summary.skipped_ignored,
     );
     let defs = defs_at(&env.repo, &store, &commit, &env.options)?;
+    // The folder's step is run when, and only when, HEAD's history is stored.
+    if with_lineages
+        && env
+            .repo
+            .folder()
+            .is_some_and(|f| store.has_commit(&f.base.0).unwrap_or(false))
+    {
+        index_history(
+            &env.repo,
+            &mut store,
+            std::slice::from_ref(&commit),
+            &env.options,
+        )?;
+    }
     let lineages = if with_lineages {
         match lineages_at(&env.repo, &store, &commit, &env.options) {
             Ok(tracked) => Some(
@@ -517,6 +622,9 @@ fn run(cli: Cli) -> Result<String, Failure> {
             deps,
             indexer_budget,
         } => {
+            if *deps {
+                Env::refuse_deps_at_worktree(at)?;
+            }
             let deps = deps::DepsArgs {
                 run: *deps,
                 budget_seconds: *indexer_budget,
@@ -536,14 +644,14 @@ fn run(cli: Cli) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: true,
             });
-            index::run(&Env::new(&cli)?, revs, *json, deps.as_ref(), *retry)
+            index::run(&mut Env::new(&cli)?, revs, *json, deps.as_ref(), *retry)
         }
         Command::Lineage {
             target,
             at,
             all,
             json,
-        } => lineage::run(&Env::new(&cli)?, target, at, *all, *json),
+        } => lineage::run(&mut Env::new(&cli)?, target, at, *all, *json),
         Command::Diff {
             a,
             b,
@@ -557,14 +665,14 @@ fn run(cli: Cli) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: false,
             });
-            diff::run(&Env::new(&cli)?, a, b, *all, *json, deps.as_ref())
+            diff::run(&mut Env::new(&cli)?, a, b, *all, *json, deps.as_ref())
         }
         Command::Dupes {
             path,
             at,
             level,
             json,
-        } => dupes::run(&Env::new(&cli)?, path.as_deref(), at, *level, *json),
+        } => dupes::run(&mut Env::new(&cli)?, path.as_deref(), at, *level, *json),
         Command::Users {
             target,
             path,
@@ -584,20 +692,24 @@ fn run(cli: Cli) -> Result<String, Failure> {
             let question = question::Question::Reach { a, b };
             question::run(&Env::new(&cli)?, question, &asked.asked())
         }
-        Command::Changed { a, b, path, json } => {
-            history_questions::changed(&Env::new(&cli)?, a, b, path.as_deref(), *json)
-        }
+        Command::Changed { a, b, path, json } => history_questions::changed(
+            &mut Env::new(&cli)?,
+            a.as_deref().unwrap_or("HEAD"),
+            b.as_deref().unwrap_or(WORKTREE),
+            path.as_deref(),
+            *json,
+        ),
         Command::Changes {
             target,
             since,
             at,
             json,
-        } => history_questions::changes(&Env::new(&cli)?, target, since.as_deref(), at, *json),
+        } => history_questions::changes(&mut Env::new(&cli)?, target, since.as_deref(), at, *json),
         Command::Origin { target, at, json } => {
-            history_questions::origin(&Env::new(&cli)?, target, at, *json)
+            history_questions::origin(&mut Env::new(&cli)?, target, at, *json)
         }
         Command::Copies { target, at, json } => {
-            history_questions::copies(&Env::new(&cli)?, target, at, *json)
+            history_questions::copies(&mut Env::new(&cli)?, target, at, *json)
         }
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&cli))?;

@@ -4,7 +4,7 @@ Every command but `setup` takes `--json`. Output is one object, two-space indent
 a trailing newline. Keys are written in the order shown here. Fields may be added in
 later versions; none will be removed or reordered.
 
-## `leyline defs [PATH] --json`
+## `leyline defs [PATH] [--at REV|WORKTREE] --json`
 
 `PATH`, when given, keeps the definitions in that file or under that directory. It is
 read like a path given to git: relative to the directory the command runs from (the
@@ -89,7 +89,7 @@ The counts are the same whether or not `PATH` narrows the list. Every run also w
 them to stderr in one line:
 `indexed N files (P parsed, C cached); skipped L large, U with non-UTF-8 paths, S symlinks, M submodules, I ignored`.
 
-## `leyline show TARGET [--at REV] [--deps] [--indexer-budget SECONDS] --json`
+## `leyline show TARGET [--at REV|WORKTREE] [--deps] [--indexer-budget SECONDS] --json`
 
 One object: the fields of a `defs` entry in the same order (so `tree` and `size` come
 before `normalized`), then:
@@ -270,7 +270,7 @@ errors-<tree id>.txt beside the dependency file.`
 remembered for the tree of each revision named (see `diff` below), in each language
 with an indexer, whatever was left out, so that the indexer runs again.
 
-## `leyline lineage TARGET [--at REV] [--all] --json`
+## `leyline lineage TARGET [--at REV|WORKTREE] [--all] --json`
 
 `TARGET` is resolved among the definitions at `REV` (default `HEAD`) as for `show`
 (exit code 2 for none or several), after indexing the history reachable from `REV`. The
@@ -351,7 +351,7 @@ Events of one commit come in the order they were recorded. The human output show
 same events, leaving out `references_updated`, `members_changed` and `moved_with_parent`
 unless `--all`; one of those that carries a `guess` is always shown.
 
-## `leyline diff A [B] [--all] [--no-deps] [--indexer-budget SECONDS] --json`
+## `leyline diff A [B|WORKTREE] [--all] [--no-deps] [--indexer-budget SECONDS] --json`
 
 Compares revision `A` with revision `B` (default `HEAD`) after indexing the history
 reachable from both. A revision that does not exist, or that names something other than
@@ -820,7 +820,7 @@ Has no `--json`: it prints what it does, a line at a time, as it does it (see th
 README). It exits 0 when every indexer ended installed, else 1, with the reason on
 stderr.
 
-## `leyline dupes [PATH] [--at REV] [--level LEVEL] --json`
+## `leyline dupes [PATH] [--at REV|WORKTREE] [--level LEVEL] --json`
 
 Indexes the history reachable from `REV` (default `HEAD`), parses the files at it, then
 lists the families of copies at it, as the human report does (see the README): two or
@@ -1050,9 +1050,9 @@ file is not covered by the dependency half`. After `complete` the first of these
 parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
 is not complete with every place settled starts with the first of these instead.
 
-## `leyline changed A B [PATH]`, `leyline changes TARGET [--since REV]`, `leyline origin TARGET`, `leyline copies TARGET`
+## `leyline changed [A B [PATH]]`, `leyline changes TARGET [--since REV]`, `leyline origin TARGET`, `leyline copies TARGET`
 
-`changes`, `origin` and `copies` also take `[--at REV]`, and all four `[--json]`. These
+`changes`, `origin` and `copies` also take `[--at REV|WORKTREE]`, and all four `[--json]`. `changed` with no revision is `changed HEAD WORKTREE`; with one it is an error (exit code 2). These
 are the history questions: each writes the answer in the shape above, from what `diff`,
 `lineage` and `defs` already compute, and none of them asks for the dependency half.
 `changed` lists the definitions that changed between two revisions, and how each
@@ -1206,6 +1206,64 @@ status line is as above: `complete`, or, for `changes` and `origin`, `N steps ar
 guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files not
 read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
 step guessed starts with the first of these.
+
+## The working folder
+
+`WORKTREE`, written where a revision is written, names the working folder: the files as
+they are on disk, read as the commit that would be made on top of HEAD if they were
+committed now. That commit is never stored: nothing is written to git, to the folder or
+to the store's file about it (definitions are cached by the hash of their file's
+content, as for a commit). The staging area is not read. A file git does not track is
+read unless git ignores it; a file that HEAD has is read whatever the ignore rules say.
+The word is exactly `WORKTREE`; a branch or tag of that name is reached by its long name
+(`refs/heads/WORKTREE`). A repository with no working folder (a bare one) and a
+checkout with sparse checkout switched on are errors; a repository with no commits fails
+as it does for `HEAD`.
+
+Where it is accepted, and what the command does there:
+
+- `--at WORKTREE` on `defs`, `dupes`, `show`, `lineage`, `changes`, `origin` and `copies`;
+  and as the second revision of `changed` and `diff`. `changed` with no revision is
+  `changed HEAD WORKTREE`, and its `target` is `HEAD..WORKTREE`.
+- `defs` reads the folder's definitions, and `show` gives the lineage when HEAD's
+  history is stored (`null` when it is not): it does not index history. `dupes`,
+  `lineage`, `changes`, `origin`, `copies`, `changed` and `diff` index HEAD's history as
+  they do for a commit, then run for the folder the step that processes a commit with
+  one parent (HEAD), in memory.
+- `show` gives no uses and no users at the folder: its `dependency_half` entry has the
+  status `unavailable` and the reason `not asked for the working folder: ask users and
+  uses`, and `--deps` is refused (exit code 1, `leyline: --deps cannot be asked of
+  WORKTREE`).
+- `diff A WORKTREE` answers as with `--no-deps`: it does not look for changes through a
+  dependency, and its text begins with the line `Changes through a dependency are not
+  looked for in the working folder.`. Its lists are those `diff` gives on a commit of
+  the same content with `--no-deps`.
+- It is refused, exit code 1, with `leyline: WORKTREE can be read with --at, or as the
+  second revision of changed and diff`, as the first revision of `changed` and `diff`,
+  as `--since` of `changes`, and by `index`.
+- `users`, `uses` and `reach` do not take it yet.
+
+In every answer about the folder:
+
+- the revision's id, wherever an answer gives one (`commit`, `at`, `from`, `to`, and the
+  `commit` of an event or step), is the word `WORKTREE`;
+- three keys are added after every key the answer has: `base`, HEAD's full id; `held`,
+  the paths of files with a syntax error that HEAD has at the same path, whose
+  definitions are given as HEAD has them and which count as not changed; `broken`, the
+  paths of files with a syntax error that HEAD does not have, which are not read. Both
+  lists are sorted. An answer about a commit has none of the three, and is what it was
+  without the folder;
+- an answer that has `complete` is not complete when `held` or `broken` is not empty;
+  its status line says how many files of each;
+- in `lineage`, `changes` and `origin`, what the folder did to the definition is the
+  last step: its `commit` is `WORKTREE` and its `time` is `null`. In text, `not
+  committed` stands where the commit and the date stand.
+
+A definition that is new in the folder has the lineage id `LineageId::derive` makes from
+the folder's made-up id, which is a function of HEAD's id alone, and its address: the same
+from one command to the next while HEAD stands. It is not the id the definition will have
+once committed, because that one is made from the commit's id. A definition that
+continues one of HEAD's has that one's lineage. The same folder gives the same bytes.
 
 ## Hash input
 

@@ -112,7 +112,7 @@ pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Fai
         return Ok(defs_table(&defs));
     }
     Ok(json(&DefsJson {
-        commit: ix.commit.0.to_hex(),
+        commit: ix.env.shown(&ix.commit),
         definitions: defs.iter().map(|d| DefJson::new(d)).collect(),
         skipped: Skipped {
             large: ix.summary.skipped_large,
@@ -121,5 +121,6 @@ pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Fai
             submodules: ix.summary.skipped_submodules,
             ignored: ix.summary.skipped_ignored,
         },
+        folder: ix.env.folder_keys(),
     })?)
 }
