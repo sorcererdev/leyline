@@ -393,17 +393,172 @@ fn an_occurrence_in_a_file_not_read_is_not_an_edit() {
     assert_eq!(edits(&v), counted(&[("a.py:f", 1)]));
 }
 
+/// The tree of [`five_places`], with `star/__init__.py` star-importing `a` and `d.py`
+/// writing `star.f`, at which the index says nothing.
+fn five_places_and_a_star() -> History {
+    let files: &[(&str, &str)] = &[
+        ("a.py", A),
+        ("pkg/__init__.py", PKG),
+        ("b.py", B),
+        ("c.py", C),
+        ("star/__init__.py", "from a import *\n"),
+        ("d.py", "import star\n\n\ndef m():\n    return star.f()\n"),
+    ];
+    planted(
+        files,
+        index(files)
+            .refer(At("a.py", "f", 2), "a.py:f")
+            .refer(At("pkg/__init__.py", "f", 1), "a.py:f")
+            .refer(At("b.py", "f", 1), "a.py:f")
+            .refer(At("c.py", "f", 1), "a.py:f")
+            .refer(At("star/__init__.py", "a", 1), "a.py")
+            .refer(At("d.py", "star", 2), "star/__init__.py"),
+    )
+}
+
 #[test]
 fn the_same_request_gives_the_same_bytes() {
-    let h = five_places();
-    for format in [&["--json"][..], &[]] {
-        let mut args = vec!["rename", "f", "start", "--dry-run"];
-        args.extend(format);
-        let first = run(&h, &args, 0).stdout;
-        assert_eq!(run(&h, &args, 0).stdout, first);
-        let one = [("RAYON_NUM_THREADS", OsString::from("1"))];
-        assert_eq!(run_env(&h, &args, 0, &one).stdout, first);
+    for h in [five_places(), five_places_and_a_star()] {
+        for format in [&["--json"][..], &[]] {
+            let mut args = vec!["rename", "f", "start", "--dry-run"];
+            args.extend(format);
+            let first = run(&h, &args, 0).stdout;
+            assert_eq!(run(&h, &args, 0).stdout, first);
+            let one = [("RAYON_NUM_THREADS", OsString::from("1"))];
+            assert_eq!(run_env(&h, &args, 0, &one).stdout, first);
+        }
     }
+    // The name the engine settled is among the edits of the second tree.
+    let v = dry_run(&five_places_and_a_star(), "f", "start");
+    assert!(edits(&v).contains(&("d.py:m".to_string(), 1)), "{v}");
+}
+
+const STAR_A: &str = "__all__ = [\"f\"]\n\n\ndef f():\n    return 1\n";
+const STAR_INIT: &str = "from ._a import *\n";
+const STAR_TEST: &str = "import pkg\n\n\ndef test_f():\n    assert pkg.f() == 1\n";
+
+/// `pkg/_a.py:f`, in its module's export list; `pkg` star-imports `_a`; the test calls
+/// `pkg.f()`, at whose `f` the index says nothing, as the real indexer says nothing.
+fn star_reexport() -> History {
+    let files: &[(&str, &str)] = &[
+        ("pkg/_a.py", STAR_A),
+        ("pkg/__init__.py", STAR_INIT),
+        ("tests/test_a.py", STAR_TEST),
+    ];
+    planted(
+        files,
+        index(files)
+            .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+            .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py"),
+    )
+}
+
+#[test]
+fn a_name_the_engine_settled_through_a_star_import_is_an_edit() {
+    let v = dry_run(&star_reexport(), "f", "start");
+    assert_eq!(
+        edits(&v),
+        counted(&[
+            ("pkg/_a.py:__all__", 1),
+            ("pkg/_a.py:f", 1),
+            ("tests/test_a.py:test_f", 1),
+        ])
+    );
+    assert_eq!(
+        v["files"],
+        json!([
+            {"path": "pkg/_a.py", "places": 2},
+            {"path": "tests/test_a.py", "places": 1},
+        ])
+    );
+}
+
+#[test]
+fn a_bare_name_brought_by_a_star_import_is_an_edit() {
+    let files: &[(&str, &str)] = &[
+        ("pkg/__init__.py", ""),
+        ("pkg/_a.py", "def f():\n    return 1\n"),
+        (
+            "u.py",
+            "from pkg._a import *\n\n\ndef t():\n    return f()\n",
+        ),
+        (
+            "v.py",
+            "from pkg._a import *\n\n\ndef w():\n    return f()\n",
+        ),
+    ];
+    // At `u.py`'s `f` the index says it is the module it star-imports; at `v.py`'s it
+    // says nothing.
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("u.py", "pkg._a", 1, "pkg/_a.py")
+            .refer(At("u.py", "f", 1), "pkg/_a.py")
+            .refer_text("v.py", "pkg._a", 1, "pkg/_a.py"),
+    );
+    let v = dry_run(&h, "f", "start");
+    assert_eq!(edits(&v), counted(&[("pkg/_a.py:f", 1), ("u.py:t", 1)]));
+}
+
+/// Built on the graph's test of a name turned away: the index says `a.Response` is
+/// `a.py:Request`, whose name it is not.
+#[test]
+fn a_name_the_engine_turned_away_is_not_an_edit() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "class Request:\n    pass\n"),
+        (
+            "b.py",
+            "import a\n\n\ndef g():\n    return a.Response(zed)\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("b.py", "a", 2), "a.py")
+            .refer(At("b.py", "Response", 1), "a.py:Request"),
+    );
+    let v = dry_run(&h, "Request", "Reply");
+    assert_eq!(edits(&v), counted(&[("a.py:Request", 1)]));
+}
+
+#[test]
+fn a_name_settled_on_the_target_and_another_definition_is_an_edit() {
+    let files: &[(&str, &str)] = &[
+        ("pkg/_a.py", "def f():\n    return 1\n"),
+        ("pkg/_b.py", "def f():\n    return 2\n"),
+        ("pkg/__init__.py", "from ._a import f\n"),
+        ("u.py", "import pkg\n\n\ndef t():\n    return pkg.f()\n"),
+    ];
+    // The index makes `pkg/_b.py:f`'s own name a definition of `pkg/_a.py:f`'s symbol,
+    // so the name `pkg` imports is both definitions, and so is `pkg.f` in `u.py`.
+    let h = planted(
+        files,
+        index(files)
+            .define(At("pkg/_b.py", "f", 1), "pkg/_a.py:f")
+            .refer(At("pkg/__init__.py", "f", 1), "pkg/_a.py:f")
+            .refer(At("u.py", "pkg", 2), "pkg/__init__.py"),
+    );
+    let v = dry_run(&h, "pkg/_a.py:f", "start");
+    assert_eq!(
+        edits(&v),
+        counted(&[
+            ("pkg/__init__.py", 1),
+            ("pkg/_a.py:f", 1),
+            ("pkg/_b.py:f", 1),
+            ("u.py:t", 1),
+        ])
+    );
+}
+
+#[test]
+fn a_file_with_an_engine_settled_edit_that_differs_from_head_is_refused() {
+    let h = star_reexport();
+    h.write("tests/test_a.py", format!("{STAR_TEST}# more\n"));
+    let message = refused(&h, "f", "start");
+    assert!(
+        message.contains("differ from HEAD in the working folder: tests/test_a.py"),
+        "{message}"
+    );
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use sorcerer_leyline_deps::{
-    DefId, DepsConfig, Place, Positions, TreeDeps, What, top_level_binding, without_ordinals,
+    DefId, DepsConfig, Place, Positions, TreeDeps, Use, What, top_level_binding, without_ordinals,
 };
 use sorcerer_leyline_lang::{
     Definition, ImportStatement, Imported, Language, ParsedFile, address, container, own_name,
@@ -373,9 +373,16 @@ pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Vec<Edit>, Refu
 /// The places that may be edits, by file, start and end, with what each is: the
 /// target's own names; each occurrence of a file the engine reads whose symbol is
 /// defined at one of them, when its bytes are the old name, and the leaves of an aliased
-/// import clause it covers; each export-list entry of the old name in a module whose top
-/// level binds that name to exactly the target. A place found twice keeps the first
-/// kind found, own names being found first.
+/// import clause it covers; each name of a definition of the graph that refers to the
+/// target, when its bytes are the old name; each export-list entry of the old name in a
+/// module whose top level binds that name to exactly the target. A place found twice
+/// keeps the first kind found, own names being found first, then the occurrences.
+///
+/// An occurrence that is not a definition, at a name of a definition of the graph, is
+/// taken only when the graph has that name inside an import statement or referring to
+/// the target: a name the engine turned away, or settled elsewhere, is no edit. An
+/// occurrence that defines, and one at no name of the graph (an own name, an aliased
+/// clause), is taken by the index alone.
 fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, usize), EditKind> {
     let mut found = BTreeMap::new();
     let mut add = |file: usize, range: &Range<usize>, kind: EditKind| {
@@ -399,8 +406,21 @@ fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, us
         .enumerate()
         .map(|(i, (path, _))| (path.as_str(), i))
         .collect();
+    let wanted: BTreeSet<DefId> = target.iter().copied().collect();
+    let refers = |u: &Use| matches!(u, Use::Defs(ids) if ids.iter().any(|d| wanted.contains(d)));
+    // What the graph has each name of each definition as, by file, start and end.
+    let mut settled: BTreeMap<(usize, usize, usize), &Use> = BTreeMap::new();
+    for (def, names) in tree.deps.graph.defs.iter().zip(&tree.deps.graph.names) {
+        let written = names.written.iter().map(|(range, u)| (range, u));
+        for (range, u) in written.chain(names.hidden_at.iter().zip(&names.hidden)) {
+            settled
+                .entry((def.file as usize, range.start, range.end))
+                .or_insert(u);
+        }
+    }
     let positions = tree.positions;
-    for at in positions.files.iter().chain(&positions.definitions) {
+    let occurrences = positions.files.iter().map(|at| (at, false));
+    for (at, defines) in occurrences.chain(positions.definitions.iter().map(|at| (at, true))) {
         // A file the engine does not read holds no edit.
         let Some(&file) = file_of.get(at.path.as_str()) else {
             continue;
@@ -410,6 +430,10 @@ fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, us
                 continue;
             };
             if !places.iter().any(|p| own.contains(p)) {
+                continue;
+            }
+            let graph_has = settled.get(&(file, name.range.start, name.range.end));
+            if !defines && graph_has.is_some_and(|u| **u != Use::Binds && !refers(u)) {
                 continue;
             }
             if tree.bytes(file, &name.range) == Some(old.as_bytes()) {
@@ -424,7 +448,13 @@ fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, us
             }
         }
     }
-    let wanted: BTreeSet<DefId> = target.iter().copied().collect();
+    // The names the engine settled on the target, its own lookups among them: a
+    // reference to a class is one name, however many implied members follow it.
+    for (&(file, start, end), u) in &settled {
+        if refers(u) && tree.bytes(file, &(start..end)) == Some(old.as_bytes()) {
+            add(file, &(start..end), EditKind::Use);
+        }
+    }
     for (file, entries) in tree.entries.iter().enumerate() {
         let named: Vec<&Range<usize>> = entries
             .iter()
