@@ -333,14 +333,37 @@ struct Outcome {
     /// For a refusal: the reason normalised, and the message as written.
     reason: Option<String>,
     message: Option<String>,
+    /// For a dry run that neither would write nor was refused (a status outside 0, 1 and
+    /// 3, or 1 with no message of the command): its status and what it said.
+    failed: Option<String>,
+    /// For a rename that would write: its `exports` entries, as (path, line).
+    exports: Vec<(String, u64)>,
     /// httpx: how the rename made after its dry run differs from it, in its status or in
     /// its answer but for `written`.
     disagrees: Option<String>,
     /// httpx: how the project's tests ended after the rename was written.
     tests: Option<Tests>,
-    /// httpx: the definitions `changed` reads as `body_changed` that are not in
-    /// `read_as_changed`, or why `changed` gave none.
+    /// httpx: the definitions `changed` reads as `body_changed` beyond the read-back's two
+    /// exceptions, or why `changed` gave none.
     unexplained: Option<Result<Vec<String>, String>>,
+    /// httpx, when the tests failed: the first failing test and the first `E ` line.
+    pytest: Option<(String, String)>,
+}
+
+/// How a run of the command failed, when it neither succeeded (0, 3) nor refused with a
+/// message of its own (1 and a `leyline: ` line): its status and what it said.
+fn command_failed(ran: &Ran) -> Option<String> {
+    let message = message_of(&ran.stderr);
+    if matches!(ran.code, 0 | 3) || (ran.code == 1 && message.is_some()) {
+        return None;
+    }
+    let lines = || ran.stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+    let said = message
+        .map(|m| format!("leyline: {m}"))
+        .or_else(|| lines().find(|l| l.contains("panicked")).map(str::to_string))
+        .or_else(|| lines().next_back().map(str::to_string))
+        .unwrap_or_else(|| "no message".to_string());
+    Some(format!("status {}: {said}", ran.code))
 }
 
 /// The names of the three lists of what was not updated.
@@ -361,12 +384,12 @@ impl Outcome {
                 Ok(answer) => o.read_answer(&answer),
                 Err(e) => o.message = Some(format!("the answer is not JSON: {e}")),
             }
+        } else if let Some(failed) = command_failed(ran) {
+            o.failed = Some(failed);
         } else {
-            let message = message_of(&ran.stderr)
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("status {}, no message", ran.code));
-            o.reason = Some(reason_of(&message, &pick.own, &pick.new_name()));
-            o.message = Some(message);
+            let message = message_of(&ran.stderr).expect("a refusal's message");
+            o.reason = Some(reason_of(message, &pick.own, &pick.new_name()));
+            o.message = Some(message.to_string());
         }
         o
     }
@@ -387,6 +410,19 @@ impl Outcome {
                     .collect()
             })
             .unwrap_or_default();
+        self.exports = answer["exports"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| Some((e["path"].as_str()?.to_string(), e["line"].as_u64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    /// Whether the command refused the rename, with a reason.
+    fn refused(&self) -> bool {
+        !self.would_write() && self.failed.is_none()
     }
 
     /// Whether the rename passed both checks and would be written.
@@ -428,13 +464,17 @@ impl Outcome {
             seconds(self.checks.indexed_again),
             tests,
             unexplained,
-            self.reason.clone().unwrap_or_else(dash),
+            match &self.failed {
+                Some(failed) => format!("the command failed: {failed}"),
+                None => self.reason.clone().unwrap_or_else(dash),
+            },
         ]
         .join("\t")
     }
 
-    /// [`Outcome::line`], then the definitions `changed` read as changed beyond
-    /// `read_as_changed` and the message as written: the line of the file.
+    /// [`Outcome::line`], then the definitions `changed` read as changed beyond the two
+    /// exceptions, the message as written, and, when the tests failed, the first failing
+    /// test and the first `E ` line: the line of the file.
     fn file_line(&self) -> String {
         let names = match &self.unexplained {
             Some(Ok(names)) => names.join(", "),
@@ -442,14 +482,19 @@ impl Outcome {
             None => "-".to_string(),
         };
         let message = self.message.clone().unwrap_or_else(|| "-".to_string());
-        format!("{}\t{names}\t{message}", self.line())
+        let (test, error) = self
+            .pytest
+            .clone()
+            .unwrap_or_else(|| ("-".to_string(), "-".to_string()));
+        format!("{}\t{names}\t{message}\t{test}\t{error}", self.line())
     }
 }
 
 const HEADER: &str = "group\taddress\tstatus\tplaces\tnot_settled\tmentions\tfiles_not_read\t\
-                      read back s\tindexed again s\ttests\tbody_changed beyond read_as_changed\t\
+                      read back s\tindexed again s\ttests\tbody_changed beyond the two exceptions\t\
                       reason";
-const FILE_HEADER: &str = "\tbody_changed beyond read_as_changed (names)\tmessage";
+const FILE_HEADER: &str = "\tbody_changed beyond the two exceptions (names)\tmessage\t\
+                           first failing test\tfirst E line";
 
 /// The median and the largest of `values`.
 fn median_and_largest(values: &[f64]) -> Option<(f64, f64)> {
@@ -499,7 +544,7 @@ fn totals(outcomes: &[Outcome], written: &str, with_tests: bool) -> Vec<String> 
                 .count();
             say(format!("{written} with {list} not empty"), n.to_string());
         }
-        let refused: Vec<&&Outcome> = of.iter().filter(|o| !o.would_write()).collect();
+        let refused: Vec<&&Outcome> = of.iter().filter(|o| o.refused()).collect();
         say("refused".into(), refused.len().to_string());
         let mut reasons: BTreeMap<&str, usize> = BTreeMap::new();
         for o in &refused {
@@ -510,16 +555,31 @@ fn totals(outcomes: &[Outcome], written: &str, with_tests: bool) -> Vec<String> 
         for (reason, n) in reasons {
             say(format!("refused: {reason}"), n.to_string());
         }
+        let failed = of.iter().filter(|o| o.failed.is_some()).count();
+        say("the command failed".into(), failed.to_string());
         if with_tests {
             let disagree = of.iter().filter(|o| o.disagrees.is_some()).count();
             say(
                 "the rename and its dry run disagree".into(),
                 disagree.to_string(),
             );
-            let failed = of.iter().filter(|o| o.failed_the_tests()).count();
+            let failed: Vec<&&Outcome> = of.iter().filter(|o| o.failed_the_tests()).collect();
             say(
                 "passed both checks and failed the tests".into(),
-                failed.to_string(),
+                failed.len().to_string(),
+            );
+            let unsettled = failed
+                .iter()
+                .filter(|o| o.lists.is_some_and(|l| l[0] > 0))
+                .count();
+            say(
+                "passed both checks and failed the tests, not_settled not empty".into(),
+                unsettled.to_string(),
+            );
+            let settled = failed.iter().filter(|o| o.lists == Some([0; 3])).count();
+            say(
+                "passed both checks and failed the tests, the three lists empty".into(),
+                settled.to_string(),
             );
         }
         for (check, time) in [
@@ -672,12 +732,56 @@ fn dry_run(repo: &Path, store: &Path, pick: &Pick) -> Ran {
     )
 }
 
-/// The definitions `changed --json` (the folder against HEAD) reads as `body_changed`
-/// that are not in `read_as_changed`: design bar 5, observed.
-fn beyond_read_as_changed(
+/// The addresses, without ordinals, of the definitions of `defs` (the answer of `defs
+/// --json` at HEAD) whose lines hold one of `exports`, as (path, line): the holders of an
+/// edited export entry.
+fn export_holders(defs: &Value, exports: &[(String, u64)]) -> BTreeSet<String> {
+    let list = defs["definitions"].as_array().expect("definitions");
+    list.iter()
+        .filter(|d| {
+            let (Some(path), Some(start), Some(end)) = (
+                d["path"].as_str(),
+                d["start_line"].as_u64(),
+                d["end_line"].as_u64(),
+            ) else {
+                return false;
+            };
+            exports
+                .iter()
+                .any(|(p, line)| p == path && (start..=end).contains(line))
+        })
+        .filter_map(|d| d["address"].as_str().map(without_ordinals))
+        .collect()
+}
+
+/// The definitions the answer of `changed --json` reads as `body_changed` beyond the
+/// read-back's two exceptions: those in `read_as_changed`, and those that hold an edited
+/// export entry (`holders`). Design bar 5, observed.
+fn beyond_exceptions(
+    changed: &Value,
+    read_as_changed: &[String],
+    holders: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let items = changed["answer"]
+        .as_array()
+        .ok_or("changed gave no items")?;
+    let mut beyond: Vec<String> = items
+        .iter()
+        .filter(|i| i["change"] == "body_changed")
+        .filter_map(|i| i["address"].as_str())
+        .map(without_ordinals)
+        .filter(|a| !read_as_changed.contains(a) && !holders.contains(a))
+        .collect();
+    beyond.dedup();
+    Ok(beyond)
+}
+
+/// [`beyond_exceptions`] of `changed --json` run on the folder, against HEAD.
+fn beyond_the_exceptions(
     repo: &Path,
     store: &Path,
     read_as_changed: &[String],
+    holders: &BTreeSet<String>,
 ) -> Result<Vec<String>, String> {
     let ran = leyline(repo, store, &["changed", "--json"]);
     if ran.code != 0 {
@@ -688,14 +792,41 @@ fn beyond_read_as_changed(
         ));
     }
     let answer: Value = serde_json::from_slice(&ran.stdout).map_err(|e| e.to_string())?;
-    let items = answer["answer"].as_array().ok_or("changed gave no items")?;
-    Ok(items
-        .iter()
-        .filter(|i| i["change"] == "body_changed")
-        .filter_map(|i| i["address"].as_str())
-        .map(without_ordinals)
-        .filter(|a| !read_as_changed.contains(a))
-        .collect())
+    beyond_exceptions(&answer, read_as_changed, holders)
+}
+
+/// The first failing test of pytest's `output` (from its `FAILED ` or `ERROR ` summary
+/// line) and the first line that starts with `E `, trimmed, tabs replaced by spaces;
+/// `-` for what is not there.
+fn pytest_failure(output: &str) -> (String, String) {
+    let test = output
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("FAILED ")
+                .or_else(|| l.strip_prefix("ERROR "))
+        })
+        .map(|rest| rest.split(" - ").next().unwrap_or(rest).trim().to_string());
+    let error = output
+        .lines()
+        .find(|l| l.starts_with("E "))
+        .map(|l| l.replace('\t', " ").trim().to_string());
+    let dash = || "-".to_string();
+    (test.unwrap_or_else(dash), error.unwrap_or_else(dash))
+}
+
+/// `address` made safe for a file name: every character but a letter, a digit, `.`, `-`
+/// and `_` replaced by `_`.
+fn safe_name(address: &str) -> String {
+    address
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// The extra words of the pytest command, when `LEYLINE_HTTPX_PYTEST_ARGS` is set.
@@ -705,10 +836,11 @@ fn pytest_extra() -> Option<Vec<String>> {
         .map(|v| v.split_whitespace().map(str::to_string).collect())
 }
 
-/// `path` made absolute against the current directory.
+/// `path` made absolute against the current directory when it is a path; a bare name
+/// (no separator) is left as it is, for the `PATH` to find.
 fn absolute(path: &OsStr) -> PathBuf {
     let path = Path::new(path);
-    if path.is_absolute() {
+    if path.is_absolute() || path.components().count() < 2 {
         path.to_path_buf()
     } else {
         std::env::current_dir().unwrap().join(path)
@@ -860,10 +992,11 @@ fn httpx_renames_pass_its_tests() {
     );
     put_back(&repo);
 
-    let picks = sample(&defs(&repo, &store), HTTPX_PICKS);
+    let listing = defs(&repo, &store);
+    let picks = sample(&listing, HTTPX_PICKS);
     report.say_and_write(HEADER, &format!("{HEADER}{FILE_HEADER}"));
     let mut outcomes = Vec::new();
-    for (k, pick) in picks.iter().enumerate() {
+    for pick in &picks {
         let dry = dry_run(&repo, &store, pick);
         let mut o = Outcome::of(pick, &dry);
         if o.would_write() {
@@ -871,9 +1004,21 @@ fn httpx_renames_pass_its_tests() {
             let ran = leyline(&repo, &store, &["rename", &pick.address, &new, "--json"]);
             o.disagrees = disagreement(&dry, &ran);
             if ran.code == 0 || ran.code == 3 {
-                o.unexplained = Some(beyond_read_as_changed(&repo, &store, &o.read_as_changed));
-                let log = logs.join(format!("{k}.log"));
-                o.tests = Some(project_tests(&python, &repo, &extra, &log));
+                let holders = export_holders(&listing, &o.exports);
+                o.unexplained = Some(beyond_the_exceptions(
+                    &repo,
+                    &store,
+                    &o.read_as_changed,
+                    &holders,
+                ));
+                // Beside the file of lines; kept only when the tests do not pass.
+                let log = work.join(format!("{}.log", safe_name(&pick.address)));
+                let tests = project_tests(&python, &repo, &extra, &log);
+                if tests != Tests::Passed {
+                    let output = std::fs::read(&log).unwrap_or_default();
+                    o.pytest = Some(pytest_failure(&String::from_utf8_lossy(&output)));
+                }
+                o.tests = Some(tests);
             }
             put_back(&repo);
         }
@@ -892,12 +1037,22 @@ fn httpx_renames_pass_its_tests() {
         .filter(|o| o.disagrees.is_some())
         .map(|o| o.address.as_str())
         .collect();
+    let broke = failed_commands(&outcomes);
     assert!(
-        failed.is_empty() && disagree.is_empty(),
+        failed.is_empty() && disagree.is_empty() && broke.is_empty(),
         "renames that passed both checks and failed httpx's tests: {failed:?}; renames that \
-         differ from their dry run: {disagree:?} (logs in {})",
-        logs.display()
+         differ from their dry run: {disagree:?}; dry runs in which the command failed: \
+         {broke:?} (outputs in {})",
+        work.display()
     );
+}
+
+/// Each dry run in which the command failed, with how: none of them is a refusal.
+fn failed_commands(outcomes: &[Outcome]) -> Vec<String> {
+    outcomes
+        .iter()
+        .filter_map(|o| Some(format!("{}: {}", o.address, o.failed.as_ref()?)))
+        .collect()
 }
 
 /// How the rename differs from its dry run: its status, or its answer but for `written`.
@@ -932,6 +1087,8 @@ fn django_renames_pass_the_checks() {
     let repo = corpus("django");
     let store = work.join("store.db");
     let head = git(&repo, &["rev-parse", "HEAD"]);
+    let status = || git(&repo, &["status", "--porcelain", "--untracked-files=all"]);
+    let before = status();
     let mut report = Report::new(work.join("renames.tsv"));
     report.say(&format!(
         "# django at {head}, read in place; dry runs only; the rest {}, methods {}",
@@ -950,6 +1107,12 @@ fn django_renames_pass_the_checks() {
         git(&repo, &["rev-parse", "HEAD"]),
         head,
         "the Django clone moved"
+    );
+    assert_eq!(status(), before, "the Django clone's files changed");
+    let broke = failed_commands(&outcomes);
+    assert!(
+        broke.is_empty(),
+        "dry runs in which the command failed: {broke:?}"
     );
 }
 
@@ -1001,6 +1164,7 @@ fn a_rename_twice_gives_the_same_bytes() {
         "# httpx at {HTTPX_COMMIT}; the first {TWICE} of the rest, each renamed in two fresh clones"
     ));
     let mut differ = Vec::new();
+    let mut written = 0;
     for (k, pick) in picks.iter().enumerate() {
         let new = pick.new_name();
         let runs: Vec<(Ran, Files)> = ["a", "b"]
@@ -1019,6 +1183,14 @@ fn a_rename_twice_gives_the_same_bytes() {
             .collect();
         let (a, b) = (&runs[0], &runs[1]);
         let mut what = Vec::new();
+        for (side, run) in [("first", &a.0), ("second", &b.0)] {
+            if let Some(failed) = command_failed(run) {
+                what.push(format!("the command failed in the {side} run: {failed}"));
+            }
+        }
+        if matches!(a.0.code, 0 | 3) {
+            written += 1;
+        }
         if a.0.code != b.0.code {
             what.push(format!("status {} and {}", a.0.code, b.0.code));
         }
@@ -1045,7 +1217,15 @@ fn a_rename_twice_gives_the_same_bytes() {
         }
     }
     eprintln!("{}", report.path.display());
-    assert!(differ.is_empty(), "renamed twice, not the same: {differ:?}");
+    assert!(
+        differ.is_empty(),
+        "renamed twice, not the same or the command failed: {differ:?}"
+    );
+    assert!(
+        written > 0,
+        "none of the {} renames was written: nothing was compared",
+        picks.len()
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1243,7 +1423,13 @@ fn the_totals_count_by_group_list_and_reason() {
     };
     let mut failed = outcome(Group::Rest, 3, [1, 0, 0], None);
     failed.tests = Some(Tests::TimedOut);
+    let mut failed_settled = outcome(Group::Rest, 0, [0; 3], None);
+    failed_settled.tests = Some(Tests::Failed);
+    let mut broke = outcome(Group::Rest, 101, [0; 3], None);
+    broke.failed = Some("status 101: thread 'main' panicked".into());
     let outcomes = vec![
+        failed_settled,
+        broke,
         timed(outcome(Group::Rest, 0, [0; 3], None), 0.1, Some(2.0)),
         timed(failed, 0.3, Some(4.0)),
         timed(outcome(Group::Rest, 3, [2, 5, 0], None), 0.2, Some(3.0)),
@@ -1258,8 +1444,8 @@ fn the_totals_count_by_group_list_and_reason() {
     ];
     let lines = totals(&outcomes, "written", true);
     let expected = [
-        "rest\trenames\t6",
-        "rest\twritten with the three lists empty\t1",
+        "rest\trenames\t8",
+        "rest\twritten with the three lists empty\t2",
         "rest\twritten with a list not empty\t2",
         "rest\twritten with not_settled not empty\t2",
         "rest\twritten with mentions not empty\t1",
@@ -1267,8 +1453,11 @@ fn the_totals_count_by_group_list_and_reason() {
         "rest\trefused\t3",
         "rest\trefused: check read back\t1",
         "rest\trefused: … is a module\t2",
+        "rest\tthe command failed\t1",
         "rest\tthe rename and its dry run disagree\t0",
-        "rest\tpassed both checks and failed the tests\t1",
+        "rest\tpassed both checks and failed the tests\t2",
+        "rest\tpassed both checks and failed the tests, not_settled not empty\t1",
+        "rest\tpassed both checks and failed the tests, the three lists empty\t1",
         "rest\tread back, median s\t0.250",
         "rest\tread back, largest s\t0.400",
         "rest\tindexed again, median s\t3.000",
@@ -1280,8 +1469,11 @@ fn the_totals_count_by_group_list_and_reason() {
         "methods\twritten with mentions not empty\t1",
         "methods\twritten with files_not_read not empty\t0",
         "methods\trefused\t0",
+        "methods\tthe command failed\t0",
         "methods\tthe rename and its dry run disagree\t0",
         "methods\tpassed both checks and failed the tests\t0",
+        "methods\tpassed both checks and failed the tests, not_settled not empty\t0",
+        "methods\tpassed both checks and failed the tests, the three lists empty\t0",
         "methods\tread back, median s\t-",
         "methods\tread back, largest s\t-",
         "methods\tindexed again, median s\t-",
@@ -1290,7 +1482,8 @@ fn the_totals_count_by_group_list_and_reason() {
     assert_eq!(lines, expected);
 
     let dry = totals(&outcomes, "would be written", false);
-    assert!(dry.contains(&"rest\twould be written with the three lists empty\t1".to_string()));
+    assert!(dry.contains(&"rest\twould be written with the three lists empty\t2".to_string()));
+    assert!(dry.contains(&"rest\tthe command failed\t1".to_string()));
     assert!(!dry.iter().any(|l| l.contains("failed the tests")));
 }
 
@@ -1323,7 +1516,14 @@ fn an_outcome_is_read_from_the_run() {
         o.line(),
         "methods\tpkg/b.py:Shop.open\t3\t3\t1\t0\t0\t0.004\t1.812\tpassed\t1\t-"
     );
-    assert!(o.file_line().ends_with("\tpkg/e.py:other\t-"));
+    assert!(o.file_line().ends_with("\tpkg/e.py:other\t-\t-\t-"));
+    o.tests = Some(Tests::Failed);
+    o.pytest = Some(("tests/test_a.py::test_b".into(), "E   NameError".into()));
+    assert!(
+        o.file_line()
+            .ends_with("\tpkg/e.py:other\t-\ttests/test_a.py::test_b\tE   NameError")
+    );
+    assert!(o.line().contains("\tfailed\t"));
 
     let refused = Ran {
         code: 1,
@@ -1358,5 +1558,128 @@ fn an_outcome_is_read_from_the_run() {
         disagreement(&ran, &other)
             .unwrap()
             .starts_with("the rename exited 1")
+    );
+}
+
+#[test]
+fn a_command_that_failed_is_no_refusal() {
+    let pick = Pick {
+        group: Group::Rest,
+        address: "pkg/b.py:run".into(),
+        own: "run".into(),
+    };
+    let ran = |code: i32, stderr: &str| Ran {
+        code,
+        stdout: Vec::new(),
+        stderr: stderr.into(),
+    };
+    let refused = Outcome::of(&pick, &ran(1, "leyline: pkg/b.py:run is a module\n"));
+    assert!(refused.refused() && refused.failed.is_none());
+
+    for (code, stderr) in [
+        (101, "thread 'main' panicked at src/x.rs:1:1\n"),
+        (-1, ""),
+        (2, "leyline: no definition matches pkg/b.py:run\n"),
+        (1, "indexing...\nsomething went wrong\n"),
+    ] {
+        let o = Outcome::of(&pick, &ran(code, stderr));
+        assert!(!o.would_write() && !o.refused(), "{code} {stderr}");
+        let failed = o.failed.as_deref().expect("the command failed");
+        assert!(failed.starts_with(&format!("status {code}")), "{failed}");
+        assert_eq!(o.reason, None);
+        assert!(
+            o.line()
+                .ends_with(&format!("\tthe command failed: {failed}"))
+        );
+    }
+    let o = Outcome::of(&pick, &ran(101, "thread 'main' panicked at src/x.rs:1:1\n"));
+    assert_eq!(
+        o.failed.as_deref(),
+        Some("status 101: thread 'main' panicked at src/x.rs:1:1")
+    );
+}
+
+#[test]
+fn only_a_path_is_made_absolute() {
+    assert_eq!(absolute(OsStr::new("python3")), PathBuf::from("python3"));
+    assert_eq!(
+        absolute(OsStr::new("/usr/bin/python3")),
+        PathBuf::from("/usr/bin/python3")
+    );
+    assert_eq!(
+        absolute(OsStr::new("venv/bin/python")),
+        std::env::current_dir().unwrap().join("venv/bin/python")
+    );
+}
+
+/// A planted definition with its lines.
+fn planted_at(path: &str, name: &str, kind: &str, lines: (u64, u64)) -> Value {
+    let mut d = planted(path, name, kind);
+    d["start_line"] = lines.0.into();
+    d["end_line"] = lines.1.into();
+    d
+}
+
+#[test]
+fn changed_is_read_beyond_the_two_exceptions_of_the_read_back() {
+    let defs = serde_json::json!({ "definitions": [
+        planted_at("pkg/__init__.py", "", "module", (1, 20)),
+        planted_at("pkg/__init__.py", "__all__", "constant", (4, 8)),
+        planted_at("pkg/__init__.py", "__all__#2", "constant", (10, 12)),
+        planted_at("pkg/__init__.py", "helper", "function", (14, 20)),
+        planted_at("pkg/b.py", "", "module", (1, 30)),
+        planted_at("pkg/b.py", "Shop", "class", (3, 30)),
+    ]});
+    let exports = vec![
+        ("pkg/__init__.py".to_string(), 5),
+        ("pkg/__init__.py".to_string(), 11),
+    ];
+    let holders = export_holders(&defs, &exports);
+    assert_eq!(
+        holders.into_iter().collect::<Vec<_>>(),
+        ["pkg/__init__.py", "pkg/__init__.py:__all__"]
+    );
+
+    let changed = serde_json::json!({ "answer": [
+        {"address": "pkg/__init__.py:__all__", "change": "body_changed"},
+        {"address": "pkg/__init__.py:__all__#2", "change": "body_changed"},
+        {"address": "pkg/b.py:Shop", "change": "references_updated"},
+        {"address": "pkg/c.py:use", "change": "body_changed"},
+        {"address": "pkg/d.py:other", "change": "body_changed"},
+    ]});
+    let read_as_changed = vec!["pkg/c.py:use".to_string()];
+    assert_eq!(
+        beyond_exceptions(&changed, &read_as_changed, &export_holders(&defs, &exports)),
+        Ok(vec!["pkg/d.py:other".to_string()])
+    );
+}
+
+#[test]
+fn a_failed_test_run_is_read_for_its_cause() {
+    let output = "....F\n\
+                  =================================== FAILURES ===================================\n\
+                  ___________________________________ test_get ___________________________________\n\
+                  \n    def test_get():\n>       assert f()\n\
+                  E       NameError: name 'f' is not defined\tsomewhere\n\
+                  E       second line\n\
+                  =========================== short test summary info ============================\n\
+                  FAILED tests/test_api.py::test_get - NameError: name 'f' is not defined\n\
+                  !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!\n";
+    assert_eq!(
+        pytest_failure(output),
+        (
+            "tests/test_api.py::test_get".to_string(),
+            "E       NameError: name 'f' is not defined somewhere".to_string()
+        )
+    );
+    let error = "ERROR tests/test_x.py - ImportError: cannot import name 'g'\n";
+    assert_eq!(
+        pytest_failure(error),
+        ("tests/test_x.py".to_string(), "-".to_string())
+    );
+    assert_eq!(pytest_failure(""), ("-".to_string(), "-".to_string()));
+    assert_eq!(
+        safe_name("httpx/_client.py:Client.send"),
+        "httpx__client.py_Client.send"
     );
 }

@@ -42,8 +42,9 @@ them: every definition with one address is one target. Each address is kept once
 
 - **Methods:** a kept definition of kind `function` whose container is a `class`.
 - **The rest:** every other kept definition: a function or a constant at the top of its
-  module, and every class. A class whose container is a class is in this group, not
-  among the methods: a method here is a function.
+  module, a constant inside a class (should `defs` list one), and every class. A class
+  whose container is a class is in this group, not among the methods: a method here is a
+  function.
 
 Each group is sorted by address (byte order).
 
@@ -68,15 +69,30 @@ One line per rename, tab-separated: group, address, status, places edited, the c
 `not_settled`, `mentions` and `files_not_read`, the time of each check (from the line
 `checks: ...` on the error stream; `-` for a check that did not run), whether the
 project's tests passed (httpx), how many definitions `changed` reads as `body_changed`
-that are not in the rename's `read_as_changed` (httpx, observed, not asserted), and the
-reason of a refusal. The file of each test (`renames.tsv` in its folder) also names those
-definitions and keeps the refusal's message as written.
+beyond the read-back's two exceptions (httpx, observed, not asserted: design bar 5), and
+the reason of a refusal, or `the command failed: ...`. The two exceptions are the
+definitions in the rename's `read_as_changed` and the definitions that hold an edited
+export entry: a definition whose lines (`start_line` to `end_line` in `defs --json` at
+HEAD) hold the line of one of the rename's `exports` items in its file, the module
+included. The file of each test (`renames.tsv` in its folder) also names the definitions
+beyond the exceptions, keeps the refusal's message as written, and, when the project's
+tests failed after a rename, gives the first failing test (from pytest's `FAILED ` or
+`ERROR ` summary line) and the first line of the output that starts with `E ` (trimmed,
+tabs replaced by spaces). The whole output of each failed run is kept beside it, in a
+file named after the rename's address, every character but a letter, a digit, `.`, `-`
+and `_` replaced by `_`, with `.log` added.
+
+A dry run is refused when its status is 1 and the error stream has a line starting with
+`leyline: `. Any other status that is not 0 or 3 (2, a panic, a kill), or 1 with no such
+line, is **the command failed**: it is not a refusal, it is counted on its own row, and the
+test fails at the end naming it.
 
 Then the totals, for the rest and for the methods apart: how many were written (Django:
 would be written) with the three lists empty; how many with a list not empty, and for
 each list how many renames it was not empty in; how many were refused, counted by
-reason; on httpx, how many passed both checks and failed the tests; and the median and
-the largest time of each check.
+reason; how many dry runs the command failed in; on httpx, how many passed both checks
+and failed the tests, and of those how many had `not_settled` not empty and how many had
+the three lists empty; and the median and the largest time of each check.
 
 ### How a reason is normalised
 
