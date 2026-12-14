@@ -890,8 +890,9 @@ example, with two of its four families shown:
 
 ## `leyline users TARGET [PATH]`, `leyline uses TARGET`, `leyline reach A B`
 
-Each also takes `[--at REV] [--json] [--all] [--remainder] [--fresh]
-[--indexer-budget SECONDS]`. The three questions answer from the table of every name of
+Each also takes `[--at REV|WORKTREE] [--json] [--all] [--remainder] [--fresh]
+[--indexer-budget SECONDS]` (for `WORKTREE`, see "Dependency questions at the folder"
+under "The working folder"). The three questions answer from the table of every name of
 the revision, each with its place and what it was resolved to, built from the dependency
 half and kept beside it: `users` lists the definitions that use `TARGET`, `uses` those
 `TARGET` uses, and `reach` says whether `A` reaches `B` through the definitions each
@@ -1247,7 +1248,8 @@ Where it is accepted, and what the command does there:
 - It is refused, exit code 1, with `leyline: WORKTREE can be read with --at, or as the
   second revision of changed and diff`, as the first revision of `changed` and `diff`,
   as `--since` of `changes`, and by `index`.
-- `users`, `uses` and `reach` do not take it yet.
+- `--at WORKTREE` on `users`, `uses` and `reach`: see "Dependency questions at the
+  folder" below.
 
 In every answer about the folder:
 
@@ -1272,6 +1274,55 @@ the folder's made-up id, which is a function of HEAD's id alone, and its address
 from one command to the next while HEAD stands. It is not the id the definition will have
 once committed, because that one is made from the commit's id. A definition that
 continues one of HEAD's has that one's lineage. The same folder gives the same bytes.
+
+### Dependency questions at the folder
+
+`users`, `uses` and `reach` with `--at WORKTREE` are answered from the dependency half of
+HEAD; the indexer is never run on the folder. HEAD's half is had as for `--at HEAD`,
+under the same keys: one stored by a question at HEAD serves a question at the folder,
+and the other way round, and when none is stored the indexer runs on HEAD's tree (its
+line on stderr names HEAD's commit) and what it says is stored as HEAD's. A failure to
+have it names `HEAD`. Like the history questions, they index HEAD's history and run the
+folder's step in memory first, to know which definition at HEAD each definition of the
+folder continues (`changed HEAD WORKTREE` pairs them; a definition in a file that does
+not differ continues the one at its address).
+
+- A target is resolved among the folder's definitions, as at a commit; the question is
+  asked of the definition at HEAD it continues. The `PATH` of `users` is a path of the
+  folder, and the message of a path that matches nothing names `WORKTREE`.
+- Every address of `answer`, `implied`, `chain`, `remainder` (`in`) and `elsewhere` is
+  written as it is in the folder. A definition the folder removed is left out of every
+  list, and the names written inside it count nowhere: a chain that passed through it
+  is not found, and its places are neither in `remainder` nor in `elsewhere`. The line
+  of a place in `remainder` is its line at HEAD; its `files` and `by_directory` count
+  the folder's paths. `files_not_covered` and `files_not_read` are HEAD's.
+- A definition is **edited** when `changed HEAD WORKTREE` gives it as `added`,
+  `body_changed` or `identifiers_changed`, or when it is in a file listed in `held`. One
+  that only moved, was renamed, was reordered or had its references updated is not.
+- After `broken`, the key `edited` lists, sorted and without ordinals, the edited
+  definitions the answer cannot speak for:
+  - `users X`: the edited definitions that were users of `X` at HEAD (in `answer` or
+    `implied`), and those whose identifiers in the folder include `X`'s own name, as it
+    is at HEAD or in the folder; of a held file, every definition when the file's bytes
+    on disk hold that name as a whole word (no character that, by Unicode's rule,
+    continues an identifier just before or after it). With a `PATH`, only those under
+    it.
+  - `uses X`: `X` and the definitions inside it, those that are edited.
+  - `reach A B`: for a `yes`, the edited definitions on the chain, its ends included;
+    for a `no`, the edited definitions among those reached from `A`.
+  - A target new in the folder, which has no definition at HEAD: the answer is empty
+    (for `reach`, `no`, with `reached` as the search from `A` gives it when `A` is at
+    HEAD, else 0), and the target is in `edited`.
+- `complete` is false when `edited`, `held` or `broken` is not empty, and otherwise is
+  what HEAD's half gives. `notes` ends with `answered from the dependency half of HEAD`.
+- In text, the status line adds, after the parts about `held` and `broken`, `N
+  definition(s) of the working folder edited since HEAD` (`1 definition of the working
+  folder edited since HEAD`, `2 definitions of ...`) when `edited` is not empty.
+- An answer about a commit has no `edited`, and the history questions' answers about the
+  folder have none either.
+- A name that resolves differently after an edit while the text that writes it is
+  unchanged (a definition of the same name added elsewhere) is not seen: the note says
+  the answer is from HEAD's half.
 
 ## Hash input
 

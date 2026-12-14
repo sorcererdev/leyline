@@ -1,15 +1,18 @@
 //! `leyline users`, `uses` and `reach`: the three dependency questions, each answered
 //! from the table of every name of the revision (design 6.2), with the places it could
-//! not settle.
+//! not settle. Asked of the working folder, each is answered from HEAD's table, with
+//! the definitions edited since that the answer cannot speak for.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use sorcerer_leyline_deps::{
-    DefId, Elsewhere as To, Lists, Places, Reach, Unsettled, config_of, reach, target, users, uses,
-    whole, without_ordinals,
+    DefId, Elsewhere as To, Lists, Places, Reach, Settled, Unsettled, config_of, reach, target,
+    users, uses, whole, without_ordinals,
 };
-use sorcerer_leyline_history::{CommitId, defs_at, index_tree};
-use sorcerer_leyline_lang::{address, by_name};
+use sorcerer_leyline_history::{BlobId, CommitId, Error, defs_at, index_tree, semantic_diff};
+use sorcerer_leyline_lang::{
+    Budget, Definition, Language, address, by_name, container, own_name, parse_file,
+};
 
 use crate::answer::{
     Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
@@ -18,9 +21,10 @@ use crate::defs::{repo_path, within};
 use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, language_places, languages_at, needed,
 };
+use crate::index::index_revs;
 use crate::render::{NotCoveredJson, clean, json};
 use crate::show::{by_address_or_name, not_one};
-use crate::{Env, Failure};
+use crate::{Env, Failure, FolderKeys, WORKTREE};
 
 /// The note of `users` of an implied member.
 const IMPLIED_USERS: &str = "implied lists the definitions that write the name of the target's \
@@ -36,6 +40,8 @@ const REACH_WHOLE: &str = "a target that holds other definitions stands for all 
 /// The note of `uses` with something implied.
 const IMPLIED_USES: &str = "implied lists the members a mention of their container implies; \
                             whether it is called is not known";
+/// The note of every answer about the working folder.
+const FROM_HEAD: &str = "answered from the dependency half of HEAD";
 
 /// What every question takes besides its targets.
 pub struct Asked {
@@ -69,6 +75,8 @@ pub enum Question<'a> {
 /// The table of names of each language with an indexer and a file at the revision.
 struct Tables {
     tables: Vec<Places>,
+    /// The language of each table.
+    languages: Vec<&'static str>,
     /// Whether a language with no indexer has a file at the revision.
     without_indexer: bool,
 }
@@ -80,51 +88,379 @@ struct Found {
     def: DefId,
 }
 
-pub fn run(env: &Env, question: Question, asked: &Asked) -> Result<String, Failure> {
+/// A target as the question names it.
+struct Target {
+    /// Its address as the answer writes it, ordinals kept.
+    here: String,
+    /// The definition of the tables it is; none for a definition new in the working
+    /// folder.
+    found: Option<Found>,
+    /// It is a module.
+    module: bool,
+}
+
+impl Target {
+    /// The definition `found` of `tables`, at a commit.
+    fn at_commit(tables: &Tables, found: Found) -> Target {
+        let d = &tables.tables[found.table].defs[found.def as usize];
+        Target {
+            here: d.address.clone(),
+            found: Some(found),
+            module: d.container.is_none(),
+        }
+    }
+}
+
+/// The revision an answer is about, and how it writes the definitions of the table it
+/// was asked of: as they are at the commit, or as they are in the working folder.
+struct View {
+    /// The revision as the answer names it.
+    at: String,
+    /// None at a commit.
+    folder: Option<Worktree>,
+}
+
+impl View {
+    /// The address of the definition at `address` in the table, as the answer writes
+    /// it; none for one removed in the working folder.
+    fn here(&self, address: &str) -> Option<String> {
+        match &self.folder {
+            None => Some(address.to_string()),
+            Some(w) => w.here(address),
+        }
+    }
+
+    /// The path of the file of the definition at `here`, an address as the answer
+    /// writes it; `at_commit` is its file's path in the table.
+    fn path_of<'a>(&'a self, here: &str, at_commit: &'a str) -> &'a str {
+        match &self.folder {
+            Some(w) => w
+                .defs
+                .get(here)
+                .map_or(at_commit, |(path, _)| path.as_str()),
+            None => at_commit,
+        }
+    }
+
+    /// Adds to `answer`, about the working folder, its keys, the note and `edited`, and
+    /// makes it not complete when anything was edited, held or not read.
+    fn finish<T>(&self, answer: &mut Answer<T>, edited: BTreeSet<String>) {
+        let Some(w) = &self.folder else {
+            return;
+        };
+        let edited: BTreeSet<String> = edited.iter().map(|a| without_ordinals(a)).collect();
+        answer.complete = answer.complete && edited.is_empty() && w.keys.whole();
+        answer.notes.push(FROM_HEAD.to_string());
+        answer.folder = Some(w.keys.clone());
+        answer.edited = Some(edited.into_iter().collect());
+    }
+}
+
+/// A file of the working folder.
+struct FolderFile {
+    language: &'static Language,
+    blob: BlobId,
+    defs: Vec<Definition>,
+}
+
+/// The working folder's definitions, and how HEAD's continue into them.
+struct Worktree {
+    keys: FolderKeys,
+    /// HEAD's address of each definition of a file that differs, with the folder's
+    /// address of the one that continues it, none when it is removed.
+    forth: BTreeMap<String, Option<String>>,
+    /// The folder's address of each definition of a file that differs, with HEAD's
+    /// address of the one it continues, none when it is new.
+    back: BTreeMap<String, Option<String>>,
+    /// Each file of the folder, by path.
+    files: BTreeMap<String, FolderFile>,
+    /// Each definition of the folder by address: its path and its index in its file.
+    defs: BTreeMap<String, (String, usize)>,
+    /// Every address of `defs`, in the order of the files and of their definitions.
+    order: Vec<String>,
+    /// The edited definitions (design, section 6): added, or changed in their body or
+    /// identifiers, or in a file held at HEAD's reading. By address, ordinals kept.
+    edited: BTreeSet<String>,
+}
+
+impl Worktree {
+    /// The folder `folder` on `base`: HEAD's history and the folder's step indexed, and
+    /// the semantic diff from `base`. A definition in a file that does not differ
+    /// continues the one at its address.
+    fn read(env: &Env, base: &CommitId, folder: &CommitId) -> Result<Worktree, Failure> {
+        let keys = env
+            .folder_keys()
+            .ok_or_else(|| Failure::error("the working folder was not read"))?;
+        let mut store = env.open_store()?;
+        index_revs(env, &mut store, std::slice::from_ref(folder))?;
+        let diff = semantic_diff(&env.repo, &mut store, base, folder, &env.options)?;
+        let mut forth = BTreeMap::new();
+        let mut back = BTreeMap::new();
+        for p in &diff.pairs {
+            forth.insert(p.from.clone(), Some(p.to.clone()));
+            back.insert(p.to.clone(), Some(p.from.clone()));
+        }
+        for removed in &diff.removed {
+            forth.insert(removed.clone(), None);
+        }
+        for added in &diff.added {
+            back.insert(added.clone(), None);
+        }
+        let mut files: BTreeMap<String, FolderFile> = BTreeMap::new();
+        let mut defs = BTreeMap::new();
+        let mut order = Vec::new();
+        for d in defs_at(&env.repo, &store, folder, &env.options)? {
+            let here = address(&d.path, &d.def.name);
+            let Some(language) = by_name(&d.language) else {
+                continue;
+            };
+            let file = files.entry(d.path.clone()).or_insert_with(|| FolderFile {
+                language,
+                blob: d.blob.clone(),
+                defs: Vec::new(),
+            });
+            defs.insert(here.clone(), (d.path.clone(), file.defs.len()));
+            file.defs.push(d.def);
+            order.push(here);
+        }
+        let mut edited: BTreeSet<String> = diff.added.iter().cloned().collect();
+        edited.extend(diff.changed.iter().map(|c| c.address.clone()));
+        edited.extend(
+            defs.iter()
+                .filter(|(_, (path, _))| keys.held.contains(path))
+                .map(|(here, _)| here.clone()),
+        );
+        Ok(Worktree {
+            keys,
+            forth,
+            back,
+            files,
+            defs,
+            order,
+            edited,
+        })
+    }
+
+    /// The folder's address of HEAD's definition at `address`; none when it is removed.
+    fn here(&self, address: &str) -> Option<String> {
+        match self.forth.get(address) {
+            Some(here) => here.clone(),
+            None => Some(address.to_string()),
+        }
+    }
+
+    /// HEAD's address of the folder's definition at `here`; none when it is new.
+    fn at_head(&self, here: &str) -> Option<String> {
+        match self.back.get(here) {
+            Some(head) => head.clone(),
+            None => Some(here.to_string()),
+        }
+    }
+
+    /// The folder's definition at `here`: its file and its index there.
+    fn def(&self, here: &str) -> Option<(&str, &FolderFile, usize)> {
+        let (path, index) = self.defs.get(here)?;
+        Some((path.as_str(), &self.files[path], *index))
+    }
+
+    /// The own name of the folder's definition at `here`, as the engine takes it,
+    /// without its ordinal.
+    fn own_name(&self, here: &str) -> Option<String> {
+        let (_, file, index) = self.def(here)?;
+        Some(without_ordinals(own_name(&file.defs, index)))
+    }
+
+    /// The folder's definitions inside the one at `here`, itself included.
+    fn within(&self, here: &str) -> Vec<String> {
+        let Some((path, file, index)) = self.def(here) else {
+            return Vec::new();
+        };
+        let inside = |mut i: usize| {
+            if index == 0 {
+                return true;
+            }
+            loop {
+                if i == index {
+                    return true;
+                }
+                match container(&file.defs, i) {
+                    Some(c) => i = c,
+                    None => return false,
+                }
+            }
+        };
+        (0..file.defs.len())
+            .filter(|&i| inside(i))
+            .map(|i| address(path, &file.defs[i].name))
+            .collect()
+    }
+
+    /// Of the edited definitions that `keep` keeps by path, those whose text in the
+    /// folder writes one of `names`: whose identifiers hold it, or, in a file held at
+    /// HEAD's reading, every definition of the file when its bytes on disk hold it as a
+    /// whole word.
+    fn writers(
+        &self,
+        env: &Env,
+        names: &[String],
+        keep: &dyn Fn(&str) -> bool,
+    ) -> Result<BTreeSet<String>, Failure> {
+        let names: Vec<&String> = names.iter().filter(|n| !n.is_empty()).collect();
+        let mut by_file: BTreeMap<&str, Vec<(&str, usize)>> = BTreeMap::new();
+        for here in &self.edited {
+            if let Some((path, _, index)) = self.def(here)
+                && keep(path)
+            {
+                by_file.entry(path).or_default().push((here, index));
+            }
+        }
+        let mut out = BTreeSet::new();
+        for (path, defs) in by_file {
+            if self.keys.held.iter().any(|h| h == path) {
+                let root = env
+                    .repo
+                    .work_dir()
+                    .ok_or_else(|| Failure::error("the working folder has no root"))?;
+                let bytes = std::fs::read(root.join(path))
+                    .map_err(|e| Failure::error(format!("cannot read {path}: {e}")))?;
+                let text = String::from_utf8_lossy(&bytes);
+                if names.iter().any(|n| whole_word(&text, n)) {
+                    out.extend(defs.iter().map(|(here, _)| here.to_string()));
+                }
+                continue;
+            }
+            let file = &self.files[path];
+            let source = env.repo.read_blob(&file.blob)?;
+            let seconds = env.options.file_budget_seconds;
+            let over = |_| {
+                Failure::from(Error::OverBudget {
+                    path: path.to_string(),
+                    seconds,
+                })
+            };
+            let parsed =
+                parse_file(file.language, &source, Budget::seconds(seconds)).map_err(over)?;
+            for (here, index) in defs {
+                let identifiers = parsed.identifiers(index).map_err(over)?.unwrap_or_default();
+                if identifiers.iter().any(|i| names.contains(&i)) {
+                    out.insert(here.to_string());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Of `here`, addresses of the folder, those edited.
+    fn edited_of(&self, here: impl IntoIterator<Item = String>) -> BTreeSet<String> {
+        here.into_iter()
+            .filter(|h| self.edited.contains(h))
+            .collect()
+    }
+}
+
+/// Whether `text` holds `word` with no character that continues an identifier, by
+/// Unicode's rule, just before or just after it.
+fn whole_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        let continues = |c: Option<char>| c.is_some_and(unicode_ident::is_xid_continue);
+        !continues(before) && !continues(after)
+    })
+}
+
+/// The names of the definitions of `places` that `view` gives as removed in the working
+/// folder are taken as written nowhere: the removed definition is left out of the
+/// table, and a name that resolves to it from elsewhere still resolves to it.
+fn leave_out_removed(places: &mut Places, view: &View) {
+    if view.folder.is_none() {
+        return;
+    }
+    let removed: Vec<bool> = places
+        .defs
+        .iter()
+        .map(|d| view.here(&d.address).is_none())
+        .collect();
+    if !removed.contains(&true) {
+        return;
+    }
+    for name in &mut places.names {
+        if removed[name.def as usize] {
+            name.what = Settled::Binds;
+        }
+    }
+}
+
+pub fn run(env: &mut Env, question: Question, asked: &Asked) -> Result<String, Failure> {
+    if asked.at == WORKTREE {
+        return at_folder(env, question, asked);
+    }
+    let env = &*env;
     let commit = env.repo.resolve(&asked.at)?;
-    let tables = tables(env, &commit, asked)?;
+    let tables = tables(env, &commit, &asked.at, asked)?;
+    let view = View {
+        at: commit.0.to_hex(),
+        folder: None,
+    };
+    let resolve = |target: &str| -> Result<Target, Failure> {
+        let found = find(env, &commit, &tables, target)?;
+        Ok(Target::at_commit(&tables, found))
+    };
+    answer_question(env, &tables, &view, question, &resolve, asked)
+}
+
+/// The question asked of the working folder: its targets resolved among the folder's
+/// definitions, and asked of HEAD's table for the definitions at HEAD they continue.
+fn at_folder(env: &mut Env, question: Question, asked: &Asked) -> Result<String, Failure> {
+    let folder = env.resolve(WORKTREE)?;
+    let env = &*env;
+    let base = env
+        .repo
+        .folder()
+        .map(|f| f.base.clone())
+        .ok_or_else(|| Failure::error("the working folder was not read"))?;
+    let mut tables = tables(env, &base, "HEAD", asked)?;
+    let view = View {
+        at: env.shown(&folder),
+        folder: Some(Worktree::read(env, &base, &folder)?),
+    };
+    for places in &mut tables.tables {
+        leave_out_removed(places, &view);
+    }
+    let w = view
+        .folder
+        .as_ref()
+        .expect("the view of the working folder");
+    let resolve = |target: &str| find_in_folder(w, &tables, target);
+    answer_question(env, &tables, &view, question, &resolve, asked)
+}
+
+/// The answer of `question`, its targets resolved by `find`.
+fn answer_question(
+    env: &Env,
+    tables: &Tables,
+    view: &View,
+    question: Question,
+    find: &dyn Fn(&str) -> Result<Target, Failure>,
+    asked: &Asked,
+) -> Result<String, Failure> {
     match question {
         Question::Users { target, path } => {
-            let found = find(env, &commit, &tables, target)?;
-            users_of(
-                env,
-                &tables.tables[found.table],
-                found.def,
-                path,
-                &commit,
-                asked,
-            )
+            users_of(env, tables, &find(target)?, path, view, asked)
         }
-        Question::Uses { target } => {
-            let found = find(env, &commit, &tables, target)?;
-            let places = &tables.tables[found.table];
-            let target = self::target(places, found.def);
-            let lists = uses(places, &target);
-            let mut notes = Vec::new();
-            if holds_others(places, &target) {
-                notes.push(USES_WHOLE.to_string());
-            }
-            if !lists.implied.is_empty() {
-                notes.push(IMPLIED_USES.to_string());
-            }
-            write(
-                answer(
-                    "uses", places, found.def, &commit, &lists, None, notes, asked,
-                ),
-                asked,
-            )
-        }
+        Question::Uses { target } => uses_of(tables, &find(target)?, view, asked),
         Question::Reach { a, b } => {
-            let a = find(env, &commit, &tables, a)?;
-            let b = find(env, &commit, &tables, b)?;
-            reach_of(&tables.tables, a, b, &commit, asked)
+            let a = find(a)?;
+            let b = find(b)?;
+            reach_of(&tables.tables, &a, &b, view, asked)
         }
     }
 }
 
 /// The table of each language with an indexer and a file at `commit`, the indexer run
-/// when nothing is stored. The first that cannot be had fails the command.
-fn tables(env: &Env, commit: &CommitId, asked: &Asked) -> Result<Tables, Failure> {
+/// when nothing is stored. The first that cannot be had fails the command, naming
+/// `revision`.
+fn tables(env: &Env, commit: &CommitId, revision: &str, asked: &Asked) -> Result<Tables, Failure> {
     let args = DepsArgs {
         run: true,
         budget_seconds: asked.indexer_budget,
@@ -132,6 +468,7 @@ fn tables(env: &Env, commit: &CommitId, asked: &Asked) -> Result<Tables, Failure
     };
     let mut deps = DepsFile::new(env);
     let mut tables = Vec::new();
+    let mut languages = Vec::new();
     let mut without_indexer = false;
     for language in languages_at(env, commit)?.into_values() {
         if config_of(language).is_none() {
@@ -139,20 +476,19 @@ fn tables(env: &Env, commit: &CommitId, asked: &Asked) -> Result<Tables, Failure
             continue;
         }
         let had = language_places(env, &mut deps, commit, language, &args, asked.fresh)?;
-        match needed(language.name, &asked.at, Without::NoWay, had)? {
-            Ok(table) => tables.push(table.places),
+        match needed(language.name, revision, Without::NoWay, had)? {
+            Ok(table) => {
+                tables.push(table.places);
+                languages.push(language.name);
+            }
             Err(why) => {
-                return Err(cannot_be_had(
-                    language.name,
-                    &asked.at,
-                    &why,
-                    Without::NoWay,
-                ));
+                return Err(cannot_be_had(language.name, revision, &why, Without::NoWay));
             }
         }
     }
     Ok(Tables {
         tables,
+        languages,
         without_indexer,
     })
 }
@@ -214,6 +550,11 @@ fn find(env: &Env, commit: &CommitId, tables: &Tables, target: &str) -> Result<F
     }
 }
 
+/// Whether `language` has no indexer.
+fn no_indexer(language: &str) -> bool {
+    by_name(language).and_then(config_of).is_none()
+}
+
 /// The failure of a `target` that no table holds, when a language with no indexer has a
 /// file: the message of a definition of such a language that `show` would find, else
 /// `show`'s.
@@ -225,12 +566,17 @@ fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
         Ok(defs) => defs,
         Err(failure) => return failure,
     };
-    let no_indexer = |language: &str| by_name(language).and_then(config_of).is_none();
     let defs: Vec<(String, &str)> = defs
         .iter()
         .filter(|d| no_indexer(&d.language))
         .map(|d| (address(&d.path, &d.def.name), d.def.name.as_str()))
         .collect();
+    no_indexer_failure(&defs, target)
+}
+
+/// The failure of a `target` that no table holds, of `defs`, the addresses and names of
+/// the definitions of the languages with no indexer.
+fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failure {
     let pairs = defs.iter().map(|(a, n)| (a.as_str(), *n));
     let found = distinct(
         by_address_or_name(pairs, target)
@@ -253,32 +599,135 @@ fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
     }
 }
 
-/// `users` of the definition `def` of `places`, in the files under `path` when given.
+/// The definition `target` names among those of the working folder, resolved as
+/// [`find`] resolves it at a commit, with the definition of `tables` at HEAD it
+/// continues.
+fn find_in_folder(w: &Worktree, tables: &Tables, target: &str) -> Result<Target, Failure> {
+    let mut with = Vec::new();
+    let mut without = Vec::new();
+    for here in &w.order {
+        let Some((_, file, index)) = w.def(here) else {
+            continue;
+        };
+        let name = file.defs[index].name.as_str();
+        if no_indexer(file.language.name) {
+            without.push((here.clone(), name));
+        } else {
+            with.push((here.as_str(), name));
+        }
+    }
+    let found = distinct(
+        by_address_or_name(with.iter().copied(), target)
+            .into_iter()
+            .map(|i| (i, with[i].0.to_string())),
+    );
+    let i = match found.as_slice() {
+        [(one, _)] => *one,
+        [] if !without.is_empty() => return Err(no_indexer_failure(&without, target)),
+        many => {
+            return Err(not_one(
+                target,
+                &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
+            ));
+        }
+    };
+    let here = with[i].0.to_string();
+    let (_, file, index) = w.def(&here).expect("a definition of the folder");
+    let found = w.at_head(&here).and_then(|head| {
+        let table = tables
+            .languages
+            .iter()
+            .position(|l| *l == file.language.name)?;
+        let def = tables.tables[table].id(&head)?;
+        Some(Found { table, def })
+    });
+    let module = match found {
+        Some(f) => tables.tables[f.table].defs[f.def as usize]
+            .container
+            .is_none(),
+        None => index == 0,
+    };
+    Ok(Target {
+        here,
+        found,
+        module,
+    })
+}
+
+/// A table with nothing in it: where a target new in the working folder is answered
+/// when its language has no table at HEAD.
+fn no_table() -> Places {
+    Places {
+        texts: Vec::new(),
+        files: Vec::new(),
+        defs: Vec::new(),
+        names: Vec::new(),
+        unread: Vec::new(),
+    }
+}
+
+/// The lists of a target that has nothing at HEAD.
+fn no_lists() -> Lists {
+    Lists {
+        answer: Vec::new(),
+        implied: Vec::new(),
+        answer_places: 0,
+        remainder: Vec::new(),
+        elsewhere: Vec::new(),
+        files_not_read: 0,
+        target_not_covered: false,
+        complete: true,
+    }
+}
+
+/// The table of `target`: that of its definition at HEAD, else that of its language,
+/// else none.
+fn table_of<'t>(tables: &'t Tables, target: &Target, view: &View, empty: &'t Places) -> &'t Places {
+    if let Some(f) = target.found {
+        return &tables.tables[f.table];
+    }
+    let language = view
+        .folder
+        .as_ref()
+        .and_then(|w| w.def(&target.here))
+        .map(|(_, file, _)| file.language.name);
+    match tables.languages.iter().position(|l| Some(*l) == language) {
+        Some(table) => &tables.tables[table],
+        None => empty,
+    }
+}
+
+/// `users` of `target`, in the files under `path` when given.
 fn users_of(
     env: &Env,
-    places: &Places,
-    def: DefId,
+    tables: &Tables,
+    target: &Target,
     path: Option<&str>,
-    commit: &CommitId,
+    view: &View,
     asked: &Asked,
 ) -> Result<String, Failure> {
-    let d = &places.defs[def as usize];
-    if d.container.is_none() {
+    if target.module {
         return Err(Failure {
             code: 2,
             message: format!(
                 "leyline: {} is a module; users answers for a definition, not for a module",
-                clean(&without_ordinals(&d.address))
+                clean(&without_ordinals(&target.here))
             ),
         });
     }
+    let empty = no_table();
+    let places = table_of(tables, target, view, &empty);
     // The root is as no path.
     let under = path
         .map(|p| repo_path(env, p))
         .transpose()?
         .filter(|u| !u.is_empty());
+    let mut files: Box<dyn Iterator<Item = &str>> = match &view.folder {
+        None => Box::new(places.files.iter().map(|f| f.path.as_str())),
+        Some(w) => Box::new(w.files.keys().map(String::as_str)),
+    };
     if let (Some(path), Some(under)) = (path, &under)
-        && !places.files.iter().any(|f| within(&f.path, under))
+        && !files.any(|f| within(f, under))
     {
         return Err(Failure {
             code: 2,
@@ -289,22 +738,99 @@ fn users_of(
             ),
         });
     }
-    let inside = |file: &str| under.as_deref().is_none_or(|u| within(file, u));
-    let lists = users(places, &target(places, def), &inside);
+    let inside_here = |file: &str| under.as_deref().is_none_or(|u| within(file, u));
+    // A file of the table is under the path when it is there in the folder: its
+    // module's address is its path.
+    let inside = |file: &str| match &view.folder {
+        None => inside_here(file),
+        Some(w) => w.here(file).is_some_and(|here| inside_here(&here)),
+    };
     let mut notes = Vec::new();
-    if d.implied {
-        notes.push(IMPLIED_USERS.to_string());
-    }
-    let answer = answer(
+    let lists = match target.found {
+        Some(f) => {
+            if places.defs[f.def as usize].implied {
+                notes.push(IMPLIED_USERS.to_string());
+            }
+            users(places, &self::target(places, f.def), &inside)
+        }
+        None => no_lists(),
+    };
+    let mut answer = answer(
         "users",
         places,
-        def,
-        commit,
+        &target.here,
         &lists,
         under.clone(),
         notes,
+        view,
         asked,
     );
+    if let Some(w) = &view.folder {
+        // The edited users at HEAD, and the edited definitions that write the target's
+        // own name, at HEAD or in the folder.
+        let mut edited = w.edited_of(
+            lists
+                .answer
+                .iter()
+                .chain(&lists.implied)
+                .filter_map(|&d| view.here(&places.defs[d as usize].address)),
+        );
+        let mut names: Vec<String> = w.own_name(&target.here).into_iter().collect();
+        if let Some(f) = target.found {
+            let own = places.defs[f.def as usize].own;
+            names.push(places.texts[own as usize].clone());
+        }
+        edited.extend(w.writers(env, &names, &inside_here)?);
+        edited.retain(|here| w.def(here).is_some_and(|(path, _, _)| inside_here(path)));
+        if target.found.is_none() {
+            edited.insert(target.here.clone());
+        }
+        view.finish(&mut answer, edited);
+    }
+    write(answer, asked)
+}
+
+/// `uses` of `target`.
+fn uses_of(
+    tables: &Tables,
+    target: &Target,
+    view: &View,
+    asked: &Asked,
+) -> Result<String, Failure> {
+    let empty = no_table();
+    let places = table_of(tables, target, view, &empty);
+    let mut notes = Vec::new();
+    let lists = match target.found {
+        Some(f) => {
+            let whole = self::target(places, f.def);
+            let lists = uses(places, &whole);
+            if holds_others(places, &whole) {
+                notes.push(USES_WHOLE.to_string());
+            }
+            if !lists.implied.is_empty() {
+                notes.push(IMPLIED_USES.to_string());
+            }
+            lists
+        }
+        None => no_lists(),
+    };
+    let mut answer = answer(
+        "uses",
+        places,
+        &target.here,
+        &lists,
+        None,
+        notes,
+        view,
+        asked,
+    );
+    if let Some(w) = &view.folder {
+        let mut edited = w.edited_of(w.within(&target.here));
+        if target.found.is_none() {
+            edited.insert(target.here.clone());
+        }
+        view.finish(&mut answer, edited);
+    }
     write(answer, asked)
 }
 
@@ -313,42 +839,61 @@ fn holds_others(places: &Places, target: &[DefId]) -> bool {
     whole(places, target).len() > target.len()
 }
 
-/// The addresses of `ids`, without ordinals, sorted, each once.
-fn addresses(places: &Places, ids: &[DefId]) -> Vec<String> {
+/// The addresses of `ids` as `view` writes them, without ordinals, sorted, each once;
+/// those removed in the working folder left out.
+fn addresses(places: &Places, ids: &[DefId], view: &View) -> Vec<String> {
     let mut out: Vec<String> = ids
         .iter()
-        .map(|&d| without_ordinals(&places.defs[d as usize].address))
+        .filter_map(|&d| view.here(&places.defs[d as usize].address))
+        .map(|a| without_ordinals(&a))
         .collect();
     out.sort();
     out.dedup();
     out
 }
 
-/// The places of `unsettled`, each with the path of its file.
-fn places_of<'p>(places: &'p Places, unsettled: &[Unsettled]) -> Vec<(Item, &'p str)> {
+/// The places of `unsettled`, each with the path of its file, as `view` writes them;
+/// those in a definition removed in the working folder left out.
+fn places_of(places: &Places, unsettled: &[Unsettled], view: &View) -> Vec<(Item, String)> {
     unsettled
         .iter()
-        .map(|u| {
+        .filter_map(|u| {
             let name = &places.names[u.name as usize];
+            let here = view.here(&places.defs[name.def as usize].address)?;
+            let path = view.path_of(&here, &places.file_of(name).path).to_string();
             let item = Item {
-                in_def: without_ordinals(&places.defs[name.def as usize].address),
+                in_def: without_ordinals(&here),
                 line: name.line,
                 text: places.texts[name.text as usize].clone(),
                 why: u.why.as_str(),
             };
-            (item, places.file_of(name).path.as_str())
+            Some((item, path))
         })
         .collect()
 }
 
-/// What resolved to something else, by address without ordinals, `local` and
-/// `outside`: largest first, then a definition by its address, then `local`, then
-/// `outside`, as [`Lists::elsewhere`] orders them.
-fn elsewhere(places: &Places, lists: &Lists) -> Elsewhere {
+/// The remainder of `count` places of which `placed` are listed.
+fn remainder(count: u32, placed: Vec<(Item, String)>, all: bool) -> Remainder {
+    let (items, paths): (Vec<Item>, Vec<String>) = placed.into_iter().unzip();
+    let placed = items
+        .into_iter()
+        .zip(paths.iter().map(String::as_str))
+        .collect();
+    Remainder::new(count, placed, all)
+}
+
+/// What resolved to something else, by address without ordinals as `view` writes it,
+/// `local` and `outside`: largest first, then a definition by its address, then
+/// `local`, then `outside`, as [`Lists::elsewhere`] orders them. A definition removed in
+/// the working folder is left out.
+fn elsewhere(places: &Places, lists: &Lists, view: &View) -> Elsewhere {
     let mut by: BTreeMap<(u8, String), u32> = BTreeMap::new();
     for &(to, n) in &lists.elsewhere {
         let key = match to {
-            To::Def(d) => (0, without_ordinals(&places.defs[d as usize].address)),
+            To::Def(d) => match view.here(&places.defs[d as usize].address) {
+                Some(here) => (0, without_ordinals(&here)),
+                None => continue,
+            },
             To::Local => (1, "local".to_string()),
             To::Outside => (2, "outside".to_string()),
         };
@@ -377,20 +922,21 @@ fn files_not_covered(places: &Places) -> Vec<NotCoveredJson> {
         .collect()
 }
 
-/// The answer of `users` or `uses` of the definition `def` of `places`, from `lists`.
+/// The answer of `users` or `uses` of the definition written `here`, from `lists` of
+/// `places`.
 #[allow(clippy::too_many_arguments)]
 fn answer(
     question: &'static str,
     places: &Places,
-    def: DefId,
-    commit: &CommitId,
+    here: &str,
     lists: &Lists,
     within: Option<String>,
     mut notes: Vec<String>,
+    view: &View,
     asked: &Asked,
 ) -> Answer<Vec<String>> {
-    let answer = addresses(places, &lists.answer);
-    let mut implied = addresses(places, &lists.implied);
+    let answer = addresses(places, &lists.answer, view);
+    let mut implied = addresses(places, &lists.implied, view);
     implied.retain(|a| !answer.contains(a));
     if lists.target_not_covered {
         notes.push(TARGET_NOT_COVERED.to_string());
@@ -398,18 +944,15 @@ fn answer(
     if let Some(path) = &within {
         notes.push(format!("only files under {path}"));
     }
+    let placed = places_of(places, &lists.remainder, view);
     Answer {
         question,
-        target: without_ordinals(&places.defs[def as usize].address),
-        at: commit.0.to_hex(),
+        target: without_ordinals(here),
+        at: view.at.clone(),
         answer,
         complete: lists.complete,
-        remainder: Remainder::new(
-            lists.remainder.len() as u32,
-            places_of(places, &lists.remainder),
-            asked.all,
-        ),
-        elsewhere: elsewhere(places, lists),
+        remainder: remainder(placed.len() as u32, placed, asked.all),
+        elsewhere: elsewhere(places, lists, view),
         implied,
         within,
         files_not_read: lists.files_not_read,
@@ -419,6 +962,7 @@ fn answer(
         target_not_covered: lists.target_not_covered,
         shallow: false,
         folder: None,
+        edited: None,
     }
 }
 
@@ -442,33 +986,84 @@ struct ReachAnswer {
     reached: u32,
 }
 
+/// The search from `a` alone, with no end: a complete `no`, with `reached` as the
+/// search from `a` gives it.
+fn reach_from(places: &Places, a: DefId) -> Reach {
+    let searched = reach(places, &target(places, a), &[]);
+    Reach {
+        chain: None,
+        reached: searched.reached,
+        unsettled: 0,
+        named: Vec::new(),
+        files_not_read: 0,
+        complete: true,
+    }
+}
+
 /// Whether the definition `a` reaches `b`, searched in the table of `a`, and the notes
 /// of the answer. Two definitions of different tables, so of two languages, are joined
 /// by no chain whatever the names on the way: the answer is a complete `no`, with
 /// `reached` as the search from `a` gives it and a note that says why.
 fn reach_between(tables: &[Places], a: Found, b: Found) -> (Reach, Vec<String>) {
     let places = &tables[a.table];
-    let from = target(places, a.def);
     if a.table != b.table {
-        let searched = reach(places, &from, &[]);
-        let r = Reach {
-            chain: None,
-            reached: searched.reached,
-            unsettled: 0,
-            named: Vec::new(),
-            files_not_read: 0,
-            complete: true,
-        };
-        return (r, vec![ACROSS.to_string()]);
+        return (reach_from(places, a.def), vec![ACROSS.to_string()]);
     }
+    let from = target(places, a.def);
     (reach(places, &from, &target(places, b.def)), Vec::new())
 }
 
-/// The addresses of `chain`, without ordinals, consecutive equal ones once.
-fn chain_addresses(places: &Places, chain: &[DefId]) -> Vec<String> {
+/// The definitions reached from the whole of `a`, as [`reach`] searches: an edge from a
+/// definition to each one a name of it is resolved to, but between two parts of one
+/// definition.
+fn reached(places: &Places, a: DefId) -> Vec<DefId> {
+    let address: Vec<String> = places
+        .defs
+        .iter()
+        .map(|d| without_ordinals(&d.address))
+        .collect();
+    let mut parts: BTreeMap<&str, u32> = BTreeMap::new();
+    for a in &address {
+        *parts.entry(a.as_str()).or_default() += 1;
+    }
+    let mut edges: Vec<Vec<DefId>> = vec![Vec::new(); places.defs.len()];
+    for name in &places.names {
+        if let Settled::Defs(ids) = &name.what {
+            let from = &address[name.def as usize];
+            let taken = |d: DefId| &address[d as usize] != from || parts[from.as_str()] == 1;
+            edges[name.def as usize].extend(ids.iter().copied().filter(|&d| taken(d)));
+        }
+    }
+    let mut seen = vec![false; places.defs.len()];
+    let mut queue: VecDeque<DefId> = VecDeque::new();
+    for d in whole(places, &target(places, a)) {
+        if !seen[d as usize] {
+            seen[d as usize] = true;
+            queue.push_back(d);
+        }
+    }
+    while let Some(d) = queue.pop_front() {
+        for &e in &edges[d as usize] {
+            if !seen[e as usize] {
+                seen[e as usize] = true;
+                queue.push_back(e);
+            }
+        }
+    }
+    (0..places.defs.len() as DefId)
+        .filter(|&d| seen[d as usize])
+        .collect()
+}
+
+/// The addresses of `chain` as `view` writes them, without ordinals, consecutive equal
+/// ones once.
+fn chain_addresses(places: &Places, chain: &[DefId], view: &View) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for &d in chain {
-        let address = without_ordinals(&places.defs[d as usize].address);
+        let Some(here) = view.here(&places.defs[d as usize].address) else {
+            continue;
+        };
+        let address = without_ordinals(&here);
         if out.last() != Some(&address) {
             out.push(address);
         }
@@ -476,33 +1071,60 @@ fn chain_addresses(places: &Places, chain: &[DefId]) -> Vec<String> {
     out
 }
 
-/// Whether the definition `a` reaches `b`, as [`reach_between`] says.
+/// Whether `a` reaches `b`, as [`reach_between`] says. A target new in the working
+/// folder has nothing at HEAD: the answer is `no`, from what `a` reaches when it is at
+/// HEAD.
 fn reach_of(
     tables: &[Places],
-    a: Found,
-    b: Found,
-    commit: &CommitId,
+    a: &Target,
+    b: &Target,
+    view: &View,
     asked: &Asked,
 ) -> Result<String, Failure> {
-    let places = &tables[a.table];
-    let (r, mut notes) = reach_between(tables, a, b);
-    let holds = |f: Found| holds_others(&tables[f.table], &target(&tables[f.table], f.def));
-    if holds(a) || holds(b) {
+    let empty = no_table();
+    let places = match (a.found, b.found) {
+        (Some(f), _) | (None, Some(f)) => &tables[f.table],
+        (None, None) => &empty,
+    };
+    let (r, mut notes) = match (a.found, b.found) {
+        (Some(fa), Some(fb)) => reach_between(tables, fa, fb),
+        (Some(fa), None) => (reach_from(places, fa.def), Vec::new()),
+        (None, _) => (
+            Reach {
+                chain: None,
+                reached: 0,
+                unsettled: 0,
+                named: Vec::new(),
+                files_not_read: 0,
+                complete: true,
+            },
+            Vec::new(),
+        ),
+    };
+    let holds = |f: Option<Found>| {
+        f.is_some_and(|f| holds_others(&tables[f.table], &target(&tables[f.table], f.def)))
+    };
+    if holds(a.found) || holds(b.found) {
         notes.push(REACH_WHOLE.to_string());
     }
-    let chain = chain_addresses(places, r.chain.as_deref().unwrap_or_default());
-    let address = |f: Found| without_ordinals(&tables[f.table].defs[f.def as usize].address);
-    let answer = Answer {
+    let chain = chain_addresses(places, r.chain.as_deref().unwrap_or_default(), view);
+    let placed = places_of(places, &r.named, view);
+    let named_left_out = (r.named.len() - placed.len()) as u32;
+    let mut answer = Answer {
         question: "reach",
-        target: format!("{} -> {}", address(a), address(b)),
-        at: commit.0.to_hex(),
+        target: format!(
+            "{} -> {}",
+            without_ordinals(&a.here),
+            without_ordinals(&b.here)
+        ),
+        at: view.at.clone(),
         answer: ReachAnswer {
             answer: if r.chain.is_some() { "yes" } else { "no" },
             chain,
             reached: r.reached,
         },
         complete: r.complete,
-        remainder: Remainder::new(r.unsettled, places_of(places, &r.named), asked.all),
+        remainder: remainder(r.unsettled - named_left_out, placed, asked.all),
         elsewhere: Elsewhere::none(),
         implied: Vec::new(),
         within: None,
@@ -513,7 +1135,27 @@ fn reach_of(
         target_not_covered: false,
         shallow: false,
         folder: None,
+        edited: None,
     };
+    if let Some(w) = &view.folder {
+        // For a `yes`, the definitions on the chain; for a `no`, those reached.
+        let on_the_way = match (&r.chain, a.found) {
+            (Some(chain), _) => chain.clone(),
+            (None, Some(fa)) => reached(places, fa.def),
+            (None, None) => Vec::new(),
+        };
+        let mut edited = w.edited_of(
+            on_the_way
+                .iter()
+                .filter_map(|&d| view.here(&places.defs[d as usize].address)),
+        );
+        for t in [a, b] {
+            if t.found.is_none() {
+                edited.insert(t.here.clone());
+            }
+        }
+        view.finish(&mut answer, edited);
+    }
     if asked.json {
         return Ok(json(&answer)?);
     }
@@ -530,7 +1172,14 @@ fn reach_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sorcerer_leyline_deps::{PlacedName, PlacesDef, PlacesFile, Settled};
+    use sorcerer_leyline_deps::{PlacedName, PlacesDef, PlacesFile};
+
+    fn commit_view() -> View {
+        View {
+            at: String::new(),
+            folder: None,
+        }
+    }
 
     /// A table of one file, `path`, with a module and the functions `f` and `g`; `f`
     /// writes `g`, resolved, and a name that is not settled.
@@ -612,7 +1261,7 @@ mod tests {
             target_not_covered: false,
             complete: true,
         };
-        let e = elsewhere(&places, &lists);
+        let e = elsewhere(&places, &lists, &commit_view());
         assert_eq!(e.count, 9);
         assert_eq!(
             e.by.0,
@@ -626,6 +1275,9 @@ mod tests {
     fn consecutive_equal_addresses_are_written_once() {
         let mut places = table("a.x");
         places.defs[2].address = "a.x:f#2".to_string();
-        assert_eq!(chain_addresses(&places, &[0, 1, 2, 1]), ["a.x", "a.x:f"]);
+        assert_eq!(
+            chain_addresses(&places, &[0, 1, 2, 1], &commit_view()),
+            ["a.x", "a.x:f"]
+        );
     }
 }

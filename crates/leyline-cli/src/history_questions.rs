@@ -83,6 +83,7 @@ fn answer<T, I>(
         target_not_covered: false,
         shallow,
         folder,
+        edited: None,
     }
 }
 

@@ -673,15 +673,15 @@ fn run(cli: Cli) -> Result<String, Failure> {
                 target,
                 path: path.as_deref(),
             };
-            question::run(&Env::new(&cli)?, question, &asked.asked())
+            question::run(&mut Env::new(&cli)?, question, &asked.asked())
         }
         Command::Uses { target, asked } => {
             let question = question::Question::Uses { target };
-            question::run(&Env::new(&cli)?, question, &asked.asked())
+            question::run(&mut Env::new(&cli)?, question, &asked.asked())
         }
         Command::Reach { a, b, asked } => {
             let question = question::Question::Reach { a, b };
-            question::run(&Env::new(&cli)?, question, &asked.asked())
+            question::run(&mut Env::new(&cli)?, question, &asked.asked())
         }
         Command::Changed { a, b, path, json } => history_questions::changed(
             &mut Env::new(&cli)?,

@@ -447,8 +447,10 @@ committed. A definition renamed, moved or edited there keeps its lineage, and `l
 parse is held as HEAD has it, or is not read when HEAD has no file there, and the answer
 says so and is not complete. `WORKTREE` is accepted by `--at` of `defs`, `show`, `lineage`,
 `dupes`, `changes`, `origin` and `copies`, and as the second revision of `changed` and
-`diff` (which, there, does not look for changes through a dependency); `docs/json.md` says
-what each command does with it.
+`diff` (which, there, does not look for changes through a dependency). `users`, `uses` and
+`reach` take `--at WORKTREE` too: they answer from HEAD's dependency half, never running
+the indexer on the folder, and list under `edited` the definitions edited since that the
+answer cannot speak for. `docs/json.md` says what each command does with it.
 
 ```console
 $ leyline changed
