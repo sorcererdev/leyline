@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::index::{Columns, Index, IndexError, Lines};
+use crate::index::{Columns, Index, IndexError, Lines, Relation};
 
 /// Where a symbol is defined: a byte range of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +78,19 @@ pub struct Positions {
     /// spanned lines, their line or a column is not there, or the tree has no such
     /// file; and locals the index does not number.
     pub off_leaf: u32,
+    /// The occurrences that define their symbol, in the form of `files`.
+    pub definitions: Vec<FilePositions>,
+    /// Sorted, without duplicates.
+    pub implements: Vec<Implements>,
+}
+
+/// The symbol defined at `from` implements `to`, which is `Defined` or `Outside`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Implements {
+    /// Where the implementing symbol is defined in the tree, by path then start; never
+    /// empty.
+    pub from: Vec<Place>,
+    pub to: What,
 }
 
 /// How a module's symbol is recognised and matched to a file (design 8.3; module-file
@@ -94,10 +107,13 @@ pub struct ModuleRule {
 
 /// The version of what [`positions`] computes: part of the key of a cached index, it
 /// moves with any change to what `positions` computes for some index.
-pub const POSITIONS_VERSION: u32 = 2;
+pub const POSITIONS_VERSION: u32 = 3;
 
 /// What `index` says each name of the tree is, a name being an occurrence that is not a
-/// definition. `source(path)` is the file's bytes at the tree, None if the tree has no
+/// definition; the occurrences that are definitions, in the same form; and which symbol
+/// defined in the tree implements which. A relation whose implementing symbol is a
+/// local, a module's or has no place in the tree is dropped, and so is one whose `of` is
+/// a local or a module. `source(path)` is the file's bytes at the tree, None if the tree has no
 /// such file. Columns are counted in `unit`.
 ///
 /// A symbol is, in this order: a local (`local <n>`); a module's, as the index names it
@@ -122,6 +138,7 @@ pub fn positions(
     let symbols = Symbols::of(index, &lines, unit, modules);
     let mut off_leaf = index.multi_line;
     let mut files: BTreeMap<&str, Vec<NameAt>> = BTreeMap::new();
+    let mut definitions: BTreeMap<&str, Vec<NameAt>> = BTreeMap::new();
     for document in &index.documents {
         let text = &lines[document.path.as_str()];
         let references = document
@@ -132,6 +149,18 @@ pub fn positions(
             off_leaf += references.count() as u32;
             continue;
         };
+        let defined = definitions.entry(&document.path).or_default();
+        for o in document
+            .occurrences
+            .iter()
+            .filter(|o| o.definition && !o.symbol.is_empty())
+        {
+            if let Some(range) = text.byte_range(o.line, o.start, o.end, unit)
+                && let Some(what) = symbols.what(&o.symbol)
+            {
+                defined.push(NameAt { range, what });
+            }
+        }
         let names = files.entry(&document.path).or_default();
         for o in references {
             let Some(range) = text.byte_range(o.line, o.start, o.end, unit) else {
@@ -146,25 +175,50 @@ pub fn positions(
         }
     }
     Positions {
-        files: files
-            .into_iter()
-            .map(|(path, mut names)| {
-                names.sort_by(|a, b| {
-                    (a.range.start, a.range.end, &a.what).cmp(&(
-                        b.range.start,
-                        b.range.end,
-                        &b.what,
-                    ))
-                });
-                names.dedup();
-                FilePositions {
-                    path: path.to_string(),
-                    names,
-                }
-            })
-            .collect(),
+        files: sorted(files),
         off_leaf,
+        definitions: sorted(definitions),
+        implements: implements(&index.relations, &symbols),
     }
+}
+
+/// The files of `names` by path, each file's names by start, then end, then what, and
+/// without duplicates.
+fn sorted(names: BTreeMap<&str, Vec<NameAt>>) -> Vec<FilePositions> {
+    names
+        .into_iter()
+        .map(|(path, mut names)| {
+            names.sort_by(|a, b| {
+                (a.range.start, a.range.end, &a.what).cmp(&(b.range.start, b.range.end, &b.what))
+            });
+            names.dedup();
+            FilePositions {
+                path: path.to_string(),
+                names,
+            }
+        })
+        .collect()
+}
+
+/// What `relations` say, for the symbols defined in the tree.
+fn implements(relations: &[Relation], symbols: &Symbols) -> Vec<Implements> {
+    let mut found: Vec<Implements> = relations
+        .iter()
+        .filter_map(|relation| {
+            let from = symbols.defined.get(relation.symbol.as_str())?;
+            if from.is_empty() {
+                return None;
+            }
+            let to = symbols.what(&relation.of)?;
+            matches!(to, What::Defined(_) | What::Outside(_)).then(|| Implements {
+                from: from.iter().cloned().collect(),
+                to,
+            })
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// What the whole index says about its global symbols.
@@ -286,52 +340,24 @@ fn outside(symbol: &str) -> String {
     }
 }
 
-/// The first byte of an encoding: which encoding it is.
+/// The first byte of an encoding: which encoding it is. A stored entry has it only
+/// behind its own version byte, which moved when the definitions and implementations
+/// were added after the files.
 const ENCODING: u8 = 2;
 
 impl Positions {
-    /// A deterministic encoding, versioned by its first byte.
+    /// A deterministic encoding, versioned by its first byte: the count of off-leaf
+    /// occurrences, the files, the definitions in the same form, then each
+    /// implementation as its places and what it implements.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![ENCODING];
         put(&mut out, u64::from(self.off_leaf));
-        put(&mut out, self.files.len() as u64);
-        for file in &self.files {
-            put_str(&mut out, &file.path);
-            put(&mut out, file.names.len() as u64);
-            for name in &file.names {
-                put_range(&mut out, &name.range);
-                match &name.what {
-                    What::Local(n) => {
-                        out.push(0);
-                        put(&mut out, u64::from(*n));
-                    }
-                    What::Defined(places) => {
-                        out.push(1);
-                        put(&mut out, places.len() as u64);
-                        for place in places {
-                            put_str(&mut out, &place.path);
-                            put_range(&mut out, &place.range);
-                        }
-                    }
-                    What::Outside(s) => {
-                        out.push(2);
-                        put_str(&mut out, s);
-                    }
-                    What::Module {
-                        name,
-                        defined,
-                        outside,
-                    } => {
-                        out.push(3);
-                        put_str(&mut out, name);
-                        put(&mut out, defined.len() as u64);
-                        for path in defined {
-                            put_str(&mut out, path);
-                        }
-                        put_str(&mut out, outside);
-                    }
-                }
-            }
+        put_files(&mut out, &self.files);
+        put_files(&mut out, &self.definitions);
+        put(&mut out, self.implements.len() as u64);
+        for implements in &self.implements {
+            put_places(&mut out, &implements.from);
+            put_what(&mut out, &implements.to);
         }
         out
     }
@@ -350,47 +376,74 @@ impl Positions {
             )));
         }
         let off_leaf = r.u32()?;
-        let mut files = Vec::new();
+        let files = r.files()?;
+        let definitions = r.files()?;
+        let mut implements = Vec::new();
         for _ in 0..r.count()? {
-            let path = r.string()?;
-            let mut names = Vec::new();
-            for _ in 0..r.count()? {
-                let range = r.range()?;
-                let what = match r.byte()? {
-                    0 => What::Local(r.u32()?),
-                    1 => {
-                        let mut places = Vec::new();
-                        for _ in 0..r.count()? {
-                            places.push(Place {
-                                path: r.string()?,
-                                range: r.range()?,
-                            });
-                        }
-                        What::Defined(places)
-                    }
-                    2 => What::Outside(r.string()?),
-                    3 => {
-                        let name = r.string()?;
-                        let mut defined = Vec::new();
-                        for _ in 0..r.count()? {
-                            defined.push(r.string()?);
-                        }
-                        What::Module {
-                            name,
-                            defined,
-                            outside: r.string()?,
-                        }
-                    }
-                    tag => return Err(r.error(&format!("no kind of name {tag}"))),
-                };
-                names.push(NameAt { range, what });
-            }
-            files.push(FilePositions { path, names });
+            implements.push(Implements {
+                from: r.places()?,
+                to: r.what()?,
+            });
         }
         if r.at != bytes.len() {
             return Err(r.error("bytes after the end"));
         }
-        Ok(Positions { files, off_leaf })
+        Ok(Positions {
+            files,
+            off_leaf,
+            definitions,
+            implements,
+        })
+    }
+}
+
+fn put_files(out: &mut Vec<u8>, files: &[FilePositions]) {
+    put(out, files.len() as u64);
+    for file in files {
+        put_str(out, &file.path);
+        put(out, file.names.len() as u64);
+        for name in &file.names {
+            put_range(out, &name.range);
+            put_what(out, &name.what);
+        }
+    }
+}
+
+fn put_places(out: &mut Vec<u8>, places: &[Place]) {
+    put(out, places.len() as u64);
+    for place in places {
+        put_str(out, &place.path);
+        put_range(out, &place.range);
+    }
+}
+
+fn put_what(out: &mut Vec<u8>, what: &What) {
+    match what {
+        What::Local(n) => {
+            out.push(0);
+            put(out, u64::from(*n));
+        }
+        What::Defined(places) => {
+            out.push(1);
+            put_places(out, places);
+        }
+        What::Outside(s) => {
+            out.push(2);
+            put_str(out, s);
+        }
+        What::Module {
+            name,
+            defined,
+            outside,
+        } => {
+            out.push(3);
+            put_str(out, name);
+            put(out, defined.len() as u64);
+            for path in defined {
+                put_str(out, path);
+            }
+            put_str(out, outside);
+        }
     }
 }
 
@@ -467,6 +520,54 @@ impl Reader<'_> {
 
     fn range(&mut self) -> Result<Range<usize>, IndexError> {
         Ok(self.usize()?..self.usize()?)
+    }
+
+    fn files(&mut self) -> Result<Vec<FilePositions>, IndexError> {
+        let mut files = Vec::new();
+        for _ in 0..self.count()? {
+            let path = self.string()?;
+            let mut names = Vec::new();
+            for _ in 0..self.count()? {
+                names.push(NameAt {
+                    range: self.range()?,
+                    what: self.what()?,
+                });
+            }
+            files.push(FilePositions { path, names });
+        }
+        Ok(files)
+    }
+
+    fn places(&mut self) -> Result<Vec<Place>, IndexError> {
+        let mut places = Vec::new();
+        for _ in 0..self.count()? {
+            places.push(Place {
+                path: self.string()?,
+                range: self.range()?,
+            });
+        }
+        Ok(places)
+    }
+
+    fn what(&mut self) -> Result<What, IndexError> {
+        Ok(match self.byte()? {
+            0 => What::Local(self.u32()?),
+            1 => What::Defined(self.places()?),
+            2 => What::Outside(self.string()?),
+            3 => {
+                let name = self.string()?;
+                let mut defined = Vec::new();
+                for _ in 0..self.count()? {
+                    defined.push(self.string()?);
+                }
+                What::Module {
+                    name,
+                    defined,
+                    outside: self.string()?,
+                }
+            }
+            tag => return Err(self.error(&format!("no kind of name {tag}"))),
+        })
     }
 
     pub(crate) fn string(&mut self) -> Result<String, IndexError> {

@@ -30,8 +30,8 @@ use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, StoreError};
 use crate::entry::{Entry, Remembered};
 use crate::runner::MAX_REASON;
 use crate::{
-    DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, RunFailure, TreeFile,
-    Unavailable, WriteFile, config_of, graph, meanings, places, read_scip, run,
+    DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, Positions, RunFailure,
+    TreeFile, Unavailable, WriteFile, config_of, graph, meanings, places, read_scip, run,
 };
 
 /// How the indexer is run: isolated, as the runner does it. Part of the key; a place for
@@ -287,6 +287,47 @@ pub fn deps_at<D: DepsStore>(
         &entry,
         indexer,
     )
+}
+
+/// What the index says of one commit's tree, for one language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePositions {
+    pub indexer: IndexerId,
+    pub positions: Positions,
+    /// Every file the indexer was not shown, as recorded.
+    pub not_covered: Vec<NotCovered>,
+}
+
+/// What the index says of `commit`'s tree: stored, or from a run of the indexer when
+/// `ask` allows it. The key, the run, the lock and what is stored are those of
+/// [`deps_at`], which derives the graph from the same row; no file is read or parsed
+/// here. What makes [`deps_at`] unavailable for the index makes this so.
+pub fn positions_at<D: DepsStore>(
+    repo: &Repo,
+    deps: &mut D,
+    dir: &Path,
+    commit: &CommitId,
+    language: &'static Language,
+    options: &Options,
+    ask: &Ask,
+) -> Result<Result<TreePositions, Unavailable>, Error> {
+    let keyed = match keyed(repo, commit, language, options, ask)? {
+        Ok(keyed) => keyed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let entry = match half(repo, deps, dir, commit, &keyed, ask)? {
+        Ok(entry) => entry,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    Ok(Ok(TreePositions {
+        indexer: IndexerId {
+            name: keyed.key.indexer,
+            version: keyed.key.version,
+            mode: keyed.key.mode,
+        },
+        positions: entry.positions,
+        not_covered: entry.not_covered,
+    }))
 }
 
 /// How a table of names was had.

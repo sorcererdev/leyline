@@ -14,8 +14,8 @@ use std::time::Duration;
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{
     Ask, DepsConfig, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION,
-    Places, TreeDeps, TreePlaces, Unavailable, deps_at, find_in, key_config, key_config_without,
-    places_at,
+    Places, TreeDeps, TreePlaces, TreePositions, Unavailable, deps_at, find_in, key_config,
+    key_config_without, places_at, positions_at,
 };
 use sorcerer_leyline_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use sorcerer_leyline_lang::Renames;
@@ -2231,4 +2231,82 @@ fn a_store_error_on_the_table_is_not_a_failure() {
     assert_eq!(got.kept, Kept::Derived);
     assert_eq!(got.places, kept_table);
     assert_eq!(s.runs(), 1);
+}
+
+/// `positions_at` for `commit`, run with the indexer `program`.
+fn positions_with(
+    s: &Setup,
+    program: &Path,
+    commit: &CommitId,
+    run: bool,
+) -> Result<TreePositions, Unavailable> {
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+    let ask = Ask {
+        run,
+        budget: MINUTE,
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+        on_again: &|_| {},
+        leave_out: &[],
+    };
+    positions_at(
+        &s.git_repo(),
+        &mut s.open(),
+        s.dir(),
+        commit,
+        python(),
+        &Options::default(),
+        &ask,
+    )
+    .unwrap()
+}
+
+#[test]
+fn positions_at_gives_the_stored_row_and_runs_once() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let program = fails_on(&s, "bad.py");
+    let first = positions_with(&s, &program, &commit, true).unwrap();
+    assert_eq!(s.runs(), 2);
+    let second = positions_with(&s, &program, &commit, true).unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_eq!(first, second);
+    assert_eq!(first.not_covered, [not_covered("bad.py")]);
+    assert_eq!(first.indexer.name, "scip-python");
+    assert_eq!(first.indexer.version, "fake 1.0");
+    assert_eq!(first.indexer.mode, "isolated");
+    // It is the row `deps_at` reads, as the store holds it.
+    let stored = s.open().positions(&s.key(&commit)).unwrap().unwrap();
+    assert_eq!(
+        sorcerer_leyline_deps::testing::stored_positions(&stored),
+        Ok(first.positions.clone())
+    );
+    assert!(!first.positions.definitions.is_empty());
+    // Asked not to run, with nothing stored for another tree, it is unavailable.
+    let other = s.resolve(&s.repo.write("c.py", "y = 2\n").commit("c"));
+    assert_eq!(
+        positions_with(&s, &program, &other, false),
+        Err(Unavailable::NotStored)
+    );
+    assert_eq!(s.runs(), 2);
+}
+
+/// What the index says beyond references changes no answer about a commit.
+#[test]
+fn a_commit_is_read_as_before() {
+    let files = [("a.py", A), ("b.py", B)];
+    let plain = FakeIndex::new(python(), &files).refer(At("b.py", "target", 2), "a.py:target");
+    let rich = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "target", 2), "a.py:target")
+        .define(At("b.py", "missing", 1), "b.py:ghost")
+        .implements("b.py:caller", "a.py:target")
+        .implements_outside("b.py:other", "builtins/object#");
+    assert_ne!(plain.scip(), rich.scip());
+    let read = |index: Vec<u8>| {
+        let s = Setup::new(&[("k", index)]);
+        let commit = s.commit_ab("k");
+        s.deps(&commit)
+    };
+    assert_eq!(read(plain.scip()), read(rich.scip()));
 }

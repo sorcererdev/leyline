@@ -10,7 +10,7 @@ use sorcerer_leyline_lang::{Budget, Language, address, parse_address, parse_file
 
 use crate::Positions;
 use crate::entry::Entry;
-use crate::index::{Document, Index, Occurrence};
+use crate::index::{Document, Index, Occurrence, Relation};
 
 /// The positions in what the dependency store holds for a key. That is an entry: a
 /// header of the files not covered, then the positions' bytes. An error is the entry's
@@ -28,6 +28,8 @@ pub struct FakeIndex {
     files: Vec<FakeFile>,
     /// How many symbols [`FakeIndex::other`] has made.
     others: u32,
+    /// The implementations [`FakeIndex::implements`] and the like have added.
+    relations: Vec<Relation>,
 }
 
 struct FakeFile {
@@ -100,7 +102,11 @@ impl FakeIndex {
                 }
             })
             .collect();
-        FakeIndex { files, others: 0 }
+        FakeIndex {
+            files,
+            others: 0,
+            relations: Vec::new(),
+        }
     }
 
     /// `at` refers to the definition or module at `to_address`.
@@ -171,6 +177,32 @@ impl FakeIndex {
             .with(at, symbol, false)
     }
 
+    /// A defining occurrence at `at` of the symbol of the definition or module at
+    /// `address`, which is no definition's own name.
+    pub fn define(self, at: At, address: &str) -> Self {
+        self.with(at, symbol(address), true)
+    }
+
+    /// The definition at `address` implements the one at `of`; both are addresses of the
+    /// tree.
+    pub fn implements(mut self, address: &str, of: &str) -> Self {
+        self.relations.push(Relation {
+            symbol: symbol(address),
+            of: symbol(of),
+        });
+        self
+    }
+
+    /// The definition at `address` implements a symbol of the package `elsewhere`, with
+    /// these descriptors.
+    pub fn implements_outside(mut self, address: &str, descriptors: &str) -> Self {
+        self.relations.push(Relation {
+            symbol: symbol(address),
+            of: format!("{ELSEWHERE} {descriptors}"),
+        });
+        self
+    }
+
     pub fn index(&self) -> Index {
         Index {
             tool: "fake".to_string(),
@@ -183,6 +215,7 @@ impl FakeIndex {
                     occurrences: f.occurrences.clone(),
                 })
                 .collect(),
+            relations: self.relations.clone(),
             multi_line: 0,
         }
     }
@@ -211,6 +244,15 @@ impl FakeIndex {
                 document.occurrences.push(occurrence);
             }
             scip.documents.push(document);
+        }
+        for r in index.relations {
+            let mut info = scip::types::SymbolInformation::new();
+            info.symbol = r.symbol;
+            let mut relationship = scip::types::Relationship::new();
+            relationship.symbol = r.of;
+            relationship.is_implementation = true;
+            info.relationships.push(relationship);
+            scip.external_symbols.push(info);
         }
         scip.write_to_bytes()
             .unwrap_or_else(|e| unreachable!("an index in memory is written: {e}"))
