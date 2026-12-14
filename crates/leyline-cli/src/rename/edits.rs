@@ -17,6 +17,9 @@ use sorcerer_leyline_lang::{
 use super::family::{self, Base};
 use crate::render::clean;
 
+/// The most places a refusal names, each on a line of its own.
+const NAMED: usize = 10;
+
 /// A range of a file of the tree, by the file's index in its files.
 type InFile = (usize, Range<usize>);
 
@@ -57,8 +60,13 @@ pub enum Refusal {
     NoBases { address: String, language: String },
     /// A member of the family implements `symbol`, outside the repository.
     Outside { member: String, symbol: String },
-    /// The index puts a symbol related to `member` where the graph has no definition.
-    Unplaced { member: String },
+    /// The index puts a symbol related to `member` where the graph has no definition: at
+    /// each of `at`, a path and its line when the engine reads the file, sorted; or, with
+    /// `at` empty, nowhere.
+    Unplaced {
+        member: String,
+        at: Vec<(String, Option<u32>)>,
+    },
     /// The class that holds `member`, or a class of the repository above it, names
     /// `base`, which is not settled.
     Unsettled {
@@ -145,11 +153,32 @@ impl Refusal {
                 clean(member),
                 clean(symbol)
             ),
-            Refusal::Unplaced { member } => format!(
+            Refusal::Unplaced { member, at } if at.is_empty() => format!(
                 "the index relates {} to a symbol where the engine reads no definition: its \
                  family cannot be worked out",
                 clean(member)
             ),
+            Refusal::Unplaced { member, at } => {
+                let mut lines: Vec<String> = at
+                    .iter()
+                    .take(NAMED)
+                    .map(|(path, line)| {
+                        let place = match line {
+                            Some(line) => format!("{}:{line}", clean(path)),
+                            None => clean(path),
+                        };
+                        format!(
+                            "the index relates {} to a symbol at {place}, where the engine \
+                             reads no definition: its family cannot be worked out",
+                            clean(member)
+                        )
+                    })
+                    .collect();
+                if at.len() > NAMED {
+                    lines.push(format!("and {} more", at.len() - NAMED));
+                }
+                lines.join("\n")
+            }
             Refusal::Unsettled {
                 class,
                 base,
@@ -919,6 +948,45 @@ mod tests {
         );
         // A refusal, status 1.
         assert_eq!(crate::rename::refused(refusal).code, 1);
+    }
+
+    /// A symbol the index relates to a member with no place (no command reaches it:
+    /// `positions` keeps no such relation) leaves the message as it was; at most
+    /// [`NAMED`] places are named, then how many more.
+    #[test]
+    fn a_symbol_related_with_no_place_is_named_nowhere_and_places_are_counted_past_ten() {
+        let nowhere = Refusal::Unplaced {
+            member: "a.x:C.f".to_string(),
+            at: Vec::new(),
+        };
+        assert_eq!(
+            nowhere.message(),
+            "leyline: the index relates a.x:C.f to a symbol where the engine reads no \
+             definition: its family cannot be worked out"
+        );
+        let many = Refusal::Unplaced {
+            member: "a.x:C.f".to_string(),
+            at: (1..=12).map(|n| ("b.x".to_string(), Some(n))).collect(),
+        };
+        let message = many.message();
+        let lines: Vec<&str> = message.lines().collect();
+        assert_eq!(lines.len(), 11, "{message}");
+        assert_eq!(
+            lines[9],
+            "leyline: the index relates a.x:C.f to a symbol at b.x:10, where the engine \
+             reads no definition: its family cannot be worked out"
+        );
+        assert_eq!(lines[10], "leyline: and 2 more");
+        // A place in a file the engine does not read is named by its path alone.
+        let unread = Refusal::Unplaced {
+            member: "a.x:C.f".to_string(),
+            at: vec![("b.y".to_string(), None)],
+        };
+        assert!(
+            unread.message().contains(" at b.y, where"),
+            "{}",
+            unread.message()
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The only file that names a language.
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
@@ -21,6 +22,10 @@ pub struct Language {
     setup_files: &'static [(&'static str, &'static str)],
     likeness: LikenessConfig,
     test_paths: Vec<String>,
+    /// Each query asked of [`Language::query`], by its text, compiled once.
+    queries: Mutex<Vec<(String, Arc<tree_sitter::Query>)>>,
+    /// How many queries [`Language::query`] has compiled.
+    compiled: AtomicUsize,
 }
 
 impl Language {
@@ -84,6 +89,29 @@ impl Language {
         tree_sitter::Query::new(&self.grammar, query)
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    /// `query`, compiled for this language's grammar: once for the run, then the same
+    /// compiled query for every file and every call. A query that does not compile is a
+    /// bug of whoever wrote it, and a panic ([`Language::check_query`] tells beforehand).
+    pub(crate) fn query(&self, query: &str) -> Arc<tree_sitter::Query> {
+        let mut queries = self.queries.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((_, compiled)) = queries.iter().find(|(text, _)| text == query) {
+            return Arc::clone(compiled);
+        }
+        let compiled = tree_sitter::Query::new(&self.grammar, query)
+            .unwrap_or_else(|e| panic!("{}: query does not compile: {e}", self.name));
+        self.compiled.fetch_add(1, Ordering::Relaxed);
+        let compiled = Arc::new(compiled);
+        queries.push((query.to_string(), Arc::clone(&compiled)));
+        compiled
+    }
+
+    /// How many queries [`Language::query`] has compiled for this language so far: one
+    /// per text asked, however many files it is asked of.
+    #[doc(hidden)]
+    pub fn queries_compiled(&self) -> usize {
+        self.compiled.load(Ordering::Relaxed)
     }
 
     /// The compiled tags query.
@@ -246,6 +274,8 @@ fn build(name: &'static str, grammar: tree_sitter::Language, files: Files) -> La
         setup_files,
         likeness,
         test_paths,
+        queries: Mutex::new(Vec::new()),
+        compiled: AtomicUsize::new(0),
     }
 }
 

@@ -10,6 +10,17 @@ use sorcerer_leyline_lang::{OverBudget, ParsedFile, address, container};
 
 use super::edits::{Refusal, Tree};
 
+/// `place`'s path and, when the engine reads its file, its line, from 1.
+fn line_of(tree: &Tree, place: &Place) -> (String, Option<u32>) {
+    let file = tree.deps.files.iter().position(|(p, _)| *p == place.path);
+    let line = file.map(|f| {
+        let source = tree.parsed[f].source();
+        let before = &source[..place.range.start.min(source.len())];
+        before.iter().filter(|&&b| b == b'\n').count() as u32 + 1
+    });
+    (place.path.clone(), line)
+}
+
 /// An element of the list of bases a class names: its range, and the range of the name
 /// it designates when it designates one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,12 +30,18 @@ pub struct Base {
 }
 
 /// The bases every class of `file` names, by start, as the language's `query` captures
-/// them: each `base` that is not also a `not_base`, with the `name` inside it.
+/// them: each `base` that is not also a `not_base`, with the `name` inside it; the three
+/// from one run of the query over the file.
 pub fn bases_of(file: &ParsedFile, query: &str) -> Result<Vec<Base>, OverBudget> {
-    let not_bases = file.captured(query, "not_base")?;
-    let names = file.captured(query, "name")?;
-    Ok(file
-        .captured(query, "base")?
+    let mut found = file
+        .captures(query, &["base", "name", "not_base"])?
+        .into_iter();
+    let (bases, names, not_bases) = (
+        found.next().unwrap_or_default(),
+        found.next().unwrap_or_default(),
+        found.next().unwrap_or_default(),
+    );
+    Ok(bases
         .into_iter()
         .filter(|range| !not_bases.contains(range))
         .map(|range| {
@@ -84,49 +101,67 @@ pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
     }
     while let Some(d) = queue.pop() {
         let own: BTreeSet<Place> = places(tree, d).into_iter().collect();
-        // The definitions at `related`, the places of a symbol related to `d`.
-        let reached = |related: &[Place]| -> Result<Vec<DefId>, Refusal> {
-            let unplaced = Refusal::Unplaced {
-                member: address_of(d),
-            };
-            if related.is_empty() {
-                return Err(unplaced);
-            }
+        // Whether a symbol related to `d` has no place, and the places of those related to
+        // it where the graph has no definition: either refuses, once every relation of
+        // `d` has been read.
+        let mut no_place = false;
+        let mut unplaced: BTreeSet<(String, Option<u32>)> = BTreeSet::new();
+        // The definitions at `related`, the places of a symbol related to `d`; whether
+        // it has none; and those of its places where the graph has no definition.
+        let reached = |related: &[Place]| {
             let mut found = Vec::new();
+            let mut missing = Vec::new();
             for place in related {
-                found.extend(defined_at.get(place).ok_or_else(|| unplaced.clone())?);
+                match defined_at.get(place) {
+                    Some(defs) => found.extend(defs),
+                    None => missing.push(line_of(tree, place)),
+                }
             }
-            Ok(found)
+            (found, related.is_empty(), missing)
+        };
+        let refused = |unplaced: BTreeSet<(String, Option<u32>)>| Refusal::Unplaced {
+            member: address_of(d),
+            at: unplaced.into_iter().collect(),
         };
         for relation in &tree.positions.implements {
             let mine = |places: &[Place]| places.iter().any(|p| own.contains(p));
-            let mut next = Vec::new();
+            let mut got = Vec::new();
             if mine(&relation.from) {
                 match &relation.to {
+                    // A relation read before this one refuses first, as it always did.
+                    What::Outside(_) if no_place || !unplaced.is_empty() => {
+                        return Err(refused(unplaced));
+                    }
                     What::Outside(symbol) => {
                         return Err(Refusal::Outside {
                             member: address_of(d),
                             symbol: symbol.clone(),
                         });
                     }
-                    What::Defined(to) => next.extend(reached(to)?),
+                    What::Defined(to) => got.push(reached(to)),
                     // A local or a module is nothing a method implements: what the
-                    // member implements cannot be worked out.
+                    // member implements cannot be worked out. `positions` drops such a
+                    // relation today; this guards a change that would keep it.
                     What::Local(_) | What::Module { .. } => {
-                        return Err(Refusal::Unplaced {
-                            member: address_of(d),
-                        });
+                        got.push((Vec::new(), true, Vec::new()))
                     }
                 }
             }
             if let What::Defined(to) = &relation.to
                 && mine(to)
             {
-                next.extend(reached(&relation.from)?);
+                got.push(reached(&relation.from));
             }
-            for n in next {
-                join(n, &mut members, &mut queue);
+            for (found, none, missing) in got {
+                no_place |= none;
+                unplaced.extend(missing);
+                for n in found {
+                    join(n, &mut members, &mut queue);
+                }
             }
+        }
+        if no_place || !unplaced.is_empty() {
+            return Err(refused(unplaced));
         }
     }
     // Each class that holds a member, then every class of the repository its bases are

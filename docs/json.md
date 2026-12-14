@@ -1231,7 +1231,10 @@ working file whose bytes differ from `HEAD`'s only through a git filter or a
 line-ending conversion differs from `HEAD`), when `NEW` is not an identifier or is
 already the own name of another definition beside the target or bound where it is, or
 when the family of a method cannot be worked out (a member implements a method outside
-the repository, or a class above a member names a base the engine cannot settle).
+the repository, a class above a member names a base the engine cannot settle, or the
+index relates a member to a symbol where the engine reads no definition, such as a
+method of a class defined inside a function: each such symbol is named at its
+`path:line`, one per line, up to ten).
 Before anything is written, two checks run on `HEAD`'s files with the edits laid over
 them: the edited text is read back by the engine's matcher, and the indexer runs on the
 edited tree, whose index and graph must say what `HEAD`'s said, carried through the

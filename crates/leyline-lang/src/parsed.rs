@@ -384,8 +384,19 @@ impl<'s> ParsedFile<'s> {
     /// not compile for it is a bug of whoever wrote it, and a panic, never an empty
     /// answer ([`Language::check_query`] tells beforehand).
     pub fn captured(&self, query: &str, capture: &str) -> Result<Vec<Range<usize>>, OverBudget> {
-        let query = tree_sitter::Query::new(self.lang.grammar(), query)
-            .unwrap_or_else(|e| panic!("{}: query does not compile: {e}", self.lang.name));
+        let mut found = self.captures(query, &[capture])?;
+        Ok(found.remove(0))
+    }
+
+    /// For each of `captures`, in that order, what [`ParsedFile::captured`] gives for it,
+    /// from one run of `query` over the file. The query is compiled once for the
+    /// language, not once per file or per call ([`Language::query`]).
+    pub fn captures(
+        &self,
+        query: &str,
+        captures: &[&str],
+    ) -> Result<Vec<Vec<Range<usize>>>, OverBudget> {
+        let query = self.lang.query(query);
         let budget = self.budget.restarted();
         Meter::new(budget).check()?;
         let halted = Cell::new(false);
@@ -401,23 +412,30 @@ impl<'s> ParsedFile<'s> {
         let mut cursor = QueryCursor::new();
         let mut matches =
             cursor.matches_with_options(&query, self.tree.root_node(), self.source, options);
-        let names = query.capture_names();
-        let mut found = Vec::new();
+        // For each capture of the query, which of `captures` it is, if any.
+        let wanted: Vec<Option<usize>> = query
+            .capture_names()
+            .iter()
+            .map(|name| captures.iter().position(|c| c == name))
+            .collect();
+        let mut found = vec![Vec::new(); captures.len()];
         while let Some(m) = matches.next() {
             if halted.get() {
                 break;
             }
             for c in m.captures() {
-                if names[c.index as usize] == capture {
-                    found.push(c.node.byte_range());
+                if let Some(i) = wanted[c.index as usize] {
+                    found[i].push(c.node.byte_range());
                 }
             }
         }
         if halted.get() || budget.exceeded() {
             return Err(OverBudget);
         }
-        found.sort_by_key(|r| (r.start, r.end));
-        found.dedup();
+        for ranges in &mut found {
+            ranges.sort_by_key(|r| (r.start, r.end));
+            ranges.dedup();
+        }
         Ok(found)
     }
 

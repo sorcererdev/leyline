@@ -2987,3 +2987,70 @@ fn rename_stores_no_lineage() {
     run(&h, &["rename", "f", "start"], 0);
     assert_eq!(std::fs::read(h.store()).unwrap(), store);
 }
+
+/// A file whose classes are defined inside functions, which the engine reads as no
+/// definition: `test.Pedantic.run` at line 3, `check.Strict.run` at line 9.
+const NESTED: &str = "def test():\n    class Pedantic(Base):\n        def run(self):\n            \
+                      return 0\n\n\n\
+                      def check():\n    class Strict(Base):\n        def run(self):\n            \
+                      return 1\n";
+
+/// [`a_family`]'s files and `nested`, with the index relating the methods of `nested`'s
+/// classes inside functions, at the addresses `implementing`, to `a.py:Base.run`.
+fn a_family_with_nested(nested: &[(&str, &str)], implementing: &[(&str, At)]) -> History {
+    let mut files: Vec<(&str, &str)> = vec![("a.py", FAMILY_A), ("b.py", FAMILY_B)];
+    files.extend_from_slice(nested);
+    let mut index = index(&files)
+        .implements("a.py:Child.run", "a.py:Base.run")
+        .implements("a.py:Other.run", "a.py:Base.run");
+    for (address, At(path, text, nth)) in implementing {
+        index = index
+            .define(At(path, text, *nth), address)
+            .implements(address, "a.py:Base.run");
+    }
+    planted(&files, index, Edited::Head)
+}
+
+#[test]
+fn a_symbol_related_where_the_engine_reads_no_definition_is_named_at_its_place() {
+    let h = a_family_with_nested(
+        &[("tests/t.py", NESTED)],
+        &[("tests/t.py:test.Pedantic.run", At("tests/t.py", "run", 1))],
+    );
+    let message = refused(&h, "a.py:Child.run", "go");
+    assert!(
+        message.ends_with(
+            "leyline: the index relates a.py:Base.run to a symbol at tests/t.py:3, where the \
+             engine reads no definition: its family cannot be worked out\n"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn several_symbols_related_where_the_engine_reads_no_definition_are_named_sorted() {
+    let h = a_family_with_nested(
+        &[("z.py", NESTED), ("tests/t.py", NESTED)],
+        &[
+            ("z.py:check.Strict.run", At("z.py", "run", 2)),
+            ("z.py:test.Pedantic.run", At("z.py", "run", 1)),
+            ("tests/t.py:check.Strict.run", At("tests/t.py", "run", 2)),
+        ],
+    );
+    let message = refused(&h, "a.py:Child.run", "go");
+    let line = |at: &str| {
+        format!(
+            "leyline: the index relates a.py:Base.run to a symbol at {at}, where the engine \
+             reads no definition: its family cannot be worked out"
+        )
+    };
+    let lines: Vec<&str> = message
+        .lines()
+        .skip_while(|l| !l.starts_with("leyline:"))
+        .collect();
+    assert_eq!(
+        lines,
+        [line("tests/t.py:9"), line("z.py:3"), line("z.py:9")],
+        "{message}"
+    );
+}
