@@ -349,12 +349,32 @@ rulings of the build, the owner's to reverse.
   it reads; text over the limit is listed among the files not read; a file that is
   not text is skipped and not listed, whatever its size.
 - **Decision 6, the read back.** Each definition after the edit must continue the
-  definition at its own place, the same file and the same position in it. The link
-  must be a sure one, except where two definitions of a file share one address (a
-  property and its setter): the matcher cannot tell those apart by name and links the
-  second by a guess, which is accepted there and nowhere else. The matcher is not
-  changed. A second definition of a name that refers to the first is read by the
-  matcher as new, and that rename is refused.
+  definition at its own place, the same file and the same position in it, by a sure
+  link or by a guess. The matcher links by a guess every renamed definition whose body
+  writes its own name (a method that calls the method it overrides, a property's
+  setter), so asking for a sure link refused right renames (on httpx, a method whose
+  body calls the same method of each child). A guess adds no licence: the edits are
+  whole identifiers, a file that stops parsing is refused first, and a renamed
+  definition must read as `renamed` with nothing beside it but `references_updated`,
+  whichever way it was linked. The matcher is not changed. A second definition of a
+  name that refers to the first is read by the matcher as new, and that rename is
+  refused.
+- **Decision 4, a method of the old name outside the family is in the first list.**
+  When the target is a method, each method of the files the engine reads that has the
+  old name and is not renamed with it is listed, with a reason of its own. The indexer
+  attributes a call on a value that may be of several unrelated classes to one of
+  them; that call is edited, both checks pass, and the other class keeps the old name
+  (on httpx, one of sixty renames broke the code this way and no list named it).
+  Refusing instead would stop 45% of httpx's methods and 29% of Django's, by a count
+  of names. Nothing is refused on it; the rename ends with status 3.
+- **A refusal for a symbol the engine reads no definition of names where it is**, as
+  `path:line`, up to ten.
+- **What the documents say of the checks.** The README and `docs/json.md` say that a
+  rename that passes both checks can still break the code, and how (the part "What
+  the checks cannot see"). Bar 1 of this design is not reworded: what was measured
+  against it is in the outcome document, and its wording is the owner's.
+- **The kinds of definition a rename takes** are language data (`[rename]` in
+  `languages/python/deps.toml`), not names in the engine's source.
 - **Decision 6, the second check.** A place in a file the engine does not read (a
   stub, a file over the size limit, an ignored file) where HEAD's index gives the
   target is not compared: the third list already names the file, and on the edited
@@ -402,6 +422,33 @@ rulings of the build, the owner's to reverse.
   stops on it.
 - Occurrences the engine drops because they span lines are not edited; the second
   check sees them go.
+
+Found in the build, 14 December 2026:
+
+- **A rename that passes both checks can still break the code.** A name used as text
+  while the program runs (a class's name in its `repr`, two classes' names compared)
+  is in no index. A call on a value that may be of several unrelated classes is
+  edited as the indexer attributes it.
+- **A class whose name is written inside a string the type checker reads is not
+  renamed.** `TypeVar("T", bound="Client")`: the index has nothing inside the string,
+  the string is not edited, and the second check refuses. httpx has six such classes.
+- **A method that a class defined inside a function overrides is not renamed.** The
+  engine reads no definition inside a function, so the family cannot be completed. In
+  Django's tests such classes override at least five methods of its forms and views.
+- A method the index labels as something of the standard library (`self.set(...)`
+  where the method is named `set`) is refused by the second check.
+- A class that inherits a member, defines none, and has a second base that is not
+  settled is not looked at: a method of that base with the old name is overridden no
+  longer.
+- A relation from a member to something the index calls a local or a module is not
+  kept, so what the member implements there is not seen.
+- A file the engine could read only in part at HEAD can hold an edit. The read back's
+  rule that a file must still parse says nothing of it; the matcher and the second
+  check judge it.
+- A place that writes the new name before the rename, and is not settled, is in no
+  list.
+- A file the indexer cannot analyse is listed as not read at every rename, so every
+  rename of that repository ends with status 3 (Django has one such file).
 
 ## Later, not designed here
 

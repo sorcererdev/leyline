@@ -1234,7 +1234,8 @@ when the family of a method cannot be worked out (a member implements a method o
 the repository, a class above a member names a base the engine cannot settle, or the
 index relates a member to a symbol where the engine reads no definition, such as a
 method of a class defined inside a function: each such symbol is named at its
-`path:line`, one per line, up to ten).
+`path:line`, or by its path alone in a file the engine does not read, one per line, up
+to ten, then a line that says how many more there are).
 Before anything is written, two checks run on `HEAD`'s files with the edits laid over
 them: the edited text is read back by the engine's matcher, and the indexer runs on the
 edited tree, whose index and graph must say what `HEAD`'s said, carried through the
@@ -1367,20 +1368,26 @@ nothing.
 ### What the checks cannot see
 
 Both checks compare what the engine and the indexer read as code. A rename that passes
-them, and ends with a list not empty, can still break the code at these places:
+them can still break the code in the three ways below. The lists name what the engine
+can see of each, and no more: a rename that ends with every list empty, and exits with
+0, can still break the code, so run the tests after it.
 
 - A name used as text at run time is held by no index: a class's name compared with a
   string, a `repr`, a name looked up with `getattr(obj, "flush")`. The `mentions` list
   names each line that holds the old name as a word in text the engine does not read
-  as code.
+  as code. A name that is only built while the program runs (two classes' names
+  compared with each other, a name joined from parts) is on no line, and no list
+  names it.
 - A place `not_settled` names is not updated: the command says so, and the code there
   still writes the old name, as `invoice.net_total()` on a value the index could not
   settle.
 - A call on a value that may be of several unrelated classes is attributed by the
   indexer to one of them: `field.render()`, where `field` is a `FileField` or a
   `DataField`, is edited with `FileField.render`, and `DataField.render` keeps its name;
-  `not_settled` names every other method of the old name, with the reason `a method of
-  this name outside the family`.
+  `not_settled` names each other method of the old name that is a definition in the
+  files the engine reads, with the reason `a method of this name outside the family`.
+  It does not name a class of a library, a class defined inside a function, or a
+  method bound by an assignment in a class (`render = _impl`).
 
 ## The working folder
 
@@ -1645,8 +1652,10 @@ Every command takes these, before or after its name:
 ## Exit codes
 
 - 0: success.
-- 1: an error: one line on stderr, prefixed `leyline: `; a refusal of `rename` that
-  names files of several kinds gives one such line for each kind. A check of `rename`
+- 1: an error: one line on stderr, prefixed `leyline: `; a refusal of `rename` can be
+  several such lines: one for each kind of file it names, one for each file that
+  imports the new name, one for each symbol the engine reads no definition of. A check
+  of `rename`
   that failed writes its places on the lines after, two spaces in. `rename` exits 1 with
   nothing written, but for one case: a move that failed and some files that could not
   be put back after it, each named in the message, which still hold the new content.

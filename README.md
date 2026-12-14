@@ -482,9 +482,12 @@ passes them can still break the code. A name used as text when the program runs 
 class's name compared with a string, a name looked up with `getattr`) is in no index;
 a place the first list names still writes the old name; and a call on a value that may
 be of several unrelated classes is edited as the indexer attributes it, so another
-class's method of the old name keeps it. Each of these is in a list: the lines that
-hold the old name as a word in text, the places not settled, and every method of the
-old name outside the family. Read the lists before you run the tests.
+class's method of the old name keeps it. The lists name what the engine can see of
+these: the lines that hold the old name as a word in text, the places not settled, and
+each method of the old name outside the family in the files it reads. They do not name
+every case (a name built while the program runs, a class of a library, a class defined
+inside a function), so a rename that ends with every list empty can still break the
+code. Read the lists, then run the tests.
 
 What was not updated is listed: places that write the old name and were not settled,
 mentions of it in strings, comments and other files, and files that were not read. The
