@@ -321,7 +321,7 @@ pub fn family(/* positions, deps, the target */) -> Result<Vec<DefId>, Refusal>;
 Rules, from the design's decision 3:
 
 - A member that implements a symbol outside the repository refuses the rename, naming that symbol.
-- For each class that holds a member, each base it names must be known to the index: the leading name of each positional argument of its list of bases is settled, to a class of the repository or to a symbol outside it, and `implements` holds the relation from the class to what that name is settled to. A keyword argument is not a base. A base that fails this refuses the rename, naming the class and the base. So a base from the language's own library is known, and one from an installed package, which the indexer is not shown, refuses.
+- (Replaced in the build; see the design's "Amended in the build".) For each class that holds a member, and each class of the repository above it, each base it names must be known: the name it designates (the last name of a dotted path; for a subscript, the same of what is subscripted), read as the engine's graph has it, is settled outside the repository or on classes of the repository. No class-to-base relation is asked for. A keyword argument is not a base. A base that fails this refuses the rename, naming the class, the base and the member it stands above.
 - The edits of a family are the edits of each member, as task 4 computes them for one target. The clash rule about the container applies to each member's class.
 - The dry run names each member.
 

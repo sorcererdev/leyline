@@ -298,8 +298,9 @@ leaves nothing else there.
 
 ## Amended in the build
 
-Found on real code while task 4 was built, 14 December 2026. Ruled by the builder's
-controller, not yet the owner's.
+Found on real code while the command was built, 14 December 2026. The first two items
+were put to the owner and **approved by the owner on 14 December 2026**. The rest are
+rulings of the build, the owner's to reverse.
 
 - **Decision 2, a second source of edits: names the engine itself settled on the
   target.** The index says nothing at a name such as `httpx.Client` in a test, where
@@ -320,6 +321,19 @@ controller, not yet the owner's.
   engine's own rule. What it would cost to reverse: the edits of the first item are one
   source in one function; without them a rename of a name used through a star import
   must list those uses or be refused.
+- **Decision 3, when a base is known.** The plan had required, beside the base's name
+  being settled, a class-to-base relation in the index. The real index does not carry
+  that relation reliably: of two classes of one file with the identical base, one has
+  it and the other has none. And at a base written after a package that re-exports
+  through a star import, the index's own label can be wrong (another class of that
+  module), where the engine turns the label away and recovers the right class. So: the
+  name a base designates is read as the engine's graph has it; a base is known when
+  that name is settled outside the repository or on classes of the repository; no
+  class-to-base relation is asked for; and the check goes up through every class above
+  a member, not only the classes that hold one. The name a base designates is the last
+  name of a dotted path, and for a subscript the same of what is subscripted; any other
+  expression is a base not settled. Which methods are renamed together is still
+  decided by the index's method-to-method relations alone.
 - **A target whose own file the indexer did not read is refused**, naming the file.
 - **An edit is only ever a whole identifier of the parsed file**, or a whole entry the
   export query captured: a range from the index that falls inside a longer name is
