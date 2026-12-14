@@ -11,6 +11,32 @@ use crate::{
 
 const PARAMS_KEY: &str = "lineage_params";
 
+/// A commit whose record is kept in memory: its id, and its record once it is put.
+pub(crate) struct Unwritten {
+    commit: Oid,
+    record: Option<CommitRecord>,
+}
+
+impl SqliteStore {
+    /// From now on the record of `commit` is held in memory and never written: reads
+    /// answer for it as for a stored commit, after every commit stored. The record is
+    /// dropped by `clear_lineages` and when the parameters change; the file never has it.
+    pub fn keep_unwritten(&mut self, commit: &Oid) {
+        self.unwritten = Some(Unwritten {
+            commit: commit.clone(),
+            record: None,
+        });
+    }
+
+    /// The held record, if it is the one of `commit`.
+    fn held(&self, commit: &Oid) -> Option<&CommitRecord> {
+        self.unwritten
+            .as_ref()
+            .and_then(|u| u.record.as_ref())
+            .filter(|r| &r.commit == commit)
+    }
+}
+
 fn corrupt(what: impl std::fmt::Display) -> StoreError {
     StoreError::Corrupt(what.to_string())
 }
@@ -187,6 +213,7 @@ pub(crate) fn delete_lineages(tx: &Transaction) -> Result<(), StoreError> {
 
 impl LineageStore for SqliteStore {
     fn begin_lineages(&mut self, params: &[u8; 32]) -> Result<(), StoreError> {
+        let mut dropped = false;
         let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
         let recorded: Option<Vec<u8>> = tx
             .query_row("SELECT value FROM meta WHERE key = ?1", [PARAMS_KEY], |r| {
@@ -196,16 +223,23 @@ impl LineageStore for SqliteStore {
             .map_err(read_err)?;
         if recorded.as_deref() != Some(params.as_slice()) {
             delete_lineages(&tx)?;
+            dropped = true;
             tx.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
                 params![PARAMS_KEY, params.as_slice()],
             )?;
         }
         tx.commit()?;
+        if dropped && let Some(u) = &mut self.unwritten {
+            u.record = None;
+        }
         Ok(())
     }
 
     fn has_commit(&self, commit: &Oid) -> Result<bool, StoreError> {
+        if self.held(commit).is_some() {
+            return Ok(true);
+        }
         self.conn
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM commits WHERE commit_id = ?1)")?
             .query_row([&commit.0], |r| r.get(0))
@@ -214,6 +248,14 @@ impl LineageStore for SqliteStore {
 
     fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError> {
         validate(record)?;
+        if let Some(u) = &mut self.unwritten
+            && u.commit == record.commit
+        {
+            if u.record.is_none() {
+                u.record = Some(record.clone());
+            }
+            return Ok(());
+        }
         let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
         let present: bool = tx
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM commits WHERE commit_id = ?1)")?
@@ -227,6 +269,9 @@ impl LineageStore for SqliteStore {
     }
 
     fn commit_parents(&self, commit: &Oid) -> Result<Option<(Vec<Oid>, i64)>, StoreError> {
+        if let Some(r) = self.held(commit) {
+            return Ok(Some((r.parents.clone(), r.author_time)));
+        }
         // One statement, so the commit's time and parents come from one snapshot.
         let mut stmt = self.conn.prepare_cached(
             "SELECT c.author_time, p.parent FROM commits c
@@ -247,6 +292,16 @@ impl LineageStore for SqliteStore {
     }
 
     fn commit_ord(&self, commit: &Oid) -> Result<Option<u64>, StoreError> {
+        if self.held(commit).is_some() {
+            let last: i64 = self
+                .conn
+                .prepare_cached("SELECT COALESCE(MAX(ord), 0) + 1 FROM commits")?
+                .query_row([], |r| r.get(0))
+                .map_err(read_err)?;
+            return u64::try_from(last)
+                .map(Some)
+                .map_err(|_| corrupt("commit ord out of range"));
+        }
         let ord: Option<i64> = self
             .conn
             .prepare_cached("SELECT ord FROM commits WHERE commit_id = ?1")?
@@ -258,6 +313,9 @@ impl LineageStore for SqliteStore {
     }
 
     fn file_state(&self, commit: &Oid, path: &str) -> Result<Option<FileState>, StoreError> {
+        if let Some(r) = self.held(commit) {
+            return Ok(r.states.iter().find(|s| s.path == path).cloned());
+        }
         let row: Option<(Vec<u8>, Vec<u8>)> = self
             .conn
             .prepare_cached(
@@ -281,9 +339,16 @@ impl LineageStore for SqliteStore {
             "SELECT s.commit_id FROM file_states s JOIN commits c ON c.commit_id = s.commit_id
              WHERE s.path = ?1 AND s.blob = ?2 ORDER BY c.ord",
         )?;
-        stmt.query_map(params![path, blob.0], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
+        let mut out = stmt
+            .query_map(params![path, blob.0], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
             .collect::<Result<Vec<_>, _>>()
-            .map_err(read_err)
+            .map_err(read_err)?;
+        if let Some(r) = self.unwritten.as_ref().and_then(|u| u.record.as_ref())
+            && r.states.iter().any(|s| s.path == path && &s.blob == blob)
+        {
+            out.push(r.commit.clone());
+        }
+        Ok(out)
     }
 
     fn events(&self, lineage: LineageId) -> Result<Vec<Event>, StoreError> {
@@ -310,22 +375,41 @@ impl LineageStore for SqliteStore {
             })?
             .collect::<Result<Vec<_>, _>>()
             .map_err(read_err)?;
-        rows.into_iter().map(RawEvent::into_event).collect()
+        let mut out = rows
+            .into_iter()
+            .map(RawEvent::into_event)
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(r) = self.unwritten.as_ref().and_then(|u| u.record.as_ref()) {
+            let mut held: Vec<&Event> = r.events.iter().filter(|e| e.lineage == lineage).collect();
+            held.sort_by_key(|e| e.seq);
+            out.extend(held.into_iter().cloned());
+        }
+        Ok(out)
     }
 
     fn commits_missing_parents(&self) -> Result<Vec<Oid>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT commit_id FROM commits WHERE missing_parents != 0 ORDER BY ord",
         )?;
-        stmt.query_map([], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
+        let mut out = stmt
+            .query_map([], |r| r.get::<_, Vec<u8>>(0).map(Oid))?
             .collect::<Result<Vec<_>, _>>()
-            .map_err(read_err)
+            .map_err(read_err)?;
+        if let Some(r) = self.unwritten.as_ref().and_then(|u| u.record.as_ref())
+            && r.missing_parents
+        {
+            out.push(r.commit.clone());
+        }
+        Ok(out)
     }
 
     fn clear_lineages(&mut self) -> Result<(), StoreError> {
         let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;
         delete_lineages(&tx)?;
         tx.commit()?;
+        if let Some(u) = &mut self.unwritten {
+            u.record = None;
+        }
         Ok(())
     }
 }

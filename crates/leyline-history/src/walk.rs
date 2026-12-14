@@ -47,6 +47,9 @@ fn author_time(commit: &gix::Commit) -> i64 {
 impl Repo {
     /// Whether the commit is in the object store with every one of its parents.
     pub(crate) fn has_all_parents(&self, commit: &CommitId) -> Result<bool, Error> {
+        if let Some(folder) = self.folder_of(commit) {
+            return self.has_all_parents(&folder.base);
+        }
         let repo = self.local();
         let id = to_gix(&commit.0)?;
         if !repo.has_object(id) {
@@ -64,7 +67,25 @@ impl Repo {
     /// ready at the same time, the one with the smaller id comes first. A commit whose
     /// author line cannot be parsed is walked all the same (see
     /// [`CommitInfo::author_time`]).
+    ///
+    /// The working folder's id, when it is a tip, is walked as its base and then the
+    /// folder itself last: its only parent is the base, and its author time is 0.
     pub fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
+        if let Some(folder) = self.folder()
+            && tips.contains(&folder.id)
+        {
+            let mut real: Vec<CommitId> =
+                tips.iter().filter(|t| **t != folder.id).cloned().collect();
+            real.push(folder.base.clone());
+            let mut walked = self.walk(&real)?;
+            walked.push(CommitInfo {
+                id: folder.id.clone(),
+                parents: vec![folder.base.clone()],
+                author_time: 0,
+                missing_parents: false,
+            });
+            return Ok(walked);
+        }
         let repo = self.local();
         let mut index: HashMap<gix::ObjectId, usize> = HashMap::new();
         let mut infos: Vec<CommitInfo> = Vec::new();

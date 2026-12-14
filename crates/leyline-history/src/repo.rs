@@ -7,7 +7,7 @@ use gix::objs::tree::EntryKind;
 
 use sorcerer_leyline_store::Oid;
 
-use crate::{Error, IgnoreSet, MAX_FILE_BYTES, git_err};
+use crate::{Error, Folder, IgnoreSet, MAX_FILE_BYTES, git_err};
 
 /// A commit's object id.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -113,6 +113,24 @@ pub struct TreeListing {
 
 pub struct Repo {
     inner: gix::ThreadSafeRepository,
+    folder: Option<Folder>,
+}
+
+/// A handle on the repository for one thread, which reads the folder's blobs too.
+pub(crate) struct Local<'a> {
+    git: gix::Repository,
+    folder: Option<&'a Folder>,
+}
+
+impl std::ops::Deref for Local<'_> {
+    type Target = gix::Repository;
+    fn deref(&self) -> &gix::Repository {
+        &self.git
+    }
+}
+
+fn no_tree() -> Error {
+    git_err("the working folder has no tree")
 }
 
 impl Repo {
@@ -121,7 +139,10 @@ impl Repo {
     pub fn discover(start: &Path) -> Result<Repo, Error> {
         use gix::discover::upwards::Error as Upwards;
         match gix::ThreadSafeRepository::discover(start) {
-            Ok(inner) => Ok(Repo { inner }),
+            Ok(inner) => Ok(Repo {
+                inner,
+                folder: None,
+            }),
             Err(e) => match e.downcast_any_ref::<Upwards>() {
                 Some(
                     Upwards::NoGitRepository { .. }
@@ -131,6 +152,28 @@ impl Repo {
                 _ => Err(git_err(one_line(&e))),
             },
         }
+    }
+
+    /// The same repository, answering for `folder.id` as for a commit whose only parent
+    /// is `folder.base` and whose files are the base's with the folder's changes.
+    pub fn with_folder(mut self, folder: Folder) -> Repo {
+        self.folder = Some(folder);
+        self
+    }
+
+    /// `with_folder` for a `Repo` held by reference.
+    pub fn set_folder(&mut self, folder: Folder) {
+        self.folder = Some(folder);
+    }
+
+    /// The working folder this repository answers for, if one is attached.
+    pub fn folder(&self) -> Option<&Folder> {
+        self.folder.as_ref()
+    }
+
+    /// The folder, when `commit` is its id.
+    pub(crate) fn folder_of(&self, commit: &CommitId) -> Option<&Folder> {
+        self.folder.as_ref().filter(|f| &f.id == commit)
     }
 
     /// The shared git directory, as a canonical path.
@@ -189,7 +232,26 @@ impl Repo {
     /// The regular files of the commit's tree, without those `ignore` matches, which
     /// are only counted and named: they are left out by path, before their blobs are
     /// looked at.
+    ///
+    /// For the working folder's id, the base's listing with the folder's changes applied
+    /// (the folder's files are language files within the limit and not ignored).
     pub fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
+        if let Some(folder) = self.folder_of(commit) {
+            let mut listing = self.files_at(&folder.base, ignore)?;
+            for change in folder.changes() {
+                listing.files.retain(|f| f.path != change.path);
+                if let Some(blob) = change.new {
+                    let size = folder.bytes(&blob).map_or(0, |b| b.len() as u64);
+                    listing.files.push(TreeFile {
+                        path: change.path,
+                        blob,
+                        size,
+                    });
+                }
+            }
+            listing.files.sort_by(|a, b| a.path.cmp(&b.path));
+            return Ok(listing);
+        }
         let repo = self.local();
         let tree = tree_of(&repo, commit)?;
         let mut listing = TreeListing {
@@ -210,11 +272,26 @@ impl Repo {
     /// is an add or a delete; a mode change alone is nothing. Subtrees with equal ids
     /// are not opened. Paths that are not UTF-8 are skipped. `from: None` is the empty
     /// tree. Neither the ignore set nor any language filter applies.
+    ///
+    /// With the working folder's id as `to`, only language files are listed (the folder
+    /// reads no other), where a commit's listing has every file; with it as `from` the
+    /// folder has no tree, and the call is an error. From the folder's base the answer is
+    /// exactly `Folder::changes`.
     pub fn changed_paths(
         &self,
         from: Option<&CommitId>,
         to: &CommitId,
     ) -> Result<Vec<Change>, Error> {
+        if from.is_some_and(|f| self.folder_of(f).is_some()) {
+            return Err(no_tree());
+        }
+        if let Some(folder) = self.folder_of(to) {
+            let base = match from {
+                Some(f) if *f == folder.base => return Ok(folder.changes()),
+                from => self.changed_paths(from, &folder.base)?,
+            };
+            return Ok(overlay(base, folder));
+        }
         let repo = self.local();
         let old_root = from.map(|c| tree_of(&repo, c)).transpose()?;
         let new_root = tree_of(&repo, to)?;
@@ -269,11 +346,20 @@ impl Repo {
 
     /// The id of the commit's root tree.
     pub fn tree_id(&self, commit: &CommitId) -> Result<Oid, Error> {
+        if self.folder_of(commit).is_some() {
+            return Err(no_tree());
+        }
         Ok(from_gix(tree_of(&self.local(), commit)?))
     }
 
     /// The blob at a path in a commit, if it is a regular file.
     pub fn blob_at(&self, commit: &CommitId, path: &str) -> Result<Option<BlobId>, Error> {
+        if let Some(folder) = self.folder_of(commit) {
+            return match folder.change(path) {
+                Some((_, new)) => Ok(new.clone()),
+                None => self.blob_at(&folder.base, path),
+            };
+        }
         let repo = self.local();
         let mut tree = tree_of(&repo, commit)?;
         let parts: Vec<&str> = path.split('/').collect();
@@ -311,6 +397,9 @@ impl Repo {
         include: &dyn Fn(&str) -> bool,
         limits: ExportLimits,
     ) -> Result<u64, Error> {
+        if self.folder_of(commit).is_some() {
+            return Err(no_tree());
+        }
         let base = dir.parent().unwrap_or(Path::new(""));
         let shown = |path: &Path| {
             path.strip_prefix(base)
@@ -398,12 +487,16 @@ impl Repo {
         Ok(written)
     }
 
+    /// A blob's bytes: the folder's own first, then the repository's.
     pub fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
         read_blob(&self.local(), blob)
     }
 
-    /// A blob's size in bytes, from its header alone.
+    /// A blob's size in bytes, from its header alone; the folder's blobs from their bytes.
     pub(crate) fn blob_size(&self, blob: &BlobId) -> Result<u64, Error> {
+        if let Some(bytes) = self.folder.as_ref().and_then(|f| f.bytes(blob)) {
+            return Ok(bytes.len() as u64);
+        }
         let id = to_gix(&blob.0)?;
         Ok(self.local().find_header(id).map_err(git_err)?.size())
     }
@@ -423,9 +516,34 @@ impl Repo {
     }
 
     /// A handle for the calling thread.
-    pub(crate) fn local(&self) -> gix::Repository {
-        self.inner.to_thread_local()
+    pub(crate) fn local(&self) -> Local<'_> {
+        Local {
+            git: self.inner.to_thread_local(),
+            folder: self.folder.as_ref(),
+        }
     }
+}
+
+/// The changes from some commit to the folder's base, with the folder's own laid over
+/// them: language files only, sorted by path, a file the folder returns to the old
+/// side's blob left out.
+fn overlay(base: Vec<Change>, folder: &Folder) -> Vec<Change> {
+    let mut by_path: std::collections::BTreeMap<String, (Option<BlobId>, Option<BlobId>)> = base
+        .into_iter()
+        .filter(|c| sorcerer_leyline_lang::for_path(&c.path).is_some())
+        .map(|c| (c.path, (c.old, c.new)))
+        .collect();
+    for change in folder.changes() {
+        let entry = by_path
+            .entry(change.path)
+            .or_insert_with(|| (change.old.clone(), change.old));
+        entry.1 = change.new;
+    }
+    by_path
+        .into_iter()
+        .filter(|(_, (old, new))| old != new)
+        .map(|(path, (old, new))| Change { path, old, new })
+        .collect()
 }
 
 /// The most one export may write: files, and bytes over all of them.
@@ -512,7 +630,10 @@ fn one_line(e: &gix::Error) -> String {
     parts.join(": ")
 }
 
-pub(crate) fn read_blob(repo: &gix::Repository, blob: &BlobId) -> Result<Vec<u8>, Error> {
+pub(crate) fn read_blob(repo: &Local, blob: &BlobId) -> Result<Vec<u8>, Error> {
+    if let Some(bytes) = repo.folder.and_then(|f| f.bytes(blob)) {
+        return Ok(bytes.to_vec());
+    }
     let id = to_gix(&blob.0)?;
     let object = repo.find_object(id).map_err(git_err)?;
     Ok(object.detach().data)

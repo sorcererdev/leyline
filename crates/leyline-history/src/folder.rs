@@ -104,6 +104,11 @@ impl Folder {
             .collect()
     }
 
+    /// What the folder did to one path: the old blob and the new one, if it changed it.
+    pub(crate) fn change(&self, path: &str) -> Option<&(Option<BlobId>, Option<BlobId>)> {
+        self.files.get(path)
+    }
+
     /// The bytes of a file of the folder, by the id `changes` gives it.
     pub fn bytes(&self, blob: &BlobId) -> Option<&[u8]> {
         self.contents.get(blob).map(Vec::as_slice)
