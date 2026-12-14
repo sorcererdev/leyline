@@ -431,7 +431,7 @@ pub fn indexed_again(head: &TreePositions, edited: &Positions, edits: &[Edit], o
 pub struct CheckFailure { /* … */ }
 ```
 
-A failed check is status 1; the message says which check and names each place as `path:line`. The report gains `read_as_changed` (the addresses under the first exception) and `checks` (`read_back_seconds`, `indexed_again_seconds`). The dry run runs both checks.
+A failed check is status 1; the message says which check and names each place as `path:line`. The report gains `read_as_changed` (the addresses under the first exception). (Changed in the build: the time each check took is not in the report, since one request must give the same bytes twice; it is one line on the error stream, `checks: read back N s, indexed again N s`.) The dry run runs both checks.
 
 **Read back.** `match_commit` on two sides that hold the files with an edit, HEAD's and the edited. The old side's lineages are made-up ids, distinct per definition; nothing is stored. It passes when:
 
@@ -464,7 +464,7 @@ For each file with an `Export` edit, `captured` on the edited file must give the
   - `the_new_name_already_written_after_a_module_fails`: a file writes `pkg.NEW` at HEAD, unresolved; after the edit the engine settles it on the target; the second check fails.
   - `a_new_name_that_does_not_parse_fails`: the new name is a word the language keeps for itself (`class`); a check fails and nothing would be written.
   - `a_failed_check_names_its_places`, status 1.
-- [ ] **Step 2: Run; expect** no `checks` key.
+- [ ] **Step 2: Run; expect** no `read_as_changed` key.
 - [ ] **Step 3: Implement.** If the matcher reports an event these rules do not foresee for a rename that is right, stop and report it; do not widen the rules.
 - [ ] **Step 4: Run the suite. Commit.**
 

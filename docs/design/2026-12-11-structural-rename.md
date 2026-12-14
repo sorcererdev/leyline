@@ -348,6 +348,22 @@ rulings of the build, the owner's to reverse.
   for mentions when it is text and within the size limit the engine applies to a file
   it reads; text over the limit is listed among the files not read; a file that is
   not text is skipped and not listed, whatever its size.
+- **Decision 6, the read back.** Each definition after the edit must continue the
+  definition at its own place, the same file and the same position in it. The link
+  must be a sure one, except where two definitions of a file share one address (a
+  property and its setter): the matcher cannot tell those apart by name and links the
+  second by a guess, which is accepted there and nowhere else. The matcher is not
+  changed. A second definition of a name that refers to the first is read by the
+  matcher as new, and that rename is refused.
+- **Decision 6, the second check.** A place in a file the engine does not read (a
+  stub, a file over the size limit, an ignored file) where HEAD's index gives the
+  target is not compared: the third list already names the file, and on the edited
+  tree the indexer no longer resolves it. Every other place of such a file is
+  compared.
+- **Decision 6, a file the edits would take past the size limit** the engine applies
+  to a file it reads is a refusal, before the checks.
+- **Decision 8, the time each check took** is not in the report: one request gives the
+  same bytes twice. It is a line on the error stream.
 - **A target whose own file the indexer did not read is refused**, naming the file.
 - **An edit is only ever a whole identifier of the parsed file**, or a whole entry the
   export query captured: a range from the index that falls inside a longer name is
