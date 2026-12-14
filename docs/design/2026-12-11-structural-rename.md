@@ -334,6 +334,20 @@ rulings of the build, the owner's to reverse.
   name of a dotted path, and for a subscript the same of what is subscripted; any other
   expression is a base not settled. Which methods are renamed together is still
   decided by the index's method-to-method relations alone.
+- **Decision 4, the first list.** Beside what `users` could not settle, the list holds
+  every place where the index gives the target and no edit was made, so that an
+  occurrence never vanishes. Two kinds of place are left out. A use written under an
+  alias that an import clause of the same file binds to the target is right as it
+  stands. And a place whose text is not the old name, where the engine settled the
+  name on another definition: on a package that re-exports through a star import the
+  index labels many names with a neighbouring class, the engine reads them rightly,
+  and listed they would bury the list (73 such places for one exception class of a
+  60-file library). The second check compares exactly these places before anything is
+  written. A place that `users` lists keeps the reason `users` gives.
+- **Decision 4, the second and third lists.** A file no language claims is searched
+  for mentions when it is text and within the size limit the engine applies to a file
+  it reads; text over the limit is listed among the files not read; a file that is
+  not text is skipped and not listed, whatever its size.
 - **A target whose own file the indexer did not read is refused**, naming the file.
 - **An edit is only ever a whole identifier of the parsed file**, or a whole entry the
   export query captured: a range from the index that falls inside a longer name is
