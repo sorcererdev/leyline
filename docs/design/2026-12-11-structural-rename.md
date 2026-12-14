@@ -1,7 +1,9 @@
 # A first structural update: rename
 
-Design, 14 December 2026, from the draft of 11 December. Status: **for the owner's
-approval**. It has had a builder check, whose answers are worked in. What the owner
+Design, 14 December 2026, from the draft of 11 December. Status: **approved by the
+owner on 14 December 2026**. The plan is
+`docs/plans/2026-12-14-structural-rename.md`. It has had a builder check, whose answers
+are worked in. What the owner
 decided is under "Decided by the owner"; the rest is the designer's and is marked where
 it is a call the owner may want to make. It is built after the working-folder step,
 which is on `main`, and before the city of a change.
@@ -202,6 +204,8 @@ step that reads a commit, and reports them as `changed` does. It must find:
 
 - each definition of the target renamed, as a sure link and not a guess, and nothing
   else changed about it;
+- the members of a renamed class carried with it, and nothing else changed about
+  them;
 - no definition added or removed, and none changed that holds no edit;
 - every other definition that holds an edit as `references_updated`, with two stated
   exceptions, which read as `body_changed` and are counted in the report:
