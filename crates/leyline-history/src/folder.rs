@@ -57,7 +57,6 @@ impl Folder {
         let seconds = options.file_budget_seconds;
         for path in candidates {
             let before = old.get(&path).cloned().flatten();
-            let present = old.contains_key(&path);
             let Some(bytes) = read_regular(&root, &path)? else {
                 if before.is_some() {
                     folder.files.insert(path, (before, None));
@@ -78,7 +77,7 @@ impl Folder {
                 }
             })?;
             if parsed.defs().defs.first().is_some_and(|m| m.partial) {
-                if present {
+                if before.is_some() {
                     folder.held.push(path);
                 } else {
                     folder.broken.push(path);
@@ -122,8 +121,21 @@ fn folder_id(base: &CommitId) -> CommitId {
 }
 
 /// The bytes of the regular file at `path` under `root`, or none when it is not one (a
-/// link, a directory, gone) or is over the size limit.
+/// link, a directory, gone, under a linked directory or another repository) or is over the size limit.
 fn read_regular(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
+    // Every directory above the file must be a real one, and none a repository of its own.
+    let mut dir = root.to_path_buf();
+    let parts: Vec<&str> = path.split('/').collect();
+    for part in &parts[..parts.len() - 1] {
+        dir.push(part);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.is_dir() => {}
+            _ => return Ok(None),
+        }
+        if dir.join(".git").exists() {
+            return Ok(None);
+        }
+    }
     let full = root.join(path);
     let Ok(meta) = std::fs::symlink_metadata(&full) else {
         return Ok(None);

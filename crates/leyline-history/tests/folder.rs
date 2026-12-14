@@ -312,3 +312,47 @@ fn a_linked_working_tree_reads_its_own_folder() {
     assert_eq!(paths(&f), vec!["a.py"]);
     assert!(read(&r, &head).changes().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_directory_is_not_read_through() {
+    let (r, head) = setup();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("b.py"), "def other():\n    return 99\n").unwrap();
+    std::fs::remove_dir_all(r.path().join("pkg")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), r.path().join("pkg")).unwrap();
+    let f = read(&r, &head);
+    let changes = f.changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "pkg/b.py");
+    assert!(changes[0].old.is_some());
+    assert!(changes[0].new.is_none());
+}
+
+#[test]
+fn a_tracked_directory_that_became_a_repository_is_not_entered() {
+    let (r, head) = setup();
+    r.write("pkg/.git/HEAD", "ref: refs/heads/main\n");
+    r.write("pkg/b.py", "def b():\n    return 30\n");
+    let changes = read(&r, &head).changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "pkg/b.py");
+    assert!(changes[0].new.is_none());
+}
+
+#[test]
+fn a_broken_file_whose_head_version_is_over_the_limit_is_not_read() {
+    isolate();
+    let r = TestRepo::new();
+    let mut big = A.to_string();
+    while (big.len() as u64) <= MAX_FILE_BYTES {
+        big.push_str("# padding padding padding padding padding padding\n");
+    }
+    r.write("big.py", big);
+    let id = r.commit("one");
+    let head = Repo::discover(r.path()).unwrap().resolve(&id).unwrap();
+    r.write("big.py", "def one(:\n    return (1\n");
+    let f = read(&r, &head);
+    assert!(f.held.is_empty());
+    assert_eq!(f.broken, vec!["big.py"]);
+}
