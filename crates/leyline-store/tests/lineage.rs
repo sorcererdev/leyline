@@ -764,3 +764,109 @@ fn commit_ord_is_the_processing_position() {
     assert_eq!(store.commit_ord(&c3).unwrap(), Some(1));
     assert_eq!(store.commit_ord(&c2).unwrap(), Some(3));
 }
+
+/// A stored commit and the record of `c`: one state, two events of one lineage and one of
+/// another.
+fn unwritten_fixture(c: &Oid) -> (CommitRecord, CommitRecord) {
+    let before = oid(5, 20);
+    let mut stored = record(&before);
+    stored.parents = vec![];
+    stored.states = vec![FileState {
+        path: "a.x".into(),
+        blob: oid(7, 20),
+        lineages: vec![lid(1)],
+    }];
+    stored.events = vec![event(1, &before, 0, EventKind::Created)];
+    let mut held = record(c);
+    held.parents = vec![before];
+    held.states = vec![FileState {
+        path: "a.x".into(),
+        blob: oid(8, 20),
+        lineages: vec![lid(1), lid(2)],
+    }];
+    held.events = vec![
+        event(1, c, 0, EventKind::BodyChanged),
+        event(2, c, 0, EventKind::Created),
+    ];
+    (stored, held)
+}
+
+#[test]
+fn an_unwritten_commit_reads_as_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = oid(90, 20);
+    let (stored, held) = unwritten_fixture(&c);
+    let mut kept = SqliteStore::open(&dir.path().join("kept.db"), LANGS).unwrap();
+    let mut plain = SqliteStore::open(&dir.path().join("plain.db"), LANGS).unwrap();
+    kept.keep_unwritten(&c);
+    for s in [&mut kept, &mut plain] {
+        s.put_commit(&stored).unwrap();
+        s.put_commit(&held).unwrap();
+        // Putting it again changes nothing.
+        s.put_commit(&held).unwrap();
+    }
+    let other = oid(91, 20);
+    for commit in [&c, &stored.commit, &other] {
+        assert_eq!(
+            kept.has_commit(commit).unwrap(),
+            plain.has_commit(commit).unwrap()
+        );
+        assert_eq!(
+            kept.commit_parents(commit).unwrap(),
+            plain.commit_parents(commit).unwrap()
+        );
+        assert_eq!(
+            kept.file_state(commit, "a.x").unwrap(),
+            plain.file_state(commit, "a.x").unwrap()
+        );
+        assert_eq!(kept.file_state(commit, "b.x").unwrap(), None);
+    }
+    // The position is compared by its order, not its number.
+    for s in [&kept, &plain] {
+        assert!(
+            s.commit_ord(&c).unwrap().unwrap() > s.commit_ord(&stored.commit).unwrap().unwrap()
+        );
+        assert_eq!(s.commit_ord(&other).unwrap(), None);
+    }
+    for (path, blob) in [
+        ("a.x", oid(7, 20)),
+        ("a.x", oid(8, 20)),
+        ("a.x", oid(9, 20)),
+    ] {
+        assert_eq!(
+            kept.states_of(path, &blob).unwrap(),
+            plain.states_of(path, &blob).unwrap()
+        );
+    }
+    for l in 1..=3 {
+        assert_eq!(kept.events(lid(l)).unwrap(), plain.events(lid(l)).unwrap());
+    }
+    assert_eq!(
+        kept.commits_missing_parents().unwrap(),
+        plain.commits_missing_parents().unwrap()
+    );
+    kept.clear_lineages().unwrap();
+    assert!(!kept.has_commit(&c).unwrap());
+    assert_eq!(kept.events(lid(1)).unwrap(), vec![]);
+}
+
+#[test]
+fn an_unwritten_commit_is_not_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = oid(90, 20);
+    let (stored, held) = unwritten_fixture(&c);
+    let path = dir.path().join("kept.db");
+    {
+        let mut kept = SqliteStore::open(&path, LANGS).unwrap();
+        kept.put_commit(&stored).unwrap();
+        kept.keep_unwritten(&c);
+        kept.put_commit(&held).unwrap();
+        assert!(kept.has_commit(&c).unwrap());
+    }
+    let reopened = SqliteStore::open(&path, LANGS).unwrap();
+    assert!(!reopened.has_commit(&c).unwrap());
+    assert!(reopened.has_commit(&stored.commit).unwrap());
+    assert_eq!(reopened.commit_parents(&c).unwrap(), None);
+    assert_eq!(reopened.events(lid(1)).unwrap(), stored.events);
+    assert_eq!(reopened.events(lid(2)).unwrap(), vec![]);
+}

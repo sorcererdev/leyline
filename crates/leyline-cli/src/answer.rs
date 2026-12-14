@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use crate::FolderKeys;
 use crate::render::{NotCoveredJson, clean};
 
 /// What no answer covers, as every answer says it.
@@ -54,6 +55,21 @@ pub struct Answer<T, I = Item> {
     /// status line says so.
     #[serde(skip)]
     pub shallow: bool,
+    /// Only in an answer about the working folder: after every other key. An answer
+    /// with a file held or not read is not complete.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderKeys>,
+    /// Only in the answer of a dependency question about the working folder, after
+    /// `broken`: the definitions edited since HEAD that the answer, from HEAD's half,
+    /// cannot speak for, sorted. An answer with any is not complete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edited: Option<Vec<String>>,
+    /// Only in the answer of a dependency question about the working folder, after
+    /// `edited`: the paths of the files the indexer would be shown that no language
+    /// claims and that differ from HEAD's (changed, new or gone), sorted. An answer with
+    /// any is not complete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs_changed: Option<Vec<String>>,
 }
 
 /// The places the engine did not settle, or the steps it guessed.
@@ -227,6 +243,32 @@ pub fn status_line<T, I>(answer: &Answer<T, I>) -> String {
     if answer.shallow {
         parts.push(SHALLOW.to_string());
     }
+    if let Some(folder) = &answer.folder {
+        let files = |n: usize| if n == 1 { "file" } else { "files" };
+        match folder.held.len() {
+            0 => {}
+            n => parts.push(format!(
+                "{n} {} of the working folder held at HEAD's reading",
+                files(n)
+            )),
+        }
+        match folder.broken.len() {
+            0 => {}
+            n => parts.push(format!("{n} {} of the working folder not read", files(n))),
+        }
+    }
+    match answer.edited.as_ref().map_or(0, Vec::len) {
+        0 => {}
+        1 => parts.push("1 definition of the working folder edited since HEAD".to_string()),
+        n => parts.push(format!(
+            "{n} definitions of the working folder edited since HEAD"
+        )),
+    }
+    match answer.inputs_changed.as_ref().map_or(0, Vec::len) {
+        0 => {}
+        1 => parts.push("1 file shown to the indexer differs from HEAD".to_string()),
+        n => parts.push(format!("{n} files shown to the indexer differ from HEAD")),
+    }
     if answer.complete {
         return match parts.split_first() {
             None => "complete".to_string(),
@@ -289,6 +331,9 @@ mod tests {
             notes: Vec::new(),
             target_not_covered: false,
             shallow: false,
+            folder: None,
+            edited: None,
+            inputs_changed: None,
         }
     }
 
@@ -397,6 +442,33 @@ mod tests {
             "80 names not settled on the way, 60 of them might name the target (--remainder \
              lists those)"
         );
+    }
+
+    /// The edited definitions of an answer about the working folder come after its held
+    /// and broken files.
+    #[test]
+    fn the_edited_definitions() {
+        let mut a = answer(false, 0, 0, 0);
+        a.folder = Some(FolderKeys {
+            base: "0".repeat(40),
+            held: vec!["a.x".to_string()],
+            broken: Vec::new(),
+        });
+        a.edited = Some(vec!["a.x:f".to_string()]);
+        assert_eq!(
+            status_line(&a),
+            "1 file of the working folder held at HEAD's reading; 1 definition of the \
+             working folder edited since HEAD"
+        );
+        a.folder.as_mut().unwrap().held.clear();
+        a.edited = Some(vec!["a.x:f".to_string(), "a.x:g".to_string()]);
+        assert_eq!(
+            status_line(&a),
+            "2 definitions of the working folder edited since HEAD"
+        );
+        a.edited = Some(Vec::new());
+        a.complete = true;
+        assert_eq!(status_line(&a), "complete");
     }
 
     #[test]

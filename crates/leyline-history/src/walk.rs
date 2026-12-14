@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, HashMap};
 
 use crate::repo::{from_gix, to_gix};
-use crate::{CommitId, Error, Repo, git_err};
+use crate::{CommitId, Error, Folder, Repo, git_err};
 
 /// One commit's place in the graph.
 pub struct CommitInfo {
@@ -17,6 +17,18 @@ pub struct CommitInfo {
     pub author_time: i64,
     /// Some parent is absent from the object store (a shallow clone's boundary).
     pub missing_parents: bool,
+}
+
+impl CommitInfo {
+    /// The working folder's place: its only parent is its base, its author time is 0.
+    pub(crate) fn of_folder(folder: &Folder) -> CommitInfo {
+        CommitInfo {
+            id: folder.id.clone(),
+            parents: vec![folder.base.clone()],
+            author_time: 0,
+            missing_parents: false,
+        }
+    }
 }
 
 /// The commit's author time in seconds since the epoch; its committer's when the
@@ -64,7 +76,20 @@ impl Repo {
     /// ready at the same time, the one with the smaller id comes first. A commit whose
     /// author line cannot be parsed is walked all the same (see
     /// [`CommitInfo::author_time`]).
+    ///
+    /// The working folder's id, when it is a tip, is walked as its base and then the
+    /// folder itself last: its only parent is the base, and its author time is 0.
     pub fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
+        if let Some(folder) = self.folder()
+            && tips.contains(&folder.id)
+        {
+            let mut real: Vec<CommitId> =
+                tips.iter().filter(|t| **t != folder.id).cloned().collect();
+            real.push(folder.base.clone());
+            let mut walked = self.walk(&real)?;
+            walked.push(CommitInfo::of_folder(folder));
+            return Ok(walked);
+        }
         let repo = self.local();
         let mut index: HashMap<gix::ObjectId, usize> = HashMap::new();
         let mut infos: Vec<CommitInfo> = Vec::new();

@@ -4,7 +4,7 @@ Every command but `setup` takes `--json`. Output is one object, two-space indent
 a trailing newline. Keys are written in the order shown here. Fields may be added in
 later versions; none will be removed or reordered.
 
-## `leyline defs [PATH] --json`
+## `leyline defs [PATH] [--at REV|WORKTREE] --json`
 
 `PATH`, when given, keeps the definitions in that file or under that directory. It is
 read like a path given to git: relative to the directory the command runs from (the
@@ -89,7 +89,7 @@ The counts are the same whether or not `PATH` narrows the list. Every run also w
 them to stderr in one line:
 `indexed N files (P parsed, C cached); skipped L large, U with non-UTF-8 paths, S symlinks, M submodules, I ignored`.
 
-## `leyline show TARGET [--at REV] [--deps] [--indexer-budget SECONDS] --json`
+## `leyline show TARGET [--at REV|WORKTREE] [--deps] [--indexer-budget SECONDS] --json`
 
 One object: the fields of a `defs` entry in the same order (so `tree` and `size` come
 before `normalized`), then:
@@ -270,7 +270,7 @@ errors-<tree id>.txt beside the dependency file.`
 remembered for the tree of each revision named (see `diff` below), in each language
 with an indexer, whatever was left out, so that the indexer runs again.
 
-## `leyline lineage TARGET [--at REV] [--all] --json`
+## `leyline lineage TARGET [--at REV|WORKTREE] [--all] --json`
 
 `TARGET` is resolved among the definitions at `REV` (default `HEAD`) as for `show`
 (exit code 2 for none or several), after indexing the history reachable from `REV`. The
@@ -351,7 +351,7 @@ Events of one commit come in the order they were recorded. The human output show
 same events, leaving out `references_updated`, `members_changed` and `moved_with_parent`
 unless `--all`; one of those that carries a `guess` is always shown.
 
-## `leyline diff A [B] [--all] [--no-deps] [--indexer-budget SECONDS] --json`
+## `leyline diff A [B|WORKTREE] [--all] [--no-deps] [--indexer-budget SECONDS] --json`
 
 Compares revision `A` with revision `B` (default `HEAD`) after indexing the history
 reachable from both. A revision that does not exist, or that names something other than
@@ -820,7 +820,7 @@ Has no `--json`: it prints what it does, a line at a time, as it does it (see th
 README). It exits 0 when every indexer ended installed, else 1, with the reason on
 stderr.
 
-## `leyline dupes [PATH] [--at REV] [--level LEVEL] --json`
+## `leyline dupes [PATH] [--at REV|WORKTREE] [--level LEVEL] --json`
 
 Indexes the history reachable from `REV` (default `HEAD`), parses the files at it, then
 lists the families of copies at it, as the human report does (see the README): two or
@@ -890,8 +890,9 @@ example, with two of its four families shown:
 
 ## `leyline users TARGET [PATH]`, `leyline uses TARGET`, `leyline reach A B`
 
-Each also takes `[--at REV] [--json] [--all] [--remainder] [--fresh]
-[--indexer-budget SECONDS]`. The three questions answer from the table of every name of
+Each also takes `[--at REV|WORKTREE] [--json] [--all] [--remainder] [--fresh]
+[--indexer-budget SECONDS]` (for `WORKTREE`, see "Dependency questions at the folder"
+under "The working folder"). The three questions answer from the table of every name of
 the revision, each with its place and what it was resolved to, built from the dependency
 half and kept beside it: `users` lists the definitions that use `TARGET`, `uses` those
 `TARGET` uses, and `reach` says whether `A` reaches `B` through the definitions each
@@ -1050,9 +1051,9 @@ file is not covered by the dependency half`. After `complete` the first of these
 parentheses: `complete (21 resolved to other definitions of that name)`. An answer that
 is not complete with every place settled starts with the first of these instead.
 
-## `leyline changed A B [PATH]`, `leyline changes TARGET [--since REV]`, `leyline origin TARGET`, `leyline copies TARGET`
+## `leyline changed [A B|WORKTREE [PATH]]`, `leyline changes TARGET [--since REV] [--at REV|WORKTREE]`, `leyline origin TARGET [--at REV|WORKTREE]`, `leyline copies TARGET [--at REV|WORKTREE]`
 
-`changes`, `origin` and `copies` also take `[--at REV]`, and all four `[--json]`. These
+`changes`, `origin` and `copies` also take `[--at REV|WORKTREE]`, and all four `[--json]`. `changed` with no revision is `changed HEAD WORKTREE`; with one it is an error (exit code 2). These
 are the history questions: each writes the answer in the shape above, from what `diff`,
 `lineage` and `defs` already compute, and none of them asks for the dependency half.
 `changed` lists the definitions that changed between two revisions, and how each
@@ -1206,6 +1207,216 @@ status line is as above: `complete`, or, for `changes` and `origin`, `N steps ar
 guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files not
 read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
 step guessed starts with the first of these.
+
+## The working folder
+
+`WORKTREE`, written where a revision is written, names the working folder: the files as
+they are on disk, read as the commit that would be made on top of HEAD if they were
+committed now. That commit is never stored: nothing is written to git, to the folder or
+to the store's file about it (definitions are cached by the hash of their file's
+content, as for a commit). The staging area is not read. A file git does not track is
+read unless git ignores it; a file that HEAD has is read whatever the ignore rules say.
+The word is exactly `WORKTREE`; a branch or tag of that name is reached by its long name
+(`refs/heads/WORKTREE`). A repository with no working folder (a bare one) and a
+checkout with sparse checkout switched on are errors; a repository with no commits fails
+as it does for `HEAD`.
+
+Where it is accepted, and what the command does there:
+
+- `--at WORKTREE` on `defs`, `dupes`, `show`, `lineage`, `changes`, `origin` and `copies`;
+  and as the second revision of `changed` and `diff`. `changed` with no revision is
+  `changed HEAD WORKTREE`, and its `target` is `HEAD..WORKTREE`.
+- `defs` reads the folder's definitions, and `show` gives the lineage when HEAD's
+  history is stored under the options in force (`null` when it is not, or when it is
+  stored under others): it never indexes history, clears a stored lineage or changes
+  what is stored. `dupes`,
+  `lineage`, `changes`, `origin`, `copies`, `changed` and `diff` index HEAD's history as
+  they do for a commit, then run for the folder the step that processes a commit with
+  one parent (HEAD), in memory.
+- `show` gives no uses and no users at the folder: its `dependency_half` entry has the
+  status `unavailable` and the reason `not asked for the working folder: ask users and
+  uses`, and `--deps` is refused (exit code 1, `leyline: --deps cannot be asked of
+  WORKTREE`).
+- `diff A WORKTREE` answers as with `--no-deps`: it does not look for changes through a
+  dependency, and its text begins with the line `Changes through a dependency are not
+  looked for in the working folder.`. Its lists are those `diff` gives on a commit of
+  the same content with `--no-deps`. In its JSON and text, each language's
+  `dependency_half` entry has the status `skipped` and the reason `not looked for in the
+  working folder`; when `--no-deps` is also given the reason stays `--no-deps was given`.
+- The line `indexed history: N commits (...)` on stderr counts the commits of the
+  repository only: the folder's step is neither counted nor stored.
+- It is refused, exit code 1, with `leyline: WORKTREE can be read with --at, or as the
+  second revision of changed and diff`, as the first revision of `changed` and `diff`,
+  as `--since` of `changes`, and by `index`.
+- `--at WORKTREE` on `users`, `uses` and `reach`: see "Dependency questions at the
+  folder" below.
+
+In every answer about the folder:
+
+- the revision's id, wherever an answer gives one (`commit`, `at`, `from`, `to`, and the
+  `commit` of an event or step), is the word `WORKTREE`;
+- three keys are added after every key the answer has: `base`, HEAD's full id; `held`,
+  the paths of files with a syntax error that HEAD has at the same path, whose
+  definitions are given as HEAD has them and which count as not changed; `broken`, the
+  paths of files with a syntax error that HEAD does not have, which are not read. Both
+  lists are sorted. An answer about a commit has none of the three, and is what it was
+  without the folder;
+- an answer that has `complete` is not complete when `held` or `broken` is not empty;
+  its status line adds, after the parts it has, `N file(s) of the working folder held at
+  HEAD's reading` (`1 file of the working folder held at HEAD's reading`, `3 files of ...`)
+  and `N file(s) of the working folder not read`, each once, held first;
+- in `lineage`, `changes` and `origin`, what the folder did to the definition is the
+  last step: its `commit` is `WORKTREE` and its `time` is `null`. In text, `not
+  committed` stands where the commit and the date stand.
+
+What is read, and how:
+
+- Bytes are read as they are on disk: no line-ending conversion and no filter is applied.
+  On a checkout that converts line endings, every converted file differs from HEAD's in
+  bytes and counts as changed (in formatting only, when nothing else differs).
+- What a commit's listing leaves out is left out the same way: a link is not followed or
+  read, a directory that is another repository is not entered, a file over the size
+  limit counts as absent, a path that is not UTF-8 is not read, and the engine's ignore
+  file applies. `skipped` of `defs` and `files_not_read` (of `changed`, `copies` and
+  `users`) at the folder are those the commit the folder becomes would give: a file the
+  folder grew past the limit, a file replaced by a link, a new link or a new file the
+  ignore file leaves out is counted and named as that commit would count and name it,
+  never reported as removed and nothing more. A path of HEAD's tree with a part that
+  could lead the read out of the folder (`..`, `.`, `.git` in any letter case, or empty)
+  is not read: it counts as gone, is named among the files not read, and is counted under
+  none of the kinds of `skipped`. Only the paths a language claims are looked at again;
+  `skipped` keeps HEAD's counts for the others.
+- Names and ignore rules are git's under the repository's own settings. With
+  `core.precomposeUnicode` on, a name from the disk is taken in its composed form; with
+  `core.ignoreCase` on, a name from the disk that is a path of HEAD but for letter case is
+  that path, spelled as HEAD spells it, and the ignore rules match without regard to
+  letter case. Letter case is folded for ASCII letters only, as git itself does: a rename
+  of `Été.py` to `été.py` on disk shows a second path, at the folder as in `git status`.
+  The excludes file is
+  `core.excludesFile` of the repository's resolved configuration (its own, an included
+  file, the user's or the system's), else git's default place (`git/ignore` under
+  `$XDG_CONFIG_HOME`, else under `$HOME/.config`). Where the file system folds letter
+  case, a rename that changes only letter case is not seen at the folder (the staging
+  area, which would say, is not read). With `core.ignoreCase` on, a path the excludes
+  file matches by letter case alone is left out, even where a `.gitignore` would take it
+  back.
+- Each file is read once; the answer is about what was read.
+
+About files with a syntax error:
+
+- A held file hides every edit in it, the good ones too, until it parses.
+- A file that already has a syntax error at HEAD is held on every edit that leaves one in
+  it, until it is committed.
+- A file renamed and broken in one step has nothing at its new path to hold: it is in
+  `broken`, and the definitions of its old path are reported removed.
+- Wherever the folder is read, one line on stderr is written for each of the two lists
+  that is not empty, naming its paths, so that text output does not hide them:
+  `working folder: held at HEAD's reading (a syntax error): b.py, c.py` and `working
+  folder: not read (a syntax error, and not in HEAD): d.py`. stdout is unchanged.
+
+A definition that is new in the folder has the lineage id `LineageId::derive` makes from
+the folder's made-up id, which is a function of HEAD's id alone, and its address: the same
+from one command to the next while HEAD stands. It is not the id the definition will have
+once committed, because that one is made from the commit's id. A definition that
+continues one of HEAD's has that one's lineage. The same folder gives the same bytes.
+
+### Dependency questions at the folder
+
+`users`, `uses` and `reach` with `--at WORKTREE` are answered from the dependency half of
+HEAD; the indexer is never run on the folder. HEAD's half is had as for `--at HEAD`,
+under the same keys: one stored by a question at HEAD serves a question at the folder,
+and the other way round, and when none is stored the indexer runs on HEAD's tree (its
+line on stderr names HEAD's commit) and what it says is stored as HEAD's. A failure to
+have it names `HEAD`. Like the history questions, they index HEAD's history and run the
+folder's step in memory first, to know which definition at HEAD each definition of the
+folder continues (`changed HEAD WORKTREE` pairs them; a definition in a file that does
+not differ continues the one at its address).
+
+- A target is resolved among the folder's definitions, as at a commit; the question is
+  asked of the definition at HEAD it continues. The `PATH` of `users` is a path of the
+  folder, and the message of a path that matches nothing names `WORKTREE`.
+- Every address of `answer`, `implied`, `chain`, `remainder` (`in`) and `elsewhere` is
+  written as it is in the folder. A definition the folder removed is left out of every
+  list, and the names written inside it count nowhere: a chain that passed through it
+  is not found, and its places are neither in `remainder` nor in `elsewhere`; each
+  definition that used it counts as edited (c below). The line
+  of a place in `remainder` is its line at HEAD; its `files` and `by_directory` count
+  the folder's paths. `files_not_covered` is HEAD's; `files_not_read` of `users` counts
+  the files of the target's language the commit the folder becomes would not read (see
+  "What is read, and how" above), under the `PATH` as they are in the folder.
+- A definition of the folder **counts as edited** when any of these holds:
+  - a. `changed HEAD WORKTREE` gives it as `added`, `body_changed` or
+    `identifiers_changed`, or it is in a file listed in `held`. Having its references
+    updated alone does not make it edited by this;
+  - b. it is in another file than the definition at HEAD it continues, since its names
+    are bound by the file it is in;
+  - c. at HEAD it used a definition that the folder removed;
+  - d. at HEAD it used a definition whose address differs in the folder (renamed or
+    moved), unless that definition stayed in its file and the names it writes in the
+    folder include that definition's new own name;
+  - e. it is inside a definition that counts as edited by a, c or d, since the text of
+    a container binds names for what it holds: the module for every definition of the
+    file, a class for its methods, and so on down.
+
+  "Used at HEAD" is what HEAD's table gives: a name the definition writes that resolved
+  to the other one, or whose candidates were all turned away, which counts as a use of
+  each of them. The names a definition writes in the folder are the name leaves the
+  dependency half reads at a commit: those inside an interpolated string and those of an
+  import statement included. Names that cannot be had for a definition count, for d, as
+  not holding the new name.
+- After `broken`, the key `edited` lists, sorted and without ordinals, the definitions
+  the answer cannot speak for:
+  - `users X`: those counting as edited that were users of `X` at HEAD (in `answer` or
+    `implied`); those counting as edited whose names in the folder include `X`'s
+    own name, as it is at HEAD or in the folder, or a text the commit's own question
+    looks for (`X`'s own name, its container's when `X` is an implied member such as a
+    constructor, and every text joined to them through an import alias of any file), or
+    a name under which an occurrence of
+    any file resolved to `X` at HEAD, with the names an import alias of any file pairs
+    with those or with the own name, at any remove (a re-export under another name
+    counts); and, when `X`'s own name in the
+    folder differs from HEAD's, every definition, counting as edited or not, that was no
+    user of `X` at HEAD and whose names include the new name, but for one whose
+    references alone were updated (the diff gives it as `references_updated`, moved or
+    not) and that wrote no name of that text at HEAD. Of a held file, every definition
+    counts when the file's bytes on disk hold one of those names as a whole word (no
+    character that, by Unicode's rule, continues an identifier just before or after it);
+    a file whose bytes hold none of them as a whole word is not looked into, and
+    names that cannot be had count as writing the name. With a `PATH`, only those
+    under it.
+  - `uses X`: `X` and the definitions inside it, those that count as edited.
+  - `reach A B`: for a `yes`, those counting as edited on the chain, its ends included;
+    for a `no`, those counting as edited among those reached from `A`, and `B` itself
+    when its address in the folder differs from HEAD's. In both, each definition on the
+    chain or reached, and `A`, stands with the folder's definitions inside it: one that
+    counts as edited inside them is listed too, added ones included (a method added to
+    a class, a function added to a module).
+  - A target new in the folder, which has no definition at HEAD: the answer is empty
+    (for `reach`, `no`, with `reached` as the search from `A` gives it when `A` is at
+    HEAD, else 0), and the target is in `edited`.
+- After `edited`, the key `inputs_changed` lists, sorted, the paths of the files the
+  indexer would be shown (the `export` globs of the language's `deps.toml`, for each
+  language with a table at HEAD) that no language claims, a stub beside a source file
+  for one, whose file in the folder differs from HEAD's: changed, new or gone. They are
+  read under the same rules as every other file of the folder and compared by the hash
+  of their bytes; none is parsed. It is empty when none differs. The commit's half
+  would resolve names through them, which HEAD's half cannot say.
+- `complete` is false when `edited`, `inputs_changed`, `held` or `broken` is not empty,
+  and otherwise is what HEAD's half gives. `notes` ends with `answered from the
+  dependency half of HEAD`.
+- In text, the status line adds, after the parts about `held` and `broken`, `N
+  definition(s) of the working folder edited since HEAD` (`1 definition of the working
+  folder edited since HEAD`, `2 definitions of ...`) when `edited` is not empty, then
+  `N file(s) shown to the indexer differ from HEAD` (`1 file shown to the indexer
+  differs from HEAD`, `2 files shown to the indexer differ from HEAD`) when
+  `inputs_changed` is not empty.
+- An answer about a commit has no `edited` and no `inputs_changed`, and the other
+  commands' answers about the folder have neither.
+- On a `yes`, the chain given is HEAD's: when the folder adds a definition under a name
+  a member of the chain already wrote, the commit might choose another chain.
+- A name that resolves differently after an edit while the text that writes it is
+  unchanged (a definition of the same name added elsewhere) is not seen: the note says
+  the answer is from HEAD's half.
 
 ## Hash input
 

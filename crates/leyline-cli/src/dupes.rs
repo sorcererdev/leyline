@@ -94,16 +94,17 @@ fn gather_failure(e: GatherError, env: &Env) -> Failure {
 }
 
 pub fn run(
-    env: &Env,
+    env: &mut Env,
     path: Option<&str>,
     at: &str,
     level: LevelArg,
     as_json: bool,
 ) -> Result<String, Failure> {
     let wanted = path.map(|p| repo_path(env, p)).transpose()?;
-    let commit = env.repo.resolve(at)?;
+    let commit = env.resolve(at)?;
+    let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, &[at.to_string()])?;
+    index_revs(env, &mut store, std::slice::from_ref(&commit))?;
     let defs = definitions(&env.repo, &store, &commit, &env.options, ALIKE_RUN)
         .map_err(|e| gather_failure(e, env))?;
     // The path of each file is the address of its module, its first definition.
@@ -163,9 +164,10 @@ pub fn run(
             lines_repeated: s.lines_repeated,
         };
         return Ok(json(&DupesJson {
-            commit: commit.0.to_hex(),
+            commit: env.shown(&commit),
             code: section(&code),
             tests: section(&tests),
+            folder: env.folder_keys(),
         })?);
     }
     let mut out = String::new();

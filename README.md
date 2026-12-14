@@ -429,13 +429,35 @@ language).
 
 ```console
 $ leyline changed HEAD~1 HEAD src/billing
+indexed history: 3 commits (3 processed, 0 already done), 14 events
 body_changed  src/billing/commands.py:cancel_invoice
 moved  src/billing/util.py:format_amount (was src/billing/util.py:fmt)
 complete
 $ leyline origin cancel_invoice
+indexed history: 3 commits (0 processed, 3 already done), 0 events
 2026-01-01  0c1f9a2b3d4e  created at src/invoices/service.py:void_invoice
 2026-01-03  7a8b9c0d1e2f  moved to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)
 2026-01-03  7a8b9c0d1e2f  renamed to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)
+complete
+```
+
+The working folder is asked about under the revision `WORKTREE`, as the commit it would
+become if committed now; nothing is written to git or to the folder. `leyline changed`
+with no revision is `leyline changed HEAD WORKTREE`: what has been edited and not yet
+committed. A definition renamed, moved or edited there keeps its lineage, and `lineage`,
+`changes` and `origin` end with that step, shown as `not committed`. A file that does not
+parse is held as HEAD has it, or is not read when HEAD has no file there, and the answer
+says so and is not complete. `WORKTREE` is accepted by `--at` of `defs`, `show`, `lineage`,
+`dupes`, `changes`, `origin` and `copies`, and as the second revision of `changed` and
+`diff` (which, there, does not look for changes through a dependency). `users`, `uses` and
+`reach` take `--at WORKTREE` too: they answer from HEAD's dependency half, never running
+the indexer on the folder, and list under `edited` the definitions edited since that the
+answer cannot speak for. `docs/json.md` says what each command does with it.
+
+```console
+$ leyline changed
+indexed history: 1 commits (1 processed, 0 already done), 2 events
+moved  src/billing/commands.py:void_invoice (was src/billing/commands.py:cancel_invoice)
 complete
 ```
 

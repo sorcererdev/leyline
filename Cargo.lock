@@ -1761,6 +1761,7 @@ dependencies = [
  "sorcerer-leyline-testkit",
  "tempfile",
  "toml",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -1805,12 +1806,14 @@ dependencies = [
  "blake3",
  "gix",
  "ignore",
+ "libc",
  "rayon",
  "sorcerer-leyline-lang",
  "sorcerer-leyline-store",
  "sorcerer-leyline-testkit",
  "tempfile",
  "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]

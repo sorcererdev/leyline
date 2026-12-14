@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use sorcerer_leyline_history::{HistorySummary, index_history};
+use sorcerer_leyline_history::{CommitId, HistorySummary, index_history};
 use sorcerer_leyline_store::SqliteStore;
 
 use crate::deps::{
@@ -11,17 +11,14 @@ use crate::deps::{
 use crate::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
 use crate::{Env, Failure};
 
-/// Indexes the history reachable from `revs`, and says what it did on stderr.
+/// Indexes the history reachable from `tips`, and says what it did on stderr. When the
+/// working folder is among them, its step is run in memory after HEAD's history.
 pub fn index_revs(
     env: &Env,
     store: &mut SqliteStore,
-    revs: &[String],
+    tips: &[CommitId],
 ) -> Result<HistorySummary, Failure> {
-    let tips = revs
-        .iter()
-        .map(|r| env.repo.resolve(r))
-        .collect::<Result<Vec<_>, _>>()?;
-    let s = index_history(&env.repo, store, &tips, &env.options)?;
+    let s = index_history(&env.repo, store, tips, &env.options)?;
     if s.rebuilt {
         eprintln!(
             "leyline: the history is deeper than when it was indexed (a shallow clone was \
@@ -50,7 +47,7 @@ pub fn index_revs(
 /// and the history indexed stays. The text of each revision begins with the notes of
 /// the files its halves do not cover.
 pub fn run(
-    env: &Env,
+    env: &mut Env,
     revs: &[String],
     as_json: bool,
     deps: Option<&DepsArgs>,
@@ -61,8 +58,15 @@ pub fn run(
     } else {
         revs.to_vec()
     };
+    for rev in &revs {
+        Env::refuse_worktree(rev)?;
+    }
+    let tips = revs
+        .iter()
+        .map(|r| env.resolve(r))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut store = env.open_store()?;
-    let s = index_revs(env, &mut store, &revs)?;
+    let s = index_revs(env, &mut store, &tips)?;
     let halves = match deps {
         Some(args) => Some(halves(env, &revs, args, retry)?),
         None => None,

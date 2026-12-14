@@ -92,6 +92,8 @@ impl From<rusqlite::Error> for StoreError {
 
 pub struct SqliteStore {
     pub(crate) conn: Connection,
+    /// The one commit whose record is held in memory and never written.
+    pub(crate) unwritten: Option<crate::sqlite_lineage::Unwritten>,
 }
 
 impl SqliteStore {
@@ -125,7 +127,10 @@ impl SqliteStore {
         enable_wal(&conn)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         init(&mut conn, languages)?;
-        Ok(SqliteStore { conn })
+        Ok(SqliteStore {
+            conn,
+            unwritten: None,
+        })
     }
 }
 

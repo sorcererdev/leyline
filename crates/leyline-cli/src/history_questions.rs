@@ -15,10 +15,11 @@ use crate::answer::{Answer, Elsewhere, Item, NOT_COVERED, Remainder, lines, stat
 use crate::defs::{repo_path, within};
 use crate::index::index_revs;
 use crate::lineage::{
-    copy_source, date, event_address, from_address, guess_suffix, times, timestamp, tracked,
+    NOT_COMMITTED, copy_source, date, event_address, from_address, guess_suffix, stamp, times,
+    tracked,
 };
 use crate::render::{clean, json};
-use crate::{Env, Failure};
+use crate::{Env, Failure, FolderKeys};
 
 /// The notes of `changed`.
 const CHANGED_NOTES: [&str; 4] = [
@@ -50,6 +51,7 @@ const COPIES_NOTE: &str =
 /// The answer of a history question, with nothing elsewhere, implied or not covered.
 #[allow(clippy::too_many_arguments)]
 fn answer<T, I>(
+    env: &Env,
     question: &'static str,
     target: String,
     at: &CommitId,
@@ -60,12 +62,16 @@ fn answer<T, I>(
     shallow: bool,
     notes: Vec<String>,
 ) -> Answer<T, I> {
+    let folder = env.folder_keys();
     Answer {
         question,
         target,
-        at: at.0.to_hex(),
+        at: env.shown(at),
         answer,
-        complete: remainder.count == 0 && files_not_read == 0 && !shallow,
+        complete: remainder.count == 0
+            && files_not_read == 0
+            && !shallow
+            && folder.as_ref().is_none_or(FolderKeys::whole),
         remainder,
         elsewhere: Elsewhere::none(),
         implied: Vec::new(),
@@ -76,6 +82,9 @@ fn answer<T, I>(
         notes,
         target_not_covered: false,
         shallow,
+        folder,
+        edited: None,
+        inputs_changed: None,
     }
 }
 
@@ -197,21 +206,23 @@ fn changed_items(
 
 /// `leyline changed A B [PATH]`.
 pub fn changed(
-    env: &Env,
+    env: &mut Env,
     a: &str,
     b: &str,
     path: Option<&str>,
     as_json: bool,
 ) -> Result<String, Failure> {
+    Env::refuse_worktree(a)?;
     // The root is as no path.
     let under = path
         .map(|p| repo_path(env, p))
         .transpose()?
         .filter(|u| !u.is_empty());
-    let from = env.repo.resolve(a)?;
-    let to = env.repo.resolve(b)?;
+    let from = env.resolve(a)?;
+    let to = env.resolve(b)?;
+    let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, &[a.to_string(), b.to_string()])?;
+    index_revs(env, &mut store, &[from.clone(), to.clone()])?;
     let inside = |file: &str| under.as_deref().is_none_or(|u| within(file, u));
     let (files_a, files_b) = (
         language_files(&env.repo, &from, &env.options)?,
@@ -285,6 +296,7 @@ pub fn changed(
         body.push_str("-\n");
     }
     let answer = answer::<_, Item>(
+        env,
         "changed",
         target,
         &to,
@@ -304,17 +316,17 @@ pub fn changed(
 #[derive(Serialize, Clone)]
 struct Step {
     commit: String,
-    time: String,
+    time: Option<String>,
     kind: &'static str,
     address: String,
     from: Option<String>,
     guess: Option<f64>,
 }
 
-fn step(e: &Event, times: &BTreeMap<Oid, i64>) -> Step {
+fn step(env: &Env, e: &Event, times: &BTreeMap<Oid, i64>) -> Step {
     Step {
-        commit: e.commit.to_hex(),
-        time: timestamp(times[&e.commit]),
+        commit: env.shown_oid(&e.commit),
+        time: stamp(env, &e.commit, times[&e.commit]),
         kind: e.kind.as_str(),
         address: event_address(e),
         from: from_address(e),
@@ -340,12 +352,15 @@ struct Lineage {
 
 /// The [`Lineage`] of the definition `target` names at `at`, resolved as `lineage`
 /// resolves it, once the history reachable from `at` and each of `also` is indexed.
-fn lineage_of(env: &Env, target: &str, at: &str, also: &[&str]) -> Result<Lineage, Failure> {
-    let commit = env.repo.resolve(at)?;
+fn lineage_of(env: &mut Env, target: &str, at: &str, also: &[&str]) -> Result<Lineage, Failure> {
+    let commit = env.resolve(at)?;
+    let mut tips = vec![commit.clone()];
+    for rev in also {
+        tips.push(env.resolve(rev)?);
+    }
+    let env = &*env;
     let mut store = env.open_store()?;
-    let mut revs = vec![at.to_string()];
-    revs.extend(also.iter().map(|r| r.to_string()));
-    let summary = index_revs(env, &mut store, &revs)?;
+    let summary = index_revs(env, &mut store, &tips)?;
     let (defs, lineages, i) = tracked(env, &store, &commit, target)?;
     let events = events_at(&env.repo, &store, lineages[i], &commit)?;
     let times = times(&store, &events)?;
@@ -376,7 +391,7 @@ fn by_commit(events: &[Event]) -> Vec<(&Oid, Vec<&Event>)> {
 #[derive(Serialize, Clone)]
 struct CommitItem {
     commit: String,
-    time: String,
+    time: Option<String>,
     /// The kinds of its events, in the order recorded.
     kinds: Vec<&'static str>,
     /// Where the definition is after the commit.
@@ -387,21 +402,29 @@ struct CommitItem {
     guess: Option<f64>,
 }
 
-/// `{date}  {12 hex}  ` of a commit.
-fn dated(seconds: i64, commit: &str) -> String {
-    format!("{}  {}  ", date(seconds), &commit[..12.min(commit.len())])
+/// `{date}  {12 hex}  ` of a commit; `not committed  ` for the working folder.
+fn dated(env: &Env, seconds: i64, commit: &Oid) -> String {
+    if env.is_folder(commit) {
+        return format!("{NOT_COMMITTED}  ");
+    }
+    let hex = commit.to_hex();
+    format!("{}  {}  ", date(seconds), &hex[..12.min(hex.len())])
 }
 
 /// `leyline changes TARGET [--since REV] [--at REV]`.
 pub fn changes(
-    env: &Env,
+    env: &mut Env,
     target: &str,
     since: Option<&str>,
     at: &str,
     as_json: bool,
 ) -> Result<String, Failure> {
+    if let Some(rev) = since {
+        Env::refuse_worktree(rev)?;
+    }
     let also: Vec<&str> = since.into_iter().collect();
     let l = lineage_of(env, target, at, &also)?;
+    let env = &*env;
     // The commits with an event of the lineage at `--since`, left out.
     let before: BTreeSet<Oid> = match since {
         Some(rev) => {
@@ -420,8 +443,8 @@ pub fn changes(
             continue;
         }
         let item = CommitItem {
-            commit: c.to_hex(),
-            time: timestamp(l.times[c]),
+            commit: env.shown_oid(c),
+            time: stamp(env, c, l.times[c]),
             kinds: of.iter().map(|e| e.kind.as_str()).collect(),
             address: of.last().map(|e| event_address(e)).unwrap_or_default(),
             from: of.iter().find_map(|e| from_address(e)),
@@ -429,7 +452,7 @@ pub fn changes(
         };
         body.push_str(&format!(
             "{}{}{}\n",
-            dated(l.times[c], &item.commit),
+            dated(env, l.times[c], c),
             item.kinds.join(", "),
             guess_suffix(item.guess)
         ));
@@ -452,6 +475,7 @@ pub fn changes(
         notes.push(SHALLOW_NOTE.to_string());
     }
     let answer = answer(
+        env,
         "changes",
         l.here,
         &l.commit,
@@ -470,7 +494,7 @@ pub fn changes(
 struct Origin {
     address: String,
     commit: String,
-    time: String,
+    time: Option<String>,
     kind: &'static str,
     /// For a copy, where the definition it was copied from was then.
     copied_from: Option<String>,
@@ -479,8 +503,8 @@ struct Origin {
 }
 
 /// One line of text for `s`: what it did, where to, and where from.
-fn step_line(s: &Step, seconds: i64) -> String {
-    let mut line = format!("{}{} to {}", dated(seconds, &s.commit), s.kind, s.address);
+fn step_line(env: &Env, s: &Step, commit: &Oid, seconds: i64) -> String {
+    let mut line = format!("{}{} to {}", dated(env, seconds, commit), s.kind, s.address);
     if let Some(from) = &s.from {
         line.push_str(&format!(" (was {from})"));
     }
@@ -489,8 +513,9 @@ fn step_line(s: &Step, seconds: i64) -> String {
 }
 
 /// `leyline origin TARGET [--at REV]`.
-pub fn origin(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
+pub fn origin(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
     let l = lineage_of(env, target, at, &[])?;
+    let env = &*env;
     let Some((first, rest)) = l.events.split_first() else {
         return Err(Failure::error(format!(
             "no event is recorded for {}",
@@ -510,18 +535,18 @@ pub fn origin(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
     let moves: Vec<(&Event, Step)> = rest
         .iter()
         .filter(moved)
-        .map(|e| (e, step(e, &l.times)))
+        .map(|e| (e, step(env, e, &l.times)))
         .collect();
     let guessed: Vec<Step> = l
         .events
         .iter()
         .filter(|e| e.guess.is_some())
-        .map(|e| step(e, &l.times))
+        .map(|e| step(env, e, &l.times))
         .collect();
 
     let mut head = format!(
         "{}{} at {}",
-        dated(l.times[&first.commit], &first.commit.to_hex()),
+        dated(env, l.times[&first.commit], &first.commit),
         match first.kind {
             EventKind::Created => "created",
             kind => kind.as_str(),
@@ -534,7 +559,10 @@ pub fn origin(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
     head.push_str(&guess_suffix(first.guess));
     let mut body = format!("{}\n", clean(&head));
     for (e, s) in &moves {
-        body.push_str(&format!("{}\n", clean(&step_line(s, l.times[&e.commit]))));
+        body.push_str(&format!(
+            "{}\n",
+            clean(&step_line(env, s, &e.commit, l.times[&e.commit]))
+        ));
     }
     let mut notes = Vec::new();
     if l.shallow {
@@ -542,13 +570,14 @@ pub fn origin(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
     }
     let origin = Origin {
         address: event_address(first),
-        commit: first.commit.to_hex(),
-        time: timestamp(l.times[&first.commit]),
+        commit: env.shown_oid(&first.commit),
+        time: stamp(env, &first.commit, l.times[&first.commit]),
         kind: first.kind.as_str(),
         copied_from,
         moves: moves.into_iter().map(|(_, s)| s).collect(),
     };
     let answer = answer(
+        env,
         "origin",
         l.here,
         &l.commit,
@@ -565,10 +594,11 @@ pub fn origin(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
 // ---- copies ----
 
 /// `leyline copies TARGET [--at REV]`.
-pub fn copies(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
-    let commit = env.repo.resolve(at)?;
+pub fn copies(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
+    let commit = env.resolve(at)?;
+    let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, &[at.to_string()])?;
+    index_revs(env, &mut store, std::slice::from_ref(&commit))?;
     let (defs, _, i) = tracked(env, &store, &commit, target)?;
     let shape = defs[i].def.shape;
     let mut found: Vec<String> = defs
@@ -587,6 +617,7 @@ pub fn copies(env: &Env, target: &str, at: &str, as_json: bool) -> Result<String
         .count() as u32;
     let body = lines(&found);
     let answer = answer::<_, Item>(
+        env,
         "copies",
         address(&defs[i].path, &defs[i].def.name),
         &commit,

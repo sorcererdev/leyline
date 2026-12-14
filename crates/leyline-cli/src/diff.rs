@@ -128,6 +128,14 @@ fn through_section(out: &mut String, t: &Through, all: bool) {
 const WITHOUT_LINE: &str =
     "Without the dependency half (--no-deps): changes through a dependency are not looked for.\n";
 
+/// Why the dependency half is skipped in a diff that has the working folder as its second
+/// end, when `--no-deps` was not given.
+const NOT_LOOKED_FOR: &str = "not looked for in the working folder";
+
+/// The first line of a diff that has the working folder as its second end.
+const FOLDER_LINE: &str =
+    "Changes through a dependency are not looked for in the working folder.\n";
+
 /// The diff in text, begun by `first`: [`WITHOUT_LINE`] under `--no-deps`, else the
 /// notes of the files not covered, if any.
 fn human(
@@ -497,34 +505,47 @@ fn through_json(t: Through) -> ThroughJson {
 /// dependency, an overlay that changes none of those lists. A half that is needed and
 /// cannot be had fails the diff, which then writes nothing on stdout.
 pub fn run(
-    env: &Env,
+    env: &mut Env,
     a: &str,
     b: &str,
     all: bool,
     as_json: bool,
     deps: Option<&DepsArgs>,
 ) -> Result<String, Failure> {
-    let from = env.repo.resolve(a)?;
-    let to = env.repo.resolve(b)?;
+    Env::refuse_worktree(a)?;
+    let from = env.resolve(a)?;
+    let to = env.resolve(b)?;
+    let env = &*env;
+    // The dependency half is not asked of the working folder: it answers as `--no-deps`.
+    let at_folder = env.repo.folder().is_some();
+    // Whether the dependency half was not asked by the folder, not by `--no-deps`.
+    let not_asked_here = at_folder && deps.is_some();
+    let deps = if at_folder { None } else { deps };
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, &[a.to_string(), b.to_string()])?;
+    index_revs(env, &mut store, &[from.clone(), to.clone()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
     let ends = ends(env, (&from, a), (&to, b), &d, deps)?;
-    let languages: Vec<DepLanguageJson> = ends
+    let mut languages: Vec<DepLanguageJson> = ends
         .iter()
         .map(|(language, both)| diff_language_json(language, both))
         .collect();
+    if not_asked_here {
+        for entry in languages.iter_mut().filter(|e| e.status == "skipped") {
+            entry.reason = Some(NOT_LOOKED_FOR.to_string());
+        }
+    }
     let through = through(&ends, &d);
     if !as_json {
         let first = match deps {
+            None if at_folder => FOLDER_LINE.to_string(),
             None => WITHOUT_LINE.to_string(),
             Some(_) => notes(&ends, a, b),
         };
         return Ok(human(&d, all, &first, &languages, through.as_ref()));
     }
     Ok(json(&DiffJson {
-        from: from.0.to_hex(),
-        to: to.0.to_hex(),
+        from: env.shown(&from),
+        to: env.shown(&to),
         added: d.added,
         removed: d.removed,
         changed: d
@@ -568,5 +589,6 @@ pub fn run(
         formatting_only_files: d.formatting_only_files,
         dependency_half: DepsHalfJson { languages },
         through_dependency: through.map(through_json),
+        folder: env.folder_keys(),
     })?)
 }
