@@ -429,10 +429,12 @@ language).
 
 ```console
 $ leyline changed HEAD~1 HEAD src/billing
+indexed history: 3 commits (3 processed, 0 already done), 14 events
 body_changed  src/billing/commands.py:cancel_invoice
 moved  src/billing/util.py:format_amount (was src/billing/util.py:fmt)
 complete
 $ leyline origin cancel_invoice
+indexed history: 3 commits (0 processed, 3 already done), 0 events
 2026-01-01  0c1f9a2b3d4e  created at src/invoices/service.py:void_invoice
 2026-01-03  7a8b9c0d1e2f  moved to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)
 2026-01-03  7a8b9c0d1e2f  renamed to src/billing/commands.py:cancel_invoice (was src/invoices/service.py:void_invoice)

@@ -1269,6 +1269,49 @@ In every answer about the folder:
   last step: its `commit` is `WORKTREE` and its `time` is `null`. In text, `not
   committed` stands where the commit and the date stand.
 
+What is read, and how:
+
+- Bytes are read as they are on disk: no line-ending conversion and no filter is applied.
+  On a checkout that converts line endings, every converted file differs from HEAD's in
+  bytes and counts as changed (in formatting only, when nothing else differs).
+- What a commit's listing leaves out is left out the same way: a link is not followed or
+  read, a directory that is another repository is not entered, a file over the size
+  limit counts as absent, a path that is not UTF-8 is not read, and the engine's ignore
+  file applies. `skipped` of `defs` and `files_not_read` (of `changed`, `copies` and
+  `users`) at the folder are those the commit the folder becomes would give: a file the
+  folder grew past the limit, a file replaced by a link, a new link or a new file the
+  ignore file leaves out is counted and named as that commit would count and name it,
+  never reported as removed and nothing more. A path of HEAD's tree with a part that
+  could lead the read out of the folder (`..`, `.`, `.git` in any letter case, or empty)
+  is not read: it counts as gone, is named among the files not read, and is counted under
+  none of the kinds of `skipped`. Only the paths a language claims are looked at again;
+  `skipped` keeps HEAD's counts for the others.
+- Names and ignore rules are git's under the repository's own settings. With
+  `core.precomposeUnicode` on, a name from the disk is taken in its composed form; with
+  `core.ignoreCase` on, a name from the disk that is a path of HEAD but for letter case is
+  that path, spelled as HEAD spells it, and the ignore rules match without regard to
+  letter case. So one file on disk is one path. The excludes file is
+  `core.excludesFile` of the repository's resolved configuration (its own, an included
+  file, the user's or the system's), else git's default place (`git/ignore` under
+  `$XDG_CONFIG_HOME`, else under `$HOME/.config`). Where the file system folds letter
+  case, a rename that changes only letter case is not seen at the folder (the staging
+  area, which would say, is not read). With `core.ignoreCase` on, the excludes file
+  leaves out what it matches without regard to letter case even where a `.gitignore`
+  takes it back.
+- Each file is read once; the answer is about what was read.
+
+About files with a syntax error:
+
+- A held file hides every edit in it, the good ones too, until it parses.
+- A file that already has a syntax error at HEAD is held on every edit that leaves one in
+  it, until it is committed.
+- A file renamed and broken in one step has nothing at its new path to hold: it is in
+  `broken`, and the definitions of its old path are reported removed.
+- Wherever the folder is read, one line on stderr is written for each of the two lists
+  that is not empty, naming its paths, so that text output does not hide them:
+  `working folder: held at HEAD's reading (a syntax error): b.py, c.py` and `working
+  folder: not read (a syntax error, and not in HEAD): d.py`. stdout is unchanged.
+
 A definition that is new in the folder has the lineage id `LineageId::derive` makes from
 the folder's made-up id, which is a function of HEAD's id alone, and its address: the same
 from one command to the next while HEAD stands. It is not the id the definition will have
@@ -1296,7 +1339,9 @@ not differ continues the one at its address).
   is not found, and its places are neither in `remainder` nor in `elsewhere`; each
   definition that used it counts as edited (c below). The line
   of a place in `remainder` is its line at HEAD; its `files` and `by_directory` count
-  the folder's paths. `files_not_covered` and `files_not_read` are HEAD's.
+  the folder's paths. `files_not_covered` is HEAD's; `files_not_read` of `users` counts
+  the files of the target's language the commit the folder becomes would not read (see
+  "What is read, and how" above), under the `PATH` as they are in the folder.
 - A definition of the folder **counts as edited** when any of these holds:
   - a. `changed HEAD WORKTREE` gives it as `added`, `body_changed` or
     `identifiers_changed`, or it is in a file listed in `held`. Having its references
@@ -1305,7 +1350,7 @@ not differ continues the one at its address).
     are bound by the file it is in;
   - c. at HEAD it used a definition that the folder removed;
   - d. at HEAD it used a definition whose address differs in the folder (renamed or
-    moved), unless that definition stayed in its file and its own identifiers in the
+    moved), unless that definition stayed in its file and the names it writes in the
     folder include that definition's new own name;
   - e. it is inside a definition that counts as edited by a, c or d, since the text of
     a container binds names for what it holds: the module for every definition of the
@@ -1313,39 +1358,58 @@ not differ continues the one at its address).
 
   "Used at HEAD" is what HEAD's table gives: a name the definition writes that resolved
   to the other one, or whose candidates were all turned away, which counts as a use of
-  each of them. Identifiers that cannot be had for a definition count, for d, as not
-  holding the new name.
+  each of them. The names a definition writes in the folder are the name leaves the
+  dependency half reads at a commit: those inside an interpolated string and those of an
+  import statement included. Names that cannot be had for a definition count, for d, as
+  not holding the new name.
 - After `broken`, the key `edited` lists, sorted and without ordinals, the definitions
   the answer cannot speak for:
   - `users X`: those counting as edited that were users of `X` at HEAD (in `answer` or
-    `implied`); those counting as edited whose identifiers in the folder include `X`'s
-    own name, as it is at HEAD or in the folder, or a name under which an occurrence of
+    `implied`); those counting as edited whose names in the folder include `X`'s
+    own name, as it is at HEAD or in the folder, or a text the commit's own question
+    looks for (`X`'s own name, its container's when `X` is an implied member such as a
+    constructor, and every text joined to them through an import alias of any file), or
+    a name under which an occurrence of
     any file resolved to `X` at HEAD, with the names an import alias of any file pairs
     with those or with the own name, at any remove (a re-export under another name
     counts); and, when `X`'s own name in the
     folder differs from HEAD's, every definition, counting as edited or not, that was no
-    user of `X` at HEAD and whose identifiers include the new name, but for one whose
+    user of `X` at HEAD and whose names include the new name, but for one whose
     references alone were updated (the diff gives it as `references_updated`, moved or
     not) and that wrote no name of that text at HEAD. Of a held file, every definition
     counts when the file's bytes on disk hold one of those names as a whole word (no
     character that, by Unicode's rule, continues an identifier just before or after it);
     a file whose bytes hold none of them as a whole word is not looked into, and
-    identifiers that cannot be had count as writing the name. With a `PATH`, only those
+    names that cannot be had count as writing the name. With a `PATH`, only those
     under it.
   - `uses X`: `X` and the definitions inside it, those that count as edited.
   - `reach A B`: for a `yes`, those counting as edited on the chain, its ends included;
     for a `no`, those counting as edited among those reached from `A`, and `B` itself
-    when its address in the folder differs from HEAD's.
+    when its address in the folder differs from HEAD's. In both, each definition on the
+    chain or reached, and `A`, stands with the folder's definitions inside it: one that
+    counts as edited inside them is listed too, added ones included (a method added to
+    a class, a function added to a module).
   - A target new in the folder, which has no definition at HEAD: the answer is empty
     (for `reach`, `no`, with `reached` as the search from `A` gives it when `A` is at
     HEAD, else 0), and the target is in `edited`.
-- `complete` is false when `edited`, `held` or `broken` is not empty, and otherwise is
-  what HEAD's half gives. `notes` ends with `answered from the dependency half of HEAD`.
+- After `edited`, the key `inputs_changed` lists, sorted, the paths of the files the
+  indexer would be shown (the `export` globs of the language's `deps.toml`, for each
+  language with a table at HEAD) that no language claims, a stub beside a source file
+  for one, whose file in the folder differs from HEAD's: changed, new or gone. They are
+  read under the same rules as every other file of the folder and compared by the hash
+  of their bytes; none is parsed. It is empty when none differs. The commit's half
+  would resolve names through them, which HEAD's half cannot say.
+- `complete` is false when `edited`, `inputs_changed`, `held` or `broken` is not empty,
+  and otherwise is what HEAD's half gives. `notes` ends with `answered from the
+  dependency half of HEAD`.
 - In text, the status line adds, after the parts about `held` and `broken`, `N
   definition(s) of the working folder edited since HEAD` (`1 definition of the working
-  folder edited since HEAD`, `2 definitions of ...`) when `edited` is not empty.
-- An answer about a commit has no `edited`, and the history questions' answers about the
-  folder have none either.
+  folder edited since HEAD`, `2 definitions of ...`) when `edited` is not empty, then
+  `N file(s) shown to the indexer differ from HEAD` (`1 file shown to the indexer
+  differs from HEAD`, `2 files shown to the indexer differ from HEAD`) when
+  `inputs_changed` is not empty.
+- An answer about a commit has no `edited` and no `inputs_changed`, and the other
+  commands' answers about the folder have neither.
 - On a `yes`, the chain given is HEAD's: when the folder adds a definition under a name
   a member of the chain already wrote, the commit might choose another chain.
 - A name that resolves differently after an edit while the text that writes it is
