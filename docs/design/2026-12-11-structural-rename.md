@@ -296,6 +296,35 @@ leaves nothing else there.
 7. **Commits are untouched.** Every expected file is unchanged, and the four histories
    indexed from nothing give the events they gave before.
 
+## Amended in the build
+
+Found on real code while task 4 was built, 14 December 2026. Ruled by the builder's
+controller, not yet the owner's.
+
+- **Decision 2, a second source of edits: names the engine itself settled on the
+  target.** The index says nothing at a name such as `httpx.Client` in a test, where
+  `httpx/__init__.py` holds `from ._client import *`. The engine resolves it itself by
+  looking the name up in what the module's top level binds (the star re-exports
+  design, 6.2), and `users` lists that test as a user. Taking edits from the index's
+  occurrences alone left every such use unchanged, in no list, and unseen by both
+  checks: on httpx, renaming `Client` gave 8 places and none of the 127 tests that use
+  it. Such a name, when its bytes are the old name, is now an edit. A name the index
+  gives the target at and the engine turns away is not an edit; `users` lists it among
+  the places not settled.
+- **Decision 6, the second check also compares what the engine concludes.** After the
+  indexer has run on the edited tree, the engine derives that tree's graph as it
+  derives a commit's, and every name of every definition must refer to what it
+  referred to at HEAD: the same definitions, carried through the edits. A name that
+  refers elsewhere, to more, to fewer or to nothing fails the check.
+- What this costs: the command writes at places the indexer did not settle, on the
+  engine's own rule. What it would cost to reverse: the edits of the first item are one
+  source in one function; without them a rename of a name used through a star import
+  must list those uses or be refused.
+- **A target whose own file the indexer did not read is refused**, naming the file.
+- **An edit is only ever a whole identifier of the parsed file**, or a whole entry the
+  export query captured: a range from the index that falls inside a longer name is
+  dropped, and listed (decision 8) with the other places not updated.
+
 ## Left to the builder
 
 - How the edited tree is given to the read-back (the folder is built from disk today)

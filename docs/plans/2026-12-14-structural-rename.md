@@ -234,6 +234,73 @@ The rules, each from the design's decisions 1, 2, 4 and 5:
 
 ---
 
+### Task 4b: Names the engine itself settled on the target
+
+Added in the build, after task 4. The design (decision 2) takes edits from the index's
+occurrences. On real code that leaves out a whole class of references: a name the
+index says nothing at, which the engine resolves itself by looking the name up in what
+a module's top level binds, star imports included (`docs/design/2026-11-17-star-reexports.md`,
+6.2; counted in `DefNames::recovered`). `tests/x.py` writing `httpx.Client`, where
+`httpx/__init__.py` holds `from ._client import *`, is one. `users` lists such a test
+as a user; `rename --dry-run` as built in task 4 gives it no edit, it is in no list,
+and neither check would see it.
+
+**Files:**
+- Modify: `crates/leyline-cli/src/rename/edits.rs`, `crates/leyline-cli/src/rename.rs`
+- Test: `crates/leyline-cli/tests/rename.rs`
+
+**Interfaces:**
+- Consumes: the graph of HEAD's tree that `deps_at` gives (`TreeDeps::graph`:
+  `Graph::defs`, each definition's `DefNames { written, hidden, hidden_at, turned_away, .. }`,
+  `Use::Defs(Vec<DefId>)`), task 4's `Edit`, `EditKind`, `edits`.
+- Produces: `EditKind` gains no variant: such an edit is a `Use`. `edits` gives them
+  with the rest, sorted and without overlap as before.
+
+Rules:
+
+- **A name the engine settled on the target is an edit.** For every definition of the
+  tree, every name of it (written or hidden) whose `Use` is `Defs` holding a definition
+  of the target, and whose bytes are the old name, is an edit of kind `Use`, unless the
+  index rule of task 4 already gives an edit at that range. The single place that
+  asserts "these bytes are the old name" covers these too.
+- **A name the engine turned away is not an edit.** Where the index gives the target at
+  a range but the engine's graph has that name as turned away (`DefNames::turned_away`
+  holding that range) or otherwise not as `Defs` holding the target, the range is not
+  an edit: the engine does not count it a use, `users` already lists it among the
+  places not settled, and task 6 will list it. This applies to names inside
+  definitions that the graph covers; the index rule stays as built for what the graph
+  does not cover: the target's own names, an occurrence that defines, the names of
+  import statements (`Use::Binds`), the alias rule, export entries.
+- Nothing else of task 4 changes: the refusals, the JSON keys and their order, the
+  statuses. The refusal for a file that differs from HEAD applies to a file that holds
+  one of these edits as to any other.
+
+- [ ] **Step 1: Write the failing tests**, through the one helper every test uses:
+  - `a_name_the_engine_settled_through_a_star_import_is_an_edit`: `pkg/_a.py` defines
+    `f` and has `f` in its export list; `pkg/__init__.py` holds `from ._a import *`;
+    `tests/test_a.py` holds `import pkg` and a function that calls `pkg.f()`. The index
+    has no occurrence at that `f` (as the real indexer has none). The edits hold the
+    place in `tests/test_a.py`, under the test function's address, beside the own name
+    and the export entry.
+  - `a_bare_name_brought_by_a_star_import_is_an_edit`: a module holds `from pkg._a
+    import *` and calls `f()`; the index says that `f` is a module's symbol or nothing,
+    as the second kind of 6.2 has it; the place is an edit.
+  - `a_name_the_engine_turned_away_is_not_an_edit`: the index gives the target at a
+    name the engine turns away (build the case from one of the existing tests of
+    `turned_away` in `crates/leyline-deps/tests/`); it is not among the edits.
+  - `a_name_settled_on_the_target_and_another_definition_is_an_edit`: the engine's
+    lookup gives the target and a definition of another address under the same text;
+    the place is an edit (the second check, in task 7, is what refuses such a rename
+    when the edit changes what the name refers to). Say in the report what the dry run
+    gives for it.
+  - `the_same_request_gives_the_same_bytes` still passes with such edits present
+    (extend its tree).
+- [ ] **Step 2: Run; expect** the first two to fail: the places are missing.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run the suite. Commit.**
+
+---
+
 ### Task 5: Methods: the family
 
 **Files:**
@@ -300,6 +367,49 @@ In text each list is headed by its count and given whole.
 
 ---
 
+### Task 7a: The engine's reading of an edited tree
+
+Added in the build, with task 4b. The second check must compare not only what the
+indexer says but what the engine makes of it, since some edits are at names the engine
+settled itself.
+
+**Files:**
+- Modify: `crates/leyline-deps/src/tree.rs`, `lib.rs`
+- Test: `crates/leyline-deps/tests/tree.rs`
+
+**Interfaces:**
+- Consumes: task 2's `positions_edited`, and the private `derive` that makes a commit's
+  graph from its positions.
+- Produces, in place of `positions_edited` (same arguments, same rules: one run,
+  nothing stored, nothing remembered, its own directories, removed afterwards):
+
+```rust
+/// What the indexer says of a commit's tree with edits laid over, and the graph the
+/// engine derives from it as it derives a commit's.
+pub struct Edited { pub positions: Positions, pub graph: Graph }
+pub fn edited_tree<D: DepsStore>(repo: &Repo, deps: &mut D, dir: &Path, commit: &CommitId,
+    language: &'static Language, options: &Options, ask: &Ask,
+    edits: &BTreeMap<String, Vec<u8>>, left_out: &[NotCovered])
+    -> Result<Result<Edited, Unavailable>, Error>;
+```
+
+The graph is derived by the code that derives a commit's, from the same files of the
+language: the edited bytes for an edited path, the commit's for every other. If the
+store argument is not needed, leave it out. Nothing is written to the dependency file.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `the_graph_of_an_edited_tree_is_that_of_the_commit_it_would_be`: a commit, edits to
+    two files, and a second real commit that holds the edited text, given the same
+    index; `edited_tree(...).graph` equals `deps_at` of the second commit's graph, and
+    differs from the first commit's.
+  - `no_edits_give_the_commits_graph`.
+  - Task 2's five tests pass against `edited_tree`.
+- [ ] **Step 2: Run; expect** `edited_tree` not found.
+- [ ] **Step 3: Implement.** `positions_edited` goes; nothing else calls it.
+- [ ] **Step 4: Run the suite. Commit.**
+
+---
+
 ### Task 7: The two checks
 
 **Files:**
@@ -308,7 +418,7 @@ In text each list is headed by its count and given whole.
 - Test: `crates/leyline-cli/tests/rename.rs`
 
 **Interfaces:**
-- Consumes: `sorcerer_leyline_history::{match_commit, Side, SideFile, Origin, EventDraft}`, `EventKind`, `positions_edited`, task 4's `Edit`.
+- Consumes: `sorcerer_leyline_history::{match_commit, Side, SideFile, Origin, EventDraft}`, `EventKind`, `edited_tree` and `Edited` (task 7a), task 4's `Edit`.
 - Produces:
 
 ```rust
@@ -333,7 +443,9 @@ A failed check is status 1; the message says which check and names each place as
 
 For each file with an `Export` edit, `captured` on the edited file must give the entries of HEAD's with the edited ones replaced.
 
-**Indexed again.** `positions_edited` with the edits applied and `left_out` the files HEAD's run was not shown. HEAD's positions are carried through the edits: a range before an edit of its file stays, one after it moves by the difference of the names' lengths for each edit before it, an edited range takes the new name's length; places inside `What::Defined` and `Implements` likewise. The check passes when the carried positions equal the edited tree's: `files`, `definitions`, `implements` and `off_leaf`, with `What::Local` equal to any `What::Local`. An `Unavailable` from the run fails the check with its reason.
+**Indexed again.** `edited_tree` (task 7a) with the edits applied and `left_out` the files HEAD's run was not shown. HEAD's positions are carried through the edits: a range before an edit of its file stays, one after it moves by the difference of the names' lengths for each edit before it, an edited range takes the new name's length; places inside `What::Defined` and `Implements` likewise. The check passes when the carried positions equal the edited tree's: `files`, `definitions`, `implements` and `off_leaf`, with `What::Local` equal to any `What::Local`. An `Unavailable` from the run fails the check with its reason.
+
+**Resolved again** (added in the build, part of the second check). The graph of the edited tree against HEAD's (`deps_at`). Definitions are paired by file and by index within the file, which the read-back has shown to be the same on both sides. For each pair, every name (written and hidden) of HEAD's definition, its range carried through the edits, is a name of the edited definition at that range with the same `Use`: `Defs` holding the pairs of the same definitions, compared as sets; `Local` a local, whatever its number; `Outside` the same text; `Text`, `Unresolved` and `Binds` the same. `turned_away` and `module_symbols` are the same under the pairing and the carrying, and no name is added. A difference fails the second check, naming up to ten places with what each name referred to before and after.
 
 - [ ] **Step 1: Write the failing tests.** Each gives the edited tree its index with `History::fake_edited`:
   - `a_clean_rename_passes_both`: the index of the edited tree is HEAD's carried through.
@@ -347,6 +459,10 @@ For each file with an `Export` edit, `captured` on the edited file must give the
   - `an_export_edit_reads_as_changed_and_passes`.
   - `a_class_is_renamed_with_its_members_carried`.
   - `a_recursive_function_passes`.
+  - `a_name_the_engine_settled_is_checked_again`: task 4b's star-import tree; the rename passes, and the edit in the test file is among those written into the edited tree.
+  - `a_name_that_refers_elsewhere_after_the_edit_fails`: a name the engine settled on the target and on a definition of another address; after the edit it refers to the target alone; the second check fails, naming the place.
+  - `the_new_name_already_written_after_a_module_fails`: a file writes `pkg.NEW` at HEAD, unresolved; after the edit the engine settles it on the target; the second check fails.
+  - `a_new_name_that_does_not_parse_fails`: the new name is a word the language keeps for itself (`class`); a check fails and nothing would be written.
   - `a_failed_check_names_its_places`, status 1.
 - [ ] **Step 2: Run; expect** no `checks` key.
 - [ ] **Step 3: Implement.** If the matcher reports an event these rules do not foresee for a rename that is right, stop and report it; do not widen the rules.
