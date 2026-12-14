@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, HashMap};
 
 use crate::repo::{from_gix, to_gix};
-use crate::{CommitId, Error, Repo, git_err};
+use crate::{CommitId, Error, Folder, Repo, git_err};
 
 /// One commit's place in the graph.
 pub struct CommitInfo {
@@ -17,6 +17,18 @@ pub struct CommitInfo {
     pub author_time: i64,
     /// Some parent is absent from the object store (a shallow clone's boundary).
     pub missing_parents: bool,
+}
+
+impl CommitInfo {
+    /// The working folder's place: its only parent is its base, its author time is 0.
+    pub(crate) fn of_folder(folder: &Folder) -> CommitInfo {
+        CommitInfo {
+            id: folder.id.clone(),
+            parents: vec![folder.base.clone()],
+            author_time: 0,
+            missing_parents: false,
+        }
+    }
 }
 
 /// The commit's author time in seconds since the epoch; its committer's when the
@@ -47,9 +59,6 @@ fn author_time(commit: &gix::Commit) -> i64 {
 impl Repo {
     /// Whether the commit is in the object store with every one of its parents.
     pub(crate) fn has_all_parents(&self, commit: &CommitId) -> Result<bool, Error> {
-        if let Some(folder) = self.folder_of(commit) {
-            return self.has_all_parents(&folder.base);
-        }
         let repo = self.local();
         let id = to_gix(&commit.0)?;
         if !repo.has_object(id) {
@@ -78,12 +87,7 @@ impl Repo {
                 tips.iter().filter(|t| **t != folder.id).cloned().collect();
             real.push(folder.base.clone());
             let mut walked = self.walk(&real)?;
-            walked.push(CommitInfo {
-                id: folder.id.clone(),
-                parents: vec![folder.base.clone()],
-                author_time: 0,
-                missing_parents: false,
-            });
+            walked.push(CommitInfo::of_folder(folder));
             return Ok(walked);
         }
         let repo = self.local();

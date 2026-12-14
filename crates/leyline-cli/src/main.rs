@@ -461,6 +461,26 @@ impl Env {
         let head = self.repo.resolve("HEAD")?;
         let folder = Folder::read(&self.repo, &head, &self.options)?;
         let id = folder.id.clone();
+        // What text output would not say: one line for each list that is not empty.
+        let named = |paths: &[String]| {
+            paths
+                .iter()
+                .map(|p| render::clean(p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if !folder.held.is_empty() {
+            eprintln!(
+                "working folder: held at HEAD's reading (a syntax error): {}",
+                named(&folder.held)
+            );
+        }
+        if !folder.broken.is_empty() {
+            eprintln!(
+                "working folder: not read (a syntax error, and not in HEAD): {}",
+                named(&folder.broken)
+            );
+        }
         self.repo.set_folder(folder);
         Ok(id)
     }

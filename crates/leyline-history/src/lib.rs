@@ -70,6 +70,10 @@ pub enum Error {
         "WORKTREE cannot be read with sparse checkout on: the files git left out would read as deleted"
     )]
     SparseCheckout,
+    #[error(
+        "the store would write the working folder's record: it must be told to keep it unwritten"
+    )]
+    FolderNotKept,
 }
 
 /// How a tree is indexed.

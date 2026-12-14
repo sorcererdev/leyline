@@ -212,6 +212,10 @@ pub(crate) fn delete_lineages(tx: &Transaction) -> Result<(), StoreError> {
 }
 
 impl LineageStore for SqliteStore {
+    fn keeps_unwritten(&self, commit: &Oid) -> bool {
+        self.unwritten.as_ref().is_some_and(|u| &u.commit == commit)
+    }
+
     fn begin_lineages(&mut self, params: &[u8; 32]) -> Result<(), StoreError> {
         let mut dropped = false;
         let tx = Transaction::new(&mut self.conn, TransactionBehavior::Immediate)?;

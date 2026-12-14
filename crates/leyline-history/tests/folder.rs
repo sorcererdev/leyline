@@ -608,3 +608,36 @@ fn ignore_rules_follow_core_ignorecase() {
     r.git(&["config", "core.ignorecase", "false"]);
     assert_eq!(paths(&read(&r, &head)), vec!["generated/x.py"]);
 }
+
+#[test]
+fn changes_from_a_commit_before_the_base_are_those_of_the_commit_the_folder_becomes() {
+    let (r, c0) = setup();
+    let mut big = A.to_string();
+    while (big.len() as u64) <= MAX_FILE_BYTES {
+        big.push_str("# padding padding padding padding padding padding\n");
+    }
+    r.write("big.py", big);
+    r.write("pkg/b.py", "def b():\n    return 30\n");
+    r.commit("two");
+    let repo = Repo::discover(r.path()).unwrap();
+    let c1 = repo.resolve("HEAD").unwrap();
+    // The folder edits a file, adds one and removes one.
+    r.write("a.py", "def one():\n    return 10\n");
+    r.write("new.py", "n = 1\n");
+    r.remove("pkg/b.py");
+    let folder = Folder::read(&repo, &c1, &Options::default()).unwrap();
+    let fid = folder.id.clone();
+    let with = Repo::discover(r.path()).unwrap().with_folder(folder);
+    let from_folder = with.changed_paths(Some(&c0), &fid).unwrap();
+    r.commit("three");
+    let c2 = repo.resolve("HEAD").unwrap();
+    let languages = |changes: Vec<Change>| -> Vec<Change> {
+        changes
+            .into_iter()
+            .filter(|c| c.path.ends_with(".py"))
+            .collect()
+    };
+    let committed = languages(repo.changed_paths(Some(&c0), &c2).unwrap());
+    assert_eq!(from_folder, committed);
+    assert!(from_folder.iter().any(|c| c.path == "big.py"));
+}

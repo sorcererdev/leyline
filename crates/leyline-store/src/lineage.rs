@@ -140,6 +140,12 @@ pub trait LineageStore {
         Ok(None)
     }
     fn has_commit(&self, commit: &Oid) -> Result<bool, StoreError>;
+    /// Whether the record of `commit` is kept in memory and never written. A store that
+    /// cannot keep one answers no.
+    fn keeps_unwritten(&self, commit: &Oid) -> bool {
+        let _ = commit;
+        false
+    }
     /// Writes the record in one transaction. Writing a commit that is present is a no-op.
     fn put_commit(&mut self, record: &CommitRecord) -> Result<(), StoreError>;
     fn commit_parents(&self, commit: &Oid) -> Result<Option<(Vec<Oid>, i64)>, StoreError>;

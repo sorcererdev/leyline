@@ -115,13 +115,23 @@ fn lineage_params(options: &Options) -> [u8; 32] {
 /// Commits are processed one at a time in walk order, each written in one transaction,
 /// so a run that fails or is interrupted keeps the commits it finished and the next run
 /// resumes after them. A file that takes longer than the budget to analyse fails the
-/// run with `Error::OverBudget`, and the commit it is in is not written.
+/// run with `Error::OverBudget`, and the commit it is in is not written. With the working
+/// folder among `tips`, a store not told to keep its record unwritten is refused with
+/// `Error::FolderNotKept` before anything is done.
 pub fn index_history<S: Store + LineageStore>(
     repo: &Repo,
     store: &mut S,
     tips: &[CommitId],
     options: &Options,
 ) -> Result<HistorySummary, Error> {
+    // The folder's record is never written: a store not told to keep it is refused
+    // before anything is done.
+    if let Some(folder) = repo.folder()
+        && tips.contains(&folder.id)
+        && !store.keeps_unwritten(&folder.id.0)
+    {
+        return Err(Error::FolderNotKept);
+    }
     store.begin_lineages(&lineage_params(options))?;
     // A commit processed while a parent was missing counted as creating all it holds.
     // Once its parents are all present, what the store holds for it, and for every
@@ -174,8 +184,8 @@ pub fn index_history<S: Store + LineageStore>(
 }
 
 /// Runs, for the working folder attached to `repo`, the one step that processes it as
-/// a commit on top of its base, and holds the record (the store must keep it
-/// unwritten). It does so only when the base's record is stored under the parameters
+/// a commit on top of its base, and holds the record (a store not told to keep it
+/// unwritten is refused with `Error::FolderNotKept`). It does so only when the base's record is stored under the parameters
 /// of `options`; then it reads the store and writes nothing but definitions cached by
 /// content. It never clears a lineage, changes the recorded parameters, walks history
 /// or puts a commit into the file. Says whether the folder's record is now held.
@@ -187,6 +197,9 @@ pub fn index_folder_step<S: Store + LineageStore>(
     let Some(folder) = repo.folder() else {
         return Ok(false);
     };
+    if !store.keeps_unwritten(&folder.id.0) {
+        return Err(Error::FolderNotKept);
+    }
     if store.has_commit(&folder.id.0)? {
         return Ok(true);
     }
@@ -195,12 +208,7 @@ pub fn index_folder_step<S: Store + LineageStore>(
     {
         return Ok(false);
     }
-    let info = CommitInfo {
-        id: folder.id.clone(),
-        parents: vec![folder.base.clone()],
-        author_time: 0,
-        missing_parents: false,
-    };
+    let info = CommitInfo::of_folder(folder);
     let mut graph = lookup::Graph::default();
     let done = commit::process(repo, &*store, &mut graph, &info, options)?;
     count_parses(done.parses);

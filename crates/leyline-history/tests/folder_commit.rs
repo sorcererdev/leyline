@@ -351,3 +351,29 @@ fn the_folder_step_alone_runs_only_on_a_stored_base_under_the_same_parameters() 
     assert!(c.has_commit(&w.c0.0).unwrap());
     assert!(c.recorded_params().unwrap().is_some());
 }
+
+#[test]
+fn a_store_not_told_to_keep_the_folder_is_refused() {
+    let w = world();
+    folder_on_c1(&w);
+    let (repo, fid) = with_folder(&w);
+    let options = Options::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir, "s.db");
+    let tips = [w.c0.clone(), fid.clone()];
+    let refused = index_history(&repo, &mut store, &tips, &options);
+    assert!(refused.is_err(), "the folder was indexed");
+    assert!(!store.has_commit(&fid.0).unwrap());
+    // Nothing of the folder in the file, whatever was done before the refusal.
+    drop(store);
+    let store = open(&dir, "s.db");
+    assert!(!store.has_commit(&fid.0).unwrap());
+    // The step alone, with the base indexed, is refused too.
+    let mut store = open(&dir, "s.db");
+    index_history(&repo, &mut store, std::slice::from_ref(&w.c0), &options).unwrap();
+    assert!(index_folder_step(&repo, &mut store, &options).is_err());
+    assert!(!store.has_commit(&fid.0).unwrap());
+    // Told, it is held.
+    store.keep_unwritten(&fid.0);
+    assert!(index_folder_step(&repo, &mut store, &options).unwrap());
+}

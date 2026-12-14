@@ -836,3 +836,74 @@ fn a_name_differing_in_case_is_the_path_git_has() {
     // A rename in letter case alone is not seen where the file system folds case.
     answers_as_head(&w);
 }
+
+#[test]
+fn held_and_broken_files_are_named_on_stderr() {
+    let w = world();
+    w.r.write(
+        "a.py",
+        format!("{RENAME_ME}\n\ndef edit_me(a, b):\n    return (a + b\n\n\n{KEEP}"),
+    );
+    w.r.write("z.py", "def broken(:\n    return (1\n");
+    let held = "working folder: held at HEAD's reading (a syntax error): a.py\n";
+    let broken = "working folder: not read (a syntax error, and not in HEAD): z.py\n";
+    for args in [
+        &["diff", "HEAD", "WORKTREE"][..],
+        &["defs", "--at", "WORKTREE"],
+    ] {
+        let out = w.run(args);
+        assert!(out.stderr.contains(held), "{args:?}: {}", out.stderr);
+        assert!(out.stderr.contains(broken), "{args:?}: {}", out.stderr);
+        assert!(!out.stdout.contains("working folder:"), "{args:?}");
+    }
+    // A clean folder says nothing of the kind.
+    let w = world();
+    let out = w.run(&["defs", "--at", "WORKTREE"]);
+    assert!(!out.stderr.contains("working folder:"), "{}", out.stderr);
+}
+
+#[test]
+fn a_revision_two_commits_back_against_the_folder_is_as_against_the_commit() {
+    let w = world();
+    w.r.write("c.py", format!("{COPYABLE}\n\n{KEEP}"));
+    w.r.commit("three");
+    w.edit_the_folder();
+    let changed = w.json(&["changed", "HEAD~2", "WORKTREE"]);
+    let diff = w.json(&["diff", "HEAD~2", "WORKTREE"]);
+    let changes = w.json(&[
+        "changes",
+        "a.py:edit_me",
+        "--since",
+        "HEAD~2",
+        "--at",
+        "WORKTREE",
+    ]);
+    assert!(!items(&changed).is_empty());
+    w.r.commit("four");
+    let committed = w.json(&["changed", "HEAD~3", "HEAD"]);
+    assert_eq!(items(&changed), items(&committed));
+    let committed_diff = w.json(&["diff", "HEAD~3", "HEAD", "--no-deps"]);
+    for list in [
+        "added",
+        "removed",
+        "changed",
+        "reordered",
+        "moved",
+        "references_updated",
+        "formatting_only_files",
+    ] {
+        assert_eq!(diff[list], committed_diff[list], "{list}");
+    }
+    let committed_changes = w.json(&["changes", "a.py:edit_me", "--since", "HEAD~3"]);
+    let steps = |v: &Value| -> Vec<(Value, Value)> {
+        v["answer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s["kind"].clone(), s["address"].clone()))
+            .collect()
+    };
+    assert_eq!(steps(&changes), steps(&committed_changes), "{changes}");
+    let last = changes["answer"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["commit"], "WORKTREE");
+}
