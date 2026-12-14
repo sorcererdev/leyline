@@ -55,20 +55,53 @@ called = { prefix = "__", suffix = "__" }
 # A query whose capture `entry` is the content of each string that is an element of a
 # list or tuple assigned, or added with `+=`, to `__all__` by a statement at the top of
 # the module: the entries of its export list. A list built any other way (`__all__ +
-# other`, `.append`) is not read.
+# other`, `.append`) is not read. A string is an entry only when its whole content is one
+# plain piece: a prefix (f, b, r, u), an escape, an interpolation and two adjacent
+# literals each make it no entry, so that no entry is ever part of a string.
 exports = '''
 (module
-  [
-    (expression_statement
-      (assignment
-        left: (identifier) @list
-        right: [(list (string (string_content) @entry)) (tuple (string (string_content) @entry))]))
-    (expression_statement
-      (augmented_assignment
-        left: (identifier) @list
-        right: [(list (string (string_content) @entry)) (tuple (string (string_content) @entry))]))
-  ]
-  (#eq? @list "__all__"))
+  (expression_statement
+    (assignment
+      left: (identifier) @list
+      right: (list
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
+
+(module
+  (expression_statement
+    (assignment
+      left: (identifier) @list
+      right: (tuple
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
+
+(module
+  (expression_statement
+    (augmented_assignment
+      left: (identifier) @list
+      right: (list
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
+
+(module
+  (expression_statement
+    (augmented_assignment
+      left: (identifier) @list
+      right: (tuple
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
 '''
 
 # Programs the indexer runs by name, found like the indexer. The program's

@@ -990,10 +990,35 @@ fn export_entries_are_found() {
     let ranges = parsed.captured(query, "entry").unwrap();
     let entries: Vec<&str> = ranges.iter().map(|r| &src[r.clone()]).collect();
     assert_eq!(entries, ["a", "b", "c"]);
+    // Each range lies inside the quotes.
+    for r in &ranges {
+        assert_eq!(src.as_bytes()[r.start - 1], b'"');
+        assert_eq!(src.as_bytes()[r.end], b'"');
+    }
     // A query that does not compile for the grammar is refused when checked.
     assert!(python().check_query("(no_such_node) @entry").is_err());
     // A budget already spent is over budget.
     let mut late = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
     late.set_budget(Budget::seconds(0.0));
     assert!(late.captured(query, "entry").is_err());
+}
+
+/// The entries the Python data file finds in `src`.
+fn entries_of(src: &str) -> Vec<String> {
+    let query = config_of(python())
+        .unwrap()
+        .exports
+        .as_deref()
+        .expect("python gives exports");
+    let parsed = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let ranges = parsed.captured(query, "entry").unwrap();
+    ranges.iter().map(|r| src[r.clone()].to_string()).collect()
+}
+
+#[test]
+fn an_entry_is_one_plain_string() {
+    // An escape, an f-string, bytes and two adjacent literals are no entry; a plain
+    // string beside them still is, in a list and in a tuple, assigned and added.
+    let src = "__all__ = [\"a\\x62\", f\"b\", b\"c\", \"d\" \"e\", \"ok\"]\n__all__ += (\"a\\x62\", \"two\")\n__all__ += [\'single\', \"\"\"triple\"\"\"]\n";
+    assert_eq!(entries_of(src), ["ok", "two", "single", "triple"]);
 }

@@ -150,11 +150,10 @@ pub struct Graph {
     pub recovered_uses: Vec<Vec<DefId>>,
     /// Each definition by address.
     by_address: BTreeMap<String, DefId>,
-    /// What the top level of each file binds each text to ([`crate::top_level_binding`]),
-    /// by the file's path and the text, so that the order of the files given does not
-    /// show; only the texts it binds
-    /// to some definition. Empty when the graph was built only for its module references.
-    pub(crate) bound: BTreeMap<(String, String), Vec<DefId>>,
+    /// What the top level of each module binds, as the build read it, with no answer
+    /// remembered: [`crate::top_level_binding`] asks it. Its size is that of what each
+    /// module's own top level binds.
+    pub(crate) exports: Exports,
 }
 
 /// What the language's data says the graph needs.
@@ -373,16 +372,6 @@ fn build<'a>(
         );
     }
     exports.seal();
-    let mut bound = BTreeMap::new();
-    if refs.is_none() {
-        for &f in &order {
-            for (text, ids) in exports.bindings(first[files[f].path]) {
-                if let Ok(text) = String::from_utf8(text.to_vec()) {
-                    bound.insert((files[f].path.to_string(), text), ids);
-                }
-            }
-        }
-    }
     let mut names = Vec::with_capacity(defs.len());
     let mut recovered_uses = Vec::with_capacity(defs.len());
     let mut on_no_name = Vec::new();
@@ -476,6 +465,7 @@ fn build<'a>(
         uses.push(to.into_iter().collect());
         outside.push(out.into_iter().collect());
     }
+    exports.forget();
     let by_address = defs
         .iter()
         .enumerate()
@@ -497,7 +487,7 @@ fn build<'a>(
         recovered,
         recovered_bare,
         recovered_uses,
-        bound,
+        exports,
     })
 }
 
@@ -679,7 +669,7 @@ fn classify<'a>(
     file: &FileContext<'_, 'a>,
     owner: Owner,
     targets: &Targets,
-    exports: &mut Exports<'a>,
+    exports: &mut Exports,
     decided: &mut BTreeMap<(usize, usize), Option<DefId>>,
 ) -> (DefNames, Vec<DefId>) {
     let mut out = DefNames {

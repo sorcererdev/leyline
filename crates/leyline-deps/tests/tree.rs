@@ -2505,6 +2505,13 @@ fn a_top_level_binding_follows_imports_and_stars() {
             "pkg/twice.py",
             "def g():\n    return 0\n\n\nfrom .m import g\n",
         ),
+        ("pkg/chain1.py", "from .chain2 import *\n"),
+        ("pkg/chain2.py", "from .chain3 import *\n"),
+        ("pkg/chain3.py", "def deep():\n    return 3\n"),
+        (
+            "pkg/shadow.py",
+            "from .m import *\n\n\ndef f():\n    return 9\n",
+        ),
     ];
     let index = FakeIndex::new(python(), tree)
         .refer(At("pkg/imp.py", "f", 1), "pkg/m.py:f")
@@ -2533,6 +2540,12 @@ fn a_top_level_binding_follows_imports_and_stars() {
     assert_eq!(addresses("pkg/star.py", "g"), ["pkg/m.py:g"]);
     // A name bound twice: the later binding, the import, gives it.
     assert_eq!(addresses("pkg/twice.py", "g"), ["pkg/m.py:g"]);
+    // A name a chain of star imports brings.
+    assert_eq!(addresses("pkg/chain1.py", "deep"), ["pkg/chain3.py:deep"]);
+    assert_eq!(addresses("pkg/chain2.py", "deep"), ["pkg/chain3.py:deep"]);
+    // A star-imported name the module then defines itself is its own.
+    assert_eq!(addresses("pkg/shadow.py", "f"), ["pkg/shadow.py:f"]);
+    assert_eq!(addresses("pkg/shadow.py", "g"), ["pkg/m.py:g"]);
     // A name not bound.
     assert!(addresses("pkg/own.py", "f").is_empty());
     assert!(addresses("pkg/imp.py", "g").is_empty());
