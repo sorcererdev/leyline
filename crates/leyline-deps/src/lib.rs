@@ -19,8 +19,8 @@ mod through;
 mod tree;
 
 pub use config::{
-    Affixes, DepsConfig, FailurePattern, Helper, Sample, SetupConfig, WriteFile, config_of,
-    setup_of,
+    Affixes, DepsConfig, FailurePattern, Helper, RenameKinds, Sample, SetupConfig, WriteFile,
+    config_of, setup_of,
 };
 pub use exports::top_level_binding;
 pub use graph::{

@@ -17,14 +17,6 @@ use sorcerer_leyline_lang::{
 use super::family::{self, Base};
 use crate::render::clean;
 
-/// The kinds of definition a rename takes, as the tags name them.
-const RENAMED: [&str; 4] = ["function", "class", "constant", METHOD];
-/// The kind of a method when the tags give it one of its own.
-const METHOD: &str = "method";
-/// The kind a method has when the tags give it none of its own: it is a function whose
-/// container is of a container kind.
-const FUNCTION: &str = "function";
-
 /// A range of a file of the tree, by the file's index in its files.
 type InFile = (usize, Range<usize>);
 
@@ -87,11 +79,12 @@ pub enum Refusal {
     Stub { stub: String, path: String },
     /// The indexer did not read the target's file, for `why`.
     NotCovered { path: String, why: String },
-    /// Files that hold an edit differ from HEAD in the working folder, or are missing
-    /// from it; each list sorted.
+    /// Files that hold an edit differ from HEAD in the working folder, are missing from
+    /// it, or are symbolic links or reached through one; each list sorted.
     Folder {
         differ: Vec<String>,
         missing: Vec<String>,
+        links: Vec<String>,
     },
     /// The new name is the own name of `other`, in the container of `beside`, the
     /// target or a member of its family.
@@ -197,7 +190,11 @@ impl Refusal {
                 clean(path),
                 clean(why)
             ),
-            Refusal::Folder { differ, missing } => {
+            Refusal::Folder {
+                differ,
+                missing,
+                links,
+            } => {
                 let mut lines = Vec::new();
                 if !differ.is_empty() {
                     lines.push(format!(
@@ -209,6 +206,13 @@ impl Refusal {
                     lines.push(format!(
                         "these files to be edited are missing from the working folder: {}",
                         listed(missing)
+                    ));
+                }
+                if !links.is_empty() {
+                    lines.push(format!(
+                        "these files to be edited are symbolic links, or are reached \
+                         through one, in the working folder: {}",
+                        listed(links)
                     ));
                 }
                 lines.join("\n")
@@ -242,7 +246,11 @@ impl Refusal {
                 second.end
             ),
         };
-        format!("leyline: {text}")
+        // A refusal of several lines prefixes each, as every other message does.
+        text.lines()
+            .map(|line| format!("leyline: {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -384,15 +392,27 @@ impl<'a> Tree<'a> {
             .find(|c| c.alias.is_some() && c.range == *range)
     }
 
-    /// Whether the definition at `index` of the file `file` is a method: of the kind of
-    /// one, or a function whose container is of a container kind.
+    /// Whether the definition at `index` of the file `file` is of a container kind, by
+    /// the language's data: a class.
+    pub(super) fn is_container(&self, file: usize, index: usize) -> bool {
+        index > 0
+            && self
+                .language
+                .config
+                .containers
+                .contains(&self.defs(file)[index].kind)
+    }
+
+    /// Whether the definition at `index` of the file `file` is a method, by the kinds the
+    /// language's data gives a rename: of the kind of one, or of the kind of a function
+    /// with a container of a container kind.
     pub(super) fn is_method(&self, file: usize, index: usize) -> bool {
         let defs = self.defs(file);
-        defs[index].kind == METHOD
-            || (defs[index].kind == FUNCTION
-                && container(defs, index).is_some_and(|c| {
-                    c > 0 && self.language.config.containers.contains(&defs[c].kind)
-                }))
+        let kind = Some(&defs[index].kind);
+        let kinds = &self.config.rename;
+        kind == kinds.method.as_ref()
+            || (kind == kinds.function.as_ref()
+                && container(defs, index).is_some_and(|c| self.is_container(file, c)))
     }
 }
 
@@ -488,7 +508,7 @@ pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Renamed, Refusa
             return Err(Refusal::Module { address });
         }
         let kind = &tree.defs(file)[index].kind;
-        if !RENAMED.contains(&kind.as_str()) {
+        if !tree.config.rename.takes(kind) {
             return Err(Refusal::Kind {
                 address,
                 kind: kind.clone(),
@@ -897,6 +917,20 @@ mod tests {
             refusal.message(),
             "leyline: two edits overlap in a.x, at bytes 0..2 and 1..3: nothing is edited"
         );
+        // A refusal, status 1.
+        assert_eq!(crate::rename::refused(refusal).code, 1);
+    }
+
+    #[test]
+    fn a_refusal_that_names_several_files_prefixes_each_line() {
+        let refusal = Refusal::Imported {
+            new: "g".to_string(),
+            paths: vec!["a.x".to_string(), "b.x".to_string()],
+        };
+        assert_eq!(
+            refusal.message(),
+            "leyline: a.x imports something under g\nleyline: b.x imports something under g"
+        );
     }
 
     /// The rule that lists an occurrence of the target that is no edit. The graph keeps
@@ -943,15 +977,24 @@ mod tests {
     }
 
     /// No language with an indexer has a definition of a kind a rename does not take,
-    /// so the refusal is checked here, by its rule and its message.
+    /// so the refusal is checked here, by its rule and its message: the kinds a rename
+    /// takes are the language's, and a kind that is not one of them is refused.
     #[test]
     fn a_definition_that_is_no_function_class_constant_or_method_is_refused() {
-        for kind in ["struct", "trait", "type", "macro", "module"] {
-            assert!(!RENAMED.contains(&kind), "{kind}");
+        // Kinds of a made-up language's data.
+        let kinds = sorcerer_leyline_deps::RenameKinds {
+            kinds: ["routine", "record", "member"].map(String::from).to_vec(),
+            method: Some("member".to_string()),
+            function: Some("routine".to_string()),
+        };
+        for kind in ["struct", "trait", "macro", "module", "routines", ""] {
+            assert!(!kinds.takes(kind), "{kind}");
         }
-        for kind in ["function", "class", "constant", "method"] {
-            assert!(RENAMED.contains(&kind), "{kind}");
+        for kind in &kinds.kinds {
+            assert!(kinds.takes(kind), "{kind}");
         }
+        // A language that gives no kinds has none a rename takes.
+        assert!(!sorcerer_leyline_deps::RenameKinds::default().takes("routine"));
         let refusal = Refusal::Kind {
             address: "a.x:T".to_string(),
             kind: "struct".to_string(),

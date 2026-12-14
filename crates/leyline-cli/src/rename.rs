@@ -13,6 +13,7 @@ mod report;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_deps::{
@@ -146,7 +147,8 @@ pub fn run(
     let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
     let edits = renamed.edits;
     let folder = Folder::read(&env.repo, &commit, &env.options)?;
-    unchanged_in_folder(&folder, &edits)?;
+    let root = env.repo.work_dir().ok_or(Error::NoWorkingFolder)?;
+    unchanged_in_folder(&root, &folder, &edits)?;
 
     let members = if renamed.family.is_empty() {
         &ids
@@ -230,6 +232,7 @@ pub fn run(
         places,
         not_covered: &positions.not_covered,
         members,
+        family: &renamed.family,
         edits: &edits,
         unedited: &renamed.unedited,
         folder: &folder,
@@ -246,7 +249,6 @@ pub fn run(
         read_as_changed,
     );
     if !dry_run {
-        let root = env.repo.work_dir().ok_or(Error::NoWorkingFolder)?;
         write::write_all(&root, &head, &edited).map_err(|failure| Failure {
             code: 1,
             message: failure.message(),
@@ -441,9 +443,11 @@ fn stem(path: &str) -> &str {
 }
 
 /// Refuses the rename when a file that holds an edit differs from HEAD in the working
-/// folder, or is missing from it, read as the working-folder step reads it: a file held
-/// at HEAD's reading, or not read, for a syntax error differs.
-fn unchanged_in_folder(folder: &Folder, edits: &[Edit]) -> Result<(), Failure> {
+/// folder under `root`, or is missing from it, read as the working-folder step reads it:
+/// a file held at HEAD's reading, or not read, for a syntax error differs. A file the
+/// step does not read because it is a symbolic link, or is reached through one, is named
+/// as such.
+fn unchanged_in_folder(root: &Path, folder: &Folder, edits: &[Edit]) -> Result<(), Failure> {
     let gone: BTreeMap<String, bool> = folder
         .changes()
         .into_iter()
@@ -453,15 +457,23 @@ fn unchanged_in_folder(folder: &Folder, edits: &[Edit]) -> Result<(), Failure> {
     let holding: BTreeSet<&String> = edits.iter().map(|e| &e.path).collect();
     let mut differ = Vec::new();
     let mut missing = Vec::new();
+    let mut links = Vec::new();
     for path in holding {
         match (unread.contains(path), gone.get(path)) {
             (true, _) | (false, Some(false)) => differ.push(path.clone()),
+            (false, Some(true)) if write::link_on_the_way(root, path).is_some() => {
+                links.push(path.clone())
+            }
             (false, Some(true)) => missing.push(path.clone()),
             (false, None) => {}
         }
     }
-    if differ.is_empty() && missing.is_empty() {
+    if differ.is_empty() && missing.is_empty() && links.is_empty() {
         return Ok(());
     }
-    Err(refused(Refusal::Folder { differ, missing }))
+    Err(refused(Refusal::Folder {
+        differ,
+        missing,
+        links,
+    }))
 }

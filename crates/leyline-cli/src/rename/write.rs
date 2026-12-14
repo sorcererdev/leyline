@@ -1,9 +1,10 @@
 //! The write of a rename (structural rename design, decision 7): every file that holds an
 //! edit, all or none. Each file is read again and must still be the bytes the edits were
-//! made from; each new content goes to a temporary file beside its file, with the file's
-//! mode; when all are written, each file is compared once more and then each is moved
-//! into place, in path order. A move that fails puts back the files already moved. No temporary file is left, and no path is written
-//! through a symbolic link.
+//! made from; each new content goes to a temporary file beside its file, made readable
+//! and writable by its owner alone and then given the file's mode; when all are written,
+//! each file is compared once more and then each is moved into place, in path order. A
+//! move that fails puts back the files already moved. No temporary file is left, and no
+//! path is written through a symbolic link.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -34,7 +35,7 @@ pub enum WriteFailure {
     NotWritten { path: String, why: String },
     /// The new content of `path` could not be moved into place. The files moved before
     /// it were put back, those in `put_back`, but for those in `not_put_back`, each with
-    /// why; when both are empty, nothing was written.
+    /// why; when both are empty, nothing written.
     Moved {
         path: String,
         why: String,
@@ -73,7 +74,7 @@ impl WriteFailure {
                 put_back,
                 not_put_back,
             } if put_back.is_empty() && not_put_back.is_empty() => format!(
-                "leyline: cannot move the new content of {} into place: {}; nothing was \
+                "leyline: cannot move the new content of {} into place: {}; nothing \
                  written",
                 clean(path),
                 clean(why)
@@ -124,6 +125,8 @@ pub fn write_all(
 
 /// The new content of each file, written beside it, not yet moved into place.
 struct Prepared {
+    /// The root the paths are from.
+    root: PathBuf,
     /// In path order.
     files: Vec<Staged>,
 }
@@ -165,6 +168,7 @@ fn prepare(
         modes.push((full, permissions));
     }
     let mut prepared = Prepared {
+        root: root.to_path_buf(),
         files: Vec::with_capacity(contents.len()),
     };
     for ((path, bytes), (full, permissions)) in contents.iter().zip(modes) {
@@ -189,10 +193,15 @@ fn prepare(
 
 impl Prepared {
     /// Reads each file once more, once every temporary file is written, just before the
-    /// first move: a file that is no longer its `expected` bytes, or cannot be read,
-    /// removes every temporary file and stops the write with nothing written.
+    /// first move: a file that is now a symbolic link or reached through one, that is no
+    /// longer its `expected` bytes, or that cannot be read, removes every temporary file
+    /// and stops the write with nothing written.
     fn verify(self, expected: &BTreeMap<String, Vec<u8>>) -> Result<Prepared, WriteFailure> {
         for staged in &self.files {
+            if let Err(failure) = no_link(&self.root, &staged.path) {
+                self.remove_from(0);
+                return Err(failure);
+            }
             let failure = match fs::read(&staged.full) {
                 Ok(bytes) if bytes == expected[&staged.path] => continue,
                 Ok(_) => WriteFailure::Changed {
@@ -261,25 +270,36 @@ fn put_back(full: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<(
 /// way to it from the root is a symbolic link; a path that does not exist is left for
 /// the read to fail on.
 fn no_link(root: &Path, path: &str) -> Result<PathBuf, WriteFailure> {
+    match link_on_the_way(root, path) {
+        Some(link) => Err(WriteFailure::Link {
+            path: path.to_string(),
+            link,
+        }),
+        None => Ok(path
+            .split('/')
+            .fold(root.to_path_buf(), |full, part| full.join(part))),
+    }
+}
+
+/// The first of `path` under `root`, the file or a directory on the way to it from the
+/// root, that is a symbolic link, from the root; none when none is.
+pub(super) fn link_on_the_way(root: &Path, path: &str) -> Option<String> {
     let mut full = root.to_path_buf();
     let mut from_root = Vec::new();
     for part in path.split('/') {
         full.push(part);
         from_root.push(part);
         if fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(WriteFailure::Link {
-                path: path.to_string(),
-                link: from_root.join("/"),
-            });
+            return Some(from_root.join("/"));
         }
     }
-    Ok(full)
+    None
 }
 
-/// Writes `bytes` to a new file beside `full`, under a name no file had, created so that
-/// an existing name is never followed or replaced, and gives it `permissions`; its path.
-/// The new file is removed when anything after its creation fails.
-fn beside(full: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<PathBuf> {
+/// A new file beside `full`, under a name no file had, created so that an existing name
+/// is never followed or replaced, readable and writable by its owner alone; its path and
+/// the file open for writing.
+fn created(full: &Path) -> io::Result<(PathBuf, File)> {
     let dir = full
         .parent()
         .expect("a file under the root has a directory");
@@ -288,20 +308,26 @@ fn beside(full: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<Pat
         .expect("a file under the root has a name")
         .to_string_lossy();
     let mut tried = 0;
-    let (temporary, mut file) = loop {
+    loop {
         let temporary = dir.join(format!("{name}.{TEMPORARY}-{}-{tried}", std::process::id()));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
-            Ok(file) => break (temporary, file),
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tried + 1 < TRIES => {
                 tried += 1;
             }
             Err(e) => return Err(e),
         }
-    };
+    }
+}
+
+/// Writes `bytes` to a new file beside `full` ([`created`]), and gives it `permissions`;
+/// its path. The new file is removed when anything after its creation fails.
+fn beside(full: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<PathBuf> {
+    let (temporary, mut file) = created(full)?;
     let written = fill(&mut file, bytes, permissions);
     drop(file);
     match written {
@@ -518,6 +544,67 @@ mod tests {
         assert_eq!(listing(root.path()).len(), 2);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_link_put_in_a_files_place_after_it_was_read_is_refused() {
+        use std::os::unix::fs::symlink;
+        let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let outside = folder(&[("b.py", "f()\n")]);
+        let expected = map(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let contents = map(&[("a.py", "g\n"), ("b.py", "g()\n")]);
+        let prepared = prepare(root.path(), &expected, &contents).unwrap();
+        // The second file replaced by a link to a file of the same bytes.
+        fs::remove_file(root.path().join("b.py")).unwrap();
+        symlink(outside.path().join("b.py"), root.path().join("b.py")).unwrap();
+        let failure = prepared.verify(&expected).err().expect("the write stops");
+        assert_eq!(
+            failure,
+            WriteFailure::Link {
+                path: "b.py".to_string(),
+                link: "b.py".to_string()
+            }
+        );
+        // Nothing written, no temporary file, the link and what it leads to as they were.
+        assert_eq!(listing(root.path()), owned(&[("a.py", "f\n")]));
+        assert!(
+            fs::symlink_metadata(root.path().join("b.py"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(listing(outside.path()), owned(&[("b.py", "f()\n")]));
+    }
+
+    /// The temporary file is readable and writable by its owner alone from the moment it
+    /// is made: a file's new content is never readable by others before it has the
+    /// file's mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_file_is_made_for_its_owner_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = folder(&[("a.py", "f\n")]);
+        let full = root.path().join("a.py");
+        fs::set_permissions(&full, Permissions::from_mode(0o644)).unwrap();
+        let (temporary, file) = created(&full).unwrap();
+        assert_eq!(
+            file.metadata().unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+        drop(file);
+        fs::remove_file(temporary).unwrap();
+        // Then it is given the file's own mode before it is moved into place.
+        write_all(
+            root.path(),
+            &map(&[("a.py", "f\n")]),
+            &map(&[("a.py", "g\n")]),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::metadata(&full).unwrap().permissions().mode() & 0o7777,
+            0o644
+        );
+    }
+
     #[test]
     fn a_failed_first_move_says_nothing_was_written() {
         let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
@@ -533,7 +620,7 @@ mod tests {
             message.starts_with("leyline: cannot move the new content of a.py into place: "),
             "{message}"
         );
-        assert!(message.ends_with("; nothing was written"), "{message}");
+        assert!(message.ends_with("; nothing written"), "{message}");
         assert_eq!(
             listing(root.path()),
             owned(&[("a.py/inside", "x\n"), ("b.py", "f()\n")])
@@ -560,7 +647,7 @@ mod tests {
                 .unwrap_err()
                 .message()
                 .ends_with("; nothing written"),
-            "the message says nothing was written"
+            "the message says nothing written"
         );
         assert_eq!(
             listing(root.path()),
@@ -601,6 +688,7 @@ mod tests {
         fs::write(root.path().join("a.py.staged"), "g\n").unwrap();
         fs::write(root.path().join("b.py.staged"), "g()\n").unwrap();
         let prepared = Prepared {
+            root: root.path().to_path_buf(),
             files: ["a.py", "b.py"]
                 .map(|path| Staged {
                     path: path.to_string(),

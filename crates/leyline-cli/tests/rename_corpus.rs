@@ -1314,7 +1314,7 @@ fn the_checks_line_is_read() {
         }
     );
     let one = "checks: read back 0.250 s\nleyline: the rename fails the check read back; \
-               nothing is written\n";
+               nothing written\n";
     assert_eq!(
         checks_of(one),
         Checks {
@@ -1329,12 +1329,12 @@ fn the_checks_line_is_read() {
 #[test]
 fn reasons_are_normalised() {
     let stderr = "progress\nchecks: read back 0.1 s\nleyline: the rename fails the check read \
-                  back: two names; nothing is written\n  a.py:3  expected x, found y\n";
+                  back: two names; nothing written\n  a.py:3  expected x, found y\n";
     let message = message_of(stderr).unwrap();
     assert_eq!(reason_of(message, "f", "f_renamed"), "check read back");
     assert_eq!(
         reason_of(
-            "the rename fails the check indexed again; nothing is written",
+            "the rename fails the check indexed again; nothing written",
             "f",
             "f_renamed"
         ),

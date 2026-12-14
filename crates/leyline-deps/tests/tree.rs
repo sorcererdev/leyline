@@ -2686,4 +2686,7 @@ fn a_top_level_binding_follows_imports_and_stars() {
     assert!(addresses("pkg/own.py", "f").is_empty());
     assert!(addresses("pkg/imp.py", "g").is_empty());
     assert!(addresses("pkg/star.py", "missing").is_empty());
+    // A file index the tree does not have binds nothing.
+    assert!(top_level_binding(&deps, deps.files.len(), "f").is_empty());
+    assert!(top_level_binding(&deps, usize::MAX, "f").is_empty());
 }

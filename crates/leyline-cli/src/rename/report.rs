@@ -28,7 +28,9 @@ pub struct Report {
     files: Vec<InFile>,
     /// Each export-list entry that is an edit, by path then line.
     exports: Vec<ExportAt>,
-    /// The places that write the old name or the new one and were not updated.
+    /// The places that write the old name and were not updated; in uncommitted work, those
+    /// that write the old name or the new one. A committed place that writes the new name
+    /// is not listed.
     not_settled: Vec<NotSettled>,
     /// The lines that hold the old name as a whole word that is no identifier.
     mentions: Vec<Mention>,

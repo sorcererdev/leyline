@@ -450,12 +450,7 @@ pub fn edited_tree(
         }
     };
     let entry = Entry {
-        not_covered: by_request
-            .recorded
-            .iter()
-            .chain(left_out)
-            .cloned()
-            .collect(),
+        not_covered: each_once(by_request.recorded.iter().chain(left_out)),
         positions: positions_read(repo, commit, config, &index, edits)?,
     };
     let indexer = IndexerId {
@@ -478,6 +473,15 @@ pub fn edited_tree(
         positions: entry.positions,
         graph: deps.graph,
     }))
+}
+
+/// `files`, each path once, with the first why given for it, in their order.
+fn each_once<'a>(files: impl Iterator<Item = &'a NotCovered>) -> Vec<NotCovered> {
+    let mut seen = BTreeSet::new();
+    files
+        .filter(|f| seen.insert(f.path.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// How a table of names was had.
@@ -1361,4 +1365,36 @@ fn places_derived(
     put(&language.data_fingerprint());
     put(&language.config.normalization_version.to_le_bytes());
     hasher.finalize().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn not_covered(path: &str, why: &str) -> NotCovered {
+        NotCovered {
+            path: path.to_string(),
+            why: why.to_string(),
+        }
+    }
+
+    /// A file recorded by request and given again among those HEAD's run left out is
+    /// listed once.
+    #[test]
+    fn each_file_not_covered_is_listed_once() {
+        let recorded = [not_covered("b.x", "asked"), not_covered("d.x", "asked")];
+        let left_out = [
+            not_covered("a.x", "failed"),
+            not_covered("b.x", "asked"),
+            not_covered("d.x", "asked"),
+        ];
+        assert_eq!(
+            each_once(recorded.iter().chain(&left_out)),
+            vec![
+                not_covered("b.x", "asked"),
+                not_covered("d.x", "asked"),
+                not_covered("a.x", "failed"),
+            ]
+        );
+    }
 }

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_deps::{
-    Affixes, Columns, DepsConfig, Found, FoundBy, Named, SetupConfig, Unavailable, config_of,
-    copy_dir, find_in, home, run, setup_of, setup_program,
+    Affixes, Columns, DepsConfig, Found, FoundBy, Named, RenameKinds, SetupConfig, Unavailable,
+    config_of, copy_dir, find_in, home, run, setup_of, setup_program,
 };
 use sorcerer_leyline_testkit::fake_indexer;
 
@@ -115,6 +115,30 @@ fn config_parses_pythons_file() {
     let end = text[start + 12..].find("'''").unwrap() + start + 15;
     let without_exports = format!("{}{}", &text[..start], &text[end..]);
     assert_eq!(DepsConfig::parse(&without_exports).unwrap().exports, None);
+    // The kinds a rename takes; `[rename]` is optional, and left out, none is taken.
+    assert_eq!(
+        config.rename,
+        RenameKinds {
+            kinds: ["function", "class", "constant", "method"]
+                .map(String::from)
+                .to_vec(),
+            method: Some("method".to_string()),
+            function: Some("function".to_string()),
+        }
+    );
+    let start = text.find("[rename]").unwrap();
+    let end = text[start..]
+        .find("\n\n")
+        .map_or(text.len(), |e| start + e + 1);
+    let without_rename = format!("{}{}", &text[..start], &text[end..]);
+    assert_eq!(
+        DepsConfig::parse(&without_rename).unwrap().rename,
+        RenameKinds::default()
+    );
+    // A method's kind that is not one of the kinds is refused.
+    let wrong = text.replace("method = \"method\"", "method = \"meth\"");
+    assert_ne!(wrong, text);
+    assert!(DepsConfig::parse(&wrong).is_err());
     assert_eq!(config.star, ["wildcard_import"]);
     // `star` is required, like `binds`: left out, the file is refused.
     let text = sorcerer_leyline_lang::by_name("python")

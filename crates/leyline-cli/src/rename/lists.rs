@@ -10,7 +10,7 @@ use sorcerer_leyline_deps::{
     DefId, NotCovered, Place, Places, Positions, What, target, users, without_ordinals,
 };
 use sorcerer_leyline_history::{CommitId, Error, Folder, MAX_FILE_BYTES};
-use sorcerer_leyline_lang::{Budget, ParsedFile, address, for_path, parse_file};
+use sorcerer_leyline_lang::{Budget, ParsedFile, address, for_path, own_name, parse_file};
 
 use super::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
 use crate::question::{whole_word, whole_words};
@@ -23,6 +23,10 @@ const ANOTHER_TEXT: &str = "the index gives the target here, under another text"
 /// the engine's graph settles on another definition.
 const ANOTHER_DEFINITION: &str =
     "the index gives the target here; the engine reads another definition";
+/// The reason of a method of the files read whose own name is the old name of a method
+/// renamed, and that is not in its family: a call on a value that may be of either class
+/// is edited as the indexer attributes it, and the other class keeps the old name.
+const OUTSIDE_THE_FAMILY: &str = "a method of this name outside the family";
 /// The reason of a name of the working folder's uncommitted work.
 const NOT_COMMITTED: &str = "not committed";
 /// The reason of a file of the working folder that a syntax error keeps from being read.
@@ -36,7 +40,8 @@ const NOT_LISTED: &str = "a symbolic link, or a path that is not UTF-8";
 /// How many bytes of a file are looked at for a NUL, which makes it no text.
 const TEXT_PROBE: usize = 8_000;
 
-/// A place that writes the old name or the new one and that was not updated.
+/// A place that writes the old name and that was not updated; in uncommitted work, one
+/// that writes the old name or the new one.
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct NotSettled {
     pub path: String,
@@ -83,6 +88,8 @@ pub struct Sources<'a> {
     pub not_covered: &'a [NotCovered],
     /// The target, or every member of its family: ids of the graph.
     pub members: &'a [DefId],
+    /// The members of the target's family; empty when the target is no method.
+    pub family: &'a [DefId],
     pub edits: &'a [Edit],
     /// The places of the index's occurrences of a member that are not edits, by path.
     pub unedited: &'a [Unedited],
@@ -97,7 +104,8 @@ pub fn lists(from: &Sources) -> Result<Lists, Failure> {
         .env
         .repo
         .files_at(from.commit, &from.env.options.ignore)?;
-    let mut not_settled = not_settled(from);
+    let mut not_settled = not_settled(from)?;
+    not_settled.extend(outside_the_family(from));
     not_settled.extend(uncommitted(from)?);
     not_settled.sort_by(|a, b| {
         (&a.path, a.line, &a.text, &a.definition, &a.reason).cmp(&(
@@ -235,8 +243,10 @@ fn holder(file: &ParsedFile, path: &str, at: usize) -> String {
 }
 
 /// At HEAD, the places `users` gives as not settled for each member, each with its
-/// reason; then each place of `from.unedited` not among them, under its own text.
-fn not_settled(from: &Sources) -> Vec<NotSettled> {
+/// reason; then each place of `from.unedited` not among them, under its own text. A
+/// member the table of names lacks is an internal fault: the list would leave out what
+/// it was not asked of.
+fn not_settled(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
     let places = from.places;
     let mut seen: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut out = Vec::new();
@@ -244,7 +254,9 @@ fn not_settled(from: &Sources) -> Vec<NotSettled> {
     for &member in from.members {
         let graph_address = &from.tree.deps.graph.defs[member as usize].address;
         let Some(id) = places.id(graph_address) else {
-            continue;
+            return Err(Failure::error(format!(
+                "the table of names has no definition {graph_address}, a definition renamed"
+            )));
         };
         for u in users(places, &target(places, id), &everywhere).remainder {
             let name = &places.names[u.name as usize];
@@ -286,6 +298,44 @@ fn not_settled(from: &Sources) -> Vec<NotSettled> {
             text: String::from_utf8_lossy(&source[range.clone()]).into_owned(),
             reason: reason.to_string(),
         });
+    }
+    Ok(out)
+}
+
+/// When the target is a method, each method of the files the engine reads whose own name
+/// is the old name and that is not in the family, at the line of its name, the method
+/// itself as its holder. A call on a value that may be of its class or of a member's is
+/// edited as the indexer attributes it; this method keeps the old name.
+fn outside_the_family(from: &Sources) -> Vec<NotSettled> {
+    if from.family.is_empty() {
+        return Vec::new();
+    }
+    let tree = from.tree;
+    let family: BTreeSet<(usize, usize)> = from.family.iter().map(|&d| tree.at(d)).collect();
+    let mut out = Vec::new();
+    for (file, (path, _)) in tree.deps.files.iter().enumerate() {
+        let parsed = &tree.parsed[file];
+        let defs = &parsed.defs().defs;
+        for index in 1..defs.len() {
+            if family.contains(&(file, index))
+                || without_ordinals(own_name(defs, index)) != from.old
+                || !tree.is_method(file, index)
+            {
+                continue;
+            }
+            let start = parsed
+                .own_name_ranges(index)
+                .unwrap_or_default()
+                .first()
+                .map_or(0, |r| r.start);
+            out.push(NotSettled {
+                path: path.clone(),
+                line: Some(Lines::new(&parsed.source()[..start]).at(start)),
+                definition: Some(without_ordinals(&address(path, &defs[index].name))),
+                text: from.old.to_string(),
+                reason: OUTSIDE_THE_FAMILY.to_string(),
+            });
+        }
     }
     out
 }

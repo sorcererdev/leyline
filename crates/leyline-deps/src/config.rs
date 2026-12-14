@@ -56,6 +56,9 @@ pub struct DepsConfig {
     pub bases: Option<String>,
     /// The names the language itself calls. Optional.
     pub called: Option<Affixes>,
+    /// The kinds of definition a rename takes. Optional: a language that gives none has
+    /// no definition a rename takes.
+    pub rename: RenameKinds,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
     pub helpers: Vec<Helper>,
     /// Files the engine writes at the root of the export before the indexer runs: its
@@ -136,6 +139,39 @@ impl PartialEq for FailurePattern {
 
 impl Eq for FailurePattern {}
 
+/// The kinds of definition a rename takes, as the tags name them, and the two kinds a
+/// method can have.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameKinds {
+    /// Every kind a rename takes.
+    pub kinds: Vec<String>,
+    /// The kind of a method, when the tags give it one of its own; one of `kinds`.
+    pub method: Option<String>,
+    /// The kind a method has when the tags give it none of its own: a definition of
+    /// this kind whose container is of a container kind is a method; one of `kinds`.
+    pub function: Option<String>,
+}
+
+impl RenameKinds {
+    /// Whether a rename takes a definition of `kind`.
+    pub fn takes(&self, kind: &str) -> bool {
+        self.kinds.iter().any(|k| k == kind)
+    }
+
+    /// Refused when `method` or `function` is not one of `kinds`.
+    fn check(&self) -> Result<(), String> {
+        for (key, kind) in [("method", &self.method), ("function", &self.function)] {
+            if let Some(kind) = kind
+                && !self.takes(kind)
+            {
+                return Err(format!("rename: {key} {kind:?} is not one of its kinds"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A program the indexer runs by name, found like the indexer.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -178,6 +214,8 @@ struct File {
     bases: Option<String>,
     called: Option<Affixes>,
     #[serde(default)]
+    rename: RenameKinds,
+    #[serde(default)]
     helpers: Vec<Helper>,
     write: Vec<WriteFile>,
     failure: Option<Failure>,
@@ -219,6 +257,7 @@ impl DepsConfig {
             .failure
             .map(|f| FailurePattern::new(&f.file, f.skip.as_deref()))
             .transpose()?;
+        file.rename.check()?;
         Ok(DepsConfig {
             indexer: file.indexer,
             program: file.program,
@@ -237,6 +276,7 @@ impl DepsConfig {
             exports: file.exports,
             bases: file.bases,
             called: file.called,
+            rename: file.rename,
             helpers: file.helpers,
             write: file.write,
             failure,

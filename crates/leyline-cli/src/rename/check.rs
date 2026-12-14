@@ -148,7 +148,7 @@ impl CheckFailure {
         if let Some(reason) = &self.reason {
             out.push_str(&format!(": {}", clean(reason)));
         }
-        out.push_str("; nothing is written");
+        out.push_str("; nothing written");
         for (path, line, expected, found) in lines.iter().take(NAMED) {
             out.push_str(&format!(
                 "\n  {}:{line}  expected {expected}, found {found}",
@@ -245,12 +245,29 @@ fn same_local(what: &What) -> What {
     }
 }
 
-/// The places of HEAD's index not compared by [`indexed_again`]: in each file of the
-/// index the engine does not read (a stub, a file over the size limit, an ignored file),
-/// each place where the index gives one of `members`, the definitions renamed. Such a
-/// place is told to the user as not updated, and on the edited tree the indexer no
+/// The places of HEAD's index where a name is not compared by [`indexed_again`]: in each
+/// file of the index the engine does not read (a stub, a file over the size limit, an
+/// ignored file), each place where the index gives one of the definitions renamed. Such
+/// a place is told to the user as not updated, and on the edited tree the indexer no
 /// longer resolves it.
-pub fn told(tree: &Tree, members: &[DefId]) -> BTreeSet<Place> {
+pub struct Told {
+    /// The places.
+    places: BTreeSet<Place>,
+    /// The places of the own names of the definitions renamed: a name of the index gives
+    /// one of them when its symbol is defined at one of these.
+    own: BTreeSet<Place>,
+}
+
+impl Told {
+    /// Whether the name `what`, carried by `carry`, gives one of the definitions renamed.
+    fn gives_a_member(&self, carry: &Carry, what: &What) -> bool {
+        matches!(what, What::Defined(at)
+            if at.iter().any(|p| self.own.iter().any(|own| carry.place(own) == *p)))
+    }
+}
+
+/// The places [`Told`] holds, for `members`, the definitions renamed.
+pub fn told(tree: &Tree, members: &[DefId]) -> Told {
     let read: BTreeSet<&str> = tree.deps.files.iter().map(|(p, _)| p.as_str()).collect();
     let own: BTreeSet<Place> = members
         .iter()
@@ -268,7 +285,7 @@ pub fn told(tree: &Tree, members: &[DefId]) -> BTreeSet<Place> {
         })
         .collect();
     let positions = tree.positions;
-    positions
+    let places = positions
         .files
         .iter()
         .chain(&positions.definitions)
@@ -284,52 +301,43 @@ pub fn told(tree: &Tree, members: &[DefId]) -> BTreeSet<Place> {
                     range: n.range.clone(),
                 })
         })
-        .collect()
+        .collect();
+    Told { places, own }
 }
 
 /// The "indexed again" part of the second check: HEAD's positions, carried through the
 /// edits, are the edited tree's: every name and every defining occurrence at its place
 /// moved only by the edits, saying what it said; every relation between methods and
-/// between classes; and as many names on no position. The places of `told`, of files
-/// the engine does not read and so carried through no edit, are not compared, on either
-/// side.
+/// between classes, each from a place; and as many names on no position. At a place of
+/// `told`, of a file the engine does not read and so carried through no edit, a name of
+/// HEAD that gives a definition renamed is not compared: on the edited tree, as many
+/// names at that place as were so left out, beside HEAD's other names there, are not
+/// compared either. Every other name at such a place is.
 pub fn indexed_again(
     head: &TreePositions,
     edited: &Positions,
     edits: &[Edit],
     old: &str,
     new: &str,
-    told: &BTreeSet<Place>,
+    told: &Told,
 ) -> Result<(), CheckFailure> {
     let carry = Carry::new(edits, old, new);
     let head = &head.positions;
     let mut places = Vec::new();
-    let compared = |mut files: BTreeMap<String, Vec<(Range<usize>, What)>>| {
-        if told.is_empty() {
-            return files;
-        }
-        for (path, names) in &mut files {
-            names.retain(|(range, _)| {
-                !told.contains(&Place {
-                    path: path.clone(),
-                    range: range.clone(),
-                })
-            });
-        }
-        files
-    };
-    compared_names(
-        "",
-        &compared(carried_files(&carry, &head.files)),
-        &compared(named_files(&edited.files)),
-        &mut places,
+    let (expected, found) = compared(
+        told,
+        &carry,
+        carried_files(&carry, &head.files),
+        named_files(&edited.files),
     );
-    compared_names(
-        "a definition of ",
-        &compared(carried_files(&carry, &head.definitions)),
-        &compared(named_files(&edited.definitions)),
-        &mut places,
+    compared_names("", &expected, &found, &mut places);
+    let (expected, found) = compared(
+        told,
+        &carry,
+        carried_files(&carry, &head.definitions),
+        named_files(&edited.definitions),
     );
+    compared_names("a definition of ", &expected, &found, &mut places);
     let relations = |list: &mut dyn Iterator<Item = Implements>| -> BTreeSet<Implements> {
         list.map(|mut i| {
             i.from.sort();
@@ -346,13 +354,11 @@ pub fn indexed_again(
         to: carry.what(&i.to),
     }));
     let found = relations(&mut edited.implements.iter().cloned());
+    let mut from_nowhere = 0;
     for (relation, was) in expected
         .symmetric_difference(&found)
         .map(|r| (r, expected.contains(r)))
     {
-        let Some(from) = relation.from.first() else {
-            continue;
-        };
         let mut what = said("implements ");
         what.extend(described_what(&relation.to));
         let (expected, found) = if was {
@@ -360,11 +366,31 @@ pub fn indexed_again(
         } else {
             (said("no such relation"), what)
         };
+        // A relation from no place of the tree: at the place it goes to, when it has one.
+        let at = match (relation.from.first(), &relation.to) {
+            (Some(from), _) => from,
+            (None, What::Defined(to)) if !to.is_empty() => &to[0],
+            (None, _) => {
+                from_nowhere += 1;
+                continue;
+            }
+        };
         places.push(Mismatch {
-            path: from.path.clone(),
-            spot: Spot::Byte(from.range.start),
+            path: at.path.clone(),
+            spot: Spot::Byte(at.range.start),
             expected,
             found,
+        });
+    }
+    // A relation from no place of the tree is no relation the index can give; one that
+    // differs fails the check, at the place it goes to or, with none, by its count.
+    if from_nowhere > 0 {
+        return Err(CheckFailure {
+            check: Check::IndexedAgain,
+            reason: Some(format!(
+                "relations from no place of the tree differ: {from_nowhere}"
+            )),
+            places,
         });
     }
     if places.is_empty() && head.off_leaf != edited.off_leaf {
@@ -377,6 +403,63 @@ pub fn indexed_again(
         ));
     }
     CheckFailure::at(Check::IndexedAgain, places)
+}
+
+/// Names by file, as compared.
+type Named = BTreeMap<String, Vec<(Range<usize>, What)>>;
+
+/// `head`, HEAD's names carried by `carry`, and `edited`, the edited tree's, as
+/// [`indexed_again`] compares them: at each place of `told`, HEAD's names that give a
+/// definition renamed left out, and on the edited side, of the names that are not HEAD's
+/// others there, as many left out as HEAD's were.
+fn compared(told: &Told, carry: &Carry, mut head: Named, mut edited: Named) -> (Named, Named) {
+    if told.places.is_empty() {
+        return (head, edited);
+    }
+    for (path, names) in &mut head {
+        let at_told = |range: &Range<usize>| {
+            told.places.contains(&Place {
+                path: path.clone(),
+                range: range.clone(),
+            })
+        };
+        // By range, how many names were left out, and the others.
+        let mut left: BTreeMap<(usize, usize), (usize, Vec<What>)> = BTreeMap::new();
+        names.retain(|(range, what)| {
+            if !at_told(range) {
+                return true;
+            }
+            let slot = left.entry((range.start, range.end)).or_default();
+            if told.gives_a_member(carry, what) {
+                slot.0 += 1;
+                false
+            } else {
+                slot.1.push(what.clone());
+                true
+            }
+        });
+        let Some(after) = edited.get_mut(path) else {
+            continue;
+        };
+        for ((start, end), (count, mut others)) in left {
+            let mut dropped = 0;
+            after.retain(|(range, what)| {
+                if (range.start, range.end) != (start, end) {
+                    return true;
+                }
+                if let Some(i) = others.iter().position(|o| o == what) {
+                    others.remove(i);
+                    return true;
+                }
+                if dropped < count {
+                    dropped += 1;
+                    return false;
+                }
+                true
+            });
+        }
+    }
+    (head, edited)
 }
 
 /// Each file's names, by path: by start, then end, what each is, carried through the
@@ -717,10 +800,10 @@ enum Role {
 
 /// The read-back: HEAD's files that hold an edit matched with their edited bytes by the
 /// step that reads a commit, nothing stored. It passes when every edited file parses as
-/// HEAD's did; every definition continues the one at its place, surely or, where that
-/// one shares its address with another definition of its file, as a guess ([`link`]),
-/// and none is deleted or created; each renamed definition is `renamed`, and each inside one `moved_with_parent`,
-/// each with at most `references_updated` beside it; every other definition that holds
+/// HEAD's did; every definition continues the one at its place, surely or by a guess
+/// ([`link`]), and none is deleted or created; each renamed definition is `renamed`, and
+/// each inside one `moved_with_parent`, each with at most `references_updated` beside
+/// it ([`event_rule`]); every other definition that holds
 /// an edit is exactly `references_updated`, or, under one of the two exceptions, exactly
 /// `body_changed` or `identifiers_changed`; every other definition has no event; and the
 /// export entries of each file with an export edit are HEAD's with those edited
@@ -815,25 +898,8 @@ pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Erro
             expected,
             found,
         };
-        let place = (outcome.file, outcome.index);
-        let old_defs = &old.files[outcome.file].parsed.defs().defs;
-        let shared = old_defs.get(outcome.index).is_some_and(|d| {
-            let name = without_ordinals(&d.name);
-            old_defs
-                .iter()
-                .filter(|o| without_ordinals(&o.name) == name)
-                .count()
-                > 1
-        });
-        match link(&outcome.origin, place, shared) {
+        match link(&outcome.origin, (outcome.file, outcome.index)) {
             Link::Right => {}
-            Link::Guess(score) => {
-                places.push(at(
-                    said("a sure link to the definition at its place"),
-                    said(format!("a guess, scored {score:.2}")),
-                ));
-                continue;
-            }
             Link::Elsewhere(old_file, old_index) => {
                 let other = &old.files[old_file];
                 places.push(at(
@@ -858,40 +924,12 @@ pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Erro
             .get(&(outcome.file, outcome.index))
             .copied()
             .unwrap_or(Role::Other);
-        let only = |wanted: EventKind| {
-            kinds.contains(&wanted)
-                && kinds
-                    .iter()
-                    .all(|k| *k == wanted || *k == EventKind::ReferencesUpdated)
-                && kinds.len() <= 2
-        };
-        let changed_body =
-            kinds == [EventKind::BodyChanged] || kinds == [EventKind::IdentifiersChanged];
-        let (right, expected) = match role {
-            Role::Renamed => (
-                only(EventKind::Renamed),
-                "renamed, with at most references_updated",
-            ),
-            Role::Inside => (
-                only(EventKind::MovedWithParent),
-                "moved_with_parent, with at most references_updated",
-            ),
-            Role::Holds { excepted, export } => {
-                if excepted && changed_body {
-                    changed.insert(without_ordinals(&address(&file.path, &def.name)));
-                }
-                (
-                    kinds == [EventKind::ReferencesUpdated]
-                        || ((excepted || export) && changed_body),
-                    if excepted || export {
-                        "references_updated, body_changed or identifiers_changed"
-                    } else {
-                        "references_updated"
-                    },
-                )
-            }
-            Role::Other => (kinds.is_empty(), "no event"),
-        };
+        if let Role::Holds { excepted: true, .. } = role
+            && changed_body(&kinds)
+        {
+            changed.insert(without_ordinals(&address(&file.path, &def.name)));
+        }
+        let (right, expected) = event_rule(role, &kinds);
         if !right {
             let found = if kinds.is_empty() {
                 "no event".to_string()
@@ -924,13 +962,49 @@ pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Erro
     Ok(Ok(changed.into_iter().collect()))
 }
 
+/// Whether `kinds` are exactly one change of the body: `body_changed` or
+/// `identifiers_changed`.
+fn changed_body(kinds: &[EventKind]) -> bool {
+    kinds == [EventKind::BodyChanged] || kinds == [EventKind::IdentifiersChanged]
+}
+
+/// The event rule: whether the events `kinds` of a definition linked to the one at its
+/// place are what its `role` allows, and what that is, in words.
+fn event_rule(role: Role, kinds: &[EventKind]) -> (bool, &'static str) {
+    let only = |wanted: EventKind| {
+        kinds.contains(&wanted)
+            && kinds
+                .iter()
+                .all(|k| *k == wanted || *k == EventKind::ReferencesUpdated)
+            && kinds.len() <= 2
+    };
+    match role {
+        Role::Renamed => (
+            only(EventKind::Renamed),
+            "renamed, with at most references_updated",
+        ),
+        Role::Inside => (
+            only(EventKind::MovedWithParent),
+            "moved_with_parent, with at most references_updated",
+        ),
+        Role::Holds { excepted, export } => (
+            kinds == [EventKind::ReferencesUpdated]
+                || ((excepted || export) && changed_body(kinds)),
+            if excepted || export {
+                "references_updated, body_changed or identifiers_changed"
+            } else {
+                "references_updated"
+            },
+        ),
+        Role::Other => (kinds.is_empty(), "no event"),
+    }
+}
+
 /// How the origin of a new definition stands against the read-back's first rule.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Link {
     /// It continues the old definition at its place, as the rule asks.
     Right,
-    /// It continues the old definition at its place, as a guess the rule does not accept.
-    Guess(f64),
     /// It continues the old definition at this other place, by file and index.
     Elsewhere(usize, usize),
     /// It continues none.
@@ -938,20 +1012,20 @@ enum Link {
 }
 
 /// How `origin`, that of the new definition at `place` (its file and index), stands: it
-/// must continue the old definition at the same place, surely; a guess is accepted
-/// only when that old definition shares its address with another definition of its
-/// file (`shared`), the one case in which the matcher cannot tell two definitions apart
-/// by name.
-fn link(origin: &Origin, place: (usize, usize), shared: bool) -> Link {
+/// must continue the old definition at the same place, surely or by a guess. A guess
+/// reaches only a definition whose full name changed, as the matcher links surely every
+/// definition whose path and name are on both sides before it guesses; and the events
+/// of a guessed pair are computed from its content with its own rename, as those of a
+/// sure one, so the event rules judge it in full. A guessed pair records no rename: when
+/// no sure link shows the rename, the definitions that hold an edit read as changed, and
+/// the rename is refused.
+fn link(origin: &Origin, place: (usize, usize)) -> Link {
     match origin {
         Origin::Continues {
             old_file,
             old_index,
-            guess,
-        } if (*old_file, *old_index) == place => match guess {
-            Some(score) if !shared => Link::Guess(*score),
-            _ => Link::Right,
-        },
+            ..
+        } if (*old_file, *old_index) == place => Link::Right,
         Origin::Continues {
             old_file,
             old_index,
@@ -1152,6 +1226,32 @@ mod tests {
         assert_eq!(carry.range("a.x", &(0..4)), 0..8);
     }
 
+    /// A new name shorter than the old, two edits on one line, after text of several
+    /// bytes a character.
+    #[test]
+    fn positions_are_carried_by_a_shorter_name_after_wide_text() {
+        let head: BTreeMap<String, Vec<u8>> =
+            [("a.x".to_string(), "é run(run) x".as_bytes().to_vec())]
+                .into_iter()
+                .collect();
+        let edits = [edit("a.x", 3..6), edit("a.x", 7..10)];
+        let edited = apply(&head, &edits, "run", "f");
+        assert_eq!(edited["a.x"], "é f(f) x".as_bytes().to_vec());
+        let carry = Carry::new(&edits, "run", "f");
+        // The wide character and the blank before the first edit stay.
+        assert_eq!(carry.range("a.x", &(0..2)), 0..2);
+        assert_eq!(carry.byte("a.x", 2), 2);
+        // Each edit, and what is between and after them, moves back by two a time.
+        assert_eq!(carry.range("a.x", &(3..6)), 3..4);
+        assert_eq!(carry.byte("a.x", 6), 4);
+        assert_eq!(carry.range("a.x", &(7..10)), 5..6);
+        assert_eq!(carry.byte("a.x", 10), 6);
+        assert_eq!(carry.range("a.x", &(12..13)), 8..9);
+        assert_eq!(&edited["a.x"][8..9], b"x");
+        // A range that holds both edits shrinks with them.
+        assert_eq!(carry.range("a.x", &(3..11)), 3..7);
+    }
+
     #[test]
     #[should_panic(expected = "is not the old name")]
     fn an_edit_whose_bytes_are_not_the_old_name_stops() {
@@ -1161,35 +1261,158 @@ mod tests {
     }
 
     #[test]
-    fn a_guess_is_accepted_only_at_a_shared_address() {
+    fn a_link_to_the_definition_at_its_place_is_accepted_sure_or_guessed() {
         let continues = |old_file, old_index, guess| Origin::Continues {
             old_file,
             old_index,
             guess,
         };
-        // A guess at an address that is its own fails.
+        // To the definition at its place, surely or by a guess.
+        assert_eq!(link(&continues(0, 2, None), (0, 2)), Link::Right);
+        assert_eq!(link(&continues(0, 2, Some(0.8)), (0, 2)), Link::Right);
+        // To a definition at another place, surely or by a guess.
+        assert_eq!(link(&continues(0, 1, None), (0, 2)), Link::Elsewhere(0, 1));
         assert_eq!(
-            link(&continues(0, 2, Some(0.8)), (0, 2), false),
-            Link::Guess(0.8)
+            link(&continues(1, 2, Some(0.8)), (0, 2)),
+            Link::Elsewhere(1, 2)
         );
-        // A guess to the definition at its place, at a shared address, passes.
-        assert_eq!(link(&continues(0, 2, Some(0.8)), (0, 2), true), Link::Right);
-        // A sure link to a definition at another place fails, shared or not.
-        for shared in [false, true] {
-            assert_eq!(
-                link(&continues(0, 1, None), (0, 2), shared),
-                Link::Elsewhere(0, 1)
-            );
-            assert_eq!(
-                link(&continues(1, 2, Some(0.8)), (0, 2), shared),
-                Link::Elsewhere(1, 2)
-            );
-        }
-        assert_eq!(link(&continues(0, 2, None), (0, 2), false), Link::Right);
         assert_eq!(
-            link(&Origin::Created { copied_from: None }, (0, 2), true),
+            link(&Origin::Created { copied_from: None }, (0, 2)),
             Link::Created
         );
+    }
+
+    /// A guessed link no longer stands for "something else changed": the content of a
+    /// renamed definition is judged by its events, whatever its link. A renamed
+    /// definition whose body differs by one more identifier than the rename explains
+    /// reads `renamed` with `identifiers_changed`, or with `body_changed`, and fails.
+    #[test]
+    fn a_renamed_definition_that_differs_by_more_than_the_rename_fails() {
+        use EventKind::*;
+        for kinds in [
+            vec![Renamed, IdentifiersChanged],
+            vec![Renamed, BodyChanged],
+            vec![IdentifiersChanged],
+            vec![],
+        ] {
+            assert!(!event_rule(Role::Renamed, &kinds).0, "{kinds:?}");
+        }
+        for kinds in [vec![Renamed], vec![Renamed, ReferencesUpdated]] {
+            assert!(event_rule(Role::Renamed, &kinds).0, "{kinds:?}");
+        }
+        assert_eq!(
+            event_rule(Role::Renamed, &[Renamed, IdentifiersChanged]).1,
+            "renamed, with at most references_updated"
+        );
+    }
+
+    fn place(path: &str, range: Range<usize>) -> Place {
+        Place {
+            path: path.to_string(),
+            range,
+        }
+    }
+
+    fn positions(files: Vec<FilePositions>, implements: Vec<Implements>) -> Positions {
+        Positions {
+            files,
+            off_leaf: 0,
+            definitions: Vec::new(),
+            implements,
+        }
+    }
+
+    fn at_head(positions: Positions) -> TreePositions {
+        TreePositions {
+            indexer: sorcerer_leyline_deps::IndexerId {
+                name: "fake".to_string(),
+                version: "0".to_string(),
+                mode: "isolated".to_string(),
+            },
+            positions,
+            not_covered: Vec::new(),
+        }
+    }
+
+    fn named(path: &str, names: Vec<(Range<usize>, What)>) -> FilePositions {
+        FilePositions {
+            path: path.to_string(),
+            names: names
+                .into_iter()
+                .map(|(range, what)| sorcerer_leyline_deps::NameAt { range, what })
+                .collect(),
+        }
+    }
+
+    fn nothing_told() -> Told {
+        Told {
+            places: BTreeSet::new(),
+            own: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn a_relation_from_no_place_fails_the_check() {
+        let relation = |from: Vec<Place>, to: What| Implements { from, to };
+        let to = What::Defined(vec![place("a.x", 10..13)]);
+        let head = at_head(positions(Vec::new(), Vec::new()));
+        // A relation from no place, going to a place of the tree: failed there.
+        let edited = positions(Vec::new(), vec![relation(Vec::new(), to.clone())]);
+        let failure = indexed_again(&head, &edited, &[], "f", "g", &nothing_told()).unwrap_err();
+        assert_eq!(
+            failure.message(&|_, byte| byte as u32),
+            "leyline: the rename fails the check indexed again; nothing written\n  \
+             a.x:10  expected no such relation, found implements the symbol defined at a.x:10"
+        );
+        // Going outside: failed by its count.
+        let outside = What::Outside("lib Base#".to_string());
+        let edited = positions(Vec::new(), vec![relation(Vec::new(), outside)]);
+        let failure = indexed_again(&head, &edited, &[], "f", "g", &nothing_told()).unwrap_err();
+        assert_eq!(
+            failure.message(&|_, byte| byte as u32),
+            "leyline: the rename fails the check indexed again: relations from no place of \
+             the tree differ: 1; nothing written"
+        );
+    }
+
+    /// At a told place of a file the engine does not read, HEAD's index gives a member of
+    /// the target and another symbol; on the edited tree the member's name is no longer
+    /// resolved (a local), and the other is compared.
+    #[test]
+    fn a_name_at_a_told_place_that_gives_no_member_is_compared() {
+        let member = What::Defined(vec![place("a.x", 4..5)]);
+        let other = What::Defined(vec![place("c.x", 0..5)]);
+        let told = Told {
+            places: [place("s.x", 0..5)].into_iter().collect(),
+            own: [place("a.x", 4..5)].into_iter().collect(),
+        };
+        let head = at_head(positions(
+            vec![named(
+                "s.x",
+                vec![(0..5, member.clone()), (0..5, other.clone())],
+            )],
+            Vec::new(),
+        ));
+        // The other name says the same: the check passes.
+        let same = positions(
+            vec![named(
+                "s.x",
+                vec![(0..5, What::Local(1)), (0..5, other.clone())],
+            )],
+            Vec::new(),
+        );
+        assert_eq!(indexed_again(&head, &same, &[], "f", "g", &told), Ok(()));
+        // The other name's meaning differs: the check fails at the place.
+        let differs = positions(
+            vec![named(
+                "s.x",
+                vec![(0..5, What::Local(1)), (0..5, What::Local(2))],
+            )],
+            Vec::new(),
+        );
+        let failure = indexed_again(&head, &differs, &[], "f", "g", &told).unwrap_err();
+        assert_eq!(failure.places.len(), 1, "{failure:?}");
+        assert_eq!(failure.places[0].path, "s.x");
     }
 
     #[test]
@@ -1212,7 +1435,7 @@ mod tests {
         let lines: Vec<&str> = message.lines().collect();
         assert_eq!(
             lines[0],
-            "leyline: the rename fails the check resolved again; nothing is written"
+            "leyline: the rename fails the check resolved again; nothing written"
         );
         assert_eq!(lines[1], "  a.x:2  expected this, found that");
         assert_eq!(lines[6], "  a.x:12  expected this, found that");

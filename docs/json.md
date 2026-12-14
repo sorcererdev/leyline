@@ -1212,8 +1212,9 @@ step guessed starts with the first of these.
 
 **This command writes in the working folder**, the one command that does. It renames
 the definition `TARGET` to `NEW` and every reference to it that `HEAD`'s index settled,
-and lists what was not updated. `--dry-run` says what it would do and writes nothing;
-`--json` writes the answer below in place of the text.
+or that the engine itself settled on it (a name brought by a star import, which the
+index says nothing of), and lists what was not updated. `--dry-run` says what it would
+do and writes nothing; `--json` writes the answer below in place of the text.
 
 `TARGET` is an address or a name, found among `HEAD`'s definitions as `users` finds
 its target (none or several exit with code 2 and `show`'s messages); every definition
@@ -1223,25 +1224,32 @@ taken from `HEAD`'s dependency half, which is needed as for `users`: the indexer
 when nothing is stored, and the half is then stored in the dependency file. No history
 is indexed and nothing is written into the lineage store.
 
-The rename is refused (exit code 1, a message, nothing written) when it cannot be made
-safely: among other reasons, when a file to be edited differs from `HEAD` in the
-working folder or is missing from it (a working file whose bytes differ from `HEAD`'s
-only through a git filter or a line-ending conversion differs from `HEAD`), when `NEW` is not an identifier or would take the
-place of another name, or when the family of a method cannot be worked out. Before
-anything is written, two checks run on `HEAD`'s files with the edits laid over them:
-the edited text is read back by the engine's matcher, and the indexer runs on the
+The rename is refused (exit code 1, a message, nothing written) in the cases the
+engine can name: among others, when a file to be edited differs from `HEAD` in the
+working folder, is missing from it, or is a symbolic link or reached through one (a
+working file whose bytes differ from `HEAD`'s only through a git filter or a
+line-ending conversion differs from `HEAD`), when `NEW` is not an identifier or is
+already the own name of another definition beside the target or bound where it is, or
+when the family of a method cannot be worked out (a member implements a method outside
+the repository, or a class above a member names a base the engine cannot settle).
+Before anything is written, two checks run on `HEAD`'s files with the edits laid over
+them: the edited text is read back by the engine's matcher, and the indexer runs on the
 edited tree, whose index and graph must say what `HEAD`'s said, carried through the
-edits. A check that fails exits with code 1, naming the places that failed, and nothing
-is written.
+edits. In the read back, each definition must continue the one at its own place, by a
+sure link or a guess; a renamed definition must read as `renamed` and nothing more
+than `references_updated` beside it, whichever way it was linked. A check that fails
+exits with code 1, naming the places that failed, with nothing written. A rename that
+passes both checks can still break the code: see "What the checks cannot see" below.
 
 When both checks pass, and without `--dry-run`, each file that holds an edit is
 written, all or none. Each is read again and must still be the bytes of `HEAD` the
 edits were made from: a file changed since stops the write, naming it. Each new content
-goes to a temporary file in the same directory, with the file's mode; when all are
-written, every file is compared with `HEAD`'s bytes once more, and only then is each
-moved into place. If a move fails, the files already moved are put back, and the
-message says which file failed and why, and that nothing was written, that the others
-were put back, or which could not be. A path is never written through a symbolic link,
+goes to a temporary file in the same directory, made readable and writable by its
+owner alone and then given the file's mode; when all are written, every file is
+compared with `HEAD`'s bytes once more, and only then is each moved into place. If a
+move fails, the files already moved are put back, and the message says which file
+failed and why, then `nothing written` when it was the first, or that the others were
+put back, or which could not be. A path is never written through a symbolic link,
 neither the file nor a directory on the way to it. A file with several hard links is
 replaced by a new file under its name, and its other links keep the old content. No
 temporary file is left. **It never touches** the index of git (nothing is staged),
@@ -1255,10 +1263,14 @@ written, `git restore` of those files undoes the rename.
   "family": [],
   "edits": [
     { "address": "billing/report.py", "places": 1 },
-    { "address": "billing/report.py:summary", "places": 1 }
+    { "address": "billing/report.py:summary", "places": 1 },
+    { "address": "billing/service.py:close_invoice", "places": 1 },
+    { "address": "billing/totals.py:net_total", "places": 1 }
   ],
   "files": [
-    { "path": "billing/report.py", "places": 2 }
+    { "path": "billing/report.py", "places": 2 },
+    { "path": "billing/service.py", "places": 1 },
+    { "path": "billing/totals.py", "places": 1 }
   ],
   "exports": [],
   "not_settled": [
@@ -1285,15 +1297,21 @@ line, and holds each item once; the same tree and the same request give the same
 - `exports`: each entry of an export list (for Python, `__all__`) that is an edit, with
   its `path` and `line` (from 1).
 - `not_settled`, the first list of what was not updated: the places that write the old
-  name, or, in uncommitted work, the old or the new name, and were not updated. Each
-  item has `path`, `line` (from 1), `definition` (the address of the definition that
-  holds the place), `text` (the name as written) and `reason`; a file listed whole has
-  no `line` and no `definition`. `reason` is one of:
+  name, or, in uncommitted work, the old or the new name, and were not updated; a
+  committed place that writes the new name is not listed. Each item has `path`, `line`
+  (from 1), `definition` (the address of the definition that holds the place), `text`
+  (the name as written) and `reason`; a file listed whole has no `line` and no
+  `definition`. `reason` is one of:
   - `unresolved`, `turned away`, `no definition read`, `on no name` or `file not
     covered`: a place `users` could not settle, with the reason `users` gives;
   - `the index gives the target here, under another text`: the index puts the target
     on a place whose text is not the old name, or on part of a longer name;
   - `the index gives the target here; the engine reads another definition`;
+  - `a method of this name outside the family`: when the target is a method, each
+    method of the files read whose own name is the old name and that is not in the
+    family, at the line of its name, the method itself as `definition`. A call on a
+    value that may be of either class is edited as the indexer attributes it, and the
+    other class keeps the old name;
   - `not committed`: a name in a file of the language that holds no edit and differs
     from `HEAD`, or is new, in the working folder;
   - `not committed, and not parsed for a syntax error`: such a file, listed whole, that
@@ -1328,14 +1346,38 @@ ran, pass or fail: `checks: read back N s, indexed again N s`, or `checks: read 
 s` when the read-back failed and the indexer did not run. It is not in the answer, so
 that one request gives the same bytes each time.
 
-Exit codes: 0, written and the three lists empty; 3, written and a list not empty
-(`exports` and `read_as_changed` are not lists of what was not updated); 1, refused, a
-check failed or the write did not happen, with nothing written, and, as for `users`,
-when the indexer is not installed or the half cannot be had. The one status 1 after
-which files do hold new content is a move that failed whose put-back also failed: the
-message names each such file; 2, a target that is not
-one definition, one in a language with no indexer, or wrong usage. `--dry-run` exits
-with the code the same run without it would give, 0 or 3, and writes nothing.
+Exit codes:
+
+- 0: written, and the three lists are empty.
+- 3: written, and a list is not empty (`exports` and `read_as_changed` are not lists of
+  what was not updated).
+- 1: refused, a check failed or the write did not happen, with nothing written; and, as
+  for `users`, the indexer is not installed or the half cannot be had. The one status 1
+  after which files do hold new content is a move that failed whose put-back also
+  failed: the message names each such file.
+- 2: a target that is not one definition, one in a language with no indexer, or wrong
+  usage.
+
+`--dry-run` exits with the code the same run without it would give, 0 or 3, and writes
+nothing.
+
+### What the checks cannot see
+
+Both checks compare what the engine and the indexer read as code. A rename that passes
+them, and ends with a list not empty, can still break the code at these places:
+
+- A name used as text at run time is held by no index: a class's name compared with a
+  string, a `repr`, a name looked up with `getattr(obj, "flush")`. The `mentions` list
+  names each line that holds the old name as a word in text the engine does not read
+  as code.
+- A place `not_settled` names is not updated: the command says so, and the code there
+  still writes the old name, as `invoice.net_total()` on a value the index could not
+  settle.
+- A call on a value that may be of several unrelated classes is attributed by the
+  indexer to one of them: `field.render()`, where `field` is a `FileField` or a
+  `DataField`, is edited with `FileField.render`, and `DataField.render` keeps its name;
+  `not_settled` names every other method of the old name, with the reason `a method of
+  this name outside the family`.
 
 ## The working folder
 
@@ -1600,8 +1642,9 @@ Every command takes these, before or after its name:
 ## Exit codes
 
 - 0: success.
-- 1: an error: one line on stderr, prefixed `leyline: `. A check of `rename` that
-  failed writes its places on the lines after, two spaces in. `rename` exits 1 with
+- 1: an error: one line on stderr, prefixed `leyline: `; a refusal of `rename` that
+  names files of several kinds gives one such line for each kind. A check of `rename`
+  that failed writes its places on the lines after, two spaces in. `rename` exits 1 with
   nothing written, but for one case: a move that failed and some files that could not
   be put back after it, each named in the message, which still hold the new content.
 - 2: `show`, `lineage`, `users`, `uses`, `reach`, `changes`, `origin`, `copies` or

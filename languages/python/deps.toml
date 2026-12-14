@@ -166,3 +166,13 @@ skip = "^\\s*at .*:\\d+:\\d+\\)?$"
 symbol_suffix = "/__init__:"
 separator = "."
 files = ["{name}/__init__.py", "{name}.py", "{name}/__init__.pyi", "{name}.pyi"]
+
+# The kinds of definition a rename takes, as the tags name them (structural rename
+# design, decision 1), and the two kinds a method can have: `method`, its kind when the
+# tags give it one of its own, and `function`, the kind of a definition that is a method
+# when its container is of a container kind (`containers` of `language.toml`). Optional:
+# a language that gives none has no definition a rename takes.
+[rename]
+kinds = ["function", "class", "constant", "method"]
+method = "method"
+function = "function"

@@ -10,9 +10,6 @@ use sorcerer_leyline_lang::{OverBudget, ParsedFile, address, container};
 
 use super::edits::{Refusal, Tree};
 
-/// The kind of a class, as the tags name it.
-const CLASS: &str = "class";
-
 /// An element of the list of bases a class names: its range, and the range of the name
 /// it designates when it designates one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,7 +110,13 @@ pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
                         });
                     }
                     What::Defined(to) => next.extend(reached(to)?),
-                    _ => {}
+                    // A local or a module is nothing a method implements: what the
+                    // member implements cannot be worked out.
+                    What::Local(_) | What::Module { .. } => {
+                        return Err(Refusal::Unplaced {
+                            member: address_of(d),
+                        });
+                    }
                 }
             }
             if let What::Defined(to) = &relation.to
@@ -241,9 +244,10 @@ fn settled_on(
 /// The classes of the repository the bases of the class at `class` of the file `file`
 /// are settled on; or the refusal of the family of `member` when a base is not known.
 /// A base is known when the name it designates ([`settled_on`]) is settled outside the
-/// repository, or on definitions every one of which is a class of the repository (a
-/// class's implied members, which the graph lists after it, aside). A class that names
-/// no base has nothing to settle.
+/// repository, or on definitions every one of which is a class of the repository, a
+/// definition of a container kind by the language's data (a class's implied members,
+/// which the graph lists after it, aside). A class that names no base has nothing to
+/// settle.
 fn known_bases(
     tree: &Tree,
     defined_at: &BTreeMap<Place, Vec<DefId>>,
@@ -278,7 +282,7 @@ fn known_bases(
                     .copied()
                     .filter(|&d| {
                         let (f, index) = tree.at(d);
-                        tree.parsed[f].defs().defs[index].kind != CLASS
+                        !tree.is_container(f, index)
                     })
                     .collect();
                 if outermost.is_empty() || !no_class.is_empty() {

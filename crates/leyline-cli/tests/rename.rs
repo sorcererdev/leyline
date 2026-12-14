@@ -742,6 +742,52 @@ fn a_file_that_differs_from_head_is_refused() {
     );
     assert!(!message.contains("d.py"), "{message}");
     assert!(!message.contains("a.py"), "{message}");
+    // Each line of the refusal is prefixed as every other message is.
+    let refusal: Vec<&str> = message
+        .lines()
+        .skip_while(|l| !l.starts_with("leyline: "))
+        .collect();
+    assert_eq!(refusal.len(), 2, "{message}");
+    assert!(
+        refusal
+            .iter()
+            .all(|l| l.starts_with("leyline: these files")),
+        "{message}"
+    );
+}
+
+/// A file that a syntax error keeps from parsing whole at HEAD, unchanged in the working
+/// folder, is not held there, and it holds an edit: the read-back's parse rule, which
+/// asks only that the edits keep a file that parsed at HEAD parsing, leaves it to the
+/// matcher and to the second check, which both run on it.
+#[test]
+fn a_file_partial_at_head_is_edited_and_checked() {
+    let files: &[(&str, &str)] = &[("a.py", A), ("b.py", "from a import f\ndef (:\n")];
+    let h = planted(
+        files,
+        index(files).refer(At("b.py", "f", 1), "a.py:f"),
+        Edited::Renaming(&["a.py:f"], "start"),
+    );
+    let v = dry_run(&h, "f", "start");
+    assert_eq!(edits(&v), counted(&[("a.py:f", 1), ("b.py", 1)]));
+    // The second check runs on it: an edited tree's index that no longer has the name
+    // there fails it.
+    let h = planted(
+        files,
+        index(files).refer(At("b.py", "f", 1), "a.py:f"),
+        Edited::Index(
+            index(files)
+                .refer(At("b.py", "f", 1), "a.py:f")
+                .renamed(&["a.py:f"], "start")
+                .without(At("b.py", "start", 1)),
+        ),
+    );
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("indexed again"), "{message}");
+    assert!(
+        places(&message).iter().any(|p| p.starts_with("b.py:1")),
+        "{message}"
+    );
 }
 
 #[test]
@@ -1146,11 +1192,15 @@ fn a_real_property_is_renamed_with_its_setter() {
          class Sub(Base):\n    @property\n    def size(self):\n        return 2\n\n\n\
          def use(obj):\n    return obj.size\n",
     )];
-    // The decorator's name and the use are references to the first definition.
+    // The decorator's name, the setter's own name and the use are references to the
+    // first definition, as the real indexer gives them: the setter's own name is no
+    // definition in the index.
     let h = planted(
         files,
         index(files)
             .refer(At("a.py", "size", 2), "a.py:Base.size")
+            .without(At("a.py", "size", 3))
+            .refer(At("a.py", "size", 3), "a.py:Base.size")
             .refer(At("a.py", "Base", 2), "a.py:Base")
             .refer(At("a.py", "size", 5), "a.py:Base.size")
             .implements("a.py:Sub", "a.py:Base")
@@ -1166,7 +1216,9 @@ fn a_real_property_is_renamed_with_its_setter() {
 }
 
 /// `B` names a base from an installed package, which the index does not settle; `C`
-/// derives from `B`, which defines no `run`. What `C.run` overrides cannot be said.
+/// derives from `B`, which defines no `run`. What `C.run` overrides cannot be said. The
+/// index gives no relation from `C` to `B`: the walk up goes by the names the bases
+/// designate.
 #[test]
 fn a_base_two_levels_up_that_is_not_settled_refuses() {
     let files: &[(&str, &str)] = &[(
@@ -1176,9 +1228,7 @@ fn a_base_two_levels_up_that_is_not_settled_refuses() {
     )];
     let h = planted(
         files,
-        index(files)
-            .refer(At("a.py", "B", 2), "a.py:B")
-            .implements("a.py:C", "a.py:B"),
+        index(files).refer(At("a.py", "B", 2), "a.py:B"),
         Edited::Head,
     );
     let message = refused(&h, "C.run", "go");
@@ -1240,7 +1290,7 @@ fn a_base_labelled_under_another_package_is_known() {
 /// The base's name is settled outside the repository, and the index gives no relation
 /// from the class to it: a base settled outside is known.
 #[test]
-fn a_base_every_class_has_needs_no_relation() {
+fn a_base_settled_outside_needs_no_class_relation() {
     let files: &[(&str, &str)] = &[(
         "a.py",
         "class Old(object):\n    def run(self):\n        return 1\n",
@@ -1341,6 +1391,64 @@ fn list<'v>(v: &'v Value, key: &str) -> &'v Vec<Value> {
 const FETCH_A: &str = "def fetch():\n    return 1\n";
 const FETCH_B: &str = "from a import fetch\n\n\ndef use():\n    return fetch()\n";
 const OTHER: &str = "def other():\n    return 0\n";
+
+const FIELDS: &str = "class FileField:\n    def render(self):\n        return 1\n\n\n\
+                      class DataField:\n    def render(self):\n        return 2\n\n\n\
+                      def build(field):\n    return field.render()\n";
+
+/// Two unrelated classes each define `render`; the index gives the call on a value that
+/// may be of either class to `FileField.render`.
+#[test]
+fn a_method_of_the_name_outside_the_family_is_listed() {
+    let files: &[(&str, &str)] = &[("a.py", FIELDS)];
+    let h = planted(
+        files,
+        index(files).refer(At("a.py", "render", 3), "a.py:FileField.render"),
+        Edited::Renaming(&["a.py:FileField.render"], "draw"),
+    );
+    let v = dry_run(&h, "FileField.render", "draw");
+    assert_eq!(family(&v), addresses(&["a.py:FileField.render"]));
+    assert_eq!(
+        edits(&v),
+        counted(&[("a.py:FileField.render", 1), ("a.py:build", 1)])
+    );
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "a.py",
+            "line": 7,
+            "definition": "a.py:DataField.render",
+            "text": "render",
+            "reason": "a method of this name outside the family",
+        }])
+    );
+    // Written, with status 3, and the other class's method keeps its name.
+    written(&h, "FileField.render", "draw", 3);
+    assert_eq!(
+        std::fs::read_to_string(h.r.path().join("a.py")).unwrap(),
+        FIELDS
+            .replacen("def render", "def draw", 1)
+            .replace("field.render()", "field.draw()")
+    );
+}
+
+#[test]
+fn a_member_of_the_family_is_not_listed_as_outside_it() {
+    let v = dry_run(&a_family(), "Child.run", "go");
+    assert_eq!(list(&v, "not_settled"), &Vec::<Value>::new());
+}
+
+#[test]
+fn a_function_of_the_name_at_the_top_of_a_module_is_not_listed() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class C:\n    def run(self):\n        return 1\n\n\ndef run():\n    return 2\n",
+    )];
+    let h = planted(files, index(files), Edited::Renaming(&["a.py:C.run"], "go"));
+    let v = dry_run(&h, "C.run", "go");
+    assert_eq!(edits(&v), counted(&[("a.py:C.run", 1)]));
+    assert_eq!(list(&v, "not_settled"), &Vec::<Value>::new());
+}
 
 /// `a.py:fetch`, imported and called by `b.py`; `c.py`, which does not name it; and
 /// `more`, planted beside them.
@@ -2334,6 +2442,198 @@ fn a_definition_of_another_address_renamed_fails_the_read_back() {
     );
 }
 
+/// A method renamed to the name of an instance attribute that has no definition of its
+/// own: on the edited tree the indexer gives the attribute's places to the method, as
+/// the real indexer does, and the second check refuses the rename.
+#[test]
+fn a_method_renamed_to_an_instance_attributes_name_fails() {
+    let a = "class C:\n    def __init__(self):\n        self.start = 1\n\n    \
+             def run(self):\n        return self.start\n";
+    let edited_a = a.replace("def run", "def start");
+    let files: &[(&str, &str)] = &[("a.py", a)];
+    let edited_files: &[(&str, &str)] = &[("a.py", &edited_a)];
+    let h = planted(
+        files,
+        index(files).other(At("a.py", "start", 2), At("a.py", "start", 1)),
+        Edited::Index(
+            index(edited_files)
+                .refer(At("a.py", "start", 1), "a.py:C.start")
+                .refer(At("a.py", "start", 3), "a.py:C.start"),
+        ),
+    );
+    let message = refused(&h, "C.run", "start");
+    assert!(message.contains("indexed again"), "{message}");
+    let named = places(&message);
+    assert!(named.iter().any(|p| p.starts_with("a.py:3")), "{message}");
+    assert!(named.iter().any(|p| p.starts_with("a.py:6")), "{message}");
+}
+
+/// A class nested in a class is renamed, the names inside it carried.
+#[test]
+fn a_class_nested_in_a_class_is_renamed() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class Outer:\n    class Inner:\n        def make(self):\n            \
+         return Outer.Inner()\n\n\ndef use():\n    return Outer.Inner().make()\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "Outer", 2), "a.py:Outer")
+            .refer(At("a.py", "Inner", 2), "a.py:Outer.Inner")
+            .refer(At("a.py", "Outer", 3), "a.py:Outer")
+            .refer(At("a.py", "Inner", 3), "a.py:Outer.Inner")
+            .refer(At("a.py", "make", 2), "a.py:Outer.Inner.make"),
+        Edited::Renaming(&["a.py:Outer.Inner"], "Nested"),
+    );
+    let v = dry_run(&h, "Outer.Inner", "Nested");
+    assert_eq!(family(&v), Vec::<String>::new());
+    assert_eq!(
+        edits(&v),
+        counted(&[
+            ("a.py:Outer.Inner", 1),
+            ("a.py:Outer.Inner.make", 1),
+            ("a.py:use", 1)
+        ])
+    );
+    assert_eq!(read_as_changed(&v), Vec::<String>::new());
+}
+
+const ANOTHER_F: &str = "def f():\n    return 2\n\n\ndef use():\n    return f()\n";
+
+/// The index makes the call `f()` in `b.py`, which it also gives to `b.py:f` and which
+/// the engine's graph reads as `b.py:f`, a definition of the target `a.py:f`: the
+/// edited tree's index carries the same claims through the rename.
+fn a_definition_the_graph_reads_otherwise() -> History {
+    let files: &[(&str, &str)] = &[("a.py", "def f():\n    return 1\n"), ("b.py", ANOTHER_F)];
+    let head = index(files)
+        .refer(At("b.py", "f", 2), "b.py:f")
+        .define(At("b.py", "f", 2), "a.py:f");
+    let edited = head.renamed(&["a.py:f"], "start");
+    planted(files, head, Edited::Index(edited))
+}
+
+/// The occurrence is taken on the index's word, as every defining occurrence of the
+/// target is; the engine reads the name otherwise, and on the edited tree it no longer
+/// reaches `b.py:f`: the second check refuses the rename, with nothing written.
+#[test]
+fn a_defining_occurrence_the_graph_reads_as_another_definition_fails_a_check() {
+    let h = a_definition_the_graph_reads_otherwise();
+    let files = folder_files(h.r.path());
+    let out = run(&h, &["rename", "a.py:f", "start"], 1);
+    assert_eq!(out.stdout, "");
+    let message = out.stderr;
+    let resolved = message
+        .split("leyline: ")
+        .find(|m| m.starts_with("the rename fails the check resolved again"))
+        .unwrap_or_else(|| panic!("{message}"));
+    assert!(
+        places(resolved).contains(&"b.py:6  expected b.py:f, found nothing"),
+        "{message}"
+    );
+    assert_eq!(folder_files(h.r.path()), files);
+}
+
+/// The index gives the call `f()` in `b.py` two names: the target, `z.py:f`, and
+/// `b.py:f`, which the engine's graph takes. Spelled as the old name and settled by the
+/// engine on another definition, it is no edit, and it is listed with its own reason.
+#[test]
+fn an_occurrence_the_engine_reads_as_another_definition_is_listed_with_its_reason() {
+    let files: &[(&str, &str)] = &[("z.py", "def f():\n    return 1\n"), ("b.py", ANOTHER_F)];
+    let edited_files: &[(&str, &str)] = &[
+        ("z.py", "def start():\n    return 1\n"),
+        ("b.py", ANOTHER_F),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("b.py", "f", 2), "z.py:f")
+            .refer(At("b.py", "f", 2), "b.py:f"),
+        Edited::Index(
+            index(edited_files)
+                .refer(At("b.py", "f", 2), "z.py:start")
+                .refer(At("b.py", "f", 2), "b.py:f"),
+        ),
+    );
+    let v = dry_run(&h, "z.py:f", "start");
+    assert_eq!(edits(&v), counted(&[("z.py:f", 1)]));
+    assert_eq!(
+        v["not_settled"],
+        json!([{
+            "path": "b.py",
+            "line": 6,
+            "definition": "b.py:use",
+            "text": "f",
+            "reason": "the index gives the target here; the engine reads another definition",
+        }])
+    );
+}
+
+/// `Base.flush`, and in `a.py` each class of `overrides` overriding it with a body that
+/// calls it through the base; the index says which method implements which, and the
+/// edited tree's index is that of renaming the family to `drain`.
+fn calls_its_own_name(overrides: &[&str]) -> History {
+    let mut a = String::from("class Base:\n    def flush(self):\n        return 1\n");
+    for class in overrides {
+        a.push_str(&format!(
+            "\n\nclass {class}(Base):\n    def flush(self):\n        return super().flush()\n"
+        ));
+    }
+    let files: &[(&str, &str)] = &[("a.py", &a)];
+    let mut head = index(files);
+    let mut renamed = vec!["a.py:Base.flush".to_string()];
+    for (n, class) in overrides.iter().enumerate() {
+        head = head
+            .refer(At("a.py", "Base", n + 2), "a.py:Base")
+            .refer(At("a.py", "flush", 2 * n + 3), "a.py:Base.flush")
+            .implements(&format!("a.py:{class}"), "a.py:Base")
+            .implements(&format!("a.py:{class}.flush"), "a.py:Base.flush");
+        renamed.push(format!("a.py:{class}.flush"));
+    }
+    let renamed: Vec<&str> = renamed.iter().map(String::as_str).collect();
+    let edited = head.renamed(&renamed, "drain");
+    planted(files, head, Edited::Index(edited))
+}
+
+#[test]
+fn a_member_that_calls_its_own_name_through_the_base_passes() {
+    let h = calls_its_own_name(&["Multi"]);
+    let v = dry_run(&h, "Base.flush", "drain");
+    assert_eq!(
+        family(&v),
+        addresses(&["a.py:Base.flush", "a.py:Multi.flush"])
+    );
+    assert_eq!(
+        edits(&v),
+        counted(&[("a.py:Base.flush", 1), ("a.py:Multi.flush", 2)])
+    );
+    assert_eq!(read_as_changed(&v), Vec::<String>::new());
+}
+
+/// Two members of one file, their bodies identical, each calling its own name: a
+/// similarity guess could pair them crosswise.
+#[test]
+fn two_identical_members_that_call_their_own_name_pass() {
+    let h = calls_its_own_name(&["One", "Two"]);
+    let v = dry_run(&h, "Base.flush", "drain");
+    assert_eq!(
+        edits(&v),
+        counted(&[
+            ("a.py:Base.flush", 1),
+            ("a.py:One.flush", 2),
+            ("a.py:Two.flush", 2)
+        ])
+    );
+    // And it is written.
+    written(&h, "Base.flush", "drain", 0);
+    assert_eq!(
+        std::fs::read_to_string(h.r.path().join("a.py")).unwrap(),
+        "class Base:\n    def drain(self):\n        return 1\n\n\n\
+         class One(Base):\n    def drain(self):\n        return super().drain()\n\n\n\
+         class Two(Base):\n    def drain(self):\n        return super().drain()\n"
+    );
+}
+
 const STUB_B: &str = "from a import fetch\nfrom c import other\n\n\ndef use() -> int:\n    return fetch() + other()\n";
 
 /// `a.py:fetch`, used by `b.py`, and the stub `lib/b.pyi`, which the engine does not read,
@@ -2618,6 +2918,31 @@ fn a_link_is_never_written_through() {
     );
     assert_eq!(folder_files(h.r.path()), files);
     assert_eq!(temporaries(outside.path()), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_link_at_an_edited_files_path_is_reported_as_a_link() {
+    use std::os::unix::fs::symlink;
+    // The file a link, and a directory on the way to another file a link.
+    let h = five_places();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("b.py"), B).unwrap();
+    std::fs::remove_file(h.r.path().join("b.py")).unwrap();
+    symlink(outside.path().join("b.py"), h.r.path().join("b.py")).unwrap();
+    let pkg = outside.path().join("pkg");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(pkg.join("__init__.py"), PKG).unwrap();
+    std::fs::remove_dir_all(h.r.path().join("pkg")).unwrap();
+    symlink(&pkg, h.r.path().join("pkg")).unwrap();
+    let message = refused(&h, "f", "start");
+    assert!(
+        message.ends_with(
+            "\nleyline: these files to be edited are symbolic links, or are reached \
+             through one, in the working folder: b.py, pkg/__init__.py\n"
+        ),
+        "{message}"
+    );
+    assert!(!message.contains("missing"), "{message}");
 }
 
 #[test]
