@@ -1,6 +1,10 @@
 # The working folder as a revision
 
-Design, 11 December 2026. Status: **approved by the owner on 11 December 2026**. The
+Design, 11 December 2026. Status: **approved by the owner on 11 December 2026; built
+on 14 December 2026**. The outcome is
+`docs/plans/2026-12-11-working-folder-outcome.md`. The build amended sections 2, 3 and
+6; each amendment is marked "Amended in the build" and is the builder's and the
+controller's, not yet the owner's. The
 plan is `docs/plans/2026-12-11-working-folder.md`. It takes the section "The
 first step: the working folder" of the draft on live text
 (`2026-12-08-live-text-and-authorship-records.md`, not committed) and makes it a design
@@ -119,6 +123,23 @@ Added here, the designer's:
   repository, differs from the hash of HEAD's file. Each file is read once; the answer
   is about what was read.
 
+Amended in the build:
+
+- **Names are compared as git compares them in this repository.** Under
+  `core.precomposeUnicode` a decomposed name on disk is HEAD's composed one; under
+  `core.ignoreCase` a name that differs from a path of HEAD in the case of ASCII letters
+  only is that path, in HEAD's spelling. So a rename in letter case alone is not seen on
+  a file system that folds case, until it is committed.
+- The excludes file is the one git's configuration resolves (`core.excludesFile`, the
+  repository's setting before the user's), and under `core.ignoreCase` its patterns
+  match without regard to case. One difference from git is known: a path the excludes
+  file matches by letter case alone is left out even where a `.gitignore` takes it back.
+- **No name of HEAD's tree leads the read out of the folder.** A path of HEAD with a
+  component `..`, `.` or `.git`, or one reached through a link or inside another
+  repository, is not read.
+- A file HEAD has that cannot be read (a link in its place, no permission) is counted
+  as a commit counts a file it skips; the answer is not `complete`.
+
 ### 3. A commit that is never stored
 
 For the files that differ from HEAD (changed, new, or gone), the engine runs the whole
@@ -141,8 +162,10 @@ or is new. The result is one record, as a commit's, held in memory.
 
 **A command indexes history for the folder only if it does so for a commit.** `lineage`,
 `changes`, `origin`, `copies`, `changed` and `diff` index HEAD's history first, as they
-do today, and run the step. `defs` and `dupes` read the folder's definitions and run no
-step. `show` gives the definition's lineage when HEAD's history is stored, and `null`
+do today, and run the step. `defs` reads the folder's definitions and runs no step.
+Amended in the build: `dupes` indexes HEAD's history and runs the step, at the folder
+as at a commit, because it reads each definition's lineage; the sentence first written
+here had it beside `defs`. `show` gives the definition's lineage when HEAD's history is stored, and `null`
 when it is not, as today. The one exception: `users`, `uses` and `reach` index HEAD's
 history when asked of the folder, which they do not for a commit, because they have to
 know which definition at HEAD each definition of the folder continues (section 6).
@@ -238,6 +261,37 @@ designer's:
   edited definitions among those reached.
 - A target that is new in the folder has nothing at HEAD: the answer is empty (for
   `reach`, `no`), not complete, with the target in `edited`.
+
+**Amended in the build.** The rule above left answers marked `complete` that the
+commit the folder becomes would contradict. The design's intent binds over its rule: an
+answer says which of its parts the folder's edits leave unsettled. So a definition
+counts as edited when any of these holds:
+
+- (a) it is `added`, `body_changed` or `identifiers_changed`, or in a held file (the
+  rule above);
+- (b) it is in another file than at HEAD;
+- (c) it used at HEAD a definition the folder removed;
+- (d) it used at HEAD a definition whose address changed, unless that one stayed in its
+  file and the user writes its new name;
+- (e) it is inside a definition edited by a, c or d (a module's or a class's members).
+
+A name the indexer turned away at HEAD counts as a use of each of its candidates for c
+and d. And per question:
+
+- **`users X`**: "writes `X`'s name" is what the commit's own path reads: the texts it
+  wants for `X`, and the names bound to `X` by an import or alias at HEAD, in any file.
+  When `X` was renamed, a definition that was not a user and writes the new name
+  counts, unless its references were updated and it wrote no such text at HEAD. A
+  definition whose names cannot be had counts as writing the name.
+- **`reach A B`**: also every edited definition inside `A` and inside each definition
+  reached or on the chain, added ones included; on a `no`, `B` when its address
+  changed. On a `yes` the chain shown is HEAD's.
+- **A second key, `inputs_changed`.** The indexer is shown files no language claims
+  (a stub beside a source file, for one). For the three questions at the folder each is
+  hashed against HEAD's; one that differs is listed, and the answer is not `complete`.
+
+Cost if wrong: answers at the folder are "not complete" more often than they need be,
+most after an edit to a module's imports.
 
 The places in `remainder` are HEAD's: each is given in the definition's address in the
 folder, with its line at HEAD. A note in `notes` says the answer is from HEAD's half.

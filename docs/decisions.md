@@ -314,6 +314,27 @@ the engine's code did not change.
 - The tests with the real indexer are ignored by default and no builder runs them, so
   for a week only CI saw them fail. They now number 24.
 
+## After the working folder, 14 December 2026
+
+- **`WORKTREE` names the files on disk.** The folder is read as a commit on HEAD whose
+  record is never stored; `changed` with no revision is `changed HEAD WORKTREE`.
+  `docs/design/2026-12-11-working-folder.md`.
+- **A file with a syntax error is held whole or not read** (the owner's choice of
+  11 December, in place of reading per definition). The answer lists it under `held`
+  or `broken` and is not complete.
+- **Dependency questions at the folder answer from HEAD's half and say what they cannot
+  speak for**, under `edited` and `inputs_changed`. The indexer is not run on the
+  folder.
+- **Amended in the build, for the owner to confirm:** which definitions count as
+  edited. The designed rule left answers marked complete that the commit the folder
+  becomes would contradict; the rule now leans to "not complete". The design lists the
+  clauses.
+- **Measured:** on four histories every event is the same before and after. On httpx
+  and on this repository the folder holding a commit on its parent answers as that
+  commit, for 99 of 100 commits (one merge left out). On Django the folder costs about
+  a quarter of a second more than HEAD.
+- The result: `docs/plans/2026-12-11-working-folder-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
