@@ -81,13 +81,24 @@ struct Frame {
 /// lookup. Every other module answers alike wherever it is asked, since no module above
 /// it on the stack can be reached from it, and a finished module it reaches had no
 /// answer to give.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Exports {
     shells: BTreeMap<DefId, Shell>,
     /// The modules on a cycle of star imports.
     cyclic: BTreeSet<DefId>,
+    /// Takes no part in equality: a lookup gives the same answer with or without it.
     memo: Memo,
 }
+
+/// Two are equal when their top levels and their cycles are: the answers remembered
+/// are not compared, so a graph asked a lookup equals its copy that was not.
+impl PartialEq for Exports {
+    fn eq(&self, other: &Exports) -> bool {
+        self.shells == other.shells && self.cyclic == other.cyclic
+    }
+}
+
+impl Eq for Exports {}
 
 /// One file's top level, as [`Exports::add`] reads it.
 pub(crate) struct ModuleFile<'f, 'a> {
@@ -465,4 +476,33 @@ fn on_cycles(shells: &BTreeMap<DefId, Shell>) -> BTreeSet<DefId> {
         }
     }
     cyclic
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Graph;
+
+    #[test]
+    fn a_graph_whose_answers_are_remembered_equals_its_fresh_copy() {
+        let fresh = Graph::default();
+        let mut asked = fresh.clone();
+        assert_eq!(asked.exports.lookup(0, b"f"), Vec::<u32>::new());
+        assert!(!asked.exports.memo.is_empty());
+        assert_eq!(asked, fresh);
+        // What the graph is still takes part: the top levels and the cycles.
+        let mut cyclic = fresh.clone();
+        cyclic.exports.cyclic.insert(0);
+        assert_ne!(cyclic, fresh);
+        let mut shelled = fresh.clone();
+        shelled.exports.shells.insert(
+            0,
+            super::Shell {
+                bound: Default::default(),
+                members: Default::default(),
+                stars: Vec::new(),
+                imported: Default::default(),
+            },
+        );
+        assert_ne!(shelled, fresh);
+    }
 }

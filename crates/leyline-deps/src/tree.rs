@@ -356,6 +356,9 @@ pub struct Edited {
 /// the bytes of the files read, not which are. The files left out, by request and
 /// `left_out`, are not covered, as a commit's are. No `meaning` hash is derived, and
 /// the graph is neither stored nor remembered: [`deps_at`] of the commit is unchanged.
+/// Without the walks of `meaning` and their part of the file budget, an edited tree
+/// can be had where [`deps_at`] of the commit it would be is over the budget; the graph
+/// itself is the same.
 #[allow(clippy::too_many_arguments)]
 pub fn edited_tree(
     repo: &Repo,
@@ -1170,7 +1173,9 @@ fn one_line(text: &str) -> String {
 
 /// Which `meaning` hashes [`derive`] derives beside the graph.
 enum Meanings<'r> {
-    /// None: the graph alone, and the hashes of the half left empty.
+    /// None: the graph alone, and the hashes of the half left empty. The walks of
+    /// `meaning` are skipped with their part of the file budget, so a tree can be over
+    /// the budget with the hashes and within it without them; the graph is the same.
     None,
     /// The hashes, and under the renames too when they are given and their renamed
     /// names are not empty.
