@@ -61,9 +61,11 @@ pub enum Refusal {
     NoBases { address: String, language: String },
     /// A member of the family implements `symbol`, outside the repository.
     Outside { member: String, symbol: String },
-    /// The index puts a symbol related to a member where the graph has no definition.
+    /// The index puts a symbol related to `member`, a member of the family or a class
+    /// above one, where the graph has no definition.
     Unplaced { member: String },
-    /// The class that holds `member` names `base`, which the index did not settle.
+    /// The class that holds `member`, or a class of the repository it derives from,
+    /// names `base`, which is not known.
     Unsettled {
         class: String,
         base: String,
@@ -140,7 +142,7 @@ impl Refusal {
                 clean(symbol)
             ),
             Refusal::Unplaced { member } => format!(
-                "the index relates {} to a symbol where the engine reads no definition: its \
+                "the index relates {} to a symbol where the engine reads no definition: the \
                  family cannot be worked out",
                 clean(member)
             ),

@@ -130,6 +130,11 @@ bases = '''
     ]))
 '''
 
+# The classes every class already has, as the descriptors of their symbols outside the
+# repository: a class that names one as its base gets no relation to it from the
+# indexer, and needs none. Optional.
+every_class_has = ["builtins/object#"]
+
 # Programs the indexer runs by name, found like the indexer. The program's
 # `#!/usr/bin/env node` line finds `node` on the child's PATH, which holds nothing else:
 # no Python interpreter is reachable.

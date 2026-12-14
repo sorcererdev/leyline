@@ -1121,3 +1121,125 @@ fn a_real_property_is_renamed_with_its_setter() {
         counted(&[("a.py:Base.size", 3), ("a.py:Sub.size", 1), ("a.py:use", 1)])
     );
 }
+
+/// `B` names a base from an installed package, which the index does not settle; `C`
+/// derives from `B`, which defines no `run`. What `C.run` overrides cannot be said.
+#[test]
+fn a_base_two_levels_up_that_is_not_settled_refuses() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "from lib import Thing\n\n\nclass B(Thing):\n    pass\n\n\n\
+         class C(B):\n    def run(self):\n        return 1\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "B", 2), "a.py:B")
+            .implements("a.py:C", "a.py:B"),
+    );
+    let message = refused(&h, "C.run", "go");
+    assert!(message.contains("a.py:B names the base Thing"), "{message}");
+    assert!(message.contains("a.py:C.run"), "{message}");
+}
+
+/// The test's class derives from `pkg.Base`, at whose `Base` the index says nothing, as
+/// the real indexer says nothing behind a star import; the engine's graph settles it,
+/// and the index relates the class to `Base`.
+#[test]
+fn a_base_the_engine_settled_is_known() {
+    let files: &[(&str, &str)] = &[
+        (
+            "pkg/_a.py",
+            "class Base:\n    def run(self):\n        return 1\n",
+        ),
+        ("pkg/__init__.py", STAR_INIT),
+        (
+            "tests/test_a.py",
+            "import pkg\n\n\nclass T(pkg.Base):\n    def run(self):\n        return 2\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+            .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py")
+            .implements("tests/test_a.py:T", "pkg/_a.py:Base")
+            .implements("tests/test_a.py:T.run", "pkg/_a.py:Base.run"),
+    );
+    let v = dry_run(&h, "T.run", "go");
+    assert_eq!(
+        family(&v),
+        addresses(&["pkg/_a.py:Base.run", "tests/test_a.py:T.run"])
+    );
+}
+
+/// The occurrence at the base's name labels it under one module of the language's
+/// library, the class's relation under another, with the same last descriptor.
+#[test]
+fn a_base_labelled_under_another_package_is_known() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "import typing\n\n\nclass H(typing.MutableMapping):\n    def run(self):\n        \
+         return 1\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .outside(At("a.py", "MutableMapping", 1), "builtins/MutableMapping#")
+            .implements_outside("a.py:H", "typing/MutableMapping#"),
+    );
+    let v = dry_run(&h, "H.run", "go");
+    assert_eq!(family(&v), addresses(&["a.py:H.run"]));
+}
+
+/// The language's data lists `builtins/object#` as a class every class has: the index
+/// gives no relation to it, and none is needed.
+#[test]
+fn a_base_every_class_has_needs_no_relation() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class Old(object):\n    def run(self):\n        return 1\n",
+    )];
+    let h = planted(
+        files,
+        index(files).outside(At("a.py", "object", 1), "builtins/object#"),
+    );
+    let v = dry_run(&h, "Old.run", "go");
+    assert_eq!(family(&v), addresses(&["a.py:Old.run"]));
+}
+
+#[test]
+fn a_base_settled_outside_with_no_relation_refuses() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class E(ValueError):\n    def run(self):\n        return 1\n",
+    )];
+    let h = planted(
+        files,
+        index(files).outside(At("a.py", "ValueError", 1), "builtins/ValueError#"),
+    );
+    let message = refused(&h, "E.run", "go");
+    assert!(
+        message.contains("a.py:E names the base ValueError"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_base_settled_on_another_outside_class_refuses() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "class E(ValueError):\n    def run(self):\n        return 1\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .outside(At("a.py", "ValueError", 1), "builtins/ValueError#")
+            .implements_outside("a.py:E", "builtins/KeyError#"),
+    );
+    let message = refused(&h, "E.run", "go");
+    assert!(
+        message.contains("a.py:E names the base ValueError"),
+        "{message}"
+    );
+}
