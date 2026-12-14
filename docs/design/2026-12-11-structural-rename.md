@@ -1,7 +1,12 @@
 # A first structural update: rename
 
 Design, 14 December 2026, from the draft of 11 December. Status: **approved by the
-owner on 14 December 2026**. The plan is
+owner on 14 December 2026; built on 14 December 2026. Bar 1 is not met as it is
+worded**: seven of 56 renames written on httpx passed both checks and failed its
+tests, none of them with the three lists empty. The outcome is
+`docs/plans/2026-12-14-structural-rename-outcome.md`. The build amended decisions 2,
+3, 4, 6 and 8; the first two amendments are the owner's, the rest are rulings of the
+build, not yet the owner's. The plan is
 `docs/plans/2026-12-14-structural-rename.md`. It has had a builder check, whose answers
 are worked in. What the owner
 decided is under "Decided by the owner"; the rest is the designer's and is marked where
