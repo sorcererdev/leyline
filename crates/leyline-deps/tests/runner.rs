@@ -115,20 +115,6 @@ fn config_parses_pythons_file() {
     let end = text[start + 12..].find("'''").unwrap() + start + 15;
     let without_exports = format!("{}{}", &text[..start], &text[end..]);
     assert_eq!(DepsConfig::parse(&without_exports).unwrap().exports, None);
-    // `every_class_has` is optional too: the outside descriptors of the class every
-    // class has.
-    assert_eq!(
-        config.every_class_has,
-        Some(vec!["builtins/object#".to_string()])
-    );
-    let line = "every_class_has = [\"builtins/object#\"]\n";
-    assert!(text.contains(line));
-    assert_eq!(
-        DepsConfig::parse(&text.replace(line, ""))
-            .unwrap()
-            .every_class_has,
-        None
-    );
     assert_eq!(config.star, ["wildcard_import"]);
     // `star` is required, like `binds`: left out, the file is refused.
     let text = sorcerer_leyline_lang::by_name("python")

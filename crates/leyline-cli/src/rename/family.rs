@@ -10,6 +10,9 @@ use sorcerer_leyline_lang::{OverBudget, ParsedFile, address, container};
 
 use super::edits::{Refusal, Tree};
 
+/// The kind of a class, as the tags name it.
+const CLASS: &str = "class";
+
 /// An element of the list of bases a class names: its range, and the range of the name
 /// it designates when it designates one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,9 +45,9 @@ pub fn bases_of(file: &ParsedFile, query: &str) -> Result<Vec<Base>, OverBudget>
 /// added, each with every definition that shares its address; sorted by address, then
 /// by id. Empty when the target is no method. Or why the family cannot be had: a member
 /// implements a symbol outside the repository; the index puts a symbol related to a
-/// member, or a class above one, where the graph has no definition; a class that holds
-/// a member, or a class of the repository it derives from, names a base that is not
-/// known; the language gives no way to read a class's bases.
+/// member where the graph has no definition; a class that holds a member, or a class of
+/// the repository its bases are settled on, names a base that is not known; the language
+/// gives no way to read a class's bases.
 pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
     if !target.iter().any(|&d| {
         let (file, index) = tree.at(d);
@@ -123,9 +126,8 @@ pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
             }
         }
     }
-    // Each class that holds a member, then every class of the repository it derives
-    // from through the index's relations, level by level, each with the member it
-    // stands above.
+    // Each class that holds a member, then every class of the repository its bases are
+    // settled on, level by level, each with the member it stands above.
     let mut classes: Vec<(usize, usize, DefId)> = members
         .iter()
         .filter_map(|&d| {
@@ -143,26 +145,9 @@ pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
         if !checked.insert((file, class)) {
             continue;
         }
-        settled(tree, file, class, &address_of(member))?;
-        let own = class_places(tree, file, class);
-        let unplaced = || Refusal::Unplaced {
-            member: class_address(tree, file, class),
-        };
-        for relation in &tree.positions.implements {
-            if !relation.from.iter().any(|p| own.contains(p)) {
-                continue;
-            }
-            if let What::Defined(to) = &relation.to {
-                if to.is_empty() {
-                    return Err(unplaced());
-                }
-                for place in to {
-                    for &d in defined_at.get(place).ok_or_else(unplaced)? {
-                        let (f, index) = tree.at(d);
-                        classes.push((f, index, member));
-                    }
-                }
-            }
+        for above in known_bases(tree, &defined_at, file, class, &address_of(member))? {
+            let (f, index) = tree.at(above);
+            classes.push((f, index, member));
         }
     }
     let mut members: Vec<DefId> = members.into_iter().collect();
@@ -185,20 +170,6 @@ fn places(tree: &Tree, d: DefId) -> Vec<Place> {
         .collect()
 }
 
-/// The places of the own name of the definition at `index` of the file `file`.
-fn class_places(tree: &Tree, file: usize, index: usize) -> BTreeSet<Place> {
-    let path = &tree.deps.files[file].0;
-    tree.parsed[file]
-        .own_name_ranges(index)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|range| Place {
-            path: path.clone(),
-            range,
-        })
-        .collect()
-}
-
 /// The address, without ordinals, of the definition at `index` of the file `file`.
 fn class_address(tree: &Tree, file: usize, index: usize) -> String {
     let name = &tree.parsed[file].defs().defs[index].name;
@@ -207,113 +178,146 @@ fn class_address(tree: &Tree, file: usize, index: usize) -> String {
 
 /// What a name is settled on, for the bases of a class.
 enum On {
-    /// Definitions of the repository, at these places.
-    Here(BTreeSet<Place>),
-    /// A symbol outside the repository, as [`What::Outside`] holds it.
-    Outside(String),
+    /// Definitions of the repository, in the graph's order.
+    Defs(Vec<DefId>),
+    /// A symbol outside the repository.
+    Outside,
+    /// Nothing the engine can name.
+    Nothing,
 }
 
-/// What the name at `range` of the file `file` is settled on: by the index's
-/// occurrences at it, or, where the index has none, by the engine's graph.
-fn settled_on(tree: &Tree, file: usize, range: &Range<usize>) -> Vec<On> {
-    let path = &tree.deps.files[file].0;
-    let at: Vec<&What> = tree
-        .positions
-        .files
-        .iter()
-        .filter(|f| f.path == *path)
-        .flat_map(|f| &f.names)
-        .filter(|n| n.range == *range)
-        .map(|n| &n.what)
-        .collect();
-    if !at.is_empty() {
-        return at
-            .into_iter()
-            .filter_map(|what| match what {
-                What::Defined(places) => Some(On::Here(places.iter().cloned().collect())),
-                What::Outside(symbol) => Some(On::Outside(symbol.clone())),
-                _ => None,
-            })
-            .collect();
-    }
+/// What the name at `range` of the file `file` is settled on: by the engine's graph,
+/// the name at that range among the names, written or hidden, of the tree's
+/// definitions; only where the graph holds no name there, by the index's occurrence at
+/// it, whose places are taken to the definitions at them (`defined_at`).
+fn settled_on(
+    tree: &Tree,
+    defined_at: &BTreeMap<Place, Vec<DefId>>,
+    file: usize,
+    range: &Range<usize>,
+) -> On {
     let graph = &tree.deps.graph;
-    let mut on = Vec::new();
     for (def, names) in graph.defs.iter().zip(&graph.names) {
         if def.file as usize != file {
             continue;
         }
         let written = names.written.iter().map(|(r, u)| (r, u));
-        for (r, u) in written.chain(names.hidden_at.iter().zip(&names.hidden)) {
-            if r != range {
-                continue;
-            }
-            match u {
-                Use::Defs(ids) => on.push(On::Here(
-                    ids.iter().flat_map(|&d| places(tree, d)).collect(),
-                )),
-                Use::Outside(symbol) => on.push(On::Outside(symbol.clone())),
-                _ => {}
-            }
+        let mut all = written.chain(names.hidden_at.iter().zip(&names.hidden));
+        if let Some((_, u)) = all.find(|(r, _)| *r == range) {
+            return match u {
+                Use::Defs(ids) => On::Defs(ids.clone()),
+                Use::Outside(_) => On::Outside,
+                _ => On::Nothing,
+            };
         }
     }
-    on
-}
-
-/// The last descriptor of an outside symbol: what follows its last `/`, a class's own
-/// name with its suffix.
-fn last_descriptor(symbol: &str) -> &str {
-    symbol.rsplit('/').next().unwrap_or(symbol)
-}
-
-/// Refuses the family of `member` unless every base the class at `class` of the file
-/// `file` names is known. A base is known when the name it designates is settled
-/// ([`settled_on`]) on definitions of the repository and the index has the class
-/// implement one of them; or settled outside the repository and the index has the class
-/// implement an outside symbol of the same last descriptor; or settled outside on a
-/// class the language's data says every class has. A class that names no base has
-/// nothing to settle.
-fn settled(tree: &Tree, file: usize, class: usize, member: &str) -> Result<(), Refusal> {
-    let parsed = &tree.parsed[file];
-    let own = class_places(tree, file, class);
-    let relations: Vec<&What> = tree
+    let path = &tree.deps.files[file].0;
+    let Some(name) = tree
         .positions
-        .implements
+        .files
         .iter()
-        .filter(|i| i.from.iter().any(|p| own.contains(p)))
-        .map(|i| &i.to)
-        .collect();
-    let every_class_has = tree.config.every_class_has.as_deref().unwrap_or_default();
-    let known = |on: &On| match on {
-        On::Here(places) => relations
-            .iter()
-            .any(|to| matches!(to, What::Defined(at) if at.iter().any(|p| places.contains(p)))),
-        On::Outside(symbol) => {
-            every_class_has.iter().any(|entry| {
-                symbol
-                    .strip_suffix(entry.as_str())
-                    .is_some_and(|package| package.ends_with(' '))
-            }) || relations.iter().any(|to| {
-                matches!(to, What::Outside(other)
-                    if last_descriptor(other) == last_descriptor(symbol))
-            })
-        }
+        .filter(|f| f.path == *path)
+        .flat_map(|f| &f.names)
+        .find(|n| n.range == *range)
+    else {
+        return On::Nothing;
     };
+    match &name.what {
+        What::Outside(_) => On::Outside,
+        What::Defined(places) if !places.is_empty() => {
+            let mut ids = Vec::new();
+            for place in places {
+                match defined_at.get(place) {
+                    Some(found) => ids.extend(found),
+                    None => return On::Nothing,
+                }
+            }
+            On::Defs(ids)
+        }
+        _ => On::Nothing,
+    }
+}
+
+/// The classes of the repository the bases of the class at `class` of the file `file`
+/// are settled on; or the refusal of the family of `member` when a base is not known.
+/// A base is known when the name it designates ([`settled_on`]) is settled outside the
+/// repository, or on definitions every one of which is a class of the repository (a
+/// class's implied members, which the graph lists after it, aside). A class that names
+/// no base has nothing to settle.
+fn known_bases(
+    tree: &Tree,
+    defined_at: &BTreeMap<Place, Vec<DefId>>,
+    file: usize,
+    class: usize,
+    member: &str,
+) -> Result<Vec<DefId>, Refusal> {
+    let parsed = &tree.parsed[file];
+    let mut above = Vec::new();
     for base in tree.bases[file]
         .iter()
         .filter(|b| parsed.owner_of(b.range.start) == Some(class))
     {
-        let is_known = base
-            .name
-            .as_ref()
-            .is_some_and(|name| settled_on(tree, file, name).iter().any(known));
-        if !is_known {
-            let text = parsed.source().get(base.range.clone()).unwrap_or_default();
-            return Err(Refusal::Unsettled {
-                class: class_address(tree, file, class),
-                base: String::from_utf8_lossy(text).into_owned(),
-                member: member.to_string(),
-            });
+        let on = match &base.name {
+            Some(name) => settled_on(tree, defined_at, file, name),
+            None => On::Nothing,
+        };
+        let text = parsed.source().get(base.range.clone()).unwrap_or_default();
+        let base_text = String::from_utf8_lossy(text).into_owned();
+        match on {
+            On::Outside => {}
+            On::Defs(ids) => {
+                let held: BTreeSet<DefId> = ids.iter().copied().collect();
+                // A definition inside another of the list is an implied member.
+                let outermost: Vec<DefId> = ids
+                    .iter()
+                    .copied()
+                    .filter(|&d| !inside_any(tree, d, &held))
+                    .collect();
+                let no_class: Vec<DefId> = outermost
+                    .iter()
+                    .copied()
+                    .filter(|&d| {
+                        let (f, index) = tree.at(d);
+                        tree.parsed[f].defs().defs[index].kind != CLASS
+                    })
+                    .collect();
+                if outermost.is_empty() || !no_class.is_empty() {
+                    let mut on: Vec<String> = no_class
+                        .iter()
+                        .map(|&d| without_ordinals(&tree.deps.graph.defs[d as usize].address))
+                        .collect();
+                    on.dedup();
+                    return Err(Refusal::NoClass {
+                        class: class_address(tree, file, class),
+                        base: base_text,
+                        on,
+                        member: member.to_string(),
+                    });
+                }
+                above.extend(outermost);
+            }
+            On::Nothing => {
+                return Err(Refusal::Unsettled {
+                    class: class_address(tree, file, class),
+                    base: base_text,
+                    member: member.to_string(),
+                });
+            }
         }
     }
-    Ok(())
+    Ok(above)
+}
+
+/// Whether the definition `d` of the graph is inside one of `held`.
+fn inside_any(tree: &Tree, d: DefId, held: &BTreeSet<DefId>) -> bool {
+    let (file, index) = tree.at(d);
+    let defs = &tree.parsed[file].defs().defs;
+    let mut at = container(defs, index);
+    while let Some(c) = at {
+        if held.iter().any(|&h| tree.at(h) == (file, c)) {
+            return true;
+        }
+        at = container(defs, c);
+    }
+    false
 }

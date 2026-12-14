@@ -54,10 +54,6 @@ pub struct DepsConfig {
     /// list of bases a class names, `not_base` each of those that is no base, and `name`
     /// the name a base designates. Optional: a language may give none.
     pub bases: Option<String>,
-    /// The classes every class already has, as the descriptors of their outside symbols
-    /// (what follows the package in [`crate::What::Outside`]): a base settled on one needs
-    /// no relation from the class to be known. Optional.
-    pub every_class_has: Option<Vec<String>>,
     /// The names the language itself calls. Optional.
     pub called: Option<Affixes>,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
@@ -180,7 +176,6 @@ struct File {
     implied_members: Vec<String>,
     exports: Option<String>,
     bases: Option<String>,
-    every_class_has: Option<Vec<String>>,
     called: Option<Affixes>,
     #[serde(default)]
     helpers: Vec<Helper>,
@@ -241,7 +236,6 @@ impl DepsConfig {
             implied_members: file.implied_members,
             exports: file.exports,
             bases: file.bases,
-            every_class_has: file.every_class_has,
             called: file.called,
             helpers: file.helpers,
             write: file.write,

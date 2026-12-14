@@ -61,14 +61,21 @@ pub enum Refusal {
     NoBases { address: String, language: String },
     /// A member of the family implements `symbol`, outside the repository.
     Outside { member: String, symbol: String },
-    /// The index puts a symbol related to `member`, a member of the family or a class
-    /// above one, where the graph has no definition.
+    /// The index puts a symbol related to `member` where the graph has no definition.
     Unplaced { member: String },
-    /// The class that holds `member`, or a class of the repository it derives from,
-    /// names `base`, which is not known.
+    /// The class that holds `member`, or a class of the repository above it, names
+    /// `base`, which is not settled.
     Unsettled {
         class: String,
         base: String,
+        member: String,
+    },
+    /// The class that holds `member`, or a class of the repository above it, names
+    /// `base`, which is settled on definitions of which those of `on` are no class.
+    NoClass {
+        class: String,
+        base: String,
+        on: Vec<String>,
         member: String,
     },
     /// A stub the indexer is shown, and the engine does not read, is beside the
@@ -142,7 +149,7 @@ impl Refusal {
                 clean(symbol)
             ),
             Refusal::Unplaced { member } => format!(
-                "the index relates {} to a symbol where the engine reads no definition: the \
+                "the index relates {} to a symbol where the engine reads no definition: its \
                  family cannot be worked out",
                 clean(member)
             ),
@@ -151,10 +158,27 @@ impl Refusal {
                 base,
                 member,
             } => format!(
-                "{} names the base {}, which the index did not settle: what {} implements \
+                "{} names the base {}, which is not settled: what {} implements cannot be \
+                 worked out",
+                clean(class),
+                clean(base),
+                clean(member)
+            ),
+            Refusal::NoClass {
+                class,
+                base,
+                on,
+                member,
+            } => format!(
+                "{} names the base {}, which is settled on {}, no class: what {} implements \
                  cannot be worked out",
                 clean(class),
                 clean(base),
+                if on.is_empty() {
+                    "nothing".to_string()
+                } else {
+                    listed(on)
+                },
                 clean(member)
             ),
             Refusal::Stub { stub, path } => format!(

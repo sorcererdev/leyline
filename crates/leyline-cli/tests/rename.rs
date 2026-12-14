@@ -1003,16 +1003,6 @@ fn a_base_that_is_not_settled_refuses() {
     assert!(message.contains("a.py:C"), "{message}");
     assert!(message.contains("Thing"), "{message}");
 
-    // The base's name is settled, and the index gives no relation from the class to it.
-    let files: &[(&str, &str)] = &[(
-        "a.py",
-        "class B:\n    pass\n\n\nclass C(B):\n    def run(self):\n        return 1\n",
-    )];
-    let h = planted(files, index(files).refer(At("a.py", "B", 2), "a.py:B"));
-    let message = refused(&h, "C.run", "go");
-    assert!(message.contains("a.py:C"), "{message}");
-    assert!(message.contains(" B"), "{message}");
-
     // A base that is no name, nor a dotted path, nor a subscript of one.
     let files: &[(&str, &str)] = &[(
         "a.py",
@@ -1142,9 +1132,8 @@ fn a_base_two_levels_up_that_is_not_settled_refuses() {
     assert!(message.contains("a.py:C.run"), "{message}");
 }
 
-/// The test's class derives from `pkg.Base`, at whose `Base` the index says nothing, as
-/// the real indexer says nothing behind a star import; the engine's graph settles it,
-/// and the index relates the class to `Base`.
+/// The test's class derives from `pkg.Base`, at whose `Base` the index says nothing; the
+/// engine's graph settles it on the class `Base` through the star import.
 #[test]
 fn a_base_the_engine_settled_is_known() {
     let files: &[(&str, &str)] = &[
@@ -1173,8 +1162,8 @@ fn a_base_the_engine_settled_is_known() {
     );
 }
 
-/// The occurrence at the base's name labels it under one module of the language's
-/// library, the class's relation under another, with the same last descriptor.
+/// The base's name is settled outside the repository, under another module than the
+/// class's relation names: a base settled outside is known.
 #[test]
 fn a_base_labelled_under_another_package_is_known() {
     let files: &[(&str, &str)] = &[(
@@ -1192,8 +1181,8 @@ fn a_base_labelled_under_another_package_is_known() {
     assert_eq!(family(&v), addresses(&["a.py:H.run"]));
 }
 
-/// The language's data lists `builtins/object#` as a class every class has: the index
-/// gives no relation to it, and none is needed.
+/// The base's name is settled outside the repository, and the index gives no relation
+/// from the class to it: a base settled outside is known.
 #[test]
 fn a_base_every_class_has_needs_no_relation() {
     let files: &[(&str, &str)] = &[(
@@ -1208,38 +1197,74 @@ fn a_base_every_class_has_needs_no_relation() {
     assert_eq!(family(&v), addresses(&["a.py:Old.run"]));
 }
 
+/// The index labels `Base` in `pkg.Base` with another class of the module, as the real
+/// indexer does behind a star import; the engine's graph turns that away and settles
+/// the name itself on `Base`.
 #[test]
-fn a_base_settled_outside_with_no_relation_refuses() {
-    let files: &[(&str, &str)] = &[(
-        "a.py",
-        "class E(ValueError):\n    def run(self):\n        return 1\n",
-    )];
+fn a_base_the_index_mislabels_is_read_from_the_graph() {
+    let files: &[(&str, &str)] = &[
+        (
+            "pkg/_a.py",
+            "class Base:\n    def run(self):\n        return 1\n\n\nclass Basic(Base):\n    \
+             pass\n",
+        ),
+        ("pkg/__init__.py", STAR_INIT),
+        (
+            "tests/test_a.py",
+            "import pkg\n\n\nclass T(pkg.Base):\n    def run(self):\n        return 2\n",
+        ),
+    ];
     let h = planted(
         files,
-        index(files).outside(At("a.py", "ValueError", 1), "builtins/ValueError#"),
+        index(files)
+            .refer_text("pkg/__init__.py", "._a", 1, "pkg/_a.py")
+            .refer(At("pkg/_a.py", "Base", 2), "pkg/_a.py:Base")
+            .refer(At("tests/test_a.py", "pkg", 2), "pkg/__init__.py")
+            .refer(At("tests/test_a.py", "Base", 1), "pkg/_a.py:Basic")
+            .implements("pkg/_a.py:Basic", "pkg/_a.py:Base")
+            .implements("tests/test_a.py:T", "pkg/_a.py:Base")
+            .implements("tests/test_a.py:T.run", "pkg/_a.py:Base.run"),
     );
-    let message = refused(&h, "E.run", "go");
-    assert!(
-        message.contains("a.py:E names the base ValueError"),
-        "{message}"
+    let v = dry_run(&h, "Base.run", "go");
+    assert_eq!(
+        family(&v),
+        addresses(&["pkg/_a.py:Base.run", "tests/test_a.py:T.run"])
     );
 }
 
+/// The index gives no relation from either class to its base, as the real index
+/// sometimes does not; each base is settled at its name, so it is known.
 #[test]
-fn a_base_settled_on_another_outside_class_refuses() {
+fn a_base_with_no_class_relation_is_known() {
     let files: &[(&str, &str)] = &[(
         "a.py",
-        "class E(ValueError):\n    def run(self):\n        return 1\n",
+        "class B:\n    pass\n\n\nclass C(B, Exception):\n    def run(self):\n        \
+         return 1\n",
     )];
     let h = planted(
         files,
         index(files)
-            .outside(At("a.py", "ValueError", 1), "builtins/ValueError#")
-            .implements_outside("a.py:E", "builtins/KeyError#"),
+            .refer(At("a.py", "B", 2), "a.py:B")
+            .outside(At("a.py", "Exception", 1), "builtins/Exception#"),
     );
-    let message = refused(&h, "E.run", "go");
-    assert!(
-        message.contains("a.py:E names the base ValueError"),
-        "{message}"
+    let v = dry_run(&h, "C.run", "go");
+    assert_eq!(family(&v), addresses(&["a.py:C.run"]));
+}
+
+#[test]
+fn a_base_settled_on_something_that_is_no_class_refuses() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "def make():\n    return object\n\n\nclass C(make):\n    def run(self):\n        \
+         return 1\n",
+    )];
+    let h = planted(
+        files,
+        index(files).refer(At("a.py", "make", 2), "a.py:make"),
     );
+    let message = refused(&h, "C.run", "go");
+    assert!(message.contains("a.py:C names the base make"), "{message}");
+    assert!(message.contains("a.py:make"), "{message}");
+    assert!(!message.contains("did not settle"), "{message}");
+    assert!(!message.contains("not settled"), "{message}");
 }
