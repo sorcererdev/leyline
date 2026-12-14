@@ -1,8 +1,8 @@
 //! The write of a rename (structural rename design, decision 7): every file that holds an
 //! edit, all or none. Each file is read again and must still be the bytes the edits were
 //! made from; each new content goes to a temporary file beside its file, with the file's
-//! mode; when all are written each is moved into place, in path order. A move that fails
-//! puts back the files already moved. No temporary file is left, and no path is written
+//! mode; when all are written, each file is compared once more and then each is moved
+//! into place, in path order. A move that fails puts back the files already moved. No temporary file is left, and no path is written
 //! through a symbolic link.
 
 use std::collections::BTreeMap;
@@ -33,10 +33,12 @@ pub enum WriteFailure {
     /// it. Nothing was written.
     NotWritten { path: String, why: String },
     /// The new content of `path` could not be moved into place. The files moved before
-    /// it were put back, but for those in `not_put_back`, each with why.
+    /// it were put back, those in `put_back`, but for those in `not_put_back`, each with
+    /// why; when both are empty, nothing was written.
     Moved {
         path: String,
         why: String,
+        put_back: Vec<String>,
         not_put_back: Vec<(String, String)>,
     },
 }
@@ -68,7 +70,19 @@ impl WriteFailure {
             WriteFailure::Moved {
                 path,
                 why,
+                put_back,
                 not_put_back,
+            } if put_back.is_empty() && not_put_back.is_empty() => format!(
+                "leyline: cannot move the new content of {} into place: {}; nothing was \
+                 written",
+                clean(path),
+                clean(why)
+            ),
+            WriteFailure::Moved {
+                path,
+                why,
+                not_put_back,
+                ..
             } if not_put_back.is_empty() => format!(
                 "leyline: cannot move the new content of {} into place: {}; the files \
                  already written were put back, and nothing is changed",
@@ -79,6 +93,7 @@ impl WriteFailure {
                 path,
                 why,
                 not_put_back,
+                ..
             } => format!(
                 "leyline: cannot move the new content of {} into place: {}; these files \
                  hold the new content and could not be put back: {}",
@@ -102,13 +117,26 @@ pub fn write_all(
     expected: &BTreeMap<String, Vec<u8>>,
     contents: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), WriteFailure> {
-    prepare(root, expected, contents)?.place(expected)
+    prepare(root, expected, contents)?
+        .verify(expected)?
+        .place(expected)
 }
 
 /// The new content of each file, written beside it, not yet moved into place.
 struct Prepared {
-    /// Path, from the root, the file's full path and its temporary file's, in path order.
-    files: Vec<(String, PathBuf, PathBuf)>,
+    /// In path order.
+    files: Vec<Staged>,
+}
+
+/// One file's new content, written beside it.
+struct Staged {
+    /// From the root.
+    path: String,
+    full: PathBuf,
+    temporary: PathBuf,
+    /// The file's, as read before anything was written: what its new content and, after
+    /// a failed move, its old content are given.
+    permissions: Permissions,
 }
 
 /// Reads each file of `contents` again, refusing a link and a file that is not its
@@ -140,8 +168,13 @@ fn prepare(
         files: Vec::with_capacity(contents.len()),
     };
     for ((path, bytes), (full, permissions)) in contents.iter().zip(modes) {
-        match beside(&full, bytes, permissions) {
-            Ok(temporary) => prepared.files.push((path.clone(), full, temporary)),
+        match beside(&full, bytes, permissions.clone()) {
+            Ok(temporary) => prepared.files.push(Staged {
+                path: path.clone(),
+                full,
+                temporary,
+                permissions,
+            }),
             Err(e) => {
                 prepared.remove_from(0);
                 return Err(WriteFailure::NotWritten {
@@ -155,25 +188,51 @@ fn prepare(
 }
 
 impl Prepared {
+    /// Reads each file once more, once every temporary file is written, just before the
+    /// first move: a file that is no longer its `expected` bytes, or cannot be read,
+    /// removes every temporary file and stops the write with nothing written.
+    fn verify(self, expected: &BTreeMap<String, Vec<u8>>) -> Result<Prepared, WriteFailure> {
+        for staged in &self.files {
+            let failure = match fs::read(&staged.full) {
+                Ok(bytes) if bytes == expected[&staged.path] => continue,
+                Ok(_) => WriteFailure::Changed {
+                    path: staged.path.clone(),
+                },
+                Err(e) => WriteFailure::NotWritten {
+                    path: staged.path.clone(),
+                    why: e.to_string(),
+                },
+            };
+            self.remove_from(0);
+            return Err(failure);
+        }
+        Ok(self)
+    }
+
     /// Moves each temporary file into place, in path order. When a move fails, the
     /// temporary files not yet moved are removed and each file already moved is written
-    /// back with its `expected` bytes.
+    /// back with its `expected` bytes and its own permissions; each that cannot be is
+    /// named.
     fn place(self, expected: &BTreeMap<String, Vec<u8>>) -> Result<(), WriteFailure> {
-        for (n, (path, full, temporary)) in self.files.iter().enumerate() {
-            if let Err(e) = fs::rename(temporary, full) {
+        for (n, staged) in self.files.iter().enumerate() {
+            if let Err(e) = fs::rename(&staged.temporary, &staged.full) {
                 self.remove_from(n);
-                let not_put_back = self.files[..n]
-                    .iter()
-                    .filter_map(|(path, full, _)| {
-                        let permissions = fs::metadata(full).ok()?.permissions();
-                        put_back(full, &expected[path], permissions)
-                            .err()
-                            .map(|e| (path.clone(), e.to_string()))
-                    })
-                    .collect();
+                let mut put = Vec::new();
+                let mut not_put_back = Vec::new();
+                for moved in &self.files[..n] {
+                    match put_back(
+                        &moved.full,
+                        &expected[&moved.path],
+                        moved.permissions.clone(),
+                    ) {
+                        Ok(()) => put.push(moved.path.clone()),
+                        Err(e) => not_put_back.push((moved.path.clone(), e.to_string())),
+                    }
+                }
                 return Err(WriteFailure::Moved {
-                    path: path.clone(),
+                    path: staged.path.clone(),
                     why: e.to_string(),
+                    put_back: put,
                     not_put_back,
                 });
             }
@@ -183,8 +242,8 @@ impl Prepared {
 
     /// Removes the temporary files from the `n`th on.
     fn remove_from(&self, n: usize) {
-        for (_, _, temporary) in &self.files[n..] {
-            let _ = fs::remove_file(temporary);
+        for staged in &self.files[n..] {
+            let _ = fs::remove_file(&staged.temporary);
         }
     }
 }
@@ -390,6 +449,7 @@ mod tests {
         let failure = WriteFailure::Moved {
             path: "b.py".to_string(),
             why: "denied".to_string(),
+            put_back: Vec::new(),
             not_put_back: vec![("a.py".to_string(), "gone".to_string())],
         };
         assert_eq!(
@@ -456,5 +516,130 @@ mod tests {
             0o600
         );
         assert_eq!(listing(root.path()).len(), 2);
+    }
+
+    #[test]
+    fn a_failed_first_move_says_nothing_was_written() {
+        let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let expected = map(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let contents = map(&[("a.py", "g\n"), ("b.py", "g()\n")]);
+        let prepared = prepare(root.path(), &expected, &contents).unwrap();
+        // A directory, not empty, in place of the first file's name.
+        fs::remove_file(root.path().join("a.py")).unwrap();
+        fs::create_dir(root.path().join("a.py")).unwrap();
+        fs::write(root.path().join("a.py/inside"), "x\n").unwrap();
+        let message = prepared.place(&expected).unwrap_err().message();
+        assert!(
+            message.starts_with("leyline: cannot move the new content of a.py into place: "),
+            "{message}"
+        );
+        assert!(message.ends_with("; nothing was written"), "{message}");
+        assert_eq!(
+            listing(root.path()),
+            owned(&[("a.py/inside", "x\n"), ("b.py", "f()\n")])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_file_that_cannot_be_written_leaves_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = folder(&[("a.py", "f\n"), ("locked/b.py", "f\n"), ("z.py", "f\n")]);
+        let locked = root.path().join("locked");
+        fs::set_permissions(&locked, Permissions::from_mode(0o555)).unwrap();
+        let expected = map(&[("a.py", "f\n"), ("locked/b.py", "f\n"), ("z.py", "f\n")]);
+        let contents = map(&[("a.py", "g\n"), ("locked/b.py", "g\n"), ("z.py", "g\n")]);
+        let failure = write_all(root.path(), &expected, &contents);
+        fs::set_permissions(&locked, Permissions::from_mode(0o755)).unwrap();
+        let Err(WriteFailure::NotWritten { path, .. }) = &failure else {
+            panic!("{failure:?}");
+        };
+        assert_eq!(path, "locked/b.py");
+        assert!(
+            failure
+                .unwrap_err()
+                .message()
+                .ends_with("; nothing written"),
+            "the message says nothing was written"
+        );
+        assert_eq!(
+            listing(root.path()),
+            owned(&[("a.py", "f\n"), ("locked/b.py", "f\n"), ("z.py", "f\n")])
+        );
+    }
+
+    #[test]
+    fn a_file_changed_after_the_temporary_files_are_written_stops_the_write() {
+        let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let expected = map(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let contents = map(&[("a.py", "g\n"), ("b.py", "g()\n")]);
+        let prepared = prepare(root.path(), &expected, &contents).unwrap();
+        // A save to the first file once every temporary file exists.
+        fs::write(root.path().join("a.py"), "f\nsaved\n").unwrap();
+        let failure = prepared.verify(&expected).err().expect("the write stops");
+        assert_eq!(
+            failure,
+            WriteFailure::Changed {
+                path: "a.py".to_string()
+            }
+        );
+        // Nothing written, no temporary file, and the save as it was made.
+        assert_eq!(
+            listing(root.path()),
+            owned(&[("a.py", "f\nsaved\n"), ("b.py", "f()\n")])
+        );
+    }
+
+    #[test]
+    fn a_put_back_that_fails_names_the_file() {
+        let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let expected = map(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let permissions = fs::metadata(root.path().join("a.py"))
+            .unwrap()
+            .permissions();
+        // The new contents, staged under names of the test's own.
+        fs::write(root.path().join("a.py.staged"), "g\n").unwrap();
+        fs::write(root.path().join("b.py.staged"), "g()\n").unwrap();
+        let prepared = Prepared {
+            files: ["a.py", "b.py"]
+                .map(|path| Staged {
+                    path: path.to_string(),
+                    full: root.path().join(path),
+                    temporary: root.path().join(format!("{path}.staged")),
+                    permissions: permissions.clone(),
+                })
+                .into(),
+        };
+        // Every name the put-back of the first file could take, already taken.
+        for n in 0..TRIES {
+            let name = format!("a.py.{TEMPORARY}-{}-{n}", std::process::id());
+            fs::write(root.path().join(name), "taken\n").unwrap();
+        }
+        // A directory, not empty, in place of the second file's name.
+        fs::remove_file(root.path().join("b.py")).unwrap();
+        fs::create_dir(root.path().join("b.py")).unwrap();
+        fs::write(root.path().join("b.py/inside"), "x\n").unwrap();
+        let failure = prepared.place(&expected).unwrap_err();
+        let WriteFailure::Moved {
+            path, not_put_back, ..
+        } = &failure
+        else {
+            panic!("{failure:?}");
+        };
+        assert_eq!(path, "b.py");
+        assert_eq!(
+            not_put_back
+                .iter()
+                .map(|(p, _)| p.as_str())
+                .collect::<Vec<_>>(),
+            ["a.py"]
+        );
+        let message = failure.message();
+        assert!(
+            message.contains("could not be put back: a.py ("),
+            "{message}"
+        );
+        assert_eq!(fs::read_to_string(root.path().join("a.py")).unwrap(), "g\n");
+        assert!(!root.path().join("b.py.staged").exists());
     }
 }

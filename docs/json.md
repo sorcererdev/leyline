@@ -1225,7 +1225,8 @@ is indexed and nothing is written into the lineage store.
 
 The rename is refused (exit code 1, a message, nothing written) when it cannot be made
 safely: among other reasons, when a file to be edited differs from `HEAD` in the
-working folder or is missing from it, when `NEW` is not an identifier or would take the
+working folder or is missing from it (a working file whose bytes differ from `HEAD`'s
+only through a git filter or a line-ending conversion differs from `HEAD`), when `NEW` is not an identifier or would take the
 place of another name, or when the family of a method cannot be worked out. Before
 anything is written, two checks run on `HEAD`'s files with the edits laid over them:
 the edited text is read back by the engine's matcher, and the indexer runs on the
@@ -1234,12 +1235,13 @@ edits. A check that fails exits with code 1, naming the places that failed, and 
 is written.
 
 When both checks pass, and without `--dry-run`, each file that holds an edit is
-written, all or none. Each is read again just before and must still be the bytes of
-`HEAD` the edits were made from: a file changed since stops the write, naming it. Each
-new content goes to a temporary file in the same directory, with the file's mode, and
-when all are written each is moved into place. If a move fails, the files already moved
-are put back, and the message says which file failed and why, and that the others were
-put back or which could not be. A path is never written through a symbolic link,
+written, all or none. Each is read again and must still be the bytes of `HEAD` the
+edits were made from: a file changed since stops the write, naming it. Each new content
+goes to a temporary file in the same directory, with the file's mode; when all are
+written, every file is compared with `HEAD`'s bytes once more, and only then is each
+moved into place. If a move fails, the files already moved are put back, and the
+message says which file failed and why, and that nothing was written, that the others
+were put back, or which could not be. A path is never written through a symbolic link,
 neither the file nor a directory on the way to it. A file with several hard links is
 replaced by a new file under its name, and its other links keep the old content. No
 temporary file is left. **It never touches** the index of git (nothing is staged),
@@ -1329,7 +1331,9 @@ that one request gives the same bytes each time.
 Exit codes: 0, written and the three lists empty; 3, written and a list not empty
 (`exports` and `read_as_changed` are not lists of what was not updated); 1, refused, a
 check failed or the write did not happen, with nothing written, and, as for `users`,
-when the indexer is not installed or the half cannot be had; 2, a target that is not
+when the indexer is not installed or the half cannot be had. The one status 1 after
+which files do hold new content is a move that failed whose put-back also failed: the
+message names each such file; 2, a target that is not
 one definition, one in a language with no indexer, or wrong usage. `--dry-run` exits
 with the code the same run without it would give, 0 or 3, and writes nothing.
 
@@ -1597,7 +1601,9 @@ Every command takes these, before or after its name:
 
 - 0: success.
 - 1: an error: one line on stderr, prefixed `leyline: `. A check of `rename` that
-  failed writes its places on the lines after, two spaces in.
+  failed writes its places on the lines after, two spaces in. `rename` exits 1 with
+  nothing written, but for one case: a move that failed and some files that could not
+  be put back after it, each named in the message, which still hold the new content.
 - 2: `show`, `lineage`, `users`, `uses`, `reach`, `changes`, `origin`, `copies` or
   `rename` matched no definition or several, or the arguments could not be parsed. The messages
   these commands write for no match or several are not prefixed and may be several lines

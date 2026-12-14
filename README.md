@@ -483,7 +483,7 @@ and a list is not, and with 1, writing nothing, when it refused or a check faile
 ```console
 $ leyline rename net_total total_due
 running scip-python on 0175c5ea2dcc…
-checks: read back 0.002 s, indexed again 0.038 s
+checks: read back 0.002 s, indexed again 0.032 s
 billing/report.py  1
 billing/report.py:summary  1
 billing/service.py:close_invoice  1
