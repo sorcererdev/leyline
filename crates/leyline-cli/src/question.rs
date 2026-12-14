@@ -71,19 +71,19 @@ pub enum Question<'a> {
 }
 
 /// The table of names of each language with an indexer and a file at the revision.
-struct Tables {
-    tables: Vec<Places>,
+pub(crate) struct Tables {
+    pub(crate) tables: Vec<Places>,
     /// The language of each table.
-    languages: Vec<&'static str>,
+    pub(crate) languages: Vec<&'static str>,
     /// Whether a language with no indexer has a file at the revision.
     without_indexer: bool,
 }
 
 /// A definition of one of the tables: the table, and its id there.
 #[derive(Clone, Copy)]
-struct Found {
-    table: usize,
-    def: DefId,
+pub(crate) struct Found {
+    pub(crate) table: usize,
+    pub(crate) def: DefId,
 }
 
 /// A target as the question names it.
@@ -188,7 +188,12 @@ fn answer_question(
 /// The table of each language with an indexer and a file at `commit`, the indexer run
 /// when nothing is stored. The first that cannot be had fails the command, naming
 /// `revision`.
-fn tables(env: &Env, commit: &CommitId, revision: &str, asked: &Asked) -> Result<Tables, Failure> {
+pub(crate) fn tables(
+    env: &Env,
+    commit: &CommitId,
+    revision: &str,
+    asked: &Asked,
+) -> Result<Tables, Failure> {
     let args = DepsArgs {
         run: true,
         budget_seconds: asked.indexer_budget,
@@ -250,7 +255,12 @@ fn distinct<T: Copy>(found: impl Iterator<Item = (T, String)>) -> Vec<(T, String
 /// by its first two tiers among the definitions of every table. None or several: exit
 /// code 2, with `show`'s messages, or, for one `show` would find in a language with no
 /// indexer, a message that says so.
-fn find(env: &Env, commit: &CommitId, tables: &Tables, target: &str) -> Result<Found, Failure> {
+pub(crate) fn find(
+    env: &Env,
+    commit: &CommitId,
+    tables: &Tables,
+    target: &str,
+) -> Result<Found, Failure> {
     let all: Vec<Found> = tables
         .tables
         .iter()

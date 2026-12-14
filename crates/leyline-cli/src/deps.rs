@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::{
-    Ask, TreeDeps, TreePlaces, Unavailable, config_of, deps_at, places_at,
+    Ask, TreeDeps, TreePlaces, TreePositions, Unavailable, config_of, deps_at, places_at,
+    positions_at,
 };
 use sorcerer_leyline_history::{CommitId, Error, language_files};
 use sorcerer_leyline_lang::{Language, Renames};
@@ -320,6 +321,39 @@ pub fn language_places(
                 &env.options,
                 ask,
                 fresh,
+            )
+        },
+    )
+}
+
+/// What the index says of `commit`'s tree for one language, asked as [`language_half`]
+/// asks the half, with nothing left out by request and the usual line before the
+/// indexer runs.
+pub fn language_positions(
+    env: &Env,
+    deps: &mut DepsFile,
+    commit: &CommitId,
+    language: &'static Language,
+    args: &DepsArgs,
+) -> Result<Result<TreePositions, Unavailable>, Failure> {
+    asked(
+        env,
+        deps,
+        commit,
+        language,
+        args,
+        None,
+        &[],
+        None,
+        |store, ask| {
+            positions_at(
+                &env.repo,
+                store,
+                &env.deps_dir(),
+                commit,
+                language,
+                &env.options,
+                ask,
             )
         },
     )

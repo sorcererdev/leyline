@@ -1,0 +1,639 @@
+//! `leyline rename TARGET NEW --dry-run` (structural rename design, decisions 1, 2, 4
+//! and 5): the target found among HEAD's definitions, the refusals, and the byte ranges
+//! of HEAD's files that would be rewritten, each the old name's bytes. Every repository
+//! is planted by [`planted`], with a fake indexer serving the index given.
+#![cfg(unix)]
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use common::{History, Out, run_in_env};
+use serde_json::{Value, json};
+use sorcerer_leyline_deps::testing::{At, FakeIndex};
+
+fn python() -> &'static sorcerer_leyline_lang::Language {
+    sorcerer_leyline_lang::by_name("python").expect("python is registered")
+}
+
+/// The index of `files` with no reference but those the test adds.
+fn index(files: &[(&str, &str)]) -> FakeIndex {
+    FakeIndex::new(python(), files)
+}
+
+/// The tree's `files`, committed, with a fake indexer serving `index` for its tree: the
+/// one way every test of this file plants its repository.
+fn planted(files: &[(&str, &str)], index: FakeIndex) -> History {
+    let mut h = History::new();
+    for (path, text) in files {
+        h.write(path, *text);
+    }
+    h.fake("head", index.scip());
+    h.commit("head");
+    h
+}
+
+/// The directory the child sees as its home, with no git configuration in it, so that
+/// the machine's global excludes file is never read.
+fn home() -> PathBuf {
+    let home = std::env::temp_dir().join(format!("leyline-cli-rename-home-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    home
+}
+
+/// The variables that keep the machine's git configuration from the child, then `more`.
+fn isolated(more: Vec<(&'static str, OsString)>) -> Vec<(&'static str, OsString)> {
+    let home = home();
+    let mut env = more;
+    env.extend([
+        ("HOME", home.clone().into_os_string()),
+        ("XDG_CONFIG_HOME", home.join("xdg").into_os_string()),
+        ("GIT_CONFIG_GLOBAL", OsString::from("/dev/null")),
+        ("GIT_CONFIG_SYSTEM", OsString::from("/dev/null")),
+        ("GIT_CONFIG_NOSYSTEM", OsString::from("1")),
+    ]);
+    env
+}
+
+/// The binary on the repository's store, with the fake indexer, expecting `code`.
+fn run(h: &History, args: &[&str], code: i32) -> Out {
+    run_in_env(&h.store(), &h.r, args, code, &isolated(h.fake_env()))
+}
+
+/// [`run`] with these variables too.
+fn run_env(h: &History, args: &[&str], code: i32, more: &[(&'static str, OsString)]) -> Out {
+    let mut env = h.fake_env();
+    env.extend(more.iter().cloned());
+    run_in_env(&h.store(), &h.r, args, code, &isolated(env))
+}
+
+/// `rename TARGET NEW --dry-run --json`, which succeeds, parsed.
+fn dry_run(h: &History, target: &str, new: &str) -> Value {
+    let out = run(h, &["rename", target, new, "--dry-run", "--json"], 0);
+    serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
+}
+
+/// The message of `rename TARGET NEW --dry-run --json`, which fails with `code`.
+fn refused_with(h: &History, target: &str, new: &str, code: i32) -> String {
+    let out = run(h, &["rename", target, new, "--dry-run", "--json"], code);
+    assert_eq!(out.stdout, "", "nothing is written to stdout");
+    out.stderr
+}
+
+/// [`refused_with`] status 1.
+fn refused(h: &History, target: &str, new: &str) -> String {
+    refused_with(h, target, new, 1)
+}
+
+/// The answer's `edits`, as (address, count).
+fn edits(v: &Value) -> Vec<(String, u64)> {
+    v["edits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"))
+        .iter()
+        .map(|e| {
+            (
+                e["address"].as_str().unwrap().to_string(),
+                e["places"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// `pairs` as owned (text, count).
+fn counted(pairs: &[(&str, u64)]) -> Vec<(String, u64)> {
+    pairs.iter().map(|&(a, n)| (a.to_string(), n)).collect()
+}
+
+const A: &str = "def f():\n    return 1\n\n\ndef g():\n    return f()\n";
+const PKG: &str = "from a import f\n";
+const B: &str = "import a\n\n\ndef h():\n    return a.f()\n";
+const C: &str = "import pkg\n\n\ndef k():\n    return pkg.f()\n";
+
+/// `a.py:f`, used in its own file, imported by `pkg`, used as `a.f` in `b.py` and as
+/// `pkg.f` in `c.py`.
+fn five_places() -> History {
+    let files: &[(&str, &str)] = &[
+        ("a.py", A),
+        ("pkg/__init__.py", PKG),
+        ("b.py", B),
+        ("c.py", C),
+    ];
+    planted(
+        files,
+        index(files)
+            .refer(At("a.py", "f", 2), "a.py:f")
+            .refer(At("pkg/__init__.py", "f", 1), "a.py:f")
+            .refer(At("b.py", "f", 1), "a.py:f")
+            .refer(At("c.py", "f", 1), "a.py:f"),
+    )
+}
+
+#[test]
+fn every_occurrence_of_the_target_is_an_edit() {
+    let h = five_places();
+    assert_eq!(
+        dry_run(&h, "f", "start"),
+        json!({
+            "target": "a.py:f",
+            "new": "start",
+            "edits": [
+                {"address": "a.py:f", "places": 1},
+                {"address": "a.py:g", "places": 1},
+                {"address": "b.py:h", "places": 1},
+                {"address": "c.py:k", "places": 1},
+                {"address": "pkg/__init__.py", "places": 1},
+            ],
+            "files": [
+                {"path": "a.py", "places": 2},
+                {"path": "b.py", "places": 1},
+                {"path": "c.py", "places": 1},
+                {"path": "pkg/__init__.py", "places": 1},
+            ],
+            "exports": [],
+            "written": false,
+        })
+    );
+    // The keys in this order.
+    let text = run(&h, &["rename", "f", "start", "--dry-run", "--json"], 0).stdout;
+    let place = |key: &str| {
+        text.find(&format!("\n  \"{key}\":"))
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    let order = ["target", "new", "edits", "files", "exports", "written"].map(place);
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
+    // The text says the same.
+    assert_eq!(
+        run(&h, &["rename", "f", "start", "--dry-run"], 0).stdout,
+        "a.py:f  1\n\
+         a.py:g  1\n\
+         b.py:h  1\n\
+         c.py:k  1\n\
+         pkg/__init__.py  1\n\
+         files:\n\
+         \x20 a.py  2\n\
+         \x20 b.py  1\n\
+         \x20 c.py  1\n\
+         \x20 pkg/__init__.py  1\n\
+         dry run: a.py:f to start, 5 places in 4 files; nothing written\n"
+    );
+}
+
+#[test]
+fn an_alias_is_kept() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        (
+            "b.py",
+            "from a import f as g\n\n\ndef h():\n    return g()\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("b.py", "f as g", 1, "a.py:f")
+            .refer(At("b.py", "g", 2), "a.py:f"),
+    );
+    let v = dry_run(&h, "f", "start");
+    // The imported name, inside the clause; not the alias, nor its use in `h`.
+    assert_eq!(edits(&v), counted(&[("a.py:f", 1), ("b.py", 1)]));
+}
+
+#[test]
+fn an_alias_spelled_as_the_old_name_is_renamed() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        (
+            "b.py",
+            "from a import f as f\n\n\ndef h():\n    return f()\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("b.py", "f as f", 1, "a.py:f")
+            .refer(At("b.py", "f", 3), "a.py:f"),
+    );
+    let v = dry_run(&h, "f", "start");
+    assert_eq!(
+        edits(&v),
+        counted(&[("a.py:f", 1), ("b.py", 2), ("b.py:h", 1)])
+    );
+}
+
+/// A property's second definition and the decorator that names it are references to the
+/// first in the index. A property inside a class is a method, which this build refuses,
+/// so the two definitions here are at the top of the module, in the property's shape.
+#[test]
+fn a_property_is_renamed_with_its_second_definition() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "@property\ndef size():\n    return 1\n\n\n@size.setter\ndef size(v):\n    pass\n\n\n\
+         def use():\n    return size\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("a.py", "size", 2), "a.py:size")
+            .refer(At("a.py", "size", 3), "a.py:size")
+            .refer(At("a.py", "size", 4), "a.py:size"),
+    );
+    let v = dry_run(&h, "size", "extent");
+    // Both definitions' own names and the decorator, in the two definitions of the
+    // address; and the use.
+    assert_eq!(edits(&v), counted(&[("a.py:size", 3), ("a.py:use", 1)]));
+}
+
+#[test]
+fn a_constant_assigned_again_is_renamed_everywhere() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "X = 1\nX += 1\n\n\ndef f():\n    global X\n    X = 2\n    return X\n",
+    )];
+    let h = planted(
+        files,
+        index(files)
+            .define(At("a.py", "X", 2), "a.py:X")
+            .refer(At("a.py", "X", 3), "a.py:X")
+            .define(At("a.py", "X", 4), "a.py:X")
+            .refer(At("a.py", "X", 5), "a.py:X"),
+    );
+    let v = dry_run(&h, "X", "Y");
+    assert_eq!(
+        edits(&v),
+        counted(&[("a.py", 1), ("a.py:X", 1), ("a.py:f", 3)])
+    );
+}
+
+/// `pkg/a.py:f`, listed in its own module's export list, in that of `pkg`, which imports
+/// it plainly, and in that of `star`, which imports it through a star; and `other.py`,
+/// whose export list names an `f` of its own.
+fn exported() -> History {
+    let files: &[(&str, &str)] = &[
+        (
+            "pkg/a.py",
+            "__all__ = [\"f\"]\n\n\ndef f():\n    return 1\n",
+        ),
+        ("pkg/__init__.py", "from .a import f\n\n__all__ = [\"f\"]\n"),
+        ("pkg/star.py", "from .a import *\n\n__all__ = (\"f\",)\n"),
+        (
+            "other.py",
+            "__all__ = [\"f\"]\n\n\ndef f():\n    return 2\n",
+        ),
+    ];
+    planted(
+        files,
+        index(files).refer(At("pkg/__init__.py", "f", 1), "pkg/a.py:f"),
+    )
+}
+
+#[test]
+fn an_export_entry_is_an_edit_where_the_module_binds_the_name() {
+    let v = dry_run(&exported(), "pkg/a.py:f", "start");
+    // An entry belongs to the definition of the list, a constant of the module.
+    assert_eq!(
+        edits(&v),
+        counted(&[
+            ("pkg/__init__.py", 1),
+            ("pkg/__init__.py:__all__", 1),
+            ("pkg/a.py:__all__", 1),
+            ("pkg/a.py:f", 1),
+            ("pkg/star.py:__all__", 1),
+        ])
+    );
+    assert_eq!(
+        v["exports"],
+        json!([
+            {"path": "pkg/__init__.py", "line": 3},
+            {"path": "pkg/a.py", "line": 1},
+            {"path": "pkg/star.py", "line": 3},
+        ])
+    );
+}
+
+#[test]
+fn an_export_entry_elsewhere_is_not() {
+    let v = dry_run(&exported(), "pkg/a.py:f", "start");
+    assert!(
+        edits(&v).iter().all(|(a, _)| !a.starts_with("other.py")),
+        "{v}"
+    );
+    assert!(
+        v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["path"] != "other.py"),
+        "{v}"
+    );
+    // Renamed itself, `other.py:f` has its own entry, and none of `pkg`'s.
+    let v = dry_run(&exported(), "other.py:f", "start");
+    assert_eq!(
+        edits(&v),
+        counted(&[("other.py:__all__", 1), ("other.py:f", 1)])
+    );
+    assert_eq!(v["exports"], json!([{"path": "other.py", "line": 1}]));
+}
+
+#[test]
+fn an_edit_is_only_ever_the_old_name() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        (
+            "b.py",
+            "from a import f as g\n\n\nclass C:\n    pass\n\n\ndef h():\n    return g(), C()\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("b.py", "f as g", 1, "a.py:f")
+            .refer(At("b.py", "g", 2), "a.py:f")
+            .refer(At("b.py", "C", 2), "a.py:f"),
+    );
+    let v = dry_run(&h, "f", "start");
+    // The use written under the alias and the class are not the old name.
+    assert_eq!(edits(&v), counted(&[("a.py:f", 1), ("b.py", 1)]));
+}
+
+#[test]
+fn a_name_after_wide_characters() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        (
+            "b.py",
+            "from a import f\n\n\ndef h():\n    return \"\u{1d11e}\u{1d11e}\", f()\n",
+        ),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("b.py", "f", 1), "a.py:f")
+            .refer(At("b.py", "f", 2), "a.py:f"),
+    );
+    let v = dry_run(&h, "f", "start");
+    // The use after the astral characters is an edit: its range holds the old name.
+    assert_eq!(
+        edits(&v),
+        counted(&[("a.py:f", 1), ("b.py", 1), ("b.py:h", 1)])
+    );
+}
+
+/// An occurrence of the target in a file the engine does not read is not an edit.
+#[test]
+fn an_occurrence_in_a_file_not_read_is_not_an_edit() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        ("b.pyi", "from a import f\n"),
+    ];
+    let h = planted(files, index(files).refer(At("b.pyi", "f", 1), "a.py:f"));
+    let v = dry_run(&h, "f", "start");
+    assert_eq!(edits(&v), counted(&[("a.py:f", 1)]));
+}
+
+#[test]
+fn the_same_request_gives_the_same_bytes() {
+    let h = five_places();
+    for format in [&["--json"][..], &[]] {
+        let mut args = vec!["rename", "f", "start", "--dry-run"];
+        args.extend(format);
+        let first = run(&h, &args, 0).stdout;
+        assert_eq!(run(&h, &args, 0).stdout, first);
+        let one = [("RAYON_NUM_THREADS", OsString::from("1"))];
+        assert_eq!(run_env(&h, &args, 0, &one).stdout, first);
+    }
+}
+
+#[test]
+fn rename_without_dry_run_writes_nothing_yet() {
+    let h = five_places();
+    let out = run(&h, &["rename", "f", "start"], 1);
+    assert_eq!(
+        out.stderr,
+        "leyline: rename writes nothing yet: pass --dry-run\n"
+    );
+}
+
+#[test]
+fn several_candidates_are_listed() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        ("b.py", "def f():\n    return 2\n"),
+    ];
+    let h = planted(files, index(files));
+    let message = refused_with(&h, "f", "start", 2);
+    assert!(
+        message.ends_with("f matches 2 definitions:\n  a.py:f\n  b.py:f\n"),
+        "{message}"
+    );
+}
+
+#[test]
+fn no_such_definition() {
+    let h = five_places();
+    let message = refused_with(&h, "nothing", "start", 2);
+    assert!(
+        message.ends_with("no definition matches nothing\n"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_module_is_refused() {
+    let h = five_places();
+    let message = refused(&h, "a.py", "start");
+    assert!(message.contains("a.py is a module"), "{message}");
+}
+
+#[test]
+fn a_new_name_that_is_no_identifier_is_refused() {
+    let h = five_places();
+    for new in ["2f", "a-b", "a.b", ""] {
+        let message = refused(&h, "f", new);
+        assert!(
+            message.contains(&format!("{new:?} is not an identifier")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn the_old_name_is_refused_as_the_new() {
+    let h = five_places();
+    let message = refused(&h, "f", "f");
+    assert!(message.contains("a.py:f is already named f"), "{message}");
+}
+
+#[test]
+fn a_name_the_language_calls_is_refused() {
+    let files: &[(&str, &str)] = &[(
+        "a.py",
+        "def f():\n    return 1\n\n\ndef __getattr__(name):\n    return name\n",
+    )];
+    let h = planted(files, index(files));
+    let message = refused(&h, "__getattr__", "lookup");
+    assert!(
+        message.contains("__getattr__ is a name the language itself calls"),
+        "{message}"
+    );
+    let message = refused(&h, "f", "__call__");
+    assert!(
+        message.contains("__call__ is a name the language itself calls"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_method_is_refused() {
+    let files: &[(&str, &str)] = &[("a.py", "class C:\n    def run(self):\n        return 1\n")];
+    let h = planted(files, index(files));
+    let message = refused(&h, "C.run", "go");
+    assert!(
+        message.contains("methods are renamed with their family: not built yet"),
+        "{message}"
+    );
+    assert!(message.contains("a.py:C.run"), "{message}");
+}
+
+#[test]
+fn a_target_with_a_stub_beside_it_is_refused() {
+    let files: &[(&str, &str)] = &[
+        ("pkg/a.py", "def f():\n    return 1\n"),
+        ("pkg/a.pyi", "def f() -> int: ...\n"),
+    ];
+    let h = planted(files, index(&files[..1]));
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("pkg/a.pyi"), "{message}");
+    assert!(message.contains("stub beside pkg/a.py"), "{message}");
+}
+
+#[test]
+fn a_target_the_indexer_did_not_read_is_refused() {
+    let sources: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        ("b.py", "from a import f\n"),
+    ];
+    let mut files = sources.to_vec();
+    files.push((".fake-fails.pyi", "a.py\n"));
+    let h = planted(&files, index(sources).refer(At("b.py", "f", 1), "a.py:f"));
+    let picky = h.picky();
+    let env = [
+        ("LEYLINE_SCIP_PYTHON", picky.into_os_string()),
+        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+    ];
+    let out = run_in_env(
+        &h.store(),
+        &h.r,
+        &["rename", "f", "start", "--dry-run", "--json"],
+        1,
+        &isolated(env.to_vec()),
+    );
+    assert!(out.stderr.contains("did not read a.py"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains(sorcerer_leyline_testkit::PICKY_WHY),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_file_that_differs_from_head_is_refused() {
+    let h = five_places();
+    // Changed, gone, and held at HEAD's reading for a syntax error: each holds an edit.
+    h.write("b.py", format!("{B}# more\n"));
+    h.remove("c.py");
+    h.write("pkg/__init__.py", "from a import f\ndef (:\n");
+    // New, and holding no edit: not named.
+    h.write("d.py", "x = 1\n");
+    let message = refused(&h, "f", "start");
+    assert!(message.contains("b.py, pkg/__init__.py"), "{message}");
+    assert!(
+        message.contains("missing from the working folder: c.py"),
+        "{message}"
+    );
+    assert!(!message.contains("d.py"), "{message}");
+    assert!(!message.contains("a.py"), "{message}");
+}
+
+#[test]
+fn the_name_of_another_definition_in_the_container_is_refused() {
+    let h = five_places();
+    let message = refused(&h, "f", "g");
+    assert!(message.contains("a.py:g"), "{message}");
+}
+
+#[test]
+fn a_new_name_bound_at_the_top_of_the_module_is_refused() {
+    let files: &[(&str, &str)] = &[
+        ("pkg/a.py", "from .b import *\n\n\ndef f():\n    return 1\n"),
+        ("pkg/b.py", "def g():\n    return 2\n"),
+    ];
+    let h = planted(files, index(files));
+    let message = refused(&h, "f", "g");
+    assert!(
+        message.contains("g is already bound at the top of pkg/a.py"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_file_that_imports_the_new_name_is_refused() {
+    let files: &[(&str, &str)] = &[
+        ("a.py", "def f():\n    return 1\n"),
+        (
+            "b.py",
+            "from a import f\nfrom c import g\n\n\ndef h():\n    return f(), g()\n",
+        ),
+        ("c.py", "def g():\n    return 2\n"),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("b.py", "f", 1), "a.py:f")
+            .refer(At("b.py", "f", 2), "a.py:f")
+            .refer(At("b.py", "g", 1), "c.py:g")
+            .refer(At("b.py", "g", 2), "c.py:g"),
+    );
+    let message = refused(&h, "f", "g");
+    assert!(
+        message.contains("b.py imports something under g"),
+        "{message}"
+    );
+}
+
+/// Every file of the working folder, outside the git directory, by path, with its
+/// bytes.
+fn folder_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_dry_run_writes_nothing() {
+    let h = five_places();
+    // The lineage store, made by another command.
+    run(&h, &["defs"], 0);
+    let store = std::fs::read(h.store()).unwrap();
+    let files = folder_files(h.r.path());
+    run(&h, &["rename", "f", "start", "--dry-run"], 0);
+    run(&h, &["rename", "f", "start", "--dry-run", "--json"], 0);
+    assert_eq!(folder_files(h.r.path()), files);
+    assert_eq!(std::fs::read(h.store()).unwrap(), store);
+    assert_eq!(h.r.git(&["status", "--porcelain"]), "");
+}

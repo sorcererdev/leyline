@@ -1,5 +1,6 @@
 //! The `leyline` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
-//! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `doctor` and `setup`.
+//! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `rename`, `doctor` and
+//! `setup`.
 
 mod answer;
 mod defs;
@@ -11,6 +12,7 @@ mod history_questions;
 mod index;
 mod lineage;
 mod question;
+mod rename;
 mod render;
 mod setup;
 mod show;
@@ -242,6 +244,20 @@ enum Command {
         /// The revision to read.
         #[arg(long, default_value = "HEAD")]
         at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rename a definition and every reference to it that the index settled, in the
+    /// working folder, and list what was not updated.
+    Rename {
+        /// An address or a name.
+        target: String,
+        /// The new name.
+        new: String,
+        /// Say what would be edited, and write nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// Write JSON.
         #[arg(long)]
         json: bool,
@@ -721,6 +737,17 @@ fn run(cli: Cli) -> Result<String, Failure> {
         }
         Command::Copies { target, at, json } => {
             history_questions::copies(&mut Env::new(&cli)?, target, at, *json)
+        }
+        Command::Rename {
+            target,
+            new,
+            dry_run,
+            json,
+        } => {
+            if !dry_run {
+                return Err(rename::writes_nothing_yet());
+            }
+            rename::run(&Env::new(&cli)?, target, new, *json)
         }
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&cli))?;

@@ -1,0 +1,519 @@
+//! The edits of a rename (structural rename design, decisions 1, 2 and 5): every byte
+//! range of HEAD's files that holds the old name and is to hold the new one, taken from
+//! the index, and the refusals that come before any of them is used.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use sorcerer_leyline_deps::{
+    DefId, DepsConfig, Place, Positions, TreeDeps, What, top_level_binding, without_ordinals,
+};
+use sorcerer_leyline_lang::{
+    Definition, ImportStatement, Imported, Language, ParsedFile, address, container, own_name,
+};
+
+use crate::render::clean;
+
+/// The kinds of definition a rename takes, as the tags name them.
+const RENAMED: [&str; 4] = ["function", "class", "constant", METHOD];
+/// The kind of a method when the tags give it one of its own.
+const METHOD: &str = "method";
+/// The kind a method has when the tags give it none of its own: it is a function whose
+/// container is of a container kind.
+const FUNCTION: &str = "function";
+
+/// One place to rewrite: `range` of `path` at HEAD, whose bytes are the old name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub path: String,
+    pub range: Range<usize>,
+    pub kind: EditKind,
+}
+
+/// What an edit is: a definition's own name; a use, or an occurrence the index calls a
+/// definition that is none of the engine's; a name an import statement imports; the
+/// alias of an import clause spelled as the old name; an entry of an export list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EditKind {
+    OwnName,
+    Use,
+    Import,
+    Alias,
+    Export,
+}
+
+/// Why a rename is refused. Each carries what its message names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The target is a module.
+    Module { address: String },
+    /// The target is of a kind a rename does not take.
+    Kind { address: String, kind: String },
+    /// The new name is not an identifier.
+    NotIdentifier { new: String },
+    /// The new name is the old one.
+    SameName { address: String, new: String },
+    /// The old name (`old`) or the new one is a name the language itself calls.
+    Called { name: String, old: bool },
+    /// The target is a method, renamed with its family by a later build.
+    Method { address: String },
+    /// A stub the indexer is shown, and the engine does not read, is beside the
+    /// target's file.
+    Stub { stub: String, path: String },
+    /// The indexer did not read the target's file, for `why`.
+    NotCovered { path: String, why: String },
+    /// Files that hold an edit differ from HEAD in the working folder, or are missing
+    /// from it; each list sorted.
+    Folder {
+        differ: Vec<String>,
+        missing: Vec<String>,
+    },
+    /// The new name is the own name of `other`, in the target's container.
+    Taken { new: String, other: String },
+    /// The target is at the top of the module `path`, and the new name is bound there.
+    Bound { new: String, path: String },
+    /// These files hold an edit and import something under the new name; sorted.
+    Imported { new: String, paths: Vec<String> },
+}
+
+impl Refusal {
+    /// The message of the refusal, `leyline: ` first.
+    pub fn message(&self) -> String {
+        let text = match self {
+            Refusal::Module { address } => format!(
+                "{} is a module; rename renames a function, a class, a constant or a method",
+                clean(address)
+            ),
+            Refusal::Kind { address, kind } => format!(
+                "{} is a {}; rename renames a function, a class, a constant or a method",
+                clean(address),
+                clean(kind)
+            ),
+            Refusal::NotIdentifier { new } => {
+                format!("{} is not an identifier", clean(&format!("{new:?}")))
+            }
+            Refusal::SameName { address, new } => {
+                format!("{} is already named {}", clean(address), clean(new))
+            }
+            Refusal::Called { name, old: true } => format!(
+                "{} is a name the language itself calls: a definition of that name is not \
+                 renamed",
+                clean(name)
+            ),
+            Refusal::Called { name, old: false } => format!(
+                "{} is a name the language itself calls: no definition is renamed to it",
+                clean(name)
+            ),
+            Refusal::Method { address } => format!(
+                "{} is a method; methods are renamed with their family: not built yet",
+                clean(address)
+            ),
+            Refusal::Stub { stub, path } => format!(
+                "{} is a stub beside {}: the index resolves its names through the stub, \
+                 which the engine does not read",
+                clean(stub),
+                clean(path)
+            ),
+            Refusal::NotCovered { path, why } => format!(
+                "the indexer did not read {}, the target's file ({}): the index says \
+                 nothing of it",
+                clean(path),
+                clean(why)
+            ),
+            Refusal::Folder { differ, missing } => {
+                let mut lines = Vec::new();
+                if !differ.is_empty() {
+                    lines.push(format!(
+                        "these files to be edited differ from HEAD in the working folder: {}",
+                        listed(differ)
+                    ));
+                }
+                if !missing.is_empty() {
+                    lines.push(format!(
+                        "these files to be edited are missing from the working folder: {}",
+                        listed(missing)
+                    ));
+                }
+                lines.join("\n")
+            }
+            Refusal::Taken { new, other } => format!(
+                "{} is already the own name of {}, in the target's container",
+                clean(new),
+                clean(other)
+            ),
+            Refusal::Bound { new, path } => format!(
+                "{} is already bound at the top of {}",
+                clean(new),
+                clean(path)
+            ),
+            Refusal::Imported { new, paths } => paths
+                .iter()
+                .map(|path| format!("{} imports something under {}", clean(path), clean(new)))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        format!("leyline: {text}")
+    }
+}
+
+/// `paths`, made safe, joined with `, `.
+fn listed(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|p| clean(p))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// HEAD's files of one language, as the edits read them.
+pub struct Tree<'a> {
+    pub language: &'static Language,
+    pub config: &'a DepsConfig,
+    /// The language's dependency half at HEAD: the files the engine reads, by path, and
+    /// the graph.
+    pub deps: &'a TreeDeps,
+    /// Index for index with `deps.files`.
+    pub parsed: &'a [ParsedFile<'a>],
+    /// What the index says by position.
+    pub positions: &'a Positions,
+    /// Each file's import statements, index for index with `deps.files`.
+    imports: Vec<Vec<ImportStatement>>,
+    /// Each file's export-list entries, by start; none when the language gives no
+    /// export list.
+    entries: Vec<Vec<Range<usize>>>,
+}
+
+impl<'a> Tree<'a> {
+    /// The tree, with each file's import statements and export-list entries found. The
+    /// path of a file that takes longer than its budget to search fails it.
+    pub fn new(
+        language: &'static Language,
+        config: &'a DepsConfig,
+        deps: &'a TreeDeps,
+        parsed: &'a [ParsedFile<'a>],
+        positions: &'a Positions,
+    ) -> Result<Tree<'a>, String> {
+        let rules = config.rules();
+        let shape = rules.import_shape();
+        let mut imports = Vec::with_capacity(parsed.len());
+        let mut entries = Vec::with_capacity(parsed.len());
+        for ((path, _), file) in deps.files.iter().zip(parsed) {
+            imports.push(file.import_statements(shape).map_err(|_| path.clone())?);
+            entries.push(match &config.exports {
+                Some(query) => file.captured(query, "entry").map_err(|_| path.clone())?,
+                None => Vec::new(),
+            });
+        }
+        Ok(Tree {
+            language,
+            config,
+            deps,
+            parsed,
+            positions,
+            imports,
+            entries,
+        })
+    }
+
+    /// The file and the index in it of the definition `def` of the graph.
+    fn at(&self, def: DefId) -> (usize, usize) {
+        let d = &self.deps.graph.defs[def as usize];
+        (d.file as usize, d.index as usize)
+    }
+
+    /// The definitions of the file `file`.
+    fn defs(&self, file: usize) -> &[Definition] {
+        &self.parsed[file].defs().defs
+    }
+
+    /// The bytes of `range` of the file `file`, if it has them.
+    fn bytes(&self, file: usize, range: &Range<usize>) -> Option<&[u8]> {
+        self.parsed[file].source().get(range.clone())
+    }
+
+    /// What a name at `range` of the file `file` is when it is an edit: an alias or an
+    /// imported name inside an import statement, else a use.
+    fn kind_at(&self, file: usize, range: &Range<usize>) -> EditKind {
+        let statement = self.imports[file]
+            .iter()
+            .find(|s| s.range.start <= range.start && range.end <= s.range.end);
+        match statement {
+            Some(s) if s.imported.iter().any(|c| c.alias.as_ref() == Some(range)) => {
+                EditKind::Alias
+            }
+            Some(_) => EditKind::Import,
+            None => EditKind::Use,
+        }
+    }
+
+    /// The import clause with an alias whose whole bytes are `range` of the file `file`.
+    fn aliased_clause(&self, file: usize, range: &Range<usize>) -> Option<&Imported> {
+        self.imports[file]
+            .iter()
+            .flat_map(|s| &s.imported)
+            .find(|c| c.alias.is_some() && c.range == *range)
+    }
+
+    /// Whether the definition at `index` of the file `file` is a method: of the kind of
+    /// one, or a function whose container is of a container kind.
+    fn is_method(&self, file: usize, index: usize) -> bool {
+        let defs = self.defs(file);
+        defs[index].kind == METHOD
+            || (defs[index].kind == FUNCTION
+                && container(defs, index).is_some_and(|c| {
+                    c > 0 && self.language.config.containers.contains(&defs[c].kind)
+                }))
+    }
+}
+
+/// Whether `name` is an identifier by the rule `unicode-ident` gives for one: a
+/// character that starts an identifier, or the connector `_`, then characters that
+/// continue one.
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+        && chars.all(unicode_ident::is_xid_continue)
+}
+
+/// Every edit of renaming `target`, the definitions of the graph that share an address,
+/// to `new`: sorted by path then start, none overlapping; or why the rename is refused.
+/// The refusals of the target and of the names come first, then the edits are found,
+/// then the clashes are looked for among them.
+pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Vec<Edit>, Refusal> {
+    let first = *target.first().expect("a target has a definition");
+    let address = without_ordinals(&tree.deps.graph.defs[first as usize].address);
+    for &d in target {
+        let (file, index) = tree.at(d);
+        if index == 0 {
+            return Err(Refusal::Module { address });
+        }
+        let kind = &tree.defs(file)[index].kind;
+        if !RENAMED.contains(&kind.as_str()) {
+            return Err(Refusal::Kind {
+                address,
+                kind: kind.clone(),
+            });
+        }
+    }
+    let (file, index) = tree.at(first);
+    let old = without_ordinals(own_name(tree.defs(file), index));
+    if !is_identifier(new) {
+        return Err(Refusal::NotIdentifier {
+            new: new.to_string(),
+        });
+    }
+    if old == new {
+        return Err(Refusal::SameName {
+            address,
+            new: new.to_string(),
+        });
+    }
+    for (name, is_old) in [(old.as_str(), true), (new, false)] {
+        if tree.config.calls(name) {
+            return Err(Refusal::Called {
+                name: name.to_string(),
+                old: is_old,
+            });
+        }
+    }
+    if target.iter().any(|&d| {
+        let (file, index) = tree.at(d);
+        tree.is_method(file, index)
+    }) {
+        return Err(Refusal::Method { address });
+    }
+    let edits = admit(tree, found(tree, target, &old), &old);
+    clashes(tree, target, &edits, new)?;
+    Ok(edits)
+}
+
+/// The places that may be edits, by file, start and end, with what each is: the
+/// target's own names; each occurrence of a file the engine reads whose symbol is
+/// defined at one of them, when its bytes are the old name, and the leaves of an aliased
+/// import clause it covers; each export-list entry of the old name in a module whose top
+/// level binds that name to exactly the target. A place found twice keeps the first
+/// kind found, own names being found first.
+fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, usize), EditKind> {
+    let mut found = BTreeMap::new();
+    let mut add = |file: usize, range: &Range<usize>, kind: EditKind| {
+        found.entry((file, range.start, range.end)).or_insert(kind);
+    };
+    let mut own: BTreeSet<Place> = BTreeSet::new();
+    for &d in target {
+        let (file, index) = tree.at(d);
+        for range in tree.parsed[file].own_name_ranges(index).unwrap_or_default() {
+            add(file, &range, EditKind::OwnName);
+            own.insert(Place {
+                path: tree.deps.files[file].0.clone(),
+                range,
+            });
+        }
+    }
+    let file_of: BTreeMap<&str, usize> = tree
+        .deps
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, (path, _))| (path.as_str(), i))
+        .collect();
+    let positions = tree.positions;
+    for at in positions.files.iter().chain(&positions.definitions) {
+        // A file the engine does not read holds no edit.
+        let Some(&file) = file_of.get(at.path.as_str()) else {
+            continue;
+        };
+        for name in &at.names {
+            let What::Defined(places) = &name.what else {
+                continue;
+            };
+            if !places.iter().any(|p| own.contains(p)) {
+                continue;
+            }
+            if tree.bytes(file, &name.range) == Some(old.as_bytes()) {
+                add(file, &name.range, tree.kind_at(file, &name.range));
+            } else if let Some(clause) = tree.aliased_clause(file, &name.range) {
+                if let Some(last) = clause.path.last() {
+                    add(file, last, EditKind::Import);
+                }
+                if let Some(alias) = &clause.alias {
+                    add(file, alias, EditKind::Alias);
+                }
+            }
+        }
+    }
+    let wanted: BTreeSet<DefId> = target.iter().copied().collect();
+    for (file, entries) in tree.entries.iter().enumerate() {
+        let named: Vec<&Range<usize>> = entries
+            .iter()
+            .filter(|r| tree.bytes(file, r) == Some(old.as_bytes()))
+            .collect();
+        if named.is_empty() {
+            continue;
+        }
+        let bound: BTreeSet<DefId> = top_level_binding(tree.deps, file, old)
+            .into_iter()
+            .collect();
+        if bound == wanted {
+            for range in named {
+                add(file, range, EditKind::Export);
+            }
+        }
+    }
+    found
+}
+
+/// The edits of `found`: the one place every edit passes through. A place whose bytes
+/// are not exactly the old name is never an edit, whoever found it. Sorted by path then
+/// start; two edits that overlap are a fault of whoever found them, and stop the
+/// command rather than be written.
+fn admit(tree: &Tree, found: BTreeMap<(usize, usize, usize), EditKind>, old: &str) -> Vec<Edit> {
+    let mut edits: Vec<Edit> = found
+        .into_iter()
+        .filter(|&((file, start, end), _)| tree.bytes(file, &(start..end)) == Some(old.as_bytes()))
+        .map(|((file, start, end), kind)| Edit {
+            path: tree.deps.files[file].0.clone(),
+            range: start..end,
+            kind,
+        })
+        .collect();
+    edits.sort_by(|a, b| (&a.path, a.range.start).cmp(&(&b.path, b.range.start)));
+    for pair in edits.windows(2) {
+        assert!(
+            pair[0].path != pair[1].path || pair[0].range.end <= pair[1].range.start,
+            "two edits overlap in {}: {:?} and {:?}",
+            pair[0].path,
+            pair[0].range,
+            pair[1].range
+        );
+    }
+    edits
+}
+
+/// The three clashes refused before any edit is used (design, decision 5): `new` is the
+/// own name of another definition in the target's container; the target is at the top
+/// of its module and `new` is bound there; a file that holds an edit has an import
+/// statement with a leaf spelled `new`.
+fn clashes(tree: &Tree, target: &[DefId], edits: &[Edit], new: &str) -> Result<(), Refusal> {
+    let (file, index) = tree.at(target[0]);
+    let defs = tree.defs(file);
+    let path = &tree.deps.files[file].0;
+    let holder = container(defs, index);
+    let own: BTreeSet<usize> = target.iter().map(|&d| tree.at(d).1).collect();
+    if let Some(other) = (1..defs.len()).find(|&j| {
+        container(defs, j) == holder
+            && !own.contains(&j)
+            && without_ordinals(own_name(defs, j)) == new
+    }) {
+        return Err(Refusal::Taken {
+            new: new.to_string(),
+            other: without_ordinals(&address(path, &defs[other].name)),
+        });
+    }
+    if holder == Some(0) && !top_level_binding(tree.deps, file, new).is_empty() {
+        return Err(Refusal::Bound {
+            new: new.to_string(),
+            path: path.clone(),
+        });
+    }
+    let holding: BTreeSet<&str> = edits.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<String> = tree
+        .deps
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, (path, _))| holding.contains(path.as_str()))
+        .filter(|&(file, _)| {
+            tree.imports[file].iter().any(|s| {
+                s.names
+                    .iter()
+                    .any(|leaf| tree.bytes(file, leaf) == Some(new.as_bytes()))
+            })
+        })
+        .map(|(_, (path, _))| path.clone())
+        .collect();
+    if !paths.is_empty() {
+        return Err(Refusal::Imported {
+            new: new.to_string(),
+            paths,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_name_is_an_identifier() {
+        for name in ["f", "_f", "start", "Größe", "x1", "_"] {
+            assert!(is_identifier(name), "{name}");
+        }
+        for name in ["", "1f", "a-b", "a.b", "a b", "f()"] {
+            assert!(!is_identifier(name), "{name}");
+        }
+    }
+
+    /// No language with an indexer has a definition of a kind a rename does not take,
+    /// so the refusal is checked here, by its rule and its message.
+    #[test]
+    fn a_definition_that_is_no_function_class_constant_or_method_is_refused() {
+        for kind in ["struct", "trait", "type", "macro", "module"] {
+            assert!(!RENAMED.contains(&kind), "{kind}");
+        }
+        for kind in ["function", "class", "constant", "method"] {
+            assert!(RENAMED.contains(&kind), "{kind}");
+        }
+        let refusal = Refusal::Kind {
+            address: "a.x:T".to_string(),
+            kind: "struct".to_string(),
+        };
+        assert_eq!(
+            refusal.message(),
+            "leyline: a.x:T is a struct; rename renames a function, a class, a constant or \
+             a method"
+        );
+    }
+}
