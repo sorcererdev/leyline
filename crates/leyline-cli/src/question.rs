@@ -261,6 +261,16 @@ pub(crate) fn find(
     tables: &Tables,
     target: &str,
 ) -> Result<Found, Failure> {
+    find_with(tables, target, &|| without_indexer(env, commit, target))
+}
+
+/// [`find`], `none` giving the failure of a `target` that no table holds when a
+/// language with no indexer has a file.
+pub(crate) fn find_with(
+    tables: &Tables,
+    target: &str,
+    none: &dyn Fn() -> Failure,
+) -> Result<Found, Failure> {
     let all: Vec<Found> = tables
         .tables
         .iter()
@@ -280,7 +290,7 @@ pub(crate) fn find(
     );
     match found.as_slice() {
         [(one, _)] => Ok(*one),
-        [] if tables.without_indexer => Err(without_indexer(env, commit, target)),
+        [] if tables.without_indexer => Err(none()),
         many => Err(not_one(
             target,
             &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
@@ -314,7 +324,7 @@ fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
 
 /// The failure of a `target` that no table holds, of `defs`, the addresses and names of
 /// the definitions of the languages with no indexer.
-fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failure {
+pub(crate) fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failure {
     let pairs = defs.iter().map(|(a, n)| (a.as_str(), *n));
     let found = distinct(
         by_address_or_name(pairs, target)

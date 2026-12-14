@@ -637,3 +637,64 @@ fn a_dry_run_writes_nothing() {
     assert_eq!(std::fs::read(h.store()).unwrap(), store);
     assert_eq!(h.r.git(&["status", "--porcelain"]), "");
 }
+
+#[test]
+fn a_dry_run_without_a_store_makes_none() {
+    let h = five_places();
+    assert!(!h.store().exists());
+    run(&h, &["rename", "f", "start", "--dry-run"], 0);
+    run(&h, &["rename", "f", "start", "--dry-run", "--json"], 0);
+    assert!(!h.store().exists());
+}
+
+/// A target that no table holds, in a repository with a file of a language with no
+/// indexer, is failed as `users` fails it, and no lineage store is made or written.
+#[test]
+fn a_target_no_table_holds_writes_no_store() {
+    let sources: &[(&str, &str)] = &[("a.py", "def f():\n    return 1\n")];
+    let mut files = sources.to_vec();
+    files.push(("src/lib.rs", "fn helper() -> u32 {\n    1\n}\n"));
+    let h = planted(&files, index(sources));
+    let message = refused_with(&h, "nothing", "start", 2);
+    assert!(
+        message.ends_with("no definition matches nothing\n"),
+        "{message}"
+    );
+    let message = refused_with(&h, "helper", "start", 2);
+    assert!(
+        message.ends_with(
+            "leyline: src/lib.rs:helper is in a language with no indexer; this question needs \
+             the dependency half\n"
+        ),
+        "{message}"
+    );
+    assert!(!h.store().exists());
+    // With a store: unchanged.
+    run(&h, &["defs"], 0);
+    let store = std::fs::read(h.store()).unwrap();
+    refused_with(&h, "nothing", "start", 2);
+    refused_with(&h, "helper", "start", 2);
+    assert_eq!(std::fs::read(h.store()).unwrap(), store);
+}
+
+/// The index puts the target on letters of longer names that hold the old name: the
+/// first and the second `f` of `ff`, and the `f` of the keyword `def`. None is an edit.
+#[test]
+fn a_range_inside_a_longer_name_is_no_edit() {
+    let files: &[(&str, &str)] = &[
+        (
+            "a.py",
+            "def f():\n    return 1\n\n\ndef ff():\n    return 2\n",
+        ),
+        ("b.py", "import a\n\n\ndef h():\n    return a.ff()\n"),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer_text("b.py", "f", 1, "a.py:f")
+            .refer_text("b.py", "f", 2, "a.py:f")
+            .refer_text("b.py", "f", 3, "a.py:f"),
+    );
+    let v = dry_run(&h, "a.py:f", "start");
+    assert_eq!(edits(&v), counted(&[("a.py:f", 1)]));
+}

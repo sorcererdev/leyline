@@ -9,14 +9,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use sorcerer_leyline_deps::{DepsConfig, Unavailable, config_of, without_ordinals};
-use sorcerer_leyline_history::{CommitId, Error, Folder};
-use sorcerer_leyline_lang::{Budget, Language, ParsedFile, address, by_name, for_path, parse_file};
+use sorcerer_leyline_history::{CommitId, Error, Folder, language_files};
+use sorcerer_leyline_lang::{
+    Budget, Language, ParsedFile, address, analyze_within, by_name, for_path, parse_file,
+};
 
 use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, language_half, language_positions, needed,
 };
-use crate::question::{Asked, find, tables};
+use crate::question::{Asked, find_with, no_indexer_failure, tables};
 use crate::render::{clean, json};
+use crate::show::not_one;
 use crate::{Env, Failure};
 use edits::{Edit, EditKind, Refusal, Tree};
 
@@ -99,7 +102,7 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
         indexer_budget: INDEXER_BUDGET,
     };
     let tables = tables(env, &commit, HEAD, &asked)?;
-    let found = find(env, &commit, &tables, target)?;
+    let found = find_with(&tables, target, &|| without_indexer(env, &commit, target))?;
     let places = &tables.tables[found.table];
     let language =
         by_name(tables.languages[found.table]).expect("a table's language is registered");
@@ -167,6 +170,43 @@ pub fn run(env: &Env, target: &str, new: &str, json_out: bool) -> Result<String,
         return Ok(json(&answer)?);
     }
     Ok(text(&answer, edits.len()))
+}
+
+/// The failure of a `target` that no table holds when a language with no indexer has a
+/// file, as `users` gives it, from the definitions of those languages read from the
+/// commit's files without the lineage store; `show`'s message when they cannot be read.
+fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
+    match no_indexer_defs(env, commit) {
+        Ok(defs) => {
+            let defs: Vec<(String, &str)> =
+                defs.iter().map(|(a, n)| (a.clone(), n.as_str())).collect();
+            no_indexer_failure(&defs, target)
+        }
+        Err(_) => not_one(target, &[]),
+    }
+}
+
+/// The address and name of each definition of the files at `commit` of the languages
+/// with no indexer, each file read from its blob and analysed under the file budget.
+fn no_indexer_defs(env: &Env, commit: &CommitId) -> Result<Vec<(String, String)>, Error> {
+    let seconds = env.options.file_budget_seconds;
+    let mut out = Vec::new();
+    for (file, language) in language_files(&env.repo, commit, &env.options)?.files {
+        if config_of(language).is_some() {
+            continue;
+        }
+        let bytes = env.repo.read_blob(&file.blob)?;
+        let defs = analyze_within(language, &bytes, Budget::seconds(seconds)).map_err(|_| {
+            Error::OverBudget {
+                path: file.path.clone(),
+                seconds,
+            }
+        })?;
+        for def in defs.defs {
+            out.push((address(&file.path, &def.name), def.name));
+        }
+    }
+    Ok(out)
 }
 
 /// The path of a stub beside `path` at `commit`: a file of the tree with the same path

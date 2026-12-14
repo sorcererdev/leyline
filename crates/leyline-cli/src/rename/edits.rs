@@ -74,6 +74,12 @@ pub enum Refusal {
     Bound { new: String, path: String },
     /// These files hold an edit and import something under the new name; sorted.
     Imported { new: String, paths: Vec<String> },
+    /// Two edits of the file `path` overlap: a fault of what found them.
+    Overlap {
+        path: String,
+        first: Range<usize>,
+        second: Range<usize>,
+    },
 }
 
 impl Refusal {
@@ -151,6 +157,18 @@ impl Refusal {
                 .map(|path| format!("{} imports something under {}", clean(path), clean(new)))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            Refusal::Overlap {
+                path,
+                first,
+                second,
+            } => format!(
+                "two edits overlap in {}, at bytes {}..{} and {}..{}: nothing is edited",
+                clean(path),
+                first.start,
+                first.end,
+                second.start,
+                second.end
+            ),
         };
         format!("leyline: {text}")
     }
@@ -181,11 +199,15 @@ pub struct Tree<'a> {
     /// Each file's export-list entries, by start; none when the language gives no
     /// export list.
     entries: Vec<Vec<Range<usize>>>,
+    /// Each file's identifier leaves, by start then end: the names of every definition's
+    /// nodes, import statements included, and every own name.
+    leaves: Vec<BTreeSet<(usize, usize)>>,
 }
 
 impl<'a> Tree<'a> {
-    /// The tree, with each file's import statements and export-list entries found. The
-    /// path of a file that takes longer than its budget to search fails it.
+    /// The tree, with each file's import statements, export-list entries and identifier
+    /// leaves found. The path of a file that takes longer than its budget to search
+    /// fails it.
     pub fn new(
         language: &'static Language,
         config: &'a DepsConfig,
@@ -197,7 +219,25 @@ impl<'a> Tree<'a> {
         let shape = rules.import_shape();
         let mut imports = Vec::with_capacity(parsed.len());
         let mut entries = Vec::with_capacity(parsed.len());
+        let mut leaves = Vec::with_capacity(parsed.len());
         for ((path, _), file) in deps.files.iter().zip(parsed) {
+            let mut found = BTreeSet::new();
+            for index in 0..file.defs().defs.len() {
+                let names = file.names(index, &[]).map_err(|_| path.clone())?;
+                found.extend(
+                    names
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|n| (n.range.start, n.range.end)),
+                );
+                found.extend(
+                    file.own_name_ranges(index)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|r| (r.start, r.end)),
+                );
+            }
+            leaves.push(found);
             imports.push(file.import_statements(shape).map_err(|_| path.clone())?);
             entries.push(match &config.exports {
                 Some(query) => file.captured(query, "entry").map_err(|_| path.clone())?,
@@ -212,6 +252,7 @@ impl<'a> Tree<'a> {
             positions,
             imports,
             entries,
+            leaves,
         })
     }
 
@@ -324,7 +365,7 @@ pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Vec<Edit>, Refu
     }) {
         return Err(Refusal::Method { address });
     }
-    let edits = admit(tree, found(tree, target, &old), &old);
+    let edits = admit(tree, found(tree, target, &old), &old)?;
     clashes(tree, target, &edits, new)?;
     Ok(edits)
 }
@@ -404,14 +445,27 @@ fn found(tree: &Tree, target: &[DefId], old: &str) -> BTreeMap<(usize, usize, us
     found
 }
 
-/// The edits of `found`: the one place every edit passes through. A place whose bytes
-/// are not exactly the old name is never an edit, whoever found it. Sorted by path then
-/// start; two edits that overlap are a fault of whoever found them, and stop the
-/// command rather than be written.
-fn admit(tree: &Tree, found: BTreeMap<(usize, usize, usize), EditKind>, old: &str) -> Vec<Edit> {
+/// The edits of `found`: the one place every edit passes through. A place is an edit
+/// only when its bytes are exactly the old name and it is a whole name of its file, as
+/// the file was parsed: an export-list entry the language's query captured, for an
+/// [`EditKind::Export`]; an identifier leaf, for any other kind. Whoever found a place,
+/// one that is anything else, such as the old name's letters inside a longer name, is
+/// never an edit. Sorted by path then start; edits that overlap refuse the rename.
+fn admit(
+    tree: &Tree,
+    found: BTreeMap<(usize, usize, usize), EditKind>,
+    old: &str,
+) -> Result<Vec<Edit>, Refusal> {
+    let whole = |file: usize, range: &Range<usize>, kind: EditKind| match kind {
+        EditKind::Export => tree.entries[file].contains(range),
+        _ => tree.leaves[file].contains(&(range.start, range.end)),
+    };
     let mut edits: Vec<Edit> = found
         .into_iter()
-        .filter(|&((file, start, end), _)| tree.bytes(file, &(start..end)) == Some(old.as_bytes()))
+        .filter(|&((file, start, end), kind)| {
+            tree.bytes(file, &(start..end)) == Some(old.as_bytes())
+                && whole(file, &(start..end), kind)
+        })
         .map(|((file, start, end), kind)| Edit {
             path: tree.deps.files[file].0.clone(),
             range: start..end,
@@ -419,16 +473,25 @@ fn admit(tree: &Tree, found: BTreeMap<(usize, usize, usize), EditKind>, old: &st
         })
         .collect();
     edits.sort_by(|a, b| (&a.path, a.range.start).cmp(&(&b.path, b.range.start)));
-    for pair in edits.windows(2) {
-        assert!(
-            pair[0].path != pair[1].path || pair[0].range.end <= pair[1].range.start,
-            "two edits overlap in {}: {:?} and {:?}",
-            pair[0].path,
-            pair[0].range,
-            pair[1].range
-        );
+    apart(&edits)?;
+    Ok(edits)
+}
+
+/// Refuses `edits`, sorted by path then start, when two of one file overlap, naming the
+/// file and both ranges. Two distinct leaves never overlap, and one leaf found twice is
+/// one edit; this stands for whatever else could reach it.
+fn apart(edits: &[Edit]) -> Result<(), Refusal> {
+    match edits
+        .windows(2)
+        .find(|pair| pair[0].path == pair[1].path && pair[1].range.start < pair[0].range.end)
+    {
+        Some(pair) => Err(Refusal::Overlap {
+            path: pair[0].path.clone(),
+            first: pair[0].range.clone(),
+            second: pair[1].range.clone(),
+        }),
+        None => Ok(()),
     }
-    edits
 }
 
 /// The three clashes refused before any edit is used (design, decision 5): `new` is the
@@ -485,6 +548,34 @@ fn clashes(tree: &Tree, target: &[DefId], edits: &[Edit], new: &str) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn edit(path: &str, range: Range<usize>) -> Edit {
+        Edit {
+            path: path.to_string(),
+            range,
+            kind: EditKind::Use,
+        }
+    }
+
+    #[test]
+    fn edits_that_overlap_are_refused() {
+        let apart_edits = [edit("a.x", 0..2), edit("a.x", 2..4), edit("b.x", 1..3)];
+        assert_eq!(apart(&apart_edits), Ok(()));
+        let overlapping = [edit("a.x", 0..2), edit("a.x", 1..3), edit("b.x", 1..3)];
+        let refusal = apart(&overlapping).unwrap_err();
+        assert_eq!(
+            refusal,
+            Refusal::Overlap {
+                path: "a.x".to_string(),
+                first: 0..2,
+                second: 1..3,
+            }
+        );
+        assert_eq!(
+            refusal.message(),
+            "leyline: two edits overlap in a.x, at bytes 0..2 and 1..3: nothing is edited"
+        );
+    }
 
     #[test]
     fn a_new_name_is_an_identifier() {
