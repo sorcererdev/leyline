@@ -1,0 +1,68 @@
+== pkg/__init__.py
+  occ 1:0-0 ''                     roles=1 scip-python python repo 0 pkg/__init__:
+  occ 1:5-8 '._a'                  roles=8 scip-python python repo 0 _a/__init__:
+  occ 2:5-8 '._b'                  roles=8 scip-python python repo 0 _b/__init__:
+  occ 2:16-22 'helper'               roles=8 scip-python python repo 0 `pkg._b`/helper().
+  occ 3:5-8 '._b'                  roles=8 scip-python python repo 0 _b/__init__:
+  occ 3:16-31 'helper as aided'      roles=8 scip-python python repo 0 `pkg._b`/helper().
+  occ 5:0-7 '__all__'              roles=1 scip-python python repo 0 pkg/__all__.
+== pkg/_a.py
+  occ 1:0-0 ''                     roles=1 scip-python python repo 0 `pkg._a`/__init__:
+  occ 1:0-7 '__all__'              roles=1 scip-python python repo 0 `pkg._a`/__all__.
+  occ 4:6-10 'Base'                 roles=1 scip-python python repo 0 `pkg._a`/Base#
+  occ 5:8-11 'run'                  roles=1 scip-python python repo 0 `pkg._a`/Base#run().
+  occ 5:12-16 'self'                 roles=1 scip-python python repo 0 `pkg._a`/Base#run().(self)
+  occ 8:5-13 'property'             roles=8 scip-python python python-stdlib 3.11 builtins/property#
+  occ 9:8-12 'size'                 roles=1 scip-python python repo 0 `pkg._a`/Base#size().
+  occ 9:13-17 'self'                 roles=1 scip-python python repo 0 `pkg._a`/Base#size().(self)
+  occ 12:5-9 'size'                 roles=8 scip-python python repo 0 `pkg._a`/Base#size().
+  occ 13:8-12 'size'                 roles=8 scip-python python repo 0 `pkg._a`/Base#size().
+  occ 13:13-17 'self'                 roles=1 scip-python python repo 0 `pkg._a`/Base#size().(self)
+  occ 13:19-24 'value'                roles=1 scip-python python repo 0 `pkg._a`/Base#size().(value)
+  occ 17:6-11 'Child'                roles=1 scip-python python repo 0 `pkg._a`/Child#
+  occ 17:12-16 'Base'                 roles=8 scip-python python repo 0 `pkg._a`/Base#
+  occ 18:8-11 'run'                  roles=1 scip-python python repo 0 `pkg._a`/Child#run().
+  occ 18:12-16 'self'                 roles=1 scip-python python repo 0 `pkg._a`/Child#run().(self)
+  occ 22:6-11 'Other'                roles=1 scip-python python repo 0 `pkg._a`/Other#
+  occ 22:12-16 'Base'                 roles=8 scip-python python repo 0 `pkg._a`/Base#
+  occ 23:8-11 'run'                  roles=1 scip-python python repo 0 `pkg._a`/Other#run().
+  occ 23:12-16 'self'                 roles=1 scip-python python repo 0 `pkg._a`/Other#run().(self)
+  occ 27:6-9 'Err'                  roles=1 scip-python python repo 0 `pkg._a`/Err#
+  occ 27:10-19 'Exception'            roles=8 scip-python python python-stdlib 3.11 builtins/Exception#
+  occ 28:8-22 'with_traceback'       roles=1 scip-python python repo 0 `pkg._a`/Err#with_traceback().
+  occ 28:23-27 'self'                 roles=1 ip-python python repo 0 `pkg._a`/Err#with_traceback().(self)
+  occ 28:29-31 'tb'                   roles=1 scip-python python repo 0 `pkg._a`/Err#with_traceback().(tb)
+  occ 29:15-19 'self'                 roles=8 ip-python python repo 0 `pkg._a`/Err#with_traceback().(self)
+  occ 31:8-12 'mine'                 roles=1 scip-python python repo 0 `pkg._a`/Err#mine().
+  occ 31:13-17 'self'                 roles=1 scip-python python repo 0 `pkg._a`/Err#mine().(self)
+  REL scip-python python repo 0 `pkg._a`/Child# -> scip-python python repo 0 `pkg._a`/Base# flags={3: 1}
+  REL ip-python python repo 0 `pkg._a`/Child#run(). -> scip-python python repo 0 `pkg._a`/Base#run(). flags={3: 1}
+  REL scip-python python repo 0 `pkg._a`/Other# -> scip-python python repo 0 `pkg._a`/Base# flags={3: 1}
+  REL ip-python python repo 0 `pkg._a`/Other#run(). -> scip-python python repo 0 `pkg._a`/Base#run(). flags={3: 1}
+  REL scip-python python repo 0 `pkg._a`/Err# -> ip-python python python-stdlib 3.11 builtins/Exception# flags={3: 1}
+  REL  python repo 0 `pkg._a`/Err#with_traceback(). -> on-stdlib 3.11 builtins/BaseException#with_traceback(). flags={3: 1}
+== pkg/_b.py
+  occ 1:0-0 ''                     roles=1 scip-python python repo 0 `pkg._b`/__init__:
+  occ 1:4-10 'helper'               roles=1 scip-python python repo 0 `pkg._b`/helper().
+== tests/test_x.py
+  occ 1:0-0 ''                     roles=1 scip-python python repo 0 `tests.test_x`/__init__:
+  occ 1:7-10 'pkg'                  roles=8 scip-python python repo 0 pkg/__init__:
+  occ 2:5-8 'pkg'                  roles=8 scip-python python repo 0 pkg/__init__:
+  occ 2:16-21 'Child'                roles=8 scip-python python repo 0 `pkg._a`/Child#
+  occ 2:23-28 'aided'                roles=8 scip-python python repo 0 `pkg._b`/helper().
+  occ 5:4-11 'test_it'              roles=1 scip-python python repo 0 `tests.test_x`/test_it().
+  occ 5:12-17 'thing'                roles=1 scip-python python repo 0 `tests.test_x`/test_it().(thing)
+  occ 6:4-7 'pkg'                  roles=8 scip-python python repo 0 pkg/__init__:
+  occ 6:8-14 'helper'               roles=8 scip-python python repo 0 `pkg._b`/helper().
+  occ 7:4-9 'aided'                roles=8 scip-python python repo 0 `pkg._b`/helper().
+  occ 8:4-7 'pkg'                  roles=8 scip-python python repo 0 pkg/__init__:
+  occ 8:8-12 'Base'                 roles=8 scip-python python repo 0 `pkg._a`/Base#
+  occ 8:15-18 'run'                  roles=8 scip-python python repo 0 `pkg._a`/Base#run().
+  occ 9:4-9 'Child'                roles=8 scip-python python repo 0 `pkg._a`/Child#
+  occ 9:12-15 'run'                  roles=8 scip-python python repo 0 `pkg._a`/Child#run().
+  occ 10:4-9 'thing'                roles=8 scip-python python repo 0 `tests.test_x`/test_it().(thing)
+  occ 11:4-7 'pkg'                  roles=8 scip-python python repo 0 pkg/__init__:
+  occ 11:8-12 'Base'                 roles=8 scip-python python repo 0 `pkg._a`/Base#
+  occ 11:15-19 'size'                 roles=8 scip-python python repo 0 `pkg._a`/Base#size().
+external scip-python python python-stdlib 3.11 builtins/property# rels 0
+external scip-python python python-stdlib 3.11 builtins/Exception# rels 0
