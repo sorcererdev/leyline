@@ -356,11 +356,13 @@ impl Worktree {
     /// Adds to the definitions that count as edited (design, section 6, as ruled):
     ///
     /// - b. those in another file than the definition at HEAD they continue;
-    /// - c. those that, at HEAD, use a definition the folder removed;
+    /// - c. those that, at HEAD, use a definition the folder removed (a name whose
+    ///   candidates were all turned away uses each of them, here and in d);
     /// - d. those that, at HEAD, use a definition whose address differs in the folder,
     ///   unless it stayed in its file and their identifiers in the folder hold its new
     ///   own name (identifiers that cannot be had hold nothing);
-    /// - e. every definition of a file whose module counts as edited by a, c or d.
+    /// - e. every definition inside one that counts as edited by a, c or d: the text of
+    ///   a container (a module, a class) binds names for what it holds.
     fn widen(&mut self, env: &Env, tables: &Tables) -> Result<(), Failure> {
         let mut counts = self.edited.clone();
         let mut moved_files = BTreeSet::new();
@@ -381,7 +383,8 @@ impl Worktree {
             }
             // c and d.
             for name in &places.names {
-                let Settled::Defs(ids) = &name.what else {
+                // A name whose candidates were all turned away uses each of them.
+                let (Settled::Defs(ids) | Settled::TurnedAway(ids)) = &name.what else {
                     continue;
                 };
                 let Some(user) = self.here(&places.defs[name.def as usize].address) else {
@@ -419,18 +422,9 @@ impl Worktree {
             }
         }
         // e.
-        let modules: Vec<String> = counts
-            .iter()
-            .filter(|here| self.defs.get(*here).is_some_and(|(_, index)| *index == 0))
-            .map(|here| self.path(here).unwrap_or_default().to_string())
-            .collect();
-        for path in modules {
-            counts.extend(
-                self.defs
-                    .iter()
-                    .filter(|(_, (p, _))| *p == path)
-                    .map(|(here, _)| here.clone()),
-            );
+        let containers: Vec<String> = counts.iter().cloned().collect();
+        for here in containers {
+            counts.extend(self.within(&here));
         }
         counts.extend(moved_files);
         self.edited = counts;
@@ -829,43 +823,38 @@ fn table_of<'t>(tables: &'t Tables, target: &Target, view: &View, empty: &'t Pla
     }
 }
 
-/// For each file of `places`, by path, the names under which an occurrence of the file
-/// resolves to `target`, with those an import alias of the file pairs, at any remove,
-/// with them or with `own`, the target's own name.
-fn aliases(places: &Places, target: &[DefId], own: TextId) -> BTreeMap<String, BTreeSet<String>> {
-    let mut found: BTreeMap<usize, BTreeSet<TextId>> = BTreeMap::new();
-    for name in &places.names {
-        if let Settled::Defs(ids) = &name.what
-            && ids.iter().any(|d| target.contains(d))
-        {
-            let file = places.defs[name.def as usize].file as usize;
-            found.entry(file).or_default().insert(name.text);
+/// The names under which an occurrence of any file of `places` resolves to `target`,
+/// with those an import alias of any file pairs, at any remove, with them or with
+/// `own`, the target's own name; `own` itself left out.
+fn aliases(places: &Places, target: &[DefId], own: TextId) -> BTreeSet<String> {
+    let mut texts: BTreeSet<TextId> = places
+        .names
+        .iter()
+        .filter(|n| matches!(&n.what, Settled::Defs(ids) if ids.iter().any(|d| target.contains(d))))
+        .map(|n| n.text)
+        .collect();
+    texts.insert(own);
+    let pairs: Vec<(TextId, TextId)> = places
+        .files
+        .iter()
+        .flat_map(|f| f.aliases.iter().flat_map(|&(a, b)| [(a, b), (b, a)]))
+        .collect();
+    loop {
+        let more: Vec<TextId> = pairs
+            .iter()
+            .filter(|(a, b)| texts.contains(a) && !texts.contains(b))
+            .map(|&(_, b)| b)
+            .collect();
+        if more.is_empty() {
+            break;
         }
+        texts.extend(more);
     }
-    let mut out = BTreeMap::new();
-    for (f, file) in places.files.iter().enumerate() {
-        let mut texts = found.remove(&f).unwrap_or_default();
-        texts.insert(own);
-        loop {
-            let more: Vec<TextId> = file
-                .aliases
-                .iter()
-                .flat_map(|&(a, b)| [(a, b), (b, a)])
-                .filter(|(a, b)| texts.contains(a) && !texts.contains(b))
-                .map(|(_, b)| b)
-                .collect();
-            if more.is_empty() {
-                break;
-            }
-            texts.extend(more);
-        }
-        texts.remove(&own);
-        if !texts.is_empty() {
-            let names = texts.iter().map(|&t| places.texts[t as usize].clone());
-            out.insert(file.path.clone(), names.collect());
-        }
-    }
-    out
+    texts.remove(&own);
+    texts
+        .iter()
+        .map(|&t| places.texts[t as usize].clone())
+        .collect()
 }
 
 /// `users` of `target`, in the files under `path` when given.
@@ -946,25 +935,18 @@ fn users_of(
             .collect();
         let mut edited = w.edited_of(were.iter().cloned());
         // The edited definitions that write the target's own name, at HEAD or in the
-        // folder, or a name under which an occurrence of their file resolved to it at
+        // folder, or a name under which an occurrence of any file resolved to it at
         // HEAD.
         let own_here = w.own_name(&target.here);
         let mut names: Vec<String> = own_here.iter().cloned().collect();
         let mut own_at_head = None;
-        let mut by_file = BTreeMap::new();
         if let Some(f) = target.found {
             let own = places.defs[f.def as usize].own;
             own_at_head = Some(places.texts[own as usize].clone());
             names.extend(own_at_head.clone());
-            by_file = aliases(places, &self::target(places, f.def), own);
+            names.extend(aliases(places, &self::target(places, f.def), own));
         }
-        let names_in = |path: &str| {
-            let mut all = names.clone();
-            if let Some(more) = w.at_head(path).and_then(|head| by_file.get(&head)) {
-                all.extend(more.iter().cloned());
-            }
-            all
-        };
+        let names_in = |_: &str| names.clone();
         let edited_here = |here: &str, path: &str| w.edited.contains(here) && inside_here(path);
         edited.extend(w.writers(env, &names_in, &edited_here)?);
         // Renamed: every definition that was no user at HEAD and writes the new name;

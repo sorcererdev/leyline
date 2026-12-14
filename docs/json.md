@@ -1307,20 +1307,22 @@ not differ continues the one at its address).
   - d. at HEAD it used a definition whose address differs in the folder (renamed or
     moved), unless that definition stayed in its file and its own identifiers in the
     folder include that definition's new own name;
-  - e. its file's module counts as edited by a, c or d, since the text at a module's
-    top level binds names for every definition of the file: then every definition of
-    the file counts.
+  - e. it is inside a definition that counts as edited by a, c or d, since the text of
+    a container binds names for what it holds: the module for every definition of the
+    file, a class for its methods, and so on down.
 
   "Used at HEAD" is what HEAD's table gives: a name the definition writes that resolved
-  to the other one. Identifiers that cannot be had for a definition count, for d, as not
+  to the other one, or whose candidates were all turned away, which counts as a use of
+  each of them. Identifiers that cannot be had for a definition count, for d, as not
   holding the new name.
 - After `broken`, the key `edited` lists, sorted and without ordinals, the definitions
   the answer cannot speak for:
   - `users X`: those counting as edited that were users of `X` at HEAD (in `answer` or
     `implied`); those counting as edited whose identifiers in the folder include `X`'s
     own name, as it is at HEAD or in the folder, or a name under which an occurrence of
-    their file resolved to `X` at HEAD, with the names an import alias of that file
-    pairs with those (an alias bound in the file); and, when `X`'s own name in the
+    any file resolved to `X` at HEAD, with the names an import alias of any file pairs
+    with those or with the own name, at any remove (a re-export under another name
+    counts); and, when `X`'s own name in the
     folder differs from HEAD's, every definition, counting as edited or not, that was no
     user of `X` at HEAD and whose identifiers include the new name, but for one whose
     references alone were updated (the diff gives it as `references_updated`, moved or
@@ -1344,6 +1346,8 @@ not differ continues the one at its address).
   folder edited since HEAD`, `2 definitions of ...`) when `edited` is not empty.
 - An answer about a commit has no `edited`, and the history questions' answers about the
   folder have none either.
+- On a `yes`, the chain given is HEAD's: when the folder adds a definition under a name
+  a member of the chain already wrote, the commit might choose another chain.
 - A name that resolves differently after an edit while the text that writes it is
   unchanged (a definition of the same name added elsewhere) is not seen: the note says
   the answer is from HEAD's half.

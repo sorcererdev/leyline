@@ -51,6 +51,11 @@ fn planted(files: &[(&str, &str)], more: &[(At, &str)]) -> History {
     for (at, to) in more {
         index = index.refer(At(at.0, at.1, at.2), to);
     }
+    plant(files, index)
+}
+
+/// `files`, committed, with a fake indexer serving `index`.
+fn plant(files: &[(&str, &str)], index: FakeIndex) -> History {
     let mut h = History::new();
     for (path, text) in files {
         h.write(path, *text);
@@ -444,13 +449,71 @@ fn a_method_edited_inside_a_class() {
     assert_eq!(v["edited"], json!(["d.py:K.m"]));
     let v = at_folder(&h, &["uses", "K"]);
     assert_eq!(v["edited"], json!(["d.py:K.m"]));
-    // The class's own body edited: its method is not.
+    // The class's own body edited: what is inside it counts as edited too, since
+    // class-level text binds names for its methods.
     let h = package_of(A, B, C, CLASS_D);
     h.write("d.py", CLASS_D.replace("x = 1", "x = 2"));
     let v = at_folder(&h, &["users", "f"]);
-    assert_eq!(v["edited"], json!([]));
+    assert_eq!(v["edited"], json!(["d.py:K.m"]));
     let v = at_folder(&h, &["uses", "K"]);
-    assert_eq!(v["edited"], json!(["d.py:K"]));
+    assert_eq!(v["edited"], json!(["d.py:K", "d.py:K.m"]));
+}
+
+#[test]
+fn a_changed_container_leaves_what_is_inside_unsettled() {
+    let files = [("a.py", A), ("b.py", B), ("c.py", C), ("d.py", CLASS_D)];
+    let h = planted(&files, &[(At("d.py", "f", 2), "a.py:f")]);
+    let at_head = json_at(&h, &["users", "f"], "HEAD");
+    assert_eq!(at_head["answer"], json!(["b.py:g", "d.py:K.m"]));
+    h.write("d.py", CLASS_D.replace("x = 1", "x = 1\n    y = 2"));
+    let v = at_folder(&h, &["users", "f"]);
+    assert!(contains(&v["edited"], "d.py:K.m"), "{v}");
+    assert_eq!(v["complete"], json!(false));
+}
+
+#[test]
+fn a_reexport_under_another_name_counts() {
+    let files = [
+        ("a.py", A),
+        ("b.py", "from a import f as f_alias\n"),
+        ("z.py", "def helper():\n    return 0\n"),
+        (
+            "d.py",
+            "from z import helper\n\n\ndef k():\n    return helper()\n",
+        ),
+    ];
+    let index = FakeIndex::new(python(), &files).refer(At("d.py", "helper", 2), "z.py:helper");
+    let h = plant(&files, index);
+    h.write(
+        "d.py",
+        "from b import f_alias as helper\n\n\ndef k():\n    return helper()\n",
+    );
+    let v = at_folder(&h, &["users", "f"]);
+    assert_eq!(v["complete"], json!(false));
+    assert!(contains(&v["edited"], "d.py"), "{v}");
+}
+
+#[test]
+fn a_turned_away_name_counts_as_a_use() {
+    // The index gives both `g` to `a.py:f`; the one of `y.py` is turned away.
+    let files = [
+        ("a.py", "def f():\n    pass\n"),
+        ("x.py", "from a import f as g\n\ndef inx():\n    g()\n"),
+        ("y.py", "from x import g\n\ndef iny():\n    g()\n"),
+    ];
+    let index = FakeIndex::new(python(), &files)
+        .refer(At("x.py", "g", 2), "a.py:f")
+        .refer(At("y.py", "g", 2), "a.py:f");
+    let h = plant(&files, index);
+    let at_head = json_at(&h, &["users", "a.py:f"], "HEAD");
+    assert_eq!(
+        at_head["remainder"]["items"][0]["why"],
+        json!("turned away")
+    );
+    h.write("a.py", "def f9():\n    pass\n");
+    let v = at_folder(&h, &["uses", "y.py:iny"]);
+    assert_eq!(v["edited"], json!(["y.py:iny"]));
+    assert_eq!(v["complete"], json!(false));
 }
 
 #[test]
