@@ -4,10 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sorcerer_leyline_deps::{DefId, Places, Settled, TextId, config_of, without_ordinals};
-use sorcerer_leyline_history::{BlobId, CommitId, Error, defs_at, inputs_changed, semantic_diff};
+use sorcerer_leyline_history::{
+    BlobId, CommitId, Error, SemanticDiff, defs_at, inputs_changed, semantic_diff,
+};
 use sorcerer_leyline_lang::{
     Budget, Definition, Language, address, by_name, container, own_name, parse_file,
 };
+use sorcerer_leyline_store::SqliteStore;
 
 use super::{Found, Tables, Target, distinct, no_indexer, no_indexer_failure};
 use crate::answer::Answer;
@@ -81,6 +84,9 @@ pub(super) struct Worktree {
     /// The folder's address of each definition of a file that differs, with HEAD's
     /// address of the one it continues, none when it is new.
     back: BTreeMap<String, Option<String>>,
+    /// The folder's address of each definition whose pairing with HEAD's rests on a
+    /// guess, with its score.
+    guesses: BTreeMap<String, f64>,
     /// Each file of the folder, by path.
     pub(super) files: BTreeMap<String, FolderFile>,
     /// Each definition of the folder by address: its path and its index in its file.
@@ -101,20 +107,35 @@ pub(super) struct Worktree {
 
 impl Worktree {
     /// The folder `folder` on `base`: HEAD's history and the folder's step indexed, and
-    /// the semantic diff from `base`. A definition in a file that does not differ
-    /// continues the one at its address.
+    /// the semantic diff from `base`, then [`Worktree::of`].
     pub(super) fn read(env: &Env, base: &CommitId, folder: &CommitId) -> Result<Worktree, Failure> {
-        let keys = env
-            .folder_keys()
-            .ok_or_else(|| Failure::error("the working folder was not read"))?;
         let mut store = env.open_store()?;
         index_revs(env, &mut store, std::slice::from_ref(folder))?;
         let diff = semantic_diff(&env.repo, &mut store, base, folder, &env.options)?;
+        Worktree::of(env, &store, folder, &diff)
+    }
+
+    /// The folder `folder`, read with `diff`, the semantic diff from its base, in `store`,
+    /// where the folder's step is indexed. A definition in a file that does not differ
+    /// continues the one at its address.
+    pub(super) fn of(
+        env: &Env,
+        store: &SqliteStore,
+        folder: &CommitId,
+        diff: &SemanticDiff,
+    ) -> Result<Worktree, Failure> {
+        let keys = env
+            .folder_keys()
+            .ok_or_else(|| Failure::error("the working folder was not read"))?;
         let mut forth = BTreeMap::new();
         let mut back = BTreeMap::new();
+        let mut guesses = BTreeMap::new();
         for p in &diff.pairs {
             forth.insert(p.from.clone(), Some(p.to.clone()));
             back.insert(p.to.clone(), Some(p.from.clone()));
+            if let Some(g) = p.guess {
+                guesses.insert(p.to.clone(), g);
+            }
         }
         for removed in &diff.removed {
             forth.insert(removed.clone(), None);
@@ -125,7 +146,7 @@ impl Worktree {
         let mut files: BTreeMap<String, FolderFile> = BTreeMap::new();
         let mut defs = BTreeMap::new();
         let mut order = Vec::new();
-        for d in defs_at(&env.repo, &store, folder, &env.options)? {
+        for d in defs_at(&env.repo, store, folder, &env.options)? {
             let here = address(&d.path, &d.def.name);
             let Some(language) = by_name(&d.language) else {
                 continue;
@@ -163,6 +184,7 @@ impl Worktree {
             keys,
             forth,
             back,
+            guesses,
             files,
             defs,
             order,
@@ -184,6 +206,12 @@ impl Worktree {
             Some(head) => head.clone(),
             None => Some(here.to_string()),
         }
+    }
+
+    /// The score of the guess the pairing of the folder's definition at `here` with
+    /// HEAD's rests on, when it rests on one.
+    pub(super) fn guess(&self, here: &str) -> Option<f64> {
+        self.guesses.get(here).copied()
     }
 
     /// The folder's definition at `here`: its file and its index there.

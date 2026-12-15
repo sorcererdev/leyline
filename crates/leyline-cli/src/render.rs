@@ -201,11 +201,16 @@ pub struct DiffJson {
     pub references_updated: Vec<UpdatedJson>,
     pub formatting_only_files: u32,
     pub dependency_half: DepsHalfJson,
-    /// Null unless some language has the dependency half at both ends.
-    pub through_dependency: Option<ThroughJson>,
+    /// Null unless some language has the dependency half at both ends, or, from HEAD to
+    /// the working folder, its table at HEAD.
+    pub through_dependency: Option<ThroughKey>,
     /// Only in an answer about the working folder: after every other key.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub folder: Option<FolderKeys>,
+    /// Only from HEAD to the working folder, when the dependency half was asked: the
+    /// files shown to the indexer that no language claims and that differ from HEAD's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs_changed: Option<Vec<String>>,
 }
 
 /// The dependency half of a diff: one entry per language with a file at either end, in
@@ -259,6 +264,28 @@ impl From<&NotCovered> for NotCoveredJson {
             why: file.why.clone(),
         }
     }
+}
+
+/// What changed through a dependency: between two commits, or from HEAD to the working
+/// folder. Written as the one it holds, so that a commit's answer is what it was.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ThroughKey {
+    Commit(ThroughJson),
+    Folder(FolderThroughJson),
+}
+
+/// What the working folder's edits reach, found along the uses of HEAD.
+#[derive(Serialize)]
+pub struct FolderThroughJson {
+    pub total: u32,
+    pub causes: Vec<CauseJson>,
+    /// What is reached only from the definitions this answer cannot speak for.
+    pub unattributed: Vec<AffectedJson>,
+    /// How the answer was made: always `uses_at_head`.
+    pub basis: &'static str,
+    /// The definitions the folder edited that this answer cannot speak for, sorted.
+    pub cannot_speak_for: Vec<String>,
 }
 
 #[derive(Serialize)]

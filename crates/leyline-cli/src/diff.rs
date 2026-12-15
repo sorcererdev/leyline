@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use sorcerer_leyline_deps::{
-    Affected, Through, TreeDeps, Unavailable, config_of, through_dependency,
+    Affected, Cause, Through, TreeDeps, Unavailable, config_of, through_dependency,
 };
 use sorcerer_leyline_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff};
 use sorcerer_leyline_lang::{Language, Renames};
@@ -15,9 +15,11 @@ use crate::deps::{
     note, ok_json, skipped, unavailable_json,
 };
 use crate::index::index_revs;
+use crate::question::{AtFolder, FolderThrough, diff_at_folder};
 use crate::render::{
-    AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson, MovedJson,
-    NotCoveredJson, ReorderedJson, ThroughJson, UnattributedJson, UpdatedJson, clean, json,
+    AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson,
+    FolderThroughJson, MovedJson, NotCoveredJson, ReorderedJson, ThroughJson, ThroughKey,
+    UnattributedJson, UpdatedJson, clean, json,
 };
 use crate::{Env, Failure};
 
@@ -131,6 +133,13 @@ const WITHOUT_LINE: &str =
 /// Why the dependency half is skipped in a diff that has the working folder as its second
 /// end, when `--no-deps` was not given.
 const NOT_LOOKED_FOR: &str = "not looked for in the working folder";
+
+/// Why the dependency half is skipped in a diff from another revision than HEAD to the
+/// working folder, when `--no-deps` was not given.
+const ONLY_FROM_HEAD: &str = "looked for in the working folder only from HEAD";
+
+/// How the answer from HEAD to the working folder was made.
+const USES_AT_HEAD: &str = "uses_at_head";
 
 /// The first line of a diff that has the working folder as its second end.
 const FOLDER_LINE: &str =
@@ -476,19 +485,19 @@ fn affected_json(a: Affected) -> AffectedJson {
     }
 }
 
+fn cause_json(c: Cause) -> CauseJson {
+    CauseJson {
+        cause: c.cause,
+        affected: c.affected,
+        direct: c.direct,
+        definitions: c.definitions.into_iter().map(affected_json).collect(),
+    }
+}
+
 fn through_json(t: Through) -> ThroughJson {
     ThroughJson {
         total: t.total,
-        causes: t
-            .causes
-            .into_iter()
-            .map(|c| CauseJson {
-                cause: c.cause,
-                affected: c.affected,
-                direct: c.direct,
-                definitions: c.definitions.into_iter().map(affected_json).collect(),
-            })
-            .collect(),
+        causes: t.causes.into_iter().map(cause_json).collect(),
         unattributed: t
             .unattributed
             .into_iter()
@@ -500,10 +509,23 @@ fn through_json(t: Through) -> ThroughJson {
     }
 }
 
+fn folder_through_json(t: FolderThrough) -> FolderThroughJson {
+    FolderThroughJson {
+        total: t.total,
+        causes: t.causes.into_iter().map(cause_json).collect(),
+        unattributed: t.unattributed.into_iter().map(affected_json).collect(),
+        basis: USES_AT_HEAD,
+        cannot_speak_for: t.cannot_speak_for,
+    }
+}
+
 /// The diff from `a` to `b`: first the syntactic lists, then, unless `deps` is `None`
 /// (`--no-deps`), the dependency half of both ends and what changed through a
 /// dependency, an overlay that changes none of those lists. A half that is needed and
-/// cannot be had fails the diff, which then writes nothing on stdout.
+/// cannot be had fails the diff, which then writes nothing on stdout. From HEAD to the
+/// working folder, in JSON, what the folder's edits reach is followed along HEAD's uses
+/// ([`diff_at_folder`]); to the folder from another revision, or in text, the half is not
+/// asked.
 pub fn run(
     env: &mut Env,
     a: &str,
@@ -516,33 +538,55 @@ pub fn run(
     let from = env.resolve(a)?;
     let to = env.resolve(b)?;
     let env = &*env;
-    // The dependency half is not asked of the working folder: it answers as `--no-deps`.
-    let at_folder = env.repo.folder().is_some();
-    // Whether the dependency half was not asked by the folder, not by `--no-deps`.
-    let not_asked_here = at_folder && deps.is_some();
-    let deps = if at_folder { None } else { deps };
+    let base = env.repo.folder().map(|f| f.base.clone());
+    let at_folder = base.is_some();
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[from.clone(), to.clone()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
-    let ends = ends(env, (&from, a), (&to, b), &d, deps)?;
-    let mut languages: Vec<DepLanguageJson> = ends
-        .iter()
-        .map(|(language, both)| diff_language_json(language, both))
-        .collect();
-    if not_asked_here {
-        for entry in languages.iter_mut().filter(|e| e.status == "skipped") {
-            entry.reason = Some(NOT_LOOKED_FOR.to_string());
+    // From HEAD to the working folder, in JSON, HEAD's uses are followed.
+    let (languages, through, inputs_changed) = match deps {
+        Some(args) if as_json && base.as_ref() == Some(&from) => {
+            let found: AtFolder = diff_at_folder(env, &store, &from, &to, &d, args)?;
+            let through = found.through.map(folder_through_json);
+            let inputs = Some(found.inputs_changed);
+            (found.languages, through.map(ThroughKey::Folder), inputs)
         }
-    }
-    let through = through(&ends, &d);
-    if !as_json {
-        let first = match deps {
-            None if at_folder => FOLDER_LINE.to_string(),
-            None => WITHOUT_LINE.to_string(),
-            Some(_) => notes(&ends, a, b),
-        };
-        return Ok(human(&d, all, &first, &languages, through.as_ref()));
-    }
+        _ => {
+            // Otherwise the dependency half is not asked of the folder: it answers as
+            // `--no-deps`, with its reason unless `--no-deps` was given.
+            let not_asked_here = at_folder && deps.is_some();
+            let deps = if at_folder { None } else { deps };
+            let ends = ends(env, (&from, a), (&to, b), &d, deps)?;
+            let mut languages: Vec<DepLanguageJson> = ends
+                .iter()
+                .map(|(language, both)| diff_language_json(language, both))
+                .collect();
+            if not_asked_here {
+                let reason = if base.as_ref() == Some(&from) {
+                    NOT_LOOKED_FOR
+                } else {
+                    ONLY_FROM_HEAD
+                };
+                for entry in languages.iter_mut().filter(|e| e.status == "skipped") {
+                    entry.reason = Some(reason.to_string());
+                }
+            }
+            let through = through(&ends, &d);
+            if !as_json {
+                let first = match deps {
+                    None if at_folder => FOLDER_LINE.to_string(),
+                    None => WITHOUT_LINE.to_string(),
+                    Some(_) => notes(&ends, a, b),
+                };
+                return Ok(human(&d, all, &first, &languages, through.as_ref()));
+            }
+            (
+                languages,
+                through.map(through_json).map(ThroughKey::Commit),
+                None,
+            )
+        }
+    };
     Ok(json(&DiffJson {
         from: env.shown(&from),
         to: env.shown(&to),
@@ -588,7 +632,8 @@ pub fn run(
             .collect(),
         formatting_only_files: d.formatting_only_files,
         dependency_half: DepsHalfJson { languages },
-        through_dependency: through.map(through_json),
+        through_dependency: through,
         folder: env.folder_keys(),
+        inputs_changed,
     })?)
 }

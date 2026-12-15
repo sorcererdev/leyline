@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::{
-    Ask, TreeDeps, TreePlaces, TreePositions, Unavailable, config_of, deps_at, places_at,
+    Ask, Places, TreeDeps, TreePlaces, TreePositions, Unavailable, config_of, deps_at, places_at,
     positions_at,
 };
 use sorcerer_leyline_history::{CommitId, Error, language_files};
@@ -483,6 +483,18 @@ pub fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
         recovered: Some(u64::from(deps.graph.recovered)),
         files_not_covered: Some(deps.not_covered.iter().map(NotCoveredJson::from).collect()),
         files_not_covered_from: None,
+    }
+}
+
+/// The reason of a language's entry at the working folder when HEAD's table was had.
+const HEAD_REASON: &str = "the working folder is not indexed: the uses of HEAD are followed";
+
+/// The JSON entry of a language at the working folder whose table `places` at HEAD was
+/// had: the status `head`, and HEAD's files not covered, in path order.
+pub fn head_json(language: &str, places: &Places) -> DepLanguageJson {
+    DepLanguageJson {
+        files_not_covered_from: Some(crate::question::files_not_covered(places)),
+        ..without_json(language, "head", HEAD_REASON.to_string())
     }
 }
 
