@@ -1,0 +1,152 @@
+//! The walk back along a table's uses: what a set of edited definitions reaches, from
+//! the table of small Python sources and an index made by `FakeIndex`.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use sorcerer_leyline_deps::testing::{At, FakeIndex};
+use sorcerer_leyline_deps::{Back, DefId, Places, walk_back};
+
+use common::{def_id, places_all, python};
+
+const A: &str = "def f():\n    pass\n";
+const B: &str = "from a import f\n\ndef g():\n    return f()\n";
+const C: &str = "from b import g\n\ndef h():\n    return g()\n";
+const D: &str = "def k():\n    pass\n";
+
+/// `g` calls `f`, `h` calls `g`, `k` calls nothing.
+fn chain() -> [(&'static str, &'static str); 4] {
+    [("a.py", A), ("b.py", B), ("c.py", C), ("d.py", D)]
+}
+
+fn chain_index(tree: &[(&str, &str)]) -> FakeIndex {
+    FakeIndex::new(python(), tree)
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .refer(At("c.py", "g", 2), "b.py:g")
+}
+
+fn ids(p: &Places, addresses: &[&str]) -> Vec<DefId> {
+    addresses.iter().map(|a| def_id(p, a)).collect()
+}
+
+fn back(p: &Places, causes: &[&str], unknown: &[&str], gone: &[&str]) -> Back {
+    walk_back(p, &ids(p, causes), &ids(p, unknown), &ids(p, gone))
+}
+
+fn expect(p: &Places, under: &[(&str, &[(&str, bool)])], apart: &[&str]) -> Back {
+    Back {
+        under: under
+            .iter()
+            .map(|(cause, found)| {
+                let found = found.iter().map(|(a, d)| (def_id(p, a), *d)).collect();
+                (def_id(p, cause), found)
+            })
+            .collect::<BTreeMap<_, _>>(),
+        apart: ids(p, apart),
+    }
+}
+
+#[test]
+fn users_at_any_remove_are_under_the_cause() {
+    let tree = chain();
+    let p = places_all(&tree, &chain_index(&tree));
+    assert_eq!(
+        back(&p, &["a.py:f"], &[], &[]),
+        expect(
+            &p,
+            &[("a.py:f", &[("b.py:g", true), ("c.py:h", false)])],
+            &[]
+        )
+    );
+}
+
+#[test]
+fn the_walk_stops_at_another_cause() {
+    let tree = chain();
+    let p = places_all(&tree, &chain_index(&tree));
+    assert_eq!(
+        back(&p, &["a.py:f", "b.py:g"], &[], &[]),
+        expect(&p, &[("b.py:g", &[("c.py:h", true)])], &[])
+    );
+}
+
+#[test]
+fn what_is_reached_only_through_an_unknown_is_apart() {
+    let tree = chain();
+    let p = places_all(&tree, &chain_index(&tree));
+    assert_eq!(
+        back(&p, &["a.py:f"], &["b.py:g"], &[]),
+        expect(&p, &[], &["c.py:h"])
+    );
+}
+
+#[test]
+fn one_reached_both_ways_is_under_the_cause_only() {
+    let e = "from a import f\nfrom b import g\n\ndef m():\n    f()\n    g()\n";
+    let tree = [("a.py", A), ("b.py", B), ("c.py", C), ("e.py", e)];
+    let fake = chain_index(&tree)
+        .refer(At("e.py", "f", 2), "a.py:f")
+        .refer(At("e.py", "g", 2), "b.py:g");
+    let p = places_all(&tree, &fake);
+    assert_eq!(
+        back(&p, &["a.py:f"], &["b.py:g"], &[]),
+        expect(&p, &[("a.py:f", &[("e.py:m", true)])], &["c.py:h"])
+    );
+}
+
+#[test]
+fn a_removed_definition_is_walked_from_by_no_one() {
+    let tree = chain();
+    let p = places_all(&tree, &chain_index(&tree));
+    assert_eq!(
+        back(&p, &["a.py:f"], &[], &["b.py:g"]),
+        expect(&p, &[], &[])
+    );
+}
+
+#[test]
+fn two_that_use_each_other_end_the_walk() {
+    let a = "from b import g\n\ndef f():\n    g()\n";
+    let tree = [("a.py", a), ("b.py", B), ("c.py", C)];
+    let fake = chain_index(&tree).refer(At("a.py", "g", 2), "b.py:g");
+    let p = places_all(&tree, &fake);
+    assert_eq!(
+        back(&p, &["a.py:f"], &[], &[]),
+        expect(
+            &p,
+            &[("a.py:f", &[("b.py:g", true), ("c.py:h", false)])],
+            &[]
+        )
+    );
+}
+
+#[test]
+fn a_module_is_listed_and_not_walked_from() {
+    let c = "from b import g\n\ndef h():\n    return g()\n\ng()\n";
+    let e = "def n():\n    return c\n";
+    let tree = [("a.py", A), ("b.py", B), ("c.py", c), ("e.py", e)];
+    let fake = chain_index(&tree)
+        .refer(At("c.py", "g", 3), "b.py:g")
+        .refer(At("e.py", "c", 1), "c.py");
+    let p = places_all(&tree, &fake);
+    assert_eq!(
+        back(&p, &["b.py:g"], &[], &[]),
+        expect(&p, &[("b.py:g", &[("c.py", true), ("c.py:h", true)])], &[])
+    );
+}
+
+#[test]
+fn a_module_is_no_cause() {
+    let tree = chain();
+    let p = places_all(&tree, &chain_index(&tree));
+    assert_eq!(back(&p, &["b.py"], &[], &[]), expect(&p, &[], &[]));
+}
+
+#[test]
+fn an_unresolved_name_is_no_edge() {
+    let tree = chain();
+    let fake = FakeIndex::new(python(), &tree).refer(At("b.py", "f", 2), "a.py:f");
+    let p = places_all(&tree, &fake);
+    assert_eq!(back(&p, &["b.py:g"], &[], &[]), expect(&p, &[], &[]));
+}
