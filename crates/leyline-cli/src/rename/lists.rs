@@ -242,8 +242,8 @@ fn holder(file: &ParsedFile, path: &str, at: usize) -> String {
     without_ordinals(&address(path, &file.defs().defs[owner].name))
 }
 
-/// At HEAD, the places `users` gives as not settled for each member, each with its
-/// reason; then each place of `from.unedited` not among them, under its own text. A
+/// At HEAD, the places `users` gives as not settled for each member, except those that
+/// hold an edit, each with its reason; then each place of `from.unedited` not among them, under its own text. A
 /// member the table of names lacks is an internal fault: the list would leave out what
 /// it was not asked of.
 fn not_settled(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
@@ -261,6 +261,15 @@ fn not_settled(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
         for u in users(places, &target(places, id), &everywhere).remainder {
             let name = &places.names[u.name as usize];
             let path = places.file_of(name).path.clone();
+            // A place that holds an edit was updated, whatever `users` could say of it.
+            let start = name.start as usize;
+            if from
+                .edits
+                .iter()
+                .any(|e| e.path == path && e.range.start == start)
+            {
+                continue;
+            }
             if !seen.insert((path.clone(), name.start as usize)) {
                 continue;
             }
