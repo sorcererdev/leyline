@@ -150,6 +150,10 @@ pub struct Graph {
     pub recovered_uses: Vec<Vec<DefId>>,
     /// Each definition by address.
     by_address: BTreeMap<String, DefId>,
+    /// What the top level of each module binds, as the build read it, with no answer
+    /// remembered: [`crate::top_level_binding`] asks it. Its size is that of what each
+    /// module's own top level binds.
+    pub(crate) exports: Exports,
 }
 
 /// What the language's data says the graph needs.
@@ -461,6 +465,7 @@ fn build<'a>(
         uses.push(to.into_iter().collect());
         outside.push(out.into_iter().collect());
     }
+    exports.forget();
     let by_address = defs
         .iter()
         .enumerate()
@@ -482,6 +487,7 @@ fn build<'a>(
         recovered,
         recovered_bare,
         recovered_uses,
+        exports,
     })
 }
 
@@ -663,7 +669,7 @@ fn classify<'a>(
     file: &FileContext<'_, 'a>,
     owner: Owner,
     targets: &Targets,
-    exports: &mut Exports<'a>,
+    exports: &mut Exports,
     decided: &mut BTreeMap<(usize, usize), Option<DefId>>,
 ) -> (DefNames, Vec<DefId>) {
     let mut out = DefNames {

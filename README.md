@@ -10,9 +10,9 @@ The name: a ley line is a line of power under the land that other things draw on
 ## Status
 
 The syntactic layer is built: `leyline` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Fifteen commands exist
+each source file, and gives each one an identity based on its content. Sixteen commands exist
 so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`, `uses`, `reach`,
-`changed`, `changes`, `origin`, `copies`, `doctor`, `setup`); the plan below is the longer road.
+`changed`, `changes`, `origin`, `copies`, `rename`, `doctor`, `setup`); the plan below is the longer road.
 
 Build:
 
@@ -460,6 +460,86 @@ indexed history: 1 commits (1 processed, 0 already done), 2 events
 moved  src/billing/commands.py:void_invoice (was src/billing/commands.py:cancel_invoice)
 complete
 ```
+
+`leyline rename TARGET NEW` renames a definition and every reference to it that
+`HEAD`'s index settled, or that the engine itself settled on it (a name brought by a
+star import, which the index says nothing of). **It writes in the working folder**, the
+one command that does; `--dry-run` says what it would do and writes nothing. A
+function, a class, a constant or a method can be renamed, a method with what it
+overrides and what overrides it. The edits are taken from `HEAD`'s dependency half, so
+a file to be edited that differs from `HEAD` stops the command. So does a clash the
+engine can name before any edit: the new name already the own name of another
+definition beside the target, already bound at the top of its module, or imported by a
+file to be edited. Before anything is written, the edited text is read back by the
+engine and indexed again, and both must say what `HEAD` said, carried through the
+edits; a check that fails writes nothing. Then each file that holds an edit is written,
+all or none, keeping its mode, never through a symbolic link, and no temporary file is
+left. It never touches the index of git (nothing is staged), commits, or any file that
+holds no edit, so `git restore` of the files it wrote undoes it.
+
+The checks see what the engine and the indexer read as code, and no more: a rename that
+passes them can still break the code. A name used as text when the program runs (a
+class's name compared with a string, a name looked up with `getattr`) is in no index;
+a place the first list names still writes the old name; and a call on a value that may
+be of several unrelated classes is edited as the indexer attributes it, so another
+class's method of the old name keeps it. The lists name what the engine can see of
+these: the lines that hold the old name as a word in text, the places not settled, and
+each method of the old name outside the family in the files it reads. They do not name
+every case (a name built while the program runs, a class of a library, a class defined
+inside a function), so a rename that ends with every list empty can still break the
+code. Read the lists, then run the tests.
+
+What was not updated is listed: places that write the old name and were not settled,
+mentions of it in strings, comments and other files, and files that were not read. The
+command exits with 0 when the three lists are empty, with 3 when the files were written
+and a list is not, and with 1, writing nothing, when it refused, a check failed or the
+write did not happen; `--dry-run` exits as the run would. On a small tree:
+
+```console
+$ leyline rename net_total total_due
+running scip-python on 0175c5ea2dcc…
+checks: read back 0.002 s, indexed again 0.032 s
+billing/report.py  1
+billing/report.py:summary  1
+billing/service.py:close_invoice  1
+billing/totals.py:net_total  1
+files:
+  billing/report.py  2
+  billing/service.py  1
+  billing/totals.py  1
+not settled: 1
+  billing/service.py:5  net_total  billing/service.py:close_invoice  unresolved
+mentions: 1
+  docs/billing.md:3
+files not read: 0
+read as changed: 1
+  billing/service.py:close_invoice
+renamed billing/totals.py:net_total to total_due, 4 places in 3 files
+$ echo $?
+3
+$ git status --short
+ M billing/report.py
+ M billing/service.py
+ M billing/totals.py
+$ leyline changed
+indexed history: 1 commits (1 processed, 0 already done), 6 events
+references_updated  billing/report.py (module)
+references_updated  billing/report.py:summary
+body_changed  billing/service.py:close_invoice
+moved  billing/totals.py:total_due (was billing/totals.py:net_total)
+complete
+```
+
+`billing/service.py` calls `invoice.net_total()` on a value the index could not settle:
+that place is listed and left as it was, so its definition reads as changed.
+
+A rename that is interrupted, by a signal or a crash, between its first move and its
+last leaves some files renamed and, beside each of the rest, its temporary file, named
+`<name>.leyline-rename-<pid>-<n>`; nothing is lost, since every file it touched was as
+`HEAD` has it, and `git status` shows both. A file made read-only is replaced all the
+same, as the move needs only the directory's permission; a file keeps its mode, but not
+its owner, its group or its extended attributes. A save made by another program in the
+instant between the last comparison with `HEAD`'s bytes and the move is overwritten.
 
 `leyline doctor` says what leyline finds, and creates and changes nothing: the
 repository's git directory, the store and the dependency file beside it (each

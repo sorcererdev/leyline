@@ -19,13 +19,17 @@ mod through;
 mod tree;
 
 pub use config::{
-    DepsConfig, FailurePattern, Helper, Sample, SetupConfig, WriteFile, config_of, setup_of,
+    Affixes, DepsConfig, FailurePattern, Helper, RenameKinds, Sample, SetupConfig, WriteFile,
+    config_of, setup_of,
 };
+pub use exports::top_level_binding;
 pub use graph::{
     DefId, DefNames, Graph, GraphDef, ModuleRef, Rules, TreeFile, Use, graph, module_references,
 };
 pub use home::{copy_dir, home};
-pub use index::{Columns, Document, Index, IndexError, Occurrence, byte_range, read_scip};
+pub use index::{
+    Columns, Document, Index, IndexError, Occurrence, Relation, byte_range, read_scip,
+};
 pub use lists::{
     Elsewhere, Lists, Reach, Unsettled, Why, candidates, reach, reached, target, users, uses,
     wanted_texts, whole, without_ordinals,
@@ -35,7 +39,8 @@ pub use places::{
     PLACES_VERSION, PlacedName, Places, PlacesDef, PlacesFile, Settled, TextId, places,
 };
 pub use positions::{
-    FilePositions, ModuleRule, NameAt, POSITIONS_VERSION, Place, Positions, What, positions,
+    FilePositions, Implements, ModuleRule, NameAt, POSITIONS_VERSION, Place, Positions, What,
+    positions,
 };
 pub use runner::{
     Found, FoundBy, Named, RunFailure, Unavailable, find, find_helper, find_in, run, setup_program,
@@ -43,6 +48,6 @@ pub use runner::{
 pub use setup::{SetupDone, SetupError, installed, setup};
 pub use through::{Affected, Cause, Through, through_dependency};
 pub use tree::{
-    Ask, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, TreeDeps, TreePlaces, deps_at, key_config,
-    key_config_without, places_at,
+    Ask, Edited, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, TreeDeps, TreePlaces, TreePositions,
+    deps_at, edited_tree, key_config, key_config_without, places_at, positions_at,
 };

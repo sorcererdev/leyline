@@ -30,8 +30,8 @@ use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, StoreError};
 use crate::entry::{Entry, Remembered};
 use crate::runner::MAX_REASON;
 use crate::{
-    DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, RunFailure, TreeFile,
-    Unavailable, WriteFile, config_of, graph, meanings, places, read_scip, run,
+    DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, Positions, RunFailure,
+    TreeFile, Unavailable, WriteFile, config_of, graph, meanings, places, read_scip, run,
 };
 
 /// How the indexer is run: isolated, as the runner does it. Part of the key; a place for
@@ -283,10 +283,205 @@ pub fn deps_at<D: DepsStore>(
         language,
         keyed.config,
         options,
-        ask.renames,
+        &BTreeMap::new(),
+        Meanings::Hashed(ask.renames),
         &entry,
         indexer,
     )
+}
+
+/// What the index says of one commit's tree, for one language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePositions {
+    pub indexer: IndexerId,
+    pub positions: Positions,
+    /// Every file the indexer was not shown, as recorded.
+    pub not_covered: Vec<NotCovered>,
+}
+
+/// What the index says of `commit`'s tree: stored, or from a run of the indexer when
+/// `ask` allows it. The key, the run, the lock and what is stored are those of
+/// [`deps_at`], which derives the graph from the same row; no file is read or parsed
+/// here. What makes [`deps_at`] unavailable for the index makes this so.
+pub fn positions_at<D: DepsStore>(
+    repo: &Repo,
+    deps: &mut D,
+    dir: &Path,
+    commit: &CommitId,
+    language: &'static Language,
+    options: &Options,
+    ask: &Ask,
+) -> Result<Result<TreePositions, Unavailable>, Error> {
+    let keyed = match keyed(repo, commit, language, options, ask)? {
+        Ok(keyed) => keyed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let entry = match half(repo, deps, dir, commit, &keyed, ask)? {
+        Ok(entry) => entry,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    Ok(Ok(TreePositions {
+        indexer: IndexerId {
+            name: keyed.key.indexer,
+            version: keyed.key.version,
+            mode: keyed.key.mode,
+        },
+        positions: entry.positions,
+        not_covered: entry.not_covered,
+    }))
+}
+
+/// What the indexer says of a commit's tree with edits laid over, and the graph the
+/// engine derives from it as it derives a commit's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edited {
+    pub positions: Positions,
+    pub graph: Graph,
+}
+
+/// What the indexer says of `commit`'s tree with `edits` laid over, and the graph the
+/// engine derives from it: each path of `edits` holds these bytes instead of the
+/// commit's. `left_out` is left out from the start, with what the ignore set and
+/// `ask.leave_out` leave out. The indexer runs once, in directories of its own,
+/// `dir/export-edited-<tree>` and `dir/scratch-edited-<tree>`, both removed afterwards,
+/// while the tree's lock is held: a run that fails, or that names a file it could not
+/// analyse, is the [`Unavailable`] of that failure. Nothing is stored and no failure is
+/// remembered; `ask.run`, `ask.on_run` and `ask.on_again` are not used. The byte ranges
+/// are those of the edited bytes. A path of `edits` that the export does not hold is an
+/// error.
+///
+/// The graph is derived as [`deps_at`] derives a commit's, by the same code, from the
+/// same files of the language under `options`: those the commit's tree gives, each read
+/// with the bytes of `edits` when it has them, else with the commit's. The edits change
+/// the bytes of the files read, not which are. The files left out, by request and
+/// `left_out`, are not covered, as a commit's are. No `meaning` hash is derived, and
+/// the graph is neither stored nor remembered: [`deps_at`] of the commit is unchanged.
+/// Without the walks of `meaning` and their part of the file budget, an edited tree
+/// can be had where [`deps_at`] of the commit it would be is over the budget; the graph
+/// itself is the same.
+#[allow(clippy::too_many_arguments)]
+pub fn edited_tree(
+    repo: &Repo,
+    dir: &Path,
+    commit: &CommitId,
+    language: &'static Language,
+    options: &Options,
+    ask: &Ask,
+    edits: &BTreeMap<String, Vec<u8>>,
+    left_out: &[NotCovered],
+) -> Result<Result<Edited, Unavailable>, Error> {
+    let keyed = match keyed(repo, commit, language, options, ask)? {
+        Ok(keyed) => keyed,
+        Err(unavailable) => return Ok(Err(unavailable)),
+    };
+    let Keyed {
+        config,
+        found,
+        by_request,
+        key,
+    } = &keyed;
+    let lock = match lock_tree(dir, &key.tree) {
+        Ok(file) => file,
+        Err(why) => return Ok(Err(why)),
+    };
+    let (dirs, spellings) = match RunDirs::at(dir, &key.tree, "edited-") {
+        Ok(made) => made,
+        Err(why) => return Ok(Err(why)),
+    };
+    let Ran {
+        result,
+        exported,
+        unexported,
+        removed,
+    } = run_once(
+        repo,
+        commit,
+        config,
+        found,
+        &dirs,
+        &by_request.paths,
+        left_out,
+        edits,
+        ask.budget,
+    );
+    // The directories are removed: deriving the graph needs no lock.
+    drop(lock);
+    if let Some(path) = unexported {
+        return Err(Error::Export(format!(
+            "{path} is not a file of the export, so it cannot be edited"
+        )));
+    }
+    if let Err(why) = removed {
+        return Ok(Err(why));
+    }
+    let bytes = match result {
+        Ok(bytes) => bytes,
+        Err(failure) => {
+            let RunFailure {
+                why,
+                named,
+                signalled,
+                engine,
+                ..
+            } = failure;
+            let Some(named) = named.filter(|_| !signalled && !engine) else {
+                return Ok(Err(why));
+            };
+            let path = within(&named.path, &spellings);
+            let (files, outside) = if exported.contains(path) {
+                (vec![path.to_string()], false)
+            } else {
+                (vec![outside_name(path)], true)
+            };
+            return Ok(Err(Unavailable::CannotAnalyse {
+                indexer: config.indexer.clone(),
+                files,
+                outside,
+            }));
+        }
+    };
+    let index = match read_scip(&bytes) {
+        Ok(index) => index,
+        Err(e) => {
+            return Ok(Err(Unavailable::Failed {
+                indexer: config.indexer.clone(),
+                reason: one_line(&e.to_string()),
+            }));
+        }
+    };
+    let entry = Entry {
+        not_covered: each_once(by_request.recorded.iter().chain(left_out)),
+        positions: positions_read(repo, commit, config, &index, edits)?,
+    };
+    let indexer = IndexerId {
+        name: key.indexer.clone(),
+        version: key.version.clone(),
+        mode: key.mode.clone(),
+    };
+    let derived = derive(
+        repo,
+        commit,
+        language,
+        config,
+        options,
+        edits,
+        Meanings::None,
+        &entry,
+        indexer,
+    )?;
+    Ok(derived.map(|deps| Edited {
+        positions: entry.positions,
+        graph: deps.graph,
+    }))
+}
+
+/// `files`, each path once, with the first why given for it, in their order.
+fn each_once<'a>(files: impl Iterator<Item = &'a NotCovered>) -> Vec<NotCovered> {
+    let mut seen = BTreeSet::new();
+    files
+        .filter(|f| seen.insert(f.path.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// How a table of names was had.
@@ -353,7 +548,7 @@ pub fn places_at<D: DepsStore>(
         Ok(entry) => entry,
         Err(unavailable) => return Ok(Err(unavailable)),
     };
-    let sources = sources(repo, &files)?;
+    let sources = sources(repo, &files, &BTreeMap::new())?;
     let parsed = match parsed(language, options, &files, &sources) {
         Ok(parsed) => parsed,
         Err(unavailable) => return Ok(Err(unavailable)),
@@ -380,6 +575,23 @@ pub fn places_at<D: DepsStore>(
         places: table,
         kept: Kept::Derived,
     }))
+}
+
+/// Takes the exclusive lock on the file `dir/lock-<tree>`, made if it is not there; the
+/// system releases it when the file is closed or the process ends.
+fn lock_tree(dir: &Path, tree: &Oid) -> Result<std::fs::File, Unavailable> {
+    let lock_name = format!("lock-{}", tree.to_hex());
+    let lock_path = dir.join(&lock_name);
+    std::fs::create_dir_all(dir)
+        .and_then(|()| {
+            OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)
+        })
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|e| directory_unusable(format!("cannot lock {lock_name}: {e}")))
 }
 
 /// What one call has of its key: the language's data file, its indexer, the files left
@@ -458,24 +670,9 @@ fn half<D: DepsStore>(
                 Ok(Some(why)) => return Ok(Err(why)),
                 Ok(None) => {}
             }
-            let lock_name = format!("lock-{}", key.tree.to_hex());
-            let lock_path = dir.join(&lock_name);
-            let lock = std::fs::create_dir_all(dir)
-                .and_then(|()| {
-                    OpenOptions::new()
-                        .create(true)
-                        .truncate(false)
-                        .write(true)
-                        .open(&lock_path)
-                })
-                .and_then(|file| file.lock().map(|()| file));
-            let _lock = match lock {
+            let _lock = match lock_tree(dir, &key.tree) {
                 Ok(file) => file,
-                Err(e) => {
-                    return Ok(Err(directory_unusable(format!(
-                        "cannot lock {lock_name}: {e}"
-                    ))));
-                }
+                Err(why) => return Ok(Err(why)),
             };
             match stored(deps, key) {
                 Err(e) => return Ok(Err(store_failed(e))),
@@ -583,6 +780,32 @@ struct RunDirs {
 }
 
 impl RunDirs {
+    /// The directories of a run on `tree` under `dir`: `export-<tree>` and
+    /// `scratch-<tree>` with `kind` after the first word, with `dir`'s links resolved, as
+    /// the indexer sees its working directory, so that the export can be taken off the
+    /// front of a path it names; and the spellings of the export a path may be named
+    /// under.
+    fn at(dir: &Path, tree: &Oid, kind: &str) -> Result<(RunDirs, Vec<String>), Unavailable> {
+        let real = std::fs::canonicalize(dir)
+            .map_err(|e| directory_unusable(format!("cannot resolve it: {e}")))?;
+        let hex = tree.to_hex();
+        let (export_name, scratch_name) = (
+            format!("export-{kind}{hex}"),
+            format!("scratch-{kind}{hex}"),
+        );
+        let dirs = RunDirs {
+            export: real.join(&export_name),
+            scratch: real.join(&scratch_name),
+            export_name,
+            scratch_name,
+        };
+        let spellings = [dirs.export.clone(), dir.join(&dirs.export_name)]
+            .iter()
+            .filter_map(|p| std::path::absolute(p).ok()?.to_str().map(str::to_string))
+            .collect();
+        Ok((dirs, spellings))
+    }
+
     /// Removes both, whatever is in them; the first that cannot be removed is said.
     fn remove(&self) -> Result<(), Unavailable> {
         let mut removed = Ok(());
@@ -620,31 +843,10 @@ fn indexed(
         indexer: config.indexer.clone(),
         reason: one_line(&reason),
     };
-    let (export_name, scratch_name) = (
-        format!("export-{}", tree.to_hex()),
-        format!("scratch-{}", tree.to_hex()),
-    );
-    // With its links resolved, as the indexer sees its working directory, so that the
-    // export can be taken off the front of a path it names.
-    let real = match std::fs::canonicalize(dir) {
-        Ok(real) => real,
-        Err(e) => {
-            return Ok(Err(
-                directory_unusable(format!("cannot resolve it: {e}")).into()
-            ));
-        }
+    let (dirs, spellings) = match RunDirs::at(dir, tree, "") {
+        Ok(made) => made,
+        Err(why) => return Ok(Err(why.into())),
     };
-    let dirs = RunDirs {
-        export: real.join(&export_name),
-        scratch: real.join(&scratch_name),
-        export_name,
-        scratch_name,
-    };
-    // The spellings of the export the indexer may name a file under.
-    let spellings: Vec<String> = [dirs.export.clone(), dir.join(&dirs.export_name)]
-        .iter()
-        .filter_map(|p| std::path::absolute(p).ok()?.to_str().map(str::to_string))
-        .collect();
     let errors = dir.join(format!("errors-{}.txt", tree.to_hex()));
     let mut not_covered: Vec<NotCovered> = Vec::new();
     let bytes = loop {
@@ -652,6 +854,7 @@ fn indexed(
             result,
             exported,
             removed,
+            ..
         } = run_once(
             repo,
             commit,
@@ -660,6 +863,7 @@ fn indexed(
             &dirs,
             &by_request.paths,
             &not_covered,
+            &BTreeMap::new(),
             ask.budget,
         );
         let failure = match result {
@@ -694,19 +898,9 @@ fn indexed(
         let why = if !exported.contains(path) {
             // An absolute name outside the export is given by its last part only: it may
             // be a path of this machine.
-            let shown = match path.strip_prefix('/') {
-                Some(rest) => rest.trim_end_matches('/').rsplit('/').next().unwrap_or(""),
-                None => path,
-            };
             Unavailable::CannotAnalyse {
                 indexer: config.indexer.clone(),
-                files: vec![
-                    shown
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(MAX_REASON)
-                        .collect(),
-                ],
+                files: vec![outside_name(path)],
                 outside: true,
             }
         } else if not_covered.len() >= MAX_NOT_COVERED {
@@ -734,26 +928,7 @@ fn indexed(
         Ok(index) => index,
         Err(e) => return Ok(Err(Failure::remembered(failed(e.to_string())))),
     };
-    // Every regular file the index has a document for, whatever the ignore set and the
-    // size limit: what the index says depends on the tree alone.
-    let listing = repo.files_at(commit, &IgnoreSet::empty())?;
-    let blobs: BTreeMap<&str, &BlobId> = listing
-        .files
-        .iter()
-        .map(|f| (f.path.as_str(), &f.blob))
-        .collect();
-    let mut sources: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
-    for document in &index.documents {
-        if let Some(blob) = blobs.get(document.path.as_str()) {
-            sources.insert(&document.path, repo.read_blob(blob)?);
-        }
-    }
-    let positions = crate::positions(
-        &index,
-        &|path| sources.get(path).cloned(),
-        config.columns,
-        &config.modules,
-    );
+    let positions = positions_read(repo, commit, config, &index, &BTreeMap::new())?;
     Ok(Ok(Entry {
         not_covered: by_request
             .recorded
@@ -765,9 +940,57 @@ fn indexed(
     }))
 }
 
+/// What `index` says by position, read against the bytes of the tree: the bytes `edits`
+/// gives for a path it holds, else the commit's. Every regular file the index has a
+/// document for is read, whatever the ignore set and the size limit: what the index says
+/// depends on the tree alone.
+fn positions_read(
+    repo: &Repo,
+    commit: &CommitId,
+    config: &DepsConfig,
+    index: &crate::Index,
+    edits: &BTreeMap<String, Vec<u8>>,
+) -> Result<Positions, Error> {
+    let listing = repo.files_at(commit, &IgnoreSet::empty())?;
+    let blobs: BTreeMap<&str, &BlobId> = listing
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), &f.blob))
+        .collect();
+    let mut sources: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    for document in &index.documents {
+        if let Some(edited) = edits.get(&document.path) {
+            sources.insert(&document.path, edited.clone());
+        } else if let Some(blob) = blobs.get(document.path.as_str()) {
+            sources.insert(&document.path, repo.read_blob(blob)?);
+        }
+    }
+    Ok(crate::positions(
+        index,
+        &|path| sources.get(path).cloned(),
+        config.columns,
+        &config.modules,
+    ))
+}
+
+/// How a name outside the export is shown: an absolute one by its last part only, as it
+/// may be a path of this machine, without control characters.
+fn outside_name(path: &str) -> String {
+    let shown = match path.strip_prefix('/') {
+        Some(rest) => rest.trim_end_matches('/').rsplit('/').next().unwrap_or(""),
+        None => path,
+    };
+    shown
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON)
+        .collect()
+}
+
 /// One run of the indexer on the tree exported without the files `by_request` and
-/// `left_out`: both directories removed first, the export made with the files the data
-/// file writes, the indexer run there, and both removed again.
+/// `left_out`: both directories removed first, the export made, each path of `edits` in
+/// it rewritten with its new bytes, the files the data file writes added, the indexer
+/// run there, and both removed again.
 #[allow(clippy::too_many_arguments)]
 fn run_once(
     repo: &Repo,
@@ -777,12 +1000,14 @@ fn run_once(
     dirs: &RunDirs,
     by_request: &BTreeSet<String>,
     left_out: &[NotCovered],
+    edits: &BTreeMap<String, Vec<u8>>,
     budget: Duration,
 ) -> Ran {
     if let Err(why) = dirs.remove() {
         return Ran {
             result: Err(why.into()),
             exported: BTreeSet::new(),
+            unexported: None,
             removed: Ok(()),
         };
     }
@@ -802,6 +1027,7 @@ fn run_once(
         }
         shown
     };
+    let mut unexported = None;
     let ran = match repo.export_tree(commit, &dirs.export, &include, EXPORT_LIMITS) {
         Err(e) => {
             // `export_tree` names paths from `dir`, which holds the export.
@@ -810,14 +1036,22 @@ fn run_once(
                 other => other.to_string(),
             }))
         }
-        Ok(_) => match write_files(&dirs.export, &config.write) {
-            Err(why) => Err(not_exported(why)),
-            Ok(()) => run(config, found, &dirs.export, &dirs.scratch, budget),
+        Ok(_) => match edit_export(&dirs.export, &exported.borrow(), edits) {
+            Err(Edit::Missing(path)) => {
+                unexported = Some(path.clone());
+                Err(not_exported(format!("{path} is not in the export")))
+            }
+            Err(Edit::Write(why)) => Err(not_exported(why)),
+            Ok(()) => match write_files(&dirs.export, &config.write) {
+                Err(why) => Err(not_exported(why)),
+                Ok(()) => run(config, found, &dirs.export, &dirs.scratch, budget),
+            },
         },
     };
     Ran {
         result: ran,
         exported: exported.into_inner(),
+        unexported,
         removed: dirs.remove(),
     }
 }
@@ -828,8 +1062,36 @@ struct Ran {
     result: Result<Vec<u8>, RunFailure>,
     /// The paths of the files exported, from the tree's root.
     exported: BTreeSet<String>,
+    /// The first path of the edits that the export does not hold.
+    unexported: Option<String>,
     /// Whether both directories were removed afterwards.
     removed: Result<(), Unavailable>,
+}
+
+/// Why the edits could not be laid over the export.
+enum Edit {
+    /// The path is not among the files exported.
+    Missing(String),
+    /// The file could not be rewritten.
+    Write(String),
+}
+
+/// Rewrites each path of `edits` in `export` with its new bytes. Every path is checked to
+/// be among `exported` before any is written.
+fn edit_export(
+    export: &Path,
+    exported: &BTreeSet<String>,
+    edits: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), Edit> {
+    if let Some(path) = edits.keys().find(|p| !exported.contains(*p)) {
+        return Err(Edit::Missing(path.clone()));
+    }
+    for (path, bytes) in edits {
+        let at = export.join(path);
+        let wrote = remove(&at).and_then(|()| std::fs::write(&at, bytes));
+        wrote.map_err(|e| Edit::Write(format!("cannot write {path}: {e}")))?;
+    }
+    Ok(())
 }
 
 /// `name` from the root of the export when it starts with one of `spellings` of the
@@ -913,11 +1175,23 @@ fn one_line(text: &str) -> String {
         .join(" ")
 }
 
-/// The graph and the `meaning` hashes of the language's files the engine reads at the
-/// commit, by what the stored entry's positions say, with the entry's files not covered
-/// that are among them. A file that cannot be parsed within the file budget makes the
-/// half unavailable, naming it; a walk of the graph or of `meaning` over the budget,
-/// which says no file, makes it unavailable without a name.
+/// Which `meaning` hashes [`derive`] derives beside the graph.
+enum Meanings<'r> {
+    /// None: the graph alone, and the hashes of the half left empty. The walks of
+    /// `meaning` are skipped with their part of the file budget, so a tree can be over
+    /// the budget with the hashes and within it without them; the graph is the same.
+    None,
+    /// The hashes, and under the renames too when they are given and their renamed
+    /// names are not empty.
+    Hashed(Option<&'r Renames>),
+}
+
+/// The graph and the `meaning` hashes `wanted` of the language's files the engine reads
+/// at the commit, each read with the bytes `edits` gives for its path, else with the
+/// commit's, by what the entry's positions say, with the entry's files not covered that
+/// are among them. A file that cannot be parsed within the file budget makes the half
+/// unavailable, naming it; a walk of the graph or of `meaning` over the budget, which
+/// says no file, makes it unavailable without a name.
 #[allow(clippy::too_many_arguments)]
 fn derive(
     repo: &Repo,
@@ -925,12 +1199,13 @@ fn derive(
     language: &'static Language,
     config: &DepsConfig,
     options: &Options,
-    renames: Option<&Renames>,
+    edits: &BTreeMap<String, Vec<u8>>,
+    wanted: Meanings,
     entry: &Entry,
     indexer: IndexerId,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
     let files = read_files(repo, commit, language, options)?.read;
-    let sources = sources(repo, &files)?;
+    let sources = sources(repo, &files, edits)?;
     let parsed = match parsed(language, options, &files, &sources) {
         Ok(parsed) => parsed,
         Err(unavailable) => return Ok(Err(unavailable)),
@@ -943,6 +1218,9 @@ fn derive(
         .collect();
     let derived = (|| {
         let graph = graph(&tree, &entry.positions, config.rules())?;
+        let Meanings::Hashed(renames) = wanted else {
+            return Ok((graph, Vec::new(), None));
+        };
         let plain = meanings(&tree, &graph, &config.binds, None)?;
         // Only names written as text are rewritten: renamed modules alone change no hash.
         let renamed = match renames.filter(|r| !r.names.is_empty()) {
@@ -999,13 +1277,21 @@ fn read_files(
     Ok(Files { read, unread })
 }
 
-/// The bytes of `files`, in their order.
-fn sources(repo: &Repo, files: &[(String, BlobId)]) -> Result<Vec<Vec<u8>>, Error> {
+/// The bytes of `files`, in their order: those `edits` gives for a path it holds, else
+/// the blob's.
+fn sources(
+    repo: &Repo,
+    files: &[(String, BlobId)],
+    edits: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<Vec<u8>>, Error> {
     // In parallel, then in path order, so that the first failure is the same whatever
     // the thread count.
     files
         .par_iter()
-        .map(|(_, blob)| repo.read_blob(blob))
+        .map(|(path, blob)| match edits.get(path) {
+            Some(edited) => Ok(edited.clone()),
+            None => repo.read_blob(blob),
+        })
         .collect::<Vec<_>>()
         .into_iter()
         .collect()
@@ -1079,4 +1365,36 @@ fn places_derived(
     put(&language.data_fingerprint());
     put(&language.config.normalization_version.to_le_bytes());
     hasher.finalize().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn not_covered(path: &str, why: &str) -> NotCovered {
+        NotCovered {
+            path: path.to_string(),
+            why: why.to_string(),
+        }
+    }
+
+    /// A file recorded by request and given again among those HEAD's run left out is
+    /// listed once.
+    #[test]
+    fn each_file_not_covered_is_listed_once() {
+        let recorded = [not_covered("b.x", "asked"), not_covered("d.x", "asked")];
+        let left_out = [
+            not_covered("a.x", "failed"),
+            not_covered("b.x", "asked"),
+            not_covered("d.x", "asked"),
+        ];
+        assert_eq!(
+            each_once(recorded.iter().chain(&left_out)),
+            vec![
+                not_covered("b.x", "asked"),
+                not_covered("d.x", "asked"),
+                not_covered("a.x", "failed"),
+            ]
+        );
+    }
 }

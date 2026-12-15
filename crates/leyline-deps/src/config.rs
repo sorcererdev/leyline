@@ -47,6 +47,18 @@ pub struct DepsConfig {
     pub name_field: String,
     /// Members a class has without defining them.
     pub implied_members: Vec<String>,
+    /// A query of the language's grammar whose capture `entry` is the text of each
+    /// entry of a module's export list. Optional: a language may give none.
+    pub exports: Option<String>,
+    /// A query of the language's grammar whose capture `base` is each element of the
+    /// list of bases a class names, `not_base` each of those that is no base, and `name`
+    /// the name a base designates. Optional: a language may give none.
+    pub bases: Option<String>,
+    /// The names the language itself calls. Optional.
+    pub called: Option<Affixes>,
+    /// The kinds of definition a rename takes. Optional: a language that gives none has
+    /// no definition a rename takes.
+    pub rename: RenameKinds,
     /// Programs the indexer runs by name: the only ones on the child's `PATH`.
     pub helpers: Vec<Helper>,
     /// Files the engine writes at the root of the export before the indexer runs: its
@@ -59,6 +71,16 @@ pub struct DepsConfig {
     pub failure: Option<FailurePattern>,
     /// How a module's symbol is matched to a file.
     pub modules: ModuleRule,
+}
+
+/// What a name the language calls starts and ends with.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Affixes {
+    /// The text a called name starts with.
+    pub prefix: String,
+    /// The text a called name ends with.
+    pub suffix: String,
 }
 
 /// The `[failure]` table of a `deps.toml`: a regular expression that finds, in an
@@ -117,6 +139,39 @@ impl PartialEq for FailurePattern {
 
 impl Eq for FailurePattern {}
 
+/// The kinds of definition a rename takes, as the tags name them, and the two kinds a
+/// method can have.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameKinds {
+    /// Every kind a rename takes.
+    pub kinds: Vec<String>,
+    /// The kind of a method, when the tags give it one of its own; one of `kinds`.
+    pub method: Option<String>,
+    /// The kind a method has when the tags give it none of its own: a definition of
+    /// this kind whose container is of a container kind is a method; one of `kinds`.
+    pub function: Option<String>,
+}
+
+impl RenameKinds {
+    /// Whether a rename takes a definition of `kind`.
+    pub fn takes(&self, kind: &str) -> bool {
+        self.kinds.iter().any(|k| k == kind)
+    }
+
+    /// Refused when `method` or `function` is not one of `kinds`.
+    fn check(&self) -> Result<(), String> {
+        for (key, kind) in [("method", &self.method), ("function", &self.function)] {
+            if let Some(kind) = kind
+                && !self.takes(kind)
+            {
+                return Err(format!("rename: {key} {kind:?} is not one of its kinds"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A program the indexer runs by name, found like the indexer.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -155,6 +210,11 @@ struct File {
     module_field: String,
     name_field: String,
     implied_members: Vec<String>,
+    exports: Option<String>,
+    bases: Option<String>,
+    called: Option<Affixes>,
+    #[serde(default)]
+    rename: RenameKinds,
     #[serde(default)]
     helpers: Vec<Helper>,
     write: Vec<WriteFile>,
@@ -197,6 +257,7 @@ impl DepsConfig {
             .failure
             .map(|f| FailurePattern::new(&f.file, f.skip.as_deref()))
             .transpose()?;
+        file.rename.check()?;
         Ok(DepsConfig {
             indexer: file.indexer,
             program: file.program,
@@ -212,6 +273,10 @@ impl DepsConfig {
             module_field: file.module_field,
             name_field: file.name_field,
             implied_members: file.implied_members,
+            exports: file.exports,
+            bases: file.bases,
+            called: file.called,
+            rename: file.rename,
             helpers: file.helpers,
             write: file.write,
             failure,
@@ -220,6 +285,17 @@ impl DepsConfig {
                 separator: file.modules.separator,
                 files: file.modules.files,
             },
+        })
+    }
+
+    /// Whether the language itself calls `name`: it starts with the prefix of `called`
+    /// and ends with its suffix, the two not overlapping. False when the language gives
+    /// no `called`.
+    pub fn calls(&self, name: &str) -> bool {
+        self.called.as_ref().is_some_and(|a| {
+            name.len() >= a.prefix.len() + a.suffix.len()
+                && name.starts_with(&a.prefix)
+                && name.ends_with(&a.suffix)
         })
     }
 
@@ -299,7 +375,8 @@ fn check_write(files: &[WriteFile], exported: &GlobSet) -> Result<(), String> {
 }
 
 /// The config of a registered language, parsed once; None for a language without
-/// `deps.toml`. A registered file that does not parse is a bug of the build: a panic.
+/// `deps.toml`. A registered file that does not parse, or whose `exports` or `bases`
+/// query does not compile for the language's grammar, is a bug of the build: a panic.
 pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static DepsConfig> {
     static ALL: OnceLock<BTreeMap<&'static str, DepsConfig>> = OnceLock::new();
     language.deps_toml()?;
@@ -310,6 +387,13 @@ pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static 
                 let text = l.deps_toml()?;
                 let config = DepsConfig::parse(text)
                     .unwrap_or_else(|e| panic!("languages/{}/deps.toml: {e}", l.name));
+                for (key, query) in [("exports", &config.exports), ("bases", &config.bases)] {
+                    if let Some(query) = query {
+                        l.check_query(query).unwrap_or_else(|e| {
+                            panic!("languages/{}/deps.toml: {key}: {e}", l.name)
+                        });
+                    }
+                }
                 Some((l.name, config))
             })
             .collect()

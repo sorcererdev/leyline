@@ -429,14 +429,20 @@ impl Worktree {
     }
 }
 
-/// Whether `text` holds `word` with no character that continues an identifier, by
-/// Unicode's rule, just before or just after it.
-fn whole_word(text: &str, word: &str) -> bool {
-    text.match_indices(word).any(|(at, _)| {
+/// Whether `text` holds `word` as a whole word ([`whole_words`]).
+pub(crate) fn whole_word(text: &str, word: &str) -> bool {
+    whole_words(text, word).next().is_some()
+}
+
+/// Where `text` holds `word` with no character that continues an identifier, by
+/// Unicode's rule, just before or just after it: the byte at which each such hit
+/// starts, in order.
+pub(crate) fn whole_words<'t>(text: &'t str, word: &'t str) -> impl Iterator<Item = usize> + 't {
+    text.match_indices(word).filter_map(move |(at, _)| {
         let before = text[..at].chars().next_back();
         let after = text[at + word.len()..].chars().next();
         let continues = |c: Option<char>| c.is_some_and(unicode_ident::is_xid_continue);
-        !continues(before) && !continues(after)
+        (!continues(before) && !continues(after)).then_some(at)
     })
 }
 

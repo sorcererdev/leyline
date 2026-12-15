@@ -5,7 +5,8 @@
 mod common;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
-use sorcerer_leyline_deps::{DefId, Graph, Use, graph};
+use sorcerer_leyline_deps::{DefId, Graph, Use, config_of, graph};
+use sorcerer_leyline_lang::{Budget, parse_file};
 
 use common::{parse_read, positions_of, python, rules, tree_files};
 
@@ -975,4 +976,49 @@ fn a_star_imported_module_not_given_is_not_spelled_again() {
     );
     assert_eq!(l.use_of("T"), &Use::Unresolved);
     assert_eq!(l.recovered(), 0);
+}
+
+#[test]
+fn export_entries_are_found() {
+    let src = "__all__ = [\"a\", \"b\"]\n__all__ += (\"c\",)\n\n\ndef f():\n    __all__ = [\"inner\"]\n\n\nother = [\"x\"]\n__all__ = base + [\"d\"]\n";
+    let query = config_of(python())
+        .expect("python has a deps.toml")
+        .exports
+        .as_deref()
+        .expect("python gives exports");
+    let parsed = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let ranges = parsed.captured(query, "entry").unwrap();
+    let entries: Vec<&str> = ranges.iter().map(|r| &src[r.clone()]).collect();
+    assert_eq!(entries, ["a", "b", "c"]);
+    // Each range lies inside the quotes.
+    for r in &ranges {
+        assert_eq!(src.as_bytes()[r.start - 1], b'"');
+        assert_eq!(src.as_bytes()[r.end], b'"');
+    }
+    // A query that does not compile for the grammar is refused when checked.
+    assert!(python().check_query("(no_such_node) @entry").is_err());
+    // A budget already spent is over budget.
+    let mut late = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    late.set_budget(Budget::seconds(0.0));
+    assert!(late.captured(query, "entry").is_err());
+}
+
+/// The entries the Python data file finds in `src`.
+fn entries_of(src: &str) -> Vec<String> {
+    let query = config_of(python())
+        .unwrap()
+        .exports
+        .as_deref()
+        .expect("python gives exports");
+    let parsed = parse_file(python(), src.as_bytes(), Budget::unlimited()).unwrap();
+    let ranges = parsed.captured(query, "entry").unwrap();
+    ranges.iter().map(|r| src[r.clone()].to_string()).collect()
+}
+
+#[test]
+fn an_entry_is_one_plain_string() {
+    // An escape, an f-string, bytes and two adjacent literals are no entry; a plain
+    // string beside them still is, in a list and in a tuple, assigned and added.
+    let src = "__all__ = [\"a\\x62\", f\"b\", b\"c\", \"d\" \"e\", \"ok\"]\n__all__ += (\"a\\x62\", \"two\")\n__all__ += [\'single\', \"\"\"triple\"\"\"]\n";
+    assert_eq!(entries_of(src), ["ok", "two", "single", "triple"]);
 }

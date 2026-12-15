@@ -13,8 +13,18 @@ pub struct Index {
     pub tool: String,
     pub tool_version: String,
     pub documents: Vec<Document>,
+    /// Each relation the index marks as an implementation, in the order the index
+    /// gives them.
+    pub relations: Vec<Relation>,
     /// How many occurrences spanned lines and were dropped.
     pub multi_line: u32,
+}
+
+/// `symbol` implements `of`: a method the method it overrides, a class its base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Relation {
+    pub symbol: String,
+    pub of: String,
 }
 
 /// One file of the tree, by its path from the tree's root.
@@ -54,7 +64,9 @@ pub enum IndexError {
 const DEFINITION: i32 = 1;
 
 /// Reads an index in SCIP's binary form.
-/// An occurrence that spans lines is dropped and counted in `multi_line`.
+/// An occurrence that spans lines is dropped and counted in `multi_line`. Of the
+/// relations of the symbols the index describes, in its documents and outside them, only
+/// those marked as implementations are kept.
 pub fn read_scip(bytes: &[u8]) -> Result<Index, IndexError> {
     let scip = scip::types::Index::parse_from_bytes(bytes)
         .map_err(|e| IndexError::Unreadable(e.to_string()))?;
@@ -80,11 +92,27 @@ pub fn read_scip(bytes: &[u8]) -> Result<Index, IndexError> {
             occurrences,
         });
     }
+    let relations = scip
+        .documents
+        .iter()
+        .flat_map(|d| &d.symbols)
+        .chain(&scip.external_symbols)
+        .flat_map(|info| {
+            info.relationships
+                .iter()
+                .filter(|r| r.is_implementation)
+                .map(|r| Relation {
+                    symbol: info.symbol.clone(),
+                    of: r.symbol.clone(),
+                })
+        })
+        .collect();
     let tool = &scip.metadata.tool_info;
     Ok(Index {
         tool: tool.name.clone(),
         tool_version: tool.version.clone(),
         documents,
+        relations,
         multi_line,
     })
 }
@@ -222,6 +250,46 @@ fn is_continuation(byte: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn related(symbol: &str, of: &str, implementation: bool) -> scip::types::SymbolInformation {
+        let mut info = scip::types::SymbolInformation::new();
+        info.symbol = symbol.to_string();
+        let mut relationship = scip::types::Relationship::new();
+        relationship.symbol = of.to_string();
+        relationship.is_implementation = implementation;
+        info.relationships.push(relationship);
+        info
+    }
+
+    #[test]
+    fn read_scip_reads_implementations() {
+        let mut scip = scip::types::Index::new();
+        let mut document = scip::types::Document::new();
+        document.relative_path = "a.py".to_string();
+        document
+            .symbols
+            .push(related("s m p 1 C#run().", "s m p 1 B#run().", true));
+        document
+            .symbols
+            .push(related("s m p 1 C#go().", "s m p 1 B#go().", false));
+        scip.documents.push(document);
+        scip.external_symbols
+            .push(related("s m p 1 C#", "s m q 1 Base#", true));
+        let index = read_scip(&scip.write_to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            index.relations,
+            vec![
+                Relation {
+                    symbol: "s m p 1 C#run().".to_string(),
+                    of: "s m p 1 B#run().".to_string(),
+                },
+                Relation {
+                    symbol: "s m p 1 C#".to_string(),
+                    of: "s m q 1 Base#".to_string(),
+                },
+            ]
+        );
+    }
 
     /// The byte range as it was found before [`Lines`]: by walking the lines before it.
     fn by_walking(

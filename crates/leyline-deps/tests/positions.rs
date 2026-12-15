@@ -6,8 +6,8 @@ mod common;
 use protobuf::Message;
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{
-    Columns, Document, Index, IndexError, NameAt, Occurrence, Place, Positions, What, byte_range,
-    positions, read_scip,
+    Columns, Document, Implements, Index, IndexError, NameAt, Occurrence, Place, Positions, What,
+    byte_range, positions, read_scip,
 };
 
 use common::{positions_of, python, python_modules, sources};
@@ -120,6 +120,7 @@ fn outside_is_package_and_descriptors_without_version() {
                 occurrence(0, 2, 3, "scheme manager two 2.0 m/f().", false),
             ],
         }],
+        relations: vec![],
         multi_line: 0,
     };
     let p = positions_of(&index, &files);
@@ -174,6 +175,7 @@ fn many_occurrences_in_a_large_file() {
                 .map(|n| occurrence(n, 0, 22, "local 1", false))
                 .collect(),
         }],
+        relations: vec![],
         multi_line: 0,
     };
     let p = positions_of(&index, &files);
@@ -199,6 +201,7 @@ fn what_is_not_there_is_counted() {
             path: "a.py".to_string(),
             occurrences,
         }],
+        relations: vec![],
         multi_line,
     };
     let symbol = "s m p 1 f().";
@@ -435,6 +438,8 @@ fn positions_encode_round_trips() {
     let empty = Positions {
         files: vec![],
         off_leaf: 7,
+        definitions: vec![],
+        implements: vec![],
     };
     assert_eq!(Positions::decode(&empty.encode()).unwrap(), empty);
     let odd = Positions {
@@ -456,6 +461,8 @@ fn positions_encode_round_trips() {
             ],
         }],
         off_leaf: u32::MAX,
+        definitions: vec![],
+        implements: vec![],
     };
     assert_eq!(Positions::decode(&odd.encode()).unwrap(), odd);
 }
@@ -497,4 +504,59 @@ fn decode_refuses_an_unknown_version() {
     let mut longer = good.clone();
     longer.push(0);
     assert!(Positions::decode(&longer).is_err());
+}
+
+const CLASSES: &str = "class Base:\n    def run(self):\n        pass\n\n\nclass Child(Base):\n    def run(self):\n        pass\n";
+
+#[test]
+fn positions_keep_definitions_and_relations() {
+    let files = [("a.py", CLASSES)];
+    let fake = FakeIndex::new(python(), &files)
+        .define(At("a.py", "self", 2), "a.py:Base.run")
+        .implements("a.py:Child.run", "a.py:Base.run")
+        .implements("a.py:Child.run", "a.py:Base.run")
+        .implements_outside("a.py:Child", "builtins/object#")
+        .implements("a.py:Local.thing", "a.py:Base.run")
+        .implements_outside("elsewhere.py:Gone.run", "builtins/object#");
+    let p = positions_of(&fake.index(), &files);
+    let text = |range: &std::ops::Range<usize>| &CLASSES[range.clone()];
+    // The defining occurrences are the own names and the one `define` added, by start;
+    // the module's is at the start of the file.
+    let defined: Vec<(&str, &What)> = p.definitions[0]
+        .names
+        .iter()
+        .map(|n| (text(&n.range), &n.what))
+        .collect();
+    let nth = |word: &str, n: usize| {
+        let (start, _) = CLASSES.match_indices(word).nth(n).unwrap();
+        place("a.py", start..start + word.len())
+    };
+    let (base_run, child_run, child) = (nth("run", 0), nth("run", 1), nth("Child", 0));
+    let self_in_child = nth("self", 1);
+    assert_eq!(
+        defined.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+        ["", "Base", "run", "Child", "run", "self"]
+    );
+    // The added occurrence is a second place of the symbol it names.
+    assert_eq!(
+        *defined[2].1,
+        defined_at(&[base_run.clone(), self_in_child.clone()])
+    );
+    assert_eq!(*defined[5].1, *defined[2].1);
+    // What the files record is as before: no name is a definition.
+    assert!(p.files[0].names.is_empty());
+    assert_eq!(p.off_leaf, 0);
+    assert_eq!(
+        p.implements,
+        [
+            Implements {
+                from: vec![child],
+                to: What::Outside("elsewhere builtins/object#".to_string()),
+            },
+            Implements {
+                from: vec![child_run],
+                to: defined_at(&[base_run, self_in_child]),
+            },
+        ]
+    );
 }

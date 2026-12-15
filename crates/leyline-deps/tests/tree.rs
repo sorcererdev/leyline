@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_deps::{
-    Ask, DepsConfig, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, POSITIONS_VERSION,
-    Places, TreeDeps, TreePlaces, Unavailable, deps_at, find_in, key_config, key_config_without,
-    places_at,
+    Ask, DepsConfig, Edited, Found, IndexerId, Kept, MAX_NOT_COVERED, NotCovered,
+    POSITIONS_VERSION, Places, TreeDeps, TreePlaces, TreePositions, Unavailable, deps_at,
+    edited_tree, find_in, key_config, key_config_without, places_at, positions_at,
+    top_level_binding,
 };
 use sorcerer_leyline_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use sorcerer_leyline_lang::Renames;
@@ -2231,4 +2232,461 @@ fn a_store_error_on_the_table_is_not_a_failure() {
     assert_eq!(got.kept, Kept::Derived);
     assert_eq!(got.places, kept_table);
     assert_eq!(s.runs(), 1);
+}
+
+/// `positions_at` for `commit`, run with the indexer `program`.
+fn positions_with(
+    s: &Setup,
+    program: &Path,
+    commit: &CommitId,
+    run: bool,
+) -> Result<TreePositions, Unavailable> {
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+    let ask = Ask {
+        run,
+        budget: MINUTE,
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+        on_again: &|_| {},
+        leave_out: &[],
+    };
+    positions_at(
+        &s.git_repo(),
+        &mut s.open(),
+        s.dir(),
+        commit,
+        python(),
+        &Options::default(),
+        &ask,
+    )
+    .unwrap()
+}
+
+#[test]
+fn positions_at_gives_the_stored_row_and_runs_once() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["bad.py"]);
+    let program = fails_on(&s, "bad.py");
+    let first = positions_with(&s, &program, &commit, true).unwrap();
+    assert_eq!(s.runs(), 2);
+    let second = positions_with(&s, &program, &commit, true).unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_eq!(first, second);
+    assert_eq!(first.not_covered, [not_covered("bad.py")]);
+    assert_eq!(first.indexer.name, "scip-python");
+    assert_eq!(first.indexer.version, "fake 1.0");
+    assert_eq!(first.indexer.mode, "isolated");
+    // It is the row `deps_at` reads, as the store holds it.
+    let stored = s.open().positions(&s.key(&commit)).unwrap().unwrap();
+    assert_eq!(
+        sorcerer_leyline_deps::testing::stored_positions(&stored),
+        Ok(first.positions.clone())
+    );
+    assert!(!first.positions.definitions.is_empty());
+    // Asked not to run, with nothing stored for another tree, it is unavailable.
+    let other = s.resolve(&s.repo.write("c.py", "y = 2\n").commit("c"));
+    assert_eq!(
+        positions_with(&s, &program, &other, false),
+        Err(Unavailable::NotStored)
+    );
+    assert_eq!(s.runs(), 2);
+}
+
+/// What the index says beyond references changes no answer about a commit.
+#[test]
+fn a_commit_is_read_as_before() {
+    let files = [("a.py", A), ("b.py", B)];
+    let plain = FakeIndex::new(python(), &files).refer(At("b.py", "target", 2), "a.py:target");
+    let rich = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "target", 2), "a.py:target")
+        .define(At("b.py", "missing", 1), "b.py:ghost")
+        .implements("b.py:caller", "a.py:target")
+        .implements_outside("b.py:other", "builtins/object#");
+    assert_ne!(plain.scip(), rich.scip());
+    let read = |index: Vec<u8>| {
+        let s = Setup::new(&[("k", index)]);
+        let commit = s.commit_ab("k");
+        s.deps(&commit)
+    };
+    assert_eq!(read(plain.scip()), read(rich.scip()));
+}
+
+/// `a.py` as an edit makes it: a longer first line.
+const A_EDITED: &str = "def target():\n    return 12345\n\n\ndef extra():\n    return 2\n";
+
+/// The index of `a.py` as `A_EDITED` and `b.py` as `B`.
+fn index_edited() -> Vec<u8> {
+    FakeIndex::new(python(), &[("a.py", A_EDITED), ("b.py", B)])
+        .refer(At("b.py", "target", 2), "a.py:target")
+        .scip()
+}
+
+/// The edits that give `a.py` the text `A_EDITED`.
+fn edit_a() -> std::collections::BTreeMap<String, Vec<u8>> {
+    [("a.py".to_string(), A_EDITED.as_bytes().to_vec())].into()
+}
+
+/// `edited_tree` for `commit`, run with the indexer `program`.
+fn edited_tree_with(
+    s: &Setup,
+    program: &Path,
+    commit: &CommitId,
+    edits: &std::collections::BTreeMap<String, Vec<u8>>,
+    left_out: &[NotCovered],
+) -> Result<Result<Edited, Unavailable>, Error> {
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+    let ask = Ask {
+        run: true,
+        budget: MINUTE,
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+        on_again: &|_| {},
+        leave_out: &[],
+    };
+    edited_tree(
+        &s.git_repo(),
+        s.dir(),
+        commit,
+        python(),
+        &Options::default(),
+        &ask,
+        edits,
+        left_out,
+    )
+}
+
+/// What `edited_tree` says by position for `commit`, run with the indexer `program`.
+fn edited_with(
+    s: &Setup,
+    program: &Path,
+    commit: &CommitId,
+    edits: &std::collections::BTreeMap<String, Vec<u8>>,
+    left_out: &[NotCovered],
+) -> Result<Result<sorcerer_leyline_deps::Positions, Unavailable>, Error> {
+    edited_tree_with(s, program, commit, edits, left_out)
+        .map(|edited| edited.map(|edited| edited.positions))
+}
+
+#[test]
+fn an_edited_tree_is_indexed_with_its_own_bytes() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    let got = edited_with(&s, &s.program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    // What a commit holding the edited text says of it, from the same index.
+    let t = Setup::new(&[("k", index_edited())]);
+    t.repo
+        .write("a.py", A_EDITED)
+        .write("b.py", B)
+        .write(".fake-index.pyi", "k\n");
+    let expected = positions_with(&t, &t.program, &t.resolve(&t.repo.commit("e")), true).unwrap();
+    assert_eq!(got, expected.positions);
+    // It is not what the commit says of its own bytes.
+    let own = positions_with(&s, &s.program, &commit, true).unwrap();
+    assert_ne!(got, own.positions);
+}
+
+#[test]
+fn a_file_left_out_is_not_exported() {
+    let s = Setup::new(&[("k", index_ab())]);
+    let commit = commit_with(&s, &["x.py"]);
+    let seen = s.tools.path().join("seen");
+    let program = stand_in(
+        &s,
+        "looks",
+        &format!(
+            "if [ -e x.py ]; then echo present > '{0}'; else echo absent > '{0}'; fi\n\
+             copy_index \"$@\"",
+            seen.display()
+        ),
+    );
+    edited_with(&s, &program, &commit, &edit_a(), &[not_covered("x.py")])
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "absent\n");
+    // Without being left out it is there.
+    edited_with(&s, &program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "present\n");
+    // A path to edit that the export does not hold is an error.
+    let missing = edited_with(&s, &program, &commit, &edit_a(), &[not_covered("a.py")]);
+    assert!(matches!(missing, Err(Error::Export(_))), "{missing:?}");
+    s.assert_no_directory();
+}
+
+#[test]
+fn nothing_is_stored_for_an_edited_tree() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    edited_with(&s, &s.program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert!(!s.is_stored(&commit));
+    assert!(!s.is_remembered(&commit));
+    assert_eq!(s.runs(), 1);
+    // The commit's own answer is the commit's, and runs.
+    let own = positions_with(&s, &s.program, &commit, true).unwrap();
+    assert_eq!(s.runs(), 2);
+    assert!(s.is_stored(&commit));
+    let again = edited_with(&s, &s.program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    assert_ne!(again, own.positions);
+    assert_eq!(positions_with(&s, &s.program, &commit, false).unwrap(), own);
+    assert_eq!(s.runs(), 3);
+}
+
+#[test]
+fn a_failed_run_is_not_remembered() {
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo.write(".fake-fails.pyi", "a.py\n");
+    let commit = s.commit_ab("k");
+    let picky = sorcerer_leyline_testkit::picky_indexer(s.tools.path(), &[]);
+    let expected = Unavailable::CannotAnalyse {
+        indexer: "scip-python".to_string(),
+        files: vec!["a.py".to_string()],
+        outside: false,
+    };
+    let first = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
+    assert_eq!(first, Err(expected.clone()));
+    assert_eq!(s.runs(), 1);
+    let second = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
+    assert_eq!(second, Err(expected));
+    assert_eq!(s.runs(), 2);
+    assert!(!s.is_remembered(&commit));
+    assert!(!s.is_stored(&commit));
+}
+
+#[test]
+fn the_directories_are_removed() {
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo.write(".fake-fails.pyi", "b.py\n");
+    let commit = s.commit_ab("k");
+    // While it runs, the directories are there, beside the commit's names.
+    let during = s.tools.path().join("during");
+    let program = stand_in(
+        &s,
+        "lists",
+        &format!(
+            "/bin/ls '{}' > '{}'\ncopy_index \"$@\"",
+            s.dir().display(),
+            during.display()
+        ),
+    );
+    edited_with(&s, &program, &commit, &edit_a(), &[])
+        .unwrap()
+        .unwrap();
+    let tree = s.tree(&commit);
+    let listed = std::fs::read_to_string(&during).unwrap();
+    assert!(
+        listed.contains(&format!("export-edited-{tree}")),
+        "{listed}"
+    );
+    assert!(
+        listed.contains(&format!("scratch-edited-{tree}")),
+        "{listed}"
+    );
+    assert!(!listed.contains(&format!("export-{tree}")), "{listed}");
+    s.assert_no_directory();
+    // And after a failure.
+    let picky = sorcerer_leyline_testkit::picky_indexer(s.tools.path(), &[]);
+    let failed = edited_with(&s, &picky, &commit, &edit_a(), &[]).unwrap();
+    assert!(failed.is_err());
+    s.assert_no_directory();
+}
+
+/// `b.py` as an edit makes it: `other` now calls `extra`, which `a.py` as `A_EDITED`
+/// defines.
+const B_EDITED: &str = "from a import target, extra\n\n\ndef caller():\n    return target()\n\n\ndef other():\n    return extra()\n";
+
+/// The index of `a.py` as `A_EDITED` and `b.py` as `B_EDITED`.
+fn index_edited_two() -> Vec<u8> {
+    FakeIndex::new(python(), &[("a.py", A_EDITED), ("b.py", B_EDITED)])
+        .refer(At("b.py", "target", 2), "a.py:target")
+        .refer(At("b.py", "extra", 2), "a.py:extra")
+        .scip()
+}
+
+/// The edits that give `a.py` the text `A_EDITED` and `b.py` the text `B_EDITED`.
+fn edit_two() -> std::collections::BTreeMap<String, Vec<u8>> {
+    [
+        ("a.py".to_string(), A_EDITED.as_bytes().to_vec()),
+        ("b.py".to_string(), B_EDITED.as_bytes().to_vec()),
+    ]
+    .into()
+}
+
+/// The addresses `address` uses in `graph`.
+fn uses_of(graph: &sorcerer_leyline_deps::Graph, address: &str) -> Vec<String> {
+    let at = graph
+        .defs
+        .iter()
+        .position(|d| d.address == address)
+        .unwrap();
+    graph.uses[at]
+        .iter()
+        .map(|&d| graph.defs[d as usize].address.clone())
+        .collect()
+}
+
+#[test]
+fn the_graph_of_an_edited_tree_is_that_of_the_commit_it_would_be() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited_two())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    let got = edited_tree_with(&s, &s.program, &commit, &edit_two(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    assert_eq!(uses_of(&got.graph, "b.py:other"), ["a.py:extra"]);
+    // What a commit holding the edited text, and the same other files, makes of the
+    // same index.
+    let t = Setup::new(&[("k", index_edited_two())]);
+    t.repo
+        .write("a.py", A_EDITED)
+        .write("b.py", B_EDITED)
+        .write(".fake-index.pyi", "k\n")
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let second = t.resolve(&t.repo.commit("edited"));
+    let expected = t.deps(&second);
+    assert_eq!(got.graph, expected.graph);
+    assert_eq!(
+        got.positions,
+        positions_with(&t, &t.program, &second, false)
+            .unwrap()
+            .positions
+    );
+    // It is not the graph of the commit's own bytes.
+    let own = s.deps(&commit);
+    assert_ne!(got.graph, own.graph);
+    assert!(uses_of(&own.graph, "b.py:other").is_empty());
+}
+
+#[test]
+fn no_edits_give_the_commits_graph() {
+    let s = Setup::new(&[("k", index_ab())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "k\n");
+    let commit = s.commit_ab("k");
+    let got = edited_tree_with(&s, &s.program, &commit, &Default::default(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 1);
+    assert!(!s.is_stored(&commit));
+    let own = s.deps(&commit);
+    assert_eq!(got.graph, own.graph);
+    assert_eq!(
+        got.positions,
+        positions_with(&s, &s.program, &commit, false)
+            .unwrap()
+            .positions
+    );
+    assert_eq!(uses_of(&got.graph, "b.py:caller"), ["a.py:target"]);
+}
+
+#[test]
+fn a_commit_asked_after_its_edited_tree_is_unchanged() {
+    let s = Setup::new(&[("k", index_ab()), ("e", index_edited_two())]);
+    s.repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = s.commit_ab("k");
+    let before = s.deps(&commit);
+    assert_eq!(s.runs(), 1);
+    let edited = edited_tree_with(&s, &s.program, &commit, &edit_two(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.runs(), 2);
+    assert_ne!(edited.graph, before.graph);
+    // Asked again in the same process, from the dependency file and without running.
+    let after = s
+        .at(&commit, &Options::default(), false, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, before);
+    assert_eq!(s.runs(), 2);
+    // A commit asked first after an edited tree, with nothing stored, is its own too.
+    let fresh = Setup::new(&[("k", index_ab()), ("e", index_edited_two())]);
+    fresh
+        .repo
+        .write(sorcerer_leyline_testkit::EDITED_INDEX_FILE, "e\n");
+    let commit = fresh.commit_ab("k");
+    edited_tree_with(&fresh, &fresh.program, &commit, &edit_two(), &[])
+        .unwrap()
+        .unwrap();
+    assert!(!fresh.is_stored(&commit));
+    assert_eq!(fresh.deps(&commit), before);
+}
+
+#[test]
+fn a_top_level_binding_follows_imports_and_stars() {
+    let tree: &[(&str, &str)] = &[
+        (
+            "pkg/m.py",
+            "def f():\n    return 1\n\n\ndef g():\n    return 2\n",
+        ),
+        ("pkg/own.py", "def own():\n    return 0\n"),
+        ("pkg/imp.py", "from .m import f\n"),
+        ("pkg/star.py", "from .m import *\n"),
+        (
+            "pkg/twice.py",
+            "def g():\n    return 0\n\n\nfrom .m import g\n",
+        ),
+        ("pkg/chain1.py", "from .chain2 import *\n"),
+        ("pkg/chain2.py", "from .chain3 import *\n"),
+        ("pkg/chain3.py", "def deep():\n    return 3\n"),
+        (
+            "pkg/shadow.py",
+            "from .m import *\n\n\ndef f():\n    return 9\n",
+        ),
+    ];
+    let index = FakeIndex::new(python(), tree)
+        .refer(At("pkg/imp.py", "f", 1), "pkg/m.py:f")
+        .refer(At("pkg/twice.py", "g", 2), "pkg/m.py:g")
+        .scip();
+    let setup = Setup::new(&[("k", index)]);
+    for (path, text) in tree {
+        setup.repo.write(path, text);
+    }
+    setup.repo.write(".fake-index.pyi", "k\n");
+    let commit = setup.resolve(&setup.repo.commit("pkg"));
+    let deps = setup.deps(&commit);
+    let file = |path: &str| deps.files.iter().position(|(p, _)| p == path).unwrap();
+    let addresses = |path: &str, text: &str| -> Vec<String> {
+        top_level_binding(&deps, file(path), text)
+            .iter()
+            .map(|&d| deps.graph.defs[d as usize].address.clone())
+            .collect()
+    };
+    // A member of its own.
+    assert_eq!(addresses("pkg/own.py", "own"), ["pkg/own.py:own"]);
+    // A name it imports.
+    assert_eq!(addresses("pkg/imp.py", "f"), ["pkg/m.py:f"]);
+    // A name a star import brings.
+    assert_eq!(addresses("pkg/star.py", "f"), ["pkg/m.py:f"]);
+    assert_eq!(addresses("pkg/star.py", "g"), ["pkg/m.py:g"]);
+    // A name bound twice: the later binding, the import, gives it.
+    assert_eq!(addresses("pkg/twice.py", "g"), ["pkg/m.py:g"]);
+    // A name a chain of star imports brings.
+    assert_eq!(addresses("pkg/chain1.py", "deep"), ["pkg/chain3.py:deep"]);
+    assert_eq!(addresses("pkg/chain2.py", "deep"), ["pkg/chain3.py:deep"]);
+    // A star-imported name the module then defines itself is its own.
+    assert_eq!(addresses("pkg/shadow.py", "f"), ["pkg/shadow.py:f"]);
+    assert_eq!(addresses("pkg/shadow.py", "g"), ["pkg/m.py:g"]);
+    // A name not bound.
+    assert!(addresses("pkg/own.py", "f").is_empty());
+    assert!(addresses("pkg/imp.py", "g").is_empty());
+    assert!(addresses("pkg/star.py", "missing").is_empty());
+    // A file index the tree does not have binds nothing.
+    assert!(top_level_binding(&deps, deps.files.len(), "f").is_empty());
+    assert!(top_level_binding(&deps, usize::MAX, "f").is_empty());
 }

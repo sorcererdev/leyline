@@ -4,9 +4,9 @@
 //! Both are versioned by their first byte. A number is a LEB128 varint; a string is its
 //! length in bytes as a number, then its UTF-8 bytes.
 //!
-//! An entry: the byte 1; the number of files not covered; for each, its path and its why,
+//! An entry: the byte 2; the number of files not covered; for each, its path and its why,
 //! two strings, in the order recorded; then the bytes of [`Positions::encode`], to the
-//! end.
+//! end. The byte was 1 before the positions held definitions and implementations.
 //!
 //! A failure: the byte 1; the byte of its kind (1 the indexer failed, 2 it took longer
 //! than its budget, 3 it named a sixth file, 4 it named what is not a file of the
@@ -19,7 +19,7 @@ use std::time::Duration;
 use crate::{NotCovered, Positions, Unavailable};
 
 /// The first byte of an entry.
-const ENTRY: u8 = 1;
+const ENTRY: u8 = 2;
 /// The first byte of a failure.
 const FAILURE: u8 = 1;
 
@@ -256,6 +256,8 @@ mod tests {
             positions: Positions {
                 files: Vec::new(),
                 off_leaf: 300,
+                definitions: Vec::new(),
+                implements: Vec::new(),
             },
         }
     }
@@ -275,6 +277,47 @@ mod tests {
         assert_eq!(Remembered::decode(&remembered().encode()), Ok(remembered()));
     }
 
+    /// An entry with definitions and implementations reads back as it was written.
+    #[test]
+    fn an_entry_reads_what_it_wrote() {
+        use crate::{FilePositions, Implements, NameAt, Place, What};
+        let place = |path: &str, range| Place {
+            path: path.to_string(),
+            range,
+        };
+        let mut full = entry();
+        full.positions.definitions = vec![FilePositions {
+            path: "a.py".to_string(),
+            names: vec![
+                NameAt {
+                    range: 4..9,
+                    what: What::Defined(vec![place("a.py", 4..9)]),
+                },
+                NameAt {
+                    range: 12..13,
+                    what: What::Local(2),
+                },
+            ],
+        }];
+        full.positions.implements = vec![
+            Implements {
+                from: vec![place("a.py", 4..9), place("b.py", 0..5)],
+                to: What::Defined(vec![place("a.py", 30..33)]),
+            },
+            Implements {
+                from: vec![place("b.py", 7..9)],
+                to: What::Outside("builtins BaseException#with_traceback().".to_string()),
+            },
+        ];
+        let bytes = full.encode();
+        assert_eq!(Entry::decode(&bytes), Ok(full));
+        for end in 0..bytes.len() {
+            assert!(Entry::decode(&bytes[..end]).is_err(), "cut at {end}");
+        }
+        // An entry of the encoding before this one is not read.
+        assert!(Entry::decode(&[1, 0, 2, 0, 0, 0]).is_err());
+    }
+
     /// What the store holds for a key is an entry; the positions in it are read with
     /// `stored_positions`, and the bare positions are not an entry.
     #[test]
@@ -290,6 +333,8 @@ mod tests {
                 }],
             }],
             off_leaf: 3,
+            definitions: Vec::new(),
+            implements: Vec::new(),
         };
         let entry = Entry {
             not_covered: vec![

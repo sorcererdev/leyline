@@ -1,5 +1,6 @@
 //! The `leyline` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
-//! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `doctor` and `setup`.
+//! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `rename`, `doctor` and
+//! `setup`.
 
 mod answer;
 mod defs;
@@ -11,6 +12,7 @@ mod history_questions;
 mod index;
 mod lineage;
 mod question;
+mod rename;
 mod render;
 mod setup;
 mod show;
@@ -242,6 +244,20 @@ enum Command {
         /// The revision to read.
         #[arg(long, default_value = "HEAD")]
         at: String,
+        /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rename a definition and every reference to it that the index settled, in the
+    /// working folder, and list what was not updated.
+    Rename {
+        /// An address or a name.
+        target: String,
+        /// The new name.
+        new: String,
+        /// Say what would be edited, and write nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// Write JSON.
         #[arg(long)]
         json: bool,
@@ -619,8 +635,9 @@ fn load(cli: &Cli, rev: &str, with_lineages: bool) -> Result<Indexed, Failure> {
     })
 }
 
-fn run(cli: Cli) -> Result<String, Failure> {
-    match &cli.command {
+/// The command's output and its exit status.
+fn run(cli: Cli) -> Result<(String, u8), Failure> {
+    let out = match &cli.command {
         // Before anything looks for a repository: `setup` runs anywhere.
         Command::Setup => setup::run(),
         Command::Defs { path, at, json } => {
@@ -722,25 +739,32 @@ fn run(cli: Cli) -> Result<String, Failure> {
         Command::Copies { target, at, json } => {
             history_questions::copies(&mut Env::new(&cli)?, target, at, *json)
         }
+        Command::Rename {
+            target,
+            new,
+            dry_run,
+            json,
+        } => return rename::run(&Env::new(&cli)?, target, new, *dry_run, *json),
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&cli))?;
             doctor::run(&repo, &store_path(&cli, &repo), *json)
         }
-    }
+    };
+    out.map(|out| (out, 0))
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
-        Ok(out) => {
+        Ok((out, code)) => {
             let mut stdout = std::io::stdout().lock();
             match stdout
                 .write_all(out.as_bytes())
                 .and_then(|()| stdout.flush())
             {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(()) => ExitCode::from(code),
                 // A reader that stops early (`| head -1`) is not an error worth a message.
-                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::from(code),
                 Err(e) => {
                     eprintln!(
                         "{}",

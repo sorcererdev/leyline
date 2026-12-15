@@ -9,8 +9,24 @@ use sorcerer_leyline_lang::{ImportStatement, ParsedFile, container, own_name};
 use crate::graph::{AliasPairs, DefId, Targets, without_ordinal};
 use crate::modules::{Imports, Named};
 use crate::positions::{NameAt, What};
+use crate::tree::TreeDeps;
+
+/// The definitions the top level of `deps.files[file]` binds `text` to: a member of its
+/// own, a name it imports, or a name a star import brings; the last binding of the text
+/// decides, as it does when the graph resolves a star re-export. Empty when it binds none
+/// or the engine cannot tell.
+pub fn top_level_binding(deps: &TreeDeps, file: usize, text: &str) -> Vec<DefId> {
+    let Some((path, _)) = deps.files.get(file) else {
+        return Vec::new();
+    };
+    match deps.graph.id(path) {
+        Some(module) => deps.graph.exports.lookup_fresh(module, text.as_bytes()),
+        None => Vec::new(),
+    }
+}
 
 /// The last binding of a name at a module's top level other than a star import.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Bound {
     /// Definitions that are direct members of the module.
     Defined,
@@ -20,19 +36,23 @@ enum Bound {
 }
 
 /// The top level of one module, as the lookup reads it.
-struct Shell<'a> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Shell {
     /// For each name, its last binding other than a star import, and where that
     /// binding starts in the file.
-    bound: BTreeMap<&'a [u8], (usize, Bound)>,
+    bound: BTreeMap<Vec<u8>, (usize, Bound)>,
     /// The direct members of the module by own name without ordinal.
-    members: BTreeMap<&'a [u8], BTreeSet<DefId>>,
+    members: BTreeMap<Vec<u8>, BTreeSet<DefId>>,
     /// The star imports of the top level whose module is known, in source order: where
     /// each starts, and its module.
     stars: Vec<(usize, DefId)>,
     /// The texts of the names of the file's import statements other than star imports,
     /// wherever they are.
-    imported: BTreeSet<&'a [u8]>,
+    imported: BTreeSet<Vec<u8>>,
 }
+
+/// The answers of lookups already made, by module and text.
+type Memo = BTreeMap<(DefId, Vec<u8>), Vec<DefId>>;
 
 /// One module whose lookup of a name is under way: the modules of the star imports it
 /// still has to ask, the next first, and its answer if none of them has one.
@@ -61,12 +81,24 @@ struct Frame {
 /// lookup. Every other module answers alike wherever it is asked, since no module above
 /// it on the stack can be reached from it, and a finished module it reaches had no
 /// answer to give.
-pub(crate) struct Exports<'a> {
-    shells: BTreeMap<DefId, Shell<'a>>,
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Exports {
+    shells: BTreeMap<DefId, Shell>,
     /// The modules on a cycle of star imports.
     cyclic: BTreeSet<DefId>,
-    memo: BTreeMap<(DefId, &'a [u8]), Vec<DefId>>,
+    /// Takes no part in equality: a lookup gives the same answer with or without it.
+    memo: Memo,
 }
+
+/// Two are equal when their top levels and their cycles are: the answers remembered
+/// are not compared, so a graph asked a lookup equals its copy that was not.
+impl PartialEq for Exports {
+    fn eq(&self, other: &Exports) -> bool {
+        self.shells == other.shells && self.cyclic == other.cyclic
+    }
+}
+
+impl Eq for Exports {}
 
 /// One file's top level, as [`Exports::add`] reads it.
 pub(crate) struct ModuleFile<'f, 'a> {
@@ -85,8 +117,8 @@ pub(crate) struct ModuleFile<'f, 'a> {
     pub aliases: &'f AliasPairs<'a>,
 }
 
-impl<'a> Exports<'a> {
-    pub(crate) fn new() -> Exports<'a> {
+impl Exports {
+    pub(crate) fn new() -> Exports {
         Exports {
             shells: BTreeMap::new(),
             cyclic: BTreeSet::new(),
@@ -96,7 +128,7 @@ impl<'a> Exports<'a> {
 
     /// Adds the top level of one file; [`Exports::seal`] is called once every file is
     /// added, before the first lookup.
-    pub(crate) fn add(&mut self, file: ModuleFile<'_, 'a>, targets: &Targets) {
+    pub(crate) fn add(&mut self, file: ModuleFile<'_, '_>, targets: &Targets) {
         let source = file.parsed.source();
         let defs = &file.parsed.defs().defs;
         let mut shell = Shell {
@@ -106,15 +138,15 @@ impl<'a> Exports<'a> {
             imported: BTreeSet::new(),
         };
         // Every binding, by where it starts, so that the last one of a name is kept.
-        let mut bindings: Vec<(usize, &'a [u8], Bound)> = Vec::new();
+        let mut bindings: Vec<(usize, Vec<u8>, Bound)> = Vec::new();
         for (i, def) in defs.iter().enumerate().skip(1) {
             if container(defs, i) != Some(0) {
                 continue;
             }
-            let name = without_ordinal(own_name(defs, i)).as_bytes();
+            let name = without_ordinal(own_name(defs, i)).as_bytes().to_vec();
             shell
                 .members
-                .entry(name)
+                .entry(name.clone())
                 .or_default()
                 .insert(file.module + i as DefId);
             bindings.push((def.start_byte as usize, name, Bound::Defined));
@@ -130,7 +162,7 @@ impl<'a> Exports<'a> {
             }
             for leaf in &statement.names {
                 let text = &source[leaf.clone()];
-                shell.imported.insert(text);
+                shell.imported.insert(text.to_vec());
                 if statement.owner != 0 {
                     continue;
                 }
@@ -150,7 +182,7 @@ impl<'a> Exports<'a> {
                     },
                     _ => BTreeSet::new(),
                 };
-                bindings.push((statement.range.start, text, Bound::Imported(found)));
+                bindings.push((statement.range.start, text.to_vec(), Bound::Imported(found)));
             }
         }
         bindings.sort_by_key(|&(start, _, _)| start);
@@ -167,8 +199,27 @@ impl<'a> Exports<'a> {
 
     /// `exports(module, text)`: the definitions `text` means in `module`, by id; empty
     /// when it means none, or when `module` is not the module of a file given.
-    pub(crate) fn lookup(&mut self, module: DefId, text: &'a [u8]) -> Vec<DefId> {
-        if let Some(answer) = self.memo.get(&(module, text)) {
+    pub(crate) fn lookup(&mut self, module: DefId, text: &[u8]) -> Vec<DefId> {
+        let mut memo = std::mem::take(&mut self.memo);
+        let answer = self.lookup_in(&mut memo, module, text);
+        self.memo = memo;
+        answer
+    }
+
+    /// [`Exports::lookup`] with no answer remembered before it: the answer a lookup
+    /// gives is the same with or without what was remembered, so this needs no `&mut`.
+    pub(crate) fn lookup_fresh(&self, module: DefId, text: &[u8]) -> Vec<DefId> {
+        self.lookup_in(&mut Memo::new(), module, text)
+    }
+
+    /// Forgets the answers remembered, which leaves the top levels only.
+    pub(crate) fn forget(&mut self) {
+        self.memo.clear();
+    }
+
+    /// The one walk of a lookup, over the answers in `memo`.
+    fn lookup_in(&self, memo: &mut Memo, module: DefId, text: &[u8]) -> Vec<DefId> {
+        if let Some(answer) = memo.get(&(module, text.to_vec())) {
             return answer.clone();
         }
         let mut stack = vec![self.frame(module, text)];
@@ -189,7 +240,7 @@ impl<'a> Exports<'a> {
                 if entered.contains(&n) {
                     continue;
                 }
-                match self.memo.get(&(n, text)) {
+                match memo.get(&(n, text.to_vec())) {
                     Some(r) if !self.cyclic.contains(&n) => {
                         if !r.is_empty() {
                             answer = Some(r.clone());
@@ -207,7 +258,7 @@ impl<'a> Exports<'a> {
             let answer = answer.unwrap_or_default();
             let done = stack.pop().expect("the top");
             if stack.is_empty() || !self.cyclic.contains(&done.module) {
-                self.memo.insert((done.module, text), answer.clone());
+                memo.insert((done.module, text.to_vec()), answer.clone());
             }
             if stack.is_empty() {
                 return answer;
@@ -226,7 +277,7 @@ impl<'a> Exports<'a> {
     pub(crate) fn through_stars(
         &mut self,
         module: DefId,
-        text: &'a [u8],
+        text: &[u8],
         is_module: impl Fn(DefId) -> bool,
     ) -> Option<Vec<DefId>> {
         let shell = self.shells.get(&module)?;
@@ -425,4 +476,33 @@ fn on_cycles(shells: &BTreeMap<DefId, Shell>) -> BTreeSet<DefId> {
         }
     }
     cyclic
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Graph;
+
+    #[test]
+    fn a_graph_whose_answers_are_remembered_equals_its_fresh_copy() {
+        let fresh = Graph::default();
+        let mut asked = fresh.clone();
+        assert_eq!(asked.exports.lookup(0, b"f"), Vec::<u32>::new());
+        assert!(!asked.exports.memo.is_empty());
+        assert_eq!(asked, fresh);
+        // What the graph is still takes part: the top levels and the cycles.
+        let mut cyclic = fresh.clone();
+        cyclic.exports.cyclic.insert(0);
+        assert_ne!(cyclic, fresh);
+        let mut shelled = fresh.clone();
+        shelled.exports.shells.insert(
+            0,
+            super::Shell {
+                bound: Default::default(),
+                members: Default::default(),
+                stars: Vec::new(),
+                imported: Default::default(),
+            },
+        );
+        assert_ne!(shelled, fresh);
+    }
 }

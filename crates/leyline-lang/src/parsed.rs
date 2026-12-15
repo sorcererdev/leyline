@@ -5,7 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use tree_sitter::{Node, Tree};
+use std::cell::Cell;
+use std::ops::ControlFlow;
+
+use tree_sitter::{
+    Node, QueryCursor, QueryCursorOptions, QueryCursorState, StreamingIterator, Tree,
+};
 
 use crate::budget::{Budget, Meter, OverBudget};
 use crate::extract::{DefNodes, FileDefs, extract, fill_trees, parse};
@@ -372,6 +377,66 @@ impl<'s> ParsedFile<'s> {
             stack.extend(children.into_iter().rev());
         }
         Ok(groups)
+    }
+
+    /// The byte range of the text of each node that `query` captures as `capture`, in
+    /// source order. `query` is a tree-sitter query of the file's grammar: one that does
+    /// not compile for it is a bug of whoever wrote it, and a panic, never an empty
+    /// answer ([`Language::check_query`] tells beforehand).
+    pub fn captured(&self, query: &str, capture: &str) -> Result<Vec<Range<usize>>, OverBudget> {
+        let mut found = self.captures(query, &[capture])?;
+        Ok(found.remove(0))
+    }
+
+    /// For each of `captures`, in that order, what [`ParsedFile::captured`] gives for it,
+    /// from one run of `query` over the file. The query is compiled once for the
+    /// language, not once per file or per call ([`Language::query`]).
+    pub fn captures(
+        &self,
+        query: &str,
+        captures: &[&str],
+    ) -> Result<Vec<Vec<Range<usize>>>, OverBudget> {
+        let query = self.lang.query(query);
+        let budget = self.budget.restarted();
+        Meter::new(budget).check()?;
+        let halted = Cell::new(false);
+        let mut progress = |_: &QueryCursorState| {
+            if budget.exceeded() {
+                halted.set(true);
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let options = QueryCursorOptions::new().progress_callback(&mut progress);
+        let mut cursor = QueryCursor::new();
+        let mut matches =
+            cursor.matches_with_options(&query, self.tree.root_node(), self.source, options);
+        // For each capture of the query, which of `captures` it is, if any.
+        let wanted: Vec<Option<usize>> = query
+            .capture_names()
+            .iter()
+            .map(|name| captures.iter().position(|c| c == name))
+            .collect();
+        let mut found = vec![Vec::new(); captures.len()];
+        while let Some(m) = matches.next() {
+            if halted.get() {
+                break;
+            }
+            for c in m.captures() {
+                if let Some(i) = wanted[c.index as usize] {
+                    found[i].push(c.node.byte_range());
+                }
+            }
+        }
+        if halted.get() || budget.exceeded() {
+            return Err(OverBudget);
+        }
+        for ranges in &mut found {
+            ranges.sort_by_key(|r| (r.start, r.end));
+            ranges.dedup();
+        }
+        Ok(found)
     }
 
     /// Every node of the file of a kind in `shape.binds`, in source order, whichever

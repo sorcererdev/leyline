@@ -109,10 +109,13 @@ about a tree (design 8.6), and one thing derived from it: the table of names.
 Its first table, `positions`, has a row for each tree indexed under each language,
 encoded as bytes behind a version byte: the files of the tree the indexer was not shown,
 each with its line of why, in the order recorded; then, for each file the index has a
-document for, each name's byte range and what the index says it is. The key of a row is
+document for, each name's byte range and what the index says it is; then the same for
+each occurrence that defines its symbol; then each implementation the index marks (the
+symbol defined at these places implements that one, defined in the tree or outside it),
+sorted. The row's version byte is 2. The key of a row is
 the commit's root tree id, the language, the indexer's name and the version it gives, the
 mode it was run in (`isolated`), and the fingerprint of the language's `deps.toml` hashed
-with the version of what the engine computes from an index (`POSITIONS_VERSION`, now 2)
+with the version of what the engine computes from an index (`POSITIONS_VERSION`, now 3)
 and with the files left out by request, when there are any: the files of the ignore set
 and those a `diff` asks to leave out (below), as two lists, each sorted. With none left
 out, the key is what it was before. Two commits with the same tree share a row when they

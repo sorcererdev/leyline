@@ -91,6 +91,33 @@ fn finish(mut cmd: Command, store: &Path, r: &TestRepo, args: &[&str], code: i32
     }
 }
 
+/// [`run_in_env`] expecting no particular code: the output, and the code the binary
+/// exited with.
+pub fn run_in_env_any(
+    store: &Path,
+    r: &TestRepo,
+    args: &[&str],
+    env: &[(&str, OsString)],
+) -> (Out, i32) {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = leyline(home.path());
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    cmd.arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(store)
+        .args(args);
+    let out = cmd.output().unwrap();
+    let code = out.status.code().expect("the binary exits with a code");
+    let out = Out {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    };
+    (out, code)
+}
+
 /// `leyline -C <repo> <args>` with the store where it goes by default, in the
 /// repository's git directory, and these variables after `LEYLINE_SCIP_PYTHON` set to
 /// [`NO_INDEXER`] and `LEYLINE_HOME` to an empty folder of this run's own, expecting
@@ -183,6 +210,19 @@ impl History {
     pub fn fake(&self, key: &str, index: Vec<u8>) -> &Self {
         sorcerer_leyline_testkit::fake_indexer(self.tools(), &[(key, index)]);
         self.write(".fake-index.pyi", format!("{key}\n"))
+    }
+
+    /// Gives the fake indexer `index` under `key` for the tree of a commit with edits
+    /// laid over it, and writes `.fake-index-edited.pyi` naming it, so that the next
+    /// commit's tree, edited, is indexed with it; the commit's own run still gives what
+    /// [`History::fake`] named.
+    #[cfg(unix)]
+    pub fn fake_edited(&self, key: &str, index: Vec<u8>) -> &Self {
+        sorcerer_leyline_testkit::fake_indexer(self.tools(), &[(key, index)]);
+        self.write(
+            sorcerer_leyline_testkit::EDITED_INDEX_FILE,
+            format!("{key}\n"),
+        )
     }
 
     /// The child's variables that make the fake indexer the one found.

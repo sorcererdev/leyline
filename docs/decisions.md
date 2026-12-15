@@ -342,6 +342,34 @@ the engine's code did not change.
   a quarter of a second more than HEAD.
 - The result: `docs/plans/2026-12-11-working-folder-outcome.md`.
 
+## After the structural rename, 14 December 2026
+
+- **`leyline rename TARGET NEW` renames one definition and what refers to it, or does
+  nothing.** It is the engine's first command that writes in the working folder.
+  `docs/design/2026-12-11-structural-rename.md`.
+- **Edits come from HEAD's index and from the names the engine itself settled on the
+  target**, and the second check compares what the engine concludes as well as what
+  the index says (both approved by the owner on 14 December, in the build).
+- **A rename that passes both checks can still break the code.** On httpx, seven of 56
+  written renames failed its tests: four where the program reads a class's own name as
+  text while it runs, three at places the first list named. None ended with the three
+  lists empty, and all 23 that did passed the tests. The design's bar 1 is not met as
+  worded; its wording is the owner's. The documents tell the user to run the tests.
+- **A method of the old name outside the family is listed, not refused.** The indexer
+  gives a call on a value of several unrelated classes to one of them. Refusing would
+  stop 45% of httpx's methods.
+- **What cannot be renamed today:** a class whose name is inside a string the type
+  checker reads (httpx's `Client`); a method that a class defined inside a function
+  overrides; a method that implements one of the standard library's or of an installed
+  package's.
+- **Measured:** on four histories every event is the same before and after. On httpx
+  the two checks take about 5 s, on Django 5.1 about 70 s, nearly all of it the
+  indexer; the command's own time on Django is about 15 s.
+- **The kinds a rename takes are language data.** Adding them changed the key of every
+  cached Python index, so a stored repository is indexed again on its next dependency
+  question.
+- The result: `docs/plans/2026-12-14-structural-rename-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

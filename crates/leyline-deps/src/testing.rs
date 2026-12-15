@@ -6,11 +6,11 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use protobuf::Message;
-use sorcerer_leyline_lang::{Budget, Language, address, parse_address, parse_file};
+use sorcerer_leyline_lang::{Budget, Language, address, for_path, parse_address, parse_file};
 
 use crate::Positions;
 use crate::entry::Entry;
-use crate::index::{Document, Index, Occurrence};
+use crate::index::{Document, Index, Occurrence, Relation};
 
 /// The positions in what the dependency store holds for a key. That is an entry: a
 /// header of the files not covered, then the positions' bytes. An error is the entry's
@@ -28,6 +28,8 @@ pub struct FakeIndex {
     files: Vec<FakeFile>,
     /// How many symbols [`FakeIndex::other`] has made.
     others: u32,
+    /// The implementations [`FakeIndex::implements`] and the like have added.
+    relations: Vec<Relation>,
 }
 
 struct FakeFile {
@@ -100,7 +102,11 @@ impl FakeIndex {
                 }
             })
             .collect();
-        FakeIndex { files, others: 0 }
+        FakeIndex {
+            files,
+            others: 0,
+            relations: Vec::new(),
+        }
     }
 
     /// `at` refers to the definition or module at `to_address`.
@@ -171,6 +177,154 @@ impl FakeIndex {
             .with(at, symbol, false)
     }
 
+    /// A defining occurrence at `at` of the symbol of the definition or module at
+    /// `address`, which is no definition's own name.
+    pub fn define(self, at: At, address: &str) -> Self {
+        self.with(at, symbol(address), true)
+    }
+
+    /// The definition at `address` implements the one at `of`; both are addresses of the
+    /// tree.
+    pub fn implements(mut self, address: &str, of: &str) -> Self {
+        self.relations.push(Relation {
+            symbol: symbol(address),
+            of: symbol(of),
+        });
+        self
+    }
+
+    /// The definition at `address` implements a symbol of the package `elsewhere`, with
+    /// these descriptors.
+    pub fn implements_outside(mut self, address: &str, descriptors: &str) -> Self {
+        self.relations.push(Relation {
+            symbol: symbol(address),
+            of: format!("{ELSEWHERE} {descriptors}"),
+        });
+        self
+    }
+
+    /// No occurrence at `at` any more, whatever its symbol.
+    pub fn without(mut self, at: At) -> Self {
+        let At(path, text, n) = at;
+        let file = self
+            .files
+            .iter_mut()
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("no file {path}"));
+        let range = file
+            .leaves
+            .iter()
+            .filter(|r| &file.text[(*r).clone()] == text)
+            .nth(n.checked_sub(1).expect("leaves are counted from 1"))
+            .unwrap_or_else(|| panic!("no leaf {text} #{n} in {path}"))
+            .clone();
+        let text = file.text.clone();
+        file.occurrences
+            .retain(|o| byte_range_of(&text, o) != Some(range.clone()));
+        self
+    }
+
+    /// This index carried through renaming the definitions at `addresses` to `new`, as
+    /// an indexer would write it for the files so edited: in each file of a language
+    /// the engine reads, each identifier leaf spelled as their own name (the last part
+    /// of the first address) that an occurrence of their symbols covers, whole or within
+    /// a longer range, is written `new`, and every occurrence after it moves with it.
+    /// The symbols stay as they were. A name the index has no occurrence of theirs over,
+    /// such as an export entry, is not rewritten, so an occurrence after one on its line
+    /// is not moved; [`FakeIndex::renamed_with`] names such leaves.
+    pub fn renamed(&self, addresses: &[&str], new: &str) -> FakeIndex {
+        self.renamed_with(addresses, new, &[])
+    }
+
+    /// [`FakeIndex::renamed`], with the leaves `also` rewritten too: names the engine
+    /// settles on the renamed definitions where the index does not.
+    pub fn renamed_with(&self, addresses: &[&str], new: &str, also: &[At]) -> FakeIndex {
+        let symbols: BTreeSet<String> = addresses.iter().map(|a| symbol(a)).collect();
+        let old = addresses.first().map_or(String::new(), |a| {
+            let (_, name) = parse_address(a);
+            let last = name.rsplit('.').next().unwrap_or(name);
+            last.rsplit_once('#')
+                .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+                .map_or(last, |(part, _)| part)
+                .to_string()
+        });
+        let files = self
+            .files
+            .iter()
+            .map(|f| {
+                let read = for_path(&f.path).is_some();
+                let more: Vec<Range<usize>> = also
+                    .iter()
+                    .filter(|At(path, _, _)| *path == f.path)
+                    .map(|&At(_, text, n)| {
+                        f.leaves
+                            .iter()
+                            .filter(|r| &f.text[(*r).clone()] == text)
+                            .nth(n.checked_sub(1).expect("leaves are counted from 1"))
+                            .unwrap_or_else(|| panic!("no leaf {text} #{n} in {}", f.path))
+                            .clone()
+                    })
+                    .collect();
+                let covers: Vec<Range<usize>> = f
+                    .occurrences
+                    .iter()
+                    .filter(|o| symbols.contains(&o.symbol))
+                    .filter_map(|o| byte_range_of(&f.text, o))
+                    .collect();
+                let edited: Vec<Range<usize>> = f
+                    .leaves
+                    .iter()
+                    .filter(|r| read && f.text[(*r).clone()] == old)
+                    .filter(|r| {
+                        more.contains(r)
+                            || covers.iter().any(|c| c.start <= r.start && r.end <= c.end)
+                    })
+                    .cloned()
+                    .collect();
+                let carry = |byte: usize| {
+                    let before = edited.iter().filter(|r| r.end <= byte).count();
+                    (byte + before * new.len()) - before * old.len()
+                };
+                let mut text = String::new();
+                let mut from = 0;
+                for r in &edited {
+                    text.push_str(&f.text[from..r.start]);
+                    text.push_str(new);
+                    from = r.end;
+                }
+                text.push_str(&f.text[from..]);
+                let occurrences = f
+                    .occurrences
+                    .iter()
+                    .map(|o| match byte_range_of(&f.text, o) {
+                        Some(r) => occurrence(
+                            &text,
+                            carry(r.start)..carry(r.end),
+                            o.symbol.clone(),
+                            o.definition,
+                        ),
+                        None => o.clone(),
+                    })
+                    .collect();
+                FakeFile {
+                    path: f.path.clone(),
+                    leaves: f
+                        .leaves
+                        .iter()
+                        .map(|r| carry(r.start)..carry(r.end))
+                        .collect(),
+                    text,
+                    occurrences,
+                }
+            })
+            .collect();
+        FakeIndex {
+            files,
+            others: self.others,
+            relations: self.relations.clone(),
+        }
+    }
+
     pub fn index(&self) -> Index {
         Index {
             tool: "fake".to_string(),
@@ -183,6 +337,7 @@ impl FakeIndex {
                     occurrences: f.occurrences.clone(),
                 })
                 .collect(),
+            relations: self.relations.clone(),
             multi_line: 0,
         }
     }
@@ -211,6 +366,15 @@ impl FakeIndex {
                 document.occurrences.push(occurrence);
             }
             scip.documents.push(document);
+        }
+        for r in index.relations {
+            let mut info = scip::types::SymbolInformation::new();
+            info.symbol = r.symbol;
+            let mut relationship = scip::types::Relationship::new();
+            relationship.symbol = r.of;
+            relationship.is_implementation = true;
+            info.relationships.push(relationship);
+            scip.external_symbols.push(info);
         }
         scip.write_to_bytes()
             .unwrap_or_else(|e| unreachable!("an index in memory is written: {e}"))
@@ -270,6 +434,29 @@ fn module_symbol(path: &str) -> String {
 /// package and version).
 fn named_module_symbol(package: &str, name: &str) -> String {
     format!("{package} `{name}`{MODULE}")
+}
+
+/// The bytes of `text` an occurrence of it covers, its columns being UTF-16 code units;
+/// None when its line or a column is not there.
+fn byte_range_of(text: &str, o: &Occurrence) -> Option<Range<usize>> {
+    let line_start = if o.line == 0 {
+        0
+    } else {
+        text.match_indices('\n').nth(o.line as usize - 1)?.0 + 1
+    };
+    let line = &text[line_start..];
+    let line = &line[..line.find('\n').unwrap_or(line.len())];
+    let byte = |column: u32| {
+        let mut units = 0;
+        for (i, c) in line.char_indices() {
+            if units == column {
+                return Some(line_start + i);
+            }
+            units += c.len_utf16() as u32;
+        }
+        (units == column).then_some(line_start + line.len())
+    };
+    Some(byte(o.start)?..byte(o.end)?)
 }
 
 /// An occurrence at the bytes `range` of `text`, within one line.

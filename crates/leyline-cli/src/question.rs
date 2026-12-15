@@ -25,6 +25,7 @@ use crate::render::{NotCoveredJson, clean, json};
 use crate::show::{by_address_or_name, not_one};
 use crate::{Env, Failure, WORKTREE};
 use folder::{View, Worktree, aliases, find_in_folder, leave_out_removed};
+pub(crate) use folder::{whole_word, whole_words};
 
 /// The note of `users` of an implied member.
 const IMPLIED_USERS: &str = "implied lists the definitions that write the name of the target's \
@@ -71,19 +72,19 @@ pub enum Question<'a> {
 }
 
 /// The table of names of each language with an indexer and a file at the revision.
-struct Tables {
-    tables: Vec<Places>,
+pub(crate) struct Tables {
+    pub(crate) tables: Vec<Places>,
     /// The language of each table.
-    languages: Vec<&'static str>,
+    pub(crate) languages: Vec<&'static str>,
     /// Whether a language with no indexer has a file at the revision.
     without_indexer: bool,
 }
 
 /// A definition of one of the tables: the table, and its id there.
 #[derive(Clone, Copy)]
-struct Found {
-    table: usize,
-    def: DefId,
+pub(crate) struct Found {
+    pub(crate) table: usize,
+    pub(crate) def: DefId,
 }
 
 /// A target as the question names it.
@@ -188,7 +189,12 @@ fn answer_question(
 /// The table of each language with an indexer and a file at `commit`, the indexer run
 /// when nothing is stored. The first that cannot be had fails the command, naming
 /// `revision`.
-fn tables(env: &Env, commit: &CommitId, revision: &str, asked: &Asked) -> Result<Tables, Failure> {
+pub(crate) fn tables(
+    env: &Env,
+    commit: &CommitId,
+    revision: &str,
+    asked: &Asked,
+) -> Result<Tables, Failure> {
     let args = DepsArgs {
         run: true,
         budget_seconds: asked.indexer_budget,
@@ -250,7 +256,22 @@ fn distinct<T: Copy>(found: impl Iterator<Item = (T, String)>) -> Vec<(T, String
 /// by its first two tiers among the definitions of every table. None or several: exit
 /// code 2, with `show`'s messages, or, for one `show` would find in a language with no
 /// indexer, a message that says so.
-fn find(env: &Env, commit: &CommitId, tables: &Tables, target: &str) -> Result<Found, Failure> {
+pub(crate) fn find(
+    env: &Env,
+    commit: &CommitId,
+    tables: &Tables,
+    target: &str,
+) -> Result<Found, Failure> {
+    find_with(tables, target, &|| without_indexer(env, commit, target))
+}
+
+/// [`find`], `none` giving the failure of a `target` that no table holds when a
+/// language with no indexer has a file.
+pub(crate) fn find_with(
+    tables: &Tables,
+    target: &str,
+    none: &dyn Fn() -> Failure,
+) -> Result<Found, Failure> {
     let all: Vec<Found> = tables
         .tables
         .iter()
@@ -270,7 +291,7 @@ fn find(env: &Env, commit: &CommitId, tables: &Tables, target: &str) -> Result<F
     );
     match found.as_slice() {
         [(one, _)] => Ok(*one),
-        [] if tables.without_indexer => Err(without_indexer(env, commit, target)),
+        [] if tables.without_indexer => Err(none()),
         many => Err(not_one(
             target,
             &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
@@ -304,7 +325,7 @@ fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
 
 /// The failure of a `target` that no table holds, of `defs`, the addresses and names of
 /// the definitions of the languages with no indexer.
-fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failure {
+pub(crate) fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failure {
     let pairs = defs.iter().map(|(a, n)| (a.as_str(), *n));
     let found = distinct(
         by_address_or_name(pairs, target)

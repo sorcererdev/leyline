@@ -49,6 +49,86 @@ module_field = "module_name"
 name_field = "name"
 # Members a class has without defining them, called through the class (design 8.4).
 implied_members = ["__init__", "__new__"]
+# Names the language itself calls: a name that starts with the prefix and ends with the
+# suffix. No definition is renamed to one, and none is renamed from one.
+called = { prefix = "__", suffix = "__" }
+# A query whose capture `entry` is the content of each string that is an element of a
+# list or tuple assigned, or added with `+=`, to `__all__` by a statement at the top of
+# the module: the entries of its export list. A list built any other way (`__all__ +
+# other`, `.append`) is not read. A string is an entry only when its whole content is one
+# plain piece: a prefix (f, b, r, u), an escape, an interpolation and two adjacent
+# literals each make it no entry, so that no entry is ever part of a string.
+exports = '''
+(module
+  (expression_statement
+    (assignment
+      left: (identifier) @list
+      right: (list
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
+
+(module
+  (expression_statement
+    (assignment
+      left: (identifier) @list
+      right: (tuple
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
+
+(module
+  (expression_statement
+    (augmented_assignment
+      left: (identifier) @list
+      right: (list
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
+
+(module
+  (expression_statement
+    (augmented_assignment
+      left: (identifier) @list
+      right: (tuple
+        (string . (string_start) @open . (string_content) @entry . (string_end))))
+  )
+  (#eq? @list "__all__")
+  (#match? @open "^[\"']")
+  (#not-match? @entry "\\\\"))
+'''
+
+# A query of the bases each class names (structural rename design, decision 3). Its
+# capture `base` is each element of the list of bases of a class; one also captured
+# `not_base` is no base: a keyword argument (`metaclass=M`), a `**` argument, a comment.
+# Its capture `name` is the name a base designates: the base itself when it is a name,
+# the last name of a dotted path (`Base` in `mod.Base`), and the same of what a
+# subscript subscripts (`Generic` in `Generic[T]`). A base with no such name (a call, a
+# `*` argument) is a base the index cannot settle. Optional: a language that gives none
+# has no method a rename takes.
+bases = '''
+(class_definition
+  superclasses: (argument_list (_) @base))
+
+(class_definition
+  superclasses: (argument_list
+    [(keyword_argument) (dictionary_splat) (comment)] @not_base))
+
+(class_definition
+  superclasses: (argument_list
+    [
+      (identifier) @name
+      (attribute attribute: (identifier) @name)
+      (subscript value: (identifier) @name)
+      (subscript value: (attribute attribute: (identifier) @name))
+    ]))
+'''
 
 # Programs the indexer runs by name, found like the indexer. The program's
 # `#!/usr/bin/env node` line finds `node` on the child's PATH, which holds nothing else:
@@ -86,3 +166,13 @@ skip = "^\\s*at .*:\\d+:\\d+\\)?$"
 symbol_suffix = "/__init__:"
 separator = "."
 files = ["{name}/__init__.py", "{name}.py", "{name}/__init__.pyi", "{name}.pyi"]
+
+# The kinds of definition a rename takes, as the tags name them (structural rename
+# design, decision 1), and the two kinds a method can have: `method`, its kind when the
+# tags give it one of its own, and `function`, the kind of a definition that is a method
+# when its container is of a container kind (`containers` of `language.toml`). Optional:
+# a language that gives none has no definition a rename takes.
+[rename]
+kinds = ["function", "class", "constant", "method"]
+method = "method"
+function = "function"
