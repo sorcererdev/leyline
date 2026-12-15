@@ -191,8 +191,9 @@ fn affected(w: &Worktree, places: &Places, d: DefId, direct: bool) -> Option<Aff
 /// members of [`members_not_spoken_for`]: those that count as edited and are not in
 /// `starting`; and, for each definition the folder added with an own name, each
 /// definition of its language's table at HEAD that writes that name, whatever the name
-/// was settled on, when it is not in `starting`. A name that binds and a local name are
-/// left out. Only those in a file of a language whose table was had are kept.
+/// was settled on, when it is not in `starting`. A name that binds is left out, and a
+/// local name is taken only by a definition added in its writer's file. Only those in a
+/// file of a language whose table was had are kept.
 fn cannot_speak_for(
     w: &Worktree,
     tables: &Tables,
@@ -205,10 +206,11 @@ fn cannot_speak_for(
         .filter(|here| !starting.contains(here.as_str()))
         .cloned()
         .collect();
-    // The own names of the definitions added, by the table of their language.
-    let mut taken: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    // The own names of the definitions added, by the table of their language, each with
+    // the folder's files of the definitions added under it.
+    let mut taken: BTreeMap<usize, BTreeMap<String, BTreeSet<&str>>> = BTreeMap::new();
     for added in &diff.added {
-        let (Some((_, file, _)), Some(own)) = (w.def(added), w.own_name(added)) else {
+        let (Some((path, file, _)), Some(own)) = (w.def(added), w.own_name(added)) else {
             continue;
         };
         let table = tables
@@ -218,23 +220,38 @@ fn cannot_speak_for(
         if let Some(table) = table
             && !own.is_empty()
         {
-            taken.entry(table).or_default().insert(own);
+            let paths = taken.entry(table).or_default().entry(own).or_default();
+            paths.insert(path);
         }
     }
     for (table, own) in taken {
         let places = &tables.tables[table];
-        let texts: BTreeSet<TextId> = (0..places.texts.len() as TextId)
-            .filter(|&t| own.contains(&places.texts[t as usize]))
+        let texts: BTreeMap<TextId, &BTreeSet<&str>> = (0..places.texts.len() as TextId)
+            .filter_map(|t| Some((t, own.get(&places.texts[t as usize])?)))
             .collect();
         for name in &places.names {
-            // A name that binds is no use; a local name is bound inside the definition
-            // that writes it, which the folder did not edit.
-            if matches!(name.what, Settled::Binds | Settled::Local) || !texts.contains(&name.text) {
+            let Some(paths) = texts.get(&name.text) else {
+                continue;
+            };
+            // A name that binds is no use.
+            if matches!(name.what, Settled::Binds) {
                 continue;
             }
-            if let Some(here) = w.here(&places.defs[name.def as usize].address)
-                && !starting.contains(here.as_str())
+            let Some(here) = w.here(&places.defs[name.def as usize].address) else {
+                continue;
+            };
+            // The index scopes a local symbol to one file, so no definition of another
+            // file can take it: that is the index's own rule, not a language's. A local
+            // name is taken only when its writer is, in the folder, in the file of a
+            // definition added with that name.
+            if matches!(name.what, Settled::Local)
+                && !w
+                    .def(&here)
+                    .is_some_and(|(path, _, _)| paths.contains(path))
             {
+                continue;
+            }
+            if !starting.contains(here.as_str()) {
                 out.insert(here);
             }
         }

@@ -458,8 +458,8 @@ by following HEAD's uses back from the definitions edited, without indexing the 
 and its first line says so. It counts apart the definitions it cannot speak for, whose
 names may be bound differently in the folder than at HEAD, and what is reached only
 through them: among them every definition that writes the own name of a definition the
-folder added, whatever that name was settled on at HEAD (so an added definition with a
-common name makes a long list), and the members of a class whose bases may have changed
+folder added, whatever that name was settled on at HEAD, a local name only in the added
+definition's file (so an added definition with a common name makes a long list), and the members of a class whose bases may have changed
 and of the classes that use it. A name a file gets through another file's import line
 is not followed: when that import line is edited, what uses the name in other files is
 in neither list. `docs/json.md` says what each command does with it.

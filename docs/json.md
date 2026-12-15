@@ -824,8 +824,9 @@ The walk, in each language that is `head`:
     wrote for the base's member, a definition added beside an import of the same name
     takes the imported one, and one added to a module that a star import reads takes
     the name the star import gave. A name that binds (the definition's own name, an
-    import line) and a local name, which is bound inside the definition that writes it,
-    are left out. Which names a member may take is one language's convention, so no
+    import line) is left out. A local name is taken only when the definition that
+    writes it is in the file of the added definition: the index scopes a local to one
+    file, so no definition of another file can take it. Which names a member may take is one language's convention, so no
     name is left out for being written after a `.`: an added definition with a common
     name (`run`, `get`, `__init__`) makes a long list;
   - the members: a definition holds members when it is not a module and holds a

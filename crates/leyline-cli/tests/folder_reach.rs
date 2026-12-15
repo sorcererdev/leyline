@@ -349,11 +349,15 @@ fn a_definition_of_the_same_name_is_no_writer_of_it() {
     );
 }
 
+/// `e.py`: `outer` writes a local `x`, in a nested function that is no definition.
+const LOCAL_X: &str =
+    "def outer():\n    x = 1\n\n    def inner():\n        return x\n\n    return inner()\n";
+
 #[test]
-fn a_local_name_is_not_taken() {
-    // `inner` is no definition: `outer` binds `x` and writes it, and an `x` added
-    // elsewhere does not take it.
-    let e = "def outer():\n    x = 1\n\n    def inner():\n        return x\n\n    return inner()\n";
+fn a_local_name_in_another_file_is_not_taken() {
+    // `outer` writes the local `x`; the index scopes a local to its file, so an `x`
+    // added to `d.py` does not take it.
+    let e = LOCAL_X;
     let files = [
         ("a.py", A),
         ("b.py", B),
@@ -374,6 +378,34 @@ fn a_local_name_is_not_taken() {
             "unattributed": [],
             "basis": "uses_at_head",
             "cannot_speak_for": [],
+        })
+    );
+}
+
+#[test]
+fn a_local_name_in_the_added_definitions_file_is_taken() {
+    // An `x` added to `e.py`, the file whose index numbered the local `x` that `outer`
+    // writes: `outer` is taken.
+    let files = [
+        ("a.py", A),
+        ("b.py", B),
+        ("c.py", C),
+        ("d.py", D),
+        ("e.py", LOCAL_X),
+    ];
+    let index = index_of(&files, &[])
+        .local(At("e.py", "x", 1), 1)
+        .local(At("e.py", "x", 2), 1);
+    let h = plant(&files, index);
+    h.write("e.py", format!("{LOCAL_X}\n\ndef x():\n    return 5\n"));
+    assert_eq!(
+        reach(&h),
+        json!({
+            "total": 0,
+            "causes": [],
+            "unattributed": [],
+            "basis": "uses_at_head",
+            "cannot_speak_for": ["e.py:outer"],
         })
     );
 }
