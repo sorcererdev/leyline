@@ -557,9 +557,12 @@ present, `null` where it does not apply:
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end
   that has not, `A` first: `none` (the language has no indexer) or `skipped`
   (`--no-deps`). A half that is needed and cannot be had fails the command (above), so
-  `diff` never writes `unavailable`; `show` does (see `show`). An end with no file of the language is not asked: its half is empty,
+  `diff` between two commits never writes `unavailable`; `show` does (see `show`). An end with no file of the language is not asked: its half is empty,
   so a language added or removed by the diff is `ok` when the other end is, and the
-  indexer runs on that end alone.
+  indexer runs on that end alone. From HEAD to the working folder a language is never
+  `ok`: it is `head` when HEAD's half was had and the uses of HEAD were followed, and
+  otherwise `none`, `unavailable` or `skipped` (see "From HEAD to the working folder"
+  below).
 - `reason`: `null` when `ok`; otherwise one line: `no indexer for this language`;
   `--no-deps was given`; `<PROGRAM_ENV> names a file that cannot be run` (the variable of
   the indexer or of a helper is set and names no program); `<program> is not installed`
@@ -644,7 +647,8 @@ present, `null` where it does not apply:
   when it last ran on this tree`). A failure of the dependency file or the dependency
   directory in such a run is reported as for the first run, naming the end it was for.
 
-`through_dependency` is `null` unless some language is `ok`. Then it lists, in the
+`through_dependency` is `null` unless some language is `ok` (from HEAD to the working
+folder, `head`: see "From HEAD to the working folder" below). Then it lists, in the
 languages that are, the definitions **changed through a dependency**: a definition of
 `B` that continues one of `A` (any pair the lists above make, and each definition of a
 file with the same content at the same path at both ends), is not in `changed`, and
@@ -720,6 +724,125 @@ what it said about the tree is already kept.
 
 Every list is sorted by address in byte order: `removed` by the address at `A`, `moved`
 by `to`, the others by the address at `B` (`address` for objects).
+
+### From HEAD to the working folder
+
+`diff HEAD WORKTREE` cannot compare `meaning` at its two ends: the working folder is not
+indexed, and the indexer is never run on it. Unless `--no-deps` is given, what the
+folder's edits reach is found instead by following the uses of HEAD back from the
+definitions the folder edited. The lists before `dependency_half` are as for any `diff`
+(see "The working folder" below).
+
+For each language with a file at HEAD, HEAD's dependency half is asked as
+`users --at WORKTREE` asks it, under the same keys: one stored by a question at HEAD
+serves, and when none is stored the indexer runs on HEAD's tree, its line on stderr
+naming HEAD's commit, and what it says is stored as HEAD's. A half that cannot be had
+does not fail the command, as it would between two commits: the language's entry gives
+the status and the reason of the list above (`none`, or `unavailable` with the reason).
+A language with a file in the folder and none at HEAD is `skipped`, with the reason `no
+file of the language at HEAD`. A language whose half was had is `head`, with the reason
+`the working folder is not indexed: the uses of HEAD are followed`, `null` in `indexer`,
+`version`, `mode`, `names`, `unresolved`, `distrusted` and `recovered`, no
+`files_not_covered`, and in `files_not_covered_from` HEAD's files not covered, by path.
+When no language is `head`, `through_dependency` is `null`.
+
+The walk, in each language that is `head`:
+
+- The causes are the definitions in `changed`, whose body or identifiers the folder
+  edited. A definition the folder added has no users at HEAD: whatever uses it in the
+  folder was edited to do so. A definition the folder removed is no cause: the
+  definitions that used it count as edited (below). One whose references alone were
+  updated, or that only moved, starts nothing.
+- From each cause, the uses of HEAD are followed backwards, breadth first: the
+  definitions that use it, those that use them, and so on. A use is a name a definition
+  writes that HEAD's table resolved to another definition of the repository; a name not
+  resolved, outside the repository, turned away, or in an import line is no use. As in
+  `meaning`, a module can be reached and listed, but nothing is followed from it, and a
+  name belongs to the innermost definition that writes it, so a class is not reached
+  through its methods' uses.
+- The walk is followed in the same way from each definition the answer cannot speak for
+  (below). What that reaches and no cause does is listed in `unattributed`.
+- A cause, a definition the answer cannot speak for, and a definition the folder removed
+  are never listed as reached and never walked through. A definition reached from
+  several causes is under each.
+
+`through_dependency` then has the keys of a commit's answer and two more:
+
+```json
+"through_dependency": {
+  "total": 3,
+  "causes": [
+    {
+      "cause": "src/billing/totals.py:net_total",
+      "affected": 2,
+      "direct": 1,
+      "definitions": [
+        {"address": "src/billing/commands.py:cancel_invoice", "from": null, "direct": true, "guess": null},
+        {"address": "src/billing/voids.py:void_invoice", "from": null, "direct": false, "guess": null}
+      ]
+    }
+  ],
+  "unattributed": [
+    {"address": "src/billing/report.py:summary", "from": null, "direct": false, "guess": null}
+  ],
+  "basis": "uses_at_head",
+  "cannot_speak_for": ["src/billing/report.py:render"]
+}
+```
+
+- `causes` and `definitions` are as in a commit's answer: `affected` is how many
+  definitions are under the cause, `direct` how many of them use it themselves; an
+  address is the one in the folder, and `from` the one at HEAD when it differs.
+- `unattributed`: what is reached only through the definitions the answer cannot speak
+  for, sorted by address. Its entries have no `resolves_differently`.
+- `total`: how many definitions are listed under a cause or in `unattributed`, each
+  counted once. The definitions of `cannot_speak_for` are not counted.
+- `basis`: how the answer was made, always `uses_at_head`. A commit's answer has no
+  `basis`; its absence says the answer compares `meaning` at two indexed ends.
+- `cannot_speak_for`: the definitions of the folder, by address, sorted, whose names may
+  be bound differently in the folder than at HEAD, so that their meaning may have
+  changed though HEAD's uses do not show it. They are those that count as edited by the
+  rule of "Dependency questions at the folder" below (a to e), less those in `changed`
+  and `added`; and, for each definition the folder added, each
+  definition that writes the added definition's own name where, at HEAD, that name was
+  not settled on a definition of the repository (not resolved, outside the repository,
+  or turned away), since the added definition may take that name over. This covers a
+  name of a builtin or of an installed package. It misses a name that was settled on a
+  definition of the repository at HEAD and that the added definition wins through a star
+  import. Only definitions in a file of a language that is `head` are listed. A
+  definition is in one list only: one the answer cannot speak for is not listed as
+  reached.
+
+After `broken`, the key `inputs_changed` lists, as for `users --at WORKTREE`, the files
+shown to the indexer that no language claims and that differ from HEAD's. It is there
+in every answer from HEAD to the folder without `--no-deps`, and is `[]` when none
+differs. The
+commit's half would resolve names through them, which HEAD's half cannot say. A commit's
+answer has no `inputs_changed`.
+
+In text, the first line is `Changes through a dependency are followed along the uses of
+HEAD: the working folder is not indexed.` when some language is `head`, and `Changes
+through a dependency are not looked for in the working folder.` when none is. In the
+place of a commit's section comes:
+
+```
+Changed through a dependency (3)
+  because src/billing/totals.py:net_total changed: 2 definitions, 1 of them direct
+  through a definition this answer cannot speak for: 1
+Definitions this answer cannot speak for: 1
+```
+
+The first three lines are there when `total` is above 0, the line `through a definition
+...` when `unattributed` is not empty, and the last when `cannot_speak_for` is not empty.
+With `--all`, each cause's definitions and those of `unattributed` follow their line as a
+commit's do, indented four spaces, and the addresses of `cannot_speak_for` follow the
+last line, indented two spaces. After the line `Formatting, comments and docs only`,
+when `inputs_changed` is not empty, comes `1 file shown to the indexer differs from
+HEAD: <path>` or `<n> files shown to the indexer differ from HEAD: <paths>`, the paths
+separated by `, `. A language that is `head` has the line `Dependencies: <language>: the
+working folder is not indexed: the uses of HEAD are followed.`, with `; 1 file not
+covered at HEAD` or `; <n> files not covered at HEAD` before the full stop when HEAD has
+files not covered. The text does not begin with the notes of files not covered.
 
 ## `leyline doctor --json`
 
@@ -1419,12 +1542,21 @@ Where it is accepted, and what the command does there:
   status `unavailable` and the reason `not asked for the working folder: ask users and
   uses`, and `--deps` is refused (exit code 1, `leyline: --deps cannot be asked of
   WORKTREE`).
-- `diff A WORKTREE` answers as with `--no-deps`: it does not look for changes through a
-  dependency, and its text begins with the line `Changes through a dependency are not
-  looked for in the working folder.`. Its lists are those `diff` gives on a commit of
-  the same content with `--no-deps`. In its JSON and text, each language's
-  `dependency_half` entry has the status `skipped` and the reason `not looked for in the
-  working folder`; when `--no-deps` is also given the reason stays `--no-deps was given`.
+- `diff A WORKTREE` gives the lists `diff` gives on a commit of the same content with
+  `--no-deps`. What changed through a dependency is found only from HEAD, and without
+  indexing the folder: `diff HEAD WORKTREE` follows the uses of HEAD back from the
+  definitions the folder edited, each language whose half at HEAD was had having the
+  status `head` (see "From HEAD to the working folder" under `diff`). Its text begins
+  with the line `Changes through a dependency are followed along the uses of HEAD: the
+  working folder is not indexed.`, or, when no language's half at HEAD was had, with
+  `Changes through a dependency are not looked for in the working folder.`, each
+  language's line then giving why. From another revision than HEAD, changes through a
+  dependency are not looked for: the text begins with `Changes through a dependency are
+  looked for in the working folder only from HEAD.`, and each language's entry has the
+  status `skipped` and the reason `looked for in the working folder only from HEAD`.
+  With `--no-deps`, from any revision, no dependency half is asked: the text begins with
+  `Changes through a dependency are not looked for in the working folder.`, each
+  language's reason is `--no-deps was given`, and the JSON has no `inputs_changed`.
 - The line `indexed history: N commits (...)` on stderr counts the commits of the
   repository only: the folder's step is neither counted nor stored.
 - It is refused, exit code 1, with `leyline: WORKTREE can be read with --at, or as the

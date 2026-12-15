@@ -84,14 +84,9 @@ fn affected_line(out: &mut String, d: &Affected) {
     out.push_str(&format!("    {}\n", clean(&line)));
 }
 
-/// `Changed through a dependency (N)`, a line per cause and one for the definitions
-/// with none; with `all`, each one's definitions under it. Nothing when N is 0.
-fn through_section(out: &mut String, t: &Through, all: bool) {
-    if t.total == 0 {
-        return;
-    }
-    out.push_str(&format!("Changed through a dependency ({})\n", t.total));
-    for c in &t.causes {
+/// A line per cause; with `all`, each one's definitions under it.
+fn cause_lines(out: &mut String, causes: &[Cause], all: bool) {
+    for c in causes {
         let noun = match c.affected {
             1 => "definition",
             _ => "definitions",
@@ -106,6 +101,16 @@ fn through_section(out: &mut String, t: &Through, all: bool) {
             c.definitions.iter().for_each(|d| affected_line(out, d));
         }
     }
+}
+
+/// `Changed through a dependency (N)`, a line per cause and one for the definitions
+/// with none; with `all`, each one's definitions under it. Nothing when N is 0.
+fn through_section(out: &mut String, t: &Through, all: bool) {
+    if t.total == 0 {
+        return;
+    }
+    out.push_str(&format!("Changed through a dependency ({})\n", t.total));
+    cause_lines(out, &t.causes, all);
     if !t.unattributed.is_empty() {
         let differently = t
             .unattributed
@@ -126,13 +131,67 @@ fn through_section(out: &mut String, t: &Through, all: bool) {
     }
 }
 
+/// What the folder's edits reach, in the place of a commit's section: `Changed through a
+/// dependency (N)`, a line per cause and one for what is reached only through the
+/// definitions the answer cannot speak for, unless N is 0; then `Definitions this
+/// answer cannot speak for: N`, unless there are none. With `all`, each line's
+/// definitions under it.
+fn folder_section(out: &mut String, t: &FolderThrough, all: bool) {
+    if t.total > 0 {
+        out.push_str(&format!("Changed through a dependency ({})\n", t.total));
+        cause_lines(out, &t.causes, all);
+        if !t.unattributed.is_empty() {
+            out.push_str(&format!(
+                "  through a definition this answer cannot speak for: {}\n",
+                t.unattributed.len()
+            ));
+            if all {
+                t.unattributed.iter().for_each(|d| affected_line(out, d));
+            }
+        }
+    }
+    if !t.cannot_speak_for.is_empty() {
+        out.push_str(&format!(
+            "Definitions this answer cannot speak for: {}\n",
+            t.cannot_speak_for.len()
+        ));
+        if all {
+            for address in &t.cannot_speak_for {
+                out.push_str(&format!("  {}\n", clean(address)));
+            }
+        }
+    }
+}
+
+/// `1 file shown to the indexer differs from HEAD: PATH`, or `N files ... differ ...`,
+/// when some do.
+fn inputs_line(out: &mut String, inputs_changed: &[String]) {
+    let paths: Vec<String> = inputs_changed.iter().map(|p| clean(p)).collect();
+    match paths.len() {
+        0 => {}
+        1 => out.push_str(&format!(
+            "1 file shown to the indexer differs from HEAD: {}\n",
+            paths[0]
+        )),
+        n => out.push_str(&format!(
+            "{n} files shown to the indexer differ from HEAD: {}\n",
+            paths.join(", ")
+        )),
+    }
+}
+
+/// What changed through a dependency, as the text of a diff gives it.
+enum Overlay<'a> {
+    /// Between two commits, or when the dependency half is not asked.
+    Commit(Option<&'a Through>),
+    /// From HEAD to the working folder, along HEAD's uses: what was found, when a table
+    /// was had, and the files shown to the indexer that differ from HEAD.
+    Folder(Option<&'a FolderThrough>, &'a [String]),
+}
+
 /// The first line of a diff without the dependency half (`--no-deps`).
 const WITHOUT_LINE: &str =
     "Without the dependency half (--no-deps): changes through a dependency are not looked for.\n";
-
-/// Why the dependency half is skipped in a diff that has the working folder as its second
-/// end, when `--no-deps` was not given.
-const NOT_LOOKED_FOR: &str = "not looked for in the working folder";
 
 /// Why the dependency half is skipped in a diff from another revision than HEAD to the
 /// working folder, when `--no-deps` was not given.
@@ -141,18 +200,30 @@ const ONLY_FROM_HEAD: &str = "looked for in the working folder only from HEAD";
 /// How the answer from HEAD to the working folder was made.
 const USES_AT_HEAD: &str = "uses_at_head";
 
-/// The first line of a diff that has the working folder as its second end.
+/// The first line of a diff that has the working folder as its second end, under
+/// `--no-deps`, or from HEAD when no language's table at HEAD was had.
 const FOLDER_LINE: &str =
     "Changes through a dependency are not looked for in the working folder.\n";
 
-/// The diff in text, begun by `first`: [`WITHOUT_LINE`] under `--no-deps`, else the
-/// notes of the files not covered, if any.
+/// The first line of a diff from HEAD to the working folder when the uses of HEAD were
+/// followed.
+const FOLLOWED_LINE: &str = "Changes through a dependency are followed along the uses of HEAD: \
+                             the working folder is not indexed.\n";
+
+/// The first line of a diff from another revision than HEAD to the working folder, when
+/// `--no-deps` was not given.
+const ONLY_FROM_HEAD_LINE: &str =
+    "Changes through a dependency are looked for in the working folder only from HEAD.\n";
+
+/// The diff in text, begun by `first`: [`WITHOUT_LINE`] under `--no-deps`, one of the
+/// lines of the working folder when it is the second end, else the notes of the files
+/// not covered, if any.
 fn human(
     d: &SemanticDiff,
     all: bool,
     first: &str,
     languages: &[DepLanguageJson],
-    through: Option<&Through>,
+    overlay: Overlay<'_>,
 ) -> String {
     let bare = |list: &[String]| -> Vec<(String, Option<String>)> {
         list.iter().map(|a| (a.clone(), None)).collect()
@@ -175,8 +246,10 @@ fn human(
         })
         .collect();
     section(&mut out, "Reordered", &reordered);
-    if let Some(t) = through {
-        through_section(&mut out, t, all);
+    match overlay {
+        Overlay::Commit(Some(t)) => through_section(&mut out, t, all),
+        Overlay::Folder(Some(t), _) => folder_section(&mut out, t, all),
+        _ => {}
     }
     let moved: Vec<_> = d
         .moved
@@ -211,6 +284,9 @@ fn human(
         "Formatting, comments and docs only: {} {files}\n",
         d.formatting_only_files
     ));
+    if let Overlay::Folder(_, inputs_changed) = overlay {
+        inputs_line(&mut out, inputs_changed);
+    }
     for entry in languages {
         out.push_str(&human_line(entry));
     }
@@ -523,9 +599,8 @@ fn folder_through_json(t: FolderThrough) -> FolderThroughJson {
 /// (`--no-deps`), the dependency half of both ends and what changed through a
 /// dependency, an overlay that changes none of those lists. A half that is needed and
 /// cannot be had fails the diff, which then writes nothing on stdout. From HEAD to the
-/// working folder, in JSON, what the folder's edits reach is followed along HEAD's uses
-/// ([`diff_at_folder`]); to the folder from another revision, or in text, the half is not
-/// asked.
+/// working folder, what the folder's edits reach is followed along HEAD's uses
+/// ([`diff_at_folder`]); to the folder from another revision, the half is not asked.
 pub fn run(
     env: &mut Env,
     a: &str,
@@ -543,16 +618,25 @@ pub fn run(
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[from.clone(), to.clone()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
-    // From HEAD to the working folder, in JSON, HEAD's uses are followed.
+    // From HEAD to the working folder, HEAD's uses are followed.
     let (languages, through, inputs_changed) = match deps {
-        Some(args) if as_json && base.as_ref() == Some(&from) => {
+        Some(args) if base.as_ref() == Some(&from) => {
             let found: AtFolder = diff_at_folder(env, &store, &from, &to, &d, args)?;
+            if !as_json {
+                let first = match found.through {
+                    Some(_) => FOLLOWED_LINE,
+                    None => FOLDER_LINE,
+                };
+                let overlay = Overlay::Folder(found.through.as_ref(), &found.inputs_changed);
+                return Ok(human(&d, all, first, &found.languages, overlay));
+            }
             let through = found.through.map(folder_through_json);
             let inputs = Some(found.inputs_changed);
             (found.languages, through.map(ThroughKey::Folder), inputs)
         }
         _ => {
-            // Otherwise the dependency half is not asked of the folder: it answers as
+            // Otherwise the dependency half is not asked of the folder, whose first
+            // revision is not HEAD or which was given `--no-deps`: it answers as
             // `--no-deps`, with its reason unless `--no-deps` was given.
             let not_asked_here = at_folder && deps.is_some();
             let deps = if at_folder { None } else { deps };
@@ -562,23 +646,20 @@ pub fn run(
                 .map(|(language, both)| diff_language_json(language, both))
                 .collect();
             if not_asked_here {
-                let reason = if base.as_ref() == Some(&from) {
-                    NOT_LOOKED_FOR
-                } else {
-                    ONLY_FROM_HEAD
-                };
                 for entry in languages.iter_mut().filter(|e| e.status == "skipped") {
-                    entry.reason = Some(reason.to_string());
+                    entry.reason = Some(ONLY_FROM_HEAD.to_string());
                 }
             }
             let through = through(&ends, &d);
             if !as_json {
                 let first = match deps {
+                    None if not_asked_here => ONLY_FROM_HEAD_LINE.to_string(),
                     None if at_folder => FOLDER_LINE.to_string(),
                     None => WITHOUT_LINE.to_string(),
                     Some(_) => notes(&ends, a, b),
                 };
-                return Ok(human(&d, all, &first, &languages, through.as_ref()));
+                let overlay = Overlay::Commit(through.as_ref());
+                return Ok(human(&d, all, &first, &languages, overlay));
             }
             (
                 languages,

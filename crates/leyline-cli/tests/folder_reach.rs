@@ -497,3 +497,214 @@ fn another_first_revision_answers_as_before() {
         json!("looked for in the working folder only from HEAD")
     );
 }
+
+/// The first line of the text when the uses of HEAD were followed.
+const FOLLOWED: &str = "Changes through a dependency are followed along the uses of HEAD: the working folder is not indexed.";
+/// The first line of the text when no language's table at HEAD was had, as before.
+const NOT_LOOKED_FOR: &str =
+    "Changes through a dependency are not looked for in the working folder.";
+/// The first line of the text from another revision than HEAD to the folder.
+const ONLY_FROM_HEAD: &str =
+    "Changes through a dependency are looked for in the working folder only from HEAD.";
+/// The line of a language whose table at HEAD was had.
+const HEAD_LINE: &str =
+    "Dependencies: python: the working folder is not indexed: the uses of HEAD are followed.";
+
+/// HEAD's `e.py`: `p` calls `d.py:k`, `q` calls `p`.
+const E: &str = "from d import k\n\n\ndef p():\n    return k()\n\n\ndef q():\n    return p()\n";
+
+/// The package with `e.py`, committed; in the folder `f`'s body is edited and `k` is
+/// renamed to `k2` in `d.py` only, so `p` writes a name the folder took away.
+fn edited_with_e() -> History {
+    let h = planted(
+        &[
+            ("a.py", A),
+            ("b.py", B),
+            ("c.py", C),
+            ("d.py", D),
+            ("e.py", E),
+        ],
+        &[
+            (At("e.py", "k", 2), "d.py:k"),
+            (At("e.py", "p", 2), "e.py:p"),
+        ],
+    );
+    h.write("a.py", A_EDITED);
+    h.write("d.py", D.replace("def k()", "def k2()"));
+    h
+}
+
+/// The text of `diff` with `args`.
+fn text(h: &History, args: &[&str]) -> String {
+    let args = [&["diff"][..], args].concat();
+    run(h, &args, 0).stdout
+}
+
+/// Whether `text` holds `lines` as whole lines, one after the other.
+fn has_lines(text: &str, lines: &[&str]) -> bool {
+    format!("\n{text}").contains(&format!("\n{}\n", lines.join("\n")))
+}
+
+/// `text` without its first line and its lines that begin `Dependencies: `.
+fn lists_of(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip(1)
+        .filter(|l| !l.starts_with("Dependencies: "))
+        .collect()
+}
+
+#[test]
+fn the_text_of_an_edit() {
+    let h = edited_with_e();
+    let out = text(&h, &["HEAD", "WORKTREE"]);
+    assert_eq!(out.lines().next(), Some(FOLLOWED), "{out}");
+    let section = [
+        "Changed through a dependency (3)",
+        "  because a.py:f changed: 2 definitions, 1 of them direct",
+        "  through a definition this answer cannot speak for: 1",
+        "Definitions this answer cannot speak for: 1",
+    ];
+    assert!(has_lines(&out, &section), "{out}");
+    assert!(has_lines(&out, &[HEAD_LINE]), "{out}");
+    assert_eq!(out.lines().last(), Some(HEAD_LINE), "{out}");
+    // In the place of a commit's: after the changed definitions, before the moved.
+    let at = |line: &str| out.find(line).unwrap_or_else(|| panic!("{line}: {out}"));
+    assert!(at("Changed (") < at(section[0]), "{out}");
+    assert!(at(section[3]) < at("Moved or renamed"), "{out}");
+}
+
+#[test]
+fn the_text_under_all_lists_every_address() {
+    let h = edited_with_e();
+    let out = text(&h, &["HEAD", "WORKTREE", "--all"]);
+    assert_eq!(out.lines().next(), Some(FOLLOWED), "{out}");
+    let section = [
+        "Changed through a dependency (3)",
+        "  because a.py:f changed: 2 definitions, 1 of them direct",
+        "    b.py:g",
+        "    c.py:h",
+        "  through a definition this answer cannot speak for: 1",
+        "    e.py:q",
+        "Definitions this answer cannot speak for: 1",
+        "  e.py:p",
+    ];
+    assert!(has_lines(&out, &section), "{out}");
+}
+
+#[test]
+fn the_text_of_a_clean_folder() {
+    let h = package();
+    let out = text(&h, &["HEAD", "WORKTREE"]);
+    assert_eq!(out.lines().next(), Some(FOLLOWED), "{out}");
+    assert!(!out.contains("Changed through a dependency"), "{out}");
+    assert!(!out.contains("cannot speak for"), "{out}");
+    assert!(!out.contains("shown to the indexer"), "{out}");
+    assert!(has_lines(&out, &[HEAD_LINE]), "{out}");
+    let bare = text(&h, &["HEAD", "WORKTREE", "--no-deps"]);
+    assert_eq!(bare.lines().next(), Some(NOT_LOOKED_FOR), "{bare}");
+    assert_eq!(lists_of(&out), lists_of(&bare));
+}
+
+#[test]
+fn the_text_when_heads_half_cannot_be_had() {
+    let h = package();
+    h.write("a.py", A_EDITED);
+    let failing = h.failing("it would fail");
+    let args = ["diff", "HEAD", "WORKTREE", "--json"];
+    // The first run records the failure, which the later runs give as recorded.
+    run_as(&h, &failing, &args, 0, &[]);
+    let out = run_as(&h, &failing, &["diff", "HEAD", "WORKTREE"], 0, &[]).stdout;
+    assert_eq!(out.lines().next(), Some(NOT_LOOKED_FOR), "{out}");
+    assert!(!out.contains("Changed through a dependency"), "{out}");
+    let v = parse(&run_as(&h, &failing, &args, 0, &[]));
+    let reason = v["dependency_half"]["languages"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!reason.is_empty(), "{v}");
+    let line = format!("Dependencies: python: {reason}.");
+    assert!(has_lines(&out, &[&line]), "{out}");
+    let args = ["diff", "HEAD", "WORKTREE", "--no-deps"];
+    let bare = run_as(&h, &failing, &args, 0, &[]).stdout;
+    assert_eq!(bare.lines().next(), Some(NOT_LOOKED_FOR), "{bare}");
+    assert_eq!(lists_of(&out), lists_of(&bare));
+}
+
+#[test]
+fn the_text_from_another_revision() {
+    let mut h = package();
+    h.write("d.py", "def k():\n    return 9\n");
+    h.commit("two");
+    h.write("a.py", A_EDITED);
+    let out = text(&h, &["HEAD~1", "WORKTREE"]);
+    assert_eq!(out.lines().next(), Some(ONLY_FROM_HEAD), "{out}");
+    assert!(!out.contains("Changed through a dependency"), "{out}");
+    let line = "Dependencies: python: looked for in the working folder only from HEAD.";
+    assert!(has_lines(&out, &[line]), "{out}");
+    let bare = text(&h, &["HEAD~1", "WORKTREE", "--no-deps"]);
+    assert_eq!(bare.lines().next(), Some(NOT_LOOKED_FOR), "{bare}");
+}
+
+#[test]
+fn the_text_of_a_changed_input() {
+    let files = [("a.py", A), ("b.py", B), ("c.py", C), ("d.py", D)];
+    let mut h = History::new();
+    for (path, text) in files {
+        h.write(path, text);
+    }
+    h.write("a.pyi", "def f() -> int: ...\n");
+    h.write("b.pyi", "def g() -> int: ...\n");
+    h.fake("one", index_of(&files, &[]).scip());
+    h.commit("one");
+    assert!(
+        !text(&h, &["HEAD", "WORKTREE"]).contains("shown to the indexer"),
+        "a clean folder"
+    );
+    h.write("a.pyi", "def f() -> str: ...\n");
+    let out = text(&h, &["HEAD", "WORKTREE"]);
+    let line = "1 file shown to the indexer differs from HEAD: a.pyi";
+    let formatting = out
+        .lines()
+        .position(|l| l.starts_with("Formatting, comments and docs only"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(out.lines().nth(formatting + 1), Some(line), "{out}");
+    h.write("b.pyi", "def g() -> str: ...\n");
+    let out = text(&h, &["HEAD", "WORKTREE"]);
+    let line = "2 files shown to the indexer differ from HEAD: a.pyi, b.pyi";
+    assert!(has_lines(&out, &[line]), "{out}");
+}
+
+/// The package with `bad` beside it, files the indexer is not shown, committed.
+fn with_files_not_covered(bad: &[&str]) -> History {
+    let files = [("a.py", A), ("b.py", B), ("c.py", C), ("d.py", D)];
+    let mut h = History::new();
+    for (path, text) in files {
+        h.write(path, text);
+    }
+    for path in bad {
+        h.write(path, "def k():\n    return 0\n");
+    }
+    h.write(".fake-fails.pyi", format!("{}\n", bad.join("\n")));
+    h.fake("one", index_of(&files, &[]).scip());
+    h.commit("one");
+    h
+}
+
+#[test]
+fn the_text_names_files_not_covered_at_head() {
+    let line = |end: &str| {
+        format!(
+            "Dependencies: python: the working folder is not indexed: the uses of HEAD are \
+             followed; {end} at HEAD."
+        )
+    };
+    let h = with_files_not_covered(&["bad.py"]);
+    let picky = h.picky();
+    let out = run_as(&h, &picky, &["diff", "HEAD", "WORKTREE"], 0, &[]).stdout;
+    assert_eq!(out.lines().next(), Some(FOLLOWED), "{out}");
+    assert!(has_lines(&out, &[&line("1 file not covered")]), "{out}");
+    let h = with_files_not_covered(&["bad.py", "worse.py"]);
+    let picky = h.picky();
+    let out = run_as(&h, &picky, &["diff", "HEAD", "WORKTREE"], 0, &[]).stdout;
+    assert!(has_lines(&out, &[&line("2 files not covered")]), "{out}");
+}

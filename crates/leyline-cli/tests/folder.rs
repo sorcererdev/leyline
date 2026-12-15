@@ -414,11 +414,12 @@ fn diff_at_the_folder_whose_half_at_head_cannot_be_had_gives_the_lists() {
     let w = world();
     w.edit_the_folder();
     let (_tools, env) = failing();
-    // The text does not follow HEAD's uses yet.
+    // No table at HEAD was had: the first line is as before, and the language's line
+    // says why.
     let text = w.run_with(&["diff", "HEAD", "WORKTREE"], 0, &env).stdout;
     assert_eq!(text.lines().next().unwrap(), FIRST_LINE);
     assert!(
-        text.contains("python: not looked for in the working folder"),
+        text.contains("\nDependencies: python: scip-python failed: it would fail.\n"),
         "{text}"
     );
     let at_folder: Value = serde_json::from_str(

@@ -449,16 +449,38 @@ committed. A definition renamed, moved or edited there keeps its lineage, and `l
 parse is held as HEAD has it, or is not read when HEAD has no file there, and the answer
 says so and is not complete. `WORKTREE` is accepted by `--at` of `defs`, `show`, `lineage`,
 `dupes`, `changes`, `origin` and `copies`, and as the second revision of `changed` and
-`diff` (which, there, does not look for changes through a dependency). `users`, `uses` and
+`diff` (which, from another revision than HEAD, does not look for changes through a
+dependency). `users`, `uses` and
 `reach` take `--at WORKTREE` too: they answer from HEAD's dependency half, never running
 the indexer on the folder, and list under `edited` the definitions edited since that the
-answer cannot speak for. `docs/json.md` says what each command does with it.
+answer cannot speak for. `leyline diff HEAD WORKTREE` lists what the folder's edits reach
+by following HEAD's uses back from the definitions edited, without indexing the folder,
+and its first line says so. It counts apart the definitions it cannot speak for, whose
+names may be bound differently in the folder than at HEAD, and what is reached only
+through them. `docs/json.md` says what each command does with it.
 
 ```console
 $ leyline changed
 indexed history: 1 commits (1 processed, 0 already done), 2 events
 moved  src/billing/commands.py:void_invoice (was src/billing/commands.py:cancel_invoice)
 complete
+```
+
+```console
+$ leyline diff HEAD WORKTREE
+indexed history: 1 commits (0 processed, 1 already done), 0 events
+Changes through a dependency are followed along the uses of HEAD: the working folder is not indexed.
+Changed (1)
+  src/billing/totals.py:net_total  body changed
+Changed through a dependency (3)
+  because src/billing/totals.py:net_total changed: 2 definitions, 1 of them direct
+  through a definition this answer cannot speak for: 1
+Definitions this answer cannot speak for: 1
+Moved or renamed, content identical (1)
+  src/billing/commands.py:cancel_invoice -> src/billing/commands.py:void_invoice
+References updated only: 0
+Formatting, comments and docs only: 0 files
+Dependencies: python: the working folder is not indexed: the uses of HEAD are followed.
 ```
 
 `leyline rename TARGET NEW` renames a definition and every reference to it that

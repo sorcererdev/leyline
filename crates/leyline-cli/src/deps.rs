@@ -541,7 +541,9 @@ pub fn without_json(language: &str, status: &str, reason: String) -> DepLanguage
 /// followed by `; 712 resolved by the engine where the index was wrong` when the engine
 /// resolved some itself, then `; 1 file not covered` (`; 3 files not covered`) when the
 /// indexer was not shown some, before the full stop, or
-/// `Dependencies: <language>: no indexer for this language.`
+/// `Dependencies: <language>: no indexer for this language.`; for the status `head`,
+/// `; 1 file not covered at HEAD` (`; 3 files not covered at HEAD`) before the full stop
+/// when there are any.
 pub fn human_line(entry: &DepLanguageJson) -> String {
     let text = match (&entry.indexer, &entry.version, &entry.mode) {
         (Some(indexer), Some(version), Some(mode)) => {
@@ -572,11 +574,23 @@ pub fn human_line(entry: &DepLanguageJson) -> String {
                 thousands(entry.names.unwrap_or(0)),
             )
         }
-        _ => format!(
-            "{}: {}.",
-            entry.language,
-            entry.reason.as_deref().unwrap_or_default()
-        ),
+        _ => {
+            // At the working folder, the files not covered at HEAD, whose uses are followed.
+            let at_head = match entry.status.as_str() {
+                "head" => entry.files_not_covered_from.as_ref().map_or(0, Vec::len),
+                _ => 0,
+            };
+            let not_covered = match at_head {
+                0 => String::new(),
+                1 => "; 1 file not covered at HEAD".to_string(),
+                n => format!("; {} files not covered at HEAD", thousands(n as u64)),
+            };
+            format!(
+                "{}: {}{not_covered}.",
+                entry.language,
+                entry.reason.as_deref().unwrap_or_default()
+            )
+        }
     };
     format!("Dependencies: {}\n", clean(&text))
 }
