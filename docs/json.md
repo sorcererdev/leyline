@@ -826,16 +826,20 @@ The walk, in each language that is `head`:
     the name the star import gave. A name that binds (the definition's own name, an
     import line) is left out. A local name is taken only when the definition that
     writes it is in the file of the added definition: the index scopes a local to one
-    file, so no definition of another file can take it. Which names a member may take is one language's convention, so no
-    name is left out for being written after a `.`: an added definition with a common
-    name (`run`, `get`, `__init__`) makes a long list;
+    file, so no definition of another file can take it. Which names a member may take
+    is one language's convention, so no name is left out for being written after a
+    `.`: an added definition with a common name (`run`, `get`, `__init__`) makes a
+    long list;
   - the members: a definition holds members when it is not a module and holds a
-    definition of HEAD's table. An inherited name written in a member of a class is
-    settled on the base's member, so when a class's bases change, or may have changed,
-    such names may refer to something else, in the class's own members and in the
-    members of everything whose own text uses it. Of the causes and the definitions of
-    the two lists above, each that holds members gives every definition inside it, at
-    any depth; then the walk (above) is followed from those that hold members, never
+    definition of HEAD's table; it may hold members when it is not a module and, as
+    the folder reads it, is of a kind its language gives as a container (`containers`
+    of the language's configuration), whether or not it holds one. An inherited name
+    written in a member of a class is settled on the base's member, so when a class's
+    bases change, or may have changed, such names may refer to something else, in the
+    class's own members and in the members of everything whose own text uses it, even
+    when the class itself holds no member. Of the causes and the definitions of the two
+    lists above, each that may hold members gives every definition inside it, at any
+    depth; then the walk (above) is followed from those that may hold members, never
     through a cause, a definition the answer cannot speak for or a definition the folder
     removed, and each definition it reaches that holds members gives every definition
     inside it, at any depth. One round: what joins so gives no further members.

@@ -895,6 +895,24 @@ fn the_folder_lists_what_the_commit_it_becomes_lists_after_a_class_changes_its_b
 }
 
 #[test]
+fn the_folder_lists_what_the_commit_it_becomes_lists_after_a_class_with_no_members_changes_its_bases()
+ {
+    // `K` holds no member of its own, yet passes the inherited `go` on to `J`.
+    let m = "class A:\n    def go(self):\n        return 1\n\n\n\
+             class B:\n    def go(self):\n        return 2\n\n\n\
+             class K(A):\n    pass\n";
+    let index = |m: &str, base: &str| {
+        let files = [("m.py", m), ("n.py", N), ("o.py", O)];
+        subclass_index(&files, &format!("m.py:{base}.go"))
+            .refer(At("m.py", base, 2), &format!("m.py:{base}"))
+    };
+    let mut h = plant(&[("m.py", m), ("n.py", N), ("o.py", O)], index(m, "A"));
+    let m = m.replace("class K(A)", "class K(B)");
+    h.write("m.py", &m);
+    the_folder_covers_the_commit(&mut h, index(&m, "B"));
+}
+
+#[test]
 fn the_folder_lists_what_the_commit_it_becomes_lists_after_the_bases_of_a_class_it_cannot_speak_for_may_have_changed()
  {
     let p = "class A:\n    def go(self):\n        return 1\n";
@@ -982,6 +1000,10 @@ fn the_members_of_a_class_reached_only_through_a_member_are_left() {
              def deep(self):\n            return 2\n";
     let p = "from n import J\n\n\nclass P(J.Inner):\n    def m(self):\n        return 1\n";
     let files = [("m.py", m), ("n.py", n), ("p.py", p)];
+    // On purpose, the index refers only `Inner` in `P(J.Inner)`, not `J`, which a real
+    // index would also refer to `n.py:J`; then `P` would be reached from `K` and `P.m`
+    // would join. The use is one the language itself would not produce, arranged so to
+    // pin the one-round rule.
     let index = FakeIndex::new(python(), &files)
         .refer(At("n.py", "K", 2), "m.py:K")
         .refer(At("p.py", "Inner", 1), "n.py:J.Inner");

@@ -269,11 +269,13 @@ fn had(w: &Worktree, tables: &Tables, here: &str) -> bool {
 /// The definitions of `places` that join those the answer cannot speak for because a
 /// class's names may have changed, each with its address in the folder. A definition
 /// holds members when it is no module and is the container of a definition of
-/// `places`. An inherited name written in a member is settled on the base's member, so
-/// when a class's bases change, or may have changed, such names may refer to something
-/// else, in its own members and in those of everything whose shell uses it:
+/// `places`; it may hold members when it is no module and, as the folder reads it, of a
+/// kind its language's data gives as a container. An inherited name written in a member
+/// is settled on the base's member, so when a class's bases change, or may have
+/// changed, such names may refer to something else, in its own members and in those of
+/// everything whose shell uses it, even when the class itself holds no member:
 ///
-/// 1. C is the definitions of `causes` and of `unknown` that hold members;
+/// 1. C is the definitions of `causes` and of `unknown` that may hold members;
 /// 2. every definition inside one of C, at any depth, joins;
 /// 3. R is what the walk of [`walk_back`] reaches from C, barred by `causes`, `unknown`
 ///    and what joined in 2, and `gone`;
@@ -316,11 +318,17 @@ fn members_not_spoken_for(
         }
     };
     // 1 and 2.
+    let may_hold = |d: DefId| {
+        let def = &places.defs[d as usize];
+        def.container.is_some()
+            && w.here(&def.address)
+                .is_some_and(|here| w.of_a_container_kind(&here))
+    };
     let c: Vec<DefId> = causes
         .iter()
         .chain(unknown)
         .copied()
-        .filter(|&d| holds(d))
+        .filter(|&d| may_hold(d))
         .collect();
     for &d in &c {
         join_inside(d, &mut joined);

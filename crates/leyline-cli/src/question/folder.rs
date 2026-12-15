@@ -220,6 +220,17 @@ impl Worktree {
         Some((path.as_str(), &self.files[path], *index))
     }
 
+    /// Whether the folder's definition at `here` is of a kind its language's data gives
+    /// as a container, whether or not it holds a definition.
+    pub(super) fn of_a_container_kind(&self, here: &str) -> bool {
+        self.def(here).is_some_and(|(_, file, index)| {
+            file.language
+                .config
+                .containers
+                .contains(&file.defs[index].kind)
+        })
+    }
+
     /// The own name of the folder's definition at `here`, as the engine takes it,
     /// without its ordinal.
     pub(super) fn own_name(&self, here: &str) -> Option<String> {
