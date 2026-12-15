@@ -250,8 +250,14 @@ Each is the owner's to reverse. The cost if the ruling is wrong follows each.
 - **Renaming a property that has a setter over-lists.** The setter's own name is in
   `not_settled` although it was edited, so the rename ends with status 3 where 0 is
   right. The places `users` could not settle are listed without asking whether an edit
-  was made there. It errs on the safe side. Not fixed: the process allows one fix
-  wave. The fix proposed: drop from the first list any place that holds an edit.
+  was made there. It erred on the safe side. Not fixed in the build: the process allows
+  one fix wave. **Fixed on 15 December 2026**, after the measurements above, on the
+  owner's word: a place that holds an edit is not in the first list (branch
+  `rename-setter-listed`, built and reviewed apart). With the real indexer on the
+  planted package the property is renamed with status 0, and an unresolved call
+  elsewhere is still listed. The numbers above were not taken again; the fix can only
+  remove items from the first list, so a rename counted there with `not_settled` not
+  empty may now have it empty.
 - Nothing else. No number moved on any history, and the seven renames of bar 1 are the
   seven the first trial found.
 
@@ -281,7 +287,7 @@ Beside the design's own list, which now holds what the build found:
   status 3. Whether the bar is reworded so, or the command is extended (edit a name
   inside a string the type checker reads; say when a sorted export list stops being
   sorted; point out a mention that sits in a comparison), is the owner's.
-- The owner's word on the rulings above, and on the property fault.
+- The owner's word on the rulings above.
 - A rerun of bar 1 with the server tests, if wanted.
 - Later, not designed: export entries read as references by the whole engine; moving a
   definition; changing a signature; the same for a second language.
