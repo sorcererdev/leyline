@@ -1302,7 +1302,8 @@ line, and holds each item once; the same tree and the same request give the same
   its `path` and `line` (from 1).
 - `not_settled`, the first list of what was not updated: the places that write the old
   name, or, in uncommitted work, the old or the new name, and were not updated; a
-  committed place that writes the new name is not listed. Each item has `path`, `line`
+  committed place that writes the new name is not listed, and neither is a place the
+  command edited. Each item has `path`, `line`
   (from 1), `definition` (the address of the definition that holds the place), `text`
   (the name as written) and `reason`; a file listed whole has no `line` and no
   `definition`. `reason` is one of:

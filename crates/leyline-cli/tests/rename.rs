@@ -1215,6 +1215,82 @@ fn a_real_property_is_renamed_with_its_setter() {
     );
 }
 
+const SETTER: &str = "class Base:\n    @property\n    def size(self):\n        return 1\n\n    \
+                      @size.setter\n    def size(self, value):\n        pass\n";
+const SETTER_USE: &str =
+    "from pkg._a import Base\n\n\ndef use(base: Base):\n    return base.size\n";
+
+/// The index of a property as the real indexer gives it: the getter's name is the
+/// definition; the decorator's name and the setter's own name are references to it, the
+/// setter has no definition of its own; a use elsewhere.
+fn a_property_as_indexed() -> History {
+    let files: &[(&str, &str)] = &[
+        ("pkg/_a.py", SETTER),
+        ("pkg/test_a.py", SETTER_USE),
+        ("pkg/__init__.py", ""),
+    ];
+    planted(
+        files,
+        index(files)
+            .refer(At("pkg/_a.py", "Base", 1), "pkg/_a.py:Base")
+            .refer(At("pkg/_a.py", "size", 2), "pkg/_a.py:Base.size")
+            .without(At("pkg/_a.py", "size", 3))
+            .refer(At("pkg/_a.py", "size", 3), "pkg/_a.py:Base.size")
+            .refer(At("pkg/test_a.py", "size", 1), "pkg/_a.py:Base.size"),
+        Edited::Renaming(&["pkg/_a.py:Base.size"], "extent"),
+    )
+}
+
+/// A place the command edits is not one it did not update, however the index gives it:
+/// the setter's own name is a reference, and `users` cannot settle it.
+#[test]
+fn a_setters_own_name_that_is_edited_is_not_listed() {
+    let h = a_property_as_indexed();
+    let v = dry_run(&h, "Base.size", "extent");
+    assert_eq!(
+        edits(&v),
+        counted(&[("pkg/_a.py:Base.size", 3), ("pkg/test_a.py:use", 1)])
+    );
+    assert_eq!(v["not_settled"], json!([]), "{v}");
+    let v = written(&h, "Base.size", "extent", 0);
+    assert_eq!(v["written"], json!(true), "{v}");
+    assert_eq!(
+        std::fs::read_to_string(h.r.path().join("pkg/_a.py")).unwrap(),
+        SETTER.replace("size", "extent")
+    );
+}
+
+/// The fix hides no true item: a place no definition settles, that holds no edit, is
+/// listed in the same rename.
+#[test]
+fn a_place_not_settled_beside_an_edited_setter_is_still_listed() {
+    let files: &[(&str, &str)] = &[
+        ("pkg/_a.py", SETTER),
+        ("pkg/test_a.py", SETTER_USE),
+        ("pkg/b.py", "def other(thing):\n    return thing.size\n"),
+        ("pkg/__init__.py", ""),
+    ];
+    let h = planted(
+        files,
+        index(files)
+            .refer(At("pkg/_a.py", "Base", 1), "pkg/_a.py:Base")
+            .refer(At("pkg/_a.py", "size", 2), "pkg/_a.py:Base.size")
+            .without(At("pkg/_a.py", "size", 3))
+            .refer(At("pkg/_a.py", "size", 3), "pkg/_a.py:Base.size")
+            .refer(At("pkg/test_a.py", "size", 1), "pkg/_a.py:Base.size"),
+        Edited::Renaming(&["pkg/_a.py:Base.size"], "extent"),
+    );
+    let v = dry_run(&h, "Base.size", "extent");
+    assert_eq!(
+        edits(&v),
+        counted(&[("pkg/_a.py:Base.size", 3), ("pkg/test_a.py:use", 1)])
+    );
+    let listed = list(&v, "not_settled");
+    assert_eq!(listed.len(), 1, "{v}");
+    assert_eq!(listed[0]["path"], json!("pkg/b.py"), "{v}");
+    assert_eq!(listed[0]["text"], json!("size"), "{v}");
+}
+
 /// `B` names a base from an installed package, which the index does not settle; `C`
 /// derives from `B`, which defines no `run`. What `C.run` overrides cannot be said. The
 /// index gives no relation from `C` to `B`: the walk up goes by the names the bases
