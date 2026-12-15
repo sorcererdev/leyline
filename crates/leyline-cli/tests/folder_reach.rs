@@ -313,6 +313,147 @@ fn an_added_definition_takes_no_settled_name() {
 }
 
 #[test]
+fn an_added_definition_may_take_a_name_outside_the_repository() {
+    let e = "def user():\n    return len([])\n";
+    let files = [
+        ("a.py", A),
+        ("b.py", B),
+        ("c.py", C),
+        ("d.py", D),
+        ("e.py", e),
+    ];
+    let index = index_of(&files, &[]).outside(At("e.py", "len", 1), "builtins/len().");
+    let h = plant(&files, index);
+    h.write("a.py", format!("{A}\n\ndef len(x):\n    return 0\n"));
+    let t = reach(&h);
+    assert_eq!(t["cannot_speak_for"], json!(["e.py:user"]), "{t}");
+}
+
+#[test]
+fn an_added_definition_may_take_a_name_turned_away() {
+    // The index gives both `g` to `a.py:f`; the one of `y.py` is turned away.
+    let files = [
+        ("a.py", "def f():\n    pass\n"),
+        ("x.py", "from a import f as g\n\ndef inx():\n    g()\n"),
+        ("y.py", "from x import g\n\ndef iny():\n    g()\n"),
+    ];
+    let index = FakeIndex::new(python(), &files)
+        .refer(At("x.py", "g", 2), "a.py:f")
+        .refer(At("y.py", "g", 2), "a.py:f");
+    let h = plant(&files, index);
+    let at_head = parse(&run(&h, &["users", "a.py:f", "--at", "HEAD", "--json"], 0));
+    assert_eq!(
+        at_head["remainder"]["items"][0]["why"],
+        json!("turned away")
+    );
+    h.write("a.py", "def f():\n    pass\n\n\ndef g():\n    pass\n");
+    let t = reach(&h);
+    assert_eq!(t["cannot_speak_for"], json!(["y.py:iny"]), "{t}");
+}
+
+#[test]
+fn a_definition_moved_to_another_file_is_not_spoken_for() {
+    // HEAD's `e.py`: `q` calls `c.py:h`.
+    let e = "from c import h\n\n\ndef q():\n    return h()\n";
+    let h = planted(
+        &[
+            ("a.py", A),
+            ("b.py", B),
+            ("c.py", C),
+            ("d.py", D),
+            ("e.py", e),
+        ],
+        &[(At("e.py", "h", 2), "c.py:h")],
+    );
+    // `g` moved from `b.py` to `d.py`, and `c.py` follows it.
+    h.write("b.py", "from a import f\n");
+    h.write(
+        "d.py",
+        format!("from a import f\n\n\n{D}\n\ndef g():\n    return f()\n"),
+    );
+    h.write("c.py", C.replace("from b import g", "from d import g"));
+    let t = reach(&h);
+    assert!(contains(&t["cannot_speak_for"], "d.py:g"), "{t}");
+    assert_eq!(t["causes"], json!([]), "{t}");
+    // `h`, which used `g` at HEAD, cannot be spoken for; what uses it is reached apart.
+    assert!(contains(&t["cannot_speak_for"], "c.py:h"), "{t}");
+    assert_eq!(addresses(&t["unattributed"]), ["e.py:q"], "{t}");
+}
+
+#[test]
+fn a_definition_under_two_causes_is_counted_once() {
+    // HEAD's `e.py`: `m` calls `f` and `k`.
+    let e = "from a import f\nfrom d import k\n\n\ndef m():\n    return f() + k()\n";
+    let h = planted(
+        &[
+            ("a.py", A),
+            ("b.py", B),
+            ("c.py", C),
+            ("d.py", D),
+            ("e.py", e),
+        ],
+        &[
+            (At("e.py", "f", 2), "a.py:f"),
+            (At("e.py", "k", 2), "d.py:k"),
+        ],
+    );
+    h.write("a.py", A_EDITED);
+    h.write("d.py", "def k():\n    return 7\n");
+    let t = reach(&h);
+    let causes = t["causes"].as_array().unwrap();
+    assert_eq!(causes.len(), 2, "{t}");
+    assert_eq!(causes[0]["cause"], json!("a.py:f"));
+    assert_eq!(
+        addresses(&causes[0]["definitions"]),
+        ["b.py:g", "c.py:h", "e.py:m"]
+    );
+    assert_eq!(causes[1]["cause"], json!("d.py:k"));
+    assert_eq!(addresses(&causes[1]["definitions"]), ["e.py:m"]);
+    assert_eq!(t["total"], json!(3), "{t}");
+}
+
+#[test]
+fn causes_are_ordered_by_affected_then_by_name() {
+    // `d.py` defines `k`, then `j`; in `e.py`, `m` calls `k`, `n` calls `m`, `o` calls `j`.
+    let d = "def k():\n    return 0\n\n\ndef j():\n    return 0\n";
+    let e = "from d import k, j\n\n\ndef m():\n    return k()\n\n\n\
+             def n():\n    return m()\n\n\ndef o():\n    return j()\n";
+    let h = planted(
+        &[
+            ("a.py", A),
+            ("b.py", B),
+            ("c.py", C),
+            ("d.py", d),
+            ("e.py", e),
+        ],
+        &[
+            (At("e.py", "k", 2), "d.py:k"),
+            (At("e.py", "m", 2), "e.py:m"),
+            (At("e.py", "j", 2), "d.py:j"),
+        ],
+    );
+    h.write("a.py", A_EDITED);
+    h.write(
+        "d.py",
+        "def k():\n    return 1\n\n\ndef j():\n    return 2\n",
+    );
+    let t = reach(&h);
+    let order: Vec<(&str, u64)> = t["causes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["cause"].as_str().unwrap(),
+                c["affected"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // Most affected first, then by address, as a commit's answer gives them.
+    assert_eq!(order, [("a.py:f", 2), ("d.py:k", 2), ("d.py:j", 1)], "{t}");
+}
+
+#[test]
 fn a_held_file_is_not_spoken_for() {
     let h = package();
     h.write("b.py", "from a import f\n\n\ndef g():\n    return (f()\n");
@@ -432,23 +573,23 @@ fn the_same_bytes_twice_and_with_one_thread() {
     assert_eq!(once, single);
 }
 
-#[test]
-fn the_folder_lists_what_the_commit_it_becomes_lists() {
-    let mut h = package();
-    h.write("a.py", A_EDITED);
-    let folder = reach(&h);
+/// Reads the folder's answer of `h`, then commits the folder with `index` its tree's
+/// index, and checks that every definition `diff HEAD~1 HEAD` lists, under a cause or in
+/// `unattributed`, is under a cause, in `unattributed` or in `cannot_speak_for` of the
+/// folder's answer; the commit must list one at least.
+fn the_folder_covers_the_commit(h: &mut History, index: FakeIndex) {
+    let folder = reach(h);
     let mut spoken: Vec<String> = listed(&folder);
     spoken.extend(
         folder["cannot_speak_for"]
             .as_array()
-            .unwrap()
+            .unwrap_or_else(|| panic!("{folder}"))
             .iter()
             .map(|a| a.as_str().unwrap().to_string()),
     );
-    let files = [("a.py", A_EDITED), ("b.py", B), ("c.py", C), ("d.py", D)];
-    h.fake("two", index_of(&files, &[]).scip());
+    h.fake("two", index.scip());
     h.commit("two");
-    let committed = diff(&h, &["HEAD~1", "HEAD"])["through_dependency"].clone();
+    let committed = diff(h, &["HEAD~1", "HEAD"])["through_dependency"].clone();
     let found = listed(&committed);
     assert!(!found.is_empty(), "{committed}");
     for address in &found {
@@ -457,6 +598,107 @@ fn the_folder_lists_what_the_commit_it_becomes_lists() {
             "{address}: {folder} against {committed}"
         );
     }
+}
+
+#[test]
+fn the_folder_lists_what_the_commit_it_becomes_lists() {
+    let mut h = package();
+    h.write("a.py", A_EDITED);
+    let files = [("a.py", A_EDITED), ("b.py", B), ("c.py", C), ("d.py", D)];
+    the_folder_covers_the_commit(&mut h, index_of(&files, &[]));
+}
+
+/// A second `f`, in `a2.py`.
+const A2: &str = "def f():\n    return 2\n";
+
+#[test]
+fn the_folder_lists_what_the_commit_it_becomes_lists_after_an_import_line_edit() {
+    let mut h = planted(
+        &[
+            ("a.py", A),
+            ("a2.py", A2),
+            ("b.py", B),
+            ("c.py", C),
+            ("d.py", D),
+        ],
+        &[],
+    );
+    let b = B.replace("from a import f", "from a2 import f");
+    h.write("b.py", &b);
+    let files = [
+        ("a.py", A),
+        ("a2.py", A2),
+        ("b.py", &b),
+        ("c.py", C),
+        ("d.py", D),
+    ];
+    let index = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "f", 2), "a2.py:f")
+        .refer(At("c.py", "g", 2), "b.py:g");
+    the_folder_covers_the_commit(&mut h, index);
+}
+
+#[test]
+fn the_folder_lists_what_the_commit_it_becomes_lists_after_a_removal() {
+    let mut h = package();
+    h.write("a.py", "\n");
+    let files = [("a.py", "\n"), ("b.py", B), ("c.py", C), ("d.py", D)];
+    // `g`'s `f` is referred to nothing.
+    let index = FakeIndex::new(python(), &files).refer(At("c.py", "g", 2), "b.py:g");
+    the_folder_covers_the_commit(&mut h, index);
+}
+
+#[test]
+fn the_folder_lists_what_the_commit_it_becomes_lists_after_a_rename_a_user_did_not_follow() {
+    let mut h = package();
+    let a = A.replace("def f()", "def f2()");
+    h.write("a.py", &a);
+    let files = [("a.py", a.as_str()), ("b.py", B), ("c.py", C), ("d.py", D)];
+    let index = FakeIndex::new(python(), &files).refer(At("c.py", "g", 2), "b.py:g");
+    the_folder_covers_the_commit(&mut h, index);
+}
+
+#[test]
+fn the_folder_lists_what_the_commit_it_becomes_lists_after_an_added_definition_takes_an_unresolved_name()
+ {
+    let e = "def user():\n    return helper()\n";
+    let mut h = planted(
+        &[
+            ("a.py", A),
+            ("b.py", B),
+            ("c.py", C),
+            ("d.py", D),
+            ("e.py", e),
+        ],
+        &[],
+    );
+    let a = format!("{A}\n\ndef helper():\n    return 2\n");
+    h.write("a.py", &a);
+    let files = [
+        ("a.py", a.as_str()),
+        ("b.py", B),
+        ("c.py", C),
+        ("d.py", D),
+        ("e.py", e),
+    ];
+    let index = index_of(&files, &[(At("e.py", "helper", 1), "a.py:helper")]);
+    the_folder_covers_the_commit(&mut h, index);
+}
+
+#[test]
+fn the_folder_lists_what_the_commit_it_becomes_lists_after_a_cause_is_renamed_and_changed() {
+    let mut h = package();
+    let a = A_EDITED.replace("def f()", "def f2()");
+    let b = B
+        .replace("import f\n", "import f2\n")
+        .replace("f()", "f2()");
+    h.write("a.py", &a);
+    h.write("b.py", &b);
+    let files = [("a.py", a.as_str()), ("b.py", &b), ("c.py", C), ("d.py", D)];
+    let index = FakeIndex::new(python(), &files)
+        .refer(At("b.py", "f2", 2), "a.py:f2")
+        .refer(At("c.py", "g", 2), "b.py:g");
+    the_folder_covers_the_commit(&mut h, index);
 }
 
 #[test]
@@ -628,6 +870,46 @@ fn the_text_when_heads_half_cannot_be_had() {
     let bare = run_as(&h, &failing, &args, 0, &[]).stdout;
     assert_eq!(bare.lines().next(), Some(NOT_LOOKED_FOR), "{bare}");
     assert_eq!(lists_of(&out), lists_of(&bare));
+}
+
+#[test]
+fn the_text_when_heads_half_cannot_be_had_gives_its_advice_on_stderr() {
+    let h = package();
+    h.write("a.py", A_EDITED);
+    let failing = h.failing("it would fail");
+    // The first run records the failure, which the later runs give as recorded.
+    run_as(
+        &h,
+        &failing,
+        &["diff", "HEAD", "WORKTREE", "--json"],
+        0,
+        &[],
+    );
+    let out = run_as(&h, &failing, &["diff", "HEAD", "WORKTREE"], 0, &[]);
+    // `users --at WORKTREE` fails with the reason and the advice, on stderr.
+    let users = run_as(&h, &failing, &["users", "g", "--at", "WORKTREE"], 1, &[]);
+    let said: Vec<&str> = users.stderr.lines().rev().take(2).collect();
+    let advice = "Run `leyline index --deps --retry HEAD` to run it again.";
+    assert_eq!(said[0], advice, "{}", users.stderr);
+    assert!(
+        said[1].starts_with("leyline: the dependency half cannot be had for python at HEAD: "),
+        "{}",
+        users.stderr
+    );
+    assert!(
+        has_lines(&out.stderr, &[said[1], said[0]]),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stdout.contains(advice), "{}", out.stdout);
+    let bare = run_as(
+        &h,
+        &failing,
+        &["diff", "HEAD", "WORKTREE", "--no-deps"],
+        0,
+        &[],
+    );
+    assert_eq!(lists_of(&out.stdout), lists_of(&bare.stdout));
 }
 
 #[test]

@@ -12,7 +12,8 @@ use sorcerer_leyline_store::SqliteStore;
 use super::Tables;
 use super::folder::Worktree;
 use crate::deps::{
-    DepsArgs, DepsFile, head_json, language_places, languages_at, unavailable_json, without_json,
+    DepsArgs, DepsFile, head_json, language_places, languages_at, said_when_missing,
+    unavailable_json, without_json,
 };
 use crate::render::DepLanguageJson;
 use crate::{Env, Failure};
@@ -42,8 +43,9 @@ pub(crate) struct AtFolder {
 
 /// The dependency half of `diff`, from `base`, the folder's base, to `folder`, whose step
 /// `store` has indexed. Each language with a file at HEAD has its table at HEAD asked;
-/// one that cannot be had is said in its entry, and only a failure of the asking fails
-/// the command. The folder is read as the folder's `users` reads it, and the uses of
+/// one that cannot be had is said in its entry, and, when there is something to do,
+/// on stderr as `users --at WORKTREE` would fail with it; only a failure of the asking
+/// fails the command. The folder is read as the folder's `users` reads it, and the uses of
 /// each table had are followed back from the definitions the folder added or changed,
 /// and, apart, from those the answer cannot speak for.
 pub(crate) fn diff_at_folder(
@@ -58,6 +60,8 @@ pub(crate) fn diff_at_folder(
     let mut all = at_head.clone();
     all.extend(languages_at(env, folder)?);
     let mut deps = DepsFile::new(env);
+    // Built here, not by `tables`, which fails on a half that cannot be had. No target is
+    // found in these tables, so `without_indexer`, which only `find` reads, means nothing.
     let mut tables = Tables {
         tables: Vec::new(),
         languages: Vec::new(),
@@ -76,7 +80,13 @@ pub(crate) fn diff_at_folder(
                 tables.tables.push(table.places);
                 tables.languages.push(language.name);
             }
-            Err(why) => languages.push(unavailable_json(language.name, &why)),
+            Err(why) => {
+                // What a question at the folder would fail with, and its advice.
+                if let Some(said) = said_when_missing(language.name, "HEAD", &why) {
+                    eprintln!("{said}");
+                }
+                languages.push(unavailable_json(language.name, &why));
+            }
         }
     }
     let mut w = Worktree::of(env, store, folder, diff)?;
@@ -98,7 +108,7 @@ fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> FolderThrough 
         .map(String::as_str)
         .chain(diff.changed.iter().map(|c| c.address.as_str()))
         .collect();
-    let cannot_speak_for = cannot_speak_for(w, tables, diff, &starting);
+    let unspoken = cannot_speak_for(w, tables, diff, &starting);
     let mut causes = Vec::new();
     let mut unattributed = Vec::new();
     for places in &tables.tables {
@@ -109,7 +119,7 @@ fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> FolderThrough 
             .iter()
             .filter_map(|c| Some((at_head(&c.address)?, c.address.as_str())))
             .collect();
-        let unknown: Vec<DefId> = cannot_speak_for.iter().filter_map(|h| at_head(h)).collect();
+        let unknown: Vec<DefId> = unspoken.iter().filter_map(|h| at_head(h)).collect();
         let gone: Vec<DefId> = (0..places.defs.len() as DefId)
             .filter(|&d| w.here(&places.defs[d as usize].address).is_none())
             .collect();
@@ -146,7 +156,7 @@ fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> FolderThrough 
         total: listed.len() as u32,
         causes,
         unattributed,
-        cannot_speak_for: cannot_speak_for.into_iter().collect(),
+        cannot_speak_for: unspoken.into_iter().collect(),
     }
 }
 

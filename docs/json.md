@@ -840,8 +840,11 @@ Changed through a dependency (3)
 Definitions this answer cannot speak for: 1
 ```
 
-The first three lines are there when `total` is above 0, the line `through a definition
-...` when `unattributed` is not empty, and the last when `cannot_speak_for` is not empty.
+When `total` is above 0, the section has the line `Changed through a dependency (N)`,
+then one line `because ... changed` for each cause, in the order of `causes`, then the
+line `through a definition this answer cannot speak for: N` when `unattributed` is not
+empty. The last line, `Definitions this answer cannot speak for: N`, is there when
+`cannot_speak_for` is not empty, whatever `total` is.
 With `--all`, each cause's definitions and those of `unattributed` follow their line as a
 commit's do, indented four spaces, and the addresses of `cannot_speak_for` follow the
 last line, indented two spaces. After the line `Formatting, comments and docs only`,
@@ -851,6 +854,13 @@ separated by `, `. A language that is `head` has the line `Dependencies: <langua
 working folder is not indexed: the uses of HEAD are followed.`, with `; 1 file not
 covered at HEAD` or `; <n> files not covered at HEAD` before the full stop when HEAD has
 files not covered. The text does not begin with the notes of files not covered.
+
+When a language's half at HEAD cannot be had for a reason with something to do about
+it, the command still exits 0 and its output is as above, and on stderr, with or without
+`--json`, come the two lines `users --at WORKTREE` would fail with: `leyline: the
+dependency half cannot be had for <language> at HEAD: <reason>.` and the line of what to
+do, such as ``Run `leyline setup`.`` or ``Run `leyline index --deps --retry HEAD` to run
+it again.``
 
 ## `leyline doctor --json`
 

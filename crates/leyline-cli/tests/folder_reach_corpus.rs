@@ -417,7 +417,11 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
             commit_rows.push(commit_row(commit, status, reason, &none, inputs));
             match status {
                 Status::HeldOrBroken => totals.held_or_broken += 1,
-                Status::CommandFailed => totals.command_failed += 1,
+                Status::CommandFailed => {
+                    // As it happens, not only in `commits.tsv`.
+                    eprintln!("{commit}: a command failed: {reason}");
+                    totals.command_failed += 1;
+                }
                 _ => totals.half_not_had += 1,
             }
         };
@@ -532,6 +536,10 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
         totals.compared >= AT_LEAST,
         "only {} commits compared, at least {AT_LEAST} are needed",
         totals.compared
+    );
+    assert!(
+        totals.listed > 0,
+        "the commits compared list no definition changed through a dependency"
     );
     assert!(
         unknown_misses.is_empty(),

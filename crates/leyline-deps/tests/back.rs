@@ -150,3 +150,38 @@ fn an_unresolved_name_is_no_edge() {
     let p = places_all(&tree, &fake);
     assert_eq!(back(&p, &["b.py:g"], &[], &[]), expect(&p, &[], &[]));
 }
+
+#[test]
+fn many_unknowns_give_what_each_alone_gives_together() {
+    // `g` and `k` are unknown. `h` uses `g` only, `n` uses `k` only, `m` uses both, `q`
+    // uses `m`; `p` uses `k` and the cause `f`.
+    let e = "from b import g\nfrom d import k\n\ndef m():\n    g()\n    k()\n";
+    let n = "from d import k\n\ndef n():\n    k()\n";
+    let p = "from a import f\nfrom d import k\n\ndef p():\n    f()\n    k()\n";
+    let q = "from e import m\n\ndef q():\n    m()\n";
+    let tree = [
+        ("a.py", A),
+        ("b.py", B),
+        ("c.py", C),
+        ("d.py", D),
+        ("e.py", e),
+        ("n.py", n),
+        ("p.py", p),
+        ("q.py", q),
+    ];
+    let fake = chain_index(&tree)
+        .refer(At("e.py", "g", 2), "b.py:g")
+        .refer(At("e.py", "k", 2), "d.py:k")
+        .refer(At("n.py", "k", 2), "d.py:k")
+        .refer(At("p.py", "f", 2), "a.py:f")
+        .refer(At("p.py", "k", 2), "d.py:k")
+        .refer(At("q.py", "m", 2), "e.py:m");
+    let places = places_all(&tree, &fake);
+    let both = back(&places, &["a.py:f"], &["b.py:g", "d.py:k"], &[]);
+    let expected = expect(
+        &places,
+        &[("a.py:f", &[("p.py:p", true)])],
+        &["c.py:h", "e.py:m", "n.py:n", "q.py:q"],
+    );
+    assert_eq!(both, expected);
+}

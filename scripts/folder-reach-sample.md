@@ -29,14 +29,16 @@ bytes. The commit is then checked out and `diff PARENT COMMIT --json` is run.
 
 A commit is counted and left out, with its reason, when the folder's answer has a file
 `held` or `broken`, when either command fails (the first line of its error output is
-kept), or when either `through_dependency` is null (a half could not be had).
+kept, and printed on stderr as it happens), or when either `through_dependency` is null
+(a half could not be had).
 
 ## The bar
 
 The test fails when fewer than 40 commits were compared, when two runs of the folder's
-command differ, or when a miss is not in `KNOWN_STAR`, a list of `(commit, address)` that
-starts empty and gets an entry only after the case was read and the limit of star imports
-explains it. It sets no bar on extras. It prints the totals: commits in the window,
+command differ, when the commits compared list no definition at all (so that it cannot
+pass on nothing), or when a miss is not in `KNOWN_STAR`, a list of `(commit, address)`
+that starts empty and gets an entry only after the case was read and the limit of star
+imports explains it. It sets no bar on extras. It prints the totals: commits in the window,
 compared, left out by reason, definitions listed, how many were reached, how many only
 in `cannot_speak_for`, misses, and extras under a cause and apart.
 
@@ -52,13 +54,21 @@ LEYLINE_SCIP_PYTHON=<the scip-python program> \
 (`node` must be on `PATH`). Without either the test prints why and passes; with
 `LEYLINE_REQUIRE_TOOLS` set it fails instead.
 
-It needs about 50 runs of the indexer, one for each commit's two ends, and is not in CI.
+It needs about 51 runs of the indexer, one for each tree at an end of a commit: a commit
+and the parent of the next newer one are the same tree, so the 50 commits have about 51
+ends between them. It is not in CI.
 
 ## Where it writes
 
-Only under `target/folder-reach-corpus/`: the clone (`repo/`), the store (`store.db`),
+Under `target/folder-reach-corpus/`: the clone (`repo/`), the store (`store.db`),
 `commits.tsv` (one row for each commit, in the window's order, with its status, the sizes
 of `listed`, `reached` and `cannot_speak_for`, how many of `listed` each covered, the
 misses, the extras under a cause, the extras apart and the size of `inputs_changed`) and
 `definitions.tsv` (one row for each miss and each extra, sorted by commit order then
 address, with the causes it is under).
+
+Besides those, the runs of `leyline` and `git` are given a home made for the test's
+process, `leyline-folder-reach-home-<process id>` in the system's temporary directory,
+made if missing and not removed, so that the machine's git configuration is never read; and
+`LEYLINE_HOME` is set to `target/corpus-tests-home`, the folder the corpus tests share,
+from which `leyline` reads the indexer `setup` installed.

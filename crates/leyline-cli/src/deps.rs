@@ -203,6 +203,13 @@ pub fn cannot_be_had(
     Failure { code: 1, message }
 }
 
+/// What [`cannot_be_had`] says of the half of `language` at `revision` (as written), for
+/// a command that goes on without it: none when it has no line of what to do.
+pub fn said_when_missing(language: &str, revision: &str, why: &Unavailable) -> Option<String> {
+    advice(why, revision, Without::NoWay)?;
+    Some(cannot_be_had(language, revision, why, Without::NoWay).message)
+}
+
 /// What would supply the half of `revision` (as written), when something would, then the
 /// way to go without, when there is one. None when neither is.
 fn advice(why: &Unavailable, revision: &str, without: Without) -> Option<String> {

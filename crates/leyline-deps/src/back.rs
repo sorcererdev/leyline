@@ -30,8 +30,8 @@ pub struct Back {
 ///
 /// The users are followed breadth first from each cause that is no module, each
 /// definition reached listed once under it, with whether it uses the cause itself. The
-/// same walk from each definition of `unknown` that is no module gives `apart`: what
-/// those reach and no cause does.
+/// same walk, from every definition of `unknown` that is no module at once, gives
+/// `apart`: what those reach and no cause does.
 pub fn walk_back(places: &Places, causes: &[DefId], unknown: &[DefId], gone: &[DefId]) -> Back {
     let mut users: BTreeMap<DefId, BTreeSet<DefId>> = BTreeMap::new();
     for name in &places.names {
@@ -43,18 +43,19 @@ pub fn walk_back(places: &Places, causes: &[DefId], unknown: &[DefId], gone: &[D
     }
     let is_module = |d: DefId| places.defs[d as usize].container.is_none();
     let barred: BTreeSet<DefId> = causes.iter().chain(unknown).chain(gone).copied().collect();
-    let reach = |start: DefId| -> BTreeMap<DefId, bool> {
+    // Breadth first from `starts`, each definition reached once, with whether it uses one
+    // of `starts` itself.
+    let reach = |starts: &[DefId]| -> BTreeMap<DefId, bool> {
         let mut found = BTreeMap::new();
-        if is_module(start) {
-            return found;
-        }
-        let mut queue = VecDeque::from([start]);
+        let mut queue: VecDeque<DefId> =
+            starts.iter().copied().filter(|&d| !is_module(d)).collect();
+        let from: BTreeSet<DefId> = queue.iter().copied().collect();
         while let Some(d) = queue.pop_front() {
             for &u in users.get(&d).into_iter().flatten() {
                 if barred.contains(&u) || found.contains_key(&u) {
                     continue;
                 }
-                found.insert(u, d == start);
+                found.insert(u, from.contains(&d));
                 if !is_module(u) {
                     queue.push_back(u);
                 }
@@ -65,18 +66,17 @@ pub fn walk_back(places: &Places, causes: &[DefId], unknown: &[DefId], gone: &[D
     let mut under = BTreeMap::new();
     let mut by_a_cause = BTreeSet::new();
     for &cause in causes {
-        let found = reach(cause);
+        let found = reach(&[cause]);
         if !found.is_empty() {
             by_a_cause.extend(found.keys().copied());
             under.insert(cause, found.into_iter().collect());
         }
     }
-    let apart = unknown
-        .iter()
-        .flat_map(|&d| reach(d).into_keys())
+    // One walk from every definition of `unknown` together: `apart` keeps no `direct`, so
+    // what it reaches is what the walks from each would reach, put together.
+    let apart = reach(unknown)
+        .into_keys()
         .filter(|d| !by_a_cause.contains(d))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
         .collect();
     Back { under, apart }
 }
