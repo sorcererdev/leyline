@@ -285,8 +285,8 @@ pub struct FolderThroughJson {
     /// How the answer was made: always `uses_at_head`.
     pub basis: &'static str,
     /// The definitions of the folder this answer cannot speak for, sorted: those that
-    /// count as edited and are not causes, and those that write a name a definition the
-    /// folder added may take.
+    /// count as edited, and those that write a name a definition the folder added may
+    /// take, leaving out in both every definition in `changed` or `added`.
     pub cannot_speak_for: Vec<String>,
 }
 

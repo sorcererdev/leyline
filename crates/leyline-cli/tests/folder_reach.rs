@@ -708,3 +708,30 @@ fn the_text_names_files_not_covered_at_head() {
     let out = run_as(&h, &picky, &["diff", "HEAD", "WORKTREE"], 0, &[]).stdout;
     assert!(has_lines(&out, &[&line("2 files not covered")]), "{out}");
 }
+
+#[test]
+fn the_text_with_only_definitions_it_cannot_speak_for() {
+    let h = package();
+    // A second import line in `d.py`, whose `k` nothing uses.
+    h.write("d.py", format!("import os\n{D}"));
+    let v = folder_diff(&h);
+    assert_eq!(v["through_dependency"]["total"], json!(0), "{v}");
+    assert_eq!(
+        v["through_dependency"]["cannot_speak_for"],
+        json!(["d.py:k"])
+    );
+    let out = text(&h, &["HEAD", "WORKTREE"]);
+    assert_eq!(out.lines().next(), Some(FOLLOWED), "{out}");
+    assert!(
+        has_lines(&out, &["Definitions this answer cannot speak for: 1"]),
+        "{out}"
+    );
+    assert!(
+        !out.lines()
+            .any(|l| l.starts_with("Changed through a dependency")),
+        "{out}"
+    );
+    let all = text(&h, &["HEAD", "WORKTREE", "--all"]);
+    let lines = ["Definitions this answer cannot speak for: 1", "  d.py:k"];
+    assert!(has_lines(&all, &lines), "{all}");
+}

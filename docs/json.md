@@ -361,8 +361,9 @@ the dependency half of both ends (below); `--indexer-budget` is how long one run
 indexer may take, a whole number of seconds of 1 or more (default 600; anything else
 exits with code 2).
 
-The half is needed, unless `--no-deps` is given, for every language that has an indexer
-and a file at either end. When the half of an end cannot be had, for any reason of the
+Between two commits, the half is needed, unless `--no-deps` is given, for every language
+that has an indexer and a file at either end (to the working folder, see "From HEAD to
+the working folder" below). When the half of an end cannot be had, for any reason of the
 list under `reason` below but `no indexer for this language` and `--no-deps was given`,
 the command fails at the first end that cannot, languages in name order and `A` before
 `B`: it writes nothing on stdout, JSON or text, exits with code 1, and writes on stderr,
@@ -557,13 +558,17 @@ present, `null` where it does not apply:
 - `status`: `ok` when both ends have the dependency half; otherwise the status of the end
   that has not, `A` first: `none` (the language has no indexer) or `skipped`
   (`--no-deps`). A half that is needed and cannot be had fails the command (above), so
-  `diff` between two commits never writes `unavailable`; `show` does (see `show`). An end with no file of the language is not asked: its half is empty,
-  so a language added or removed by the diff is `ok` when the other end is, and the
-  indexer runs on that end alone. From HEAD to the working folder a language is never
-  `ok`: it is `head` when HEAD's half was had and the uses of HEAD were followed, and
-  otherwise `none`, `unavailable` or `skipped` (see "From HEAD to the working folder"
-  below).
-- `reason`: `null` when `ok`; otherwise one line: `no indexer for this language`;
+  `diff` between two commits never writes `unavailable`; `show` does (see `show`). An
+  end with no file of the language is not asked: its half is empty, so a language added
+  or removed by the diff is `ok` when the other end is, and the indexer runs on that end
+  alone. From HEAD to the working folder a language is never `ok`: it is `head` when
+  HEAD's half was had and the uses of HEAD were followed, and otherwise `none`,
+  `unavailable` or `skipped` (see "From HEAD to the working folder" below).
+- `reason`: `null` when `ok`; otherwise one line (the working folder adds three, given
+  under "From HEAD to the working folder" below and in "The working folder": `the
+  working folder is not indexed: the uses of HEAD are followed` for `head`, `no file of
+  the language at HEAD`, and `looked for in the working folder only from HEAD`):
+  `no indexer for this language`;
   `--no-deps was given`; `<PROGRAM_ENV> names a file that cannot be run` (the variable of
   the indexer or of a helper is set and names no program); `<program> is not installed`
   (the indexer, which `leyline setup` installs, is not found); `<program> was not
@@ -590,34 +595,36 @@ present, `null` where it does not apply:
   of another kind at its path, an entry that does not decode), `the dependency file
   cannot be used: <the error>`. A file a reason names is named by its name in the
   dependency file's directory (`export-<tree id>`, `store.deps.db`), never by an
-  absolute path. Where the half is needed (`diff` without `--no-deps`, `index --deps`,
-  `show --deps`), every reason but `no indexer for this language` and `--no-deps was
-  given` fails the command, which then writes no JSON (above). `unavailable` can still
-  appear in `show`: without `--deps`, which does not need the half, with one of these
-  reasons; and with `--deps`, for a definition the half does not hold, with the reason
-  `the definition is not in the dependency half of its commit`.
+  absolute path. Where the half is needed (`diff` between two commits without
+  `--no-deps`, `index --deps`, `show --deps`), every reason but `no indexer for this
+  language` and `--no-deps was given` fails the command, which then writes no JSON
+  (above). `unavailable` can still appear in `show`: without `--deps`, which does not
+  need the half, with one of these reasons; and with `--deps`, for a definition the half
+  does not hold, with the reason `the definition is not in the dependency half of its
+  commit`.
 - `indexer`, `version`, `mode`: when `ok`, the indexer's name, the version it gives and
-  how it was run (`isolated`).
-- `names`, `unresolved`, `distrusted`: when `ok`, over the definitions of `B`: how many
-  identifiers in them are not their own name and are outside their import statements
-  (a name in an import is never unresolved); how many of those the index says nothing
-  about, or points at definitions of another name only; and how many of the unresolved
-  are the latter. A reference whose text is not the own name of the definition the index
-  points at is not trusted, unless the definition is a module or the two names are the
-  two sides of one import alias of the same file (`from a import f as g`): the index
-  resolves names re-exported through a star import to the wrong definition.
-- `recovered`: when `ok`, over the definitions of `B`: how many names the engine
-  resolved itself where the index was wrong. A name that follows a module (`pkg.beta`)
-  and that the index left empty, or pointed only at definitions turned away by the rule
-  above, is looked up by the engine in that module: its top-level definitions, its
-  imports by name and its star imports, the last binding first. A bare
-  name the index says is a module is looked up in the star imports of its own file, the
-  last first, when no import of the file names it and the file's own top level neither
-  defines nor writes it (an assignment, a loop, a use: any name of that text there not
-  right after a `.`): the first star import that exports the name decides, and if it
-  exports only modules the name is left as the index gave it. A name found this way
-  refers to what was found and is counted here, in `names` and in neither `unresolved`
-  nor `distrusted`
+  how it was run (`isolated`); `null` otherwise, `head` included.
+- `names`, `unresolved`, `distrusted`: when `ok` (`null` otherwise, `head` included),
+  over the definitions of `B`: how many identifiers in them are not their own name and
+  are outside their import statements (a name in an import is never unresolved); how
+  many of those the index says nothing about, or points at definitions of another name
+  only; and how many of the unresolved are the latter. A reference whose text is not the
+  own name of the definition the index points at is not trusted, unless the definition
+  is a module or the two names are the two sides of one import alias of the same file
+  (`from a import f as g`): the index resolves names re-exported through a star import
+  to the wrong definition.
+- `recovered`: when `ok` (`null` otherwise, `head` included), over the definitions of
+  `B`: how many names the engine resolved itself where the index was wrong. A name that
+  follows a module (`pkg.beta`) and that the index left empty, or pointed only at
+  definitions turned away by the rule above, is looked up by the engine in that module:
+  its top-level definitions, its imports by name and its star imports, the last binding
+  first. A bare name the index says is a module is looked up in the star imports of its
+  own file, the last first, when no import of the file names it and the file's own top
+  level neither defines nor writes it (an assignment, a loop, a use: any name of that
+  text there not right after a `.`): the first star import that exports the name
+  decides, and if it exports only modules the name is left as the index gave it. A name
+  found this way refers to what was found and is counted here, in `names` and in neither
+  `unresolved` nor `distrusted`
   ([`design/2026-11-17-star-reexports.md`](design/2026-11-17-star-reexports.md)).
 - `files_not_covered`: present only when `ok`: the files the engine reads that the
   indexer was not shown, each `{"path", "why"}`, in the order found, `[]` when it was
@@ -628,7 +635,9 @@ present, `null` where it does not apply:
   the line its error output gave, each path in it that starts at the root given by its
   last part. What the definitions of such a file use is not known,
   and uses of them may be missing. The entry describes `B`, so these are `B`'s.
-- `files_not_covered_from`: present only when `ok`: the same for `A`. The two ends leave
+- `files_not_covered_from`: present only when `ok`, or, from HEAD to the working folder,
+  `head`, where it lists HEAD's files not covered (see "From HEAD to the working folder"
+  below). When `ok`, the same as `files_not_covered` for `A`. The two ends leave
   out the same files: a file not covered at one end that the other holds and covers is
   left out of the other too, the indexer running once more for it (`running scip-python
   on <first 12 hex digits of the commit> again without <paths>, which is not covered at
@@ -801,9 +810,9 @@ The walk, in each language that is `head`:
   `basis`; its absence says the answer compares `meaning` at two indexed ends.
 - `cannot_speak_for`: the definitions of the folder, by address, sorted, whose names may
   be bound differently in the folder than at HEAD, so that their meaning may have
-  changed though HEAD's uses do not show it. They are those that count as edited by the
-  rule of "Dependency questions at the folder" below (a to e), less those in `changed`
-  and `added`; and, for each definition the folder added, each
+  changed though HEAD's uses do not show it. Leaving out every definition in `changed`
+  or `added`, they are those that count as edited by the rule of "Dependency questions
+  at the folder" below (a to e); and, for each definition the folder added, each
   definition that writes the added definition's own name where, at HEAD, that name was
   not settled on a definition of the repository (not resolved, outside the repository,
   or turned away), since the added definition may take that name over. This covers a
@@ -816,9 +825,8 @@ The walk, in each language that is `head`:
 After `broken`, the key `inputs_changed` lists, as for `users --at WORKTREE`, the files
 shown to the indexer that no language claims and that differ from HEAD's. It is there
 in every answer from HEAD to the folder without `--no-deps`, and is `[]` when none
-differs. The
-commit's half would resolve names through them, which HEAD's half cannot say. A commit's
-answer has no `inputs_changed`.
+differs. The half of the commit the folder would become would resolve names through
+them, which HEAD's half cannot say. A commit's answer has no `inputs_changed`.
 
 In text, the first line is `Changes through a dependency are followed along the uses of
 HEAD: the working folder is not indexed.` when some language is `head`, and `Changes
