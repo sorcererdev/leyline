@@ -308,6 +308,7 @@ fn an_added_definition_takes_no_settled_name() {
     let h = package();
     h.write("d.py", format!("{D}\n\ndef f():\n    return 5\n"));
     let t = reach(&h);
+    assert!(t["cannot_speak_for"].is_array(), "{t}");
     assert!(!contains(&t["cannot_speak_for"], "b.py:g"), "{t}");
 }
 

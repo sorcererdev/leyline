@@ -5,9 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_deps::{
-    Affected, Cause, DefId, Places, Settled, TextId, Unavailable, walk_back,
-};
+use sorcerer_leyline_deps::{Affected, Cause, DefId, Places, Settled, TextId, walk_back};
 use sorcerer_leyline_history::{CommitId, SemanticDiff};
 use sorcerer_leyline_store::SqliteStore;
 
@@ -78,10 +76,7 @@ pub(crate) fn diff_at_folder(
                 tables.tables.push(table.places);
                 tables.languages.push(language.name);
             }
-            Err(why) => {
-                tables.without_indexer |= matches!(why, Unavailable::NoIndexer);
-                languages.push(unavailable_json(language.name, &why));
-            }
+            Err(why) => languages.push(unavailable_json(language.name, &why)),
         }
     }
     let mut w = Worktree::of(env, store, folder, diff)?;

@@ -284,7 +284,9 @@ pub struct FolderThroughJson {
     pub unattributed: Vec<AffectedJson>,
     /// How the answer was made: always `uses_at_head`.
     pub basis: &'static str,
-    /// The definitions the folder edited that this answer cannot speak for, sorted.
+    /// The definitions of the folder this answer cannot speak for, sorted: those that
+    /// count as edited and are not causes, and those that write a name a definition the
+    /// folder added may take.
     pub cannot_speak_for: Vec<String>,
 }
 

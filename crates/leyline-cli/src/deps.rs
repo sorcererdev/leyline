@@ -493,9 +493,23 @@ const HEAD_REASON: &str = "the working folder is not indexed: the uses of HEAD a
 /// had: the status `head`, and HEAD's files not covered, in path order.
 pub fn head_json(language: &str, places: &Places) -> DepLanguageJson {
     DepLanguageJson {
-        files_not_covered_from: Some(crate::question::files_not_covered(places)),
+        files_not_covered_from: Some(files_not_covered(places)),
         ..without_json(language, "head", HEAD_REASON.to_string())
     }
+}
+
+/// The files of `places` the indexer was not shown, and why.
+pub fn files_not_covered(places: &Places) -> Vec<NotCoveredJson> {
+    places
+        .files
+        .iter()
+        .filter_map(|f| {
+            f.not_covered.as_ref().map(|why| NotCoveredJson {
+                path: f.path.clone(),
+                why: why.clone(),
+            })
+        })
+        .collect()
 }
 
 /// The JSON entry of a language that has not the half, and why.
