@@ -353,8 +353,13 @@ the engine's code did not change.
 - **A rename that passes both checks can still break the code.** On httpx, seven of 56
   written renames failed its tests: four where the program reads a class's own name as
   text while it runs, three at places the first list named. None ended with the three
-  lists empty, and all 23 that did passed the tests. The design's bar 1 is not met as
-  worded; its wording is the owner's. The documents tell the user to run the tests.
+  lists empty, and all 23 that did passed the tests. The documents tell the user to
+  run the tests.
+- **Bar 1 of the rename's design was reworded by the owner on 15 December:** no rename
+  that ends with the three lists empty may fail the tests; one that ends with a list
+  not empty and fails them is reported. The httpx test judges so and passes.
+- **A place the rename edited is never listed as not settled** (15 December): a
+  property with a setter is renamed with status 0.
 - **A method of the old name outside the family is listed, not refused.** The indexer
   gives a call on a value of several unrelated classes to one of them. Refusing would
   stop 45% of httpx's methods.

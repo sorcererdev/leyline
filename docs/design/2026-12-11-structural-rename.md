@@ -1,9 +1,10 @@
 # A first structural update: rename
 
 Design, 14 December 2026, from the draft of 11 December. Status: **approved by the
-owner on 14 December 2026; built on 14 December 2026. Bar 1 is not met as it is
-worded**: seven of 56 renames written on httpx passed both checks and failed its
-tests, none of them with the three lists empty. The outcome is
+owner on 14 December 2026; built on 14 December 2026**. Bar 1 was reworded by the
+owner on 15 December 2026: seven of 56 renames written on httpx passed both checks and
+failed its tests, none of them with the three lists empty, and the bar now speaks of
+renames that end with the lists empty. The outcome is
 `docs/plans/2026-12-14-structural-rename-outcome.md`. The build amended decisions 2,
 3, 4, 6 and 8; the first two amendments are the owner's, the rest are rulings of the
 build, not yet the owner's. The plan is
@@ -280,7 +281,12 @@ leaves nothing else there.
    are renamed one at a time in a fresh clone under `target/`. For each, either the
    command refuses with a reason, or both checks pass and the project's own tests pass
    afterwards in the virtual environment already used for that corpus. **No rename
-   that passes both checks may fail the tests.**
+   that ends with the three lists empty may fail the tests.** A rename that ends with
+   a list not empty and fails them is reported, with whether a list names what failed.
+   (Reworded by the owner on 15 December 2026. As first written: "No rename that
+   passes both checks may fail the tests." Seven of 56 did, each with a list not
+   empty: a name the program reads as text while it runs is in no index, and a place
+   the first list names is not updated.)
 2. **Django, without its tests.** Twenty definitions by the same rule, judged by the
    two checks and the time each rename takes.
 3. **What is reported:** the share of renames that end with the three lists empty, the
@@ -376,7 +382,8 @@ rulings of the build, the owner's to reverse.
   `path:line`, up to ten.
 - **What the documents say of the checks.** The README and `docs/json.md` say that a
   rename that passes both checks can still break the code, and how (the part "What
-  the checks cannot see"). Bar 1 of this design is not reworded: what was measured
+  the checks cannot see"). Bar 1 of this design was not reworded in the build (the
+  owner reworded it on 15 December, see "How it is judged"): what was measured
   against it is in the outcome document, and its wording is the owner's.
 - **The kinds of definition a rename takes** are language data (`[rename]` in
   `languages/python/deps.toml`), not names in the engine's source.
