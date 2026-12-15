@@ -5,7 +5,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_deps::{Affected, Cause, DefId, Places, Settled, TextId, walk_back};
+use sorcerer_leyline_deps::{
+    Affected, Cause, DefId, Places, Settled, TextId, reached_back, walk_back,
+};
 use sorcerer_leyline_history::{CommitId, SemanticDiff};
 use sorcerer_leyline_store::SqliteStore;
 
@@ -108,7 +110,10 @@ fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> FolderThrough 
         .map(String::as_str)
         .chain(diff.changed.iter().map(|c| c.address.as_str()))
         .collect();
-    let unspoken = cannot_speak_for(w, tables, diff, &starting);
+    let mut unspoken = cannot_speak_for(w, tables, diff, &starting);
+    // The members each table adds to `unspoken`: kept apart, so that each table starts
+    // from the list as `cannot_speak_for` gives it.
+    let mut members = BTreeSet::new();
     let mut causes = Vec::new();
     let mut unattributed = Vec::new();
     for places in &tables.tables {
@@ -119,11 +124,17 @@ fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> FolderThrough 
             .iter()
             .filter_map(|c| Some((at_head(&c.address)?, c.address.as_str())))
             .collect();
-        let unknown: Vec<DefId> = unspoken.iter().filter_map(|h| at_head(h)).collect();
+        let mut unknown: BTreeSet<DefId> = unspoken.iter().filter_map(|h| at_head(h)).collect();
         let gone: Vec<DefId> = (0..places.defs.len() as DefId)
             .filter(|&d| w.here(&places.defs[d as usize].address).is_none())
             .collect();
         let starts_ids: Vec<DefId> = starts.keys().copied().collect();
+        for (d, here) in members_not_spoken_for(w, places, &starts_ids, &unknown, &gone, &starting)
+        {
+            unknown.insert(d);
+            members.insert(here);
+        }
+        let unknown: Vec<DefId> = unknown.into_iter().collect();
         let back = walk_back(places, &starts_ids, &unknown, &gone);
         for (cause, found) in back.under {
             let mut definitions: Vec<Affected> = found
@@ -144,6 +155,8 @@ fn reached(w: &Worktree, tables: &Tables, diff: &SemanticDiff) -> FolderThrough 
                 .filter_map(|d| affected(w, places, d, false)),
         );
     }
+    unspoken.extend(members);
+    unspoken.retain(|here| had(w, tables, here));
     causes.sort_by(|x, y| (Reverse(x.affected), &x.cause).cmp(&(Reverse(y.affected), &y.cause)));
     unattributed.sort_by(|x, y| x.address.cmp(&y.address));
     let listed: BTreeSet<&str> = causes
@@ -174,12 +187,12 @@ fn affected(w: &Worktree, places: &Places, d: DefId, direct: bool) -> Option<Aff
     })
 }
 
-/// The definitions of the folder the answer cannot speak for, by address: those that
-/// count as edited and are not in `starting`; and, for each definition the folder added
-/// with an own name, each definition of its language's table at HEAD that writes that
-/// name where it was not settled on a definition of the repository (not resolved,
-/// outside, or turned away), when it is not in `starting`. Only those in a file of a
-/// language whose table was had are kept.
+/// The definitions of the folder the answer cannot speak for, by address, before the
+/// members of [`members_not_spoken_for`]: those that count as edited and are not in
+/// `starting`; and, for each definition the folder added with an own name, each
+/// definition of its language's table at HEAD that writes that name, whatever the name
+/// was settled on, when it is not in `starting`. A name that binds and a local name are
+/// left out. Only those in a file of a language whose table was had are kept.
 fn cannot_speak_for(
     w: &Worktree,
     tables: &Tables,
@@ -214,11 +227,9 @@ fn cannot_speak_for(
             .filter(|&t| own.contains(&places.texts[t as usize]))
             .collect();
         for name in &places.names {
-            let unsettled = matches!(
-                name.what,
-                Settled::Unresolved | Settled::Outside { .. } | Settled::TurnedAway(_)
-            );
-            if !unsettled || !texts.contains(&name.text) {
+            // A name that binds is no use; a local name is bound inside the definition
+            // that writes it, which the folder did not edit.
+            if matches!(name.what, Settled::Binds | Settled::Local) || !texts.contains(&name.text) {
                 continue;
             }
             if let Some(here) = w.here(&places.defs[name.def as usize].address)
@@ -228,9 +239,88 @@ fn cannot_speak_for(
             }
         }
     }
-    out.retain(|here| {
-        w.def(here)
-            .is_some_and(|(_, file, _)| tables.languages.contains(&file.language.name))
-    });
+    out.retain(|here| had(w, tables, here));
     out
+}
+
+/// Whether the folder's definition `here` is in a file of a language whose table was had.
+fn had(w: &Worktree, tables: &Tables, here: &str) -> bool {
+    w.def(here)
+        .is_some_and(|(_, file, _)| tables.languages.contains(&file.language.name))
+}
+
+/// The definitions of `places` that join those the answer cannot speak for because a
+/// class's names may have changed, each with its address in the folder. A definition
+/// holds members when it is no module and is the container of a definition of
+/// `places`. An inherited name written in a member is settled on the base's member, so
+/// when a class's bases change, or may have changed, such names may refer to something
+/// else, in its own members and in those of everything whose shell uses it:
+///
+/// 1. C is the definitions of `causes` and of `unknown` that hold members;
+/// 2. every definition inside one of C, at any depth, joins;
+/// 3. R is what the walk of [`walk_back`] reaches from C, barred by `causes`, `unknown`
+///    and what joined in 2, and `gone`;
+/// 4. every definition inside one of R that holds members, at any depth, joins.
+///
+/// One round: what joined adds no further members. A definition does not join when the
+/// folder removed it or its address in the folder is in `starting`. Linear in the table:
+/// one walk, and each definition is gone into once.
+fn members_not_spoken_for(
+    w: &Worktree,
+    places: &Places,
+    causes: &[DefId],
+    unknown: &BTreeSet<DefId>,
+    gone: &[DefId],
+    starting: &BTreeSet<&str>,
+) -> BTreeMap<DefId, String> {
+    let mut inside: Vec<Vec<DefId>> = vec![Vec::new(); places.defs.len()];
+    for (d, def) in places.defs.iter().enumerate() {
+        if let Some(c) = def.container {
+            inside[c as usize].push(d as DefId);
+        }
+    }
+    let holds =
+        |d: DefId| places.defs[d as usize].container.is_some() && !inside[d as usize].is_empty();
+    let mut joined: BTreeMap<DefId, String> = BTreeMap::new();
+    // Whether a definition was gone into: each is, once at most.
+    let mut seen = vec![false; places.defs.len()];
+    let mut join_inside = |of: DefId, joined: &mut BTreeMap<DefId, String>| {
+        let mut stack: Vec<DefId> = inside[of as usize].clone();
+        while let Some(d) = stack.pop() {
+            if std::mem::replace(&mut seen[d as usize], true) {
+                continue;
+            }
+            stack.extend(&inside[d as usize]);
+            if let Some(here) = w.here(&places.defs[d as usize].address)
+                && !starting.contains(here.as_str())
+            {
+                joined.insert(d, here);
+            }
+        }
+    };
+    // 1 and 2.
+    let c: Vec<DefId> = causes
+        .iter()
+        .chain(unknown)
+        .copied()
+        .filter(|&d| holds(d))
+        .collect();
+    for &d in &c {
+        join_inside(d, &mut joined);
+    }
+    // 3.
+    let barred: Vec<DefId> = causes
+        .iter()
+        .chain(unknown)
+        .chain(joined.keys())
+        .chain(gone)
+        .copied()
+        .collect();
+    // 4.
+    for d in reached_back(places, &c, &barred) {
+        if holds(d) {
+            join_inside(d, &mut joined);
+        }
+    }
+    joined
 }

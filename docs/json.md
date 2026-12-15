@@ -758,10 +758,11 @@ When no language is `head`, `through_dependency` is `null`.
 The walk, in each language that is `head`:
 
 - The causes are the definitions in `changed`, whose body or identifiers the folder
-  edited. A definition the folder added has no users at HEAD: whatever uses it in the
-  folder was edited to do so. A definition the folder removed is no cause: the
-  definitions that used it count as edited (below). One whose references alone were
-  updated, or that only moved, starts nothing.
+  edited. A definition the folder added is at no address of HEAD's table, so nothing is
+  walked from it; a name it may take over is counted among those the answer cannot
+  speak for (below). A definition the folder removed is no cause: the definitions that
+  used it count as edited (below). One whose references alone were updated, or that
+  only moved, starts nothing.
 - From each cause, the uses of HEAD are followed backwards, breadth first: the
   definitions that use it, those that use them, and so on. A use is a name a definition
   writes that HEAD's table resolved to another definition of the repository; a name not
@@ -770,7 +771,8 @@ The walk, in each language that is `head`:
   name belongs to the innermost definition that writes it, so a class is not reached
   through its methods' uses.
 - The walk is followed in the same way from each definition the answer cannot speak for
-  (below). What that reaches and no cause does is listed in `unattributed`.
+  (below), the members of the last rule there included. What that reaches and no cause
+  does is listed in `unattributed`.
 - A cause, a definition the answer cannot speak for, and a definition the folder removed
   are never listed as reached and never walked through. A definition reached from
   several causes is under each.
@@ -811,16 +813,43 @@ The walk, in each language that is `head`:
 - `cannot_speak_for`: the definitions of the folder, by address, sorted, whose names may
   be bound differently in the folder than at HEAD, so that their meaning may have
   changed though HEAD's uses do not show it. Leaving out every definition in `changed`
-  or `added`, they are those that count as edited by the rule of "Dependency questions
-  at the folder" below (a to e); and, for each definition the folder added, each
-  definition that writes the added definition's own name where, at HEAD, that name was
-  not settled on a definition of the repository (not resolved, outside the repository,
-  or turned away), since the added definition may take that name over. This covers a
-  name of a builtin or of an installed package. It misses a name that was settled on a
-  definition of the repository at HEAD and that the added definition wins through a star
-  import. Only definitions in a file of a language that is `head` are listed. A
-  definition is in one list only: one the answer cannot speak for is not listed as
-  reached.
+  or `added`, they are:
+  - those that count as edited by the rule of "Dependency questions at the folder"
+    below (a to e);
+  - the added name: for each definition the folder added, each definition of HEAD that
+    writes the added definition's own name, whatever HEAD's table settled that name on
+    (another definition of the repository, a builtin or an installed package, nothing,
+    or candidates all turned away), since the added definition may take that name over:
+    an override added to a subclass takes the name its subclasses and their users
+    wrote for the base's member, a definition added beside an import of the same name
+    takes the imported one, and one added to a module that a star import reads takes
+    the name the star import gave. A name that binds (the definition's own name, an
+    import line) and a local name, which is bound inside the definition that writes it,
+    are left out. Which names a member may take is one language's convention, so no
+    name is left out for being written after a `.`: an added definition with a common
+    name (`run`, `get`, `__init__`) makes a long list;
+  - the members: a definition holds members when it is not a module and holds a
+    definition of HEAD's table. An inherited name written in a member of a class is
+    settled on the base's member, so when a class's bases change, or may have changed,
+    such names may refer to something else, in the class's own members and in the
+    members of everything whose own text uses it. Of the causes and the definitions of
+    the two lists above, each that holds members gives every definition inside it, at
+    any depth; then the walk (above) is followed from those that hold members, never
+    through a cause, a definition the answer cannot speak for or a definition the folder
+    removed, and each definition it reaches that holds members gives every definition
+    inside it, at any depth. One round: what joins so gives no further members.
+    A definition in `changed` or `added`, or that the folder removed, does not join.
+
+  Only definitions in a file of a language that is `head` are listed. A definition is in
+  one list only: one the answer cannot speak for is not listed as reached.
+
+  A known limit: a name that a file gets through another file's import line is not
+  followed. HEAD's table does not record which file a name was imported through, so
+  when that import line is edited (changed or removed), what uses the name in other
+  files is in neither list: when `pkg/__init__.py` changes `from .fast import solve` to
+  `from .slow import solve`, a definition of `user.py` that calls the `solve` it imports
+  from `pkg` is not listed, nor what uses it, though the commit the folder becomes
+  lists them.
 
 After `broken`, the key `inputs_changed` lists, as for `users --at WORKTREE`, the files
 shown to the indexer that no language claims and that differ from HEAD's. It is there

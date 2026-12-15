@@ -36,9 +36,11 @@ kept, and printed on stderr as it happens), or when either `through_dependency` 
 
 The test fails when fewer than 40 commits were compared, when two runs of the folder's
 command differ, when the commits compared list no definition at all (so that it cannot
-pass on nothing), or when a miss is not in `KNOWN_STAR`, a list of `(commit, address)`
-that starts empty and gets an entry only after the case was read and the limit of star
-imports explains it. It sets no bar on extras. It prints the totals: commits in the window,
+pass on nothing), or when a miss is not in `KNOWN_LIMIT`, a list of `(commit, address)`
+that starts empty and gets an entry only after the case was read and the folder's stated
+limit explains it: a name that a file gets through another file's import line is not
+followed, so when that import line is edited, what uses the name in other files is in
+neither of the folder's lists. It sets no bar on extras. It prints the totals: commits in the window,
 compared, left out by reason, definitions listed, how many were reached, how many only
 in `cannot_speak_for`, misses, and extras under a cause and apart.
 

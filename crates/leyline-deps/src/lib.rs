@@ -19,7 +19,7 @@ pub mod testing;
 mod through;
 mod tree;
 
-pub use back::{Back, walk_back};
+pub use back::{Back, reached_back, walk_back};
 pub use config::{
     Affixes, DepsConfig, FailurePattern, Helper, RenameKinds, Sample, SetupConfig, WriteFile,
     config_of, setup_of,

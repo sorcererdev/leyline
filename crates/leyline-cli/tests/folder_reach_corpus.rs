@@ -29,11 +29,11 @@ use common::corpora::{HTTPX_COMMIT, corpus_home, target_dir, under_target};
 const WINDOW: usize = 50;
 const AT_LEAST: usize = 40;
 
-/// The misses known to come from the limit of star imports, as (commit, address). An
-/// entry is added only after the case was read and the star-import limit explains it:
-/// a name settled on a definition of the repository at HEAD that the commit's added
-/// definition wins through a star import, which `cannot_speak_for` does not see.
-const KNOWN_STAR: &[(&str, &str)] = &[];
+/// The misses known to come from the folder's stated limit, as (commit, address). An
+/// entry is added only after the case was read and the limit explains it: a name that a
+/// file gets through another file's import line is not followed, so when that import
+/// line is edited, what uses the name in other files is in neither of the folder's lists.
+const KNOWN_LIMIT: &[(&str, &str)] = &[];
 
 /// Why a commit is not compared, or that it is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -385,7 +385,7 @@ struct Totals {
     reached_of_listed: usize,
     only_cannot_speak_for: usize,
     misses: usize,
-    known_star: usize,
+    known_limit: usize,
     extras_under_cause: usize,
     extras_apart: usize,
 }
@@ -488,8 +488,8 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
         totals.only_cannot_speak_for += j.only_cannot_speak_for;
         for (address, _) in &j.misses {
             totals.misses += 1;
-            if KNOWN_STAR.contains(&(commit.as_str(), address.as_str())) {
-                totals.known_star += 1;
+            if KNOWN_LIMIT.contains(&(commit.as_str(), address.as_str())) {
+                totals.known_limit += 1;
             } else {
                 unknown_misses.push((commit.clone(), address.clone()));
             }
@@ -517,12 +517,12 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
     );
     eprintln!(
         "definitions listed by the commits {}: reached {}, only in cannot_speak_for {}, misses {} \
-         (known star {}); extras under a cause {}, extras apart {}; files in {}",
+         (known limit {}); extras under a cause {}, extras apart {}; files in {}",
         totals.listed,
         totals.reached_of_listed,
         totals.only_cannot_speak_for,
         totals.misses,
-        totals.known_star,
+        totals.known_limit,
         totals.extras_under_cause,
         totals.extras_apart,
         root.display()
