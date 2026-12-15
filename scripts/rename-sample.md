@@ -102,7 +102,7 @@ a list not empty and fails them is reported, with whether a list names what fail
 the httpx test fails at the end for a rename written with the three lists empty that
 failed the tests, naming each; for a rename that differs from its dry run in its status or
 its answer but for `written`; and for a dry run in which the command failed. A rename
-written with a list not empty that failed the tests does not fail it, and the two totals
+written with a list not empty that failed the tests does not fail it, and the totals
 rows of renames that passed both checks and failed the tests still count it.
 
 ### How a reason is normalised

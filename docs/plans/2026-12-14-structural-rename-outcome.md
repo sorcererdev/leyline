@@ -6,10 +6,11 @@ build changed in the design and the plan, and what waits for the owner. Branch
 design is `docs/design/2026-12-11-structural-rename.md`; decision and bar numbers below
 are its.
 
-**Bar 1 is not met as it is worded.** Seven of the 56 renames written on httpx passed
-both checks and failed httpx's tests. None of the seven ended with the three lists
-empty. The bar's wording is the owner's and was not changed; the detail is under "On
-frozen code".
+**Bar 1 was not met as first worded, and the owner reworded it on 15 December 2026.**
+Seven of the 56 renames written on httpx passed both checks and failed httpx's tests.
+None of the seven ended with the three lists empty. The bar now says that no rename
+that ends with the three lists empty may fail the tests; that is met, 23 of 23. The
+detail is under "On frozen code" and "After the build".
 
 ## What is built
 
@@ -228,7 +229,7 @@ Each is the owner's to reverse. The cost if the ruling is wrong follows each.
   one key's value.
 - **Status 3 is for the three lists only; a link is a refusal; no signal handling.**
   Cost: a user interrupted in the middle of a write reads the README, not a message.
-- **The documents were corrected and bar 1 left as worded.** Cost: none.
+- **The documents were corrected and bar 1 left as worded** in the build. Cost: none.
 - **A place that writes the new name before the rename, unsettled, is in no list.**
   Cost: after the rename it reads like a use of the target, unnamed.
 - **A file read only in part at HEAD can hold an edit.** Cost: that edit is less well
@@ -255,11 +256,28 @@ Each is the owner's to reverse. The cost if the ruling is wrong follows each.
   owner's word: a place that holds an edit is not in the first list (branch
   `rename-setter-listed`, built and reviewed apart). With the real indexer on the
   planted package the property is renamed with status 0, and an unresolved call
-  elsewhere is still listed. The numbers above were not taken again; the fix can only
-  remove items from the first list, so a rename counted there with `not_settled` not
-  empty may now have it empty.
+  elsewhere is still listed. What it changed in the numbers above is under "After the
+  build".
 - Nothing else. No number moved on any history, and the seven renames of bar 1 are the
   seven the first trial found.
+
+## After the build, 15 December 2026
+
+- **Bar 1 reworded by the owner:** "No rename that ends with the three lists empty may
+  fail the tests. A rename that ends with a list not empty and fails them is reported,
+  with whether a list names what failed." The design keeps the first wording beside it.
+- **The httpx test judges by the bar as reworded.** It fails for a rename written with
+  the three lists empty that fails the tests, and as before for a dry run that
+  disagrees with its real run and for a command failure. A rename written with a list
+  not empty that fails the tests is printed after the totals, with the lists that were
+  not empty.
+- **The sixty renames of httpx were run again** with the real indexer, on the code with
+  the setter fix and the changed test, again without the 94 server tests. The test
+  passes. Every count of the table above is the same, and the same seven renames are
+  reported, each with a list not empty. One number moved: `BaseClient.base_url`, a
+  property with a setter, has two items in its first list where it had three. No rename
+  moved from status 3 to status 0: the one rename the fix touched still has other
+  items and mentions.
 
 ## Known after this
 
@@ -282,11 +300,11 @@ Beside the design's own list, which now holds what the build found:
 
 ## What is left
 
-- **Bar 1.** As worded it is not met. What the run supports is narrower: no rename that
-  ended with the three lists empty failed the tests, and no rename failed them without
-  status 3. Whether the bar is reworded so, or the command is extended (edit a name
-  inside a string the type checker reads; say when a sorted export list stops being
-  sorted; point out a mention that sits in a comparison), is the owner's.
+- **What bar 1 no longer asks.** A rename that ends with a list not empty can break the
+  code, and four of the seven did so where no list names the cause. Extending the
+  command (edit a name inside a string the type checker reads; say when a sorted export
+  list stops being sorted; point out a mention that sits in a comparison) is a later
+  step, not designed.
 - The owner's word on the rulings above.
 - A rerun of bar 1 with the server tests, if wanted.
 - Later, not designed: export entries read as references by the whole engine; moving a
