@@ -94,6 +94,17 @@ reason; how many dry runs the command failed in; on httpx, how many passed both 
 and failed the tests, and of those how many had `not_settled` not empty and how many had
 the three lists empty; and the median and the largest time of each check.
 
+On httpx the totals are followed by one line for each rename that was written with a list
+not empty and failed the tests: its address, the lists that were not empty with their
+counts, the first failing test and its first `E ` line. Design bar 1 is that no rename
+that ends with the three lists empty may fail the tests, and that a rename that ends with
+a list not empty and fails them is reported, with whether a list names what failed. So
+the httpx test fails at the end for a rename written with the three lists empty that
+failed the tests, naming each; for a rename that differs from its dry run in its status or
+its answer but for `written`; and for a dry run in which the command failed. A rename
+written with a list not empty that failed the tests does not fail it, and the two totals
+rows of renames that passed both checks and failed the tests still count it.
+
 ### How a reason is normalised
 
 The reason is the first line of the error stream that starts with `leyline: `, that

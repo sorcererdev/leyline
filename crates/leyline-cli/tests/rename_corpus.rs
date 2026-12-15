@@ -16,6 +16,11 @@
 //! test's own under `target/rename-corpus/`, made anew at each run; Django is read in
 //! place. Each test writes its lines and totals to `renames.tsv` in its folder.
 //!
+//! Bar 1 is judged at the end of the httpx test: it fails for a rename written with the
+//! three lists empty that failed httpx's tests, for a rename that differs from its dry
+//! run, and for a dry run in which the command failed. A rename written with a list not
+//! empty that failed the tests does not fail it; the test reports it after the totals.
+//!
 //! Run: `LEYLINE_SCIP_PYTHON=... LEYLINE_HTTPX_PYTHON=... cargo test --release -p
 //! sorcerer-leyline --test rename_corpus -- --ignored --nocapture --test-threads 1`
 #![cfg(unix)]
@@ -317,6 +322,19 @@ impl Tests {
     }
 }
 
+/// How a rename that was written stands against design bar 1: no rename that ends with the
+/// three lists empty may fail the tests; one that ends with a list not empty and fails them
+/// is reported, with whether a list names what failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Judged {
+    /// Written with the three lists empty, and the tests failed.
+    FailsTheBar,
+    /// Written with a list not empty, and the tests failed.
+    Reported,
+    /// The tests passed, or the rename was not written.
+    Neither,
+}
+
 /// What one rename of the sample gave.
 #[derive(Debug, Clone, Default)]
 struct Outcome {
@@ -432,6 +450,37 @@ impl Outcome {
 
     fn failed_the_tests(&self) -> bool {
         self.would_write() && matches!(self.tests, Some(Tests::Failed | Tests::TimedOut))
+    }
+
+    /// Where the rename stands against design bar 1.
+    fn judged(&self) -> Judged {
+        match (self.failed_the_tests(), self.lists == Some([0; 3])) {
+            (false, _) => Judged::Neither,
+            (true, true) => Judged::FailsTheBar,
+            (true, false) => Judged::Reported,
+        }
+    }
+
+    /// The line that reports a rename ended with a list not empty and failed the tests:
+    /// its address, the lists not empty with their counts, the first failing test and the
+    /// first `E ` line (`-` for one not recorded).
+    fn report_line(&self) -> String {
+        let lists = self.lists.unwrap_or_default();
+        let named: Vec<String> = LISTS
+            .iter()
+            .zip(lists)
+            .filter(|(_, n)| *n > 0)
+            .map(|(list, n)| format!("{list} {n}"))
+            .collect();
+        let (test, error) = self
+            .pytest
+            .clone()
+            .unwrap_or_else(|| ("-".to_string(), "-".to_string()));
+        format!(
+            "{}: {} not empty; first failing test {test}; {error}",
+            self.address,
+            named.join(", ")
+        )
     }
 
     /// The line of the rename: group, address, status, places, the three lists' counts,
@@ -926,10 +975,17 @@ impl Report {
         self.say_and_write(&o.line(), &o.file_line());
     }
 
-    /// The totals, then the file's path, last.
+    /// The totals, then (httpx) one line for each rename reported by bar 1, then the
+    /// file's path, last.
     fn finish(mut self, outcomes: &[Outcome], written: &str, with_tests: bool) -> PathBuf {
         for line in totals(outcomes, written, with_tests) {
             self.say(&line);
+        }
+        for o in outcomes.iter().filter(|o| o.judged() == Judged::Reported) {
+            self.say(&format!(
+                "# reported, a list not empty: {}",
+                o.report_line()
+            ));
         }
         eprintln!("{}", self.path.display());
         self.path
@@ -1029,7 +1085,7 @@ fn httpx_renames_pass_its_tests() {
 
     let failed: Vec<&str> = outcomes
         .iter()
-        .filter(|o| o.failed_the_tests())
+        .filter(|o| o.judged() == Judged::FailsTheBar)
         .map(|o| o.address.as_str())
         .collect();
     let disagree: Vec<&str> = outcomes
@@ -1040,8 +1096,8 @@ fn httpx_renames_pass_its_tests() {
     let broke = failed_commands(&outcomes);
     assert!(
         failed.is_empty() && disagree.is_empty() && broke.is_empty(),
-        "renames that passed both checks and failed httpx's tests: {failed:?}; renames that \
-         differ from their dry run: {disagree:?}; dry runs in which the command failed: \
+        "renames that ended with the three lists empty and failed httpx's tests: {failed:?}; \
+         renames that differ from their dry run: {disagree:?}; dry runs in which the command failed: \
          {broke:?} (outputs in {})",
         work.display()
     );
@@ -1410,6 +1466,80 @@ fn outcome(group: Group, status: i32, lists: [usize; 3], reason: Option<&str>) -
         tests: writes.then_some(Tests::Passed),
         ..Outcome::default()
     }
+}
+
+/// A planted rename that was written, its tests ended as `tests`.
+fn written_with(lists: [usize; 3], tests: Tests) -> Outcome {
+    let mut o = outcome(
+        Group::Rest,
+        if lists == [0; 3] { 0 } else { 3 },
+        lists,
+        None,
+    );
+    o.tests = Some(tests);
+    o
+}
+
+#[test]
+fn a_rename_with_the_lists_empty_that_failed_the_tests_fails_the_bar() {
+    assert_eq!(
+        written_with([0; 3], Tests::Failed).judged(),
+        Judged::FailsTheBar
+    );
+    assert_eq!(
+        written_with([0; 3], Tests::TimedOut).judged(),
+        Judged::FailsTheBar
+    );
+}
+
+#[test]
+fn a_rename_with_a_list_not_empty_that_failed_the_tests_is_reported_not_failed() {
+    assert_eq!(
+        written_with([0, 2, 0], Tests::Failed).judged(),
+        Judged::Reported
+    );
+    assert_eq!(
+        written_with([1, 0, 0], Tests::Failed).judged(),
+        Judged::Reported
+    );
+    assert_eq!(
+        written_with([0, 0, 3], Tests::TimedOut).judged(),
+        Judged::Reported
+    );
+}
+
+#[test]
+fn a_rename_that_passed_the_tests_or_was_refused_is_neither_failed_nor_reported() {
+    assert_eq!(
+        written_with([0; 3], Tests::Passed).judged(),
+        Judged::Neither
+    );
+    assert_eq!(
+        written_with([1, 1, 0], Tests::Passed).judged(),
+        Judged::Neither
+    );
+    let refused = outcome(Group::Rest, 1, [0; 3], Some("the target is not a name"));
+    assert_eq!(refused.judged(), Judged::Neither);
+}
+
+#[test]
+fn the_report_line_names_the_lists_the_first_test_and_the_first_error() {
+    let mut o = written_with([2, 0, 1], Tests::Failed);
+    o.address = "a.py:f3".into();
+    o.pytest = Some((
+        "tests/test_a.py::test_x".into(),
+        "E   AssertionError: no".into(),
+    ));
+    assert_eq!(
+        o.report_line(),
+        "a.py:f3: not_settled 2, files_not_read 1 not empty; first failing test \
+         tests/test_a.py::test_x; E   AssertionError: no"
+    );
+    o.pytest = None;
+    assert_eq!(
+        o.report_line(),
+        "a.py:f3: not_settled 2, files_not_read 1 not empty; first failing test -; -"
+    );
 }
 
 #[test]
