@@ -1,8 +1,10 @@
 # What an edit in the working folder reaches
 
 Approved by the owner on 15 December 2026, as amended the same day after its builder
-check (see "After the builder check"). The plan is
-`docs/plans/2026-12-15-what-a-folder-edit-reaches.md`. The owner asked
+check (see "After the builder check"), and amended again after the build's whole-branch
+review (see "After the build"). The plan is
+`docs/plans/2026-12-15-what-a-folder-edit-reaches.md`; what was built and measured is in
+`docs/plans/2026-12-15-what-a-folder-edit-reaches-outcome.md`. The owner asked
 for the draft, placed the step before the city of a change, and chose on 15 December
 that the answer is made from the last commit's dependency half, with no indexer run on
 the folder (the first row of Approaches). Everything else was the designer's proposal.
@@ -168,6 +170,60 @@ The check made four calls of its own as a builder. The owner accepted them toget
   starting set is read that way.
 - **A definition is in one list only.** One the answer cannot speak for is not also
   listed as reached.
+
+## After the build, 15 December 2026
+
+The build's whole-branch review found the designer's reasoning wrong in two places, and
+the controller confirmed each case with the real indexer.
+
+- "Whatever uses it in the folder was edited to do so" (the designer's call on a
+  definition the folder added) is false. An added definition can take a name that was
+  settled on another definition at HEAD without that definition or the writer being
+  edited: an override added to a subclass, a definition added under an import of the
+  same name. F2 was decided on the claim that only a star import does this.
+- "After an edit to a file's import lines, everything that uses anything in that file
+  is in the answer" (step 4) does not cover what gets a name through that file.
+
+The walk has an edge only to the definition a name was settled on at HEAD. So a user is
+missed when an edit makes a name refer to something else while its old target is not
+edited. Three kinds of edit were found: (a) an added definition takes a settled name;
+(b) an import line is edited in a file that other files get a name through; (c) the
+bases of a class change, for an inherited name written in a member of a subclass.
+
+### Decided by the owner
+
+Close (a) and (c); state (b) as a known limit.
+
+- **(a) An added definition's name is matched against every definition that writes it
+  at HEAD, whatever the name was settled on.** This is the wider choice of F2, which
+  the owner had set aside, and it replaces F2 and the plan's call 7. The star-import
+  limit is closed by it and is no longer a limit.
+- **(c) The members of a class whose bases may have changed, and of what is reached
+  from it, are definitions the answer cannot speak for.** What uses them is reached
+  apart.
+- **(b) The known limit.** A name a file gets through another file's import line is not
+  followed: when that line is changed or removed, what uses the name in other files is
+  in neither list. HEAD's table does not record which file a name was imported through.
+  In judgment 1 this limit takes the place of the star-import limit.
+
+### The controller's calls in building the decision, for the owner to check
+
+- **A name that only binds is not a use and is never taken. A local name is taken only
+  in the added definition's own file.** The index scopes a local symbol to one file;
+  that is the index's rule and no language's.
+- **The rule for (c) starts from every changed definition, and every definition the
+  answer cannot speak for, whose kind its language's data gives as a container,**
+  whether or not it holds a member now. A class in a file whose import line was edited
+  may have other bases just as a class whose own text changed, and a class with an
+  empty body still passes inherited names on.
+- **One round.** The members that join add no further members.
+
+### Still open, for the owner
+
+- Whether a definition the commit lists only because the indexer resolved a name outside
+  the repository differently in its two runs is counted apart in judgment 1. All eight
+  misses on httpx are of this kind; none is the folder's.
+- Whether extras in judgment 1 need a bar. They are measured in the outcome.
 
 ## What follows
 
