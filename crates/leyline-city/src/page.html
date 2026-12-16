@@ -479,11 +479,11 @@ ul.plain li { margin: 0 0 4px; }
   }
 
   /** Paints the screen rectangle `r` on `g` in the paint `p`. */
-  function paintRect(g, pats, r, p) {
+  function paintRect(g, patterns, r, p) {
     if (r.w <= 0 || r.h <= 0) { return; }
     if (p.fill) { g.fillStyle = p.fill; g.fillRect(r.x, r.y, r.w, r.h); }
-    if (p.stripes) { g.fillStyle = pats.stripes.pattern; g.fillRect(r.x, r.y, r.w, r.h); }
-    if (p.hatch) { g.fillStyle = pats.hatch.pattern; g.fillRect(r.x, r.y, r.w, r.h); }
+    if (p.stripes) { g.fillStyle = patterns.stripes.pattern; g.fillRect(r.x, r.y, r.w, r.h); }
+    if (p.hatch) { g.fillStyle = patterns.hatch.pattern; g.fillRect(r.x, r.y, r.w, r.h); }
     if (p.dot) { dot(g, r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h)); }
     if (p.ink) { stroke(g, r, C.ink, false); }
     if (p.dashed) { stroke(g, r, C.ink, true); }
@@ -511,13 +511,13 @@ ul.plain li { margin: 0 0 4px; }
     g.setLineDash([]);
   }
   /** Paints the ring between `outer` and `inner` in `p`'s fill and forms. */
-  function paintRing(g, pats, outer, inner, p) {
+  function paintRing(g, patterns, outer, inner, p) {
     g.save();
     g.beginPath();
     g.rect(outer.x, outer.y, outer.w, outer.h);
     g.rect(inner.x, inner.y, inner.w, inner.h);
     g.clip("evenodd");
-    paintRect(g, pats, outer, { fill: p.fill, stripes: p.stripes, hatch: p.hatch });
+    paintRect(g, patterns, outer, { fill: p.fill, stripes: p.stripes, hatch: p.hatch });
     g.restore();
     if (p.dot) { dot(g, outer.x + outer.w / 2, (outer.y + inner.y) / 2, (inner.y - outer.y) * 2); }
     if (p.ink) { stroke(g, outer, C.ink, false); }
@@ -721,7 +721,7 @@ ul.plain li { margin: 0 0 4px; }
    * `text` as it fits `room` pixels in the current font: whole, or as much of its start as
    * fits followed by an ellipsis when at least three characters do; else null.
    */
-  function fitted(text, room) {
+  function shortened(text, room) {
     if (ctx.measureText(text).width <= room) { return text; }
     var chars = Array.from(text);
     function cut(n) { return chars.slice(0, n).join("") + "\u2026"; }
@@ -740,7 +740,7 @@ ul.plain li { margin: 0 0 4px; }
    */
   function label(whole, x, y, room, px, weight, colour, halo, keep, centre) {
     ctx.font = font(px, weight);
-    var text = fitted(whole, room);
+    var text = shortened(whole, room);
     if (text === null) { return; }
     var w = ctx.measureText(text).width;
     if (centre) { x += (room - w) / 2; }
