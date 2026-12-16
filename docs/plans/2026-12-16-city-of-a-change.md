@@ -419,7 +419,7 @@ Clauses are joined with `, ` and the last with ` and `; a sentence starts with i
 
 **Interfaces:**
 - Consumes: `changed_between` and `Changed` of Task 1; `describe` of Task 3; `render::json`.
-- Produces, in the city crate: `pub fn page(description: &Description) -> String`. The page is `page.html` (`include_str!`) with the one line `/*DESCRIPTION*/` replaced by the description as compact JSON in which every `<` is written `<`. In this task `page.html` is a whole page that shows the sentences and the list of changes as text, each set with `textContent`; Task 6 gives it the map.
+- Produces, in the city crate: `pub fn page(description: &Description) -> String`. The page is `page.html` (`include_str!`) with the one line `/*DESCRIPTION*/` replaced by the description as compact JSON in which every `<` is written as the six characters `\u003c`. That line is the text of `<script type="application/json" id="city-description">`, which the page reads with `JSON.parse`. In this task `page.html` is a whole page that shows the sentences and the list of changes as text, each set with `textContent`; Task 6 gives it the map.
 - Produces, in `city.rs`: `pub fn run(env: &mut Env, a: &str, b: &str, path: Option<&str>, out: Option<&Path>, as_json: bool) -> Result<String, Failure>`.
 
 **The command:** `leyline city [A B|WORKTREE [PATH]] [--out DIR] [--json]`. Its arguments are read as `changed`'s (with no revision, `HEAD WORKTREE`; with one, an error), and `--out` conflicts with `--json`. Its help line: `Draw what changed between two revisions as a map: a page to open in a browser, and its description.`
