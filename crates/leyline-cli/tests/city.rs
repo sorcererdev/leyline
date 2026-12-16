@@ -591,6 +591,42 @@ mod reach {
         );
     }
 
+    #[test]
+    fn no_dependency_half_for_any_language_says_nothing_of_users() {
+        // Only files of a language with no indexer; `two` calls `one`, `one` is edited.
+        let mut h = History::new();
+        h.write(
+            "A.hs",
+            "module A where\n\none :: Int\none = 1\n\ntwo :: Int\ntwo = one + 1\n",
+        );
+        h.commit("one");
+        h.write(
+            "A.hs",
+            "module A where\n\none :: Int\none = 1 + 2 * 3\n\ntwo :: Int\ntwo = one + 1\n",
+        );
+        h.commit("two");
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let reach = &v["reach"];
+        assert_eq!(reach["total"], 0, "{reach}");
+        assert_eq!(reach["not_known"], json!(["A.hs"]));
+        assert_eq!(reach["languages"][0]["status"], "none");
+        let told = strings(&v["sentences"]);
+        assert!(
+            told.contains(&"For 1 file the engine cannot tell what uses it.".to_string()),
+            "{told:?}"
+        );
+        assert!(
+            told.iter()
+                .all(|s| !s.contains("what changed, directly") && !s.contains("uses what changed")),
+            "{told:?}"
+        );
+        assert!(
+            told.iter()
+                .all(|s| !s.contains("found no other definition")),
+            "{told:?}"
+        );
+    }
+
     fn bytes_of(dir: &Path) -> Vec<Vec<u8>> {
         ["city.html", "city.json"]
             .iter()

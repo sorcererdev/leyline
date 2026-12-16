@@ -930,6 +930,31 @@ fn the_sentences_of_a_reach() {
 }
 
 #[test]
+fn no_sentence_of_users_when_no_dependency_half_was_had() {
+    // The only language has no half: the engine never looked, so it says nothing of
+    // what uses what changed; what it cannot tell is still said.
+    // One block is present.
+    let reach = reach_of(&[], &[], &[language("py", "none", &[])]);
+    let defs = file("src/a.py", 1);
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![item("src/a.py:f0", "body_changed", None)],
+    );
+    data.files = 1;
+    data.reach = Some(reach);
+    let told = reach_sentences(data);
+    assert_eq!(told, ["For 1 file the engine cannot tell what uses it."]);
+
+    // The opposite: a half was had and found nothing.
+    let reach = reach_of(&[], &[], &[language("py", "ok", &[])]);
+    assert_eq!(
+        reach_sentences(reaching(None, reach)),
+        ["The engine found no other definition that uses what changed."]
+    );
+}
+
+#[test]
 fn no_reach_no_sentence() {
     let data = two_commits();
     assert_eq!(

@@ -258,6 +258,13 @@ pub(crate) fn tree(input: &Input) -> Vec<Node<'_>> {
         .enumerate()
         .map(|(id, address)| (*address, id))
         .collect();
+    // Rule 7: the first item at each address that is not a removal.
+    let mut changes: HashMap<&str, &str> = HashMap::new();
+    for item in input.items.iter().filter(|item| item.change != "removed") {
+        changes
+            .entry(item.address.as_str())
+            .or_insert(item.change.as_str());
+    }
     let mut nodes = Vec::new();
     for address in &present {
         let def = facts.b[address];
@@ -265,12 +272,7 @@ pub(crate) fn tree(input: &Input) -> Vec<Node<'_>> {
             None => Stand::Dir(directory(&def.path).to_string()),
             Some(parent) => Stand::In(ids[parent]),
         };
-        // Rule 7: the first item at the address that is not a removal.
-        let change = input
-            .items
-            .iter()
-            .find(|item| item.address == *address && item.change != "removed")
-            .map(|item| item.change.clone());
+        let change = changes.get(address).map(|change| change.to_string());
         nodes.push(Node {
             def,
             drawn: Drawn::Present,

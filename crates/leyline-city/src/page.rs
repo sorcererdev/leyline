@@ -17,7 +17,7 @@ pub fn page(description: &Description) -> String {
         .replace('<', "\\u003c");
     let mut out = String::with_capacity(TEMPLATE.len() + json.len());
     for line in TEMPLATE.split_inclusive('\n') {
-        if line.trim_end_matches('\n') == MARKER {
+        if line.trim_end_matches(['\r', '\n']) == MARKER {
             out.push_str(&json);
             out.push_str(&line[MARKER.len()..]);
         } else {

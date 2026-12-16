@@ -212,7 +212,8 @@ enum Command {
         json: bool,
     },
     /// Draw what changed between two revisions as a map: a page to open in a browser, and
-    /// its description.
+    /// its description. With no revision, between HEAD and the working folder
+    /// (`HEAD WORKTREE`).
     City {
         /// The revision to compare from.
         #[arg(requires = "b")]

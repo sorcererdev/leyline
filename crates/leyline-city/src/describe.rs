@@ -160,16 +160,24 @@ impl Tally {
     }
 }
 
+/// Whether the dependency half was had for the language of `entry`.
+fn half_had(entry: &ReachLanguage) -> bool {
+    matches!(entry.status.as_str(), "ok" | "head")
+}
+
+/// Whether the dependency half was had for at least one language: only then has the
+/// engine looked for what uses what changed.
+pub(crate) fn any_half_had(languages: &[ReachLanguage]) -> bool {
+    languages.iter().any(half_had)
+}
+
 /// Whether the engine cannot tell what uses the file at `path` of `language`: the
 /// language has no entry, or an entry that is neither `ok` nor `head`, or the indexer was
 /// not shown the file.
 fn not_known(languages: &[ReachLanguage], language: &str, path: &str) -> bool {
     match languages.iter().find(|entry| entry.language == language) {
         None => true,
-        Some(entry) => {
-            !matches!(entry.status.as_str(), "ok" | "head")
-                || entry.not_covered.iter().any(|file| file == path)
-        }
+        Some(entry) => !half_had(entry) || entry.not_covered.iter().any(|file| file == path),
     }
 }
 

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::describe::any_half_had;
 use crate::tree::directory;
 use crate::{Def, DescribedReach, Input, Item};
 
@@ -91,16 +92,22 @@ pub(crate) fn sentences(input: &Input, reach: Option<&DescribedReach>) -> Vec<St
 /// a list of `reach`.
 fn reach_told(reach: &DescribedReach, within: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
-    out.push(match reach.total {
-        0 => "The engine found no other definition that uses what changed.".to_string(),
-        1 => "1 other definition uses what changed, directly or through others.".to_string(),
-        total => format!("{total} other definitions use what changed, directly or through others."),
-    });
-    let outside = within.unwrap_or_default();
-    match reach.elsewhere {
-        0 => {}
-        1 => out.push(format!("1 more is outside {outside}.")),
-        more => out.push(format!("{more} more are outside {outside}.")),
+    // With no dependency half had for any language the engine never looked for users, so
+    // it says nothing of them, nor of those outside the path.
+    if any_half_had(&reach.languages) {
+        out.push(match reach.total {
+            0 => "The engine found no other definition that uses what changed.".to_string(),
+            1 => "1 other definition uses what changed, directly or through others.".to_string(),
+            total => {
+                format!("{total} other definitions use what changed, directly or through others.")
+            }
+        });
+        let outside = within.unwrap_or_default();
+        match reach.elsewhere {
+            0 => {}
+            1 => out.push(format!("1 more is outside {outside}.")),
+            more => out.push(format!("{more} more are outside {outside}.")),
+        }
     }
     match reach.not_known.len() {
         0 => {}

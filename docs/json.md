@@ -1526,20 +1526,21 @@ In a block and a building:
 
 ### What is drawn
 
-1. A definition of `A` at address `X` is continued in place when `X` is an address of `B`,
-   no item removes or adds `X` (an item whose `from` differs from its `address` adds its `address`), and `X` is on
-   neither side of a pair of definitions whose address differs between the ends, listed
-   or not. Its address now is `X`; a definition of `A` on the first side of such a pair
-   has the second side as its address now; any other has none.
+1. A definition of `A` at address `X` is continued in place when `X` is an address of
+   `B`, no item removes or adds `X` (an item whose `from` differs from its `address` adds
+   its `address`), and `X` is on neither side of a pair of definitions whose address
+   differs between the ends, listed or not. Its address now is `X`; a definition of `A` on
+   the first side of such a pair has the second side as its address now; any other has
+   none.
 2. Present: every definition of `B` in a file under the path (all of them when there is
    no path), and, whatever its file, every definition of `B` that an item names as its
    `address`, with every definition that holds it.
 3. Removed: the definition of `A` at the address of each item whose `change` is `removed`.
-4. Was: for each item whose `from` differs from its `address`, the definition of `A` at `from`, unless it went with
-   what holds it: it is not a module, the definition that holds it at `A` has as its
-   address now the address of the definition that holds the item's definition at `B`, and
-   its own name within that holder is the same at both ends. Its `now` is the item's
-   `address`.
+4. Was: for each item whose `from` differs from its `address`, the definition of `A` at
+   `from`, unless it went with what holds it: it is not a module, the definition that
+   holds it at `A` has as its address now the address of the definition that holds the
+   item's definition at `B`, and its own name within that holder is the same at both ends.
+   Its `now` is the item's `address`.
 5. An outline stands in the definition that holds it at `A`. When that one is continued in
    place, the outline stands in the present thing, which is then drawn whatever its file,
    with every definition that holds it. When that one is itself removed or a place at `A`,
@@ -1610,10 +1611,11 @@ Without `--deps`, `reach` is `null`, no dependency half is asked and no indexer 
 it, what uses what changed is asked as `diff` asks it, from the same store and with the
 same indexer; between two commits, `basis` is `meaning`, and from `HEAD` to the working
 folder it is `uses_at_head` (see "From HEAD to the working folder" under `diff`). A half
-that cannot be had fails the command, as it fails `diff`, before any file is written:
-exit code 1, with `diff`'s message and the advice ending `leave out --deps` (a language
-with no indexer does not fail it: its files are `not_known`). To the working folder from a commit other than the one the folder is
-based on (HEAD's), `--deps` is refused before anything is asked, exit code 1: `leyline: --deps at the working folder is answered only from HEAD`.
+that cannot be had fails the command, as it fails `diff`, before any file is written: exit
+code 1, with `diff`'s message and the advice ending `leave out --deps` (a language with no
+indexer does not fail it: its files are `not_known`). To the working folder from a commit
+other than the one the folder is based on (HEAD's), `--deps` is refused before anything is
+asked, exit code 1: `leyline: --deps at the working folder is answered only from HEAD`.
 
 `reach` is an object with these keys, in this order:
 
@@ -1660,7 +1662,12 @@ The sentences of the reach come after the others, only when some item is listed:
 
 - `T other definitions use what changed, directly or through others.` (`1 other definition
   uses what changed, directly or through others.`), or, when `T` is 0, `The engine found no
-  other definition that uses what changed.` `T` is `total`.
+  other definition that uses what changed.` `T` is `total`. This sentence, and the one of
+  `elsewhere` that follows, are written only when the dependency half was had for at least
+  one language, that is, when some entry of `languages` has a `status` of `ok` or `head`;
+  when none has, the engine never looked for what uses what changed, and both are left
+  out (the sentences of `not_known` and `cannot_speak_for` are written as below, and
+  `total` and `elsewhere` are as they are).
 - When `elsewhere` is `E` above 0: `E more are outside W.` (`1 more is outside W.`), `W` the
   `within`.
 - When `not_known` has `K` paths above 0: `For K files the engine cannot tell what uses
