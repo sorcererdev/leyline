@@ -952,6 +952,16 @@ mod noise_rule {
             .both(MISS, shown_with(&[m], &["x"]), shown_with(&[m], &["x"]))
             .both(m, module(&[], &["old"]), module(&[], &["new"]));
         assert_eq!(p.noise(&t, MISS), None);
+        // Nothing is walked from a module: it uses a listed definition whose outside
+        // names differ, nothing of the miss does: no noise, and it is never asked for.
+        let beyond = "src/b.py:beyond";
+        let t = through(&[MISS], &[(m, None), (beyond, None)]);
+        let p = Planted::new()
+            .both(MISS, shown_with(&[m], &["x"]), shown_with(&[m], &["x"]))
+            .both(m, module(&[beyond], &[]), module(&[beyond], &[]))
+            .both(beyond, shown_with(&[], &["old"]), shown_with(&[], &["new"]));
+        assert_eq!(p.noise(&t, MISS), None);
+        assert!(p.asked.borrow().iter().all(|(a, _)| a != beyond));
     }
 
     #[test]
@@ -1004,5 +1014,94 @@ mod noise_rule {
         let asked = p.asked.borrow();
         assert!(asked.contains(&(old.to_string(), End::Parent)));
         assert!(!asked.contains(&(MISS.to_string(), End::Parent)));
+    }
+
+    #[test]
+    fn a_member_not_shown_at_an_end_is_no_noise() {
+        let (one, two) = ("src/b.py:one", "src/b.py:two");
+        let t = through(&[MISS], &[(one, None), (two, None)]);
+        let miss = shown_with(&[one, two], &["x"]);
+        let two_differs =
+            |p: Planted| p.both(two, shown_with(&[], &["old"]), shown_with(&[], &["new"]));
+        let base = || Planted::new().both(MISS, miss.clone(), miss.clone());
+        // Sanity: with `one` shown at both ends, the same input is noise.
+        let p = two_differs(base().both(one, shown_with(&[], &["y"]), shown_with(&[], &["y"])));
+        assert_eq!(p.noise(&t, MISS), Some(noise_of(two, &["old"], &["new"])));
+        // `one` is not answered at the parent.
+        let p = two_differs(base().at(one, End::Commit, shown_with(&[], &["y"])));
+        assert_eq!(p.noise(&t, MISS), None);
+        // `one` is not answered at the commit.
+        let p = two_differs(base().at(one, End::Parent, shown_with(&[], &["y"])));
+        assert_eq!(p.noise(&t, MISS), None);
+        // `one` is shown, but its `uses` is null at one end (the half is not stored).
+        let unstored = Shown {
+            kind: Some("function".to_string()),
+            uses: None,
+            uses_outside: Some(set(&["y"])),
+        };
+        let p = two_differs(base().both(one, shown_with(&[], &["y"]), unstored.clone()));
+        assert_eq!(p.noise(&t, MISS), None);
+        let p = two_differs(base().both(one, unstored, shown_with(&[], &["y"])));
+        assert_eq!(p.noise(&t, MISS), None);
+    }
+
+    #[test]
+    fn a_listed_member_other_than_the_miss_is_asked_at_the_parent_by_its_from() {
+        let (member, old) = ("src/b.py:member", "src/old_b.py:member");
+        let t = json!({
+            "causes": [{"cause": "src/c.py:cause", "definitions": [{"address": member, "from": old}]}],
+            "unattributed": [{"address": MISS, "from": null}],
+        });
+        let p = Planted::new()
+            .both(
+                MISS,
+                shown_with(&[member], &["x"]),
+                shown_with(&[member], &["x"]),
+            )
+            .at(member, End::Commit, shown_with(&[], &["new"]))
+            .at(old, End::Parent, shown_with(&[], &["old"]));
+        assert_eq!(
+            p.noise(&t, MISS),
+            Some(noise_of(member, &["old"], &["new"]))
+        );
+        assert!(
+            !p.asked
+                .borrow()
+                .contains(&(member.to_string(), End::Parent))
+        );
+    }
+
+    #[test]
+    fn a_miss_that_is_a_module_is_no_noise() {
+        let p = Planted::new().both(
+            MISS,
+            module(&["src/b.py:b"], &["old"]),
+            module(&["src/b.py:b"], &["new"]),
+        );
+        assert_eq!(p.noise(&through(&[MISS], &[]), MISS), None);
+    }
+
+    #[test]
+    fn a_definition_used_twice_is_asked_once() {
+        let (left, right, base) = ("src/b.py:left", "src/b.py:right", "src/b.py:base");
+        let t = through(&[MISS], &[(left, None), (right, None), (base, None)]);
+        let p = Planted::new()
+            .both(
+                MISS,
+                shown_with(&[left, right], &["x"]),
+                shown_with(&[left, right], &["x"]),
+            )
+            .both(left, shown_with(&[base], &[]), shown_with(&[base], &[]))
+            .both(right, shown_with(&[base], &[]), shown_with(&[base], &[]))
+            .both(base, shown_with(&[], &["old"]), shown_with(&[], &["new"]));
+        assert_eq!(p.noise(&t, MISS), Some(noise_of(base, &["old"], &["new"])));
+        let asked = p.asked.borrow();
+        let distinct: BTreeSet<_> = asked.iter().collect();
+        assert_eq!(
+            asked.len(),
+            distinct.len(),
+            "an (address, end) was asked twice"
+        );
+        assert_eq!(asked.len(), 8);
     }
 }

@@ -63,13 +63,15 @@ kept, and printed on stderr as it happens), or when either `through_dependency` 
 
 The test fails when fewer than 40 commits were compared, when two runs of the folder's
 command differ, when the commits compared list no definition at all (so that it cannot
-pass on nothing), or when a miss is neither in `KNOWN_LIMIT` nor indexer noise, a list of `(commit, address)`
-that starts empty and gets an entry only after the case was read and the folder's stated
-limit explains it: a name that a file gets through another file's import line is not
-followed, so when that import line is edited, what uses the name in other files is in
-neither of the folder's lists. It sets no bar on extras. It prints the totals: commits in the window,
-compared, left out by reason, definitions listed, how many were reached, how many only
-in `cannot_speak_for`, misses (with how many are known limit and how many indexer noise), and extras under a cause and apart.
+pass on nothing), or when a miss is neither in `KNOWN_LIMIT` nor indexer noise.
+`KNOWN_LIMIT` is a list of `(commit, address)` that starts empty and gets an entry only
+after the case was read and the folder's stated limit explains it: a name that a file gets
+through another file's import line is not followed, so when that import line is edited,
+what uses the name in other files is in neither of the folder's lists. It sets no bar on
+extras. It prints the totals: commits in the window, compared, left out by reason,
+definitions listed, how many were reached, how many only in `cannot_speak_for`, misses
+(with how many are known limit and how many indexer noise), and extras under a cause and
+apart.
 
 ## Running it
 
@@ -92,9 +94,13 @@ ends between them. It is not in CI.
 Under `target/folder-reach-corpus/`: the clone (`repo/`), the store (`store.db`),
 `commits.tsv` (one row for each commit, in the window's order, with its status, the sizes
 of `listed`, `reached` and `cannot_speak_for`, how many of `listed` each covered, the
-misses, the extras under a cause, the extras apart and the size of `inputs_changed`) and
-`definitions.tsv` (one row for each miss and each extra, sorted by commit order then
-address, with the causes it is under).
+misses, `noise` (how many of those misses were counted as indexer noise), the extras
+under a cause, the extras apart and the size of `inputs_changed`) and `definitions.tsv`
+(one row for each miss and each extra, sorted by commit order then address, with the
+causes it is under and an `evidence` column). A miss counted as indexer noise has the
+kind `miss_noise` and as evidence `<member>: <symbols only at the parent> -> <symbols
+only at the commit>`, `-` for none; any other miss keeps the kind `miss`, and the
+evidence is empty for every row but a noise miss.
 
 Besides those, the runs of `leyline` and `git` are given a home made for the test's
 process, `leyline-folder-reach-home-<process id>` in the system's temporary directory,
