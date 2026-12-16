@@ -1765,6 +1765,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sorcerer-leyline-city"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sorcerer-leyline-deps"
 version = "0.0.0"
 dependencies = [
