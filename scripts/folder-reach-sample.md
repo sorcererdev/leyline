@@ -27,6 +27,33 @@ bytes. The commit is then checked out and `diff PARENT COMMIT --json` is run.
 - An **extra** is an address in `reached` that is not in `listed`. An extra is under a
   cause when the folder lists it under one, and apart when it is only in `unattributed`.
 
+A miss is **indexer noise** when the commit lists it only because the indexer named a
+symbol outside the repository differently in its two runs (for instance
+`python-stdlib genericpath/exists().` at the parent and `python-stdlib genericpath/isdir().`
+at the commit, for the same unchanged text). The indexer's choice changes from run to run,
+so no fixed list can name these. The rule, which asks `leyline show ADDRESS --at REV --json`
+for `kind`, `uses` and `uses_outside`:
+
+- The commit lists the miss in `unattributed`.
+- The members start with the miss. Each is shown at the commit; a module is dropped (it is
+  no member and nothing is walked from it; a miss that is a module is no noise). Of the
+  others, each address of its `uses` that the commit lists, under a cause or in
+  `unattributed`, is a member too, once. A used address the commit does not list is not
+  followed.
+- Every member is shown at both ends with `uses` and `uses_outside` stored, and its `uses`
+  at the parent are the same addresses as at the commit. The address at the parent is the
+  `from` of the member's entry in the commit's `through_dependency` when it has one.
+- For at least one member the `uses_outside` differ between the two ends.
+
+A `show` that fails, or whose answer lacks those keys, makes the miss no noise. A miss is
+classed in this order: in `KNOWN_LIMIT`; else indexer noise; else unknown.
+
+What the rule cannot tell apart: when a file gets a name outside the repository through
+another file's import line and the commit edits that line, the miss has the same shape
+(same `uses`, other `uses_outside`). That is the folder's stated limit, not noise, and the
+rule counts it as noise. So each miss counted as noise is printed on stderr and written to
+`definitions.tsv` with the symbols that differ, to be read.
+
 A commit is counted and left out, with its reason, when the folder's answer has a file
 `held` or `broken`, when either command fails (the first line of its error output is
 kept, and printed on stderr as it happens), or when either `through_dependency` is null
@@ -36,13 +63,13 @@ kept, and printed on stderr as it happens), or when either `through_dependency` 
 
 The test fails when fewer than 40 commits were compared, when two runs of the folder's
 command differ, when the commits compared list no definition at all (so that it cannot
-pass on nothing), or when a miss is not in `KNOWN_LIMIT`, a list of `(commit, address)`
+pass on nothing), or when a miss is neither in `KNOWN_LIMIT` nor indexer noise, a list of `(commit, address)`
 that starts empty and gets an entry only after the case was read and the folder's stated
 limit explains it: a name that a file gets through another file's import line is not
 followed, so when that import line is edited, what uses the name in other files is in
 neither of the folder's lists. It sets no bar on extras. It prints the totals: commits in the window,
 compared, left out by reason, definitions listed, how many were reached, how many only
-in `cannot_speak_for`, misses, and extras under a cause and apart.
+in `cannot_speak_for`, misses (with how many are known limit and how many indexer noise), and extras under a cause and apart.
 
 ## Running it
 

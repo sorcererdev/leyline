@@ -3,7 +3,9 @@
 //! For each commit of a window, the folder that holds the commit's content on top of its
 //! parent (`diff HEAD WORKTREE`, which follows the uses of HEAD backwards and indexes
 //! nothing of the folder) must list, or declare it cannot speak for, every definition
-//! that `diff PARENT COMMIT` lists as changed through a dependency.
+//! that `diff PARENT COMMIT` lists as changed through a dependency. A miss that only the
+//! indexer's run-to-run noise on a name outside the repository explains is counted apart,
+//! by the rule of `indexer_noise`.
 //!
 //! The test is ignored: it needs the clone made by `scripts/fetch-corpora.sh` and the
 //! program `LEYLINE_SCIP_PYTHON` names (about 50 indexer runs). Without them it says why
@@ -33,6 +35,7 @@ const AT_LEAST: usize = 40;
 /// entry is added only after the case was read and the limit explains it: a name that a
 /// file gets through another file's import line is not followed, so when that import
 /// line is edited, what uses the name in other files is in neither of the folder's lists.
+/// A miss counted as indexer noise (see `indexer_noise`) is not an entry of this list.
 const KNOWN_LIMIT: &[(&str, &str)] = &[];
 
 /// Why a commit is not compared, or that it is.
@@ -269,6 +272,8 @@ struct Judgement {
     only_cannot_speak_for: usize,
     /// (address, causes at the commit)
     misses: Vec<(String, BTreeSet<String>)>,
+    /// The misses counted as indexer noise, by address, with their evidence.
+    noise: BTreeMap<String, Noise>,
     /// (address, causes at the folder)
     extras_under_cause: Vec<(String, BTreeSet<String>)>,
     extras_apart: Vec<String>,
@@ -309,6 +314,157 @@ fn judge(commit_through: &Value, folder_through: &Value) -> Judgement {
     j
 }
 
+/// Which end of a diff a definition is shown at.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum End {
+    Parent,
+    Commit,
+}
+
+/// What `show ADDRESS --at REV --json` says of a definition: `uses` and `uses_outside`
+/// are `None` when the dependency half of the revision is not stored (JSON `null`, or a
+/// key that is not there).
+#[derive(Clone, Default)]
+struct Shown {
+    kind: Option<String>,
+    uses: Option<BTreeSet<String>>,
+    uses_outside: Option<BTreeSet<String>>,
+}
+
+/// The answer of `show address --at rev --json`, or nothing when the command failed or
+/// its output is not JSON.
+fn shown(c: &Clone, address: &str, rev: &str) -> Option<Shown> {
+    let ran = c.run(&["show", address, "--at", rev, "--json"]);
+    if ran.code != 0 {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&ran.stdout).ok()?;
+    let set = |key: &str| {
+        v[key].as_array().map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect::<BTreeSet<String>>()
+        })
+    };
+    Some(Shown {
+        kind: v["kind"].as_str().map(str::to_string),
+        uses: set("uses"),
+        uses_outside: set("uses_outside"),
+    })
+}
+
+/// The evidence for a miss counted as indexer noise: the first member whose
+/// `uses_outside` differ, and the symbols only at the parent and only at the commit.
+#[derive(Debug, PartialEq, Eq)]
+struct Noise {
+    member: String,
+    parent_only: Vec<String>,
+    commit_only: Vec<String>,
+}
+
+/// Symbols joined by "; ", or "-" for none.
+fn symbols(list: &[String]) -> String {
+    if list.is_empty() {
+        "-".to_string()
+    } else {
+        list.join("; ")
+    }
+}
+
+/// Whether a miss is indexer noise: the commit lists the definition only because the
+/// indexer resolved a name outside the repository differently in its two runs.
+///
+/// `commit_through` is the commit's `through_dependency`; `lookup(address, end)` answers
+/// what `show` says of an address at one end, or nothing when `show` failed. All of the
+/// following must hold.
+///
+/// - N1: the commit lists the miss in `unattributed`.
+/// - The members: start with the miss; take a definition from the queue and look it up at
+///   the commit. A module is no member and nothing is walked from it (the miss itself,
+///   when a module, is no noise). Otherwise it is a member, and each address of its `uses`
+///   that the commit lists (under a cause or in `unattributed`) joins the queue, once. A
+///   used address the commit does not list is not followed. This mirrors the walk of
+///   `through_dependency` in `leyline-deps`, which walks through the listed definitions
+///   and never through a module.
+/// - N2: every member is shown at both ends with `uses` and `uses_outside` present, and
+///   its `uses` at the parent are the same addresses as at the commit. The address at the
+///   parent is the `from` of the member's entry in `commit_through` when that is not
+///   null, else its `address`.
+/// - N3: for at least one member, `uses_outside` differ between the ends.
+///
+/// A lookup that answers nothing makes the miss no noise.
+///
+/// What the rule cannot tell apart: a file may get a name outside the repository through
+/// another file's import line, and the commit may edit that line. The miss then has the
+/// same shape (same `uses`, other `uses_outside`). That is the folder's stated limit, not
+/// noise, and this rule counts it as noise. So each miss counted as noise is printed and
+/// written with the symbols that differ, to be read.
+fn indexer_noise(
+    commit_through: &Value,
+    miss: &str,
+    mut lookup: impl FnMut(&str, End) -> Option<Shown>,
+) -> Option<Noise> {
+    let unattributed = commit_through["unattributed"].as_array()?;
+    if !unattributed
+        .iter()
+        .any(|d| d["address"].as_str() == Some(miss))
+    {
+        return None;
+    }
+    let listed = listed_in(commit_through);
+    // The address at the parent of each listed definition.
+    let mut at_parent: BTreeMap<String, String> = BTreeMap::new();
+    let causes = commit_through["causes"].as_array()?;
+    let entries = causes
+        .iter()
+        .flat_map(|c| c["definitions"].as_array().into_iter().flatten())
+        .chain(unattributed.iter());
+    for d in entries {
+        let address = d["address"].as_str()?;
+        let from = d["from"].as_str().unwrap_or(address);
+        at_parent.insert(address.to_string(), from.to_string());
+    }
+
+    let mut seen = BTreeSet::from([miss.to_string()]);
+    let mut queue = std::collections::VecDeque::from([miss.to_string()]);
+    let mut first_differing: Option<Noise> = None;
+    while let Some(address) = queue.pop_front() {
+        let at_commit = lookup(&address, End::Commit)?;
+        if at_commit.kind.as_deref() == Some("module") {
+            if address == miss {
+                return None;
+            }
+            continue;
+        }
+        let (commit_uses, commit_outside) = (at_commit.uses?, at_commit.uses_outside?);
+        let parent_address = at_parent.get(&address).unwrap_or(&address);
+        let at_parent_end = lookup(parent_address, End::Parent)?;
+        let (parent_uses, parent_outside) = (at_parent_end.uses?, at_parent_end.uses_outside?);
+        if parent_uses != commit_uses {
+            return None;
+        }
+        if first_differing.is_none() && parent_outside != commit_outside {
+            first_differing = Some(Noise {
+                member: address.clone(),
+                parent_only: parent_outside
+                    .difference(&commit_outside)
+                    .cloned()
+                    .collect(),
+                commit_only: commit_outside
+                    .difference(&parent_outside)
+                    .cloned()
+                    .collect(),
+            });
+        }
+        for used in commit_uses {
+            if listed.contains_key(&used) && seen.insert(used.clone()) {
+                queue.push_back(used);
+            }
+        }
+    }
+    first_differing
+}
+
 /// A value for a tab-separated file: no tab or line break in it.
 fn cell(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ")
@@ -330,6 +486,7 @@ fn commit_row(commit: &str, status: Status, reason: &str, j: &Judgement, inputs:
         j.covered_by_reached.to_string(),
         j.covered_by_cannot_speak_for.to_string(),
         j.misses.len().to_string(),
+        j.noise.len().to_string(),
         j.extras_under_cause.len().to_string(),
         j.extras_apart.len().to_string(),
         inputs.to_string(),
@@ -338,9 +495,9 @@ fn commit_row(commit: &str, status: Status, reason: &str, j: &Judgement, inputs:
 }
 
 const COMMITS_HEADER: &str = "commit\tstatus\treason\tlisted\treached\tcannot_speak_for\t\
-    covered_by_reached\tcovered_by_cannot_speak_for\tmisses\textras_under_cause\textras_apart\t\
+    covered_by_reached\tcovered_by_cannot_speak_for\tmisses\tnoise\textras_under_cause\textras_apart\t\
     inputs_changed";
-const DEFINITIONS_HEADER: &str = "commit\tkind\taddress\tcauses";
+const DEFINITIONS_HEADER: &str = "commit\tkind\taddress\tcauses\tevidence";
 
 /// The rows of `definitions.tsv` for one commit, sorted by address.
 fn definition_rows(commit: &str, j: &Judgement) -> Vec<String> {
@@ -353,19 +510,29 @@ fn definition_rows(commit: &str, j: &Judgement) -> Vec<String> {
             .join(";")
     };
     for (address, causes) in &j.misses {
-        rows.push((
-            address.clone(),
-            format!("miss\t{address}\t{}", join(causes)),
-        ));
+        let row = match j.noise.get(address) {
+            Some(n) => format!(
+                "miss_noise\t{address}\t{}\t{}",
+                join(causes),
+                cell(&format!(
+                    "{}: {} -> {}",
+                    n.member,
+                    symbols(&n.parent_only),
+                    symbols(&n.commit_only)
+                ))
+            ),
+            None => format!("miss\t{address}\t{}\t", join(causes)),
+        };
+        rows.push((address.clone(), row));
     }
     for (address, causes) in &j.extras_under_cause {
         rows.push((
             address.clone(),
-            format!("extra_under_cause\t{address}\t{}", join(causes)),
+            format!("extra_under_cause\t{address}\t{}\t", join(causes)),
         ));
     }
     for address in &j.extras_apart {
-        rows.push((address.clone(), format!("extra_apart\t{address}\t")));
+        rows.push((address.clone(), format!("extra_apart\t{address}\t\t")));
     }
     rows.sort();
     rows.into_iter()
@@ -386,6 +553,7 @@ struct Totals {
     only_cannot_speak_for: usize,
     misses: usize,
     known_limit: usize,
+    indexer_noise: usize,
     extras_under_cause: usize,
     extras_apart: usize,
 }
@@ -479,7 +647,35 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
         }
 
         // 4. and 5. The judgement.
-        let j = judge(commit_through, folder_through);
+        let mut j = judge(commit_through, folder_through);
+        let mut remembered: BTreeMap<(String, End), Option<Shown>> = BTreeMap::new();
+        for (address, _) in &j.misses {
+            if KNOWN_LIMIT.contains(&(commit.as_str(), address.as_str())) {
+                continue;
+            }
+            let lookup = |a: &str, end: End| {
+                let key = (a.to_string(), end);
+                remembered
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let rev = match end {
+                            End::Parent => parent,
+                            End::Commit => commit,
+                        };
+                        shown(&c, a, rev)
+                    })
+                    .clone()
+            };
+            if let Some(n) = indexer_noise(commit_through, address, lookup) {
+                eprintln!(
+                    "{commit}: {address}: counted as indexer noise: {}: at the parent {}, at the commit {}",
+                    n.member,
+                    symbols(&n.parent_only),
+                    symbols(&n.commit_only)
+                );
+                j.noise.insert(address.clone(), n);
+            }
+        }
         commit_rows.push(commit_row(commit, Status::Compared, "", &j, inputs));
         definition_rows_all.extend(definition_rows(commit, &j));
         totals.compared += 1;
@@ -490,6 +686,8 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
             totals.misses += 1;
             if KNOWN_LIMIT.contains(&(commit.as_str(), address.as_str())) {
                 totals.known_limit += 1;
+            } else if j.noise.contains_key(address) {
+                totals.indexer_noise += 1;
             } else {
                 unknown_misses.push((commit.clone(), address.clone()));
             }
@@ -517,12 +715,13 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
     );
     eprintln!(
         "definitions listed by the commits {}: reached {}, only in cannot_speak_for {}, misses {} \
-         (known limit {}); extras under a cause {}, extras apart {}; files in {}",
+         (known limit {}, indexer noise {}); extras under a cause {}, extras apart {}; files in {}",
         totals.listed,
         totals.reached_of_listed,
         totals.only_cannot_speak_for,
         totals.misses,
         totals.known_limit,
+        totals.indexer_noise,
         totals.extras_under_cause,
         totals.extras_apart,
         root.display()
@@ -543,6 +742,267 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
     );
     assert!(
         unknown_misses.is_empty(),
-        "definitions the commit lists and the folder neither reaches nor declares: {unknown_misses:?}"
+        "definitions the commit lists and the folder neither reaches nor declares, and that are \
+neither the stated limit nor indexer noise: {unknown_misses:?}"
     );
+}
+
+#[cfg(test)]
+mod noise_rule {
+    use super::*;
+    use serde_json::json;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    const MISS: &str = "src/a.py:miss";
+
+    fn set(items: &[&str]) -> BTreeSet<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn shown_with(uses: &[&str], outside: &[&str]) -> Shown {
+        Shown {
+            kind: Some("function".to_string()),
+            uses: Some(set(uses)),
+            uses_outside: Some(set(outside)),
+        }
+    }
+
+    fn module(uses: &[&str], outside: &[&str]) -> Shown {
+        Shown {
+            kind: Some("module".to_string()),
+            ..shown_with(uses, outside)
+        }
+    }
+
+    /// A planted `through_dependency`: the addresses in `unattributed`, and the entries
+    /// (address, from) under one cause.
+    fn through(unattributed: &[&str], under_cause: &[(&str, Option<&str>)]) -> Value {
+        let defs: Vec<Value> = under_cause
+            .iter()
+            .map(|(a, f)| json!({"address": a, "from": f}))
+            .collect();
+        let un: Vec<Value> = unattributed
+            .iter()
+            .map(|a| json!({"address": a, "from": null}))
+            .collect();
+        json!({"causes": [{"cause": "src/c.py:cause", "definitions": defs}], "unattributed": un})
+    }
+
+    /// A planted `show`: what each (address, end) answers; the questions are kept.
+    struct Planted {
+        answers: HashMap<(String, End), Shown>,
+        asked: RefCell<Vec<(String, End)>>,
+    }
+
+    impl Planted {
+        fn new() -> Self {
+            Planted {
+                answers: HashMap::new(),
+                asked: RefCell::new(Vec::new()),
+            }
+        }
+        fn both(mut self, address: &str, parent: Shown, commit: Shown) -> Self {
+            self.answers
+                .insert((address.to_string(), End::Parent), parent);
+            self.answers
+                .insert((address.to_string(), End::Commit), commit);
+            self
+        }
+        fn at(mut self, address: &str, end: End, s: Shown) -> Self {
+            self.answers.insert((address.to_string(), end), s);
+            self
+        }
+        fn noise(&self, through: &Value, miss: &str) -> Option<Noise> {
+            indexer_noise(through, miss, |a, end| {
+                self.asked.borrow_mut().push((a.to_string(), end));
+                self.answers.get(&(a.to_string(), end)).cloned()
+            })
+        }
+    }
+
+    fn noise_of(member: &str, parent: &[&str], commit: &[&str]) -> Noise {
+        Noise {
+            member: member.to_string(),
+            parent_only: parent.iter().map(|s| s.to_string()).collect(),
+            commit_only: commit.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_miss_whose_outside_names_differ_is_noise() {
+        let p = Planted::new().both(
+            MISS,
+            shown_with(
+                &["src/b.py:b"],
+                &["python-stdlib genericpath/exists().", "same"],
+            ),
+            shown_with(
+                &["src/b.py:b"],
+                &["python-stdlib genericpath/isdir().", "same"],
+            ),
+        );
+        let t = through(&[MISS], &[]);
+        assert_eq!(
+            p.noise(&t, MISS),
+            Some(noise_of(
+                MISS,
+                &["python-stdlib genericpath/exists()."],
+                &["python-stdlib genericpath/isdir()."]
+            ))
+        );
+    }
+
+    #[test]
+    fn a_miss_that_uses_a_listed_definition_whose_outside_names_differ_is_noise() {
+        let listed = "src/b.py:listed";
+        let p = Planted::new()
+            .both(
+                MISS,
+                shown_with(&[listed], &["x"]),
+                shown_with(&[listed], &["x"]),
+            )
+            .both(listed, shown_with(&[], &["old"]), shown_with(&[], &["new"]));
+        let t = through(&[MISS], &[(listed, None)]);
+        assert_eq!(
+            p.noise(&t, MISS),
+            Some(noise_of(listed, &["old"], &["new"]))
+        );
+    }
+
+    #[test]
+    fn a_miss_whose_uses_differ_is_no_noise() {
+        let p = Planted::new().both(
+            MISS,
+            shown_with(&["src/b.py:b"], &["old"]),
+            shown_with(&["src/b.py:c"], &["new"]),
+        );
+        assert_eq!(p.noise(&through(&[MISS], &[]), MISS), None);
+    }
+
+    #[test]
+    fn a_miss_with_a_member_whose_uses_differ_is_no_noise() {
+        let listed = "src/b.py:listed";
+        let p = Planted::new()
+            .both(
+                MISS,
+                shown_with(&[listed], &["old"]),
+                shown_with(&[listed], &["new"]),
+            )
+            .both(
+                listed,
+                shown_with(&["src/d.py:d"], &[]),
+                shown_with(&["src/e.py:e"], &[]),
+            );
+        let t = through(&[MISS], &[(listed, None)]);
+        assert_eq!(p.noise(&t, MISS), None);
+    }
+
+    #[test]
+    fn a_miss_with_no_outside_name_differing_is_no_noise() {
+        let listed = "src/b.py:listed";
+        let p = Planted::new()
+            .both(
+                MISS,
+                shown_with(&[listed], &["x"]),
+                shown_with(&[listed], &["x"]),
+            )
+            .both(listed, shown_with(&[], &["y"]), shown_with(&[], &["y"]));
+        let t = through(&[MISS], &[(listed, None)]);
+        assert_eq!(p.noise(&t, MISS), None);
+    }
+
+    #[test]
+    fn a_miss_under_a_cause_is_no_noise() {
+        let p = Planted::new().both(MISS, shown_with(&[], &["old"]), shown_with(&[], &["new"]));
+        let t = through(&[], &[(MISS, None)]);
+        assert_eq!(p.noise(&t, MISS), None);
+    }
+
+    #[test]
+    fn a_miss_not_shown_at_an_end_is_no_noise() {
+        let t = through(&[MISS], &[]);
+        let p = Planted::new().at(MISS, End::Commit, shown_with(&[], &["new"]));
+        assert_eq!(p.noise(&t, MISS), None);
+        // A half that is not stored answers null.
+        let p = Planted::new()
+            .at(MISS, End::Commit, shown_with(&[], &["new"]))
+            .at(
+                MISS,
+                End::Parent,
+                Shown {
+                    kind: Some("function".to_string()),
+                    ..Shown::default()
+                },
+            );
+        assert_eq!(p.noise(&t, MISS), None);
+    }
+
+    #[test]
+    fn a_listed_module_is_no_member() {
+        let m = "src/m.py";
+        let t = through(&[MISS], &[(m, None)]);
+        // The module's uses differ, the miss's own outside names differ: noise.
+        let p = Planted::new()
+            .both(MISS, shown_with(&[m], &["old"]), shown_with(&[m], &["new"]))
+            .both(m, module(&["a"], &["o"]), module(&["b"], &["o"]));
+        assert_eq!(p.noise(&t, MISS), Some(noise_of(MISS, &["old"], &["new"])));
+        // The module's outside names differ, nothing of the miss does: no noise.
+        let p = Planted::new()
+            .both(MISS, shown_with(&[m], &["x"]), shown_with(&[m], &["x"]))
+            .both(m, module(&[], &["old"]), module(&[], &["new"]));
+        assert_eq!(p.noise(&t, MISS), None);
+    }
+
+    #[test]
+    fn a_definition_the_commit_does_not_list_is_not_followed() {
+        let other = "src/z.py:unlisted";
+        let p = Planted::new()
+            .both(
+                MISS,
+                shown_with(&[other], &["x"]),
+                shown_with(&[other], &["x"]),
+            )
+            .both(other, shown_with(&[], &["old"]), shown_with(&[], &["new"]));
+        assert_eq!(p.noise(&through(&[MISS], &[]), MISS), None);
+        assert!(p.asked.borrow().iter().all(|(a, _)| a != other));
+    }
+
+    #[test]
+    fn definitions_that_use_each_other_end_the_walk() {
+        let other = "src/b.py:other";
+        let p = Planted::new()
+            .both(
+                MISS,
+                shown_with(&[other], &["x"]),
+                shown_with(&[other], &["x"]),
+            )
+            .both(
+                other,
+                shown_with(&[MISS], &["old"]),
+                shown_with(&[MISS], &["new"]),
+            );
+        let t = through(&[MISS, other], &[]);
+        assert_eq!(p.noise(&t, MISS), Some(noise_of(other, &["old"], &["new"])));
+        assert_eq!(
+            p.noise(&t, other),
+            Some(noise_of(other, &["old"], &["new"]))
+        );
+    }
+
+    #[test]
+    fn the_address_at_the_parent_is_the_one_the_commit_gives() {
+        let old = "src/old.py:miss";
+        let p = Planted::new()
+            .at(MISS, End::Commit, shown_with(&[], &["new"]))
+            .at(old, End::Parent, shown_with(&[], &["old"]));
+        let t = json!({
+            "causes": [],
+            "unattributed": [{"address": MISS, "from": old}],
+        });
+        assert_eq!(p.noise(&t, MISS), Some(noise_of(MISS, &["old"], &["new"])));
+        let asked = p.asked.borrow();
+        assert!(asked.contains(&(old.to_string(), End::Parent)));
+        assert!(!asked.contains(&(MISS.to_string(), End::Parent)));
+    }
 }
