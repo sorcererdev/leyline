@@ -83,6 +83,14 @@ jobs:
       # answers as that commit (changed, defs, lineage); the folder's answers are the
       # same bytes twice and with one thread. No indexer runs.
       - run: cargo test --release -p sorcerer-leyline --test folder_corpus -- --ignored --nocapture
+      # The map of a change on httpx between 0.27.0 and 0.28.1 and on this repository's
+      # last thirty commits: its changes are what `changed` lists, each carried by the
+      # thing at its address and by nothing else; no two things that stand in the same
+      # thing overlap; the bytes are the same twice and with one thread; every number in
+      # its sentences is counted again from `changed`'s answer. By exact name: the test
+      # that lights what uses a change needs the indexer, and the report of time and size
+      # is for a person. No indexer runs.
+      - run: cargo test --release -p sorcerer-leyline --test city_corpus -- --ignored --exact the_map_holds_what_changed_lists
       # The one corpus-dependent property test, by exact name: the other ignored tests in
       # that file are not swept in.
       - run: cargo test --release -p sorcerer-leyline --test properties -- --ignored --exact mechanical_rename_property

@@ -1383,6 +1383,291 @@ guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files 
 read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
 step guessed starts with the first of these.
 
+## `leyline city [A B|WORKTREE [PATH]] [--deps] [--indexer-budget SECONDS] [--out DIR] [--json]`
+
+`city` draws what `changed` lists as a map, and writes two files: the page `city.html`,
+which opens in a browser, and its description `city.json`. It computes no change of its
+own: every item of the description is an item of `changed`, and every definition lit by
+`--deps` is one `diff` lists. The command line is that of `changed`: `A B` are two
+revisions, `WORKTREE` stands for the working folder, no revision is `HEAD WORKTREE`, one
+revision is an error (exit code 2), and `PATH` keeps the definitions whose file, at either
+revision, is that file or under that directory. A `PATH` that matches no file read at
+either revision exits with code 2 and `leyline: no file read at A or B matches PATH`.
+`WORKTREE` as `A` is refused as for `changed` (exit code 1). The history is indexed as
+`changed` indexes it, with the line `indexed history: ...` on stderr.
+
+- `--out DIR`: where the two files go, relative to the current directory. It cannot be
+  given with `--json` (exit code 2, as for any arguments that cannot be parsed).
+- `--json`: the description is written on stdout, and no file is written.
+- `--deps`: also says what uses what changed; see "Reach" below. `--indexer-budget
+  SECONDS` is as for `diff`: a whole number of 1 or more, default 600, and it matters only
+  with `--deps`.
+
+Without `--json`, the command writes `city.html` and `city.json` in the directory `city`
+beside the store file (in an ordinary repository, `.git/leyline/city/`), or in `DIR` when
+`--out` is given; the directory is created when it is missing. Each run replaces the two
+files: each is written under a temporary name beside it and renamed, so that a file is
+never seen half written. Nothing is written in the working folder unless `--out` names a
+place there. Stdout is two lines, `wrote PATH` for the page and then `wrote PATH` for the
+description; with `--json` stdout is the description alone. A run
+that fails writes nothing, and leaves the files of an earlier run as they were, but for a
+failure to create `DIR` or to write one of the files: exit code 1, `leyline: cannot
+create DIR: REASON` or `leyline: cannot write FILE: REASON`.
+
+The same two revisions give the same bytes, run twice and with one thread or many. The
+bytes of `city.json` are those of `--json`.
+
+The page carries the description as the text of the element `<script
+type="application/json" id="city-description">`, with every `<` written as the escape
+`<`, so that no text of the description can close the element. It names no other
+origin, fetches nothing, and draws the description in the browser from the file. It
+places nothing of its own: the position of every rectangle is the description's.
+
+`version` is 1. Keys may be added to the description; a reader ignores those it does not
+know. Every coordinate and every count is a whole number.
+
+```json
+{
+  "version": 1,
+  "from": "<full id of A>",
+  "to": "<full id of B>",
+  "within": null,
+  "complete": true,
+  "files": 212,
+  "files_not_read": 0,
+  "sentences": ["9 definitions (functions, classes and the like) differ, in 4 of 212 files."],
+  "counts": {
+    "added": 3, "removed": 1, "body_changed": 4, "identifiers_changed": 0,
+    "references_updated": 0, "reordered": 0, "moved": 1
+  },
+  "changes": [
+    {"address": "src/a.py:f", "from": null, "kind": "function", "change": "body_changed", "guess": null}
+  ],
+  "size": [640, 480],
+  "districts": [
+    {"path": "", "at": [0, 0, 640, 480], "files": 212, "definitions": 3050, "changes": 9}
+  ],
+  "blocks": [
+    {"path": "src/a.py", "address": "src/a.py", "drawn": "present", "now": null,
+     "at": [2, 2, 14, 9], "language": "python", "shape": "<64 hex characters>",
+     "change": null, "definitions": 12, "changes": 2, "loud": 1, "reach": null}
+  ],
+  "buildings": [
+    {"address": "src/a.py:f", "drawn": "present", "now": null, "at": [3, 3, 2, 2],
+     "lot": false, "kind": "function", "shape": "<64 hex characters>", "change": "body_changed"}
+  ],
+  "reach": null
+}
+```
+
+The keys, in this order:
+
+- `version`: 1.
+- `from`, `to`: the two revisions as an answer names them: the full id of the commit, or
+  `WORKTREE`.
+- `within`: the `PATH`, from the root of the repository, or `null`; a `PATH` that is the
+  root is as none.
+- `complete`: false when `files_not_read` is above 0 or, at the working folder, `held` or
+  `broken` is not empty; else true. A guess does not make the description incomplete.
+- `files`: how many files `changed` read under the path at either revision, each once,
+  and one more for each file that holds an item's address and is not under the path
+  (an item that crossed the edge of the path).
+- `files_not_read`: as in `changed`.
+- `sentences`: see "The sentences" below.
+- `counts`: how many items there are of each of the seven kinds of `change`, always the
+  seven, in the order shown.
+- `changes`: the `answer` of `changed` for the same revisions and path, unchanged:
+  the same items with the same keys, in the same order.
+- `size`: `[width, height]` of the whole map.
+- `districts`: every directory that holds something drawn, the root (`""`) first, the
+  others in the byte order of their paths. `path`; `at`, its rectangle; `files`, how
+  many blocks drawn present or removed lie under it at any depth; `definitions` and
+  `changes`, the sums of those two counts of the blocks there.
+- `blocks`: one for each module drawn, by `path`, a present one before an outline at the
+  same path. `path` and `address` are the module's address, which is its file's path.
+  `drawn`, `now`, `at`, `change`: see below. `language`: the module's language, read at
+  `B` for a present block and at `A` for the others (empty when neither end gives it).
+  `shape`: the 64 hex characters of its shape, as in `defs`. `definitions`: how many
+  things drawn in the block are present or removed, the module included (outlines of a
+  place at `A` are not counted); `changes`: how many of them carry a `change`; `loud`:
+  how many of them carry `added`, `removed`, `body_changed` or `identifiers_changed`.
+  `reach`: `null` unless `--deps` was given; with it, for a present block, `known` or
+  `not_known`, and `null` for an outline.
+- `buildings`: one for each other definition drawn, by `address`, a present one before an
+  outline at the same address. `kind`: as in `defs`, at the end it is drawn from.
+  `shape`: as for a block. `lot`: true for a definition that holds another thing drawn
+  (a class with members drawn inside it), false for one that holds nothing. `drawn`, `now`,
+  `at`, `change`: see below.
+- `reach`: `null` unless `--deps` was given; see "Reach" below.
+- `base`, `held`, `broken`: only in a description of the working folder, after every other
+  key, as in every answer about the folder (see "The working folder").
+
+In a block and a building:
+
+- `at` is `[x, y, width, height]`, in whole units from the top left of the map, counted
+  from the map's own corner, not from the thing that holds it. Two rectangles that only
+  share an edge do not overlap.
+- `drawn` is one of four words. `present`: a definition of `B`. `removed`: a definition of
+  `A` that nothing continues, drawn as an outline where it stood. `was`: the place at `A`
+  of a definition listed with a `from`, drawn as an outline joined to where it is now.
+  `carried`: the place at `A` of a definition that went with what holds it, drawn as an
+  outline that holds another, with no join. A file, a directory or a class that moved is
+  drawn once present, and once as `was` or `carried`.
+- `now` is, for `was` and `carried`, the address at `B` of the definition it was, when it
+  has one; else `null`.
+- `change` is the `change` of the item of `changed` the thing is drawn for: a present
+  thing carries the item at its address (the first, in the order of `changes`, when two
+  items share an address, a removal not counting), a `removed` thing carries its removal
+  (`removed`), and every other thing carries `null`. A thing drawn as `was` or `carried`
+  carries no change. Every item of `changes` is carried by one thing, and nothing else
+  carries a change.
+
+### What is drawn
+
+1. A definition of `A` at address `X` is continued in place when `X` is an address of `B`,
+   no item removes or adds `X` (an item with a `from` adds its `address`), and `X` is on
+   neither side of a pair of definitions whose address differs between the ends, listed
+   or not. Its address now is `X`; a definition of `A` on the first side of such a pair
+   has the second side as its address now; any other has none.
+2. Present: every definition of `B` in a file under the path (all of them when there is
+   no path), and, whatever its file, every definition of `B` that an item names as its
+   `address`, with every definition that holds it.
+3. Removed: the definition of `A` at the address of each item whose `change` is `removed`.
+4. Was: for each item with a `from`, the definition of `A` at `from`, unless it went with
+   what holds it: it is not a module, the definition that holds it at `A` has as its
+   address now the address of the definition that holds the item's definition at `B`, and
+   its own name within that holder is the same at both ends. Its `now` is the item's
+   `address`.
+5. An outline stands in the definition that holds it at `A`. When that one is continued in
+   place, the outline stands in the present thing, which is then drawn whatever its file,
+   with every definition that holds it. When that one is itself removed or a place at `A`,
+   the outline stands in it. Otherwise that definition is drawn as `carried`, and the
+   rule is asked again for it. A module stands in the directory of its path.
+6. Two things may have one address, one present and one an outline; they are two things.
+
+### Sizes and places
+
+All arithmetic is in whole numbers; no floating point takes part.
+
+1. A definition that holds nothing drawn is a square. Its side is the smallest whole number
+   of 1 or more with `16 × side × side` at least its `size` (as in `defs`), and at most 12:
+   a size of 1 to 16 has side 1, 17 to 64 side 2, 65 to 144 side 3, 145 to 256 side 4,
+   and a size over 1,936 side 12. A module that holds nothing is that square with a border
+   of 1 on every side.
+2. Rectangles are packed in the order given. With `gap`, the target width is the larger of
+   the widest rectangle and the ceiling of the square root of the sum of `(w + gap) ×
+   (h + gap)`, the root found without floating point. Rectangles go left to right, `gap`
+   apart; when the next would end past the target and its row is not empty, a new row
+   starts under the tallest of the row before, `gap` lower. The result is the offset of
+   each rectangle, the width of the widest row and the height of all rows.
+3. A thing that holds others is the packing of them plus a border on every side: a lot,
+   border 1 and gap 1; a block, border 1 and gap 1; a district, border 2 and gap 2; the
+   root, border 0 and gap 2.
+4. The order: in a district, its directories by name, then its files by name; in a block
+   or a lot, by own name, ordinal kept. A present thing comes before an outline of the
+   same name. Names compare by bytes.
+5. An outline (`was` or `carried`) is at least as wide and as high as the definition at its
+   `now` is when only present things are placed; a `was` that holds nothing is exactly
+   that size. A `removed` thing that holds nothing is sized by rule 1 from its own `size` at `A`.
+
+### The sentences
+
+`sentences` says the change in plain words, in this order, each one only when it applies.
+Every number in a sentence is a count of what is under it: `changes`, the two counts of
+files, and `reach`. Where a count is 1 the wording in brackets is used. No sentence is
+written by the page.
+
+- `K files could not be read, so what changed in them is not shown.` (`1 file could not
+  be read, so what changed in it is not shown.`), when `files_not_read` plus the paths in
+  `broken` is `K` above 0.
+- `H files have a syntax error and are shown as they were at the last commit.` (`1 file
+  has a syntax error and is shown as it was at the last commit.`), when `held` has `H`
+  paths above 0.
+- With no item, `Nothing differs in the code.` and no sentence after it.
+- `N definitions (functions, classes and the like) differ, in F of T files.` (`1 definition
+  (a function, a class or the like) differs, in 1 of T files.`): `N` is the number of
+  items, `F` the number of files that hold the item's addresses (the file of a removal
+  is its file at `A`), `T` the description's `files`.
+- One sentence of the clauses whose count is not 0, in this order, joined by `, ` and the
+  last by ` and `: `A were added` (`1 was added`), `R were removed` (`1 was removed`),
+  `C were changed` (`1 was changed`), where `C` is the number of `body_changed` and
+  `identifiers_changed` together.
+- Likewise: `M were moved or renamed with nothing else changed` (`1 was moved or renamed
+  with nothing else changed`), `U only had names updated` (`1 only had names updated`),
+  `O had their parts put in another order` (`1 had its parts put in another order`).
+- By folder, the folder being the directory of an item's file, written as its path, and
+  `the top folder` for the root; folders are in the order of their count, most first, then
+  by path: in one, `All of it is in D.`; in two, `It is in two folders: D1 (n1) and D2
+  (n2).`; in three or more, `The folders with the most are D1 (n1), D2 (n2) and D3
+  (n3).`
+- With `--deps` and at least one item, the sentences of the reach below.
+
+### Reach
+
+Without `--deps`, `reach` is `null`, no dependency half is asked and no indexer runs. With
+it, what uses what changed is asked as `diff` asks it, from the same store and with the
+same indexer; between two commits, `basis` is `meaning`, and from `HEAD` to the working
+folder it is `uses_at_head` (see "From HEAD to the working folder" under `diff`). A half
+that cannot be had fails the command, as it fails `diff`, before any file is written:
+exit code 1, with `diff`'s message and the advice ending `leave out --deps` (a language
+with no indexer does not fail it: its files are `not_known`). From any revision other
+than `HEAD` to the working folder, `--deps` is refused before anything is asked, exit code
+1: `leyline: --deps at the working folder is answered only from HEAD`.
+
+`reach` is an object with these keys, in this order:
+
+```json
+"reach": {
+  "basis": "meaning",
+  "total": 3,
+  "elsewhere": 0,
+  "causes": [
+    {"cause": "src/a.py:f", "definitions": ["src/b.py:g", "src/c.py:h"]}
+  ],
+  "unattributed": [],
+  "cannot_speak_for": [],
+  "not_known": [],
+  "languages": [
+    {"language": "python", "status": "ok", "reason": null, "names": 480, "unresolved": 12,
+     "not_covered": []}
+  ],
+  "inputs_changed": []
+}
+```
+
+- `basis`: `meaning` or `uses_at_head`.
+- `causes`: each cause of `diff`'s `through_dependency`, in its order, with the addresses
+  under it, as `diff` gives them (at `B`), kept when a present thing is drawn at the
+  address. A cause with none kept is left out. `unattributed`: likewise, those of
+  `through_dependency.unattributed`. `cannot_speak_for`: likewise for what the answer
+  cannot speak for at the working folder; `[]` between two commits.
+- `total`: how many definitions are kept under a cause or in `unattributed`, each counted
+  once. `elsewhere`: how many of the definitions reached are not kept, each once; it is
+  always 0 without a `PATH`, where everything reached is drawn.
+- `not_known`: the paths, sorted, of the present blocks of which the engine cannot tell what
+  uses them: a block whose language has no entry in `languages`, or an entry whose
+  `status` is neither `ok` nor `head`, or whose `not_covered` holds its path. Each present
+  block's `reach` says which kind it is.
+- `languages`: one entry for each language of `diff`'s `dependency_half`, in its order:
+  `language`, `status`, `reason`, `names` and `unresolved` as there; `not_covered` is the
+  paths of its `files_not_covered` (`files_not_covered_from` at the working folder), `[]`
+  when none is given.
+- `inputs_changed`: as in `diff`'s answer from `HEAD` to the working folder; `[]` between
+  two commits.
+
+The sentences of the reach come after the others, only when some item is listed:
+
+- `T other definitions use what changed, directly or through others.` (`1 other definition
+  uses what changed, directly or through others.`), or, when `T` is 0, `The engine found no
+  other definition that uses what changed.` `T` is `total`.
+- When `elsewhere` is `E` above 0: `E more are outside W.` (`1 more is outside W.`), `W` the
+  `within`.
+- When `not_known` has `K` paths above 0: `For K files the engine cannot tell what uses
+  them.` (`For 1 file the engine cannot tell what uses it.`)
+- When `cannot_speak_for` has `S` definitions above 0: `For S definitions edited here the
+  engine cannot tell what they now use.` (`For 1 definition edited here the engine cannot
+  tell what it now uses.`)
+
 ## `leyline rename TARGET NEW [--dry-run] --json`
 
 **This command writes in the working folder**, the one command that does. It renames
@@ -1849,8 +2134,8 @@ Every command takes these, before or after its name:
   these commands write for no match or several are not prefixed and may be several lines
   (the candidates, one per line); argument errors are clap's usual usage text. `users`, `uses`, `reach` and `rename` also exit
   with code 2 for a target in a language with no indexer, `users` for a module and for a
-  `PATH` that matches no file read, each with one line prefixed `leyline: `; so does
-  `changed` for a `PATH` that matches no file read at either revision.
+  `PATH` that matches no file read, each with one line prefixed `leyline: `; so do
+  `changed` and `city` for a `PATH` that matches no file read at either revision.
 - 3: `rename` wrote the files, or with `--dry-run` would have, and one of its three
   lists of what was not updated (`not_settled`, `mentions`, `files_not_read`) is not
   empty. The answer is written on stdout as for 0.
