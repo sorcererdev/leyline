@@ -2,15 +2,18 @@
 
 What was built from `2026-12-15-what-a-folder-edit-reaches.md`, how it was judged, what
 the build changed in the design, and what waits for the owner. Branch `folder-reach`,
-15 December 2026; the code measured is commit `8391380`. The design is
+15 December 2026; the code measured is commit `8391380`. The comparison test was
+changed after the first measurement (commits `f492918` and `cadfec7`: the test and its
+notes, no product code). The design is
 `docs/design/2026-12-15-what-a-folder-edit-reaches.md`; judgment numbers below are its.
 
-**Judgment 1 is not met as worded.** On httpx the folder's answer leaves out 8 of the
-9,730 definitions the 50 commits list. Each was read. None is reached by anything its
-commit edited: the commit lists them because the indexer resolved a name outside the
-repository differently in its two runs. The design excuses only its one known limit, so
-by its letter they are failures, and the comparison test fails on them. Whether they
-are counted apart is the owner's decision (see "Waits for the owner").
+**Judgment 1 is met, with eight misses counted apart as indexer noise.** On httpx the
+folder's answer leaves out 8 of the 9,730 definitions the 50 commits list. Each was
+read. None is reached by anything its commit edited: the commit lists them because the
+indexer resolved a name outside the repository differently in its two runs. As first
+worded the design excused only its one known limit, and the comparison test failed on
+the eight. The owner decided they are counted apart, by rule; the test now passes (see
+"The rule for indexer noise").
 
 **The build's whole-branch review found three kinds of edit the design missed.** The
 owner chose to close two and state one as a limit. That is built, and it is why the
@@ -49,8 +52,9 @@ code measured is not the code the plan's four tasks produced (see "After the rev
 All with the real indexer on the release build of `8391380`, except where a line says
 otherwise.
 
-1. **Against the commit's answer, on real history: not met as worded.** The 50 commits
-   before httpx's pinned commit; all 50 compared, none left out.
+1. **Against the commit's answer, on real history: met, with indexer noise counted
+   apart.** The 50 commits before httpx's pinned commit; all 50 compared, none left
+   out. The numbers are the same in the run before the rule and the run with it.
 
    | | Definitions |
    |---|---|
@@ -58,6 +62,8 @@ otherwise.
    | Reached by the folder's answer | 9,442 |
    | Only in `cannot_speak_for` | 280 |
    | In neither (misses) | 8 |
+   | Of the misses, counted as indexer noise | 8 |
+   | Of the misses, from the stated limit | 0 |
    | Listed by the folder and not the commit, under a cause | 18 |
    | Listed by the folder and not the commit, apart | 2,533 |
 
@@ -69,7 +75,10 @@ otherwise.
      standard library's at the parent and as the repository's at the commit, in
      `httpx/_urlparse.py:quote` and `:urlparse`. The other three use those two.
 
-   The commit's own answer lists all eight with no cause.
+   The commit's own answer lists all eight with no cause. The rule's evidence for
+   each, as the test prints it: `python-stdlib genericpath/exists().` against
+   `isdir().` or `isfile().` for the three; `python-stdlib re/Match#...` against
+   `repo re/Match#...` for the five.
 2. **A folder with no change:** met. `total` 0 and empty lists. The bytes are those of
    `--no-deps` but for the keys `dependency_half`, `through_dependency` and
    `inputs_changed`. The first run on a fresh clone of httpx took 21 s: the history of
@@ -77,7 +86,7 @@ otherwise.
 3. **Twice the same bytes:** met, for the clean folder and for every one of the 50
    commits.
 4. **Answers about two commits are what they were:** met. No expected file differs from
-   `main`; the suite is 1,753 passed, 0 failed, 57 ignored (1,685 and 56 before: 68 new
+   `main`; the suite is 1,768 passed, 0 failed, 57 ignored (1,685 and 56 before: 83 new
    tests and the ignored comparison test); `deps_corpus` passes with the real indexer.
 5. **The time on Django** 5.1 with HEAD's half stored, median of five runs:
 
@@ -92,6 +101,29 @@ otherwise.
 
 For the demonstration: editing the body of `httpx/_utils.py:to_bytes` gives "Changed
 through a dependency (570)", 6 of them direct.
+
+## The rule for indexer noise
+
+Decided by the owner after the first measurement: a miss that indexer noise explains is
+counted apart, by rule. A fixed list could not name such misses, because the indexer's
+choice changes from run to run. The rule lives in the comparison test, not in the
+product. A miss is noise when all three hold:
+
+- **The commit finds no cause for it.** It is in the commit's `unattributed`.
+- **What it uses in the repository is the same at both ends.** This is asked of the
+  miss and of every listed definition the commit's own search for causes passes
+  through from it. That search never passes through a module, so neither does the rule.
+- **A name outside the repository differs.** At least one of those definitions refers
+  to other symbols outside the repository at the parent than at the commit.
+
+The test asks `show` for each definition at both ends and runs no indexer for it. A
+definition that cannot be shown at an end makes the miss no noise. The test fails on a
+miss that is neither noise nor an entry of its list for the stated limit.
+
+The rule was tried on the eight misses of the stored run before it was built, and all
+eight satisfied it. Two of them use the module `httpx/__init__.py`, which the commit
+lists under a cause; the rule does not pass through it, as the commit's search does
+not.
 
 ## The extras and their causes
 
@@ -122,6 +154,11 @@ No bar was set before the first measurement. What was measured:
 - **Indexer noise on names outside the repository** makes a commit's answer list
   definitions nothing reaches. This is a weakness of the commit's answer that this step
   found and did not change.
+- **The noise rule cannot tell noise from one form of the stated limit.** When the name
+  a file gets through another file's import line is itself one from outside the
+  repository, and the commit edits that line, the miss has the shape of noise and is
+  counted as noise. Each miss counted as noise is printed, and written to the test's
+  `definitions.tsv`, with the symbols that differ, to be read.
 - **`unattributed` means something else at the folder** than at a commit: reached only
   through what the answer cannot speak for, against no changed definition found. The
   key and the section title are the same; a reader tells them apart by `basis`.
@@ -188,6 +225,9 @@ Made by the controller while building; each is for the owner to check.
   form of the rule missed a class with an empty body, which the real indexer showed
   and the planted test did not.
 - Builders shared the main checkout's build folder, because the disk was nearly full.
+- The noise rule's three conditions are the controller's wording of the owner's
+  decision. It follows the commit's own search for causes, so it does not pass through
+  a module. It was built as a change to the comparison test alone.
 
 ## Checked before this was written
 
@@ -197,20 +237,21 @@ Made by the controller while building; each is for the owner to check.
   `deps_corpus` 24 passed, `corpus` 12, `folder_corpus` 3, the rename property 1, the
   two history tests 2 and 2.
 - The README's example was compared with real output.
+- After the noise rule: the four gates on `cadfec7`, run by the controller, and the
+  comparison on httpx with the real indexer, which passes. The run was on `f492918`;
+  `cadfec7` changes the rule's unit tests and the notes only.
 
 ## Waits for the owner
 
-- **The eight misses of judgment 1.** Whether a definition a commit lists only because
-  the indexer resolved a name outside the repository differently in its two runs is
-  counted apart. The proposal: the test recognises such a miss by rule, not by a fixed
-  list, since the indexer's choice changes from run to run. Until then the comparison
-  test fails on httpx.
 - **Whether the extras need a bar.** The numbers are above.
+- **The wording of the noise rule,** to check: it is the controller's reading of the
+  decision to count indexer noise apart.
 
 ## Left as it is
 
 Smaller points the reviews raised and the build did not change: `walk_back` has no note
-on what its ids must be; one test compares the entry of a language with no indexer with
-a written value; the text output is tested for one count of each line only; the
-comparison test's clone keeps untracked files between commits, which the commits of the
-sample do not make.
+on what its ids must be; the address and causes cells of the comparison's
+`definitions.tsv` are written as they are, with no tab replaced; one test compares the
+entry of a language with no indexer with a written value; the text output is tested for
+one count of each line only; the comparison test's clone keeps untracked files between
+commits, which the commits of the sample do not make.

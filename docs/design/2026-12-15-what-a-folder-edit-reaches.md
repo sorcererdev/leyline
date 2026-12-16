@@ -218,11 +218,32 @@ Close (a) and (c); state (b) as a known limit.
   empty body still passes inherited names on.
 - **One round.** The members that join add no further members.
 
+### Decided by the owner: indexer noise is counted apart in judgment 1
+
+A definition the commit lists only because the indexer resolved a name outside the
+repository differently in its two runs is counted apart, by rule, and does not fail
+judgment 1. All eight misses on httpx are of this kind; none is the folder's.
+
+The rule is the controller's wording of the decision, for the owner to check. A miss is
+indexer noise when all three hold:
+
+- **The commit finds no cause for it.** It is in the commit's `unattributed`.
+- **What it uses in the repository is the same at both ends.** This is asked of the
+  miss and of every listed definition the commit's own search for causes passes
+  through from it. That search never passes through a module, so neither does the rule.
+- **A name outside the repository differs.** At least one of those definitions refers
+  to other symbols outside the repository at the parent than at the commit.
+
+The fixed list of judgment 1 stays for misses the stated limit explains.
+
+**What the rule cannot tell apart.** When the name a file gets through another file's
+import line is itself one from outside the repository, and the commit edits that line,
+the miss has the same shape. That is the stated limit (b), and the rule counts it as
+noise. Each miss counted as noise is therefore printed with the symbols that differ,
+to be read.
+
 ### Still open, for the owner
 
-- Whether a definition the commit lists only because the indexer resolved a name outside
-  the repository differently in its two runs is counted apart in judgment 1. All eight
-  misses on httpx are of this kind; none is the folder's.
 - Whether extras in judgment 1 need a bar. They are measured in the outcome.
 
 ## What follows
