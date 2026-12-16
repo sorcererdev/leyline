@@ -78,3 +78,73 @@ fn the_page_names_no_other_origin() {
         1
     );
 }
+
+/// The text of the page as it is written in the crate, before any description is put in.
+fn template() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/page.html")).unwrap()
+}
+
+#[test]
+fn the_page_has_its_hook() {
+    let text = template();
+    for name in [
+        "leylineCity",
+        "select",
+        "selected",
+        "lit",
+        "drawn",
+        "firstDrawMs",
+    ] {
+        assert!(text.contains(name), "the page lacks {name}");
+    }
+    assert!(text.contains("window.leylineCity"));
+}
+
+#[test]
+fn the_page_never_sets_inner_html() {
+    let text = template();
+    for banned in [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+    ] {
+        assert!(!text.contains(banned), "the page holds {banned}");
+    }
+}
+
+#[test]
+fn the_page_holds_every_colour_of_the_plan() {
+    let text = template().to_lowercase();
+    let light = [
+        "#257de0", "#f47230", "#00b894", "#9c9c9c", "#d9d9d9", "#f5dc8a", "#ffffff", "#f2f2f2",
+        "#191919", "#666666",
+    ];
+    let dark = [
+        "#338ced", "#e76624", "#00a888", "#666666", "#3a3a3a", "#6b5a1e", "#191919", "#242424",
+        "#efefef", "#9c9c9c",
+    ];
+    for colour in light.iter().chain(&dark) {
+        assert!(text.contains(colour), "the page lacks {colour}");
+    }
+}
+
+#[test]
+fn the_page_says_every_kind_in_words() {
+    let text = template();
+    for words in [
+        "added",
+        "removed",
+        "changed",
+        "identifiers changed",
+        "references updated",
+        "reordered",
+        "moved",
+    ] {
+        assert!(
+            text.contains(&format!("\"{words}\"")),
+            "the page does not say \"{words}\""
+        );
+    }
+}
