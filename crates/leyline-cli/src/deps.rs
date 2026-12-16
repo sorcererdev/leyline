@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::{
-    Ask, TreeDeps, TreePlaces, TreePositions, Unavailable, config_of, deps_at, places_at,
+    Ask, Places, TreeDeps, TreePlaces, TreePositions, Unavailable, config_of, deps_at, places_at,
     positions_at,
 };
 use sorcerer_leyline_history::{CommitId, Error, language_files};
@@ -201,6 +201,13 @@ pub fn cannot_be_had(
         message.push_str(&clean(&advice));
     }
     Failure { code: 1, message }
+}
+
+/// What [`cannot_be_had`] says of the half of `language` at `revision` (as written), for
+/// a command that goes on without it: none when it has no line of what to do.
+pub fn said_when_missing(language: &str, revision: &str, why: &Unavailable) -> Option<String> {
+    advice(why, revision, Without::NoWay)?;
+    Some(cannot_be_had(language, revision, why, Without::NoWay).message)
 }
 
 /// What would supply the half of `revision` (as written), when something would, then the
@@ -486,6 +493,32 @@ pub fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
     }
 }
 
+/// The reason of a language's entry at the working folder when HEAD's table was had.
+const HEAD_REASON: &str = "the working folder is not indexed: the uses of HEAD are followed";
+
+/// The JSON entry of a language at the working folder whose table `places` at HEAD was
+/// had: the status `head`, and HEAD's files not covered, in path order.
+pub fn head_json(language: &str, places: &Places) -> DepLanguageJson {
+    DepLanguageJson {
+        files_not_covered_from: Some(files_not_covered(places)),
+        ..without_json(language, "head", HEAD_REASON.to_string())
+    }
+}
+
+/// The files of `places` the indexer was not shown, and why.
+pub fn files_not_covered(places: &Places) -> Vec<NotCoveredJson> {
+    places
+        .files
+        .iter()
+        .filter_map(|f| {
+            f.not_covered.as_ref().map(|why| NotCoveredJson {
+                path: f.path.clone(),
+                why: why.clone(),
+            })
+        })
+        .collect()
+}
+
 /// The JSON entry of a language that has not the half, and why.
 pub fn unavailable_json(language: &str, why: &Unavailable) -> DepLanguageJson {
     without_json(language, why.status(), why.reason())
@@ -515,7 +548,9 @@ pub fn without_json(language: &str, status: &str, reason: String) -> DepLanguage
 /// followed by `; 712 resolved by the engine where the index was wrong` when the engine
 /// resolved some itself, then `; 1 file not covered` (`; 3 files not covered`) when the
 /// indexer was not shown some, before the full stop, or
-/// `Dependencies: <language>: no indexer for this language.`
+/// `Dependencies: <language>: no indexer for this language.`; for the status `head`,
+/// `; 1 file not covered at HEAD` (`; 3 files not covered at HEAD`) before the full stop
+/// when there are any.
 pub fn human_line(entry: &DepLanguageJson) -> String {
     let text = match (&entry.indexer, &entry.version, &entry.mode) {
         (Some(indexer), Some(version), Some(mode)) => {
@@ -546,11 +581,23 @@ pub fn human_line(entry: &DepLanguageJson) -> String {
                 thousands(entry.names.unwrap_or(0)),
             )
         }
-        _ => format!(
-            "{}: {}.",
-            entry.language,
-            entry.reason.as_deref().unwrap_or_default()
-        ),
+        _ => {
+            // At the working folder, the files not covered at HEAD, whose uses are followed.
+            let at_head = match entry.status.as_str() {
+                "head" => entry.files_not_covered_from.as_ref().map_or(0, Vec::len),
+                _ => 0,
+            };
+            let not_covered = match at_head {
+                0 => String::new(),
+                1 => "; 1 file not covered at HEAD".to_string(),
+                n => format!("; {} files not covered at HEAD", thousands(n as u64)),
+            };
+            format!(
+                "{}: {}{not_covered}.",
+                entry.language,
+                entry.reason.as_deref().unwrap_or_default()
+            )
+        }
     };
     format!("Dependencies: {}\n", clean(&text))
 }

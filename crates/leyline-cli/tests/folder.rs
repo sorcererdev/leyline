@@ -343,49 +343,55 @@ fn a_new_broken_file_is_listed_as_broken() {
     assert_eq!(answer["complete"], Value::Bool(false));
 }
 
+/// The reasons of the languages of a diff's `dependency_half`.
+fn reasons(v: &Value) -> Vec<String> {
+    v["dependency_half"]["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["reason"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The lists of a diff, by key.
+const LISTS: [&str; 7] = [
+    "added",
+    "removed",
+    "changed",
+    "reordered",
+    "moved",
+    "references_updated",
+    "formatting_only_files",
+];
+
+/// The indexer that would fail, in a folder of its own, and the variables that make it
+/// the one found.
 #[cfg(unix)]
-#[test]
-fn diff_at_the_folder_asks_no_dependency_half() {
-    let w = world();
-    w.edit_the_folder();
+fn failing() -> (tempfile::TempDir, [(&'static str, OsString); 2]) {
     let tools = tempfile::tempdir().unwrap();
     let failing = sorcerer_leyline_testkit::failing_indexer(tools.path(), "it would fail");
     let env = [
         ("LEYLINE_SCIP_PYTHON", failing.into_os_string()),
         ("LEYLINE_NODE", OsString::from("/bin/sh")),
     ];
-    let text = w.run_with(&["diff", "HEAD", "WORKTREE"], 0, &env).stdout;
+    (tools, env)
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_at_the_folder_with_no_deps_asks_no_dependency_half() {
+    let w = world();
+    w.edit_the_folder();
+    let (tools, env) = failing();
+    let text = w
+        .run_with(&["diff", "HEAD", "WORKTREE", "--no-deps"], 0, &env)
+        .stdout;
     assert_eq!(text.lines().next().unwrap(), FIRST_LINE);
     assert!(
         text.contains(MOVED_AWAY) || text.contains("Added"),
         "{text}"
     );
     let at_folder: Value = serde_json::from_str(
-        &w.run_with(&["diff", "HEAD", "WORKTREE", "--json"], 0, &env)
-            .stdout,
-    )
-    .unwrap();
-    assert!(!tools.path().join("runs.log").exists());
-    assert_eq!(at_folder["to"], "WORKTREE");
-    assert_eq!(at_folder["base"], Value::String(w.head()));
-    let reasons = |v: &Value| -> Vec<String> {
-        v["dependency_half"]["languages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|l| l["reason"].as_str().unwrap().to_string())
-            .collect()
-    };
-    assert_eq!(
-        reasons(&at_folder),
-        ["not looked for in the working folder"]
-    );
-    assert!(
-        text.contains("python: not looked for in the working folder"),
-        "{text}"
-    );
-    // `--no-deps` given on top of the folder keeps its own reason.
-    let both: Value = serde_json::from_str(
         &w.run_with(
             &["diff", "HEAD", "WORKTREE", "--no-deps", "--json"],
             0,
@@ -394,22 +400,45 @@ fn diff_at_the_folder_asks_no_dependency_half() {
         .stdout,
     )
     .unwrap();
-    assert_eq!(reasons(&both), ["--no-deps was given"]);
+    assert!(!tools.path().join("runs.log").exists());
+    assert_eq!(at_folder["to"], "WORKTREE");
+    assert_eq!(at_folder["base"], Value::String(w.head()));
+    assert_eq!(reasons(&at_folder), ["--no-deps was given"]);
+    assert!(at_folder["through_dependency"].is_null());
+    assert!(at_folder.get("inputs_changed").is_none(), "{at_folder}");
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_at_the_folder_whose_half_at_head_cannot_be_had_gives_the_lists() {
+    let w = world();
+    w.edit_the_folder();
+    let (_tools, env) = failing();
+    // No table at HEAD was had: the first line is as before, and the language's line
+    // says why.
+    let text = w.run_with(&["diff", "HEAD", "WORKTREE"], 0, &env).stdout;
+    assert_eq!(text.lines().next().unwrap(), FIRST_LINE);
+    assert!(
+        text.contains("\nDependencies: python: scip-python failed: it would fail.\n"),
+        "{text}"
+    );
+    let at_folder: Value = serde_json::from_str(
+        &w.run_with(&["diff", "HEAD", "WORKTREE", "--json"], 0, &env)
+            .stdout,
+    )
+    .unwrap();
+    let languages = at_folder["dependency_half"]["languages"]
+        .as_array()
+        .unwrap();
+    assert_eq!(languages.len(), 1, "{at_folder}");
+    assert_eq!(languages[0]["status"], "unavailable");
+    assert!(at_folder["through_dependency"].is_null());
 
     w.r.commit("three");
     let committed = w.json(&["diff", "HEAD~1", "HEAD", "--no-deps"]);
-    for list in [
-        "added",
-        "removed",
-        "changed",
-        "reordered",
-        "moved",
-        "references_updated",
-        "formatting_only_files",
-    ] {
+    for list in LISTS {
         assert_eq!(at_folder[list], committed[list], "{list}");
     }
-    assert!(at_folder["through_dependency"].is_null());
 }
 
 #[test]

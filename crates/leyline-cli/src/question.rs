@@ -4,6 +4,7 @@
 //! the definitions edited since that the answer cannot speak for.
 
 mod folder;
+mod through;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,13 +20,15 @@ use crate::answer::{
 };
 use crate::defs::{repo_path, within};
 use crate::deps::{
-    DepsArgs, DepsFile, Without, cannot_be_had, language_places, languages_at, needed,
+    DepsArgs, DepsFile, Without, cannot_be_had, files_not_covered, language_places, languages_at,
+    needed,
 };
-use crate::render::{NotCoveredJson, clean, json};
+use crate::render::{clean, json};
 use crate::show::{by_address_or_name, not_one};
 use crate::{Env, Failure, WORKTREE};
 use folder::{View, Worktree, aliases, find_in_folder, leave_out_removed};
 pub(crate) use folder::{whole_word, whole_words};
+pub(crate) use through::{AtFolder, FolderThrough, diff_at_folder};
 
 /// The note of `users` of an implied member.
 const IMPLIED_USERS: &str = "implied lists the definitions that write the name of the target's \
@@ -639,20 +642,6 @@ fn elsewhere(places: &Places, lists: &Lists, view: &View) -> Elsewhere {
         count: by.iter().map(|(_, n)| n).sum(),
         by: Counts(by.into_iter().map(|((_, key), n)| (key, n)).collect()),
     }
-}
-
-/// The files of `places` the indexer was not shown, and why.
-fn files_not_covered(places: &Places) -> Vec<NotCoveredJson> {
-    places
-        .files
-        .iter()
-        .filter_map(|f| {
-            f.not_covered.as_ref().map(|why| NotCoveredJson {
-                path: f.path.clone(),
-                why: why.clone(),
-            })
-        })
-        .collect()
 }
 
 /// The answer of `users` or `uses` of the definition written `here`, from `lists` of

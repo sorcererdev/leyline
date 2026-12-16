@@ -375,6 +375,39 @@ the engine's code did not change.
   question.
 - The result: `docs/plans/2026-12-14-structural-rename-outcome.md`.
 
+## After what a folder's edits reach, 15 December 2026
+
+- **`diff HEAD WORKTREE` lists what the folder's edits reach, from HEAD's uses.** The
+  owner chose this over running the indexer on the folder. The answer has a commit's
+  shape, says its basis, and lists apart what it cannot speak for.
+- **The users of what the answer cannot speak for are in the answer, apart.** The owner
+  chose the promise over a small answer, before the build.
+- **An added definition's name is matched against every writer of it.** The owner first
+  chose the narrow rule (only names not settled on a repository definition). The
+  build's review showed that an override or a shadowing definition then lists nothing,
+  and the owner chose the wide rule.
+- **The members of a class whose bases may have changed are not spoken for,** nor the
+  members of what is reached from it. Decided by the owner after the same review.
+- **One stated limit:** a name a file gets through another file's import line is not
+  followed.
+- **The design's reasoning was wrong in two places and the builder check did not catch
+  it.** The whole-branch review did, by reasoning; the real indexer on small
+  repositories confirmed it, and later caught a hole in the fix that a planted test
+  had passed. A rule about what a name may come to refer to is tried on a real index
+  before it is called closed.
+- **Measured:** on httpx, of 9,730 definitions 50 commits list, the folder's answer
+  leaves out 8, all from indexer noise on names outside the repository, none from the
+  folder. On Django the command takes about 2.8 s with HEAD's half stored.
+- **Indexer noise is counted apart, by rule.** Decided by the owner after the
+  measurement. A miss is noise when the commit finds no cause for it, what it uses in
+  the repository is the same at both ends, and a name outside the repository differs.
+  A fixed list could not name such misses: the indexer's choice changes from run to
+  run. The rule cannot tell noise from the stated limit when the name got through
+  another file's import line is one from outside the repository, so each miss counted
+  as noise is printed with the symbols that differ.
+- **Open:** whether the extras need a bar.
+- The result: `docs/plans/2026-12-15-what-a-folder-edit-reaches-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
