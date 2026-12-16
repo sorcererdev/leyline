@@ -8,7 +8,7 @@ use sorcerer_leyline_deps::{
 };
 use sorcerer_leyline_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff};
 use sorcerer_leyline_lang::{Language, Renames};
-use sorcerer_leyline_store::EventKind;
+use sorcerer_leyline_store::{EventKind, SqliteStore};
 
 use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, human_line, language_half, languages_at, needed,
@@ -312,6 +312,7 @@ fn ends(
     (to, b): (&CommitId, &str),
     d: &SemanticDiff,
     args: Option<&DepsArgs>,
+    without: Without,
 ) -> Result<Ends, Failure> {
     let at_from = languages_at(env, from)?;
     let at_to = languages_at(env, to)?;
@@ -331,7 +332,7 @@ fn ends(
         .map(|l| {
             let mut ask = |commit, revision| {
                 let half = language_half(env, &mut deps, commit, l, args, renames, &[], None)?;
-                needed(l.name, revision, Without::NoDeps, half)
+                needed(l.name, revision, without, half)
             };
             let both = match (at_from.contains_key(l.name), at_to.contains_key(l.name)) {
                 (true, true) => match ask(from, a)? {
@@ -340,7 +341,7 @@ fn ends(
                         Err(why) => Err(why),
                         Ok(at_to) => {
                             let ends = [(from, a, at_from), (to, b, at_to)];
-                            Ok(even(env, &mut deps, l, args, renames, ends)?)
+                            Ok(even(env, &mut deps, l, args, renames, ends, without)?)
                         }
                     },
                 },
@@ -393,6 +394,7 @@ fn even(
     args: &DepsArgs,
     renames: Option<&Renames>,
     ends: [(&CommitId, &str, TreeDeps); 2],
+    without: Without,
 ) -> Result<(TreeDeps, TreeDeps), Failure> {
     let Some(config) = config_of(language) else {
         let [(_, _, at_from), (_, _, at_to)] = ends;
@@ -444,12 +446,7 @@ fn even(
             match again {
                 Ok(again) => *half = again,
                 Err(why @ (Unavailable::Local { .. } | Unavailable::Store { .. })) => {
-                    return Err(cannot_be_had(
-                        language.name,
-                        revisions[end],
-                        &why,
-                        Without::NoDeps,
-                    ));
+                    return Err(cannot_be_had(language.name, revisions[end], &why, without));
                 }
                 Err(why) => return Err(never_even(language, revisions, &halves, Some(&why))),
             }
@@ -595,12 +592,81 @@ fn folder_through_json(t: FolderThrough) -> FolderThroughJson {
     }
 }
 
+/// What a diff found about the dependency half, before it is written.
+pub(crate) enum Found {
+    /// Between two commits; or to the folder when the half is not asked there.
+    Commit {
+        languages: Vec<DepLanguageJson>,
+        through: Option<Through>,
+        /// The first lines of the text.
+        first: String,
+    },
+    /// From HEAD to the working folder, along HEAD's uses.
+    Folder(AtFolder),
+}
+
+/// The dependency half of the diff from `a` to `b`, `d`, and what changed through a
+/// dependency, unless `deps` is `None` (`--no-deps`). A half that is needed and cannot
+/// be had fails, as `without` says. From HEAD to the working folder, what the folder's
+/// edits reach is followed along HEAD's uses ([`diff_at_folder`]), and `strict` says what
+/// happens when HEAD's half cannot be had: false, the answer goes on without it; true,
+/// the command fails as it does between two commits. To the folder from another
+/// revision, the half is not asked.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn found(
+    env: &Env,
+    store: &SqliteStore,
+    (from, a): (&CommitId, &str),
+    (to, b): (&CommitId, &str),
+    d: &SemanticDiff,
+    deps: Option<&DepsArgs>,
+    without: Without,
+    strict: bool,
+) -> Result<Found, Failure> {
+    let base = env.repo.folder().map(|f| f.base.clone());
+    let at_folder = base.is_some();
+    // From HEAD to the working folder, HEAD's uses are followed.
+    if let Some(args) = deps
+        && base.as_ref() == Some(from)
+    {
+        let needed = strict.then_some(without);
+        return Ok(Found::Folder(diff_at_folder(
+            env, store, from, to, d, args, needed,
+        )?));
+    }
+    // Otherwise the dependency half is not asked of the folder, whose first revision is
+    // not HEAD or which was given `--no-deps`: it answers as `--no-deps`, with its reason
+    // unless `--no-deps` was given.
+    let not_asked_here = at_folder && deps.is_some();
+    let deps = if at_folder { None } else { deps };
+    let ends = ends(env, (from, a), (to, b), d, deps, without)?;
+    let mut languages: Vec<DepLanguageJson> = ends
+        .iter()
+        .map(|(language, both)| diff_language_json(language, both))
+        .collect();
+    if not_asked_here {
+        for entry in languages.iter_mut().filter(|e| e.status == "skipped") {
+            entry.reason = Some(ONLY_FROM_HEAD.to_string());
+        }
+    }
+    let through = through(&ends, d);
+    let first = match deps {
+        None if not_asked_here => ONLY_FROM_HEAD_LINE.to_string(),
+        None if at_folder => FOLDER_LINE.to_string(),
+        None => WITHOUT_LINE.to_string(),
+        Some(_) => notes(&ends, a, b),
+    };
+    Ok(Found::Commit {
+        languages,
+        through,
+        first,
+    })
+}
+
 /// The diff from `a` to `b`: first the syntactic lists, then, unless `deps` is `None`
 /// (`--no-deps`), the dependency half of both ends and what changed through a
-/// dependency, an overlay that changes none of those lists. A half that is needed and
-/// cannot be had fails the diff, which then writes nothing on stdout. From HEAD to the
-/// working folder, what the folder's edits reach is followed along HEAD's uses
-/// ([`diff_at_folder`]); to the folder from another revision, the half is not asked.
+/// dependency ([`found`]), an overlay that changes none of those lists. A half that is
+/// needed and cannot be had fails the diff, which then writes nothing on stdout.
 pub fn run(
     env: &mut Env,
     a: &str,
@@ -613,15 +679,21 @@ pub fn run(
     let from = env.resolve(a)?;
     let to = env.resolve(b)?;
     let env = &*env;
-    let base = env.repo.folder().map(|f| f.base.clone());
-    let at_folder = base.is_some();
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[from.clone(), to.clone()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
-    // From HEAD to the working folder, HEAD's uses are followed.
-    let (languages, through, inputs_changed) = match deps {
-        Some(args) if base.as_ref() == Some(&from) => {
-            let found: AtFolder = diff_at_folder(env, &store, &from, &to, &d, args)?;
+    let found = found(
+        env,
+        &store,
+        (&from, a),
+        (&to, b),
+        &d,
+        deps,
+        Without::NoDeps,
+        false,
+    )?;
+    let (languages, through, inputs_changed) = match found {
+        Found::Folder(found) => {
             if !as_json {
                 let first = match found.through {
                     Some(_) => FOLLOWED_LINE,
@@ -634,30 +706,12 @@ pub fn run(
             let inputs = Some(found.inputs_changed);
             (found.languages, through.map(ThroughKey::Folder), inputs)
         }
-        _ => {
-            // Otherwise the dependency half is not asked of the folder, whose first
-            // revision is not HEAD or which was given `--no-deps`: it answers as
-            // `--no-deps`, with its reason unless `--no-deps` was given.
-            let not_asked_here = at_folder && deps.is_some();
-            let deps = if at_folder { None } else { deps };
-            let ends = ends(env, (&from, a), (&to, b), &d, deps)?;
-            let mut languages: Vec<DepLanguageJson> = ends
-                .iter()
-                .map(|(language, both)| diff_language_json(language, both))
-                .collect();
-            if not_asked_here {
-                for entry in languages.iter_mut().filter(|e| e.status == "skipped") {
-                    entry.reason = Some(ONLY_FROM_HEAD.to_string());
-                }
-            }
-            let through = through(&ends, &d);
+        Found::Commit {
+            languages,
+            through,
+            first,
+        } => {
             if !as_json {
-                let first = match deps {
-                    None if not_asked_here => ONLY_FROM_HEAD_LINE.to_string(),
-                    None if at_folder => FOLDER_LINE.to_string(),
-                    None => WITHOUT_LINE.to_string(),
-                    Some(_) => notes(&ends, a, b),
-                };
                 let overlay = Overlay::Commit(through.as_ref());
                 return Ok(human(&d, all, &first, &languages, overlay));
             }

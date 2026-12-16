@@ -108,14 +108,14 @@ fn notes(notes: &[&str]) -> Vec<String> {
 
 /// A definition `diff` lists, and how it changed.
 #[derive(Serialize)]
-struct ChangedItem {
+pub(crate) struct ChangedItem {
     /// At the second revision; at the first for a removal.
-    address: String,
+    pub(crate) address: String,
     /// At the first revision, when it differs.
-    from: Option<String>,
-    kind: String,
-    change: &'static str,
-    guess: Option<f64>,
+    pub(crate) from: Option<String>,
+    pub(crate) kind: String,
+    pub(crate) change: &'static str,
+    pub(crate) guess: Option<f64>,
 }
 
 /// Each definition of a revision by its address: its path and its kind.
@@ -149,7 +149,7 @@ fn def_at<'m>(
 /// One item for each definition in a list of `d`, its kind from `first` (for a removal)
 /// or `second`, in the order of the lists.
 fn changed_items(
-    d: SemanticDiff,
+    d: &SemanticDiff,
     first: &BTreeMap<String, (&str, &str)>,
     second: &BTreeMap<String, (&str, &str)>,
 ) -> Result<Vec<ChangedItem>, Failure> {
@@ -171,47 +171,82 @@ fn changed_items(
         .map(|p| (p.to.as_str(), p.from.as_str()))
         .collect();
     let mut items = Vec::new();
-    for address in d.added {
-        items.push(item(address, None, "added", None)?);
+    for address in &d.added {
+        items.push(item(address.clone(), None, "added", None)?);
     }
-    for address in d.removed {
+    for address in &d.removed {
         items.push(ChangedItem {
-            kind: def_at(&address, first, second)?.1.to_string(),
-            address,
+            kind: def_at(address, first, second)?.1.to_string(),
+            address: address.clone(),
             from: None,
             change: "removed",
             guess: None,
         });
     }
-    for c in d.changed {
-        items.push(item(c.address, c.from, c.kind.as_str(), c.guess)?);
+    for c in &d.changed {
+        items.push(item(
+            c.address.clone(),
+            c.from.clone(),
+            c.kind.as_str(),
+            c.guess,
+        )?);
     }
-    for r in d.reordered {
-        items.push(item(r.address, r.from, "reordered", r.guess)?);
+    for r in &d.reordered {
+        items.push(item(
+            r.address.clone(),
+            r.from.clone(),
+            "reordered",
+            r.guess,
+        )?);
     }
-    for m in d.moved {
+    for m in &d.moved {
         let change = if m.references_updated {
             "references_updated"
         } else {
             "moved"
         };
-        items.push(item(m.to, Some(m.from), change, m.guess)?);
+        items.push(item(m.to.clone(), Some(m.from.clone()), change, m.guess)?);
     }
-    for u in d.references_updated {
+    for u in &d.references_updated {
         let from = was.get(u.address.as_str()).map(|f| f.to_string());
-        items.push(item(u.address, from, "references_updated", u.guess)?);
+        items.push(item(
+            u.address.clone(),
+            from,
+            "references_updated",
+            u.guess,
+        )?);
     }
     Ok(items)
 }
 
-/// `leyline changed A B [PATH]`.
-pub fn changed(
+/// What `changed A B [PATH]` found, before it is written.
+// The city command uses the fields `changed` does not read.
+#[allow(dead_code)]
+pub(crate) struct Changed {
+    pub(crate) from: CommitId,
+    pub(crate) to: CommitId,
+    /// Open, with both revisions indexed.
+    pub(crate) store: SqliteStore,
+    pub(crate) diff: SemanticDiff,
+    pub(crate) defs_a: Vec<DefAt>,
+    pub(crate) defs_b: Vec<DefAt>,
+    /// The language files read at either revision, under the path: each path once.
+    pub(crate) files: u32,
+    /// The answer `changed --json` writes.
+    pub(crate) answer: Answer<Vec<ChangedItem>, Item>,
+    /// The lines `changed` writes in text, before the status line.
+    pub(crate) body: String,
+}
+
+/// What `changed A B [PATH]` finds: the answer and its lines, with what they were made
+/// from.
+// The city command uses it; `changed` calls it too.
+pub(crate) fn changed_between(
     env: &mut Env,
     a: &str,
     b: &str,
     path: Option<&str>,
-    as_json: bool,
-) -> Result<String, Failure> {
+) -> Result<Changed, Failure> {
     Env::refuse_worktree(a)?;
     // The root is as no path.
     let under = path
@@ -251,6 +286,14 @@ pub fn changed(
         .chain(&files_b.unread)
         .filter(|p| inside(p))
         .collect();
+    let files = files_a
+        .files
+        .iter()
+        .chain(&files_b.files)
+        .map(|(f, _)| f.path.as_str())
+        .filter(|p| inside(p))
+        .collect::<BTreeSet<_>>()
+        .len() as u32;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
     let (defs_a, defs_b) = (
         defs_at(&env.repo, &store, &from, &env.options)?,
@@ -259,7 +302,7 @@ pub fn changed(
     let (first, second) = (by_address(&defs_a), by_address(&defs_b));
     // A definition is under the path when its address at either revision is.
     let mut items: Vec<ChangedItem> = Vec::new();
-    for i in changed_items(d, &first, &second)? {
+    for i in changed_items(&d, &first, &second)? {
         let (here, _) = match i.change {
             "removed" => def_at(&i.address, &first, &second)?,
             _ => def_at(&i.address, &second, &first)?,
@@ -307,7 +350,30 @@ pub fn changed(
         false,
         notes(&CHANGED_NOTES),
     );
-    write(&answer, body, as_json)
+    drop((first, second));
+    Ok(Changed {
+        from,
+        to,
+        store,
+        diff: d,
+        defs_a,
+        defs_b,
+        files,
+        answer,
+        body,
+    })
+}
+
+/// `leyline changed A B [PATH]`.
+pub fn changed(
+    env: &mut Env,
+    a: &str,
+    b: &str,
+    path: Option<&str>,
+    as_json: bool,
+) -> Result<String, Failure> {
+    let found = changed_between(env, a, b, path)?;
+    write(&found.answer, found.body, as_json)
 }
 
 // ---- changes and origin ----

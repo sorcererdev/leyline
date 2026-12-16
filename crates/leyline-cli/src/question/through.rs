@@ -14,7 +14,7 @@ use sorcerer_leyline_store::SqliteStore;
 use super::Tables;
 use super::folder::Worktree;
 use crate::deps::{
-    DepsArgs, DepsFile, head_json, language_places, languages_at, said_when_missing,
+    DepsArgs, DepsFile, Without, head_json, language_places, languages_at, said_when_missing,
     unavailable_json, without_json,
 };
 use crate::render::DepLanguageJson;
@@ -49,7 +49,10 @@ pub(crate) struct AtFolder {
 /// on stderr as `users --at WORKTREE` would fail with it; only a failure of the asking
 /// fails the command. The folder is read as the folder's `users` reads it, and the uses of
 /// each table had are followed back from the definitions the folder added or changed,
-/// and, apart, from those the answer cannot speak for.
+/// and, apart, from those the answer cannot speak for. With `needed` (`Some(without)`),
+/// a half that cannot be had fails the command for the reasons that fail one
+/// ([`crate::deps::needed`]), with nothing said on stderr first; a reason that does not
+/// fail goes on as it does with `None`.
 pub(crate) fn diff_at_folder(
     env: &Env,
     store: &SqliteStore,
@@ -57,6 +60,7 @@ pub(crate) fn diff_at_folder(
     folder: &CommitId,
     diff: &SemanticDiff,
     args: &DepsArgs,
+    needed: Option<Without>,
 ) -> Result<AtFolder, Failure> {
     let at_head = languages_at(env, base)?;
     let mut all = at_head.clone();
@@ -76,7 +80,12 @@ pub(crate) fn diff_at_folder(
             languages.push(without_json(language.name, "skipped", reason));
             continue;
         }
-        match language_places(env, &mut deps, base, language, args, false)? {
+        let half = language_places(env, &mut deps, base, language, args, false)?;
+        let half = match needed {
+            Some(without) => crate::deps::needed(language.name, "HEAD", without, half)?,
+            None => half,
+        };
+        match half {
             Ok(table) => {
                 languages.push(head_json(language.name, &table.places));
                 tables.tables.push(table.places);
@@ -84,7 +93,9 @@ pub(crate) fn diff_at_folder(
             }
             Err(why) => {
                 // What a question at the folder would fail with, and its advice.
-                if let Some(said) = said_when_missing(language.name, "HEAD", &why) {
+                if needed.is_none()
+                    && let Some(said) = said_when_missing(language.name, "HEAD", &why)
+                {
                     eprintln!("{said}");
                 }
                 languages.push(unavailable_json(language.name, &why));
