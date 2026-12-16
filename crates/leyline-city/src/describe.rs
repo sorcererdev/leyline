@@ -1,13 +1,13 @@
 //! The description of a change as it is written: every rectangle, the counts, the list
 //! of changes and the sentences. A plain value: it writes no file and prints nothing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
 use crate::sentences::{index, sentences};
 use crate::tree::directory;
-use crate::{At, Def, Drawn, Input, Item, Reach, Thing, layout};
+use crate::{At, Def, Drawn, Input, Item, Reach, ReachLanguage, Thing, layout};
 
 /// How many items there are of each kind of change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -21,9 +21,39 @@ pub struct Counts {
     pub moved: u32,
 }
 
-/// What a block says about what a change reaches. Left empty until Task 5.
+/// What a block says about what a change reaches: whether the engine can tell what uses
+/// the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockReach {
+    Known,
+    NotKnown,
+}
+
+/// A cause and the definitions drawn that it reaches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BlockReach {}
+pub struct ReachCause {
+    pub cause: String,
+    pub definitions: Vec<String>,
+}
+
+/// What the change reaches, as the description writes it: only what is drawn is listed,
+/// and the rest is counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DescribedReach {
+    pub basis: String,
+    /// The definitions kept under a cause or in `unattributed`, each once.
+    pub total: u32,
+    /// The reached definitions that are not kept, each once.
+    pub elsewhere: u32,
+    pub causes: Vec<ReachCause>,
+    pub unattributed: Vec<String>,
+    pub cannot_speak_for: Vec<String>,
+    /// The paths of the present blocks the engine cannot tell what uses, sorted.
+    pub not_known: Vec<String>,
+    pub languages: Vec<ReachLanguage>,
+    pub inputs_changed: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct District {
@@ -79,8 +109,8 @@ pub struct Description {
     pub districts: Vec<District>,
     pub blocks: Vec<Block>,
     pub buildings: Vec<Building>,
-    /// Always `null` until Task 5.
-    pub reach: Option<Reach>,
+    /// `null` unless the reach was asked.
+    pub reach: Option<DescribedReach>,
     /// The three keys of the working folder: absent from a description of two commits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
@@ -127,6 +157,83 @@ impl Tally {
             self.changes += 1;
             self.loud += u32::from(is_loud(change));
         }
+    }
+}
+
+/// Whether the engine cannot tell what uses the file at `path` of `language`: the
+/// language has no entry, or an entry that is neither `ok` nor `head`, or the indexer was
+/// not shown the file.
+fn not_known(languages: &[ReachLanguage], language: &str, path: &str) -> bool {
+    match languages.iter().find(|entry| entry.language == language) {
+        None => true,
+        Some(entry) => {
+            !matches!(entry.status.as_str(), "ok" | "head")
+                || entry.not_covered.iter().any(|file| file == path)
+        }
+    }
+}
+
+/// What the change reaches that is drawn, and what is counted: the keys of `reach` that
+/// need the things drawn.
+fn reached(
+    reach: &Reach,
+    drawn: &HashSet<&str>,
+    within: Option<&str>,
+    not_known: Vec<String>,
+) -> DescribedReach {
+    let kept = |address: &String| drawn.contains(address.as_str());
+    let mut causes = Vec::new();
+    for (cause, definitions) in &reach.causes {
+        let here: Vec<String> = definitions.iter().filter(|d| kept(d)).cloned().collect();
+        if !here.is_empty() {
+            causes.push(ReachCause {
+                cause: cause.clone(),
+                definitions: here,
+            });
+        }
+    }
+    let reached = reach
+        .causes
+        .iter()
+        .flat_map(|(_, definitions)| definitions)
+        .chain(&reach.unattributed);
+    let (listed, outside): (BTreeSet<&str>, BTreeSet<&str>) = {
+        let (mut listed, mut outside) = (BTreeSet::new(), BTreeSet::new());
+        for address in reached {
+            let side = if kept(address) {
+                &mut listed
+            } else {
+                &mut outside
+            };
+            side.insert(address.as_str());
+        }
+        (listed, outside)
+    };
+    DescribedReach {
+        basis: reach.basis.clone(),
+        total: listed.len() as u32,
+        // Without a path, everything reached is drawn.
+        elsewhere: if within.is_some() {
+            outside.len() as u32
+        } else {
+            0
+        },
+        causes,
+        unattributed: reach
+            .unattributed
+            .iter()
+            .filter(|a| kept(a))
+            .cloned()
+            .collect(),
+        cannot_speak_for: reach
+            .cannot_speak_for
+            .iter()
+            .filter(|a| kept(a))
+            .cloned()
+            .collect(),
+        not_known,
+        languages: reach.languages.clone(),
+        inputs_changed: reach.inputs_changed.clone(),
     }
 }
 
@@ -204,7 +311,23 @@ pub fn describe(input: &Input) -> Description {
         }
     }
 
-    let blocks = placed
+    let language_of = |block: &Thing| {
+        def_of(block)
+            .map(|def| def.language.clone())
+            .unwrap_or_default()
+    };
+    // What each present block says about the reach, when it was asked.
+    let block_reach = |block: &Thing| {
+        let languages = &input.reach.as_ref()?.languages;
+        (block.drawn == Drawn::Present).then(|| {
+            if not_known(languages, &language_of(block), &block.address) {
+                BlockReach::NotKnown
+            } else {
+                BlockReach::Known
+            }
+        })
+    };
+    let blocks: Vec<Block> = placed
         .blocks
         .iter()
         .zip(&tallies)
@@ -214,17 +337,32 @@ pub fn describe(input: &Input) -> Description {
             drawn: block.drawn,
             now: block.now.clone(),
             at: block.at,
-            language: def_of(block)
-                .map(|def| def.language.clone())
-                .unwrap_or_default(),
+            language: language_of(block),
             shape: block.shape.clone(),
             change: block.change.clone(),
             definitions: tally.definitions,
             changes: tally.changes,
             loud: tally.loud,
-            reach: None,
+            reach: block_reach(block),
         })
         .collect();
+    let reach = input.reach.as_ref().map(|reach| {
+        let drawn: HashSet<&str> = placed
+            .blocks
+            .iter()
+            .chain(&placed.buildings)
+            .filter(|thing| thing.drawn == Drawn::Present)
+            .map(|thing| thing.address.as_str())
+            .collect();
+        let mut unknown: Vec<String> = blocks
+            .iter()
+            .filter(|block| block.reach == Some(BlockReach::NotKnown))
+            .map(|block| block.path.clone())
+            .collect();
+        unknown.sort();
+        unknown.dedup();
+        reached(reach, &drawn, input.within.as_deref(), unknown)
+    });
     let buildings = placed
         .buildings
         .iter()
@@ -261,7 +399,7 @@ pub fn describe(input: &Input) -> Description {
         complete: input.files_not_read == 0 && !unsettled,
         files: input.files,
         files_not_read: input.files_not_read,
-        sentences: sentences(input),
+        sentences: sentences(input, reach.as_ref()),
         counts: Counts {
             added: count(&input.items, "added"),
             removed: count(&input.items, "removed"),
@@ -276,7 +414,7 @@ pub fn describe(input: &Input) -> Description {
         districts,
         blocks,
         buildings,
-        reach: None,
+        reach,
         base,
         held,
         broken,

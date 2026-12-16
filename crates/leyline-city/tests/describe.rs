@@ -5,7 +5,7 @@ mod common;
 
 use common::{def, fixtures, input, item, module};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
-use sorcerer_leyline_city::{Folder, Input, Item, describe};
+use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, describe};
 
 /// The keys of a JSON object, in the order it writes them.
 struct Keys(Vec<String>);
@@ -594,4 +594,359 @@ fn every_number_is_a_count() {
     ];
     let written: Vec<u64> = sentences(&data).iter().flat_map(|s| numbers(s)).collect();
     assert_eq!(written, expected);
+}
+
+// ---- what the change reaches ----
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+fn language(name: &str, status: &str, not_covered: &[&str]) -> ReachLanguage {
+    ReachLanguage {
+        language: name.to_string(),
+        status: status.to_string(),
+        reason: None,
+        names: None,
+        unresolved: None,
+        not_covered: strings(not_covered),
+    }
+}
+
+/// `src/a.py` with `f0` to `f3` (`f0` edited), `src/c.py` with `f0`, and `other/b.py`
+/// with `g`, at both ends; the language of each is `py`.
+fn reaching(within: Option<&str>, reach: Reach) -> Input {
+    let mut defs = file("src/a.py", 4);
+    defs.extend(file("src/c.py", 1));
+    defs.push(module("other/b.py", 1));
+    defs.push(def("other/b.py:g", Some("other/b.py"), 10));
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![item("src/a.py:f0", "body_changed", None)],
+    );
+    data.files = 3;
+    data.within = within.map(str::to_string);
+    data.reach = Some(reach);
+    data
+}
+
+fn reach_of(
+    causes: &[(&str, &[&str])],
+    unattributed: &[&str],
+    languages: &[ReachLanguage],
+) -> Reach {
+    Reach {
+        basis: "meaning".to_string(),
+        causes: causes
+            .iter()
+            .map(|(cause, found)| (cause.to_string(), strings(found)))
+            .collect(),
+        unattributed: strings(unattributed),
+        cannot_speak_for: Vec::new(),
+        languages: languages.to_vec(),
+        inputs_changed: Vec::new(),
+    }
+}
+
+fn all_covered() -> Vec<ReachLanguage> {
+    vec![language("py", "ok", &[])]
+}
+
+#[test]
+fn the_reach_keeps_what_is_drawn() {
+    // `f1` is under `src`, which is drawn; `g` is in `other`, which is not.
+    let reach = reach_of(
+        &[("src/a.py:f0", &["src/a.py:f1", "other/b.py:g"])],
+        &[],
+        &all_covered(),
+    );
+    let data = reaching(Some("src"), reach);
+    let (text, value) = written(&data);
+    let reach = &value["reach"];
+    assert_eq!(
+        keys(&serde_json::to_string(&describe(&data).reach).unwrap()),
+        [
+            "basis",
+            "total",
+            "elsewhere",
+            "causes",
+            "unattributed",
+            "cannot_speak_for",
+            "not_known",
+            "languages",
+            "inputs_changed"
+        ]
+    );
+    assert_eq!(reach["basis"], "meaning");
+    assert_eq!(reach["total"], 1);
+    assert_eq!(reach["elsewhere"], 1);
+    assert_eq!(
+        reach["causes"],
+        serde_json::json!([{"cause": "src/a.py:f0", "definitions": ["src/a.py:f1"]}])
+    );
+    assert!(text.contains("\"causes\":[{\"cause\":\"src/a.py:f0\",\"definitions\":"));
+    assert_eq!(
+        reach["languages"],
+        serde_json::json!([{
+            "language": "py", "status": "ok", "reason": null,
+            "names": null, "unresolved": null, "not_covered": []
+        }])
+    );
+}
+
+#[test]
+fn elsewhere_is_nothing_without_a_path_and_counts_each_once() {
+    // Without a path everything is drawn: `g` is kept and listed once, though it is
+    // under two causes.
+    let reach = reach_of(
+        &[
+            ("src/a.py:f0", &["other/b.py:g", "src/a.py:f1"]),
+            ("src/a.py:f2", &["other/b.py:g"]),
+        ],
+        &["other/b.py:g"],
+        &all_covered(),
+    );
+    let (_, value) = written(&reaching(None, reach));
+    assert_eq!(value["reach"]["total"], 2);
+    assert_eq!(value["reach"]["elsewhere"], 0);
+    assert_eq!(value["reach"]["causes"].as_array().unwrap().len(), 2);
+
+    // Within `src`, `g` is outside, once, however often it is reached.
+    let reach = reach_of(
+        &[
+            ("src/a.py:f0", &["other/b.py:g", "src/a.py:f1"]),
+            ("src/a.py:f2", &["other/b.py:g"]),
+        ],
+        &["other/b.py:g", "src/c.py:f0"],
+        &all_covered(),
+    );
+    let (_, value) = written(&reaching(Some("src"), reach));
+    assert_eq!(value["reach"]["total"], 2);
+    assert_eq!(value["reach"]["elsewhere"], 1);
+    assert_eq!(
+        value["reach"]["unattributed"],
+        serde_json::json!(["src/c.py:f0"])
+    );
+}
+
+#[test]
+fn a_cause_with_nothing_kept_is_left_out() {
+    let reach = reach_of(
+        &[
+            ("src/a.py:f0", &["other/b.py:g"]),
+            ("src/a.py:f2", &["src/a.py:f3"]),
+        ],
+        &[],
+        &all_covered(),
+    );
+    let (_, value) = written(&reaching(Some("src"), reach));
+    let reach = &value["reach"];
+    assert_eq!(
+        reach["causes"],
+        serde_json::json!([{"cause": "src/a.py:f2", "definitions": ["src/a.py:f3"]}])
+    );
+    assert_eq!(reach["total"], 1);
+    assert_eq!(reach["elsewhere"], 1);
+}
+
+#[test]
+fn what_cannot_be_spoken_for_is_kept_when_drawn() {
+    let mut reach = reach_of(&[], &[], &all_covered());
+    reach.cannot_speak_for = strings(&["src/a.py:f2", "other/b.py:g"]);
+    reach.inputs_changed = strings(&["a.py"]);
+    reach.basis = "uses_at_head".to_string();
+    let (_, value) = written(&reaching(Some("src"), reach));
+    assert_eq!(
+        value["reach"]["cannot_speak_for"],
+        serde_json::json!(["src/a.py:f2"])
+    );
+    assert_eq!(
+        value["reach"]["inputs_changed"],
+        serde_json::json!(["a.py"])
+    );
+    assert_eq!(value["reach"]["basis"], "uses_at_head");
+    // Nothing is reached, and `g` was not counted as elsewhere.
+    assert_eq!(value["reach"]["elsewhere"], 0);
+}
+
+/// The `reach` of each block, by path.
+fn block_reaches(value: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
+    value["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (b["path"].as_str().unwrap().to_string(), b["reach"].clone()))
+        .collect()
+}
+
+#[test]
+fn a_language_with_no_entry_is_not_known() {
+    let mut data = reaching(None, reach_of(&[], &[], &all_covered()));
+    for d in data.b.iter_mut().chain(data.a.iter_mut()) {
+        if d.path == "other/b.py" {
+            d.language = "hs".to_string();
+        }
+    }
+    let (_, value) = written(&data);
+    assert_eq!(
+        block_reaches(&value),
+        [
+            ("other/b.py".to_string(), serde_json::json!("not_known")),
+            ("src/a.py".to_string(), serde_json::json!("known")),
+            ("src/c.py".to_string(), serde_json::json!("known")),
+        ]
+    );
+    assert_eq!(
+        value["reach"]["not_known"],
+        serde_json::json!(["other/b.py"])
+    );
+}
+
+#[test]
+fn a_language_that_was_not_asked_or_not_had_is_not_known() {
+    // `head` and `ok` are known; any other status is not.
+    for (status, known) in [
+        ("ok", true),
+        ("head", true),
+        ("unavailable", false),
+        ("skipped", false),
+        ("none", false),
+    ] {
+        let data = reaching(None, reach_of(&[], &[], &[language("py", status, &[])]));
+        let (_, value) = written(&data);
+        let expected = if known {
+            serde_json::json!("known")
+        } else {
+            serde_json::json!("not_known")
+        };
+        assert!(
+            block_reaches(&value).iter().all(|(_, r)| *r == expected),
+            "{status}: {value}"
+        );
+        let listed = value["reach"]["not_known"].as_array().unwrap().len();
+        assert_eq!(listed, if known { 0 } else { 3 }, "{status}");
+    }
+}
+
+#[test]
+fn a_file_not_covered_is_not_known() {
+    let reach = reach_of(&[], &[], &[language("py", "ok", &["src/c.py", "gone.py"])]);
+    let (_, value) = written(&reaching(None, reach));
+    assert_eq!(
+        block_reaches(&value),
+        [
+            ("other/b.py".to_string(), serde_json::json!("known")),
+            ("src/a.py".to_string(), serde_json::json!("known")),
+            ("src/c.py".to_string(), serde_json::json!("not_known")),
+        ]
+    );
+    // Sorted, and only the present blocks.
+    assert_eq!(value["reach"]["not_known"], serde_json::json!(["src/c.py"]));
+}
+
+#[test]
+fn an_outlined_block_has_no_reach() {
+    let a = vec![module("old.py", 40), def("old.py:f", Some("old.py"), 10)];
+    let b = vec![module("new.py", 40), def("new.py:f", Some("new.py"), 10)];
+    let mut data = input(
+        a,
+        b,
+        vec![
+            item("new.py", "moved", Some("old.py")),
+            item("new.py:f", "moved", Some("old.py:f")),
+        ],
+    );
+    data.carried = common::pairs(&[("old.py", "new.py"), ("old.py:f", "new.py:f")]);
+    data.reach = Some(reach_of(&[], &[], &[]));
+    let (_, value) = written(&data);
+    let reaches = block_reaches(&value);
+    assert_eq!(reaches.len(), 2, "{value}");
+    for (block, (_, reach)) in value["blocks"].as_array().unwrap().iter().zip(&reaches) {
+        let expected = if block["drawn"] == "present" {
+            serde_json::json!("not_known")
+        } else {
+            serde_json::Value::Null
+        };
+        assert_eq!(*reach, expected, "{block}");
+    }
+    assert_eq!(value["reach"]["not_known"], serde_json::json!(["new.py"]));
+}
+
+/// The sentences of `data` that follow those it has with no reach.
+fn reach_sentences(mut data: Input) -> Vec<String> {
+    let with = sentences(&data);
+    data.reach = None;
+    let without = sentences(&data);
+    assert_eq!(with[..without.len()], without[..]);
+    with[without.len()..].to_vec()
+}
+
+#[test]
+fn the_sentences_of_a_reach() {
+    // Plural: three kept, two outside `src`, two files and two definitions not told.
+    let mut reach = reach_of(
+        &[(
+            "src/a.py:f0",
+            &["src/a.py:f1", "src/a.py:f2", "src/a.py:f3"],
+        )],
+        &["other/b.py:g", "other/x.py:y"],
+        &[language("py", "ok", &["src/a.py", "src/c.py"])],
+    );
+    reach.cannot_speak_for = strings(&["src/a.py:f1", "src/a.py:f2"]);
+    assert_eq!(
+        reach_sentences(reaching(Some("src"), reach)),
+        [
+            "3 other definitions use what changed, directly or through others.",
+            "2 more are outside src.",
+            "For 2 files the engine cannot tell what uses them.",
+            "For 2 definitions edited here the engine cannot tell what they now use.",
+        ]
+    );
+
+    // Singular.
+    let mut reach = reach_of(
+        &[("src/a.py:f0", &["src/a.py:f1", "other/b.py:g"])],
+        &[],
+        &[language("py", "ok", &["src/c.py"])],
+    );
+    reach.cannot_speak_for = strings(&["src/a.py:f2"]);
+    assert_eq!(
+        reach_sentences(reaching(Some("src"), reach)),
+        [
+            "1 other definition uses what changed, directly or through others.",
+            "1 more is outside src.",
+            "For 1 file the engine cannot tell what uses it.",
+            "For 1 definition edited here the engine cannot tell what it now uses.",
+        ]
+    );
+
+    // Nothing reached, nothing else to say.
+    let reach = reach_of(&[], &[], &all_covered());
+    assert_eq!(
+        reach_sentences(reaching(None, reach)),
+        ["The engine found no other definition that uses what changed."]
+    );
+}
+
+#[test]
+fn no_reach_no_sentence() {
+    let data = two_commits();
+    assert_eq!(
+        sentences(&data),
+        [
+            "1 definition (a function, a class or the like) differs, in 1 of 3 files.",
+            "1 was changed.",
+            "All of it is in src.",
+        ]
+    );
+    let (_, value) = written(&data);
+    assert!(value["reach"].is_null());
+    assert!(value["blocks"][0]["reach"].is_null());
+
+    // With no item there is nothing to add to.
+    let mut data = two_commits();
+    data.items.clear();
+    data.reach = Some(reach_of(&[], &[], &all_covered()));
+    assert_eq!(sentences(&data), ["Nothing differs in the code."]);
 }

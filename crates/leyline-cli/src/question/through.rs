@@ -51,8 +51,8 @@ pub(crate) struct AtFolder {
 /// each table had are followed back from the definitions the folder added or changed,
 /// and, apart, from those the answer cannot speak for. With `needed` (`Some(without)`),
 /// a half that cannot be had fails the command for the reasons that fail one
-/// ([`crate::deps::needed`]), with nothing said on stderr first; a reason that does not
-/// fail goes on as it does with `None`.
+/// ([`crate::deps::needed`]); a reason that does not fail goes on, said in its language's
+/// entry only: with `needed` set nothing is said on stderr, whatever the reason.
 pub(crate) fn diff_at_folder(
     env: &Env,
     store: &SqliteStore,

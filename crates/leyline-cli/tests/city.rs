@@ -376,3 +376,400 @@ fn worktree_first_is_refused() {
     assert_eq!(out.stderr, expected.stderr);
     assert_eq!(out.stdout, "");
 }
+
+/// What the change reaches: `--deps`, with the fake indexer. A package of `a.py` `f`,
+/// `b.py` `g` calling `f`, and `c.py` `h` calling `g`.
+#[cfg(unix)]
+mod reach {
+    use std::path::{Path, PathBuf};
+
+    use serde_json::{Value, json};
+    use sorcerer_leyline_deps::testing::{At, FakeIndex};
+
+    use super::{common, json_of, names, two_files};
+    use common::{History, after_progress};
+
+    const A: &str = "def f():\n    return 1\n";
+    const A_EDITED: &str = "def f():\n    y = 3\n    return 1 + y\n";
+    const B: &str = "from a import f\n\n\ndef g():\n    return f()\n";
+    const B_IMPORTS: &str = "from a import f\nimport os\n\n\ndef g():\n    return f()\n";
+    const C: &str = "from b import g\n\n\ndef h():\n    return g()\n";
+    const HASKELL: &str = "module A where\n\nk :: Int\nk = 1\n";
+
+    fn python() -> &'static sorcerer_leyline_lang::Language {
+        sorcerer_leyline_lang::by_name("python").expect("python is registered")
+    }
+
+    /// The index of `files`: `g`'s `f` refers to `a.py:f` and `h`'s `g` to `b.py:g`.
+    fn index(files: &[(&str, &str)]) -> Vec<u8> {
+        let sources: Vec<(&str, &str)> = files
+            .iter()
+            .copied()
+            .filter(|(path, _)| path.ends_with(".py"))
+            .collect();
+        FakeIndex::new(python(), &sources)
+            .refer(At("b.py", "f", 2), "a.py:f")
+            .refer(At("c.py", "g", 2), "b.py:g")
+            .scip()
+    }
+
+    fn commit(h: &mut History, key: &str, files: &[(&str, &str)]) {
+        for (path, text) in files {
+            h.write(path, text);
+        }
+        h.fake(key, index(files));
+        h.commit(key);
+    }
+
+    /// The package, then `f`'s body edited; `extra` files are in both commits.
+    fn history_with(extra: &[(&str, &str)]) -> History {
+        let mut h = History::new();
+        let at = |a: &'static str| [&[("a.py", a), ("b.py", B), ("c.py", C)][..], extra].concat();
+        commit(&mut h, "one", &at(A));
+        commit(&mut h, "two", &at(A_EDITED));
+        h
+    }
+
+    fn two_commits() -> History {
+        history_with(&[])
+    }
+
+    /// The package at one commit.
+    fn one_commit() -> History {
+        let mut h = History::new();
+        commit(&mut h, "one", &[("a.py", A), ("b.py", B), ("c.py", C)]);
+        h
+    }
+
+    fn city(h: &History, args: &[&str]) -> Value {
+        let mut all = vec!["city"];
+        all.extend_from_slice(args);
+        all.push("--json");
+        json_of(&h.run_fake(&all, 0).stdout)
+    }
+
+    fn diff(h: &History, args: &[&str]) -> Value {
+        let mut all = vec!["diff"];
+        all.extend_from_slice(args);
+        all.push("--json");
+        json_of(&h.run_fake(&all, 0).stdout)
+    }
+
+    fn addresses(list: &Value) -> Vec<String> {
+        list.as_array()
+            .unwrap_or_else(|| panic!("not a list: {list}"))
+            .iter()
+            .map(|d| d["address"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The addresses under each cause of `diff`'s `through_dependency`, cause by cause.
+    fn diff_causes(through: &Value) -> Vec<(String, Vec<String>)> {
+        through["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["cause"].as_str().unwrap().to_string(),
+                    addresses(&c["definitions"]),
+                )
+            })
+            .collect()
+    }
+
+    /// The same of the city's `reach`.
+    fn city_causes(reach: &Value) -> Vec<(String, Vec<String>)> {
+        reach["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let found = c["definitions"].as_array().unwrap();
+                (
+                    c["cause"].as_str().unwrap().to_string(),
+                    found
+                        .iter()
+                        .map(|d| d.as_str().unwrap().to_string())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn strings(list: &Value) -> Vec<String> {
+        list.as_array()
+            .unwrap_or_else(|| panic!("not a list: {list}"))
+            .iter()
+            .map(|s| s.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn what_is_lit_is_what_diff_lists() {
+        let h = two_commits();
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let through = diff(&h, &["HEAD~1", "HEAD"])["through_dependency"].clone();
+        let reach = &v["reach"];
+        assert_eq!(reach["basis"], "meaning");
+        // By hand: `f` is edited, `g` calls it and `h` calls `g`.
+        assert_eq!(
+            city_causes(reach),
+            [(
+                "a.py:f".to_string(),
+                vec!["b.py:g".to_string(), "c.py:h".to_string()]
+            )]
+        );
+        assert_eq!(reach["total"], 2);
+        assert_eq!(reach["elsewhere"], 0);
+        assert_eq!(city_causes(reach), diff_causes(&through));
+        assert_eq!(
+            strings(&reach["unattributed"]),
+            addresses(&through["unattributed"])
+        );
+        assert_eq!(reach["total"], through["total"]);
+        assert_eq!(reach["cannot_speak_for"], json!([]));
+        assert_eq!(reach["inputs_changed"], json!([]));
+        assert_eq!(reach["not_known"], json!([]));
+        let languages = reach["languages"].as_array().unwrap();
+        assert_eq!(languages.len(), 1, "{reach}");
+        assert_eq!(languages[0]["language"], "python");
+        assert_eq!(languages[0]["status"], "ok");
+        assert_eq!(languages[0]["not_covered"], json!([]));
+        for block in v["blocks"].as_array().unwrap() {
+            assert_eq!(block["reach"], "known", "{block}");
+        }
+    }
+
+    #[test]
+    fn without_the_option_nothing_is_asked() {
+        let h = two_commits();
+        let v = city(&h, &["HEAD~1", "HEAD"]);
+        assert_eq!(v["reach"], Value::Null);
+        for block in v["blocks"].as_array().unwrap() {
+            assert_eq!(block["reach"], Value::Null);
+        }
+        assert_eq!(h.fake_runs(), 0);
+        let sentences = strings(&v["sentences"]);
+        assert!(
+            sentences
+                .iter()
+                .all(|s| !s.contains("what changed, directly")),
+            "{sentences:?}"
+        );
+    }
+
+    #[test]
+    fn a_language_with_no_indexer_is_not_known() {
+        let h = history_with(&[("A.hs", HASKELL)]);
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let reaches: Vec<(String, Value)> = v["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["path"].as_str().unwrap().to_string(), b["reach"].clone()))
+            .collect();
+        assert!(
+            reaches.contains(&("A.hs".to_string(), json!("not_known"))),
+            "{reaches:?}"
+        );
+        assert!(
+            reaches.contains(&("a.py".to_string(), json!("known"))),
+            "{reaches:?}"
+        );
+        assert_eq!(v["reach"]["not_known"], json!(["A.hs"]));
+        let entry = v["reach"]["languages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["language"] == "haskell")
+            .unwrap_or_else(|| panic!("no entry for the language: {}", v["reach"]));
+        assert_eq!(entry["status"], "none");
+        assert!(
+            strings(&v["sentences"])
+                .contains(&"For 1 file the engine cannot tell what uses it.".to_string())
+        );
+    }
+
+    fn bytes_of(dir: &Path) -> Vec<Vec<u8>> {
+        ["city.html", "city.json"]
+            .iter()
+            .map(|name| std::fs::read(dir.join(name)).unwrap())
+            .collect()
+    }
+
+    /// The first line of what a failure says after the progress lines.
+    fn first_line(stderr_after_progress: &str) -> String {
+        stderr_after_progress.lines().next().unwrap().to_string()
+    }
+
+    #[test]
+    fn the_half_that_cannot_be_had_fails_and_writes_nothing() {
+        let h = two_commits();
+        let out: PathBuf = h.tools().join("kept");
+        let dir = out.to_str().unwrap();
+        // An earlier run, with no dependency half asked, leaves its two files.
+        h.run_fake(&["city", "HEAD~1", "HEAD", "--out", dir], 0);
+        assert_eq!(names(&out), two_files());
+        let before = bytes_of(&out);
+
+        let failing = h.failing("cannot read the project");
+        let said = h.run_with(
+            &failing,
+            &["city", "HEAD~1", "HEAD", "--deps", "--out", dir],
+            1,
+        );
+        assert_eq!(said.stdout, "");
+        let lines = after_progress(&said);
+        assert!(
+            lines
+                .to_lowercase()
+                .trim_end()
+                .ends_with("leave out --deps."),
+            "{lines}"
+        );
+        assert_eq!(bytes_of(&out), before);
+        assert_eq!(names(&out), two_files());
+
+        // `diff` fails the same way for the same failure.
+        let other = two_commits();
+        let failing = other.failing("cannot read the project");
+        let expected = other.run_with(&failing, &["diff", "HEAD~1", "HEAD"], 1);
+        assert_eq!(
+            first_line(&lines),
+            first_line(&after_progress(&expected)),
+            "{}",
+            said.stderr
+        );
+
+        // A new directory is not made, and nothing is written on stdout.
+        let fresh = h.tools().join("fresh");
+        let again = h.run_with(
+            &failing,
+            &[
+                "city",
+                "HEAD~1",
+                "HEAD",
+                "--deps",
+                "--out",
+                fresh.to_str().unwrap(),
+            ],
+            1,
+        );
+        assert_eq!(again.stdout, "");
+        assert!(!fresh.exists());
+        let json = h.run_with(&failing, &["city", "HEAD~1", "HEAD", "--deps", "--json"], 1);
+        assert_eq!(json.stdout, "");
+    }
+
+    #[test]
+    fn at_the_folder_it_draws_the_folders_answer() {
+        let h = one_commit();
+        h.write("a.py", A_EDITED);
+        h.write("b.py", B_IMPORTS);
+        let v = city(&h, &["--deps"]);
+        let through = diff(&h, &["HEAD", "WORKTREE"]);
+        let (reach, answer) = (&v["reach"], &through["through_dependency"]);
+        assert_eq!(reach["basis"], "uses_at_head");
+        // By hand: `g` is edited by its imports and cannot be spoken for, so `f`'s
+        // edit does not go past it; `h` is reached from apart.
+        assert_eq!(reach["causes"], json!([]));
+        assert_eq!(reach["unattributed"], json!(["c.py:h"]));
+        assert_eq!(reach["cannot_speak_for"], json!(["b.py:g"]));
+        assert_eq!(reach["total"], 1);
+        assert_eq!(city_causes(reach), diff_causes(answer));
+        assert_eq!(
+            strings(&reach["unattributed"]),
+            addresses(&answer["unattributed"])
+        );
+        assert_eq!(reach["cannot_speak_for"], answer["cannot_speak_for"]);
+        assert_eq!(reach["inputs_changed"], through["inputs_changed"]);
+        assert!(reach["inputs_changed"].is_array());
+        assert_eq!(reach["languages"][0]["status"], "head");
+        assert!(
+            strings(&v["sentences"]).contains(
+                &"For 1 definition edited here the engine cannot tell what it now uses."
+                    .to_string()
+            ),
+            "{}",
+            v["sentences"]
+        );
+
+        // `f` alone, and its users follow.
+        h.write("b.py", B);
+        let v = city(&h, &["--deps"]);
+        let through = diff(&h, &["HEAD", "WORKTREE"]);
+        assert_eq!(
+            city_causes(&v["reach"]),
+            [(
+                "a.py:f".to_string(),
+                vec!["b.py:g".to_string(), "c.py:h".to_string()]
+            )]
+        );
+        assert_eq!(
+            city_causes(&v["reach"]),
+            diff_causes(&through["through_dependency"])
+        );
+        assert_eq!(v["reach"]["total"], through["through_dependency"]["total"]);
+    }
+
+    #[test]
+    fn at_the_folder_a_missing_half_fails() {
+        let h = one_commit();
+        h.write("a.py", A_EDITED);
+        let failing = h.failing("cannot read the project");
+        let out = h.run_with(&failing, &["city", "--deps", "--json"], 1);
+        assert_eq!(out.stdout, "");
+        let lines = after_progress(&out);
+        assert!(
+            lines.lines().next().unwrap().contains(" at HEAD: "),
+            "{lines}"
+        );
+        let beside = h.store().parent().unwrap().join("city");
+        let into = h.tools().join("nowhere");
+        let out = h.run_with(
+            &failing,
+            &["city", "--deps", "--out", into.to_str().unwrap()],
+            1,
+        );
+        assert_eq!(out.stdout, "");
+        assert!(!into.exists());
+        assert!(!beside.exists());
+    }
+
+    #[test]
+    fn from_another_revision_to_the_folder_is_refused() {
+        let h = two_commits();
+        h.write("a.py", format!("{A_EDITED}\n\ndef more():\n    return 2\n"));
+        let out = h.run_fake(&["city", "HEAD~1", "WORKTREE", "--deps"], 1);
+        assert_eq!(
+            out.stderr,
+            "leyline: --deps at the working folder is answered only from HEAD\n"
+        );
+        assert_eq!(out.stdout, "");
+        assert_eq!(h.fake_runs(), 0);
+        assert!(!h.store().parent().unwrap().join("city").exists());
+        // From HEAD, and with no `--deps` from anywhere, it is answered.
+        h.run_fake(&["city", "HEAD", "WORKTREE", "--deps", "--json"], 0);
+        h.run_fake(&["city", "HEAD~1", "WORKTREE", "--json"], 0);
+    }
+
+    #[test]
+    fn the_sentence_counts_what_is_lit() {
+        let h = two_commits();
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let total = diff(&h, &["HEAD~1", "HEAD"])["through_dependency"]["total"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(total, 2);
+        let said = strings(&v["sentences"]);
+        let sentence = said
+            .iter()
+            .find(|s| s.ends_with("use what changed, directly or through others."))
+            .unwrap_or_else(|| panic!("{said:?}"));
+        assert_eq!(
+            sentence,
+            &format!("{total} other definitions use what changed, directly or through others.")
+        );
+    }
+}

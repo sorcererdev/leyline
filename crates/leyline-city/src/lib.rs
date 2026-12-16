@@ -57,9 +57,32 @@ pub struct Folder {
     pub broken: Vec<String>,
 }
 
-/// Left empty until Task 5.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
-pub struct Reach {}
+/// What the change reaches, as the engine found it: the answer of `diff --deps`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Reach {
+    /// `meaning` between two commits, `uses_at_head` at the folder.
+    pub basis: String,
+    /// Each cause with the definitions under it, addresses at `B`, in `diff`'s order.
+    pub causes: Vec<(String, Vec<String>)>,
+    pub unattributed: Vec<String>,
+    /// Empty between two commits.
+    pub cannot_speak_for: Vec<String>,
+    pub languages: Vec<ReachLanguage>,
+    /// Empty between two commits.
+    pub inputs_changed: Vec<String>,
+}
+
+/// One language's entry of the dependency half.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReachLanguage {
+    pub language: String,
+    pub status: String,
+    pub reason: Option<String>,
+    pub names: Option<u64>,
+    pub unresolved: Option<u64>,
+    /// The paths of `B`'s files the indexer was not shown; at the folder, HEAD's.
+    pub not_covered: Vec<String>,
+}
 
 /// How a thing is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -113,7 +136,10 @@ mod page;
 mod sentences;
 mod tree;
 
-pub use describe::{Block, BlockReach, Building, Counts, Description, District, describe};
+pub use describe::{
+    Block, BlockReach, Building, Counts, DescribedReach, Description, District, ReachCause,
+    describe,
+};
 pub use page::page;
 
 /// Decides which things are drawn and where every rectangle goes. A function of its

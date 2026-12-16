@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::tree::directory;
-use crate::{Def, Input, Item};
+use crate::{Def, DescribedReach, Input, Item};
 
 /// The first definition at each address.
 pub(crate) fn index(defs: &[Def]) -> HashMap<&str, &Def> {
@@ -75,7 +75,53 @@ fn folder_name(dir: &str) -> &str {
     }
 }
 
-pub(crate) fn sentences(input: &Input) -> Vec<String> {
+/// What is said of the change: the sentences of its items, then, when its reach was
+/// asked and some item is listed, the sentences of the reach.
+pub(crate) fn sentences(input: &Input, reach: Option<&DescribedReach>) -> Vec<String> {
+    let mut out = changes_told(input);
+    if let Some(reach) = reach
+        && !input.items.is_empty()
+    {
+        out.extend(reach_told(reach, input.within.as_deref()));
+    }
+    out
+}
+
+/// The sentences of what the change reaches, by fixed wording; each number is a count of
+/// a list of `reach`.
+fn reach_told(reach: &DescribedReach, within: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    out.push(match reach.total {
+        0 => "The engine found no other definition that uses what changed.".to_string(),
+        1 => "1 other definition uses what changed, directly or through others.".to_string(),
+        total => format!("{total} other definitions use what changed, directly or through others."),
+    });
+    let outside = within.unwrap_or_default();
+    match reach.elsewhere {
+        0 => {}
+        1 => out.push(format!("1 more is outside {outside}.")),
+        more => out.push(format!("{more} more are outside {outside}.")),
+    }
+    match reach.not_known.len() {
+        0 => {}
+        1 => out.push("For 1 file the engine cannot tell what uses it.".to_string()),
+        files => out.push(format!(
+            "For {files} files the engine cannot tell what uses them."
+        )),
+    }
+    match reach.cannot_speak_for.len() {
+        0 => {}
+        1 => out.push(
+            "For 1 definition edited here the engine cannot tell what it now uses.".to_string(),
+        ),
+        edited => out.push(format!(
+            "For {edited} definitions edited here the engine cannot tell what they now use."
+        )),
+    }
+    out
+}
+
+fn changes_told(input: &Input) -> Vec<String> {
     let items = &input.items;
     let mut out = Vec::new();
 

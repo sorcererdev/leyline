@@ -10,8 +10,10 @@ use sorcerer_leyline_history::DefAt;
 use sorcerer_leyline_lang::{address, parse_address};
 
 use crate::defs::within;
-use crate::history_questions::changed_between;
-use crate::render::{clean, json};
+use crate::deps::{DepsArgs, Without};
+use crate::diff::{Found, found};
+use crate::history_questions::{Changed, changed_between};
+use crate::render::{DepLanguageJson, NotCoveredJson, clean, json};
 use crate::{Env, Failure};
 
 /// The directory the files go to when `--out` names none, beside the store file.
@@ -50,6 +52,110 @@ fn defs_of(defs: &[DefAt]) -> Vec<city::Def> {
         .collect()
 }
 
+/// How the reach was found, between two commits.
+const MEANING: &str = "meaning";
+/// How the reach was found, from HEAD to the working folder.
+const USES_AT_HEAD: &str = "uses_at_head";
+
+/// A language's entry of the dependency half, as the city takes it.
+fn reach_language(entry: DepLanguageJson, at_folder: bool) -> city::ReachLanguage {
+    // At the folder, the files HEAD's indexer was not shown.
+    let files: Option<Vec<NotCoveredJson>> = if at_folder {
+        entry.files_not_covered_from
+    } else {
+        entry.files_not_covered
+    };
+    city::ReachLanguage {
+        language: entry.language,
+        status: entry.status,
+        reason: entry.reason,
+        names: entry.names,
+        unresolved: entry.unresolved,
+        not_covered: files
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.path)
+            .collect(),
+    }
+}
+
+/// What the dependency half found, as the city takes it: the causes and the lists as
+/// `diff` writes them.
+fn reach_of(found: Found) -> city::Reach {
+    let addresses = |list: Vec<sorcerer_leyline_deps::Affected>| -> Vec<String> {
+        list.into_iter().map(|a| a.address).collect()
+    };
+    match found {
+        Found::Commit {
+            languages, through, ..
+        } => {
+            let (causes, unattributed) = match through {
+                Some(through) => (through.causes, through.unattributed),
+                None => (Vec::new(), Vec::new()),
+            };
+            city::Reach {
+                basis: MEANING.to_string(),
+                causes: causes
+                    .into_iter()
+                    .map(|c| (c.cause, addresses(c.definitions)))
+                    .collect(),
+                unattributed: addresses(unattributed),
+                cannot_speak_for: Vec::new(),
+                languages: languages
+                    .into_iter()
+                    .map(|entry| reach_language(entry, false))
+                    .collect(),
+                inputs_changed: Vec::new(),
+            }
+        }
+        Found::Folder(folder) => {
+            let (causes, unattributed, cannot_speak_for) = match folder.through {
+                Some(through) => (
+                    through.causes,
+                    through.unattributed,
+                    through.cannot_speak_for,
+                ),
+                None => (Vec::new(), Vec::new(), Vec::new()),
+            };
+            city::Reach {
+                basis: USES_AT_HEAD.to_string(),
+                causes: causes
+                    .into_iter()
+                    .map(|c| (c.cause, addresses(c.definitions)))
+                    .collect(),
+                unattributed: addresses(unattributed),
+                cannot_speak_for,
+                languages: folder
+                    .languages
+                    .into_iter()
+                    .map(|entry| reach_language(entry, true))
+                    .collect(),
+                inputs_changed: folder.inputs_changed,
+            }
+        }
+    }
+}
+
+/// What the dependency half of the change found, from the store `changed` opened.
+fn found_for(
+    env: &Env,
+    changed: &Changed,
+    a: &str,
+    b: &str,
+    args: &DepsArgs,
+) -> Result<Found, Failure> {
+    found(
+        env,
+        &changed.store,
+        (&changed.from, a),
+        (&changed.to, b),
+        &changed.diff,
+        Some(args),
+        Without::LeaveOutDeps,
+        true,
+    )
+}
+
 /// Writes `bytes` to `path` under a temporary name beside it, then renames it onto
 /// `path`, so that a file is never seen half written.
 fn write_file(path: &Path, bytes: &str) -> Result<(), Failure> {
@@ -73,7 +179,9 @@ fn write_file(path: &Path, bytes: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `leyline city A B [PATH] [--out DIR] [--json]`.
+/// `leyline city A B [PATH] [--out DIR] [--json] [--deps]`. With `deps`, what uses what
+/// changed is asked as `diff` asks it, and a half that cannot be had fails the command
+/// before anything is written.
 pub fn run(
     env: &mut Env,
     a: &str,
@@ -81,8 +189,24 @@ pub fn run(
     path: Option<&str>,
     out: Option<&Path>,
     as_json: bool,
+    deps: Option<&DepsArgs>,
 ) -> Result<String, Failure> {
+    if deps.is_some() {
+        // Before the store or an indexer is asked anything.
+        Env::refuse_worktree(a)?;
+        let from = env.resolve(a)?;
+        env.resolve(b)?;
+        if env.repo.folder().is_some_and(|folder| folder.base != from) {
+            return Err(Failure::error(
+                "--deps at the working folder is answered only from HEAD",
+            ));
+        }
+    }
     let found = changed_between(env, a, b, path)?;
+    let reach = match deps {
+        Some(args) => Some(reach_of(found_for(env, &found, a, b, args)?)),
+        None => None,
+    };
     let under = found.answer.within.clone();
     let items: Vec<city::Item> = found
         .answer
@@ -125,7 +249,7 @@ pub fn run(
             broken: k.broken,
         }),
         items,
-        reach: None,
+        reach,
     };
     let description = city::describe(&input);
     let text = json(&description)?;

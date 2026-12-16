@@ -230,6 +230,14 @@ enum Command {
         /// Write the description on stdout and no file.
         #[arg(long)]
         json: bool,
+        /// Also say what uses what changed, directly or through others: the indexer may
+        /// run.
+        #[arg(long)]
+        deps: bool,
+        /// Stop the indexer after this many seconds, a whole number of 1 or more.
+        #[arg(long, value_name = "SECONDS", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        indexer_budget: u64,
     },
     /// List the commits that changed one definition, and how each changed it.
     Changes {
@@ -754,14 +762,24 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
             path,
             out,
             json,
-        } => city::run(
-            &mut Env::new(&cli)?,
-            a.as_deref().unwrap_or("HEAD"),
-            b.as_deref().unwrap_or(WORKTREE),
-            path.as_deref(),
-            out.as_deref(),
-            *json,
-        ),
+            deps,
+            indexer_budget,
+        } => {
+            let deps = deps.then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+                errors_file: false,
+            });
+            city::run(
+                &mut Env::new(&cli)?,
+                a.as_deref().unwrap_or("HEAD"),
+                b.as_deref().unwrap_or(WORKTREE),
+                path.as_deref(),
+                out.as_deref(),
+                *json,
+                deps.as_ref(),
+            )
+        }
         Command::Changes {
             target,
             since,
