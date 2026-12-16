@@ -1,72 +1,10 @@
 //! The layout of two revisions: which things are drawn and where every rectangle goes.
 //! Every expected rectangle below was worked out by hand from the rules.
 
-use sorcerer_leyline_city::{At, Def, Drawn, Input, Item, Placed, Thing, layout};
+mod common;
 
-/// A definition from its address, its parent and its size. A module has no parent.
-fn def(address: &str, parent: Option<&str>, size: u32) -> Def {
-    let path = address.split(':').next().unwrap().to_string();
-    let own = match parent {
-        None => String::new(),
-        Some(_) => {
-            let qualified = address.split_once(':').unwrap().1;
-            qualified.rsplit('.').next().unwrap().to_string()
-        }
-    };
-    let shape = format!(
-        "{:064x}",
-        address
-            .bytes()
-            .fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
-    );
-    Def {
-        address: address.to_string(),
-        parent: parent.map(str::to_string),
-        own,
-        path,
-        kind: if parent.is_none() {
-            "module"
-        } else {
-            "function"
-        }
-        .to_string(),
-        language: "py".to_string(),
-        shape,
-        size,
-    }
-}
-
-fn item(address: &str, change: &str, from: Option<&str>) -> Item {
-    Item {
-        address: address.to_string(),
-        from: from.map(str::to_string),
-        kind: "function".to_string(),
-        change: change.to_string(),
-        guess: None,
-    }
-}
-
-fn input(a: Vec<Def>, b: Vec<Def>, items: Vec<Item>) -> Input {
-    Input {
-        from: "A".to_string(),
-        to: "B".to_string(),
-        within: None,
-        a,
-        b,
-        items,
-        carried: Vec::new(),
-        files: 0,
-        files_not_read: 0,
-        folder: None,
-        reach: None,
-    }
-}
-
-fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
-    list.iter()
-        .map(|(x, y)| (x.to_string(), y.to_string()))
-        .collect()
-}
+use common::{def, input, item, module, moved_file_with_a_class, pairs, renamed_directory};
+use sorcerer_leyline_city::{At, Drawn, Input, Placed, Thing, layout};
 
 fn inside(inner: At, outer: At, border: u32) -> bool {
     inner[0] >= outer[0] + border
@@ -182,10 +120,6 @@ fn building<'a>(placed: &'a Placed, address: &str, drawn: Drawn) -> &'a Thing {
         .iter()
         .find(|t| t.address == address && t.drawn == drawn)
         .unwrap_or_else(|| panic!("no building {address} {drawn:?}: {placed:#?}"))
-}
-
-fn module(path: &str, size: u32) -> Def {
-    def(path, None, size)
 }
 
 #[test]
@@ -410,18 +344,6 @@ fn a_renamed_file_is_one_outlined_block() {
     assert!(placed.buildings.iter().all(|t| t.drawn == Drawn::Present));
 }
 
-fn renamed_directory() -> Input {
-    let a = vec![module("old/x.py", 40), module("old/y.py", 40)];
-    let b = vec![module("new/x.py", 40), module("new/y.py", 40)];
-    let items = vec![
-        item("new/x.py", "moved", Some("old/x.py")),
-        item("new/y.py", "moved", Some("old/y.py")),
-    ];
-    let mut data = input(a, b, items);
-    data.carried = pairs(&[("old/x.py", "new/x.py"), ("old/y.py", "new/y.py")]);
-    data
-}
-
 #[test]
 fn a_renamed_directory_takes_its_area_twice() {
     let placed = check(&renamed_directory());
@@ -440,22 +362,6 @@ fn a_renamed_directory_takes_its_area_twice() {
     assert_eq!(block(&placed, "old/y.py", Drawn::Was).at, [12, 8, 4, 4]);
     assert_eq!(block(&placed, "new/x.py", Drawn::Present).at, [2, 2, 4, 4]);
     assert_eq!(block(&placed, "new/y.py", Drawn::Present).at, [2, 8, 4, 4]);
-}
-
-fn moved_file_with_a_class(member_at_b: &str, items: Vec<Item>, pair: (&str, &str)) -> Input {
-    let a = vec![
-        module("a.py", 1),
-        def("a.py:C", Some("a.py"), 1),
-        def("a.py:C.f", Some("a.py:C"), 40),
-    ];
-    let b = vec![
-        module("b.py", 1),
-        def("b.py:C", Some("b.py"), 1),
-        def(member_at_b, Some("b.py:C"), 40),
-    ];
-    let mut data = input(a, b, items);
-    data.carried = pairs(&[("a.py", "b.py"), ("a.py:C", "b.py:C"), pair]);
-    data
 }
 
 #[test]

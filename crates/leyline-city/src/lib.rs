@@ -1,6 +1,8 @@
 //! The layout of a change between two revisions: which things are drawn, and where each
 //! rectangle goes. It takes plain data and holds no git and no store.
 
+use serde::Serialize;
+
 /// One definition at one end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Def {
@@ -18,7 +20,7 @@ pub struct Def {
 }
 
 /// One item of `changed`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
     pub address: String,
     pub from: Option<String>,
@@ -56,11 +58,12 @@ pub struct Folder {
 }
 
 /// Left empty until Task 5.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Reach {}
 
 /// How a thing is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Drawn {
     /// A definition of `B`.
     Present,
@@ -104,8 +107,12 @@ pub struct Thing {
     pub shape: String,
 }
 
+mod describe;
 mod pack;
+mod sentences;
 mod tree;
+
+pub use describe::{Block, BlockReach, Building, Counts, Description, District, describe};
 
 /// Decides which things are drawn and where every rectangle goes. A function of its
 /// input: it never fails, and the same input gives the same result.

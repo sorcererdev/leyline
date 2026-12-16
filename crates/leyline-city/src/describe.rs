@@ -1,0 +1,284 @@
+//! The description of a change as it is written: every rectangle, the counts, the list
+//! of changes and the sentences. A plain value: it writes no file and prints nothing.
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+
+use crate::sentences::{index, sentences};
+use crate::tree::directory;
+use crate::{At, Def, Drawn, Input, Item, Reach, Thing, layout};
+
+/// How many items there are of each kind of change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub added: u32,
+    pub removed: u32,
+    pub body_changed: u32,
+    pub identifiers_changed: u32,
+    pub references_updated: u32,
+    pub reordered: u32,
+    pub moved: u32,
+}
+
+/// What a block says about what a change reaches. Left empty until Task 5.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockReach {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct District {
+    pub path: String,
+    pub at: At,
+    pub files: u32,
+    pub definitions: u32,
+    pub changes: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Block {
+    pub path: String,
+    pub address: String,
+    pub drawn: Drawn,
+    pub now: Option<String>,
+    pub at: At,
+    pub language: String,
+    pub shape: String,
+    pub change: Option<String>,
+    pub definitions: u32,
+    pub changes: u32,
+    pub loud: u32,
+    pub reach: Option<BlockReach>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Building {
+    pub address: String,
+    pub drawn: Drawn,
+    pub now: Option<String>,
+    pub at: At,
+    pub lot: bool,
+    pub kind: String,
+    pub shape: String,
+    pub change: Option<String>,
+}
+
+/// The keys are written in the order the fields are declared here.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Description {
+    pub version: u32,
+    pub from: String,
+    pub to: String,
+    pub within: Option<String>,
+    pub complete: bool,
+    pub files: u32,
+    pub files_not_read: u32,
+    pub sentences: Vec<String>,
+    pub counts: Counts,
+    pub changes: Vec<Item>,
+    pub size: [u32; 2],
+    pub districts: Vec<District>,
+    pub blocks: Vec<Block>,
+    pub buildings: Vec<Building>,
+    /// Always `null` until Task 5.
+    pub reach: Option<Reach>,
+    /// The three keys of the working folder: absent from a description of two commits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broken: Option<Vec<String>>,
+}
+
+fn count(items: &[Item], kind: &str) -> u32 {
+    items.iter().filter(|item| item.change == kind).count() as u32
+}
+
+fn is_loud(change: &str) -> bool {
+    matches!(
+        change,
+        "added" | "removed" | "body_changed" | "identifiers_changed"
+    )
+}
+
+fn within(inner: At, outer: At) -> bool {
+    inner[0] >= outer[0]
+        && inner[1] >= outer[1]
+        && inner[0] + inner[2] <= outer[0] + outer[2]
+        && inner[1] + inner[3] <= outer[1] + outer[3]
+}
+
+/// What a thing adds to the count of the block that holds it.
+#[derive(Default, Clone, Copy)]
+struct Tally {
+    definitions: u32,
+    changes: u32,
+    loud: u32,
+}
+
+impl Tally {
+    /// A thing counts when it is a definition of `B` or one that was removed.
+    fn add(&mut self, thing: &Thing) {
+        if !matches!(thing.drawn, Drawn::Present | Drawn::Removed) {
+            return;
+        }
+        self.definitions += 1;
+        if let Some(change) = &thing.change {
+            self.changes += 1;
+            self.loud += u32::from(is_loud(change));
+        }
+    }
+}
+
+/// Describes the change between two revisions: where everything is drawn, what each
+/// count is, and what is said in words. A function of its input.
+pub fn describe(input: &Input) -> Description {
+    let placed = layout(input);
+    let a = index(&input.a);
+    let b = index(&input.b);
+
+    // The end a thing is drawn from: `B`'s for a present one, `A`'s for the others.
+    let def_of = |thing: &Thing| -> Option<&Def> {
+        let end = if thing.drawn == Drawn::Present {
+            &b
+        } else {
+            &a
+        };
+        end.get(thing.address.as_str()).copied()
+    };
+
+    // Blocks by path: more than one when a file is drawn present and as an outline.
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, block) in placed.blocks.iter().enumerate() {
+        by_path.entry(block.address.as_str()).or_default().push(i);
+    }
+    let mut tallies = vec![Tally::default(); placed.blocks.len()];
+    for (i, block) in placed.blocks.iter().enumerate() {
+        tallies[i].add(block);
+    }
+    for building in &placed.buildings {
+        let Some(def) = def_of(building) else {
+            continue;
+        };
+        let holder = by_path.get(def.path.as_str()).and_then(|candidates| {
+            candidates
+                .iter()
+                .copied()
+                .find(|&i| within(building.at, placed.blocks[i].at))
+        });
+        if let Some(i) = holder {
+            tallies[i].add(building);
+        }
+    }
+
+    let mut districts: Vec<District> = placed
+        .districts
+        .iter()
+        .map(|(path, at)| District {
+            path: path.clone(),
+            at: *at,
+            files: 0,
+            definitions: 0,
+            changes: 0,
+        })
+        .collect();
+    let at_path: HashMap<String, usize> = placed
+        .districts
+        .iter()
+        .enumerate()
+        .map(|(i, (path, _))| (path.clone(), i))
+        .collect();
+    for (i, block) in placed.blocks.iter().enumerate() {
+        let file = matches!(block.drawn, Drawn::Present | Drawn::Removed);
+        let mut dir = directory(&block.address);
+        loop {
+            if let Some(&d) = at_path.get(dir) {
+                districts[d].files += u32::from(file);
+                districts[d].definitions += tallies[i].definitions;
+                districts[d].changes += tallies[i].changes;
+            }
+            if dir.is_empty() {
+                break;
+            }
+            dir = directory(dir);
+        }
+    }
+
+    let blocks = placed
+        .blocks
+        .iter()
+        .zip(&tallies)
+        .map(|(block, tally)| Block {
+            path: block.address.clone(),
+            address: block.address.clone(),
+            drawn: block.drawn,
+            now: block.now.clone(),
+            at: block.at,
+            language: def_of(block)
+                .map(|def| def.language.clone())
+                .unwrap_or_default(),
+            shape: block.shape.clone(),
+            change: block.change.clone(),
+            definitions: tally.definitions,
+            changes: tally.changes,
+            loud: tally.loud,
+            reach: None,
+        })
+        .collect();
+    let buildings = placed
+        .buildings
+        .iter()
+        .map(|thing| Building {
+            address: thing.address.clone(),
+            drawn: thing.drawn,
+            now: thing.now.clone(),
+            at: thing.at,
+            lot: thing.lot,
+            kind: thing.kind.clone(),
+            shape: thing.shape.clone(),
+            change: thing.change.clone(),
+        })
+        .collect();
+
+    let (base, held, broken) = match &input.folder {
+        Some(folder) => (
+            Some(folder.base.clone()),
+            Some(folder.held.clone()),
+            Some(folder.broken.clone()),
+        ),
+        None => (None, None, None),
+    };
+    let unsettled = input
+        .folder
+        .as_ref()
+        .is_some_and(|folder| !folder.held.is_empty() || !folder.broken.is_empty());
+
+    Description {
+        version: 1,
+        from: input.from.clone(),
+        to: input.to.clone(),
+        within: input.within.clone(),
+        complete: input.files_not_read == 0 && !unsettled,
+        files: input.files,
+        files_not_read: input.files_not_read,
+        sentences: sentences(input),
+        counts: Counts {
+            added: count(&input.items, "added"),
+            removed: count(&input.items, "removed"),
+            body_changed: count(&input.items, "body_changed"),
+            identifiers_changed: count(&input.items, "identifiers_changed"),
+            references_updated: count(&input.items, "references_updated"),
+            reordered: count(&input.items, "reordered"),
+            moved: count(&input.items, "moved"),
+        },
+        changes: input.items.clone(),
+        size: placed.size,
+        districts,
+        blocks,
+        buildings,
+        reach: None,
+        base,
+        held,
+        broken,
+    }
+}

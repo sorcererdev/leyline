@@ -1,0 +1,597 @@
+//! The description of a change: its keys, its counts and its sentences. Every expected
+//! value below was worked out by hand from the rules.
+
+mod common;
+
+use common::{def, fixtures, input, item, module};
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
+use sorcerer_leyline_city::{Folder, Input, Item, describe};
+
+/// The keys of a JSON object, in the order it writes them.
+struct Keys(Vec<String>);
+
+impl<'de> Deserialize<'de> for Keys {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Walk;
+        impl<'de> Visitor<'de> for Walk {
+            type Value = Keys;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Keys, M::Error> {
+                let mut keys = Vec::new();
+                while let Some((key, _)) = map.next_entry::<String, IgnoredAny>()? {
+                    keys.push(key);
+                }
+                Ok(Keys(keys))
+            }
+        }
+        deserializer.deserialize_map(Walk)
+    }
+}
+
+fn keys(json: &str) -> Vec<String> {
+    serde_json::from_str::<Keys>(json).unwrap().0
+}
+
+/// The text of the description, and the value inside it.
+fn written(data: &Input) -> (String, serde_json::Value) {
+    let text = serde_json::to_string(&describe(data)).unwrap();
+    let value = serde_json::from_str(&text).unwrap();
+    (text, value)
+}
+
+fn sentences(data: &Input) -> Vec<String> {
+    describe(data).sentences
+}
+
+const KINDS: [&str; 7] = [
+    "added",
+    "removed",
+    "body_changed",
+    "identifiers_changed",
+    "references_updated",
+    "reordered",
+    "moved",
+];
+
+/// A file `path` with `n` functions named `f0`, `f1`, ... at both ends.
+fn file(path: &str, n: usize) -> Vec<sorcerer_leyline_city::Def> {
+    let mut defs = vec![module(path, 1)];
+    for i in 0..n {
+        defs.push(def(&format!("{path}:f{i}"), Some(path), 10));
+    }
+    defs
+}
+
+fn two_commits() -> Input {
+    let defs = file("src/a.py", 2);
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![item("src/a.py:f0", "body_changed", None)],
+    );
+    data.from = "main".to_string();
+    data.to = "feature".to_string();
+    data.files = 3;
+    data
+}
+
+#[test]
+fn the_keys_in_their_order() {
+    let data = two_commits();
+    let (text, value) = written(&data);
+    assert_eq!(
+        keys(&text),
+        [
+            "version",
+            "from",
+            "to",
+            "within",
+            "complete",
+            "files",
+            "files_not_read",
+            "sentences",
+            "counts",
+            "changes",
+            "size",
+            "districts",
+            "blocks",
+            "buildings",
+            "reach",
+        ]
+    );
+    assert_eq!(value["version"], 1);
+    assert_eq!(value["from"], "main");
+    assert_eq!(value["to"], "feature");
+    assert!(value["within"].is_null());
+    assert!(value["reach"].is_null());
+    assert_eq!(value["complete"], true);
+    assert_eq!(value["files"], 3);
+    assert_eq!(value["files_not_read"], 0);
+    assert!(value.get("base").is_none());
+
+    let inner = |key: &str| {
+        let start = text.find(&format!("\"{key}\":")).unwrap();
+        let rest = &text[start + key.len() + 3..];
+        let open = rest.find(['{', '[']).unwrap();
+        let rest = &rest[open..];
+        // The first object of the list, or the object itself.
+        let rest = rest.strip_prefix('[').unwrap_or(rest);
+        let mut depth = 0;
+        let mut end = 0;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '{' | '[' => depth += 1,
+                '}' | ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        keys(&rest[..end])
+    };
+    assert_eq!(
+        inner("counts"),
+        KINDS.iter().map(|k| k.to_string()).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        inner("changes"),
+        ["address", "from", "kind", "change", "guess"]
+    );
+    assert_eq!(
+        inner("districts"),
+        ["path", "at", "files", "definitions", "changes"]
+    );
+    assert_eq!(
+        inner("blocks"),
+        [
+            "path",
+            "address",
+            "drawn",
+            "now",
+            "at",
+            "language",
+            "shape",
+            "change",
+            "definitions",
+            "changes",
+            "loud",
+            "reach",
+        ]
+    );
+    assert_eq!(
+        inner("buildings"),
+        [
+            "address", "drawn", "now", "at", "lot", "kind", "shape", "change"
+        ]
+    );
+    assert_eq!(value["blocks"][0]["drawn"], "present");
+    assert_eq!(value["blocks"][0]["language"], "py");
+    assert!(value["blocks"][0]["reach"].is_null());
+    assert_eq!(value["size"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn the_folder_adds_its_three_keys() {
+    let mut data = two_commits();
+    data.folder = Some(Folder {
+        base: "abc123".to_string(),
+        held: vec!["src/b.py".to_string()],
+        broken: vec![],
+    });
+    let (text, value) = written(&data);
+    let all = keys(&text);
+    assert_eq!(all[all.len() - 4..], ["reach", "base", "held", "broken"]);
+    assert_eq!(all.len(), 18);
+    assert_eq!(value["complete"], false);
+    assert_eq!(value["base"], "abc123");
+    assert_eq!(value["held"], serde_json::json!(["src/b.py"]));
+    assert_eq!(value["broken"], serde_json::json!([]));
+
+    // A clean folder is complete, and still has the keys.
+    data.folder = Some(Folder {
+        base: "abc123".to_string(),
+        held: vec![],
+        broken: vec![],
+    });
+    let (_, value) = written(&data);
+    assert_eq!(value["complete"], true);
+    assert_eq!(value["held"], serde_json::json!([]));
+
+    // Files that could not be read make it incomplete, folder or not.
+    data.folder = None;
+    data.files_not_read = 1;
+    let (_, value) = written(&data);
+    assert_eq!(value["complete"], false);
+}
+
+#[test]
+fn the_counts_are_the_items_by_kind() {
+    let defs = file("a.py", 8);
+    let items = vec![
+        item("a.py:f0", "added", None),
+        item("a.py:f1", "added", None),
+        item("a.py:f2", "removed", None),
+        item("a.py:f3", "body_changed", None),
+        item("a.py:f4", "identifiers_changed", None),
+        item("a.py:f5", "references_updated", None),
+        item("a.py:f6", "reordered", None),
+        item("a.py:f7", "moved", Some("a.py:old")),
+    ];
+    let data = input(defs.clone(), defs, items.clone());
+    let (text, value) = written(&data);
+    let counts: Vec<u64> = KINDS
+        .iter()
+        .map(|k| value["counts"][*k].as_u64().unwrap())
+        .collect();
+    assert_eq!(counts, [2, 1, 1, 1, 1, 1, 1]);
+    assert_eq!(
+        keys(&serde_json::to_string(&value["counts"]).unwrap()).len(),
+        7
+    );
+    assert!(text.contains("\"counts\":{\"added\":2,\"removed\":1,"));
+    let described = describe(&data);
+    assert_eq!(described.changes, items);
+    assert_eq!(
+        value["changes"][7],
+        serde_json::json!({
+            "address": "a.py:f7", "from": "a.py:old", "kind": "function",
+            "change": "moved", "guess": null
+        })
+    );
+}
+
+#[test]
+fn a_block_counts_what_is_in_it() {
+    let defs = file("a.py", 4);
+    let items = vec![
+        item("a.py:f0", "added", None),
+        item("a.py:f1", "references_updated", None),
+    ];
+    let mut data = input(defs.clone(), defs, items);
+    data.files = 1;
+    let described = describe(&data);
+    let block = &described.blocks[0];
+    assert_eq!((block.definitions, block.changes, block.loud), (5, 2, 1));
+    let root = &described.districts[0];
+    assert_eq!(root.path, "");
+    assert_eq!((root.files, root.definitions, root.changes), (1, 5, 2));
+}
+
+#[test]
+fn districts_sum_the_blocks_under_them() {
+    // `d/e/x.py` has 3 definitions, 1 changed; `d/y.py` has 2, none; a file that went
+    // keeps its outline in the count of files but its outlined things are not counted.
+    let a = vec![
+        module("d/e/x.py", 1),
+        def("d/e/x.py:f", Some("d/e/x.py"), 10),
+        def("d/e/x.py:g", Some("d/e/x.py"), 10),
+        module("d/y.py", 1),
+        def("d/y.py:h", Some("d/y.py"), 10),
+        module("old.py", 1),
+        def("old.py:k", Some("old.py"), 10),
+    ];
+    let b = a[..5].to_vec();
+    let items = vec![
+        item("d/e/x.py:f", "body_changed", None),
+        item("old.py", "removed", None),
+        item("old.py:k", "removed", None),
+    ];
+    let described = describe(&input(a, b, items));
+    let at = |path: &str| {
+        let d = described.districts.iter().find(|d| d.path == path).unwrap();
+        (d.files, d.definitions, d.changes)
+    };
+    assert_eq!(at("d/e"), (1, 3, 1));
+    assert_eq!(at("d"), (2, 5, 1));
+    // old.py is a removed block: 2 definitions, both removed.
+    assert_eq!(at(""), (3, 7, 3));
+}
+
+#[test]
+fn every_item_is_drawn_with_its_change() {
+    for (name, data) in fixtures() {
+        let described = describe(&data);
+        let mut carried: Vec<(String, String)> = Vec::new();
+        for block in &described.blocks {
+            if let Some(change) = &block.change {
+                carried.push((block.address.clone(), change.clone()));
+            }
+        }
+        for building in &described.buildings {
+            if let Some(change) = &building.change {
+                carried.push((building.address.clone(), change.clone()));
+            }
+        }
+        let mut wanted: Vec<(String, String)> = data
+            .items
+            .iter()
+            .map(|i| (i.address.clone(), i.change.clone()))
+            .collect();
+        carried.sort();
+        wanted.sort();
+        assert_eq!(carried, wanted, "{name}");
+    }
+}
+
+#[test]
+fn drawn_is_written_in_lower_case() {
+    for (name, data) in fixtures() {
+        let (_, value) = written(&data);
+        for list in ["blocks", "buildings"] {
+            for thing in value[list].as_array().unwrap() {
+                let drawn = thing["drawn"].as_str().unwrap();
+                assert!(
+                    ["present", "removed", "was", "carried"].contains(&drawn),
+                    "{name}: {drawn}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_language_comes_from_the_end_that_is_drawn() {
+    let mut old = module("a.py", 1);
+    old.language = "one".to_string();
+    let mut new = module("a.py", 1);
+    new.language = "two".to_string();
+    let gone = {
+        let mut m = module("gone.py", 1);
+        m.language = "three".to_string();
+        m
+    };
+    let a = vec![old, gone];
+    let b = vec![new];
+    let described = describe(&input(a, b, vec![item("gone.py", "removed", None)]));
+    let language = |path: &str| {
+        described
+            .blocks
+            .iter()
+            .find(|b| b.address == path)
+            .unwrap()
+            .language
+            .clone()
+    };
+    assert_eq!(language("a.py"), "two");
+    assert_eq!(language("gone.py"), "three");
+}
+
+/// 3 added, 1 removed, 4 body changed and 1 moved: 6 in `src`, 2 in `tests`, 1 at the
+/// root, in 4 files of 212.
+fn a_big_change() -> Input {
+    let a = vec![
+        module("tests/t.py", 1),
+        def("tests/t.py:h2", Some("tests/t.py"), 5),
+        module("top.py", 1),
+        def("top.py:j", Some("top.py"), 5),
+    ];
+    let b = vec![
+        module("src/a.py", 1),
+        def("src/a.py:f1", Some("src/a.py"), 5),
+        def("src/a.py:f2", Some("src/a.py"), 5),
+        def("src/a.py:f3", Some("src/a.py"), 5),
+        module("src/b.py", 1),
+        def("src/b.py:g1", Some("src/b.py"), 5),
+        def("src/b.py:g2", Some("src/b.py"), 5),
+        def("src/b.py:g3", Some("src/b.py"), 5),
+        module("tests/t.py", 1),
+        def("tests/t.py:h1", Some("tests/t.py"), 5),
+        module("top.py", 1),
+        def("top.py:k", Some("top.py"), 5),
+    ];
+    let items = vec![
+        item("src/a.py:f1", "added", None),
+        item("src/a.py:f2", "added", None),
+        item("src/a.py:f3", "body_changed", None),
+        item("src/b.py:g1", "added", None),
+        item("src/b.py:g2", "body_changed", None),
+        item("src/b.py:g3", "body_changed", None),
+        item("tests/t.py:h1", "body_changed", None),
+        item("tests/t.py:h2", "removed", None),
+        item("top.py:k", "moved", Some("top.py:j")),
+    ];
+    let mut data = input(a, b, items);
+    data.files = 212;
+    data
+}
+
+#[test]
+fn the_sentences_of_a_change() {
+    assert_eq!(
+        sentences(&a_big_change()),
+        [
+            "9 definitions (functions, classes and the like) differ, in 4 of 212 files.",
+            "3 were added, 1 was removed and 4 were changed.",
+            "1 was moved or renamed with nothing else changed.",
+            "The folders with the most are src (6), tests (2) and the top folder (1).",
+        ]
+    );
+}
+
+#[test]
+fn one_definition_is_singular() {
+    let defs = file("src/x.py", 1);
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![item("src/x.py:f0", "references_updated", None)],
+    );
+    data.files = 3;
+    assert_eq!(
+        sentences(&data),
+        [
+            "1 definition (a function, a class or the like) differs, in 1 of 3 files.",
+            "1 only had names updated.",
+            "All of it is in src.",
+        ]
+    );
+}
+
+#[test]
+fn two_folders() {
+    let mut defs = file("a/x.py", 2);
+    defs.extend(file("b/y.py", 1));
+    let items = vec![
+        item("a/x.py:f0", "body_changed", None),
+        item("b/y.py:f0", "body_changed", None),
+        item("a/x.py:f1", "body_changed", None),
+    ];
+    let mut data = input(defs.clone(), defs, items);
+    data.files = 2;
+    let sentences = sentences(&data);
+    assert_eq!(sentences[1], "3 were changed.");
+    assert_eq!(sentences[2], "It is in two folders: a (2) and b (1).");
+    assert_eq!(sentences.len(), 3);
+}
+
+#[test]
+fn folders_of_equal_count_go_by_path() {
+    let mut defs = file("z/x.py", 1);
+    defs.extend(file("m/y.py", 1));
+    let items = vec![
+        item("z/x.py:f0", "added", None),
+        item("m/y.py:f0", "added", None),
+    ];
+    let described = describe(&input(defs.clone(), defs, items));
+    assert_eq!(
+        described.sentences[2],
+        "It is in two folders: m (1) and z (1)."
+    );
+}
+
+#[test]
+fn nothing_differs() {
+    let defs = file("a.py", 1);
+    let mut data = input(defs.clone(), defs, vec![]);
+    data.files = 1;
+    assert_eq!(sentences(&data), ["Nothing differs in the code."]);
+    let (_, value) = written(&data);
+    assert_eq!(value["complete"], true);
+}
+
+#[test]
+fn what_could_not_be_read_comes_first() {
+    let defs = file("a.py", 1);
+    let mut data = input(defs.clone(), defs, vec![item("a.py:f0", "added", None)]);
+    data.files = 4;
+    data.files_not_read = 2;
+    data.folder = Some(Folder {
+        base: "b".to_string(),
+        held: vec!["h.py".to_string()],
+        broken: vec![],
+    });
+    let all = sentences(&data);
+    assert_eq!(
+        all[..2],
+        [
+            "2 files could not be read, so what changed in them is not shown.",
+            "1 file has a syntax error and is shown as it was at the last commit.",
+        ]
+    );
+    assert_eq!(
+        all[2],
+        "1 definition (a function, a class or the like) differs, in 1 of 4 files."
+    );
+
+    // Broken files count with the ones not read; singular and plural of both.
+    data.files_not_read = 0;
+    data.folder = Some(Folder {
+        base: "b".to_string(),
+        held: vec!["h.py".to_string(), "i.py".to_string()],
+        broken: vec!["c.py".to_string()],
+    });
+    let all = sentences(&data);
+    assert_eq!(
+        all[..2],
+        [
+            "1 file could not be read, so what changed in it is not shown.",
+            "2 files have a syntax error and are shown as they were at the last commit.",
+        ]
+    );
+
+    // Nothing differs: the sentence about files stays before it, and nothing follows.
+    data.items.clear();
+    let all = sentences(&data);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[2], "Nothing differs in the code.");
+}
+
+#[test]
+fn no_engine_word_in_a_sentence() {
+    let defs = file("src/a.py", 8);
+    let items: Vec<Item> = KINDS
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| item(&format!("src/a.py:f{i}"), kind, None))
+        .collect();
+    let mut data = input(defs.clone(), defs, items);
+    data.files = 2;
+    data.files_not_read = 1;
+    for sentence in sentences(&data) {
+        for word in ["_", "body", "identifiers", "references", "remainder"] {
+            assert!(!sentence.contains(word), "{word} in {sentence}");
+        }
+    }
+}
+
+/// The numbers written in a text, in order.
+fn numbers(text: &str) -> Vec<u64> {
+    let mut found = Vec::new();
+    let mut digits = String::new();
+    for c in text.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else if !digits.is_empty() {
+            found.push(digits.parse().unwrap());
+            digits.clear();
+        }
+    }
+    found
+}
+
+#[test]
+fn every_number_is_a_count() {
+    let data = a_big_change();
+    let count = |kinds: &[&str]| {
+        data.items
+            .iter()
+            .filter(|i| kinds.contains(&i.change.as_str()))
+            .count() as u64
+    };
+    let mut files: Vec<&str> = data
+        .items
+        .iter()
+        .map(|i| i.address.split(':').next().unwrap())
+        .collect();
+    files.sort();
+    files.dedup();
+    let in_folder = |dir: &str| {
+        data.items
+            .iter()
+            .filter(|i| {
+                let file = i.address.split(':').next().unwrap();
+                file.rsplit_once('/').map_or("", |(d, _)| d) == dir
+            })
+            .count() as u64
+    };
+    let expected = [
+        data.items.len() as u64,
+        files.len() as u64,
+        u64::from(data.files),
+        count(&["added"]),
+        count(&["removed"]),
+        count(&["body_changed", "identifiers_changed"]),
+        count(&["moved"]),
+        in_folder("src"),
+        in_folder("tests"),
+        in_folder(""),
+    ];
+    let written: Vec<u64> = sentences(&data).iter().flat_map(|s| numbers(s)).collect();
+    assert_eq!(written, expected);
+}
