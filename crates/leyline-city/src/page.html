@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What changed</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+h1 { font-size: 1.2rem; }
+ul { padding-left: 1.2rem; }
+li { margin: 0.2rem 0; }
+.change { font-weight: 600; }
+.address { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<ul id="sentences"></ul>
+<h2 id="changes-title"></h2>
+<ul id="changes"></ul>
+<script type="application/json" id="city-description">
+/*DESCRIPTION*/
+</script>
+<script>
+(function () {
+  var description = JSON.parse(document.getElementById("city-description").textContent);
+  function add(parent, tag, text, className) {
+    var node = document.createElement(tag);
+    node.textContent = text;
+    if (className) { node.className = className; }
+    parent.appendChild(node);
+    return node;
+  }
+  document.getElementById("title").textContent = description.from + " .. " + description.to;
+  var sentences = document.getElementById("sentences");
+  description.sentences.forEach(function (sentence) { add(sentences, "li", sentence); });
+  document.getElementById("changes-title").textContent = "Changes (" + description.changes.length + ")";
+  var changes = document.getElementById("changes");
+  description.changes.forEach(function (item) {
+    var line = add(changes, "li", "");
+    add(line, "span", item.change, "change");
+    add(line, "span", "  ");
+    add(line, "span", item.address, "address");
+    if (item.from !== null) {
+      add(line, "span", "  (was ");
+      add(line, "span", item.from, "address");
+      add(line, "span", ")");
+    }
+  });
+})();
+</script>
+</body>
+</html>

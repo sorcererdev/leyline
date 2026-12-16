@@ -109,10 +109,12 @@ pub struct Thing {
 
 mod describe;
 mod pack;
+mod page;
 mod sentences;
 mod tree;
 
 pub use describe::{Block, BlockReach, Building, Counts, Description, District, describe};
+pub use page::page;
 
 /// Decides which things are drawn and where every rectangle goes. A function of its
 /// input: it never fails, and the same input gives the same result.

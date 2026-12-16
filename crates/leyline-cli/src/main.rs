@@ -1,8 +1,9 @@
 //! The `leyline` binary: `defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`,
-//! `uses`, `reach`, `changed`, `changes`, `origin`, `copies`, `rename`, `doctor` and
-//! `setup`.
+//! `uses`, `reach`, `changed`, `city`, `changes`, `origin`, `copies`, `rename`, `doctor`
+//! and `setup`.
 
 mod answer;
+mod city;
 mod defs;
 mod deps;
 mod diff;
@@ -207,6 +208,26 @@ enum Command {
         /// current directory).
         path: Option<String>,
         /// Write JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Draw what changed between two revisions as a map: a page to open in a browser, and
+    /// its description.
+    City {
+        /// The revision to compare from.
+        #[arg(requires = "b")]
+        a: Option<String>,
+        /// The revision to compare to.
+        b: Option<String>,
+        /// Only definitions whose file, at either revision, is this file or under this
+        /// directory, relative to the directory the command runs from (`-C DIR`, or the
+        /// current directory).
+        path: Option<String>,
+        /// Write the page and its description in this directory, relative to the current
+        /// directory, instead of in `city` beside the store file.
+        #[arg(long, value_name = "DIR", conflicts_with = "json")]
+        out: Option<PathBuf>,
+        /// Write the description on stdout and no file.
         #[arg(long)]
         json: bool,
     },
@@ -725,6 +746,20 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
             a.as_deref().unwrap_or("HEAD"),
             b.as_deref().unwrap_or(WORKTREE),
             path.as_deref(),
+            *json,
+        ),
+        Command::City {
+            a,
+            b,
+            path,
+            out,
+            json,
+        } => city::run(
+            &mut Env::new(&cli)?,
+            a.as_deref().unwrap_or("HEAD"),
+            b.as_deref().unwrap_or(WORKTREE),
+            path.as_deref(),
+            out.as_deref(),
             *json,
         ),
         Command::Changes {

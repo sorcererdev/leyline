@@ -220,12 +220,12 @@ fn changed_items(
 }
 
 /// What `changed A B [PATH]` found, before it is written.
-// The city command uses the fields `changed` does not read.
-#[allow(dead_code)]
 pub(crate) struct Changed {
     pub(crate) from: CommitId,
     pub(crate) to: CommitId,
     /// Open, with both revisions indexed.
+    // No command reads it yet: the reach of a change (`city --deps`, a later task) does.
+    #[allow(dead_code)]
     pub(crate) store: SqliteStore,
     pub(crate) diff: SemanticDiff,
     pub(crate) defs_a: Vec<DefAt>,
