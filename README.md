@@ -500,7 +500,6 @@ and each run replaces them. The map computes no change of its own: what it shows
 
 ```console
 $ leyline city HEAD~1 HEAD src/billing
-indexed history: 3 commits (0 processed, 3 already done), 0 events
 wrote /home/me/billing/.git/leyline/city/city.html
 wrote /home/me/billing/.git/leyline/city/city.json
 ```

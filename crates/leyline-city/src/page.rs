@@ -8,7 +8,7 @@ const TEMPLATE: &str = include_str!("page.html");
 const MARKER: &str = "/*DESCRIPTION*/";
 
 /// The page with `description` as the text of its `city-description` element: compact
-/// JSON in which every `<` is written `<`, so that no text of the description can
+/// JSON in which every `<` is written `\u003c`, so that no text of the description can
 /// close the element or open a comment. Only the template's one marker line is replaced,
 /// whatever the description holds.
 pub fn page(description: &Description) -> String {

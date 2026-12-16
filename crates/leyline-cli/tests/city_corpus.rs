@@ -195,16 +195,23 @@ fn check_changes_are_carried(corpus: &str, description: &Value, answer: &Value) 
             }
         }
     }
+    // Exactly one thing carries each address.
+    for ((_, address), (_, n)) in &carried {
+        assert_eq!(*n, 1, "{corpus}: {n} things carry a change at {address}");
+    }
+    // Of several items at one address, the first carries.
     let mut wanted = BTreeSet::new();
     for item in answer.as_array().unwrap() {
         let address = item["address"].as_str().unwrap();
         let change = item["change"].as_str().unwrap();
         let key = (change == "removed", address.to_string());
+        if !wanted.insert(key.clone()) {
+            continue;
+        }
         let got = carried
             .get(&key)
             .unwrap_or_else(|| panic!("{corpus}: nothing carries {change} of {address}"));
         assert_eq!(got.0, change, "{corpus}: {address} carries {}", got.0);
-        wanted.insert(key);
     }
     for key in carried.keys() {
         assert!(
@@ -374,6 +381,16 @@ fn hold_what_changed_lists(name: &'static str, a: &str, b: &str) {
 
     assert_eq!(city["version"], 1);
     let answer = &changed["answer"];
+    // A map of nothing would pass every check below.
+    assert!(!answer.as_array().unwrap().is_empty(), "{name}: no item");
+    assert!(
+        !city["blocks"].as_array().unwrap().is_empty(),
+        "{name}: no block"
+    );
+    assert!(
+        !city["buildings"].as_array().unwrap().is_empty(),
+        "{name}: no building"
+    );
     // `changes` is `changed`'s answer.
     assert_eq!(
         &city["changes"], answer,
@@ -386,6 +403,21 @@ fn hold_what_changed_lists(name: &'static str, a: &str, b: &str) {
     // the two counts of files.
     let files = city["files"].as_u64().unwrap();
     let not_read = city["files_not_read"].as_u64().unwrap();
+    // `files` (the T of "in F of T files") is the one number taken on trust: `changed`
+    // states no count of files read, so it cannot be counted again. It is bounded: the
+    // files that hold items are among those read, and the unread are not more than all.
+    let holding: BTreeSet<&str> = answer
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["address"].as_str().unwrap().split(':').next().unwrap())
+        .collect();
+    assert!(
+        files >= holding.len() as u64,
+        "{name}: {files} files, but {} hold items",
+        holding.len()
+    );
+    assert!(not_read <= files, "{name}: more files unread than files");
     assert_eq!(
         Some(not_read),
         changed["files_not_read"].as_u64(),
@@ -526,6 +558,11 @@ fn what_is_lit_is_what_diff_lists_on_httpx() {
     let reach = &city["reach"];
     assert!(reach.is_object(), "city --deps has no reach");
     let (lit, lit_rest) = reached(&reach["causes"], &reach["unattributed"], None);
+    assert!(!lit.is_empty(), "no cause is lit");
+    assert!(
+        lit.values().any(|list| !list.is_empty()),
+        "no address is lit under a cause"
+    );
     assert_eq!(
         lit, listed,
         "the definitions under each cause differ from diff's"

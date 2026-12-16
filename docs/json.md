@@ -1419,7 +1419,7 @@ bytes of `city.json` are those of `--json`.
 
 The page carries the description as the text of the element `<script
 type="application/json" id="city-description">`, with every `<` written as the escape
-`<`, so that no text of the description can close the element. It names no other
+`\u003c`, so that no text of the description can close the element. It names no other
 origin, fetches nothing, and draws the description in the browser from the file. It
 places nothing of its own: the position of every rectangle is the description's.
 
@@ -1460,13 +1460,14 @@ know. Every coordinate and every count is a whole number.
 }
 ```
 
-The keys, in this order:
+The keys, in this order (the example is shortened: its counts, sentences and changes do
+not add up):
 
 - `version`: 1.
 - `from`, `to`: the two revisions as an answer names them: the full id of the commit, or
   `WORKTREE`.
-- `within`: the `PATH`, from the root of the repository, or `null`; a `PATH` that is the
-  root is as none.
+- `within`: the `PATH`, from the root of the repository, or `null` when no `PATH` was given; a
+  `PATH` that is the root is as none.
 - `complete`: false when `files_not_read` is above 0 or, at the working folder, `held` or
   `broken` is not empty; else true. A guess does not make the description incomplete.
 - `files`: how many files `changed` read under the path at either revision, each once,
@@ -1511,21 +1512,22 @@ In a block and a building:
   `A` that nothing continues, drawn as an outline where it stood. `was`: the place at `A`
   of a definition listed with a `from`, drawn as an outline joined to where it is now.
   `carried`: the place at `A` of a definition that went with what holds it, drawn as an
-  outline that holds another, with no join. A file, a directory or a class that moved is
-  drawn once present, and once as `was` or `carried`.
+  outline that holds another, with no join. A file or a class that moved is drawn once
+  present, and once as `was` or `carried`.
 - `now` is, for `was` and `carried`, the address at `B` of the definition it was, when it
   has one; else `null`.
 - `change` is the `change` of the item of `changed` the thing is drawn for: a present
   thing carries the item at its address (the first, in the order of `changes`, when two
   items share an address, a removal not counting), a `removed` thing carries its removal
   (`removed`), and every other thing carries `null`. A thing drawn as `was` or `carried`
-  carries no change. Every item of `changes` is carried by one thing, and nothing else
-  carries a change.
+  carries no change. Every address of an item of `changes` is carried by one
+  present thing, or by one `removed` thing for a removal, and nothing else carries a change;
+  of several items at one address, only the first (a removal not counting) is carried.
 
 ### What is drawn
 
 1. A definition of `A` at address `X` is continued in place when `X` is an address of `B`,
-   no item removes or adds `X` (an item with a `from` adds its `address`), and `X` is on
+   no item removes or adds `X` (an item whose `from` differs from its `address` adds its `address`), and `X` is on
    neither side of a pair of definitions whose address differs between the ends, listed
    or not. Its address now is `X`; a definition of `A` on the first side of such a pair
    has the second side as its address now; any other has none.
@@ -1533,7 +1535,7 @@ In a block and a building:
    no path), and, whatever its file, every definition of `B` that an item names as its
    `address`, with every definition that holds it.
 3. Removed: the definition of `A` at the address of each item whose `change` is `removed`.
-4. Was: for each item with a `from`, the definition of `A` at `from`, unless it went with
+4. Was: for each item whose `from` differs from its `address`, the definition of `A` at `from`, unless it went with
    what holds it: it is not a module, the definition that holds it at `A` has as its
    address now the address of the definition that holds the item's definition at `B`, and
    its own name within that holder is the same at both ends. Its `now` is the item's
@@ -1610,9 +1612,8 @@ same indexer; between two commits, `basis` is `meaning`, and from `HEAD` to the 
 folder it is `uses_at_head` (see "From HEAD to the working folder" under `diff`). A half
 that cannot be had fails the command, as it fails `diff`, before any file is written:
 exit code 1, with `diff`'s message and the advice ending `leave out --deps` (a language
-with no indexer does not fail it: its files are `not_known`). From any revision other
-than `HEAD` to the working folder, `--deps` is refused before anything is asked, exit code
-1: `leyline: --deps at the working folder is answered only from HEAD`.
+with no indexer does not fail it: its files are `not_known`). To the working folder from a commit other than the one the folder is
+based on (HEAD's), `--deps` is refused before anything is asked, exit code 1: `leyline: --deps at the working folder is answered only from HEAD`.
 
 `reach` is an object with these keys, in this order:
 
@@ -1636,14 +1637,14 @@ than `HEAD` to the working folder, `--deps` is refused before anything is asked,
 ```
 
 - `basis`: `meaning` or `uses_at_head`.
+- `total`: how many definitions are kept under a cause or in `unattributed`, each counted
+  once. `elsewhere`: how many of the definitions reached are not kept, each once; it is
+  always 0 without a `PATH`, where everything reached is drawn.
 - `causes`: each cause of `diff`'s `through_dependency`, in its order, with the addresses
   under it, as `diff` gives them (at `B`), kept when a present thing is drawn at the
   address. A cause with none kept is left out. `unattributed`: likewise, those of
   `through_dependency.unattributed`. `cannot_speak_for`: likewise for what the answer
   cannot speak for at the working folder; `[]` between two commits.
-- `total`: how many definitions are kept under a cause or in `unattributed`, each counted
-  once. `elsewhere`: how many of the definitions reached are not kept, each once; it is
-  always 0 without a `PATH`, where everything reached is drawn.
 - `not_known`: the paths, sorted, of the present blocks of which the engine cannot tell what
   uses them: a block whose language has no entry in `languages`, or an entry whose
   `status` is neither `ok` nor `head`, or whose `not_covered` holds its path. Each present
