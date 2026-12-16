@@ -106,7 +106,12 @@ ul.plain li { margin: 0 0 4px; }
 .chip.added { background: var(--added); }
 .chip.body_changed { background: var(--body); }
 .chip.identifiers_changed { background: var(--identifiers); }
-.chip.removed { background: transparent; border: 1px dashed var(--ink); }
+.chip.removed {
+  border: 1px dashed var(--ink);
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.5px), var(--ink) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.5px), var(--ink) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+}
 .chip.moved { border: 1px solid var(--ink); }
 .chip.reordered { background: repeating-linear-gradient(135deg, var(--quiet) 0 1px, var(--plain) 1px 3px); }
 .chip.references_updated { background: radial-gradient(circle, var(--quiet) 0 1.5px, var(--plain) 2px); }
@@ -170,6 +175,8 @@ ul.plain li { margin: 0 0 4px; }
   };
   /** The three kinds told by hue, and the colour of each. */
   var LOUD_FILL = { "added": "added", "body_changed": "body", "identifiers_changed": "identifiers" };
+  /** The ink of a name drawn on one of the three loud fills, in both settings. */
+  var INK_ON_LOUD = "#191919";
   var HEAD_LINE = "the working folder is not indexed: the uses of HEAD are followed";
   var NO_REACH = "What this change reaches was not asked for (--deps).";
 
@@ -375,6 +382,16 @@ ul.plain li { margin: 0 0 4px; }
   }
   var selected = null;
   var litNow = allLit;
+  /** The present blocks that hold a definition lit now, by index; with `litNow`. */
+  var litBlocks = blocksHolding(litNow);
+  function blocksHolding(lit) {
+    var found = new Set();
+    lit.forEach(function (address) {
+      var t = presentAt.get(address);
+      if (t && t.file && t.file.drawn === "present") { found.add(t.file.i); }
+    });
+    return found;
+  }
   function computeLit() {
     if (!reach) { return new Set(); }
     if (selected === null) { return allLit; }
@@ -611,8 +628,10 @@ ul.plain li { margin: 0 0 4px; }
     var r = screenRect(t.x, t.y, t.w, t.h);
     if (t.drawn !== "present") { paintRect(ctx, pats, r, outlineOf(t)); return; }
     var s = t.source;
-    var p = { fill: C.plain, stripes: false, hatch: t.hatch };
+    // A block with no change that holds something lit now is lit (the controller's ruling).
+    var p = { fill: litBlocks.has(t.i) ? C.lit : C.plain, stripes: false, hatch: t.hatch };
     if (s.changes > 0) {
+      p.fill = C.plain;
       if (s.loud === 0) { p.stripes = true; }
       else if (s.loud * 4 < s.definitions) { p.fill = C.half; }
       else { p.fill = C.body; }
@@ -663,14 +682,12 @@ ul.plain li { margin: 0 0 4px; }
     var p = toScreen(a[0], a[1]), q = toScreen(b[0], b[1]);
     if (Math.max(p[0], q[0]) < 0 || Math.min(p[0], q[0]) > view.w ||
         Math.max(p[1], q[1]) < 0 || Math.min(p[1], q[1]) > view.h) { return; }
-    ctx.strokeStyle = C.ink;
+    ctx.strokeStyle = bold ? C.ink : C.ink2;
     ctx.lineWidth = bold ? 2 : 1;
-    ctx.globalAlpha = bold ? 1 : 0.7;
     ctx.beginPath();
     ctx.moveTo(p[0], p[1]);
     ctx.lineTo(q[0], q[1]);
     ctx.stroke();
-    ctx.globalAlpha = 1;
   }
 
   /** The ring around the selected thing; dashed around where an outline now is. */
@@ -701,13 +718,32 @@ ul.plain li { margin: 0 0 4px; }
   }
   function font(px, weight) { return weight + " " + px + "px system-ui, -apple-system, sans-serif"; }
   /**
-   * Draws `text` with its top left at `(x, y)`, if it is no wider than `room` and meets no
-   * label kept before; keeps its box when `keep`. A `halo` is a stroke of ground behind it.
+   * `text` as it fits `room` pixels in the current font: whole, or as much of its start as
+   * fits followed by an ellipsis when at least three characters do; else null.
    */
-  function label(text, x, y, room, px, weight, colour, halo, keep) {
+  function fitted(text, room) {
+    if (ctx.measureText(text).width <= room) { return text; }
+    var chars = Array.from(text);
+    function cut(n) { return chars.slice(0, n).join("") + "\u2026"; }
+    if (chars.length <= 3 || ctx.measureText(cut(3)).width > room) { return null; }
+    var lo = 3, hi = chars.length - 1;
+    while (lo < hi) {
+      var mid = Math.ceil((lo + hi) / 2);
+      if (ctx.measureText(cut(mid)).width <= room) { lo = mid; } else { hi = mid - 1; }
+    }
+    return cut(lo);
+  }
+  /**
+   * Draws `whole`, shortened to fit `room` pixels from `x` (centred in it when `centre`),
+   * its top at `y`, if it meets no label kept before; keeps its box when `keep`. A `halo`
+   * is a stroke of ground behind it.
+   */
+  function label(whole, x, y, room, px, weight, colour, halo, keep, centre) {
     ctx.font = font(px, weight);
+    var text = fitted(whole, room);
+    if (text === null) { return; }
     var w = ctx.measureText(text).width;
-    if (w > room) { return; }
+    if (centre) { x += (room - w) / 2; }
     var box = { x: x - 2, y: y - 1, w: w + 4, h: px + 2 };
     if (meets(box)) { return; }
     if (keep) { labels.push(box); }
@@ -741,15 +777,14 @@ ul.plain li { margin: 0 0 4px; }
   function buildingLabel(t) {
     var r = screenRect(t.x, t.raised ? t.y - RAISE : t.y, t.w, t.h);
     var colour = t.drawn === "present" ? C.ink : C.ink2;
+    if (t.raised && !t.lot && has(LOUD_FILL, t.change)) { colour = INK_ON_LOUD; }
     if (t.lot) {
       if (r.h >= 28) { label(t.name, r.x + 3, r.y + 2, r.w - 6, 10, "500", colour, C.ground, true); }
       return;
     }
     var px = 10;
     if (r.h < px + 3) { return; }
-    ctx.font = font(px, "400");
-    var w = ctx.measureText(t.name).width;
-    label(t.name, r.x + (r.w - w) / 2, r.y + (r.h - px) / 2, r.w - 4, px, "400", colour, null, false);
+    label(t.name, r.x + 2, r.y + (r.h - px) / 2, r.w - 4, px, "400", colour, null, false, true);
   }
 
   function frame() {
@@ -829,6 +864,7 @@ ul.plain li { margin: 0 0 4px; }
   function choose(t, from) {
     selected = t ? t.i : null;
     litNow = computeLit();
+    litBlocks = blocksHolding(litNow);
     showSelection();
     var entry = t ? entryOf(t) : -1;
     if (marked >= 0 && entries[marked]) { entries[marked].removeAttribute("aria-current"); }
@@ -868,8 +904,14 @@ ul.plain li { margin: 0 0 4px; }
     }
   }
 
+  /** A revision of 40 hexadecimal characters by its first 12; any other name whole. */
+  function short(revision) {
+    var name = String(revision);
+    return /^[0-9a-f]{40}$/i.test(name) ? name.slice(0, 12) : name;
+  }
+
   function buildPanel() {
-    var revisions = description.from + " .. " + description.to;
+    var revisions = short(description.from) + " .. " + short(description.to);
     document.querySelector("title").textContent = revisions;
     document.getElementById("title").textContent = revisions;
 
