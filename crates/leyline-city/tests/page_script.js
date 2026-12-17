@@ -806,6 +806,7 @@ const steps = [
         code: codeRows(),
         code_classes: codeClasses(),
         no_code: noCode(),
+        code_long: codeElement() ? codeElement().classList.contains("long") : null,
         users_title: selectionPart("users-title"),
         users: usersShown(),
         users_elsewhere: selectionPart("users-elsewhere")

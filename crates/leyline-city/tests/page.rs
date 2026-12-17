@@ -267,3 +267,39 @@ fn the_selection_keeps_to_its_box() {
         "the rule of the users: {users}"
     );
 }
+
+#[test]
+fn the_code_keeps_a_floor() {
+    let text = template();
+    assert!(!text.contains(":has("), "the page leans on :has()");
+    // Code of fewer than four rows never shrinks: it keeps its whole height.
+    let code = rule(&text, "#code {");
+    assert!(
+        code.contains("flex: 0 0 auto"),
+        "the rule of the code: {code}"
+    );
+    // Longer code shrinks, but not below four rows.
+    let long = rule(&text, "#code.long {");
+    assert!(
+        long.contains("flex-shrink: 1"),
+        "the rule of long code: {long}"
+    );
+    assert!(
+        long.contains("min-height: 6em"),
+        "the rule of long code: {long}"
+    );
+}
+
+#[test]
+fn the_list_s_minimum_counts_its_padding() {
+    let text = template();
+    let scroll = rule(&text, "#scroll {");
+    assert!(
+        scroll.contains("box-sizing: border-box"),
+        "the rule of the list: {scroll}"
+    );
+    assert!(
+        scroll.contains("min-height: 140px"),
+        "the rule of the list: {scroll}"
+    );
+}

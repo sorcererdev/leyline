@@ -302,6 +302,9 @@ fn check_code(label: &str, report: &Value, d: &Value) {
                     "{label}: {address}"
                 );
                 assert!(s["no_code"].is_null(), "{label}: {s}");
+                // Code of four rows or more may shrink to its floor; shorter code never does.
+                let long = s["code"].as_array().unwrap().len() >= 4;
+                assert_eq!(s["code_long"], long, "{label}: {s}");
             }
             (Some(_), None) => {
                 assert!(s["code"].is_null(), "{label}: {s}");
