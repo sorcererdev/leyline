@@ -802,6 +802,60 @@ mod reach {
         }
     }
 
+    /// The addresses `diff` marks `direct` under each cause, cause by cause.
+    fn diff_direct(through: &Value) -> Vec<(String, Vec<String>)> {
+        through["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let direct = c["definitions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|d| d["direct"].as_bool().unwrap())
+                    .map(|d| d["address"].as_str().unwrap().to_string())
+                    .collect();
+                (c["cause"].as_str().unwrap().to_string(), direct)
+            })
+            .collect()
+    }
+
+    /// The `direct` of each cause of the city's `reach`.
+    fn city_direct(reach: &Value) -> Vec<(String, Vec<String>)> {
+        reach["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["cause"].as_str().unwrap().to_string(),
+                    strings(&c["direct"]),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn direct_users_come_from_diff() {
+        // By hand: `g` calls `f` itself; `h` reaches it through `g`.
+        let expected = [("a.py:f".to_string(), vec!["b.py:g".to_string()])];
+        let h = two_commits();
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let through = diff(&h, &["HEAD~1", "HEAD"])["through_dependency"].clone();
+        assert_eq!(city_direct(&v["reach"]), expected);
+        assert_eq!(city_direct(&v["reach"]), diff_direct(&through));
+        assert_eq!(v["reach"]["causes"][0]["direct_elsewhere"], 0);
+
+        // At the folder, from the folder's answer.
+        let h = one_commit();
+        h.write("a.py", A_EDITED);
+        let v = city(&h, &["--deps"]);
+        let through = diff(&h, &["HEAD", "WORKTREE"])["through_dependency"].clone();
+        assert_eq!(city_direct(&v["reach"]), expected);
+        assert_eq!(city_direct(&v["reach"]), diff_direct(&through));
+    }
+
     #[test]
     fn without_the_option_nothing_is_asked() {
         let h = two_commits();

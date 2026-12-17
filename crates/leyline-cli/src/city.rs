@@ -89,6 +89,14 @@ fn reach_of(found: Found) -> city::Reach {
     let addresses = |list: Vec<sorcerer_leyline_deps::Affected>| -> Vec<String> {
         list.into_iter().map(|a| a.address).collect()
     };
+    let users = |list: Vec<sorcerer_leyline_deps::Affected>| -> Vec<city::User> {
+        list.into_iter()
+            .map(|a| city::User {
+                address: a.address,
+                direct: a.direct,
+            })
+            .collect()
+    };
     match found {
         Found::Commit {
             languages, through, ..
@@ -101,7 +109,7 @@ fn reach_of(found: Found) -> city::Reach {
                 basis: MEANING.to_string(),
                 causes: causes
                     .into_iter()
-                    .map(|c| (c.cause, addresses(c.definitions)))
+                    .map(|c| (c.cause, users(c.definitions)))
                     .collect(),
                 unattributed: addresses(unattributed),
                 cannot_speak_for: Vec::new(),
@@ -125,7 +133,7 @@ fn reach_of(found: Found) -> city::Reach {
                 basis: USES_AT_HEAD.to_string(),
                 causes: causes
                     .into_iter()
-                    .map(|c| (c.cause, addresses(c.definitions)))
+                    .map(|c| (c.cause, users(c.definitions)))
                     .collect(),
                 unattributed: addresses(unattributed),
                 cannot_speak_for,

@@ -91,13 +91,22 @@ pub struct Reach {
     /// `meaning` between two commits, `uses_at_head` at the folder.
     pub basis: String,
     /// Each cause with the definitions under it, addresses at `B`, in `diff`'s order.
-    pub causes: Vec<(String, Vec<String>)>,
+    pub causes: Vec<(String, Vec<User>)>,
     pub unattributed: Vec<String>,
     /// Empty between two commits.
     pub cannot_speak_for: Vec<String>,
     pub languages: Vec<ReachLanguage>,
     /// Empty between two commits.
     pub inputs_changed: Vec<String>,
+}
+
+/// A definition under a cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    /// Its address at `B`.
+    pub address: String,
+    /// It uses the cause itself, not only through others.
+    pub direct: bool,
 }
 
 /// One language's entry of the dependency half.

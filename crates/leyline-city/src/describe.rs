@@ -9,7 +9,7 @@ use crate::code::{Code, code};
 use crate::notes::notes;
 use crate::sentences::{index, sentences};
 use crate::tree::directory;
-use crate::{At, Def, Drawn, Input, Item, Reach, ReachLanguage, Thing, layout};
+use crate::{At, Def, Drawn, Input, Item, Reach, ReachLanguage, Thing, User, layout};
 
 /// How many items there are of each kind of change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -37,6 +37,10 @@ pub enum BlockReach {
 pub struct ReachCause {
     pub cause: String,
     pub definitions: Vec<String>,
+    /// Those of `definitions` that use the cause themselves, in the same order.
+    pub direct: Vec<String>,
+    /// How many definitions use the cause themselves and are not kept; 0 without a path.
+    pub direct_elsewhere: u32,
 }
 
 /// What the change reaches, as the description writes it: only what is drawn is listed,
@@ -201,20 +205,34 @@ fn reached(
     not_known: Vec<String>,
 ) -> DescribedReach {
     let kept = |address: &String| drawn.contains(address.as_str());
+    let addresses = |users: &[&User]| -> Vec<String> {
+        users.iter().map(|user| user.address.clone()).collect()
+    };
     let mut causes = Vec::new();
-    for (cause, definitions) in &reach.causes {
-        let here: Vec<String> = definitions.iter().filter(|d| kept(d)).cloned().collect();
-        if !here.is_empty() {
+    for (cause, users) in &reach.causes {
+        let (here, away): (Vec<&User>, Vec<&User>) =
+            users.iter().partition(|user| kept(&user.address));
+        let direct: Vec<&User> = here.iter().copied().filter(|user| user.direct).collect();
+        // Without a path, everything reached is drawn.
+        let direct_elsewhere = if within.is_some() {
+            away.iter().filter(|user| user.direct).count() as u32
+        } else {
+            0
+        };
+        // A cause whose only users are direct and not kept is still listed.
+        if !here.is_empty() || direct_elsewhere > 0 {
             causes.push(ReachCause {
                 cause: cause.clone(),
-                definitions: here,
+                definitions: addresses(&here),
+                direct: addresses(&direct),
+                direct_elsewhere,
             });
         }
     }
     let reached = reach
         .causes
         .iter()
-        .flat_map(|(_, definitions)| definitions)
+        .flat_map(|(_, users)| users.iter().map(|u| &u.address))
         .chain(&reach.unattributed);
     let (listed, outside): (BTreeSet<&str>, BTreeSet<&str>) = {
         let (mut listed, mut outside) = (BTreeSet::new(), BTreeSet::new());

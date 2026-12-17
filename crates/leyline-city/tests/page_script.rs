@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use common::{def, input, item, module};
 use serde_json::Value;
-use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, Sources, describe, page};
+use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, Sources, User, describe, page};
 
 const HARNESS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/page_script.js");
 
@@ -453,6 +453,16 @@ fn owned(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
 
+/// Users of a cause, none of them direct.
+fn users(list: &[&str]) -> Vec<User> {
+    list.iter()
+        .map(|s| User {
+            address: s.to_string(),
+            direct: false,
+        })
+        .collect()
+}
+
 /// `src/a.py` with `f0` to `f3`, `src/c.py` with `f0` and `f1`, and `other/b.hs` with
 /// `g`, the same at both ends; `f0` of `src/a.py` and `g` are edited.
 fn three_files() -> Input {
@@ -496,7 +506,7 @@ fn the_script_runs_with_a_reach() {
         basis: "meaning".to_string(),
         causes: vec![(
             "src/a.py:f0".to_string(),
-            owned(&["src/c.py:f0", "src/c.py:f1"]),
+            users(&["src/c.py:f0", "src/c.py:f1"]),
         )],
         unattributed: owned(&["src/a.py:f3"]),
         cannot_speak_for: Vec::new(),
@@ -556,7 +566,7 @@ fn the_script_runs_at_the_working_folder() {
     });
     data.reach = Some(Reach {
         basis: "uses_at_head".to_string(),
-        causes: vec![("src/a.py:f0".to_string(), owned(&["src/a.py:f1"]))],
+        causes: vec![("src/a.py:f0".to_string(), users(&["src/a.py:f1"]))],
         unattributed: Vec::new(),
         cannot_speak_for: owned(&["src/a.py:f2"]),
         languages: vec![language("py", "head", Some("the working folder"), &[])],

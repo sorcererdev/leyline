@@ -1712,7 +1712,8 @@ asked, exit code 1: `leyline: --deps at the working folder is answered only from
   "total": 3,
   "elsewhere": 0,
   "causes": [
-    {"cause": "src/a.py:f", "definitions": ["src/b.py:g", "src/c.py:h"]}
+    {"cause": "src/a.py:f", "definitions": ["src/b.py:g", "src/c.py:h"],
+     "direct": ["src/b.py:g"], "direct_elsewhere": 0}
   ],
   "unattributed": [],
   "cannot_speak_for": [],
@@ -1731,7 +1732,12 @@ asked, exit code 1: `leyline: --deps at the working folder is answered only from
   always 0 without a `PATH`, where everything reached is drawn.
 - `causes`: each cause of `diff`'s `through_dependency`, in its order, with the addresses
   under it, as `diff` gives them (at `B`), kept when a present thing is drawn at the
-  address. A cause with none kept is left out. `unattributed`: likewise, those of
+  address. `direct`: those of `definitions` that `diff` marks `direct` under the cause
+  (they use it themselves, not only through others), in the same order.
+  `direct_elsewhere`: how many of the definitions `diff` marks `direct` under the cause
+  are not kept; always 0 without a `PATH`. A cause is listed when it keeps a definition
+  or `direct_elsewhere` is above 0; a cause whose only users are not kept and use it
+  only through others is left out. `unattributed`: likewise, those of
   `through_dependency.unattributed`. `cannot_speak_for`: likewise for what the answer
   cannot speak for at the working folder; `[]` between two commits.
 - `not_known`: the paths, sorted, of the present blocks of which the engine cannot tell what
@@ -1768,8 +1774,8 @@ The sentences of the reach come after the others, only when some item is listed:
 `notes` says, in plain words, how far the sentences and the map can be trusted, in this
 order, each one only when it applies. A count of 1 uses the wording in brackets.
 
-1. With no reach (`reach` is `null`): the one note `What this change reaches was not asked
-   for (--deps).` and nothing else.
+1. With no reach (`reach` is `null`): `What this change reaches was not asked for
+   (--deps).`, the only note about the reach.
 2. For each entry of `reach.languages`, in its order, `L` its `language`:
    - `status` is `ok`, `names` is `N` and `unresolved` is `U` above 0: `L: U of N names could
      not be followed to a definition here. A use made through one of them is not counted.`

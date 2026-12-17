@@ -7,7 +7,7 @@ use common::{def, fixtures, input, item, module};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 use std::collections::BTreeMap;
 
-use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, Sources, describe};
+use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, Sources, User, describe};
 
 /// The keys of a JSON object, in the order it writes them.
 struct Keys(Vec<String>);
@@ -652,8 +652,28 @@ fn reaching(within: Option<&str>, reach: Reach) -> Input {
     data
 }
 
+/// A reach whose users all use their cause through others.
 fn reach_of(
     causes: &[(&str, &[&str])],
+    unattributed: &[&str],
+    languages: &[ReachLanguage],
+) -> Reach {
+    let causes: Vec<(&str, Vec<User>)> = causes
+        .iter()
+        .map(|(cause, found)| (*cause, found.iter().map(|a| user(a, false)).collect()))
+        .collect();
+    reach_of_users(&causes, unattributed, languages)
+}
+
+fn user(address: &str, direct: bool) -> User {
+    User {
+        address: address.to_string(),
+        direct,
+    }
+}
+
+fn reach_of_users(
+    causes: &[(&str, Vec<User>)],
     unattributed: &[&str],
     languages: &[ReachLanguage],
 ) -> Reach {
@@ -661,7 +681,7 @@ fn reach_of(
         basis: "meaning".to_string(),
         causes: causes
             .iter()
-            .map(|(cause, found)| (cause.to_string(), strings(found)))
+            .map(|(cause, users)| (cause.to_string(), users.clone()))
             .collect(),
         unattributed: strings(unattributed),
         cannot_speak_for: Vec::new(),
@@ -704,7 +724,10 @@ fn the_reach_keeps_what_is_drawn() {
     assert_eq!(reach["elsewhere"], 1);
     assert_eq!(
         reach["causes"],
-        serde_json::json!([{"cause": "src/a.py:f0", "definitions": ["src/a.py:f1"]}])
+        serde_json::json!([{
+            "cause": "src/a.py:f0", "definitions": ["src/a.py:f1"],
+            "direct": [], "direct_elsewhere": 0
+        }])
     );
     assert!(text.contains("\"causes\":[{\"cause\":\"src/a.py:f0\",\"definitions\":"));
     assert_eq!(
@@ -765,10 +788,149 @@ fn a_cause_with_nothing_kept_is_left_out() {
     let reach = &value["reach"];
     assert_eq!(
         reach["causes"],
-        serde_json::json!([{"cause": "src/a.py:f2", "definitions": ["src/a.py:f3"]}])
+        serde_json::json!([{
+            "cause": "src/a.py:f2", "definitions": ["src/a.py:f3"],
+            "direct": [], "direct_elsewhere": 0
+        }])
     );
     assert_eq!(reach["total"], 1);
     assert_eq!(reach["elsewhere"], 1);
+}
+
+/// The cause of `reach`'s first listed cause, as written.
+fn first_cause(data: &Input) -> serde_json::Value {
+    written(data).1["reach"]["causes"][0].clone()
+}
+
+#[test]
+fn direct_users_are_named() {
+    let reach = reach_of_users(
+        &[(
+            "src/a.py:f0",
+            vec![
+                user("src/a.py:f1", true),
+                user("src/a.py:f2", false),
+                user("src/a.py:f3", true),
+            ],
+        )],
+        &[],
+        &all_covered(),
+    );
+    let data = reaching(None, reach);
+    let cause = &describe(&data).reach.unwrap().causes[0];
+    assert_eq!(
+        keys(&serde_json::to_string(cause).unwrap()),
+        ["cause", "definitions", "direct", "direct_elsewhere"]
+    );
+    assert_eq!(
+        first_cause(&data),
+        serde_json::json!({
+            "cause": "src/a.py:f0",
+            "definitions": ["src/a.py:f1", "src/a.py:f2", "src/a.py:f3"],
+            "direct": ["src/a.py:f1", "src/a.py:f3"],
+            "direct_elsewhere": 0
+        })
+    );
+}
+
+#[test]
+fn direct_users_outside_the_path_are_counted() {
+    // `g` is in `other`, which is not drawn within `src`.
+    let reach = reach_of_users(
+        &[(
+            "src/a.py:f0",
+            vec![
+                user("src/a.py:f1", true),
+                user("src/a.py:f2", false),
+                user("other/b.py:g", true),
+            ],
+        )],
+        &[],
+        &all_covered(),
+    );
+    let (_, value) = written(&reaching(Some("src"), reach));
+    let reach = &value["reach"];
+    assert_eq!(
+        reach["causes"],
+        serde_json::json!([{
+            "cause": "src/a.py:f0",
+            "definitions": ["src/a.py:f1", "src/a.py:f2"],
+            "direct": ["src/a.py:f1"],
+            "direct_elsewhere": 1
+        }])
+    );
+    assert_eq!(reach["total"], 2);
+    assert_eq!(reach["elsewhere"], 1);
+}
+
+#[test]
+fn a_cause_with_only_direct_users_elsewhere_is_listed() {
+    // Within `src`, `f0`'s users are both outside and both direct; `f2`'s only user is
+    // outside and uses it through others.
+    let reach = reach_of_users(
+        &[
+            (
+                "src/a.py:f0",
+                vec![user("other/b.py:g", true), user("other/b.py:h", true)],
+            ),
+            ("src/a.py:f2", vec![user("other/b.py:h", false)]),
+        ],
+        &[],
+        &all_covered(),
+    );
+    let (_, value) = written(&reaching(Some("src"), reach));
+    assert_eq!(
+        value["reach"]["causes"],
+        serde_json::json!([{
+            "cause": "src/a.py:f0",
+            "definitions": [],
+            "direct": [],
+            "direct_elsewhere": 2
+        }])
+    );
+}
+
+#[test]
+fn the_sentences_do_not_move() {
+    // The expected sentences were made from this input by the description as it stood
+    // before it named the direct users, when every user was a plain address.
+    let reach = reach_of_users(
+        &[
+            (
+                "src/a.py:f0",
+                vec![
+                    user("src/a.py:f1", true),
+                    user("src/a.py:f2", false),
+                    user("other/b.py:g", true),
+                ],
+            ),
+            (
+                "src/a.py:f2",
+                vec![user("other/b.py:g", true), user("other/b.py:h", true)],
+            ),
+            ("src/a.py:f3", vec![user("other/b.py:h", false)]),
+        ],
+        &["src/c.py:f0"],
+        &all_covered(),
+    );
+    let mut data = reaching(Some("src"), reach);
+    data.a.push(def("other/b.py:h", Some("other/b.py"), 10));
+    data.b.push(def("other/b.py:h", Some("other/b.py"), 10));
+    let description = describe(&data);
+    assert_eq!(
+        description.sentences,
+        [
+            "1 definition (a function, a class or the like) differs, in 1 of 3 files.",
+            "1 was changed.",
+            "All of it is in src.",
+            "3 other definitions use what changed, directly or through others.",
+            "2 more are outside src.",
+        ]
+    );
+    let reach = description.reach.unwrap();
+    assert_eq!((reach.total, reach.elsewhere), (3, 2));
+    // `f2` is listed now, for its two direct users outside `src`.
+    assert_eq!(reach.causes.len(), 2);
 }
 
 #[test]
