@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{SHOP, input, item, placed, shop, sources, whole, with_sources};
+use common::{SHOP, input, item, numbered, one_file, placed, shop, sources, whole, with_sources};
 use sorcerer_leyline_city::{Code, Def, Input, Line, Mark, code_bytes, code_paths, describe};
 
 /// `SHOP` as it is, at `path`.
@@ -246,7 +246,7 @@ fn a_moved_definition_has_one_text() {
 }
 
 #[test]
-fn a_member_s_change_is_not_its_holder_s() {
+fn a_change_inside_a_member_is_not_its_holder_s() {
     let code = code_of(&holder_changed());
     assert_eq!(code.len(), 2);
     assert!(
@@ -263,6 +263,87 @@ fn a_member_s_change_is_not_its_holder_s() {
             (Some(Mark::Kept), Some(4), Some(4), "    def open(self):"),
             (Some(Mark::Kept), Some(6), Some(6), ""),
             (Some(Mark::Kept), Some(7), Some(7), "    def close(self):"),
+        ]
+    );
+}
+
+const SHOP_MODE: &str = "import os
+
+class Shop:
+    def open(self, mode):
+        return 1
+
+    def close(self):
+        return 2
+";
+
+#[test]
+fn a_change_to_a_member_s_first_line_is_its_holder_s_too() {
+    // The first line of `Shop.open` is among `Shop`'s own lines, so `Shop`'s entry shows
+    // it changed, and so does `Shop.open`'s.
+    let at_b = vec![
+        placed("shop.py", None, SHOP_MODE, "import os", "return 2"),
+        placed(
+            "shop.py:Shop",
+            Some("shop.py"),
+            SHOP_MODE,
+            "class Shop:",
+            "return 2",
+        ),
+        placed(
+            "shop.py:Shop.open",
+            Some("shop.py:Shop"),
+            SHOP_MODE,
+            "def open(self, mode):",
+            "return 1",
+        ),
+        placed(
+            "shop.py:Shop.close",
+            Some("shop.py:Shop"),
+            SHOP_MODE,
+            "def close(self):",
+            "return 2",
+        ),
+    ];
+    let data = input(
+        plain_shop("shop.py"),
+        at_b,
+        vec![
+            item("shop.py:Shop", "body_changed", None),
+            item("shop.py:Shop.open", "body_changed", None),
+        ],
+    );
+    let data = with_sources(
+        data,
+        sources(&[("shop.py", SHOP)], &[("shop.py", SHOP_MODE)]),
+    );
+    let code = code_of(&data);
+    assert_eq!(
+        rows(&code[0]),
+        [
+            (Some(Mark::Kept), Some(3), Some(3), "class Shop:"),
+            (Some(Mark::Removed), Some(4), None, "    def open(self):"),
+            (
+                Some(Mark::Added),
+                None,
+                Some(4),
+                "    def open(self, mode):"
+            ),
+            (Some(Mark::Kept), Some(6), Some(6), ""),
+            (Some(Mark::Kept), Some(7), Some(7), "    def close(self):"),
+        ]
+    );
+    assert_eq!(
+        rows(&code[1]),
+        [
+            (Some(Mark::Removed), Some(4), None, "    def open(self):"),
+            (
+                Some(Mark::Added),
+                None,
+                Some(4),
+                "    def open(self, mode):"
+            ),
+            (Some(Mark::Kept), Some(5), Some(5), "        return 1"),
         ]
     );
 }
@@ -323,16 +404,6 @@ fn carriage_returns_and_a_missing_last_line_feed_are_kept() {
     );
     let joined = texts(&code[0].lines.iter().collect::<Vec<_>>());
     assert_eq!(joined + "\n", text);
-}
-
-/// A file `a.txt` whose text is `text` at `B`, its module added.
-fn one_file(text: &str) -> Input {
-    let data = input(
-        vec![],
-        vec![whole("a.txt", text)],
-        vec![item("a.txt", "added", None)],
-    );
-    with_sources(data, sources(&[], &[("a.txt", text)]))
 }
 
 #[test]
@@ -562,21 +633,6 @@ fn bytes_outside_the_file_are_the_caller_s_fault() {
     describe(&data);
 }
 
-/// `count` lines, `line 0` to `line {count - 1}`, each ended by a line feed.
-fn numbered(count: usize) -> String {
-    (0..count).map(|i| format!("line {i}\n")).collect()
-}
-
-/// `numbered(count)` with each line whose index is in `changed` written otherwise.
-fn numbered_with(count: usize, changed: &[usize]) -> String {
-    (0..count)
-        .map(|i| match changed.contains(&i) {
-            true => format!("changed {i}\n"),
-            false => format!("line {i}\n"),
-        })
-        .collect()
-}
-
 /// Whether the line at `index` lies inside one of `folds`.
 fn folded(folds: &[[u32; 2]], index: usize) -> bool {
     folds
@@ -586,25 +642,25 @@ fn folded(folds: &[[u32; 2]], index: usize) -> bool {
 
 #[test]
 fn sixty_lines_are_not_folded() {
-    let code = code_of(&one_file(&numbered(60)));
+    let code = code_of(&one_file(&numbered(60, &[])));
     assert_eq!(code[0].lines.len(), 60);
     assert_eq!(code[0].folds, Vec::<[u32; 2]>::new());
 }
 
 #[test]
 fn a_long_text_keeps_its_head_and_tail() {
-    let code = code_of(&one_file(&numbered(61)));
+    let code = code_of(&one_file(&numbered(61, &[])));
     assert_eq!(code[0].lines.len(), 61);
     assert_eq!(code[0].folds, [[40, 51]]);
 
-    let code = code_of(&one_file(&numbered(200)));
+    let code = code_of(&one_file(&numbered(200, &[])));
     assert_eq!(code[0].lines.len(), 200);
     assert_eq!(code[0].folds, [[40, 190]]);
 }
 
 #[test]
 fn a_long_comparison_folds_only_kept_runs() {
-    let code = code_of(&two_texts(&numbered(100), &numbered_with(100, &[50])));
+    let code = code_of(&two_texts(&numbered(100, &[]), &numbered(100, &[50])));
     let entry = &code[0];
     // Kept 0 to 49, line 50 removed at 50 and added at 51, kept 52 to 100.
     assert_eq!(entry.lines.len(), 101);
@@ -630,7 +686,7 @@ fn a_long_comparison_folds_only_kept_runs() {
 
 #[test]
 fn a_short_kept_run_is_not_folded() {
-    let code = code_of(&two_texts(&numbered(100), &numbered_with(100, &[40, 51])));
+    let code = code_of(&two_texts(&numbered(100, &[]), &numbered(100, &[40, 51])));
     let entry = &code[0];
     // Line 40 removed at 40 and added at 41; lines 41 to 50 kept at 42 to 51; line 51
     // removed at 52 and added at 53. Of the 10 kept between them, 42 to 44 and 49 to 51
@@ -646,8 +702,22 @@ fn a_short_kept_run_is_not_folded() {
 }
 
 #[test]
+fn a_run_of_exactly_five_kept_lines_is_folded() {
+    let code = code_of(&two_texts(&numbered(100, &[]), &numbered(100, &[40, 52])));
+    let entry = &code[0];
+    // Line 40 removed at 40 and added at 41; lines 41 to 51 kept at 42 to 52; line 52
+    // removed at 53 and added at 54. Of the 11 kept between them, 42 to 44 and 50 to 52
+    // are near a change, and the 5 left, 45 to 49, are a fold.
+    assert_eq!(entry.lines.len(), 102);
+    assert_eq!(entry.lines[41].mark, Some(Mark::Added));
+    assert_eq!(entry.lines[53].mark, Some(Mark::Removed));
+    assert!((42..53).all(|i| entry.lines[i].mark == Some(Mark::Kept)));
+    assert_eq!(entry.folds, [[3, 37], [45, 50], [58, 102]]);
+}
+
+#[test]
 fn a_long_comparison_with_nothing_changed_folds_as_one_text() {
-    let code = code_of(&two_texts(&numbered(61), &numbered(61)));
+    let code = code_of(&two_texts(&numbered(61, &[]), &numbered(61, &[])));
     assert_eq!(code[0].lines.len(), 61);
     assert!(
         code[0]
@@ -657,7 +727,7 @@ fn a_long_comparison_with_nothing_changed_folds_as_one_text() {
     );
     assert_eq!(code[0].folds, [[40, 51]]);
 
-    let code = code_of(&two_texts(&numbered(200), &numbered(200)));
+    let code = code_of(&two_texts(&numbered(200, &[]), &numbered(200, &[])));
     assert_eq!(code[0].folds, [[40, 190]]);
 }
 

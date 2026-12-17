@@ -3,9 +3,8 @@
 
 mod common;
 
-use common::{def, fixtures, input, item, module};
+use common::{def, empty_sources, fixtures, input, item, module, user};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
-use std::collections::BTreeMap;
 
 use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, Sources, User, describe};
 
@@ -179,14 +178,13 @@ fn the_keys_in_their_order() {
     assert_eq!(value["blocks"][0]["language"], "py");
     assert!(value["blocks"][0]["reach"].is_null());
     assert_eq!(value["size"].as_array().unwrap().len(), 2);
+}
 
+#[test]
+fn code_comes_straight_after_changes() {
     // With the files' bytes, the code comes straight after the changes.
     let mut data = two_commits();
-    let empty = || BTreeMap::from([("src/a.py".to_string(), Vec::new())]);
-    data.sources = Some(Sources {
-        a: empty(),
-        b: empty(),
-    });
+    data.sources = Some(empty_sources(&["src/a.py"]));
     let (text, _) = written(&data);
     let all = keys(&text);
     let at = all.iter().position(|key| key == "changes").unwrap();
@@ -203,7 +201,7 @@ fn the_folder_adds_its_three_keys() {
         broken: vec![],
     });
     // The code is carried, as the command carries it unless told not to.
-    data.sources = Some(empty_sources());
+    data.sources = Some(empty_sources(&["src/a.py"]));
     let (text, value) = written(&data);
     let all = keys(&text);
     assert_eq!(all[all.len() - 4..], ["reach", "base", "held", "broken"]);
@@ -665,13 +663,6 @@ fn reach_of(
     reach_of_users(&causes, unattributed, languages)
 }
 
-fn user(address: &str, direct: bool) -> User {
-    User {
-        address: address.to_string(),
-        direct,
-    }
-}
-
 fn reach_of_users(
     causes: &[(&str, Vec<User>)],
     unattributed: &[&str],
@@ -797,7 +788,7 @@ fn a_cause_with_nothing_kept_is_left_out() {
     assert_eq!(reach["elsewhere"], 1);
 }
 
-/// The cause of `reach`'s first listed cause, as written.
+/// The first listed cause of the description of `data`, as written.
 fn first_cause(data: &Input) -> serde_json::Value {
     written(data).1["reach"]["causes"][0].clone()
 }
@@ -1222,15 +1213,6 @@ fn no_reach_one_note() {
 
 const NO_CODE: &str = "The code was left out (--no-code).";
 
-/// `src/a.py`, as `two_commits` and `reaching` hold it, with no bytes at either end.
-fn empty_sources() -> Sources {
-    let empty = || BTreeMap::from([("src/a.py".to_string(), Vec::new())]);
-    Sources {
-        a: empty(),
-        b: empty(),
-    }
-}
-
 #[test]
 fn the_note_of_code_left_out() {
     // Without a reach: after the note of the reach.
@@ -1250,13 +1232,13 @@ fn the_note_of_code_left_out() {
     assert_eq!(notes_of(quiet()), [NO_CODE]);
     // With the files' bytes there is none, reach or not.
     let mut data = two_commits();
-    data.sources = Some(empty_sources());
+    data.sources = Some(empty_sources(&["src/a.py"]));
     assert!(!describe(&data).notes.iter().any(|n| n == NO_CODE));
     let mut data = reaching(None, quiet());
-    data.sources = Some(empty_sources());
+    data.sources = Some(empty_sources(&["src/a.py"]));
     assert!(describe(&data).notes.is_empty());
     let mut data = reaching(None, a_reach_of_three_notes());
-    data.sources = Some(empty_sources());
+    data.sources = Some(empty_sources(&["src/a.py"]));
     assert_eq!(describe(&data).notes.len(), 3);
 }
 
@@ -1325,7 +1307,7 @@ fn nothing_to_say_no_note() {
     );
     reach.cannot_speak_for = strings(&["src/a.py:f0", "src/a.py:f1"]);
     let mut data = reaching(None, reach);
-    data.sources = Some(empty_sources());
+    data.sources = Some(empty_sources(&["src/a.py"]));
     let described = describe(&data);
     let kept = described.reach.as_ref().unwrap();
     assert_eq!(kept.not_known.len(), 3);

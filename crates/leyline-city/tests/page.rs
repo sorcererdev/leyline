@@ -303,3 +303,45 @@ fn the_list_s_minimum_counts_its_padding() {
         "the rule of the list: {scroll}"
     );
 }
+
+#[test]
+fn the_number_and_the_sign_stay_in_view() {
+    let text = template();
+    // The number and the sign stay at the left edge, on the surface, while the text
+    // scrolls under them; the number column is as wide as the entry's largest number.
+    let no = rule(&text, "#code .no {");
+    for part in [
+        "position: sticky",
+        "left: 0",
+        "background: var(--surface)",
+        "width: var(--no-width)",
+    ] {
+        assert!(no.contains(part), "the rule of the number: {no}");
+    }
+    let sign = rule(&text, "#code .sign {");
+    for part in [
+        "position: sticky",
+        "left: var(--no-width)",
+        "background: var(--surface)",
+    ] {
+        assert!(sign.contains(part), "the rule of the sign: {sign}");
+    }
+    let code = rule(&text, "#code {");
+    assert!(
+        code.contains("--no-width: calc(max(4, var(--digits, 4)) * 1ch + 1ch + 7px)"),
+        "the rule of the code: {code}"
+    );
+    // The marks of added and removed lines are on the number, which stays.
+    let row = rule(&text, "#code .row {");
+    assert!(!row.contains("border-left"), "the rule of a row: {row}");
+    let added = rule(&text, "#code .row.added .no {");
+    assert!(
+        added.contains("border-left-color: var(--added)"),
+        "the rule of an added number: {added}"
+    );
+    let removed = rule(&text, "#code .row.removed .no {");
+    assert!(
+        removed.contains("border-left: 3px dashed var(--ink)"),
+        "the rule of a removed number: {removed}"
+    );
+}

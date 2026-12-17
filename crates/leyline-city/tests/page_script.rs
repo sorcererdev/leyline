@@ -7,9 +7,12 @@ mod common;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use common::{SHOP, def, input, item, module, placed, shop, sources, whole, with_sources};
+use common::{
+    SHOP, def, empty_sources, input, item, module, numbered, one_file, placed, shop, sources, user,
+    whole, with_sources,
+};
 use serde_json::Value;
-use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, Sources, User, describe, page};
+use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, User, describe, page};
 
 const HARNESS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/page_script.js");
 
@@ -284,6 +287,19 @@ fn rows_of(entry: &Value, open: bool) -> (Vec<Value>, Vec<String>) {
     (rows, classes)
 }
 
+/// How many digits the largest number of `entry` shown has (`b`, else `a`), as the page
+/// sets it on the code's box.
+fn digits_of(entry: &Value) -> String {
+    let most = entry["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["b"].as_u64().or(line["a"].as_u64()).unwrap())
+        .max()
+        .unwrap_or(0);
+    most.to_string().len().to_string()
+}
+
 /// Each present thing with an item shows the code of its item, its folds closed; one
 /// without shows the label of call 7; a description with no code shows neither. A fold
 /// clicked opens every fold of its definition, and they are closed when it is chosen again.
@@ -305,6 +321,7 @@ fn check_code(label: &str, report: &Value, d: &Value) {
                 // Code of four rows or more may shrink to its floor; shorter code never does.
                 let long = s["code"].as_array().unwrap().len() >= 4;
                 assert_eq!(s["code_long"], long, "{label}: {s}");
+                assert_eq!(s["code_digits"], digits_of(entry), "{label}: {s}");
             }
             (Some(_), None) => {
                 assert!(s["code"].is_null(), "{label}: {s}");
@@ -366,6 +383,7 @@ fn check_users(label: &str, report: &Value, d: &Value) {
         assert_eq!(s["users_title"], title, "{label}: {s}");
         let count = match elsewhere {
             0 => Value::Null,
+            1 => Value::from("1 more is not drawn"),
             n => Value::from(format!("{n} more are not drawn")),
         };
         assert_eq!(s["users_elsewhere"], count, "{label}: {s}");
@@ -395,6 +413,10 @@ fn check_users(label: &str, report: &Value, d: &Value) {
     );
     assert_eq!(users["to_user"]["back"], way_back, "{label}: {users}");
     assert_eq!(users["to_user"]["ids"][0], "back", "{label}: {users}");
+    // The focus goes where the choice leads: to the way back, then to the first user.
+    assert_eq!(users["to_user"]["focus"], "#back", "{label}: {users}");
+    let first_user = format!("button.user {}", first["direct"][0].as_str().unwrap());
+    assert_eq!(users["back"]["focus"], first_user, "{label}: {users}");
     assert_eq!(
         users["back"]["selected"], first["cause"],
         "{label}: {users}"
@@ -906,15 +928,7 @@ fn no_notes_no_heading() {
         inputs_changed: Vec::new(),
     });
     // The files' bytes, so that the code is not left out.
-    let empty = || {
-        ["src/a.py", "other/b.hs"]
-            .map(|path| (path.to_string(), Vec::new()))
-            .into()
-    };
-    data.sources = Some(Sources {
-        a: empty(),
-        b: empty(),
-    });
+    data.sources = Some(empty_sources(&["src/a.py", "other/b.hs"]));
     let description = describe(&data);
     assert!(description.notes.is_empty(), "the fixture is as meant");
     let report = run("no notes", &page(&description));
@@ -983,27 +997,6 @@ fn selected<'a>(report: &'a Value, address: &str) -> &'a Value {
         .iter()
         .find(|s| s["address"] == address)
         .unwrap_or_else(|| panic!("{address} was not selected: {}", report["select"]))
-}
-
-/// A file `a.txt` whose text is `text` at `B`, its module added.
-fn one_file(text: &str) -> Input {
-    let data = input(
-        vec![],
-        vec![whole("a.txt", text)],
-        vec![item("a.txt", "added", None)],
-    );
-    with_sources(data, sources(&[], &[("a.txt", text)]))
-}
-
-/// `count` lines, `line 0` to `line {count - 1}`, each ended by a line feed; a line whose
-/// index is in `changed` is written otherwise.
-fn numbered(count: usize, changed: &[usize]) -> String {
-    (0..count)
-        .map(|i| match changed.contains(&i) {
-            true => format!("changed {i}\n"),
-            false => format!("line {i}\n"),
-        })
-        .collect()
 }
 
 #[test]
@@ -1122,13 +1115,6 @@ fn no_code_no_label() {
         assert!(report["unfold"].is_null(), "{label}");
     }
     assert!(chosen > 0, "no thing was chosen");
-}
-
-fn user(address: &str, direct: bool) -> User {
-    User {
-        address: address.to_string(),
-        direct,
-    }
 }
 
 /// `src/a.py` with `f0` to `f3`, `src/c.py` with `f0` and `f1`, and `other/b.py` with `g`
@@ -1258,7 +1244,9 @@ fn to_a_user_and_back() {
     assert_eq!(to_user["middle"], "src/c.py:f1", "{users}");
     assert_eq!(to_user["back"], "back to src/a.py:f0", "{users}");
     assert_eq!(to_user["ids"][0], "back", "{users}");
+    assert_eq!(to_user["focus"], "#back", "{users}");
     let back = &users["back"];
+    assert_eq!(back["focus"], "button.user src/c.py:f1", "{users}");
     assert_eq!(back["selected"], "src/a.py:f0", "{users}");
     assert_eq!(back["middle"], "src/a.py:f0", "{users}");
     assert!(back["back"].is_null(), "{users}");
@@ -1350,4 +1338,57 @@ fn an_outline_shows_the_code_of_its_item() {
         assert_eq!(outline["code"], rows, "{outline}");
     }
     check("outlines", &data);
+}
+
+#[test]
+fn one_user_not_drawn_is_singular() {
+    if !node_available() {
+        return;
+    }
+    let mut data = direct_users();
+    // `f1` is used directly by `g` alone, which is not drawn.
+    let reach = data.reach.as_mut().unwrap();
+    reach.causes[1].1 = vec![user("other/b.py:g", true)];
+    let report = report_on("one user not drawn", &data);
+    let one = selected(&report, "src/a.py:f1");
+    assert_eq!(one["users_elsewhere"], "1 more is not drawn", "{one}");
+    let two = selected(&report, "src/a.py:f0");
+    assert_eq!(two["users_elsewhere"], "2 more are not drawn", "{two}");
+    check("one user not drawn", &data);
+}
+
+#[test]
+fn the_numbers_take_the_width_of_the_largest() {
+    if !node_available() {
+        return;
+    }
+    // `f` at line 100 at `A` and at line 9999 at `B`: its rows show 9999, 101 and 10000.
+    let body = |n: u32| format!("def f():\n    return {n}\n");
+    let a = format!("{}{}", "\n".repeat(99), body(1));
+    let b = format!("{}{}", "\n".repeat(9_998), body(7));
+    let data = input(
+        vec![
+            whole("x.py", &a),
+            placed("x.py:f", Some("x.py"), &a, "def f():", "return 1"),
+        ],
+        vec![
+            whole("x.py", &b),
+            placed("x.py:f", Some("x.py"), &b, "def f():", "return 7"),
+        ],
+        vec![item("x.py:f", "body_changed", None)],
+    );
+    let data = with_sources(data, sources(&[("x.py", &a)], &[("x.py", &b)]));
+    let report = report_on("numbers of three and five digits", &data);
+    let f = selected(&report, "x.py:f");
+    assert_eq!(
+        f["code"],
+        serde_json::json!([
+            ["9999", "", "def f():"],
+            ["101", "-", "    return 1"],
+            ["10000", "+", "    return 7"]
+        ]),
+        "{f}"
+    );
+    assert_eq!(f["code_digits"], "5", "{f}");
+    check("numbers of three and five digits", &data);
 }

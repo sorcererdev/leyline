@@ -306,6 +306,22 @@ function makeContext(canvas) {
   return { ctx: ctx, counts: counts, texts: texts };
 }
 
+/**
+ * An inline style: what the script sets on it as a property is kept as it is, and a
+ * custom property is set and read with `setProperty` and `getPropertyValue`.
+ */
+function inlineStyle() {
+  const style = {};
+  Object.defineProperties(style, {
+    setProperty: { value: function (name, value) { style[String(name)] = String(value); } },
+    getPropertyValue: {
+      value: function (name) { return has(style, String(name)) ? style[String(name)] : ""; }
+    },
+    removeProperty: { value: function (name) { delete style[String(name)]; } }
+  });
+  return style;
+}
+
 function textNode(data) {
   return { nodeType: 3, data: String(data), parentNode: null, get textContent() { return this.data; } };
 }
@@ -335,7 +351,7 @@ class Element {
     this.hidden = false;
     this.type = "";
     // The inline style: what the script sets on it, kept and read back.
-    this.style = {};
+    this.style = inlineStyle();
     const self = this;
     if (attrs) {
       attrs.forEach(function (v, k) { self.setAttribute(k, v); });
@@ -700,9 +716,19 @@ function atMiddle() {
   settle();
   return name;
 }
-/** What is selected, what is at the middle of the view, and the back button's text. */
+/**
+ * What has the keyboard's focus: `#id` for an element with an id, else its tag, its
+ * classes and its text; null for nothing.
+ */
+function focusName() {
+  if (!focused) { return null; }
+  if (focused.id) { return "#" + focused.id; }
+  return focused.localName + "." + focused.className + " " + focused.textContent;
+}
+/** What has the focus, what is selected, what is at the middle and the back button's text. */
 function afterChoice() {
   return {
+    focus: focusName(),
     selected: plain(hook().selected()),
     middle: atMiddle(),
     back: selectionPart("back"),
@@ -807,6 +833,7 @@ const steps = [
         code_classes: codeClasses(),
         no_code: noCode(),
         code_long: codeElement() ? codeElement().classList.contains("long") : null,
+        code_digits: codeElement() ? codeElement().style.getPropertyValue("--digits") : null,
         users_title: selectionPart("users-title"),
         users: usersShown(),
         users_elsewhere: selectionPart("users-elsewhere")
@@ -938,11 +965,14 @@ const steps = [
     const record = { cause: cause.cause, list: usersShown(), ids: selectionIds() };
     report.users = record;
     if (userButtons().length === 0) { return; }
-    dispatch(userButtons()[0], makeEvent("click", { button: 0 }));
+    // A click gives the button clicked the focus, as a browser does.
+    focused = userButtons()[0];
+    dispatch(focused, makeEvent("click", { button: 0 }));
     settle();
     record.to_user = afterChoice();
     const back = descendant(byIdOrThrow("selection"), "back");
     if (back) {
+      focused = back;
       dispatch(back, makeEvent("click", { button: 0 }));
       settle();
     }

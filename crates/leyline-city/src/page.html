@@ -138,6 +138,7 @@ ul.plain li { margin: 0 0 4px; }
    of fewer than four rows keeps its whole height and never shrinks. */
 #code {
   flex: 0 0 auto; max-height: 50vh; overflow: auto; margin-top: 8px;
+  --no-width: calc(max(4, var(--digits, 4)) * 1ch + 1ch + 7px);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 12px; line-height: 1.5;
   border: 1px solid var(--plain); border-radius: 4px;
@@ -145,19 +146,26 @@ ul.plain li { margin: 0 0 4px; }
 /* Code of four rows or more (the script marks it `long`) may shrink, but keeps four
    rows' height (6em at 1.5) however short the window; the selection scrolls below that. */
 #code.long { flex-shrink: 1; min-height: 6em; }
-#code .row {
-  display: flex; width: max-content; min-width: 100%; box-sizing: border-box;
-  border-left: 3px solid transparent;
-}
+#code .row { display: flex; width: max-content; min-width: 100%; box-sizing: border-box; }
+/* The number and the sign of a row stay at the left edge, on the surface, while the text
+   scrolls under them; the number carries the mark of an added or a removed line. The
+   number column is as wide as the entry's largest number (the script sets `--digits`, the
+   count of its digits, once when the box is filled), so that every row's text starts at
+   the same column. */
 #code .no {
-  flex: none; min-width: 4ch; padding: 0 1ch 0 4px;
-  text-align: right; color: var(--ink2); user-select: none;
+  position: sticky; left: 0;
+  flex: none; box-sizing: border-box; width: var(--no-width); padding: 0 1ch 0 4px;
+  border-left: 3px solid transparent;
+  text-align: right; color: var(--ink2); background: var(--surface); user-select: none;
 }
-#code .sign { flex: none; width: 2ch; text-align: center; user-select: none; }
+#code .sign {
+  position: sticky; left: var(--no-width);
+  flex: none; width: 2ch; text-align: center; background: var(--surface); user-select: none;
+}
 #code .text { flex: none; white-space: pre; padding-right: 12px; }
-#code .row.added { border-left-color: var(--added); }
+#code .row.added .no { border-left-color: var(--added); }
 #code .row.added .sign { color: var(--added); font-weight: 600; }
-#code .row.removed { border-left: 3px dashed var(--ink); }
+#code .row.removed .no { border-left: 3px dashed var(--ink); }
 #code .row.removed .text { color: var(--ink2); }
 #code .fold {
   display: block; position: sticky; left: 0; width: 100%; padding: 1px 8px;
@@ -992,13 +1000,24 @@ ul.plain li { margin: 0 0 4px; }
     el("span", "text", line.text, row);
     return row;
   }
+  /** How many digits the largest number of `lines` shown has (at `B`, else at `A`). */
+  function digits(lines) {
+    var most = 0;
+    lines.forEach(function (line) {
+      var n = present(line.b) ? line.b : (present(line.a) ? line.a : 0);
+      if (n > most) { most = n; }
+    });
+    return String(most).length;
+  }
   /**
    * The rows of `entry` in `box`: every line when `open`, else each fold as one button
-   * that, chosen, opens every fold of the entry (call 9).
+   * that, chosen, opens every fold of the entry (call 9). The number column takes the
+   * width of the entry's largest number, folded or not.
    */
   function fillCode(box, entry, open) {
     while (box.firstChild) { box.removeChild(box.firstChild); }
     var lines = entry.lines || [];
+    box.style.setProperty("--digits", String(digits(lines)));
     var folds = open ? [] : (entry.folds || []);
     var part = document.createDocumentFragment();
     var f = 0;
@@ -1037,12 +1056,19 @@ ul.plain li { margin: 0 0 4px; }
     fillCode(box, code[entry], false);
   }
 
-  /** Chooses the present thing at `address`, a direct user of `cause`, and brings it to the middle. */
+  /** The way back shown, and the first user of the cause shown; null when none is. */
+  var backEl = null;
+  var firstUserEl = null;
+  /**
+   * Chooses the present thing at `address`, a direct user of `cause`, and brings it to the
+   * middle. The button clicked is gone with the list: the way back takes the focus.
+   */
   function toUser(address, cause) {
     var t = presentAt.get(address);
     if (!t) { return; }
     choose(t, "user", cause);
     bringToMiddle(t);
+    if (backEl) { backEl.focus(); }
   }
   /** The way back to the cause the selection's user was chosen from, when there is one. */
   function showBack() {
@@ -1054,7 +1080,13 @@ ul.plain li { margin: 0 0 4px; }
     back.addEventListener("click", function () {
       choose(cause, "back");
       bringToMiddle(cause);
+      // The way back is gone with the focus it held: the cause's first user takes it, or
+      // the selection when the cause shows none.
+      if (firstUserEl) { firstUserEl.focus(); return; }
+      selectionEl.tabIndex = -1;
+      selectionEl.focus();
     });
+    backEl = back;
   }
   /**
    * For a present cause, the users of call 7: those that use it themselves and are drawn,
@@ -1074,16 +1106,20 @@ ul.plain li { margin: 0 0 4px; }
         var b = el("button", "user", address, el("li", null, null, list));
         b.type = "button";
         b.addEventListener("click", function () { toUser(address, t); });
+        if (!firstUserEl) { firstUserEl = b; }
       });
     }
     if (elsewhere > 0) {
-      el("span", "line second", elsewhere + " more are not drawn", selectionEl).id = "users-elsewhere";
+      var more = elsewhere === 1 ? " more is not drawn" : " more are not drawn";
+      el("span", "line second", elsewhere + more, selectionEl).id = "users-elsewhere";
     }
   }
 
   var selectionEl = document.getElementById("selection");
   function showSelection() {
     while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
+    backEl = null;
+    firstUserEl = null;
     if (selected === null) { selectionEl.hidden = true; return; }
     selectionEl.hidden = false;
     showBack();

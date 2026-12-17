@@ -1456,6 +1456,13 @@ know. Every coordinate and every count is a whole number.
   "changes": [
     {"address": "src/a.py:f", "from": null, "kind": "function", "change": "body_changed", "guess": null}
   ],
+  "code": [
+    {"lines": [
+      {"mark": "kept", "a": 4, "b": 4, "text": "def f(total):"},
+      {"mark": "removed", "a": 5, "text": "    return total"},
+      {"mark": "added", "b": 5, "text": "    return total + 1"}
+    ], "folds": []}
+  ],
   "size": [640, 480],
   "districts": [
     {"path": "", "at": [0, 0, 640, 480], "files": 212, "definitions": 3050, "changes": 9}
@@ -1661,7 +1668,11 @@ when they have no value.
   `"mark": "removed"` and `a`; an added line `"mark": "added"` and `b`. Where lines were
   replaced, the removed come before the added. The lines with `b` are the own lines at
   `B`, in order; the lines with `a`, those at `A`. The same two texts are always compared
-  the same way.
+  the same way. The comparison is bounded: the lines the two ends begin with in common
+  are set aside, then those they end with in common among the lines left; when the lines
+  left at the two ends are more than 20,000 together, they are not compared line by
+  line: the lines in common at the head are kept, every line left at `A` is removed and
+  every line left at `B` added, and the lines in common at the tail are kept.
 - `folds`: the runs of `lines` the page shows as one line each, every other line shown
   as it is. A fold is `[first, after]`: the index in `lines` of its first line and the
   index after its last. The folds are in order and none touches another; `lines` still
