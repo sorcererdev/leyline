@@ -470,6 +470,30 @@ the engine's code did not change.
   listed in the outcome.
 - The result: `docs/plans/2026-12-17-city-page-polish-outcome.md`.
 
+## After reading code in the city, part A, 17 December 2026
+
+- **The page shows the code of what changed.** The engine cuts each changed definition's
+  text from the file at its revision, compares the two ends line by line, and says what
+  to fold; the page draws what it is given and compares nothing.
+- **The code travels with the page unless told otherwise.** `--no-code` leaves it out,
+  and the page says so. `--code-limit` is the most code a page may carry (2,000,000
+  bytes by default); past it the command fails.
+- **A definition that holds others shows its own lines,** with each member cut after its
+  first line. Two things follow that the owner has yet to judge: a member with a
+  decorator or an attribute is stood for by that line and not by its name, and a change
+  to a member's first line is marked in its holder too.
+- **With a reach, a cause lists who uses it directly,** and the page goes there and back.
+- **The comparison is bounded** at 20,000 lines left after the common head and tail.
+- **Measured:** on httpx the code is 201,527 bytes for 267 items, on this repository
+  over 30 commits 759,799 bytes for 898, on Django between two tags 130,928 bytes for
+  142; about one entry in thirteen is folded. On Django the code adds 2.5% to the page
+  and nothing measurable to the first draw.
+- **Left open on the page:** scrolled far sideways, a line shorter than the window loses
+  its number.
+- **For the owner to confirm:** the plan's nine calls and the build's thirteen rulings,
+  listed in the outcome.
+- The result: `docs/plans/2026-12-17-reading-code-in-the-city-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
