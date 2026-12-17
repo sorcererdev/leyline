@@ -258,6 +258,8 @@ class DOMMatrix {
 
 function makeContext(canvas) {
   const counts = { total: 0 };
+  // The text of each `fillText`, in order.
+  const texts = [];
   const ctx = { canvas: canvas };
   Object.keys(CONTEXT_PROPERTIES).forEach(function (k) { ctx[k] = CONTEXT_PROPERTIES[k]; });
   function gradient() { return { addColorStop: function () {} }; }
@@ -294,11 +296,12 @@ function makeContext(canvas) {
   CONTEXT_METHODS.forEach(function (name) {
     ctx[name] = function () {
       counts.total++;
+      if (name === "fillText") { texts.push(String(arguments[0])); }
       counts[name] = (counts[name] || 0) + 1;
       return has(answers, name) ? answers[name].apply(null, arguments) : undefined;
     };
   });
-  return { ctx: ctx, counts: counts };
+  return { ctx: ctx, counts: counts, texts: texts };
 }
 
 function textNode(data) {
@@ -329,6 +332,8 @@ class Element {
     this.__listeners = listeners();
     this.hidden = false;
     this.type = "";
+    // The inline style: what the script sets on it, kept and read back.
+    this.style = {};
     const self = this;
     if (attrs) {
       attrs.forEach(function (v, k) { self.setAttribute(k, v); });
@@ -449,6 +454,8 @@ class Canvas extends Element {
   }
   /** How many calls its context has had. */
   get __calls() { return this.__context ? this.__context.counts.total : 0; }
+  /** The texts its context has been given to fill, in order. */
+  get __texts() { return this.__context ? this.__context.texts : []; }
 }
 
 function element(tag, attrs) {
@@ -601,6 +608,10 @@ function pointer(type, x, y, buttons) {
   });
 }
 function level() { return hook().drawn().level; }
+/** The texts the canvas was given to fill since there were `from` of them. */
+function textsSince(from) { return canvas ? canvas.__texts.slice(from) : []; }
+/** Whether the element `id` is hidden, and its text. */
+function shown(id) { return { hidden: byIdOrThrow(id).hidden, text: text(id) }; }
 
 const report = { ok: false, error: null };
 const canvas = byId.get("canvas") || null;
@@ -644,14 +655,16 @@ const steps = [
     let n = 0;
     do {
       if (++n > 200) { throw new Error("200 clicks of zoom-out did not reach blocks"); }
+      const from = canvas ? canvas.__texts.length : 0;
       click("zoom-out");
-      levels.push({ click: "zoom-out", drawn: plain(hook().drawn()) });
+      levels.push({ click: "zoom-out", drawn: plain(hook().drawn()), texts: textsSince(from) });
     } while (level() !== "blocks");
     n = 0;
     while (level() !== "definition names") {
       if (++n > 200) { throw new Error("200 clicks of zoom-in did not reach definition names"); }
+      const from = canvas ? canvas.__texts.length : 0;
       click("zoom-in");
-      levels.push({ click: "zoom-in", drawn: plain(hook().drawn()) });
+      levels.push({ click: "zoom-in", drawn: plain(hook().drawn()), texts: textsSince(from) });
     }
     click("fit");
     report.levels.after_fit = plain(hook().drawn());
@@ -718,6 +731,13 @@ const steps = [
       dispatch(canvas, pointer("pointerup", m.x, m.y, 0));
       settle();
       record.map_click = plain(hook().selected());
+      // A move with no button at the same point, then the pointer leaving the canvas.
+      dispatch(canvas, pointer("pointermove", m.x, m.y, 0));
+      settle();
+      record.hover = shown("hover");
+      dispatch(canvas, pointer("pointerleave", m.x, m.y, 0));
+      settle();
+      record.hover_hidden_after_leave = byIdOrThrow("hover").hidden;
       clicks.push(record);
     });
   }],

@@ -188,3 +188,15 @@ fn the_page_says_every_kind_in_words() {
         );
     }
 }
+
+#[test]
+fn the_label_is_text() {
+    let text = template();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the page lacks {what}"))
+    };
+    let hover = at("id=\"hover\"");
+    assert!(at("id=\"map\"") < hover, "the label is before the map");
+    assert!(hover < at("id=\"panel\""), "the label is outside the map");
+}

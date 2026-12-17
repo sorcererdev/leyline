@@ -56,6 +56,14 @@ body {
   border: 1px solid var(--plain); border-radius: 4px; cursor: pointer;
 }
 #controls button:hover { background: var(--ground); }
+#hover {
+  position: absolute; left: 0; top: 0; max-width: 60%; padding: 3px 7px;
+  pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px;
+  color: var(--ink); background: var(--surface);
+  border: 1px solid var(--plain); border-radius: 4px;
+}
+#hover[hidden] { display: none; }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 #panel {
   flex: 0 0 360px; width: 360px; height: 100%;
@@ -129,6 +137,7 @@ ul.plain li { margin: 0 0 4px; }
 <button type="button" id="zoom-out" aria-label="zoom out">−</button>
 <button type="button" id="fit">fit</button>
 </div>
+<div id="hover" hidden></div>
 </div>
 <aside id="panel">
 <header id="head">
@@ -738,16 +747,16 @@ ul.plain li { margin: 0 0 4px; }
   /**
    * Draws `whole`, shortened to fit `room` pixels from `x` (centred in it when `centre`),
    * its top at `y`, if it meets no label kept before; keeps its box when `keep`. A `halo`
-   * is a stroke of ground behind it.
+   * is a stroke of ground behind it. Says whether it drew.
    */
   function label(whole, x, y, room, px, weight, colour, halo, keep, centre) {
     ctx.font = font(px, weight);
     var text = shortened(whole, room);
-    if (text === null) { return; }
+    if (text === null) { return false; }
     var w = ctx.measureText(text).width;
     if (centre) { x += (room - w) / 2; }
     var box = { x: x - 2, y: y - 1, w: w + 4, h: px + 2 };
-    if (meets(box)) { return; }
+    if (meets(box)) { return false; }
     if (keep) { labels.push(box); }
     if (halo) {
       ctx.lineWidth = 3;
@@ -757,6 +766,7 @@ ul.plain li { margin: 0 0 4px; }
     }
     ctx.fillStyle = colour;
     ctx.fillText(text, x, y);
+    return true;
   }
   function districtLabel(d) {
     if (d.path === "") { return; }
@@ -771,10 +781,18 @@ ul.plain li { margin: 0 0 4px; }
       label(lastPart(d.path), r.x + 4, r.y + 3, r.w - 8, px, "600", C.ink2, C.surface, true);
     }
   }
+  /**
+   * A block's name at its top left; when a label kept before is there (a district's name
+   * over its top, say), once more a line lower, if the block still holds 15 pixels below.
+   */
   function blockLabel(t) {
     var r = screenRect(t.x, t.y, t.w, t.h);
     if (r.h < 15) { return; }
-    label(t.name, r.x + 3, r.y + 2, r.w - 6, 11, "500", t.drawn === "present" ? C.ink : C.ink2, C.ground, true);
+    var px = 11, colour = t.drawn === "present" ? C.ink : C.ink2;
+    if (label(t.name, r.x + 3, r.y + 2, r.w - 6, px, "500", colour, C.ground, true)) { return; }
+    var lower = r.y + 2 + px + 2;
+    if (r.y + r.h - lower < 15) { return; }
+    label(t.name, r.x + 3, lower, r.w - 6, px, "500", colour, C.ground, true);
   }
   function buildingLabel(t) {
     var r = screenRect(t.x, t.raised ? t.y - RAISE : t.y, t.w, t.h);
@@ -823,9 +841,7 @@ ul.plain li { margin: 0 0 4px; }
 
     labels = [];
     districts.forEach(districtLabel);
-    if (level >= 2) {
-      seen.forEach(function (i) { if (things[i].block) { blockLabel(things[i]); } });
-    }
+    seen.forEach(function (i) { if (things[i].block) { blockLabel(things[i]); } });
     if (level >= 3) {
       seen.forEach(function (i) { if (!things[i].block) { buildingLabel(things[i]); } });
     }
@@ -1029,6 +1045,26 @@ ul.plain li { margin: 0 0 4px; }
     var box = canvas.getBoundingClientRect();
     return [event.clientX - box.left, event.clientY - box.top];
   }
+
+  // The label at the pointer: the path of the block or the address of the building under
+  // it, set as text, beside the pointer and kept inside the map's box.
+  var hoverEl = document.getElementById("hover");
+  function hideHover() { hoverEl.hidden = true; }
+  function showHover(t, p) {
+    if (!t) { hideHover(); return; }
+    hoverEl.textContent = t.block ? t.source.path : t.address;
+    hoverEl.hidden = false;
+    var map = mapEl.getBoundingClientRect();
+    var own = hoverEl.getBoundingClientRect();
+    var gap = 14, edge = 4;
+    var x = p[0] + gap, y = p[1] + gap;
+    if (x + own.width > map.width - edge) { x = p[0] - gap - own.width; }
+    if (y + own.height > map.height - edge) { y = p[1] - gap - own.height; }
+    x = Math.max(edge, Math.min(x, map.width - edge - own.width));
+    y = Math.max(edge, Math.min(y, map.height - edge - own.height));
+    hoverEl.style.left = Math.round(x) + "px";
+    hoverEl.style.top = Math.round(y) + "px";
+  }
   canvas.addEventListener("pointerdown", function (event) {
     if (event.button !== 0) { return; }
     drag = { x: event.clientX, y: event.clientY, ox: view.ox, oy: view.oy, moved: false };
@@ -1037,12 +1073,15 @@ ul.plain li { margin: 0 0 4px; }
   canvas.addEventListener("pointermove", function (event) {
     if (!drag) {
       var p = local(event);
-      canvas.classList.toggle("over", thingAt(p[0], p[1]) !== null);
+      var under = thingAt(p[0], p[1]);
+      canvas.classList.toggle("over", under !== null);
+      showHover(under, p);
       return;
     }
     var dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (!drag.moved && dx * dx + dy * dy < 16) { return; }
     drag.moved = true;
+    hideHover();
     canvas.classList.add("dragging");
     view.ox = drag.ox + dx;
     view.oy = drag.oy + dy;
@@ -1059,12 +1098,14 @@ ul.plain li { margin: 0 0 4px; }
       choose(thingAt(p[0], p[1]), "map");
     }
   });
+  canvas.addEventListener("pointerleave", hideHover);
   canvas.addEventListener("pointercancel", function () {
     drag = null;
     canvas.classList.remove("dragging");
   });
   canvas.addEventListener("wheel", function (event) {
     event.preventDefault();
+    hideHover();
     var unit = event.deltaMode === 1 ? 0.05 : (event.deltaMode === 2 ? 1 : 0.0015);
     var p = local(event);
     zoomAbout(p[0], p[1], Math.exp(-event.deltaY * unit));

@@ -119,6 +119,66 @@ fn check_notes(label: &str, boot: &Value, d: &Value) {
     assert_eq!(boot["notes_title_hidden"], none, "{label}: {boot}");
 }
 
+/// The part of `path` after its last `/`.
+fn last_part(path: &str) -> &str {
+    path.rsplit('/').next().unwrap()
+}
+
+/// Every name drawn at the far view is a district's or a block's, whole or shortened: a
+/// start of at least three characters followed by the page's ellipsis.
+fn check_far_names(label: &str, levels: &Value, d: &Value) {
+    let names: Vec<&str> = d["districts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(d["blocks"].as_array().unwrap())
+        .map(|t| last_part(t["path"].as_str().unwrap()))
+        .collect();
+    let fits = |text: &str| {
+        names.iter().any(|name| {
+            if text == *name {
+                return true;
+            }
+            text.strip_suffix('\u{2026}').is_some_and(|start| {
+                start.chars().count() >= 3 && name.starts_with(start) && start != *name
+            })
+        })
+    };
+    for entry in levels.as_array().unwrap() {
+        if entry["drawn"]["level"] != "blocks" {
+            continue;
+        }
+        for text in strings(&entry["texts"]) {
+            assert!(fits(&text), "{label}: drawn at the far view: {text:?}");
+        }
+    }
+}
+
+/// After each click on the map, a move to the same point names what the click chose, and
+/// nothing when it chose nothing; leaving the canvas hides the name.
+fn check_hover(label: &str, list: &[Value], d: &Value) {
+    let block_path = |address: &str| {
+        d["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["address"] == address)
+            .map(|b| b["path"].as_str().unwrap().to_string())
+    };
+    for click in list {
+        let hover = &click["hover"];
+        match click["map_click"].as_str() {
+            Some(address) => {
+                assert_eq!(hover["hidden"], false, "{label}: {click}");
+                let expected = block_path(address).unwrap_or_else(|| address.to_string());
+                assert_eq!(hover["text"], expected, "{label}: {click}");
+            }
+            None => assert_eq!(hover["hidden"], true, "{label}: {click}"),
+        }
+        assert_eq!(click["hover_hidden_after_leave"], true, "{label}: {click}");
+    }
+}
+
 /// Runs the page of `input` and checks what it showed against its description.
 fn check(label: &str, input: &Input) {
     let description = describe(input);
@@ -211,6 +271,7 @@ fn check(label: &str, input: &Input) {
     let mut seen = up.clone();
     seen.dedup();
     assert_eq!(seen, [0, 1, 2, 3], "{label}: the levels seen: {up:?}");
+    check_far_names(label, &report["levels"]["levels"], &d);
 
     // 6. Selecting each present thing.
     let reach = &d["reach"];
@@ -301,6 +362,7 @@ fn check(label: &str, input: &Input) {
             "{label}: {click}"
         );
     }
+    check_hover(label, list, &d);
 
     // 9. Escape clears what was selected.
     let escape = &report["escape"];
@@ -487,6 +549,87 @@ fn the_script_reads_a_description_that_tries_to_close_its_element() {
         "an address that tries to close the element",
         &input(defs.clone(), defs, items),
     );
+}
+
+/// One file at `path` of 400 definitions, one of them changed.
+fn one_large_file(path: &str) -> Input {
+    let mut defs = vec![module(path, 1)];
+    for i in 0..400 {
+        defs.push(def(&format!("{path}:f{i}"), Some(path), 10));
+    }
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![item(&format!("{path}:f0"), "body_changed", None)],
+    );
+    data.files = 1;
+    data
+}
+
+/// Some entry of the levels at `blocks` drew every one of `names`, and the page passes `check`.
+fn named_at_the_far_view(label: &str, data: &Input, names: &[&str]) {
+    let report = run(label, &page(&describe(data)));
+    let levels = report["levels"]["levels"].as_array().unwrap();
+    assert!(
+        levels.iter().any(|entry| {
+            let texts = strings(&entry["texts"]);
+            entry["drawn"]["level"] == "blocks"
+                && names.iter().all(|n| texts.iter().any(|t| t == n))
+        }),
+        "{label}: not all of {names:?} at the far view: {}",
+        report["levels"]
+    );
+    check(label, data);
+}
+
+#[test]
+fn a_large_block_is_named_at_the_far_view() {
+    if !node_available() {
+        return;
+    }
+    // In a folder: the folder's name takes the block's first place, so it goes a line lower.
+    named_at_the_far_view(
+        "a large block in a folder",
+        &one_large_file("src/big.py"),
+        &["src", "big.py"],
+    );
+    // At the top level: no folder's name, so the first place.
+    named_at_the_far_view(
+        "a large block at the top",
+        &one_large_file("big.py"),
+        &["big.py"],
+    );
+}
+
+#[test]
+fn no_notes_no_heading() {
+    if !node_available() {
+        return;
+    }
+    let mut data = three_files();
+    for d in &mut data.a {
+        d.language = "py".to_string();
+    }
+    for d in &mut data.b {
+        d.language = "py".to_string();
+    }
+    let mut ok = language("py", "ok", None, &[]);
+    ok.names = Some(40);
+    ok.unresolved = Some(0);
+    data.reach = Some(Reach {
+        basis: "meaning".to_string(),
+        causes: Vec::new(),
+        unattributed: Vec::new(),
+        cannot_speak_for: Vec::new(),
+        languages: vec![ok],
+        inputs_changed: Vec::new(),
+    });
+    let description = describe(&data);
+    assert!(description.notes.is_empty(), "the fixture is as meant");
+    let report = run("no notes", &page(&description));
+    assert_eq!(report["boot"]["notes"], serde_json::json!([]));
+    assert_eq!(report["boot"]["notes_title_hidden"], true);
+    check("no notes", &data);
 }
 
 /// The first fixture's page with its first `"use strict";` replaced by `with`.
