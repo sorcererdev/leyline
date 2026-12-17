@@ -135,9 +135,14 @@ ul.plain li { margin: 0 0 4px; }
 }
 #users .user:hover { background: var(--ground); }
 /* The code of what is chosen: it scrolls by itself, both ways, and no line wraps. Code
-   of fewer than four rows keeps its whole height and never shrinks. */
+   of fewer than four rows keeps its whole height and never shrinks. Its rows are one
+   column as wide as the widest row, and never narrower than the box: every row stretches
+   to it, so that a short row keeps its number in view however far the code is scrolled.
+   The box is a container, so that a fold can take the box's own width. */
 #code {
   flex: 0 0 auto; max-height: 50vh; overflow: auto; margin-top: 8px;
+  display: grid; grid-template-columns: minmax(100%, max-content);
+  container-type: inline-size;
   --no-width: calc(max(4, var(--digits, 4)) * 1ch + 1ch + 7px);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 12px; line-height: 1.5;
@@ -146,7 +151,7 @@ ul.plain li { margin: 0 0 4px; }
 /* Code of four rows or more (the script marks it `long`) may shrink, but keeps four
    rows' height (6em at 1.5) however short the window; the selection scrolls below that. */
 #code.long { flex-shrink: 1; min-height: 6em; }
-#code .row { display: flex; width: max-content; min-width: 100%; box-sizing: border-box; }
+#code .row { display: flex; box-sizing: border-box; }
 /* The number and the sign of a row stay at the left edge, on the surface, while the text
    scrolls under them; the number carries the mark of an added or a removed line. The
    number column is as wide as the entry's largest number (the script sets `--digits`, the
@@ -167,8 +172,11 @@ ul.plain li { margin: 0 0 4px; }
 #code .row.added .sign { color: var(--added); font-weight: 600; }
 #code .row.removed .no { border-left: 3px dashed var(--ink); }
 #code .row.removed .text { color: var(--ink2); }
+/* A fold is as wide as the box, not as the column, and stays at its left edge, so that its
+   line reads at any sideways scroll. */
 #code .fold {
-  display: block; position: sticky; left: 0; width: 100%; padding: 1px 8px;
+  display: block; position: sticky; left: 0; justify-self: start;
+  width: 100%; width: 100cqi; box-sizing: border-box; padding: 1px 8px;
   text-align: left; font: inherit; color: var(--ink2);
   background: var(--ground); border: 0; cursor: pointer;
 }

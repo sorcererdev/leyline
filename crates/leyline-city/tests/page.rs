@@ -345,3 +345,31 @@ fn the_number_and_the_sign_stay_in_view() {
         "the rule of a removed number: {removed}"
     );
 }
+
+#[test]
+fn every_row_is_as_wide_as_the_widest() {
+    let text = template();
+    // One column as wide as the widest row, and never narrower than the box: every row
+    // stretches to it, so each row's number stays in view at any sideways scroll.
+    let code = rule(&text, "#code {");
+    for part in [
+        "display: grid",
+        "grid-template-columns: minmax(100%, max-content)",
+        "container-type: inline-size",
+    ] {
+        assert!(code.contains(part), "the rule of the code: {code}");
+    }
+    let row = rule(&text, "#code .row {");
+    assert!(!row.contains("max-content"), "the rule of a row: {row}");
+    // The fold keeps the box's width and stays at its left edge, so its line reads at
+    // any sideways scroll.
+    let fold = rule(&text, "#code .fold {");
+    for part in [
+        "position: sticky",
+        "left: 0",
+        "justify-self: start",
+        "width: 100cqi",
+    ] {
+        assert!(fold.contains(part), "the rule of a fold: {fold}");
+    }
+}
