@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{def, empty_sources, fixtures, input, item, module, user};
+use common::{def, empty_sources, fixtures, input, item, module, pairs, user};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, Sources, User, describe};
@@ -1363,4 +1363,209 @@ fn the_note_says_not_known_exactly_when_the_reach_does() {
             .any(|note| note.starts_with("py:") && note.contains("is not known"));
         assert_eq!(noted, listed, "{status}: {:?}", described.notes);
     }
+}
+
+// A file whose path changed is counted once, and one file reads "in the only file".
+
+fn first_sentence(data: &Input) -> String {
+    sentences(data).remove(0)
+}
+
+fn files_key(data: &Input) -> u64 {
+    written(data).1["files"].as_u64().unwrap()
+}
+
+/// `old.py` becomes `new.py` among `other.py`, nothing else: the command counts 3.
+fn renamed_among_others() -> Input {
+    let a = vec![module("old.py", 1), module("other.py", 1)];
+    let b = vec![module("new.py", 1), module("other.py", 1)];
+    let items = vec![item("new.py", "moved", Some("old.py"))];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("old.py", "new.py")]);
+    data.files = 3;
+    data
+}
+
+#[test]
+fn a_renamed_file_is_counted_once() {
+    let data = renamed_among_others();
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn a_removal_in_a_renamed_file_counts_with_the_moved_file() {
+    let mut a = file("old.py", 2);
+    a.push(module("other.py", 1));
+    let mut b = vec![module("new.py", 1), def("new.py:f0", Some("new.py"), 10)];
+    b.push(module("other.py", 1));
+    let items = vec![
+        item("new.py", "moved", Some("old.py")),
+        item("old.py:f1", "removed", None),
+    ];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("old.py", "new.py"), ("old.py:f0", "new.py:f0")]);
+    data.files = 3;
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "2 definitions (functions, classes and the like) differ, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn the_only_file_is_said_so() {
+    let defs = file("a.py", 3);
+    let mut data = input(
+        defs.clone(),
+        defs.clone(),
+        vec![item("a.py:f0", "body_changed", None)],
+    );
+    data.files = 1;
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in the only file."
+    );
+    data.items = vec![
+        item("a.py:f0", "body_changed", None),
+        item("a.py:f1", "body_changed", None),
+        item("a.py:f2", "body_changed", None),
+    ];
+    assert_eq!(
+        first_sentence(&data),
+        "3 definitions (functions, classes and the like) differ, in the only file."
+    );
+}
+
+#[test]
+fn a_renamed_only_file_is_the_only_file() {
+    let mut data = input(
+        vec![module("old.py", 1)],
+        vec![module("new.py", 1)],
+        vec![item("new.py", "moved", Some("old.py"))],
+    );
+    data.carried = pairs(&[("old.py", "new.py")]);
+    data.files = 2;
+    assert_eq!(files_key(&data), 1);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in the only file."
+    );
+}
+
+#[test]
+fn nothing_is_joined_when_the_old_path_is_still_a_file() {
+    let mut data = renamed_among_others();
+    data.b.push(module("old.py", 1));
+    data.files = 4;
+    assert_eq!(files_key(&data), 4);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 4 files."
+    );
+}
+
+#[test]
+fn nothing_is_joined_when_the_new_path_was_a_file() {
+    let mut data = renamed_among_others();
+    data.a.push(module("new.py", 1));
+    data.files = 3;
+    assert_eq!(files_key(&data), 3);
+}
+
+#[test]
+fn a_file_that_came_into_the_path_does_not_lower_the_count() {
+    // `old.py` is outside `src`, `src/new.py` inside: the command counted the paths
+    // under `src` (2) and one more for the file outside that an item is at (`old.py`
+    // holds no item address here, so only the two).
+    let a = vec![module("old.py", 1), module("src/other.py", 1)];
+    let b = vec![module("src/new.py", 1), module("src/other.py", 1)];
+    let items = vec![item("src/new.py", "moved", Some("old.py"))];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("old.py", "src/new.py")]);
+    data.within = Some("src".to_string());
+    data.files = 2;
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn a_file_renamed_inside_the_path_lowers_the_count() {
+    let a = vec![module("src/old.py", 1), module("src/other.py", 1)];
+    let b = vec![module("src/new.py", 1), module("src/other.py", 1)];
+    let items = vec![item("src/new.py", "moved", Some("src/old.py"))];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("src/old.py", "src/new.py")]);
+    data.within = Some("src".to_string());
+    data.files = 3;
+    assert_eq!(files_key(&data), 2);
+}
+
+#[test]
+fn a_definition_moved_between_files_joins_no_file() {
+    let a = vec![
+        module("a.py", 1),
+        def("a.py:f", Some("a.py"), 5),
+        module("b.py", 1),
+    ];
+    let b = vec![
+        module("a.py", 1),
+        module("b.py", 1),
+        def("b.py:f", Some("b.py"), 5),
+    ];
+    let mut data = input(a, b, vec![item("b.py:f", "moved", Some("a.py:f"))]);
+    data.carried = pairs(&[("a.py:f", "b.py:f")]);
+    data.files = 2;
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn two_files_carried_to_one_path_join_once() {
+    let a = vec![module("x.py", 1), module("y.py", 1), module("z.py", 1)];
+    let b = vec![module("n.py", 1), module("z.py", 1)];
+    let mut data = input(a, b, vec![item("n.py", "moved", Some("x.py"))]);
+    data.carried = pairs(&[("x.py", "n.py"), ("y.py", "n.py")]);
+    data.files = 4;
+    assert_eq!(files_key(&data), 3);
+}
+
+#[test]
+fn a_definition_that_became_a_file_joins_no_file() {
+    // Only a file's own definition at each end makes a pair: a member at `A` going to a
+    // whole file at `B`, and a whole file going to a member, join nothing.
+    let a = vec![
+        module("a.py", 1),
+        def("a.py:f", Some("a.py"), 5),
+        module("gone.py", 1),
+    ];
+    let b = vec![
+        module("a.py", 1),
+        module("c.py", 1),
+        module("b.py", 1),
+        def("b.py:g", Some("b.py"), 5),
+    ];
+    let mut data = input(a, b, vec![item("c.py", "moved", Some("a.py:f"))]);
+    data.carried = pairs(&[("a.py:f", "c.py"), ("gone.py", "b.py:g")]);
+    data.files = 4;
+    assert_eq!(files_key(&data), 4);
+}
+
+#[test]
+fn a_path_is_joined_to_the_first_new_path_only() {
+    let a = vec![module("x.py", 1), module("z.py", 1)];
+    let b = vec![module("n.py", 1), module("m.py", 1), module("z.py", 1)];
+    let mut data = input(a, b, vec![item("n.py", "moved", Some("x.py"))]);
+    data.carried = pairs(&[("x.py", "n.py"), ("x.py", "m.py")]);
+    data.files = 4;
+    assert_eq!(files_key(&data), 3);
 }

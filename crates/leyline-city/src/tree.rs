@@ -72,7 +72,7 @@ pub(crate) fn directory(path: &str) -> &str {
 }
 
 /// Whether a file is `within` or under it.
-fn kept(within: Option<&str>, path: &str) -> bool {
+pub(crate) fn kept(within: Option<&str>, path: &str) -> bool {
     let Some(within) = within else { return true };
     let within = within.trim_end_matches('/');
     within.is_empty()

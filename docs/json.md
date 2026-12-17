@@ -1495,7 +1495,10 @@ not add up):
   `broken` is not empty; else true. A guess does not make the description incomplete.
 - `files`: how many files `changed` read under the path at either revision, each once,
   and one more for each file that holds an item's address and is not under the path
-  (an item that crossed the edge of the path).
+  (an item that crossed the edge of the path); a file whose path changed between the
+  revisions is counted once: one for each old path of a file whose own definition is
+  carried to its own definition at a new path (the old path is no file at `B`, the new
+  path none at `A`) is taken off, and under a path only an old path under it.
 - `files_not_read`: as in `changed`.
 - `sentences`: see "The sentences" below.
 - `notes`: see "The notes" below.
@@ -1617,7 +1620,9 @@ written by the page.
 - `N definitions (functions, classes and the like) differ, in F of T files.` (`1 definition
   (a function, a class or the like) differs, in 1 of T files.`): `N` is the number of
   items, `F` the number of files that hold the item's addresses (the file of a removal
-  is its file at `A`), `T` the description's `files`.
+  is its file at `A`; a file whose path changed counts once, at its new path, as for
+  `files`), `T` the description's `files`. When `T` is 1 the end is `in the only file.`
+  (`1 definition (a function, a class or the like) differs, in the only file.`).
 - One sentence of the clauses whose count is not 0, in this order, joined by `, ` and the
   last by ` and `: `A were added` (`1 was added`), `R were removed` (`1 was removed`),
   `C were changed` (`1 was changed`), where `C` is the number of `body_changed` and

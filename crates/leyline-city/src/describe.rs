@@ -442,7 +442,7 @@ pub fn describe(input: &Input) -> Description {
         to_given: input.to_given.clone(),
         within: input.within.clone(),
         complete: input.files_not_read == 0 && !unsettled,
-        files: input.files,
+        files: crate::renames::files_counted(input),
         files_not_read: input.files_not_read,
         sentences: sentences(input, reach.as_ref()),
         notes: notes(reach.as_ref(), input.sources.is_some()),

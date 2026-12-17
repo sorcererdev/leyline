@@ -174,6 +174,7 @@ mod folds;
 mod notes;
 mod pack;
 mod page;
+mod renames;
 mod sentences;
 mod tree;
 

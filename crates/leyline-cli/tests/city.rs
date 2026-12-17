@@ -1137,3 +1137,32 @@ mod reach {
         );
     }
 }
+
+#[test]
+fn a_renamed_file_is_counted_once() {
+    let mut h = History::new();
+    h.write("src/old.py", PY_EDIT)
+        .write("src/other.py", PY_KEEP);
+    h.commit("one");
+    h.r.mv("src/old.py", "src/new.py");
+    h.commit("two");
+    let city = city_json(&h, &[&h.c[0], &h.c[1]]);
+    assert_eq!(city["files"], 2);
+    let first = city["sentences"][0].as_str().unwrap();
+    assert!(first.ends_with("in 1 of 2 files."), "{first}");
+}
+
+#[test]
+fn one_file_is_the_only_file() {
+    let mut h = History::new();
+    h.write("a.py", PY_EDIT);
+    h.commit("one");
+    h.write("a.py", PY_EDIT_2);
+    h.commit("two");
+    let city = city_json(&h, &[&h.c[0], &h.c[1]]);
+    assert_eq!(city["files"], 1);
+    assert_eq!(
+        city["sentences"][0],
+        "1 definition (a function, a class or the like) differs, in the only file."
+    );
+}

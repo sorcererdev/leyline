@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::describe::any_half_had;
+use crate::renames::{files_counted, renamed_files};
 use crate::tree::directory;
 use crate::{Def, DescribedReach, Input, Item};
 
@@ -160,7 +161,12 @@ fn changes_told(input: &Input) -> Vec<String> {
     }
 
     let files = files_of(input);
-    let mut touched: Vec<&str> = files.iter().map(String::as_str).collect();
+    // A file whose path changed stands at its new path.
+    let renamed: HashMap<&str, &str> = renamed_files(input).into_iter().collect();
+    let mut touched: Vec<&str> = files
+        .iter()
+        .map(|file| renamed.get(file.as_str()).copied().unwrap_or(file.as_str()))
+        .collect();
     touched.sort_unstable();
     touched.dedup();
     let total = items.len();
@@ -169,11 +175,15 @@ fn changes_told(input: &Input) -> Vec<String> {
     } else {
         format!("{total} definitions (functions, classes and the like) differ")
     };
-    out.push(format!(
-        "{noun}, in {} of {} files.",
-        touched.len(),
-        input.files
-    ));
+    let total_files = files_counted(input);
+    if total_files == 1 {
+        out.push(format!("{noun}, in the only file."));
+    } else {
+        out.push(format!(
+            "{noun}, in {} of {total_files} files.",
+            touched.len()
+        ));
+    }
 
     let changed = count(items, &["body_changed", "identifiers_changed"]);
     out.extend(sentence(vec![
