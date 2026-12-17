@@ -6,9 +6,10 @@ decided on the owner's behalf, and what waits for the owner. Branch `city-of-a-c
 `docs/design/2026-12-09-city-of-a-change.md`; judgment and decision numbers below are
 its, and "call" numbers are the plan's.
 
-**Judgments 1, 2, 3, 5 and 6 are met.** Judgments 4 and 7 are the owner's and are open:
-three real changes to open, and the sentences of one of them to put before someone who
-does not program.
+**Judgments 1, 2, 3, 5 and 6 are met, and so is judgment 4:** on 17 December 2026 the
+owner opened the three real changes and answered that each reads as what happened.
+Judgment 7 is the owner's and is open: the sentences of one real change, to put before
+someone who does not program.
 
 **A test now runs the page's script, added after the build at the owner's word** (see
 "The test that runs the page's script"). During the build there was none: the page's
@@ -229,10 +230,12 @@ After it, on the head of the branch: the four gates pass, the suite with
 
 ## For the owner
 
-- **Judgment 4.** Three pages to open: httpx from `0.27.0` to `0.28.1` with `--deps`;
-  this branch against the commit it started from; a clone of httpx with an edit in its
-  working folder, with `--deps`. Does each read as what happened?
-- **Judgment 7.** The sentences of one real change, for someone who does not program.
+- **Judgment 4: answered, yes to all three** (17 December 2026). The three pages
+  opened: httpx from `0.27.0` to `0.28.1` with `--deps`; this branch against the commit
+  it started from; a clone of httpx with an edit in its working folder, with `--deps`.
+  The owner was asked whether each reads as what happened: the sentences, where the
+  colour lies on the map, and what a click on an entry of the list goes to and lights.
+- **Judgment 7: open.** The sentences of one real change, for someone who does not program.
   For httpx from `0.27.0` to `0.28.1`:
 
   > 267 definitions (functions, classes and the like) differ, in 45 of 61 files.
