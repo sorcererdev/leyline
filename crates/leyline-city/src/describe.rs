@@ -427,7 +427,7 @@ pub fn describe(input: &Input) -> Description {
         files: input.files,
         files_not_read: input.files_not_read,
         sentences: sentences(input, reach.as_ref()),
-        notes: notes(reach.as_ref()),
+        notes: notes(reach.as_ref(), input.sources.is_some()),
         counts: Counts {
             added: count(&input.items, "added"),
             removed: count(&input.items, "removed"),

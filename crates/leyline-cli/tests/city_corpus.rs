@@ -459,6 +459,297 @@ fn the_map_holds_what_changed_lists() {
     hold_what_changed_lists("montjoie", &from, MONTJOIE_COMMIT);
 }
 
+/// The lines of the code: each with its number at `A` and at `B`, and its text.
+struct CodeLine {
+    a: Option<u64>,
+    b: Option<u64>,
+    text: String,
+}
+
+fn code_lines(entry: &Value) -> Vec<CodeLine> {
+    entry["lines"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no lines: {entry}"))
+        .iter()
+        .map(|line| CodeLine {
+            a: line["a"].as_u64(),
+            b: line["b"].as_u64(),
+            text: line["text"].as_str().unwrap().to_string(),
+        })
+        .collect()
+}
+
+/// One definition as `defs --json` gives it.
+struct Defined {
+    path: String,
+    start_byte: usize,
+    end_byte: usize,
+    start_line: u64,
+    end_line: u64,
+}
+
+/// The definitions of a revision by address, and the addresses each one holds directly.
+/// `defs` gives no parent: in this corpus, whose definitions nest as their text does, a
+/// definition's parent is the smallest other definition of its file whose bytes hold its
+/// bytes.
+struct Revision {
+    rev: String,
+    defs: BTreeMap<String, Defined>,
+    held: BTreeMap<String, Vec<String>>,
+}
+
+fn revision(repo: &Path, store: &Path, rev: &str) -> Revision {
+    let listed = json_of(
+        &ok(
+            run(repo, store, &["defs", "--at", rev, "--json"], None, None),
+            "defs",
+        ),
+        "defs",
+    );
+    let mut defs = BTreeMap::new();
+    for d in listed["definitions"].as_array().unwrap() {
+        let number = |key: &str| d[key].as_u64().unwrap();
+        let address = d["address"].as_str().unwrap().to_string();
+        let defined = Defined {
+            path: d["path"].as_str().unwrap().to_string(),
+            start_byte: number("start_byte") as usize,
+            end_byte: number("end_byte") as usize,
+            start_line: number("start_line"),
+            end_line: number("end_line"),
+        };
+        assert!(
+            defs.insert(address.clone(), defined).is_none(),
+            "{rev}: two definitions at {address}"
+        );
+    }
+    let mut held: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (address, d) in &defs {
+        let holds = |o: &Defined| {
+            o.path == d.path && o.start_byte <= d.start_byte && d.end_byte <= o.end_byte
+        };
+        let parents: Vec<(&String, &Defined)> = defs
+            .iter()
+            .filter(|(other, o)| *other != address && holds(o))
+            .collect();
+        let Some(smallest) = parents.iter().map(|(_, o)| o.end_byte - o.start_byte).min() else {
+            continue;
+        };
+        let at: Vec<&String> = parents
+            .iter()
+            .filter(|(_, o)| o.end_byte - o.start_byte == smallest)
+            .map(|(other, _)| *other)
+            .collect();
+        assert_eq!(at.len(), 1, "{rev}: {address} has no one parent: {at:?}");
+        held.entry(at[0].clone()).or_default().push(address.clone());
+    }
+    Revision {
+        rev: rev.to_string(),
+        defs,
+        held,
+    }
+}
+
+/// The bytes of `path` at `rev`, as git gives them.
+fn git_show(repo: &Path, rev: &str, path: &str) -> Vec<u8> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["show", &format!("{rev}:{path}")])
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "git show {rev}:{path} failed");
+    out.stdout
+}
+
+/// The own text of the definition at `address`, made from the file's bytes by the rules
+/// of "The code" in `docs/json.md`: from its first byte, with the spaces and tabs before
+/// it when nothing else stands there, to its last; one final line feed makes no line; of
+/// each definition it holds directly, the lines after the first are left out, unless one
+/// is the first line of another it holds directly.
+fn own_text(repo: &Path, at: &Revision, address: &str, files: &mut FileCache) -> String {
+    let d = at
+        .defs
+        .get(address)
+        .unwrap_or_else(|| panic!("{}: no definition at {address}", at.rev));
+    let bytes = files
+        .entry((at.rev.clone(), d.path.clone()))
+        .or_insert_with(|| git_show(repo, &at.rev, &d.path));
+    let blank = bytes[..d.start_byte]
+        .iter()
+        .rev()
+        .take_while(|&&c| c == b' ' || c == b'\t')
+        .count();
+    let from = d.start_byte - blank;
+    let from = if from == 0 || bytes[from - 1] == b'\n' {
+        from
+    } else {
+        d.start_byte
+    };
+    let whole = String::from_utf8_lossy(&bytes[from..d.end_byte]).into_owned();
+    let whole = whole.strip_suffix('\n').unwrap_or(&whole);
+    let held: Vec<&Defined> = at
+        .held
+        .get(address)
+        .map(|list| list.iter().map(|a| &at.defs[a]).collect())
+        .unwrap_or_default();
+    let kept: Vec<&str> = (d.start_line..)
+        .zip(whole.split('\n'))
+        .filter(|(n, _)| {
+            held.iter().any(|h| h.start_line == *n)
+                || !held.iter().any(|h| *n > h.start_line && *n <= h.end_line)
+        })
+        .map(|(_, line)| line)
+        .collect();
+    kept.join("\n")
+}
+
+type FileCache = BTreeMap<(String, String), Vec<u8>>;
+
+/// The text of the lines of an entry that have a number at one end; `None` when none has.
+fn at_end(lines: &[CodeLine], end: impl Fn(&CodeLine) -> Option<u64>) -> Option<String> {
+    let kept: Vec<&str> = lines
+        .iter()
+        .filter(|l| end(l).is_some())
+        .map(|l| l.text.as_str())
+        .collect();
+    (!kept.is_empty()).then(|| kept.join("\n"))
+}
+
+/// The code of every item is what the files hold at the revisions named, cut by the
+/// definition's own bytes (judgment 1), and the two ends of a change compared give back
+/// each end's text (judgment 2), on httpx between two releases. No indexer runs.
+#[test]
+#[ignore]
+fn the_code_is_what_the_files_hold_on_httpx() {
+    let repo = corpus("httpx");
+    let store = work("httpx-code").join("store.db");
+    let (a, b) = (RELEASE_FROM, RELEASE_TO);
+    let city = json_of(
+        &ok(
+            run(&repo, &store, &["city", a, b, "--json"], None, None),
+            "city",
+        ),
+        "city",
+    );
+    let changes = city["changes"].as_array().unwrap();
+    let code = city["code"].as_array().expect("the code is carried");
+    assert_eq!(code.len(), changes.len());
+    assert!(!changes.is_empty(), "httpx: no item");
+    let (at_a, at_b) = (revision(&repo, &store, a), revision(&repo, &store, b));
+    let mut files = FileCache::new();
+    let (mut compared, mut two) = (0, 0);
+    for (item, entry) in changes.iter().zip(code) {
+        let address = item["address"].as_str().unwrap();
+        let change = item["change"].as_str().unwrap();
+        // Which text, as "The code" says.
+        let (from_a, from_b) = match change {
+            "removed" => (Some(address), None),
+            "body_changed" | "identifiers_changed" | "references_updated" => (
+                Some(item["from"].as_str().unwrap_or(address)),
+                Some(address),
+            ),
+            _ => (None, Some(address)),
+        };
+        let lines = code_lines(entry);
+        let expected_a = from_a.map(|x| own_text(&repo, &at_a, x, &mut files));
+        let expected_b = from_b.map(|x| own_text(&repo, &at_b, x, &mut files));
+        assert_eq!(
+            at_end(&lines, |l| l.a),
+            expected_a,
+            "httpx: {change} {address} at {a}"
+        );
+        assert_eq!(
+            at_end(&lines, |l| l.b),
+            expected_b,
+            "httpx: {change} {address} at {b}"
+        );
+        if matches!(change, "moved" | "reordered") {
+            assert!(lines.iter().all(|l| l.a.is_none()), "httpx: {address}");
+        }
+        compared += 1;
+        two += usize::from(from_a.is_some() && from_b.is_some());
+    }
+    println!("httpx {a}..{b}: the code of {compared} items compared, {two} of them of two texts");
+}
+
+/// With `--no-code` the description and the page hold no source text (judgment 4), on
+/// httpx between two releases. No indexer runs.
+#[test]
+#[ignore]
+fn no_code_holds_no_source_on_httpx() {
+    const NOTE: &str = "The code was left out (--no-code).";
+    let repo = corpus("httpx");
+    let dir = work("httpx-no-code");
+    let store = dir.join("store.db");
+    let (a, b) = (RELEASE_FROM, RELEASE_TO);
+    let described = |args: &[&str]| -> Vec<u8> {
+        let mut all = vec!["city", a, b];
+        all.extend_from_slice(args);
+        ok(run(&repo, &store, &all, None, None), "city")
+    };
+    let mut with = json_of(&described(&["--json"]), "city");
+    let without_text = described(&["--no-code", "--json"]);
+    let mut without = json_of(&without_text, "city, --no-code");
+    assert!(without.get("code").is_none(), "httpx: code with --no-code");
+    let notes = without["notes"].as_array().unwrap();
+    assert_eq!(notes.last().and_then(Value::as_str), Some(NOTE));
+    let code = with
+        .as_object_mut()
+        .unwrap()
+        .remove("code")
+        .expect("the code is carried");
+    without["notes"].as_array_mut().unwrap().pop();
+    assert!(
+        with == without,
+        "httpx: the descriptions differ but for the code"
+    );
+    // The lines of the code long enough that no other text holds them by chance, and
+    // that the description holds nowhere but in its code (a line that is a name alone
+    // may be part of an address).
+    let elsewhere = serde_json::to_string(&with).unwrap();
+    let (mut texts, mut set_aside) = (BTreeSet::new(), 0);
+    for line in code.as_array().unwrap().iter().flat_map(code_lines) {
+        let text = line.text.trim().to_string();
+        if text.len() < 16 {
+            continue;
+        }
+        if elsewhere.contains(&text) || elsewhere.contains(&escape(&text)) {
+            set_aside += 1;
+        } else {
+            texts.insert(text);
+        }
+    }
+    assert!(!texts.is_empty());
+
+    let out = dir.join("no-code-page");
+    let out_arg = out.to_str().unwrap();
+    described(&["--no-code", "--out", out_arg]);
+    let page = std::fs::read_to_string(out.join("city.html")).unwrap();
+    let json_text = String::from_utf8(without_text).unwrap();
+    for text in &texts {
+        // As it is, as written in the JSON, and as the page escapes it.
+        let escaped = escape(text);
+        let in_page = escaped.replace('<', "\\u003c");
+        for (name, held) in [("the description", &json_text), ("the page", &page)] {
+            assert!(
+                !held.contains(text.as_str()) && !held.contains(&escaped),
+                "httpx: {name} holds {text}"
+            );
+        }
+        assert!(!page.contains(&in_page), "httpx: the page holds {text}");
+    }
+    println!(
+        "httpx {a}..{b}: {} lines of code looked for and not found ({set_aside} lines that the description holds elsewhere set aside)",
+        texts.len()
+    );
+}
+
+/// `text` as JSON writes it inside a string.
+fn escape(text: &str) -> String {
+    let quoted = serde_json::to_string(text).unwrap();
+    quoted[1..quoted.len() - 1].to_string()
+}
+
 /// Whether a test that needs `what` goes on without it: no when `LEYLINE_REQUIRE_TOOLS`
 /// is set (it fails), else it prints why it skips.
 fn skip(test: &str, what: &str, why: &str) {

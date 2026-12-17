@@ -5,14 +5,22 @@
 use crate::ReachLanguage;
 use crate::describe::DescribedReach;
 
-/// The notes, in order. With no reach there is one note and nothing else.
-pub(crate) fn notes(reach: Option<&DescribedReach>) -> Vec<String> {
-    let Some(reach) = reach else {
-        return vec!["What this change reaches was not asked for (--deps).".to_string()];
+/// The note of a description that carries no code.
+const NO_CODE: &str = "The code was left out (--no-code).";
+
+/// The notes, in order. With no reach the note of the reach stands for every note of a
+/// reach. With `code` false, the last note says that the code was left out.
+pub(crate) fn notes(reach: Option<&DescribedReach>, code: bool) -> Vec<String> {
+    let mut notes = match reach {
+        None => vec!["What this change reaches was not asked for (--deps).".to_string()],
+        Some(reach) => {
+            let mut notes: Vec<String> = reach.languages.iter().filter_map(language_note).collect();
+            notes.extend(inputs_note(reach.inputs_changed.len()));
+            notes
+        }
     };
-    let mut notes: Vec<String> = reach.languages.iter().filter_map(language_note).collect();
-    if let Some(note) = inputs_note(reach.inputs_changed.len()) {
-        notes.push(note);
+    if !code {
+        notes.push(NO_CODE.to_string());
     }
     notes
 }

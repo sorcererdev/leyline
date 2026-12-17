@@ -1383,7 +1383,7 @@ guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files 
 read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
 step guessed starts with the first of these.
 
-## `leyline city [A B|WORKTREE [PATH]] [--deps] [--indexer-budget SECONDS] [--out DIR] [--json]`
+## `leyline city [A B|WORKTREE [PATH]] [--deps] [--indexer-budget SECONDS] [--no-code | --code-limit BYTES] [--out DIR] [--json]`
 
 `city` draws what `changed` lists as a map, and writes two files: the page `city.html`,
 which opens in a browser, and its description `city.json`. It computes no change of its
@@ -1402,6 +1402,15 @@ either revision exits with code 2 and `leyline: no file read at A or B matches P
 - `--deps`: also says what uses what changed; see "Reach" below. `--indexer-budget
   SECONDS` is as for `diff`: a whole number of 1 or more, default 600, and it matters only
   with `--deps`.
+- `--no-code`: the code of the changes is left out: the description has no key `code`,
+  and its last note says so (see "The notes" below). No file's text is read for it.
+- `--code-limit BYTES`: the most bytes the code may hold, counted as the bytes of the
+  text of every line of every entry of `code` (see "The code" below): a whole number of 1
+  or more, default 2000000. It cannot be given with `--no-code` (exit code 2, as for any
+  arguments that cannot be parsed). Code over the limit fails the command before
+  anything is written, with `--json` too: exit code 1, `leyline: the code of this change
+  is N bytes, over the limit of LIMIT: --code-limit BYTES allows more, --no-code leaves
+  the code out`, `N` the bytes of the code and `LIMIT` the limit.
 
 Without `--json`, the command writes `city.html` and `city.json` in the directory `city`
 beside the store file (in an ordinary repository, `.git/leyline/city/`), or in `DIR` when
@@ -1488,7 +1497,8 @@ not add up):
 - `changes`: the `answer` of `changed` for the same revisions and path, unchanged:
   the same items with the same keys, in the same order.
 - `code`: the code of each item of `changes`, one entry for each, in the same order; see
-  "The code" below. The key is absent from a description that carries no code.
+  "The code" below. The key is absent from a description that carries no code: with
+  `--no-code`.
 - `size`: `[width, height]` of the whole map.
 - `districts`: every directory that holds something drawn, the root (`""`) first, the
   others in the byte order of their paths. `path`; `at`, its rectangle; `files`, how
@@ -1771,6 +1781,8 @@ order, each one only when it applies. A count of 1 uses the wording in brackets.
 3. When `reach.inputs_changed` has `K` paths above 0: `K files the indexer reads were
    edited, so names it settles may have moved.` (`1 file the indexer reads was edited, so
    names it settles may have moved.`)
+4. With `--no-code` (the description has no `code`), last, whatever came before: `The
+   code was left out (--no-code).`
 
 A reason is written as it is. No note is written by the page.
 

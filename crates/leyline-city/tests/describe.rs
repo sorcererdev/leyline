@@ -202,10 +202,13 @@ fn the_folder_adds_its_three_keys() {
         held: vec!["src/b.py".to_string()],
         broken: vec![],
     });
+    // The code is carried, as the command carries it unless told not to.
+    data.sources = Some(empty_sources());
     let (text, value) = written(&data);
     let all = keys(&text);
     assert_eq!(all[all.len() - 4..], ["reach", "base", "held", "broken"]);
-    assert_eq!(all.len(), 21);
+    assert!(all.contains(&"code".to_string()));
+    assert_eq!(all.len(), 22);
     assert_eq!(value["complete"], false);
     assert_eq!(value["base"], "abc123");
     assert_eq!(value["held"], serde_json::json!(["src/b.py"]));
@@ -1047,11 +1050,52 @@ fn not_followed(name: &str, status: &str, reason: Option<&str>) -> ReachLanguage
 
 #[test]
 fn no_reach_one_note() {
-    let data = input(Vec::new(), Vec::new(), Vec::new());
+    let mut data = input(Vec::new(), Vec::new(), Vec::new());
+    data.sources = Some(Sources::default());
     assert_eq!(
         describe(&data).notes,
         ["What this change reaches was not asked for (--deps)."]
     );
+}
+
+const NO_CODE: &str = "The code was left out (--no-code).";
+
+/// `src/a.py`, as `two_commits` and `reaching` hold it, with no bytes at either end.
+fn empty_sources() -> Sources {
+    let empty = || BTreeMap::from([("src/a.py".to_string(), Vec::new())]);
+    Sources {
+        a: empty(),
+        b: empty(),
+    }
+}
+
+#[test]
+fn the_note_of_code_left_out() {
+    // Without a reach: after the note of the reach.
+    let notes = describe(&two_commits()).notes;
+    assert_eq!(
+        notes,
+        [
+            "What this change reaches was not asked for (--deps).",
+            NO_CODE
+        ]
+    );
+    // With a reach, after every other note, and alone when there is no other.
+    let notes = notes_of(a_reach_of_three_notes());
+    assert_eq!(notes.len(), 4);
+    assert_eq!(notes.last().unwrap(), NO_CODE);
+    let quiet = || reach_with(vec![counted("py", 10, 0)], &[]);
+    assert_eq!(notes_of(quiet()), [NO_CODE]);
+    // With the files' bytes there is none, reach or not.
+    let mut data = two_commits();
+    data.sources = Some(empty_sources());
+    assert!(!describe(&data).notes.iter().any(|n| n == NO_CODE));
+    let mut data = reaching(None, quiet());
+    data.sources = Some(empty_sources());
+    assert!(describe(&data).notes.is_empty());
+    let mut data = reaching(None, a_reach_of_three_notes());
+    data.sources = Some(empty_sources());
+    assert_eq!(describe(&data).notes.len(), 3);
 }
 
 fn a_reach_of_three_notes() -> Reach {
@@ -1072,6 +1116,7 @@ fn the_notes_of_a_reach() {
             "py: 4996 of 24744 names could not be followed to a definition here. A use made through one of them is not counted.",
             "hs: what uses these files is not known (no indexer for this language).",
             "2 files the indexer reads were edited, so names it settles may have moved.",
+            NO_CODE,
         ]
     );
 }
@@ -1081,7 +1126,10 @@ fn one_file_the_indexer_reads() {
     let notes = notes_of(reach_with(Vec::new(), &["package.json"]));
     assert_eq!(
         notes,
-        ["1 file the indexer reads was edited, so names it settles may have moved."]
+        [
+            "1 file the indexer reads was edited, so names it settles may have moved.",
+            NO_CODE
+        ]
     );
 }
 
@@ -1090,14 +1138,20 @@ fn a_language_at_head() {
     let notes = notes_of(reach_with(vec![language("py", "head", &[])], &[]));
     assert_eq!(
         notes,
-        ["py: uses are followed as they stood at the last commit, not in the edited files."]
+        [
+            "py: uses are followed as they stood at the last commit, not in the edited files.",
+            NO_CODE
+        ]
     );
 }
 
 #[test]
 fn a_status_with_no_reason_is_named() {
     let notes = notes_of(reach_with(vec![not_followed("py", "failed", None)], &[]));
-    assert_eq!(notes, ["py: what uses these files is not known (failed)."]);
+    assert_eq!(
+        notes,
+        ["py: what uses these files is not known (failed).", NO_CODE]
+    );
 }
 
 #[test]
@@ -1108,7 +1162,9 @@ fn nothing_to_say_no_note() {
         &[],
     );
     reach.cannot_speak_for = strings(&["src/a.py:f0", "src/a.py:f1"]);
-    let described = describe(&reaching(None, reach));
+    let mut data = reaching(None, reach);
+    data.sources = Some(empty_sources());
+    let described = describe(&data);
     let kept = described.reach.as_ref().unwrap();
     assert_eq!(kept.not_known.len(), 3);
     assert_eq!(kept.cannot_speak_for.len(), 2);
@@ -1135,9 +1191,10 @@ fn a_reason_is_kept_as_it_is() {
     ));
     assert_eq!(
         notes,
-        [format!(
-            "py: what uses these files is not known ({reason})."
-        )]
+        [
+            format!("py: what uses these files is not known ({reason})."),
+            NO_CODE.to_string()
+        ]
     );
 }
 

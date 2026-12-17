@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use common::{def, input, item, module};
 use serde_json::Value;
-use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, describe, page};
+use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, Sources, describe, page};
 
 const HARNESS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/page_script.js");
 
@@ -707,6 +707,16 @@ fn no_notes_no_heading() {
         cannot_speak_for: Vec::new(),
         languages: vec![ok],
         inputs_changed: Vec::new(),
+    });
+    // The files' bytes, so that the code is not left out.
+    let empty = || {
+        ["src/a.py", "other/b.hs"]
+            .map(|path| (path.to_string(), Vec::new()))
+            .into()
+    };
+    data.sources = Some(Sources {
+        a: empty(),
+        b: empty(),
     });
     let description = describe(&data);
     assert!(description.notes.is_empty(), "the fixture is as meant");
