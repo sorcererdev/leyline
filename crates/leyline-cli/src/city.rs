@@ -47,6 +47,10 @@ fn defs_of(defs: &[DefAt]) -> Vec<city::Def> {
                 language: d.language.clone(),
                 shape: d.def.shape.to_hex(),
                 size: d.def.size,
+                start_byte: d.def.start_byte,
+                end_byte: d.def.end_byte,
+                start_line: d.def.start_line,
+                end_line: d.def.end_line,
             }
         })
         .collect()
@@ -252,6 +256,7 @@ pub fn run(
         }),
         items,
         reach,
+        sources: None,
     };
     let description = city::describe(&input);
     let text = json(&description)?;

@@ -33,6 +33,37 @@ pub fn def(address: &str, parent: Option<&str>, size: u32) -> Def {
         language: "py".to_string(),
         shape,
         size,
+        start_byte: 0,
+        end_byte: 0,
+        start_line: 0,
+        end_line: 0,
+    }
+}
+
+/// A definition of `source` with its four places: its bytes begin at the first `first`
+/// in `source` and end after the first `last` from there. `first` and `last` are the
+/// texts its first and last line hold.
+pub fn placed(address: &str, parent: Option<&str>, source: &str, first: &str, last: &str) -> Def {
+    let start = source.find(first).unwrap();
+    let end = start + source[start..].find(last).unwrap() + last.len();
+    let line = |at: usize| 1 + source[..at].matches('\n').count() as u32;
+    Def {
+        start_byte: start as u32,
+        end_byte: end as u32,
+        start_line: line(start),
+        end_line: line(end),
+        ..def(address, parent, 10)
+    }
+}
+
+/// A module whose bytes are the whole of `source`.
+pub fn whole(path: &str, source: &str) -> Def {
+    Def {
+        start_byte: 0,
+        end_byte: source.len() as u32,
+        start_line: 1,
+        end_line: 1 + source.matches('\n').count() as u32,
+        ..module(path, 10)
     }
 }
 
@@ -61,6 +92,7 @@ pub fn input(a: Vec<Def>, b: Vec<Def>, items: Vec<Item>) -> Input {
         files_not_read: 0,
         folder: None,
         reach: None,
+        sources: None,
     }
 }
 

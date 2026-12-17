@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
+use crate::code::{Code, code};
 use crate::notes::notes;
 use crate::sentences::{index, sentences};
 use crate::tree::directory;
@@ -111,6 +112,10 @@ pub struct Description {
     pub notes: Vec<String>,
     pub counts: Counts,
     pub changes: Vec<Item>,
+    /// The code of each change, in the order of `changes`: absent when the input carries
+    /// no files' bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<Vec<Code>>,
     pub size: [u32; 2],
     pub districts: Vec<District>,
     pub blocks: Vec<Block>,
@@ -253,6 +258,12 @@ fn reached(
 
 /// Describes the change between two revisions: where everything is drawn, what each
 /// count is, and what is said in words. A function of its input.
+///
+/// # Panics
+///
+/// When `input.sources` is given and lacks a file that [`code_paths`](crate::code_paths)
+/// names, or when a definition whose code is carried has bytes that lie outside its file,
+/// or is missing from its end. The message names the path or the address.
 pub fn describe(input: &Input) -> Description {
     let placed = layout(input);
     let a = index(&input.a);
@@ -427,6 +438,7 @@ pub fn describe(input: &Input) -> Description {
             moved: count(&input.items, "moved"),
         },
         changes: input.items.clone(),
+        code: input.sources.as_ref().map(|sources| code(input, sources)),
         size: placed.size,
         districts,
         blocks,

@@ -5,7 +5,9 @@ mod common;
 
 use common::{def, fixtures, input, item, module};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
-use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, describe};
+use std::collections::BTreeMap;
+
+use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, Sources, describe};
 
 /// The keys of a JSON object, in the order it writes them.
 struct Keys(Vec<String>);
@@ -177,6 +179,19 @@ fn the_keys_in_their_order() {
     assert_eq!(value["blocks"][0]["language"], "py");
     assert!(value["blocks"][0]["reach"].is_null());
     assert_eq!(value["size"].as_array().unwrap().len(), 2);
+
+    // With the files' bytes, the code comes straight after the changes.
+    let mut data = two_commits();
+    let empty = || BTreeMap::from([("src/a.py".to_string(), Vec::new())]);
+    data.sources = Some(Sources {
+        a: empty(),
+        b: empty(),
+    });
+    let (text, _) = written(&data);
+    let all = keys(&text);
+    let at = all.iter().position(|key| key == "changes").unwrap();
+    assert_eq!(all[at + 1], "code");
+    assert_eq!(all.len(), 19);
 }
 
 #[test]

@@ -1487,6 +1487,8 @@ not add up):
   seven, in the order shown.
 - `changes`: the `answer` of `changed` for the same revisions and path, unchanged:
   the same items with the same keys, in the same order.
+- `code`: the code of each item of `changes`, one entry for each, in the same order; see
+  "The code" below. The key is absent from a description that carries no code.
 - `size`: `[width, height]` of the whole map.
 - `districts`: every directory that holds something drawn, the root (`""`) first, the
   others in the byte order of their paths. `path`; `at`, its rectangle; `files`, how
@@ -1612,6 +1614,57 @@ written by the page.
   (n2).`; in three or more, `The folders with the most are D1 (n1), D2 (n2) and D3
   (n3).`
 - With `--deps` and at least one item, the sentences of the reach below.
+
+### The code
+
+`code` holds, for each item of `changes`, the lines of the definition it names, cut from
+its file at the revision named. Each entry is `{"lines": [...], "folds": [...]}`;
+`folds` is empty. A line is `{"mark": ..., "a": ..., "b": ..., "text": ...}`, where
+`mark`, `a` and `b` are left out when they have no value.
+
+- A definition's text is the bytes of its file from where it begins to where it ends,
+  read as UTF-8 (a byte that is not is written as the replacement character). Its first
+  line keeps its indentation: when only spaces and tabs stand before the definition on
+  its first line, they are part of its text. Nothing else outside its bytes is.
+- Its lines are that text cut at every line feed; a carriage return stays in its line,
+  and a last line with no line feed is a line. The first line has the number of the
+  definition's first line in its file, and each next one more.
+- Its own lines are its lines less those of a definition it holds directly (one whose
+  parent is it): of such a definition, every line after its first, up to its last, is left
+  out, unless that line is the first line of another definition it holds directly. A
+  class's entry shows the first line of each of its members, and not their bodies; the
+  members' own entries show those.
+- Which text: for `removed`, the definition at `address` at `A`. For `body_changed`,
+  `identifiers_changed` and `references_updated`, the definition at `from` at `A` (at
+  `address` when `from` is `null`) and the one at `address` at `B`, compared. For
+  `added`, `moved`, `reordered` and any other change, the definition at `address` at `B`.
+- One text: each own line in order, with `b` its number at `B` (`a` its number at `A`
+  for `removed`), and no `mark`.
+- Two texts: the own lines of the two ends compared, line by line, as a whole line
+  compares. A line kept at both ends has `"mark": "kept"`, `a` and `b`; a removed line
+  `"mark": "removed"` and `a`; an added line `"mark": "added"` and `b`. Where lines were
+  replaced, the removed come before the added. The lines with `b` are the own lines at
+  `B`, in order; the lines with `a`, those at `A`. The same two texts are always compared
+  the same way.
+
+A method added, of one text:
+
+```json
+{"lines": [
+  {"b": 4, "text": "    def open(self):"},
+  {"b": 5, "text": "        return 1"}
+], "folds": []}
+```
+
+Its body changed, of two texts:
+
+```json
+{"lines": [
+  {"mark": "kept", "a": 4, "b": 4, "text": "    def open(self):"},
+  {"mark": "removed", "a": 5, "text": "        return 1"},
+  {"mark": "added", "b": 5, "text": "        return 7"}
+], "folds": []}
+```
 
 ### Reach
 
