@@ -74,9 +74,14 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
   flex: none; max-height: 40%; overflow-y: auto;
   padding: 0 16px 8px; border-bottom: 1px solid var(--plain);
 }
-#selection { flex: none; padding: 10px 16px 12px; border-bottom: 1px solid var(--plain); }
+/* The selection may give up height, to its code alone, down to what leaves the list its
+   own 140 pixels: the list starts from no height and takes what is left. */
+#selection {
+  flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column;
+  padding: 10px 16px 12px; border-bottom: 1px solid var(--plain);
+}
 #selection[hidden] { display: none; }
-#scroll { flex: 1 1 auto; overflow-y: auto; padding: 8px 16px 24px; }
+#scroll { flex: 1 1 0; min-height: 140px; overflow-y: auto; padding: 8px 16px 24px; }
 h1 { font-size: 14px; font-weight: 600; margin: 14px 0 8px; overflow-wrap: anywhere; }
 h2 {
   font-size: 11px; font-weight: 600; color: var(--ink2);
@@ -97,6 +102,34 @@ ul.plain li { margin: 0 0 4px; }
 .legend .count { color: var(--ink2); font-variant-numeric: tabular-nums; text-align: right; }
 #selection .address { font-weight: 600; display: block; margin-bottom: 2px; }
 #selection .line { display: block; }
+#no-code { margin: 6px 0 0; }
+/* The code of what is chosen: it scrolls by itself, both ways, and no line wraps. */
+#code {
+  flex: 0 1 auto; max-height: 50vh; overflow: auto; margin-top: 8px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.5;
+  border: 1px solid var(--plain); border-radius: 4px;
+}
+#code .row {
+  display: flex; width: max-content; min-width: 100%; box-sizing: border-box;
+  border-left: 3px solid transparent;
+}
+#code .no {
+  flex: none; min-width: 4ch; padding: 0 1ch 0 4px;
+  text-align: right; color: var(--ink2); user-select: none;
+}
+#code .sign { flex: none; width: 2ch; text-align: center; user-select: none; }
+#code .text { flex: none; white-space: pre; padding-right: 12px; }
+#code .row.added { border-left-color: var(--added); }
+#code .row.added .sign { color: var(--added); font-weight: 600; }
+#code .row.removed { border-left: 3px dashed var(--ink); }
+#code .row.removed .text { color: var(--ink2); }
+#code .fold {
+  display: block; position: sticky; left: 0; width: 100%; padding: 1px 8px;
+  text-align: left; font: inherit; color: var(--ink2);
+  background: var(--ground); border: 0; cursor: pointer;
+}
+#code .fold:hover { color: var(--ink); }
 .entry {
   display: block; width: 100%; margin: 0; padding: 5px 6px;
   text-align: left; font: inherit; color: inherit;
@@ -900,6 +933,61 @@ ul.plain li { margin: 0 0 4px; }
   // ---------------------------------------------------------------------------------
   // 7. The panel.
 
+  /** Call 7: what the panel says of a thing chosen that has no code. */
+  var NO_CODE = "Code is on this page only for definitions that changed.";
+  /** The code of each item, or null when the description carries none. */
+  var code = Array.isArray(description.code) ? description.code : null;
+  var SIGNS = { "added": "+", "removed": "-" };
+
+  /** One line of code: its number (at `B`, else at `A`), its sign and its text. */
+  function codeRow(line) {
+    var mark = has(SIGNS, line.mark) ? line.mark : null;
+    var row = el("div", mark ? "row " + mark : "row");
+    el("span", "no", present(line.b) ? line.b : (present(line.a) ? line.a : ""), row);
+    el("span", "sign", mark ? SIGNS[mark] : "", row);
+    el("span", "text", line.text, row);
+    return row;
+  }
+  /**
+   * The rows of `entry` in `box`: every line when `open`, else each fold as one button
+   * that, chosen, opens every fold of the entry (call 9).
+   */
+  function fillCode(box, entry, open) {
+    while (box.firstChild) { box.removeChild(box.firstChild); }
+    var lines = entry.lines || [];
+    var folds = open ? [] : (entry.folds || []);
+    var part = document.createDocumentFragment();
+    var f = 0;
+    for (var i = 0; i < lines.length; i++) {
+      if (f < folds.length && folds[f][0] === i) {
+        var fold = el("button", "fold", (folds[f][1] - i) + " lines not shown", part);
+        fold.type = "button";
+        fold.addEventListener("click", function () { fillCode(box, entry, true); });
+        i = folds[f][1] - 1;
+        f++;
+        continue;
+      }
+      part.appendChild(codeRow(lines[i]));
+    }
+    box.appendChild(part);
+  }
+  /**
+   * After the lines of the selection, the code of the item `t` is drawn for (an outline's
+   * is that of the thing it now is), its folds closed; or the label of call 7.
+   */
+  function showCode(t) {
+    if (!code) { return; }
+    var entry = entryOf(t);
+    if (entry < 0 || !code[entry]) {
+      el("p", "line second", NO_CODE, selectionEl).id = "no-code";
+      return;
+    }
+    var box = el("div", null, null, selectionEl);
+    box.id = "code";
+    box.tabIndex = 0;
+    fillCode(box, code[entry], false);
+  }
+
   var selectionEl = document.getElementById("selection");
   function showSelection() {
     while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
@@ -922,6 +1010,7 @@ ul.plain li { margin: 0 0 4px; }
     if (t.drawn === "present" && causes.has(t.address)) {
       el("span", "line second", "reaches " + causes.get(t.address).length, selectionEl);
     }
+    showCode(t);
   }
 
   /** A revision of 40 hexadecimal characters by its first 12; any other name whole. */

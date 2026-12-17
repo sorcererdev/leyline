@@ -341,6 +341,7 @@ class Element {
     }
   }
   get id() { return this.getAttribute("id") || ""; }
+  set id(value) { this.setAttribute("id", value); }
   get className() { return this.__classes.join(" "); }
   set className(value) { this.setAttribute("class", value); }
   get classList() {
@@ -626,6 +627,40 @@ function level() { return hook().drawn().level; }
 function textsSince(from) { return canvas ? canvas.__texts.slice(from) : []; }
 /** Whether the element `id` is hidden, and its text. */
 function shown(id) { return { hidden: byIdOrThrow(id).hidden, text: text(id) }; }
+/** The element under `root` (or `root` itself) whose id is `id`, or null. */
+function descendant(root, id) {
+  if (root.nodeType === 1 && root.id === id) { return root; }
+  for (const child of root.children || []) {
+    const found = descendant(child, id);
+    if (found) { return found; }
+  }
+  return null;
+}
+function codeElement() { return descendant(byIdOrThrow("selection"), "code"); }
+/** The text of the child of `row` with the class `name`, or null. */
+function part(row, name) {
+  const found = row.children.find(function (c) { return c.classList.contains(name); });
+  return found ? found.textContent : null;
+}
+function isFold(e) { return e.tagName === "BUTTON" && e.classList.contains("fold"); }
+/** The rows of the code shown: `[no, sign, text]`, a fold `["fold", text]`; null with none. */
+function codeRows() {
+  const code = codeElement();
+  if (!code) { return null; }
+  return code.children.map(function (c) {
+    return isFold(c) ? ["fold", c.textContent] : [part(c, "no"), part(c, "sign"), part(c, "text")];
+  });
+}
+/** The class of each row of the code shown; null with none. */
+function codeClasses() {
+  const code = codeElement();
+  return code ? code.children.map(function (c) { return c.className; }) : null;
+}
+/** The text of the label shown for a thing with no code, or null. */
+function noCode() {
+  const label = descendant(byIdOrThrow("selection"), "no-code");
+  return label ? label.textContent : null;
+}
 
 const report = { ok: false, error: null };
 const canvas = byId.get("canvas") || null;
@@ -696,9 +731,34 @@ const steps = [
         found: plain(found),
         selected: plain(hook().selected()),
         lit: plain(hook().lit()),
-        selection: texts("selection")
+        selection: texts("selection"),
+        code: codeRows(),
+        code_classes: codeClasses(),
+        no_code: noCode()
       });
     });
+  }],
+  ["unfold", function () {
+    // The first thing whose code has a fold: chosen again, then its first fold clicked,
+    // then chosen once more.
+    report.unfold = null;
+    const first = report.select.selects.find(function (s) {
+      return Array.isArray(s.code) && s.code.some(function (row) { return row[0] === "fold"; });
+    });
+    if (!first) { return; }
+    hook().select(first.address);
+    settle();
+    const before = codeRows();
+    const fold = codeElement().children.find(isFold);
+    dispatch(fold, makeEvent("click", { button: 0 }));
+    settle();
+    const after = codeRows();
+    // Chosen once more: its folds are closed again.
+    hook().select(null);
+    settle();
+    hook().select(first.address);
+    settle();
+    report.unfold = { address: first.address, before: before, after: after, again: codeRows() };
   }],
   ["select_none", function () {
     hook().select(null);

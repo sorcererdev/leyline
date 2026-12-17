@@ -7,7 +7,7 @@ mod common;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use common::{def, input, item, module};
+use common::{SHOP, def, input, item, module, shop, sources, whole, with_sources};
 use serde_json::Value;
 use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, Sources, User, describe, page};
 
@@ -219,6 +219,119 @@ fn check_hover_goes(label: &str, record: &Value, d: &Value) {
     }
 }
 
+/// The label of call 7: what the panel says of a thing that has no code.
+const NO_CODE: &str = "Code is on this page only for definitions that changed.";
+
+/// The index in `changes` of the item a present thing at `address` is drawn for, as the
+/// page finds it: the first item at its address, but for a removal drawn as an outline.
+fn item_of(address: &str, d: &Value) -> Option<usize> {
+    let outline = d["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(d["buildings"].as_array().unwrap())
+        .any(|t| t["drawn"] == "removed" && t["address"] == address);
+    d["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["address"] == address && !(c["change"] == "removed" && outline))
+}
+
+/// The rows the panel shows of `entry`: each line outside a fold as its number (`b`,
+/// else `a`), its sign and its text, and one row for each fold, closed when `open` is
+/// false. With each, the class it is shown with.
+fn rows_of(entry: &Value, open: bool) -> (Vec<Value>, Vec<String>) {
+    let lines = entry["lines"].as_array().unwrap();
+    let folds: Vec<(usize, usize)> = entry["folds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f[0].as_u64().unwrap() as usize,
+                f[1].as_u64().unwrap() as usize,
+            )
+        })
+        .collect();
+    let (mut rows, mut classes) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < lines.len() {
+        if let Some(&(_, after)) = folds.iter().find(|(first, _)| !open && *first == i) {
+            rows.push(serde_json::json!([
+                "fold",
+                format!("{} lines not shown", after - i)
+            ]));
+            classes.push("fold".to_string());
+            i = after;
+            continue;
+        }
+        let line = &lines[i];
+        let no = line["b"]
+            .as_u64()
+            .or(line["a"].as_u64())
+            .unwrap()
+            .to_string();
+        let (sign, class) = match line["mark"].as_str() {
+            Some("added") => ("+", "row added"),
+            Some("removed") => ("-", "row removed"),
+            _ => ("", "row"),
+        };
+        rows.push(serde_json::json!([no, sign, line["text"]]));
+        classes.push(class.to_string());
+        i += 1;
+    }
+    (rows, classes)
+}
+
+/// Each present thing with an item shows the code of its item, its folds closed; one
+/// without shows the label of call 7; a description with no code shows neither. A fold
+/// clicked opens every fold of its definition, and they are closed when it is chosen again.
+fn check_code(label: &str, report: &Value, d: &Value) {
+    let code = d.get("code").and_then(Value::as_array);
+    for s in report["select"]["selects"].as_array().unwrap() {
+        let address = s["address"].as_str().unwrap();
+        let entry = code.and_then(|code| item_of(address, d).map(|i| &code[i]));
+        match (code, entry) {
+            (Some(_), Some(entry)) => {
+                let (rows, classes) = rows_of(entry, false);
+                assert_eq!(s["code"], Value::from(rows), "{label}: {address}");
+                assert_eq!(
+                    s["code_classes"],
+                    Value::from(classes),
+                    "{label}: {address}"
+                );
+                assert!(s["no_code"].is_null(), "{label}: {s}");
+            }
+            (Some(_), None) => {
+                assert!(s["code"].is_null(), "{label}: {s}");
+                assert_eq!(s["no_code"], NO_CODE, "{label}: {s}");
+            }
+            (None, _) => {
+                assert!(s["code"].is_null(), "{label}: {s}");
+                assert!(s["no_code"].is_null(), "{label}: {s}");
+            }
+        }
+    }
+    let unfold = &report["unfold"];
+    if unfold.is_null() {
+        return;
+    }
+    let address = unfold["address"].as_str().unwrap();
+    let entry = &code.unwrap()[item_of(address, d).unwrap()];
+    assert_eq!(
+        unfold["before"],
+        Value::from(rows_of(entry, false).0),
+        "{label}"
+    );
+    assert_eq!(
+        unfold["after"],
+        Value::from(rows_of(entry, true).0),
+        "{label}"
+    );
+    assert_eq!(unfold["again"], unfold["before"], "{label}: chosen again");
+}
+
 /// Runs the page of `input` and checks what it showed against its description.
 fn check(label: &str, input: &Input) {
     let description = describe(input);
@@ -362,6 +475,7 @@ fn check(label: &str, input: &Input) {
             "{label}: the selection {selection:?}"
         );
     }
+    check_code(label, &report, &d);
 
     // 7. Selecting nothing, and what nothing is.
     let none = &report["select_none"];
@@ -779,4 +893,160 @@ fn a_throw_in_a_timer_is_reported() {
             .is_some_and(|m| m.contains("planted in a timer")),
         "{report}"
     );
+}
+
+/// The report on the page of `data`, which ran to the end.
+fn report_on(label: &str, data: &Input) -> Value {
+    let report = run(label, &page(&describe(data)));
+    assert_eq!(report["ok"], true, "{label}: {}", report["error"]);
+    report
+}
+
+/// What the select step saw of the thing at `address`.
+fn selected<'a>(report: &'a Value, address: &str) -> &'a Value {
+    report["select"]["selects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["address"] == address)
+        .unwrap_or_else(|| panic!("{address} was not selected: {}", report["select"]))
+}
+
+/// A file `a.txt` whose text is `text` at `B`, its module added.
+fn one_file(text: &str) -> Input {
+    let data = input(
+        vec![],
+        vec![whole("a.txt", text)],
+        vec![item("a.txt", "added", None)],
+    );
+    with_sources(data, sources(&[], &[("a.txt", text)]))
+}
+
+/// `count` lines, `line 0` to `line {count - 1}`, each ended by a line feed; a line whose
+/// index is in `changed` is written otherwise.
+fn numbered(count: usize, changed: &[usize]) -> String {
+    (0..count)
+        .map(|i| match changed.contains(&i) {
+            true => format!("changed {i}\n"),
+            false => format!("line {i}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_changed_building_shows_its_code() {
+    if !node_available() {
+        return;
+    }
+    let shop_7 = SHOP.replace("return 1", "return 7");
+    let data = input(
+        shop("shop.py", SHOP, "class Shop:", "return 1"),
+        shop("shop.py", &shop_7, "class Shop:", "return 7"),
+        vec![item("shop.py:Shop.open", "body_changed", None)],
+    );
+    let data = with_sources(data, sources(&[("shop.py", SHOP)], &[("shop.py", &shop_7)]));
+    let report = report_on("a changed body", &data);
+    let open = selected(&report, "shop.py:Shop.open");
+    assert_eq!(
+        open["code"],
+        serde_json::json!([
+            ["4", "", "    def open(self):"],
+            ["5", "-", "        return 1"],
+            ["5", "+", "        return 7"]
+        ]),
+        "{open}"
+    );
+    assert_eq!(
+        open["code_classes"],
+        serde_json::json!(["row", "row removed", "row added"]),
+        "{open}"
+    );
+    let close = selected(&report, "shop.py:Shop.close");
+    assert!(close["code"].is_null(), "{close}");
+    assert_eq!(close["no_code"], NO_CODE, "{close}");
+    check("a changed body", &data);
+}
+
+#[test]
+fn a_fold_opens_to_every_line() {
+    if !node_available() {
+        return;
+    }
+    let data = one_file(&numbered(200, &[]));
+    let report = report_on("a long definition", &data);
+    let unfold = &report["unfold"];
+    assert_eq!(unfold["address"], "a.txt", "{unfold}");
+    let before = unfold["before"].as_array().unwrap();
+    assert_eq!(before.len(), 51, "{unfold}");
+    let folds: Vec<&Value> = before.iter().filter(|r| r[0] == "fold").collect();
+    assert_eq!(folds, [&serde_json::json!(["fold", "150 lines not shown"])]);
+    let after = unfold["after"].as_array().unwrap();
+    assert_eq!(after.len(), 200, "{unfold}");
+    assert!(after.iter().all(|r| r[0] != "fold"), "{unfold}");
+    assert_eq!(after[199], serde_json::json!(["200", "", "line 199"]));
+    check("a long definition", &data);
+
+    // Two folds, around one changed line: one click opens both.
+    let a = numbered(100, &[]);
+    let b = numbered(100, &[50]);
+    let data = input(
+        vec![whole("c.txt", &a)],
+        vec![whole("c.txt", &b)],
+        vec![item("c.txt", "body_changed", None)],
+    );
+    let data = with_sources(data, sources(&[("c.txt", &a)], &[("c.txt", &b)]));
+    let report = report_on("two folds", &data);
+    let unfold = &report["unfold"];
+    let count = |rows: &Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r[0] == "fold")
+            .count()
+    };
+    assert_eq!(count(&unfold["before"]), 2, "{unfold}");
+    assert_eq!(count(&unfold["after"]), 0, "{unfold}");
+    assert_eq!(unfold["after"].as_array().unwrap().len(), 101, "{unfold}");
+    check("two folds", &data);
+}
+
+#[test]
+fn code_is_shown_as_text() {
+    if !node_available() {
+        return;
+    }
+    let line = "x = '<b>&\"</script>'";
+    assert!(line.contains("<b>&\"") && line.contains("</script>"));
+    let data = one_file(&format!("{line}\n"));
+    let report = report_on("code of markup", &data);
+    let code = &selected(&report, "a.txt")["code"];
+    assert_eq!(code, &serde_json::json!([["1", "", line]]), "{code}");
+    check("code of markup", &data);
+}
+
+#[test]
+fn no_code_no_label() {
+    if !node_available() {
+        return;
+    }
+    let mut all = common::fixtures();
+    let mut left_out = one_file(&numbered(200, &[]));
+    left_out.sources = None;
+    all.push(("code left out", left_out));
+    let mut chosen = 0;
+    for (label, data) in all {
+        assert!(
+            describe(&data).code.is_none(),
+            "{label}: the fixture is as meant"
+        );
+        let report = report_on(label, &data);
+        let selects = report["select"]["selects"].as_array().unwrap();
+        chosen += selects.len();
+        for s in selects {
+            assert!(s["code"].is_null(), "{label}: {s}");
+            assert!(s["no_code"].is_null(), "{label}: {s}");
+        }
+        assert!(report["unfold"].is_null(), "{label}");
+    }
+    assert!(chosen > 0, "no thing was chosen");
 }

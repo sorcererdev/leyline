@@ -215,3 +215,34 @@ fn the_label_wraps_and_is_never_cut() {
     assert!(!body.contains("nowrap"), "the rule of the label: {body}");
     assert!(!body.contains("ellipsis"), "the rule of the label: {body}");
 }
+
+/// The body of the style rule that begins `start`, up to its `}`.
+fn rule(text: &str, start: &str) -> String {
+    let at = text
+        .find(start)
+        .unwrap_or_else(|| panic!("the page has no rule {start}"));
+    text[at..at + text[at..].find('}').expect("the rule ends")].to_string()
+}
+
+#[test]
+fn the_code_scrolls_by_itself() {
+    let text = template();
+    let code = rule(&text, "#code {");
+    assert!(
+        code.contains("overflow: auto"),
+        "the rule of the code: {code}"
+    );
+    assert!(code.contains("max-height"), "the rule of the code: {code}");
+    let scroll = rule(&text, "#scroll {");
+    assert!(
+        scroll.contains("min-height"),
+        "the rule of the list: {scroll}"
+    );
+}
+
+#[test]
+fn the_label_of_no_code_is_the_page_s_only_new_sentence() {
+    let text = template();
+    let label = "Code is on this page only for definitions that changed.";
+    assert_eq!(text.matches(label).count(), 1, "the label of call 7");
+}

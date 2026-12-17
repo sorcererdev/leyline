@@ -4,75 +4,14 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use common::{input, item, placed, whole};
-use sorcerer_leyline_city::{
-    Code, Def, Input, Line, Mark, Sources, code_bytes, code_paths, describe,
-};
-
-const SHOP: &str = "import os
-
-class Shop:
-    def open(self):
-        return 1
-
-    def close(self):
-        return 2
-";
-
-/// The definitions of a file whose text is `SHOP` or one like it: the module, `Shop`,
-/// `Shop.open` and `Shop.close`. `first` is the text of `Shop`'s first line and `body`
-/// the text of the last line of `Shop.open`.
-fn shop(path: &str, source: &str, first: &str, body: &str) -> Vec<Def> {
-    let class = format!("{path}:Shop");
-    vec![
-        placed(
-            path,
-            None,
-            source,
-            source.lines().next().unwrap(),
-            "return 2",
-        ),
-        placed(&class, Some(path), source, first, "return 2"),
-        placed(
-            &format!("{class}.open"),
-            Some(&class),
-            source,
-            "def open(self):",
-            body,
-        ),
-        placed(
-            &format!("{class}.close"),
-            Some(&class),
-            source,
-            "def close(self):",
-            "return 2",
-        ),
-    ]
-}
+use common::{SHOP, input, item, placed, shop, sources, whole, with_sources};
+use sorcerer_leyline_city::{Code, Def, Input, Line, Mark, code_bytes, code_paths, describe};
 
 /// `SHOP` as it is, at `path`.
 fn plain_shop(path: &str) -> Vec<Def> {
     shop(path, SHOP, "class Shop:", "return 1")
-}
-
-fn files(list: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
-    list.iter()
-        .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
-        .collect()
-}
-
-fn sources(a: &[(&str, &str)], b: &[(&str, &str)]) -> Sources {
-    Sources {
-        a: files(a),
-        b: files(b),
-    }
-}
-
-fn with_sources(mut data: Input, given: Sources) -> Input {
-    data.sources = Some(given);
-    data
 }
 
 fn code_of(data: &Input) -> Vec<Code> {

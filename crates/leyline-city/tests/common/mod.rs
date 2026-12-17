@@ -1,7 +1,9 @@
 //! Helpers shared by the tests of this crate: small definitions, items and inputs.
 #![allow(dead_code)]
 
-use sorcerer_leyline_city::{Def, Input, Item};
+use std::collections::BTreeMap;
+
+use sorcerer_leyline_city::{Def, Input, Item, Sources};
 
 /// A definition from its address, its parent and its size. A module has no parent.
 pub fn def(address: &str, parent: Option<&str>, size: u32) -> Def {
@@ -265,4 +267,63 @@ pub fn fixtures() -> Vec<(&'static str, Input)> {
     all.push(("kind and shape", data));
 
     all
+}
+
+pub const SHOP: &str = "import os
+
+class Shop:
+    def open(self):
+        return 1
+
+    def close(self):
+        return 2
+";
+
+/// The definitions of a file whose text is `SHOP` or one like it: the module, `Shop`,
+/// `Shop.open` and `Shop.close`. `first` is the text of `Shop`'s first line and `body`
+/// the text of the last line of `Shop.open`.
+pub fn shop(path: &str, source: &str, first: &str, body: &str) -> Vec<Def> {
+    let class = format!("{path}:Shop");
+    vec![
+        placed(
+            path,
+            None,
+            source,
+            source.lines().next().unwrap(),
+            "return 2",
+        ),
+        placed(&class, Some(path), source, first, "return 2"),
+        placed(
+            &format!("{class}.open"),
+            Some(&class),
+            source,
+            "def open(self):",
+            body,
+        ),
+        placed(
+            &format!("{class}.close"),
+            Some(&class),
+            source,
+            "def close(self):",
+            "return 2",
+        ),
+    ]
+}
+
+pub fn files(list: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
+    list.iter()
+        .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
+        .collect()
+}
+
+pub fn sources(a: &[(&str, &str)], b: &[(&str, &str)]) -> Sources {
+    Sources {
+        a: files(a),
+        b: files(b),
+    }
+}
+
+pub fn with_sources(mut data: Input, given: Sources) -> Input {
+    data.sources = Some(given);
+    data
 }
