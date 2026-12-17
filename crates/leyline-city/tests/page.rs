@@ -246,3 +246,24 @@ fn the_label_of_no_code_is_the_page_s_only_new_sentence() {
     let label = "Code is on this page only for definitions that changed.";
     assert_eq!(text.matches(label).count(), 1, "the label of call 7");
 }
+
+#[test]
+fn the_selection_keeps_to_its_box() {
+    let text = template();
+    // In a short window the selection scrolls rather than paint over the list.
+    let selection = rule(&text, "#selection {");
+    assert!(
+        selection.contains("overflow: auto"),
+        "the rule of the selection: {selection}"
+    );
+    // The users' list grows to a few entries' height, then scrolls by itself.
+    let users = rule(&text, "#users {");
+    assert!(
+        users.contains("max-height"),
+        "the rule of the users: {users}"
+    );
+    assert!(
+        users.contains("overflow-y: auto"),
+        "the rule of the users: {users}"
+    );
+}

@@ -7,7 +7,7 @@ mod common;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use common::{SHOP, def, input, item, module, shop, sources, whole, with_sources};
+use common::{SHOP, def, input, item, module, placed, shop, sources, whole, with_sources};
 use serde_json::Value;
 use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, Sources, User, describe, page};
 
@@ -330,6 +330,75 @@ fn check_code(label: &str, report: &Value, d: &Value) {
         "{label}"
     );
     assert_eq!(unfold["again"], unfold["before"], "{label}: chosen again");
+    assert_eq!(
+        unfold["focus_on_code"], true,
+        "{label}: focus after the fold"
+    );
+}
+
+/// Call 7: the title of the users of a cause.
+const USERS_TITLE: &str = "used directly by";
+
+/// Each present cause shows its direct users drawn as a list, in the description's order,
+/// the count of those not drawn, and `reaches N` only when N is over 0; a thing that is
+/// no cause, or a page without a reach, shows none of it. A user chosen from the list
+/// shows the way back, back shows the cause again, and another choice forgets the way.
+fn check_users(label: &str, report: &Value, d: &Value) {
+    let causes = d["reach"]["causes"].as_array().cloned().unwrap_or_default();
+    for s in report["select"]["selects"].as_array().unwrap() {
+        let address = s["address"].as_str().unwrap();
+        let cause = causes.iter().find(|c| c["cause"] == address);
+        let direct = cause.map(|c| strings(&c["direct"])).unwrap_or_default();
+        let elsewhere = cause.map_or(0, |c| c["direct_elsewhere"].as_u64().unwrap());
+        let reaches = cause.map_or(0, |c| c["definitions"].as_array().unwrap().len());
+        let list = match direct.is_empty() {
+            true => Value::Null,
+            false => Value::from(direct.clone()),
+        };
+        assert_eq!(s["users"], list, "{label}: {s}");
+        let title = match direct.is_empty() && elsewhere == 0 {
+            true => Value::Null,
+            false => Value::from(USERS_TITLE),
+        };
+        assert_eq!(s["users_title"], title, "{label}: {s}");
+        let count = match elsewhere {
+            0 => Value::Null,
+            n => Value::from(format!("{n} more are not drawn")),
+        };
+        assert_eq!(s["users_elsewhere"], count, "{label}: {s}");
+        let lines: Vec<String> = strings(&s["selection"])
+            .into_iter()
+            .filter(|line| line.starts_with("reaches "))
+            .collect();
+        let expected: Vec<String> = match reaches {
+            0 => Vec::new(),
+            n => vec![format!("reaches {n}")],
+        };
+        assert_eq!(lines, expected, "{label}: {s}");
+    }
+    let users = &report["users"];
+    let first = causes
+        .iter()
+        .find(|c| !c["direct"].as_array().unwrap().is_empty());
+    let Some(first) = first else {
+        assert!(users.is_null(), "{label}: {users}");
+        return;
+    };
+    assert_eq!(users["list"], first["direct"], "{label}: {users}");
+    let way_back = format!("back to {}", first["cause"].as_str().unwrap());
+    assert_eq!(
+        users["to_user"]["selected"], first["direct"][0],
+        "{label}: {users}"
+    );
+    assert_eq!(users["to_user"]["back"], way_back, "{label}: {users}");
+    assert_eq!(users["to_user"]["ids"][0], "back", "{label}: {users}");
+    assert_eq!(
+        users["back"]["selected"], first["cause"],
+        "{label}: {users}"
+    );
+    for after in ["back", "after_list", "after_map"] {
+        assert!(users[after]["back"].is_null(), "{label}: {after}: {users}");
+    }
 }
 
 /// Runs the page of `input` and checks what it showed against its description.
@@ -476,6 +545,7 @@ fn check(label: &str, input: &Input) {
         );
     }
     check_code(label, &report, &d);
+    check_users(label, &report, &d);
 
     // 7. Selecting nothing, and what nothing is.
     let none = &report["select_none"];
@@ -1049,4 +1119,232 @@ fn no_code_no_label() {
         assert!(report["unfold"].is_null(), "{label}");
     }
     assert!(chosen > 0, "no thing was chosen");
+}
+
+fn user(address: &str, direct: bool) -> User {
+    User {
+        address: address.to_string(),
+        direct,
+    }
+}
+
+/// `src/a.py` with `f0` to `f3`, `src/c.py` with `f0` and `f1`, and `other/b.py` with `g`
+/// and `h`, drawn within `src`; `f0` and `f1` of `src/a.py` are edited. `f0` is used
+/// directly by `f1` and `f0` of `src/c.py`, in that order, and by `g` and `h`, which are
+/// not drawn, and through others by `f2` of `src/a.py`; `f1` is used directly by `g` and
+/// `h` alone.
+fn direct_users() -> Input {
+    let mut defs = vec![module("src/a.py", 1)];
+    for i in 0..4 {
+        defs.push(def(&format!("src/a.py:f{i}"), Some("src/a.py"), 10));
+    }
+    defs.push(module("src/c.py", 1));
+    defs.push(def("src/c.py:f0", Some("src/c.py"), 10));
+    defs.push(def("src/c.py:f1", Some("src/c.py"), 10));
+    defs.push(module("other/b.py", 1));
+    defs.push(def("other/b.py:g", Some("other/b.py"), 10));
+    defs.push(def("other/b.py:h", Some("other/b.py"), 10));
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![
+            item("src/a.py:f0", "body_changed", None),
+            item("src/a.py:f1", "body_changed", None),
+        ],
+    );
+    data.files = 3;
+    data.within = Some("src".to_string());
+    let mut ok = language("py", "ok", None, &[]);
+    ok.names = Some(40);
+    ok.unresolved = Some(0);
+    data.reach = Some(Reach {
+        basis: "meaning".to_string(),
+        causes: vec![
+            (
+                "src/a.py:f0".to_string(),
+                vec![
+                    user("src/c.py:f1", true),
+                    user("src/a.py:f2", false),
+                    user("src/c.py:f0", true),
+                    user("other/b.py:g", true),
+                    user("other/b.py:h", true),
+                ],
+            ),
+            (
+                "src/a.py:f1".to_string(),
+                vec![user("other/b.py:g", true), user("other/b.py:h", true)],
+            ),
+        ],
+        unattributed: Vec::new(),
+        cannot_speak_for: Vec::new(),
+        languages: vec![ok],
+        inputs_changed: Vec::new(),
+    });
+    // The file's bytes, so that the code of the two edited definitions is shown.
+    data.sources = Some(sources(&[("src/a.py", "")], &[("src/a.py", "")]));
+    let reach = serde_json::to_value(describe(&data).reach).unwrap();
+    assert_eq!(
+        reach["causes"],
+        serde_json::json!([
+            {
+                "cause": "src/a.py:f0",
+                "definitions": ["src/c.py:f1", "src/a.py:f2", "src/c.py:f0"],
+                "direct": ["src/c.py:f1", "src/c.py:f0"],
+                "direct_elsewhere": 2
+            },
+            {
+                "cause": "src/a.py:f1",
+                "definitions": [],
+                "direct": [],
+                "direct_elsewhere": 2
+            }
+        ]),
+        "the fixture is as meant"
+    );
+    data
+}
+
+/// Where `id` is among the ids of the children of the selection.
+fn place(ids: &Value, id: &str) -> usize {
+    ids.as_array()
+        .unwrap()
+        .iter()
+        .position(|i| i == id)
+        .unwrap_or_else(|| panic!("no {id} in the selection: {ids}"))
+}
+
+#[test]
+fn a_cause_lists_its_direct_users() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("direct users", &data);
+    let cause = selected(&report, "src/a.py:f0");
+    let list = serde_json::json!(["src/c.py:f1", "src/c.py:f0"]);
+    assert_eq!(cause["users_title"], "used directly by", "{cause}");
+    assert_eq!(cause["users"], list, "{cause}");
+    assert_eq!(cause["users_elsewhere"], "2 more are not drawn", "{cause}");
+    assert!(
+        !strings(&cause["users"]).contains(&"src/a.py:f2".to_string()),
+        "{cause}"
+    );
+    let users = &report["users"];
+    assert_eq!(users["list"], list, "{users}");
+    // The users come after the lines of the selection, and the code stays last.
+    let ids = &users["ids"];
+    let title = place(ids, "users-title");
+    assert!(title > 0, "{ids}");
+    assert_eq!(place(ids, "users"), title + 1, "{ids}");
+    assert_eq!(place(ids, "users-elsewhere"), title + 2, "{ids}");
+    assert_eq!(place(ids, "code"), title + 3, "{ids}");
+    assert_eq!(ids.as_array().unwrap().len(), title + 4, "{ids}");
+    check("direct users", &data);
+}
+
+#[test]
+fn to_a_user_and_back() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("to a user and back", &data);
+    let users = &report["users"];
+    let to_user = &users["to_user"];
+    assert_eq!(to_user["selected"], "src/c.py:f1", "{users}");
+    assert_eq!(to_user["middle"], "src/c.py:f1", "{users}");
+    assert_eq!(to_user["back"], "back to src/a.py:f0", "{users}");
+    assert_eq!(to_user["ids"][0], "back", "{users}");
+    let back = &users["back"];
+    assert_eq!(back["selected"], "src/a.py:f0", "{users}");
+    assert_eq!(back["middle"], "src/a.py:f0", "{users}");
+    assert!(back["back"].is_null(), "{users}");
+    assert_ne!(back["ids"][0], "back", "{users}");
+    check("to a user and back", &data);
+}
+
+#[test]
+fn another_choice_forgets_the_way_back() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("another choice", &data);
+    let users = &report["users"];
+    assert_eq!(users["to_user"]["back"], "back to src/a.py:f0", "{users}");
+    // The first entry of the list, then the user again, at the middle of the map.
+    assert_eq!(users["after_list"]["selected"], "src/a.py:f0", "{users}");
+    assert!(users["after_list"]["back"].is_null(), "{users}");
+    assert_eq!(users["after_map"]["selected"], "src/c.py:f1", "{users}");
+    assert!(users["after_map"]["back"].is_null(), "{users}");
+    check("another choice", &data);
+}
+
+#[test]
+fn a_cause_with_users_only_elsewhere() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("users only elsewhere", &data);
+    let cause = selected(&report, "src/a.py:f1");
+    assert!(cause["users"].is_null(), "{cause}");
+    assert_eq!(cause["users_title"], "used directly by", "{cause}");
+    assert_eq!(cause["users_elsewhere"], "2 more are not drawn", "{cause}");
+    let selection = strings(&cause["selection"]);
+    assert!(
+        !selection.iter().any(|line| line.starts_with("reaches")),
+        "{selection:?}"
+    );
+    // A thing that is no cause shows none of it.
+    let plain = selected(&report, "src/c.py:f0");
+    assert!(plain["users_title"].is_null(), "{plain}");
+    assert!(plain["users_elsewhere"].is_null(), "{plain}");
+    check("users only elsewhere", &data);
+}
+
+#[test]
+fn an_outline_shows_the_code_of_its_item() {
+    if !node_available() {
+        return;
+    }
+    let a = "def f():\n    return 1\n\ndef h():\n    return 3\n";
+    let b = "def k():\n    return 1\n";
+    let data = input(
+        vec![
+            whole("x.py", a),
+            placed("x.py:f", Some("x.py"), a, "def f():", "return 1"),
+            placed("x.py:h", Some("x.py"), a, "def h():", "return 3"),
+        ],
+        vec![
+            whole("x.py", b),
+            placed("x.py:k", Some("x.py"), b, "def k():", "return 1"),
+        ],
+        vec![
+            item("x.py:k", "moved", Some("x.py:f")),
+            item("x.py:h", "removed", None),
+        ],
+    );
+    let mut data = with_sources(data, sources(&[("x.py", a)], &[("x.py", b)]));
+    data.carried = common::pairs(&[("x.py:f", "x.py:k")]);
+    let d = serde_json::to_value(describe(&data)).unwrap();
+    let report = report_on("outlines", &data);
+    let outlines = report["outlines"].as_array().unwrap();
+    // The outline where `f` was, now `k`, and the outline of `h`, removed.
+    for (address, drawn, item) in [("x.py:f", "was", 0), ("x.py:h", "removed", 1)] {
+        let outline = outlines
+            .iter()
+            .find(|o| o["address"] == address)
+            .unwrap_or_else(|| panic!("no outline at {address}: {outlines:?}"));
+        assert_eq!(
+            outline["drawn"], drawn,
+            "the fixture is as meant: {outline}"
+        );
+        assert_eq!(outline["found"], true, "{outline}");
+        assert_eq!(outline["selected"], address, "{outline}");
+        let rows = Value::from(rows_of(&d["code"][item], false).0);
+        assert!(!rows.as_array().unwrap().is_empty(), "{rows}");
+        assert_eq!(outline["code"], rows, "{outline}");
+    }
+    check("outlines", &data);
 }

@@ -74,10 +74,11 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
   flex: none; max-height: 40%; overflow-y: auto;
   padding: 0 16px 8px; border-bottom: 1px solid var(--plain);
 }
-/* The selection may give up height, to its code alone, down to what leaves the list its
-   own 140 pixels: the list starts from no height and takes what is left. */
+/* The selection may give up height, from its users' list and its code, down to what
+   leaves the list its own 140 pixels: the list starts from no height and takes what is
+   left. Below what its parts keep, it scrolls rather than paint over the list. */
 #selection {
-  flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column;
+  flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto;
   padding: 10px 16px 12px; border-bottom: 1px solid var(--plain);
 }
 #selection[hidden] { display: none; }
@@ -103,6 +104,32 @@ ul.plain li { margin: 0 0 4px; }
 #selection .address { font-weight: 600; display: block; margin-bottom: 2px; }
 #selection .line { display: block; }
 #no-code { margin: 6px 0 0; }
+/* The way back to the cause a user was chosen from. */
+#back {
+  flex: none; align-self: flex-start; max-width: 100%; margin: 0 0 8px; padding: 2px 8px;
+  text-align: left; overflow-wrap: anywhere;
+  font: inherit; font-size: 12px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--plain); border-radius: 4px; cursor: pointer;
+}
+#back:hover { background: var(--ground); }
+#users-title {
+  flex: none; font-size: 11px; font-weight: 600; color: var(--ink2);
+  margin: 8px 0 2px; letter-spacing: 0.03em;
+}
+/* The users of a cause: four entries' height at most (20 pixels each), then it scrolls by
+   itself; in a short window it gives up height down to one entry. */
+#users {
+  flex: 0 1 auto; min-height: 20px; max-height: 80px; overflow-y: auto;
+  list-style: none; margin: 0; padding: 0;
+}
+#users .user {
+  display: block; width: 100%; margin: 0; padding: 1px 4px; box-sizing: border-box;
+  text-align: left; overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 18px; color: inherit;
+  background: none; border: 0; border-radius: 3px; cursor: pointer;
+}
+#users .user:hover { background: var(--ground); }
 /* The code of what is chosen: it scrolls by itself, both ways, and no line wraps. */
 #code {
   flex: 0 1 auto; max-height: 50vh; overflow: auto; margin-top: 8px;
@@ -110,6 +137,9 @@ ul.plain li { margin: 0 0 4px; }
   font-size: 12px; line-height: 1.5;
   border: 1px solid var(--plain); border-radius: 4px;
 }
+/* Code of four lines or more keeps four lines' height (6em at 1.5) however short the
+   window; the selection scrolls below that. */
+#code:has(> :nth-child(4)) { min-height: 6em; }
 #code .row {
   display: flex; width: max-content; min-width: 100%; box-sizing: border-box;
   border-left: 3px solid transparent;
@@ -415,10 +445,13 @@ ul.plain li { margin: 0 0 4px; }
 
   // What is lit: with nothing selected, all of it; with a cause selected, what it reaches.
   var causes = new Map();
+  /** Each cause of the reach, whole, by its address. */
+  var causeAt = new Map();
   var allLit = new Set();
   if (reach) {
     (reach.causes || []).forEach(function (cause) {
       causes.set(cause.cause, cause.definitions);
+      causeAt.set(cause.cause, cause);
       cause.definitions.forEach(function (a) { allLit.add(a); });
     });
     (reach.unattributed || []).forEach(function (a) { allLit.add(a); });
@@ -912,9 +945,15 @@ ul.plain li { margin: 0 0 4px; }
   var entries = new Array(changes.length);
   var built = 0;
   var marked = -1;
+  /** The cause a user was chosen from, to go back to; null after any other choice. */
+  var backTo = null;
 
-  /** Selects `t`, or nothing for null; `from` is where the choice was made. */
-  function choose(t, from) {
+  /**
+   * Selects `t`, or nothing for null; `from` is where the choice was made. A user chosen
+   * from the list of a cause is given the cause, `back`, to go back to.
+   */
+  function choose(t, from, back) {
+    backTo = from === "user" && back ? back : null;
     selected = t ? t.i : null;
     litNow = computeLit();
     litBlocks = blocksHolding(litNow);
@@ -962,7 +1001,11 @@ ul.plain li { margin: 0 0 4px; }
       if (f < folds.length && folds[f][0] === i) {
         var fold = el("button", "fold", (folds[f][1] - i) + " lines not shown", part);
         fold.type = "button";
-        fold.addEventListener("click", function () { fillCode(box, entry, true); });
+        fold.addEventListener("click", function () {
+          fillCode(box, entry, true);
+          // The fold clicked is gone with the focus it held: the code box takes it.
+          box.focus();
+        });
         i = folds[f][1] - 1;
         f++;
         continue;
@@ -988,11 +1031,56 @@ ul.plain li { margin: 0 0 4px; }
     fillCode(box, code[entry], false);
   }
 
+  /** Chooses the present thing at `address`, a direct user of `cause`, and brings it to the middle. */
+  function toUser(address, cause) {
+    var t = presentAt.get(address);
+    if (!t) { return; }
+    choose(t, "user", cause);
+    bringToMiddle(t);
+  }
+  /** The way back to the cause the selection's user was chosen from, when there is one. */
+  function showBack() {
+    if (!backTo) { return; }
+    var cause = backTo;
+    var back = el("button", null, "back to " + cause.address, selectionEl);
+    back.id = "back";
+    back.type = "button";
+    back.addEventListener("click", function () {
+      choose(cause, "back");
+      bringToMiddle(cause);
+    });
+  }
+  /**
+   * For a present cause, the users of call 7: those that use it themselves and are drawn,
+   * each a button that goes to it, and how many more are not drawn.
+   */
+  function showUsers(t) {
+    var cause = t.drawn === "present" ? causeAt.get(t.address) : null;
+    if (!cause) { return; }
+    var direct = cause.direct || [];
+    var elsewhere = cause.direct_elsewhere || 0;
+    if (direct.length === 0 && elsewhere === 0) { return; }
+    el("h3", null, "used directly by", selectionEl).id = "users-title";
+    if (direct.length > 0) {
+      var list = el("ul", null, null, selectionEl);
+      list.id = "users";
+      direct.forEach(function (address) {
+        var b = el("button", "user", address, el("li", null, null, list));
+        b.type = "button";
+        b.addEventListener("click", function () { toUser(address, t); });
+      });
+    }
+    if (elsewhere > 0) {
+      el("span", "line second", elsewhere + " more are not drawn", selectionEl).id = "users-elsewhere";
+    }
+  }
+
   var selectionEl = document.getElementById("selection");
   function showSelection() {
     while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
     if (selected === null) { selectionEl.hidden = true; return; }
     selectionEl.hidden = false;
+    showBack();
     var t = things[selected];
     var item = t.item >= 0 ? changes[t.item] : null;
     var nowThing = present(t.now) ? presentAt.get(t.now) : null;
@@ -1007,9 +1095,10 @@ ul.plain li { margin: 0 0 4px; }
     if (item && present(item.from)) { el("span", "line mono", "was " + item.from, selectionEl); }
     if (present(t.now)) { el("span", "line mono", "now " + t.now, selectionEl); }
     if (item && present(item.guess)) { el("span", "line second", "score " + item.guess, selectionEl); }
-    if (t.drawn === "present" && causes.has(t.address)) {
+    if (t.drawn === "present" && causes.has(t.address) && causes.get(t.address).length > 0) {
       el("span", "line second", "reaches " + causes.get(t.address).length, selectionEl);
     }
+    showUsers(t);
     showCode(t);
   }
 

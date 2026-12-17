@@ -158,6 +158,8 @@ const sheet = colours(markup
 
 let scheme = "light";
 let box = { width: 1200, height: 800 };
+/** The element that has the keyboard's focus, or null. */
+let focused = null;
 const undeclared = [];
 const consoleLines = [];
 
@@ -430,6 +432,8 @@ class Element {
     return null;
   }
   scrollIntoView() {}
+  focus() { focused = this; }
+  blur() { if (focused === this) { focused = null; } }
   setPointerCapture() {}
   releasePointerCapture() {}
   getBoundingClientRect() {
@@ -492,6 +496,7 @@ const doc = {
   createDocumentFragment: function () { return new Element("#fragment"); },
   addEventListener: function (type, fn) { documentListeners.add(type, fn); },
   removeEventListener: function (type, fn) { documentListeners.remove(type, fn); },
+  get activeElement() { return focused; },
   __listeners: documentListeners
 };
 
@@ -661,6 +666,72 @@ function noCode() {
   const label = descendant(byIdOrThrow("selection"), "no-code");
   return label ? label.textContent : null;
 }
+/** The text of the element under the selection whose id is `id`, or null. */
+function selectionPart(id) {
+  const found = descendant(byIdOrThrow("selection"), id);
+  return found ? found.textContent : null;
+}
+/** The buttons of the users' list shown, in order; empty with none. */
+function userButtons() {
+  const list = descendant(byIdOrThrow("selection"), "users");
+  if (!list) { return []; }
+  const found = [];
+  (function walk(e) {
+    e.children.forEach(function (c) {
+      if (c.tagName === "BUTTON" && c.classList.contains("user")) { found.push(c); } else { walk(c); }
+    });
+  })(list);
+  return found;
+}
+/** The users' list shown, by the text of each button; null with none. */
+function usersShown() {
+  return descendant(byIdOrThrow("selection"), "users") ? userButtons().map(function (b) { return b.textContent; }) : null;
+}
+/** The id of each child of the selection, in order (`""` for one with none). */
+function selectionIds() { return byIdOrThrow("selection").children.map(function (c) { return c.id; }); }
+/** What the label at the pointer names at the middle of the view, or null. */
+function atMiddle() {
+  const m = middle();
+  dispatch(canvas, pointer("pointermove", m.x, m.y, 0));
+  settle();
+  const hover = byIdOrThrow("hover");
+  const name = hover.hidden ? null : hover.textContent;
+  dispatch(canvas, pointer("pointerleave", m.x, m.y, 0));
+  settle();
+  return name;
+}
+/** What is selected, what is at the middle of the view, and the back button's text. */
+function afterChoice() {
+  return {
+    selected: plain(hook().selected()),
+    middle: atMiddle(),
+    back: selectionPart("back"),
+    ids: selectionIds()
+  };
+}
+/** A click on the map at the point `(x, y)`. */
+function clickAt(x, y) {
+  dispatch(canvas, pointer("pointerdown", x, y, 1));
+  dispatch(canvas, pointer("pointerup", x, y, 0));
+  settle();
+}
+/**
+ * For each name the label at the pointer shows, the first point, row by row across the
+ * map, where a move with no button shows it.
+ */
+function namedPoints() {
+  const found = new Map();
+  for (let y = 4; y < box.height; y += 8) {
+    for (let x = 4; x < box.width; x += 8) {
+      dispatch(canvas, pointer("pointermove", x, y, 0));
+      const hover = byIdOrThrow("hover");
+      if (!hover.hidden && !found.has(hover.textContent)) { found.set(hover.textContent, { x: x, y: y }); }
+    }
+  }
+  dispatch(canvas, pointer("pointerleave", 1, 1, 0));
+  settle();
+  return found;
+}
 
 const report = { ok: false, error: null };
 const canvas = byId.get("canvas") || null;
@@ -734,7 +805,10 @@ const steps = [
         selection: texts("selection"),
         code: codeRows(),
         code_classes: codeClasses(),
-        no_code: noCode()
+        no_code: noCode(),
+        users_title: selectionPart("users-title"),
+        users: usersShown(),
+        users_elsewhere: selectionPart("users-elsewhere")
       });
     });
   }],
@@ -750,15 +824,44 @@ const steps = [
     settle();
     const before = codeRows();
     const fold = codeElement().children.find(isFold);
+    focused = fold;
     dispatch(fold, makeEvent("click", { button: 0 }));
     settle();
     const after = codeRows();
+    const focusOnCode = focused !== null && focused === codeElement();
     // Chosen once more: its folds are closed again.
     hook().select(null);
     settle();
     hook().select(first.address);
     settle();
-    report.unfold = { address: first.address, before: before, after: after, again: codeRows() };
+    report.unfold = {
+      address: first.address, before: before, after: after, again: codeRows(), focus_on_code: focusOnCode
+    };
+  }],
+  ["outlines", function () {
+    // Each outline (a thing not drawn present) found under the pointer at the fitted view
+    // is chosen by a click on the map, and its code recorded; then nothing is chosen.
+    const outlines = [];
+    report.outlines = outlines;
+    const things = (description.blocks || []).concat(description.buildings || [])
+      .filter(function (t) { return t.drawn !== "present"; });
+    if (things.length === 0) { return; }
+    click("fit");
+    const points = namedPoints();
+    things.forEach(function (t) {
+      const name = description.blocks.indexOf(t) >= 0 ? t.path : t.address;
+      const at = points.get(name);
+      const record = { address: t.address, drawn: t.drawn, found: at !== undefined };
+      if (at) {
+        clickAt(at.x, at.y);
+        record.selected = plain(hook().selected());
+        record.code = codeRows();
+        record.no_code = noCode();
+      }
+      outlines.push(record);
+    });
+    hook().select(null);
+    settle();
   }],
   ["select_none", function () {
     hook().select(null);
@@ -814,6 +917,46 @@ const steps = [
       record.hover_hidden_after_leave = byIdOrThrow("hover").hidden;
       clicks.push(record);
     });
+  }],
+  ["users", function () {
+    // The first cause with a direct user drawn: chosen, then its first user, then back;
+    // then to that user again before a click on an entry of the list, and once more
+    // before a click on the map.
+    report.users = null;
+    const reach = description.reach;
+    const cause = reach ? (reach.causes || []).find(function (c) { return c.direct.length > 0; }) : null;
+    if (!cause) { return; }
+    function toFirstUser() {
+      hook().select(cause.cause);
+      settle();
+      dispatch(userButtons()[0], makeEvent("click", { button: 0 }));
+      settle();
+    }
+    hook().select(cause.cause);
+    settle();
+    const record = { cause: cause.cause, list: usersShown(), ids: selectionIds() };
+    report.users = record;
+    if (userButtons().length === 0) { return; }
+    dispatch(userButtons()[0], makeEvent("click", { button: 0 }));
+    settle();
+    record.to_user = afterChoice();
+    const back = descendant(byIdOrThrow("selection"), "back");
+    if (back) {
+      dispatch(back, makeEvent("click", { button: 0 }));
+      settle();
+    }
+    record.back = afterChoice();
+    toFirstUser();
+    const entry = entryButtons()[0];
+    dispatch(byIdOrThrow("changes"), makeEvent("click", { target: entry, button: 0 }));
+    settle();
+    record.after_list = { selected: plain(hook().selected()), back: selectionPart("back") };
+    toFirstUser();
+    const m = middle();
+    clickAt(m.x, m.y);
+    record.after_map = { selected: plain(hook().selected()), back: selectionPart("back") };
+    hook().select(null);
+    settle();
   }],
   ["escape", function () {
     // First a selection, so that Escape has something to clear.
