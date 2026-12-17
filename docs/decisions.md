@@ -440,10 +440,11 @@ the engine's code did not change.
   Decided in the build, for the owner to confirm, with two other changes a reader
   sees: a block that holds something lit is lit at the far view, and the joins of
   moved things are drawn in the quieter ink.
-- **Open:** the owner's reading of three real changes, and the sentences read by
-  someone who does not program; whether a test that runs the page is added; two
-  points of wording ("in 1 of 1 files", and a renamed file counted twice among the
-  files).
+- **Answered, 17 December 2026:** the owner opened three real changes (a release of
+  httpx, a branch of this repository, a folder with an edit) and found that each reads
+  as what happened. The branch was merged that day.
+- **Open:** the sentences read by someone who does not program; two points of wording
+  ("in 1 of 1 files", and a renamed file counted twice among the files).
 - The result: `docs/plans/2026-12-16-city-of-a-change-outcome.md`.
 
 ## Proposed, not yet confirmed
