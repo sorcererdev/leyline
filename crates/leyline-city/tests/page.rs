@@ -200,3 +200,18 @@ fn the_label_is_text() {
     assert!(at("id=\"map\"") < hover, "the label is before the map");
     assert!(hover < at("id=\"panel\""), "the label is outside the map");
 }
+
+#[test]
+fn the_label_wraps_and_is_never_cut() {
+    let text = template();
+    let rule = text
+        .find("#hover {")
+        .expect("the page has a rule for the label");
+    let body = &text[rule..rule + text[rule..].find('}').expect("the rule ends")];
+    assert!(
+        body.contains("overflow-wrap"),
+        "the rule of the label: {body}"
+    );
+    assert!(!body.contains("nowrap"), "the rule of the label: {body}");
+    assert!(!body.contains("ellipsis"), "the rule of the label: {body}");
+}

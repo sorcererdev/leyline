@@ -1414,8 +1414,9 @@ that fails writes nothing, and leaves the files of an earlier run as they were, 
 failure to create `DIR` or to write one of the files: exit code 1, `leyline: cannot
 create DIR: REASON` or `leyline: cannot write FILE: REASON`.
 
-The same two revisions give the same bytes, run twice and with one thread or many. The
-bytes of `city.json` are those of `--json`.
+The same command line gives the same bytes, run twice and with one thread or many: the
+two revisions as they were given are in the description, so the same two revisions given
+by other names give other bytes. The bytes of `city.json` are those of `--json`.
 
 The page carries the description as the text of the element `<script
 type="application/json" id="city-description">`, with every `<` written as the escape
@@ -1470,7 +1471,8 @@ not add up):
 - `from`, `to`: the two revisions as an answer names them: the full id of the commit, or
   `WORKTREE`.
 - `from_given`, `to_given`: the two revisions as the command was given them (`HEAD~1`, a
-  branch, a tag, or `WORKTREE`), written as they were typed.
+  branch, a tag, or `WORKTREE`), written as they were typed. With no revision given they
+  are `HEAD` and `WORKTREE`.
 - `within`: the `PATH`, from the root of the repository, or `null` when no `PATH` was given; a
   `PATH` that is the root is as none.
 - `complete`: false when `files_not_read` is above 0 or, at the working folder, `held` or

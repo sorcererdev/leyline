@@ -179,6 +179,46 @@ fn check_hover(label: &str, list: &[Value], d: &Value) {
     }
 }
 
+/// The label shows over a thing and goes after a drag, a wheel, the fit button and a
+/// move over empty ground; a touch shows none.
+fn check_hover_goes(label: &str, record: &Value, d: &Value) {
+    let names: Vec<&str> = d["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["path"].as_str().unwrap())
+        .chain(
+            d["buildings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b["address"].as_str().unwrap()),
+        )
+        .collect();
+    if d["blocks"].as_array().unwrap().is_empty() {
+        assert!(record["over"].is_null(), "{label}: {record}");
+        return;
+    }
+    for shown in ["over", "before_wheel", "before_fit", "before_nothing"] {
+        let hover = &record[shown];
+        assert_eq!(hover["hidden"], false, "{label}: {shown}: {record}");
+        let text = hover["text"].as_str().unwrap();
+        assert!(names.contains(&text), "{label}: {shown}: {record}");
+    }
+    for hidden in [
+        "after_drag",
+        "after_wheel",
+        "after_fit",
+        "over_nothing",
+        "touch",
+    ] {
+        assert_eq!(
+            record[hidden]["hidden"], true,
+            "{label}: {hidden}: {record}"
+        );
+    }
+}
+
 /// Runs the page of `input` and checks what it showed against its description.
 fn check(label: &str, input: &Input) {
     let description = describe(input);
@@ -363,6 +403,7 @@ fn check(label: &str, input: &Input) {
         );
     }
     check_hover(label, list, &d);
+    check_hover_goes(label, &report["drag_and_wheel"], &d);
 
     // 9. Escape clears what was selected.
     let escape = &report["escape"];
@@ -599,6 +640,49 @@ fn a_large_block_is_named_at_the_far_view() {
         &one_large_file("big.py"),
         &["big.py"],
     );
+}
+
+#[test]
+fn a_block_under_15_pixels_tall_is_not_named_at_the_far_view() {
+    if !node_available() {
+        return;
+    }
+    // A large file sets the far view's scale; beside it `q`, a small block whose name of
+    // one character fits its width there, but which is less than 15 pixels tall.
+    let mut data = one_large_file("big.py");
+    data.a.push(module("q", 1));
+    data.b.push(module("q", 1));
+    for i in 0..4 {
+        data.a.push(def(&format!("q:k{i}"), Some("q"), 10));
+        data.b.push(def(&format!("q:k{i}"), Some("q"), 10));
+    }
+    data.files = 2;
+    let description = serde_json::to_value(describe(&data)).unwrap();
+    let small = description["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["path"] == "q")
+        .expect("the block is drawn");
+    assert_eq!(small["at"][2], 5, "the fixture is as meant: {small}");
+    assert_eq!(small["at"][3], 5, "the fixture is as meant: {small}");
+    let report = run("a short block", &page(&describe(&data)));
+    let far: Vec<String> = report["levels"]["levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["drawn"]["level"] == "blocks")
+        .flat_map(|entry| strings(&entry["texts"]))
+        .collect();
+    assert!(
+        far.iter().any(|t| t == "big.py"),
+        "the far view names the large block: {far:?}"
+    );
+    assert!(
+        !far.iter().any(|t| t == "q"),
+        "the short block is named: {far:?}"
+    );
+    check("a short block", &data);
 }
 
 #[test]

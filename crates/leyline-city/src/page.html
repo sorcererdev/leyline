@@ -58,7 +58,7 @@ body {
 #controls button:hover { background: var(--ground); }
 #hover {
   position: absolute; left: 0; top: 0; max-width: 60%; padding: 3px 7px;
-  pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none; overflow-wrap: anywhere;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px;
   color: var(--ink); background: var(--surface);
   border: 1px solid var(--plain); border-radius: 4px;
@@ -76,13 +76,12 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 }
 #selection { flex: none; padding: 10px 16px 12px; border-bottom: 1px solid var(--plain); }
 #selection[hidden] { display: none; }
-#scroll { flex: 1 1 auto; overflow-y: auto; padding: 0 16px 24px; }
+#scroll { flex: 1 1 auto; overflow-y: auto; padding: 8px 16px 24px; }
 h1 { font-size: 14px; font-weight: 600; margin: 14px 0 8px; overflow-wrap: anywhere; }
 h2 {
   font-size: 11px; font-weight: 600; color: var(--ink2);
   margin: 18px 0 6px; letter-spacing: 0.03em;
 }
-p { margin: 0 0 6px; }
 ul.plain { list-style: none; margin: 0 0 8px; padding: 0; }
 ul.plain li { margin: 0 0 4px; }
 .second { color: var(--ink2); }
@@ -575,6 +574,7 @@ ul.plain li { margin: 0 0 4px; }
     view.ox = px - at[0] * view.k;
     view.oy = py - at[1] * view.k * TILT;
     fitted = false;
+    hideHover();
     invalidate();
   }
   /** The middle of what is drawn of `t`, in layout units. */
@@ -720,6 +720,7 @@ ul.plain li { margin: 0 0 4px; }
 
   // Labels: text of the description, drawn with `fillText` only where it fits.
   var labels = [];
+  var DREW = "drew", MET = "met", TOO_LONG = "too long";
   function meets(box) {
     for (var j = 0; j < labels.length; j++) {
       var o = labels[j];
@@ -747,16 +748,17 @@ ul.plain li { margin: 0 0 4px; }
   /**
    * Draws `whole`, shortened to fit `room` pixels from `x` (centred in it when `centre`),
    * its top at `y`, if it meets no label kept before; keeps its box when `keep`. A `halo`
-   * is a stroke of ground behind it. Says whether it drew.
+   * is a stroke of ground behind it. Says what came of it: `DREW`, `MET` when it met a
+   * label kept before, or `TOO_LONG` when not even a shortened name fits the room.
    */
   function label(whole, x, y, room, px, weight, colour, halo, keep, centre) {
     ctx.font = font(px, weight);
     var text = shortened(whole, room);
-    if (text === null) { return false; }
+    if (text === null) { return TOO_LONG; }
     var w = ctx.measureText(text).width;
     if (centre) { x += (room - w) / 2; }
     var box = { x: x - 2, y: y - 1, w: w + 4, h: px + 2 };
-    if (meets(box)) { return false; }
+    if (meets(box)) { return MET; }
     if (keep) { labels.push(box); }
     if (halo) {
       ctx.lineWidth = 3;
@@ -766,7 +768,7 @@ ul.plain li { margin: 0 0 4px; }
     }
     ctx.fillStyle = colour;
     ctx.fillText(text, x, y);
-    return true;
+    return DREW;
   }
   function districtLabel(d) {
     if (d.path === "") { return; }
@@ -789,7 +791,7 @@ ul.plain li { margin: 0 0 4px; }
     var r = screenRect(t.x, t.y, t.w, t.h);
     if (r.h < 15) { return; }
     var px = 11, colour = t.drawn === "present" ? C.ink : C.ink2;
-    if (label(t.name, r.x + 3, r.y + 2, r.w - 6, px, "500", colour, C.ground, true)) { return; }
+    if (label(t.name, r.x + 3, r.y + 2, r.w - 6, px, "500", colour, C.ground, true) !== MET) { return; }
     var lower = r.y + 2 + px + 2;
     if (r.y + r.h - lower < 15) { return; }
     label(t.name, r.x + 3, lower, r.w - 6, px, "500", colour, C.ground, true);
@@ -929,7 +931,9 @@ ul.plain li { margin: 0 0 4px; }
   }
 
   function buildPanel() {
-    var revisions = short(description.from_given) + " .. " + short(description.to_given);
+    var from = present(description.from_given) ? description.from_given : description.from;
+    var to = present(description.to_given) ? description.to_given : description.to;
+    var revisions = short(from) + " .. " + short(to);
     document.querySelector("title").textContent = revisions;
     document.getElementById("title").textContent = revisions;
 
@@ -1047,13 +1051,21 @@ ul.plain li { margin: 0 0 4px; }
   }
 
   // The label at the pointer: the path of the block or the address of the building under
-  // it, set as text, beside the pointer and kept inside the map's box.
+  // it, set as text, beside the pointer and kept inside the map's box. A long name wraps.
   var hoverEl = document.getElementById("hover");
+  /** The thing whose name the label holds, so that the same name is not set again. */
+  var hoverOf = null;
   function hideHover() { hoverEl.hidden = true; }
   function showHover(t, p) {
     if (!t) { hideHover(); return; }
-    hoverEl.textContent = t.block ? t.source.path : t.address;
+    if (t !== hoverOf) {
+      hoverEl.textContent = t.block ? t.source.path : t.address;
+      hoverOf = t;
+    }
     hoverEl.hidden = false;
+    // Measured at the map's corner, where it has all its greatest width to wrap in.
+    hoverEl.style.left = "0px";
+    hoverEl.style.top = "0px";
     var map = mapEl.getBoundingClientRect();
     var own = hoverEl.getBoundingClientRect();
     var gap = 14, edge = 4;
@@ -1072,6 +1084,7 @@ ul.plain li { margin: 0 0 4px; }
   });
   canvas.addEventListener("pointermove", function (event) {
     if (!drag) {
+      if (event.pointerType === "touch") { hideHover(); return; }
       var p = local(event);
       var under = thingAt(p[0], p[1]);
       canvas.classList.toggle("over", under !== null);
@@ -1105,18 +1118,17 @@ ul.plain li { margin: 0 0 4px; }
   });
   canvas.addEventListener("wheel", function (event) {
     event.preventDefault();
-    hideHover();
     var unit = event.deltaMode === 1 ? 0.05 : (event.deltaMode === 2 ? 1 : 0.0015);
     var p = local(event);
     zoomAbout(p[0], p[1], Math.exp(-event.deltaY * unit));
   }, { passive: false });
   document.getElementById("zoom-in").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1.5); });
   document.getElementById("zoom-out").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1 / 1.5); });
-  document.getElementById("fit").addEventListener("click", function () { fit(); invalidate(); });
+  document.getElementById("fit").addEventListener("click", function () { hideHover(); fit(); invalidate(); });
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") { choose(null, "key"); }
   });
-  window.addEventListener("resize", invalidate);
+  window.addEventListener("resize", function () { hideHover(); invalidate(); });
   if (typeof ResizeObserver === "function") { new ResizeObserver(invalidate).observe(mapEl); }
   var scheme = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   if (scheme && scheme.addEventListener) {

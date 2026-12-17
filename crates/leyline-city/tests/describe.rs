@@ -1125,3 +1125,26 @@ fn a_reason_is_kept_as_it_is() {
         )]
     );
 }
+
+#[test]
+fn the_note_says_not_known_exactly_when_the_reach_does() {
+    for status in [
+        "ok",
+        "head",
+        "none",
+        "skipped",
+        "unavailable",
+        "no-such-status",
+    ] {
+        let described = describe(&reaching(
+            None,
+            reach_with(vec![not_followed("py", status, None)], &[]),
+        ));
+        let listed = !described.reach.as_ref().unwrap().not_known.is_empty();
+        let noted = described
+            .notes
+            .iter()
+            .any(|note| note.starts_with("py:") && note.contains("is not known"));
+        assert_eq!(noted, listed, "{status}: {:?}", described.notes);
+    }
+}
