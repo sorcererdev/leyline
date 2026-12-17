@@ -488,8 +488,10 @@ the engine's code did not change.
   over 30 commits 759,799 bytes for 898, on Django between two tags 130,928 bytes for
   142; about one entry in thirteen is folded. On Django the code adds 2.5% to the page
   and nothing measurable to the first draw.
-- **Left open on the page:** scrolled far sideways, a line shorter than the window loses
-  its number.
+- **A style rule is measured in a browser before it is trusted.** The page's tests have
+  no layout and pin a rule's text, so a rule that does nothing passes them. A rule for
+  the width of the code's rows passed its test and made the page worse; the one that
+  works was measured in the live page first.
 - **For the owner to confirm:** the plan's nine calls and the build's thirteen rulings,
   listed in the outcome.
 - The result: `docs/plans/2026-12-17-reading-code-in-the-city-outcome.md`.

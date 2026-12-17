@@ -3,7 +3,7 @@
 17 December 2026. The design is `docs/design/2026-12-17-reading-code-in-the-city.md`, the
 plan `docs/plans/2026-12-17-reading-code-in-the-city.md`. Built on the branch `city-code`
 by a builder for each of six tasks, each reviewed, then a review of the whole branch, one
-round of fixes, and a review of those.
+round of fixes, and a review of those. One more fix followed on the owner's word.
 
 ## What changed
 
@@ -48,7 +48,7 @@ The design's judgments, in its order.
 
    | | With code | With `--no-code` |
    |---|---|---|
-   | `city.html` | 10,722,574 bytes | 10,459,508 bytes |
+   | `city.html` | 10,723,198 bytes | 10,460,132 bytes |
    | The command | 2.8 to 4.0 s | 2.8 to 4.1 s |
    | First draw, two loads each | 77 ms and 69 ms | 65 ms and 76 ms |
 
@@ -64,7 +64,7 @@ Besides these:
 
 - **The gates pass** on the branch's head: the formatter, clippy with warnings denied,
   the check for language names, and the suite with `LEYLINE_REQUIRE_TOOLS` set
-  (1,929 passed, 0 failed, 62 ignored; 1,869 before the branch).
+  (1,930 passed, 0 failed, 62 ignored; 1,869 before the branch).
 - **The city's judgments still hold:** the map holds what `changed` lists on httpx (267)
   and on this repository over 30 commits (898); what is lit is what `diff` lists on
   httpx with the real indexer (49 causes, 4 unattributed, 1,378 lit).
@@ -86,7 +86,7 @@ Besides these:
 | Middle entry | 14 lines | 13 lines | 12 lines |
 | Entries folded | 22 (8.2%) | 68 (7.6%) | 9 (6.3%) |
 | Longest line | 108 characters | 333 characters | 88 characters |
-| `city.html` | 972,088 bytes | 2,826,096 bytes | 10,722,574 bytes |
+| `city.html` | 972,712 bytes | 2,826,720 bytes | 10,723,198 bytes |
 
 The largest uses 38% of the limit of 2,000,000 bytes. On httpx the page was 474,952
 bytes before the code. The numbers 60, 40, 10, 3 and 5 fold about one entry in thirteen;
@@ -106,10 +106,13 @@ nothing measured argues for changing them.
   true only of a member's other lines. A test now pins both.
 - **A removed line's number is its number at `A`, among numbers at `B`**: a reader sees
   1462, then `1496 -`, then 1463. This is the plan's rule.
-- **Scrolled far sideways, a short line loses its number.** A row is as wide as its own
-  text, and the number can stay only inside its row. Up to about 280 pixels every row
-  keeps its number; past that only the rows with text there keep theirs. The second
-  review holds this open; it is one style rule.
+- **Scrolled far sideways, a short line lost its number.** A row was as wide as its own
+  text, and the number can stay only inside its row. The owner asked for the fix: every
+  row is now as wide as the entry's widest. The first rule tried,
+  `minmax(100%, max-content)`, passed its test and failed in a browser: a track grows
+  toward its maximum only into free space, and the box has none. The rule that works,
+  `minmax(max-content, 1fr)`, was measured in the page before it was built. On an entry
+  2,475 pixels wide every row keeps its number, sign and mark at any scroll.
 - **The panel is 360 pixels wide, about 37 columns of code.** Most real lines need a
   sideways scroll.
 - **At 800 by 600 under five sentences the selection has 211 pixels.** A cause with many
@@ -164,9 +167,9 @@ Each was decided without stopping the build, and is the owner's to overturn.
     the page keeps a cause's definitions in two tables; and smaller points of the task
     reviews that the whole-branch review agreed to leave. If wrong: each is a small
     change later.
-13. **Short rows losing their number far to the right is left, real and deferred.** The
-    process allows one round of fixes. If wrong: the owner asks for it before the merge;
-    it is one style rule and its test.
+13. **Short rows losing their number far to the right was left, real and deferred,**
+    since the process allows one round of fixes. The owner asked for it before the
+    merge, and it was fixed.
 
 ## What is left
 
