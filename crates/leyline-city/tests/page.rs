@@ -349,12 +349,15 @@ fn the_number_and_the_sign_stay_in_view() {
 #[test]
 fn every_row_is_as_wide_as_the_widest() {
     let text = template();
-    // One column as wide as the widest row, and never narrower than the box: every row
-    // stretches to it, so each row's number stays in view at any sideways scroll.
+    // One column whose minimum is the widest row and which takes the box's free space
+    // when it is narrower: every row stretches to it, so each row's number stays in view
+    // at any sideways scroll. (A minimum of 100% of the box, as `minmax(100%, max-content)`
+    // gave, left the track at the box's width: a track grows to its maximum only into
+    // free space.)
     let code = rule(&text, "#code {");
     for part in [
         "display: grid",
-        "grid-template-columns: minmax(100%, max-content)",
+        "grid-template-columns: minmax(max-content, 1fr)",
         "container-type: inline-size",
     ] {
         assert!(code.contains(part), "the rule of the code: {code}");

@@ -136,12 +136,13 @@ ul.plain li { margin: 0 0 4px; }
 #users .user:hover { background: var(--ground); }
 /* The code of what is chosen: it scrolls by itself, both ways, and no line wraps. Code
    of fewer than four rows keeps its whole height and never shrinks. Its rows are one
-   column as wide as the widest row, and never narrower than the box: every row stretches
-   to it, so that a short row keeps its number in view however far the code is scrolled.
-   The box is a container, so that a fold can take the box's own width. */
+   column at least as wide as the widest row (its minimum is the rows' max-content width)
+   and, when that is narrower, as wide as the box (the `1fr` takes the free space): every
+   row stretches to it, so that each row keeps its number in view however far the code is
+   scrolled. The box is a container, so that a fold can take the box's own width. */
 #code {
   flex: 0 0 auto; max-height: 50vh; overflow: auto; margin-top: 8px;
-  display: grid; grid-template-columns: minmax(100%, max-content);
+  display: grid; grid-template-columns: minmax(max-content, 1fr);
   container-type: inline-size;
   --no-width: calc(max(4, var(--digits, 4)) * 1ch + 1ch + 7px);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
