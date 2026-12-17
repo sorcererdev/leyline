@@ -258,6 +258,8 @@ class DOMMatrix {
 
 function makeContext(canvas) {
   const counts = { total: 0 };
+  // The text of each `fillText`, in order.
+  const texts = [];
   const ctx = { canvas: canvas };
   Object.keys(CONTEXT_PROPERTIES).forEach(function (k) { ctx[k] = CONTEXT_PROPERTIES[k]; });
   function gradient() { return { addColorStop: function () {} }; }
@@ -294,11 +296,12 @@ function makeContext(canvas) {
   CONTEXT_METHODS.forEach(function (name) {
     ctx[name] = function () {
       counts.total++;
+      if (name === "fillText") { texts.push(String(arguments[0])); }
       counts[name] = (counts[name] || 0) + 1;
       return has(answers, name) ? answers[name].apply(null, arguments) : undefined;
     };
   });
-  return { ctx: ctx, counts: counts };
+  return { ctx: ctx, counts: counts, texts: texts };
 }
 
 function textNode(data) {
@@ -329,6 +332,8 @@ class Element {
     this.__listeners = listeners();
     this.hidden = false;
     this.type = "";
+    // The inline style: what the script sets on it, kept and read back.
+    this.style = {};
     const self = this;
     if (attrs) {
       attrs.forEach(function (v, k) { self.setAttribute(k, v); });
@@ -449,6 +454,8 @@ class Canvas extends Element {
   }
   /** How many calls its context has had. */
   get __calls() { return this.__context ? this.__context.counts.total : 0; }
+  /** The texts its context has been given to fill, in order. */
+  get __texts() { return this.__context ? this.__context.texts : []; }
 }
 
 function element(tag, attrs) {
@@ -600,7 +607,25 @@ function pointer(type, x, y, buttons) {
     button: 0, buttons: buttons, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse"
   });
 }
+/**
+ * The first point, row by row across the map, where a move with no button shows the
+ * label; null when none does.
+ */
+function overAThing() {
+  for (let y = 4; y < box.height; y += 8) {
+    for (let x = 4; x < box.width; x += 8) {
+      dispatch(canvas, pointer("pointermove", x, y, 0));
+      if (!byIdOrThrow("hover").hidden) { settle(); return { x: x, y: y }; }
+    }
+  }
+  settle();
+  return null;
+}
 function level() { return hook().drawn().level; }
+/** The texts the canvas was given to fill since there were `from` of them. */
+function textsSince(from) { return canvas ? canvas.__texts.slice(from) : []; }
+/** Whether the element `id` is hidden, and its text. */
+function shown(id) { return { hidden: byIdOrThrow(id).hidden, text: text(id) }; }
 
 const report = { ok: false, error: null };
 const canvas = byId.get("canvas") || null;
@@ -625,9 +650,9 @@ const steps = [
       document_title: titleElement ? titleElement.textContent : null,
       sentences: texts("sentences"),
       revisions: texts("revisions"),
-      status: text("status"),
       legend: texts("legend"),
-      reach: texts("reach"),
+      notes: texts("notes"),
+      notes_title_hidden: byIdOrThrow("notes-title").hidden,
       changes_title: text("changes-title"),
       entries: entryButtons().map(function (b) {
         const address = b.children.find(function (c) { return c.classList.contains("address"); });
@@ -644,14 +669,16 @@ const steps = [
     let n = 0;
     do {
       if (++n > 200) { throw new Error("200 clicks of zoom-out did not reach blocks"); }
+      const from = canvas ? canvas.__texts.length : 0;
       click("zoom-out");
-      levels.push({ click: "zoom-out", drawn: plain(hook().drawn()) });
+      levels.push({ click: "zoom-out", drawn: plain(hook().drawn()), texts: textsSince(from) });
     } while (level() !== "blocks");
     n = 0;
     while (level() !== "definition names") {
       if (++n > 200) { throw new Error("200 clicks of zoom-in did not reach definition names"); }
+      const from = canvas ? canvas.__texts.length : 0;
       click("zoom-in");
-      levels.push({ click: "zoom-in", drawn: plain(hook().drawn()) });
+      levels.push({ click: "zoom-in", drawn: plain(hook().drawn()), texts: textsSince(from) });
     }
     click("fit");
     report.levels.after_fit = plain(hook().drawn());
@@ -718,6 +745,13 @@ const steps = [
       dispatch(canvas, pointer("pointerup", m.x, m.y, 0));
       settle();
       record.map_click = plain(hook().selected());
+      // A move with no button at the same point, then the pointer leaving the canvas.
+      dispatch(canvas, pointer("pointermove", m.x, m.y, 0));
+      settle();
+      record.hover = shown("hover");
+      dispatch(canvas, pointer("pointerleave", m.x, m.y, 0));
+      settle();
+      record.hover_hidden_after_leave = byIdOrThrow("hover").hidden;
       clicks.push(record);
     });
   }],
@@ -735,22 +769,52 @@ const steps = [
     report.escape.selected = plain(hook().selected());
   }],
   ["drag_and_wheel", function () {
-    const m = middle();
-    dispatch(canvas, pointer("pointerdown", m.x, m.y, 1));
+    click("fit");
+    // A point over a thing, found by moving over the map with no button.
+    const over = overAThing();
+    const at = over || middle();
+    const record = { over: over ? shown("hover") : null };
+    report.drag_and_wheel = record;
+    // A drag: the view moves with the pointer, so the thing stays under it.
+    dispatch(canvas, pointer("pointerdown", at.x, at.y, 1));
     settle();
-    dispatch(canvas, pointer("pointermove", m.x + 50, m.y, 1));
+    dispatch(canvas, pointer("pointermove", at.x + 50, at.y, 1));
     settle();
-    dispatch(canvas, pointer("pointerup", m.x + 50, m.y, 0));
+    record.after_drag = shown("hover");
+    dispatch(canvas, pointer("pointerup", at.x + 50, at.y, 0));
     settle();
-    dispatch(canvas, pointer("pointermove", m.x - 20, m.y - 20, 0));
+    // Over the thing again, then a wheel.
+    dispatch(canvas, pointer("pointermove", at.x + 50, at.y, 0));
     settle();
+    record.before_wheel = shown("hover");
     dispatch(canvas, makeEvent("wheel", {
-      clientX: m.x, clientY: m.y, deltaX: 0, deltaY: 120, deltaZ: 0, deltaMode: 0
+      clientX: at.x + 50, clientY: at.y, deltaX: 0, deltaY: 120, deltaZ: 0, deltaMode: 0
     }));
     settle();
-    dispatch(canvas, pointer("pointercancel", m.x, m.y, 0));
+    record.after_wheel = shown("hover");
+    // The fit button, with the pointer resting on the thing.
+    click("fit");
+    dispatch(canvas, pointer("pointermove", at.x, at.y, 0));
     settle();
-    report.drag_and_wheel = { ran: true };
+    record.before_fit = shown("hover");
+    click("fit");
+    record.after_fit = shown("hover");
+    // Over the thing, then to a corner of the map: the fit leaves a margin of empty
+    // ground on every side, so no thing is under the pixel (1, 1).
+    dispatch(canvas, pointer("pointermove", at.x, at.y, 0));
+    settle();
+    record.before_nothing = shown("hover");
+    dispatch(canvas, pointer("pointermove", 1, 1, 0));
+    settle();
+    record.over_nothing = shown("hover");
+    // A touch over the thing.
+    dispatch(canvas, makeEvent("pointermove", {
+      button: -1, buttons: 0, clientX: at.x, clientY: at.y, pointerId: 2, pointerType: "touch"
+    }));
+    settle();
+    record.touch = shown("hover");
+    dispatch(canvas, pointer("pointercancel", at.x, at.y, 0));
+    settle();
   }],
   ["dark", function () {
     scheme = "dark";

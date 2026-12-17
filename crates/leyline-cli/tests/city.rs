@@ -137,6 +137,21 @@ fn the_description_holds_every_item_of_changed() {
 }
 
 #[test]
+fn the_description_says_what_was_given() {
+    let h = history();
+    let (a, b) = (&h.c[0], &h.c[1]);
+    let city = city_json(&h, &["HEAD~1", "HEAD"]);
+    assert_eq!(city["from_given"], "HEAD~1");
+    assert_eq!(city["to_given"], "HEAD");
+    assert_eq!(city["from"], a.as_str());
+    assert_eq!(city["to"], b.as_str());
+    let at_folder = city_json(&h, &[]);
+    assert_eq!(at_folder["from_given"], "HEAD");
+    assert_eq!(at_folder["to_given"], "WORKTREE");
+    assert_eq!(at_folder["to"], "WORKTREE");
+}
+
+#[test]
 fn the_same_bytes_twice_and_with_one_thread() {
     let h = history();
     let args = ["city", &h.c[0], &h.c[1], "--json"];
@@ -589,6 +604,13 @@ mod reach {
             strings(&v["sentences"])
                 .contains(&"For 1 file the engine cannot tell what uses it.".to_string())
         );
+        assert_eq!(
+            strings(&v["notes"]),
+            [
+                "haskell: what uses these files is not known (no indexer for this language).",
+                "python: 2 of 4 names could not be followed to a definition here. A use made through one of them is not counted.",
+            ]
+        );
     }
 
     #[test]
@@ -722,6 +744,12 @@ mod reach {
         assert_eq!(reach["inputs_changed"], through["inputs_changed"]);
         assert!(reach["inputs_changed"].is_array());
         assert_eq!(reach["languages"][0]["status"], "head");
+        assert_eq!(
+            strings(&v["notes"]),
+            [
+                "python: uses are followed as they stood at the last commit, not in the edited files."
+            ]
+        );
         assert!(
             strings(&v["sentences"]).contains(
                 &"For 1 definition edited here the engine cannot tell what it now uses."

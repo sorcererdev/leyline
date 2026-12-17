@@ -1414,8 +1414,9 @@ that fails writes nothing, and leaves the files of an earlier run as they were, 
 failure to create `DIR` or to write one of the files: exit code 1, `leyline: cannot
 create DIR: REASON` or `leyline: cannot write FILE: REASON`.
 
-The same two revisions give the same bytes, run twice and with one thread or many. The
-bytes of `city.json` are those of `--json`.
+The same command line gives the same bytes, run twice and with one thread or many: the
+two revisions as they were given are in the description, so the same two revisions given
+by other names give other bytes. The bytes of `city.json` are those of `--json`.
 
 The page carries the description as the text of the element `<script
 type="application/json" id="city-description">`, with every `<` written as the escape
@@ -1431,11 +1432,14 @@ know. Every coordinate and every count is a whole number.
   "version": 1,
   "from": "<full id of A>",
   "to": "<full id of B>",
+  "from_given": "HEAD~1",
+  "to_given": "HEAD",
   "within": null,
   "complete": true,
   "files": 212,
   "files_not_read": 0,
   "sentences": ["9 definitions (functions, classes and the like) differ, in 4 of 212 files."],
+  "notes": ["What this change reaches was not asked for (--deps)."],
   "counts": {
     "added": 3, "removed": 1, "body_changed": 4, "identifiers_changed": 0,
     "references_updated": 0, "reordered": 0, "moved": 1
@@ -1466,6 +1470,9 @@ not add up):
 - `version`: 1.
 - `from`, `to`: the two revisions as an answer names them: the full id of the commit, or
   `WORKTREE`.
+- `from_given`, `to_given`: the two revisions as the command was given them (`HEAD~1`, a
+  branch, a tag, or `WORKTREE`), written as they were typed. With no revision given they
+  are `HEAD` and `WORKTREE`.
 - `within`: the `PATH`, from the root of the repository, or `null` when no `PATH` was given; a
   `PATH` that is the root is as none.
 - `complete`: false when `files_not_read` is above 0 or, at the working folder, `held` or
@@ -1475,6 +1482,7 @@ not add up):
   (an item that crossed the edge of the path).
 - `files_not_read`: as in `changed`.
 - `sentences`: see "The sentences" below.
+- `notes`: see "The notes" below.
 - `counts`: how many items there are of each of the seven kinds of `change`, always the
   seven, in the order shown.
 - `changes`: the `answer` of `changed` for the same revisions and path, unchanged:
@@ -1675,6 +1683,27 @@ The sentences of the reach come after the others, only when some item is listed:
 - When `cannot_speak_for` has `S` definitions above 0: `For S definitions edited here the
   engine cannot tell what they now use.` (`For 1 definition edited here the engine cannot
   tell what it now uses.`)
+
+### The notes
+
+`notes` says, in plain words, how far the sentences and the map can be trusted, in this
+order, each one only when it applies. A count of 1 uses the wording in brackets.
+
+1. With no reach (`reach` is `null`): the one note `What this change reaches was not asked
+   for (--deps).` and nothing else.
+2. For each entry of `reach.languages`, in its order, `L` its `language`:
+   - `status` is `ok`, `names` is `N` and `unresolved` is `U` above 0: `L: U of N names could
+     not be followed to a definition here. A use made through one of them is not counted.`
+     With `U` of 0, or either number absent: no note.
+   - `status` is `head`: `L: uses are followed as they stood at the last commit, not in the
+     edited files.`
+   - any other `status`: `L: what uses these files is not known (R).`, `R` the `reason`, or
+     the `status` when there is no reason.
+3. When `reach.inputs_changed` has `K` paths above 0: `K files the indexer reads were
+   edited, so names it settles may have moved.` (`1 file the indexer reads was edited, so
+   names it settles may have moved.`)
+
+A reason is written as it is. No note is written by the page.
 
 ## `leyline rename TARGET NEW [--dry-run] --json`
 

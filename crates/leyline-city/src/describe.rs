@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
+use crate::notes::notes;
 use crate::sentences::{index, sentences};
 use crate::tree::directory;
 use crate::{At, Def, Drawn, Input, Item, Reach, ReachLanguage, Thing, layout};
@@ -98,11 +99,16 @@ pub struct Description {
     pub version: u32,
     pub from: String,
     pub to: String,
+    /// The two revisions as the command was given them.
+    pub from_given: String,
+    pub to_given: String,
     pub within: Option<String>,
     pub complete: bool,
     pub files: u32,
     pub files_not_read: u32,
     pub sentences: Vec<String>,
+    /// What the page must say about how far the sentences and the map can be trusted.
+    pub notes: Vec<String>,
     pub counts: Counts,
     pub changes: Vec<Item>,
     pub size: [u32; 2],
@@ -403,11 +409,14 @@ pub fn describe(input: &Input) -> Description {
         version: 1,
         from: input.from.clone(),
         to: input.to.clone(),
+        from_given: input.from_given.clone(),
+        to_given: input.to_given.clone(),
         within: input.within.clone(),
         complete: input.files_not_read == 0 && !unsettled,
         files: input.files,
         files_not_read: input.files_not_read,
         sentences: sentences(input, reach.as_ref()),
+        notes: notes(reach.as_ref()),
         counts: Counts {
             added: count(&input.items, "added"),
             removed: count(&input.items, "removed"),

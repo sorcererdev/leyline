@@ -237,6 +237,8 @@ pub fn run(
     let input = city::Input {
         from: env.shown(&found.from),
         to: env.shown(&found.to),
+        from_given: a.to_string(),
+        to_given: b.to_string(),
         within: under,
         a: defs_of(&found.defs_a),
         b: defs_of(&found.defs_b),

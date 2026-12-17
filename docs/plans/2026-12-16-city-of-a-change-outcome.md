@@ -220,9 +220,9 @@ After it, on the head of the branch: the four gates pass, the suite with
 - **A renamed file that lost members reads as a quiet change from afar.** At the far
   view the old place is a bare dashed outline whatever was removed in it. Zoomed in,
   and in the list, it is right.
-- **The page's own lines are not in the description:** the head line, the status line,
-  and "What this change reaches was not asked for". A later viewer fed by the
-  description would not show them.
+- **The page's own lines are now the engine's** (17 December 2026,
+  `docs/plans/2026-12-17-city-page-polish-outcome.md`): the description holds `notes`,
+  and the page writes no line of its own.
 - **`city.json` is not compact:** 15 MB on Django, because it holds the bytes `--json`
   gives.
 - **Not designed here,** as the design says: the map kept live as files are edited, the

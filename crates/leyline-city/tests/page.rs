@@ -101,6 +101,46 @@ fn the_page_has_its_hook() {
 }
 
 #[test]
+fn the_sentences_are_outside_what_scrolls() {
+    let text = template();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the page lacks {what}"))
+    };
+    let head = at("id=\"head\"");
+    let sentences = at("id=\"sentences\"");
+    let scroll = at("id=\"scroll\"");
+    assert!(head < sentences, "the sentences come before the head");
+    assert!(sentences < scroll, "the sentences are inside what scrolls");
+    let closed = text[head..]
+        .find("</header>")
+        .map(|i| head + i)
+        .expect("the head is closed");
+    assert!(
+        closed < scroll,
+        "the head is not closed before what scrolls"
+    );
+    let rule = at("#head {");
+    let body = &text[rule..rule + text[rule..].find('}').expect("the rule ends")];
+    assert!(body.contains("flex: none"), "the rule of the head: {body}");
+}
+
+#[test]
+fn the_page_writes_no_line_of_its_own() {
+    let text = template();
+    for line in [
+        "not settled",
+        "files not known",
+        "cannot speak for",
+        "inputs changed",
+        "not complete",
+        "was not asked for",
+    ] {
+        assert!(!text.contains(line), "the page writes {line}");
+    }
+}
+
+#[test]
 fn the_page_never_sets_inner_html() {
     let text = template();
     for banned in [
@@ -147,4 +187,31 @@ fn the_page_says_every_kind_in_words() {
             "the page does not say \"{words}\""
         );
     }
+}
+
+#[test]
+fn the_label_is_text() {
+    let text = template();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the page lacks {what}"))
+    };
+    let hover = at("id=\"hover\"");
+    assert!(at("id=\"map\"") < hover, "the label is before the map");
+    assert!(hover < at("id=\"panel\""), "the label is outside the map");
+}
+
+#[test]
+fn the_label_wraps_and_is_never_cut() {
+    let text = template();
+    let rule = text
+        .find("#hover {")
+        .expect("the page has a rule for the label");
+    let body = &text[rule..rule + text[rule..].find('}').expect("the rule ends")];
+    assert!(
+        body.contains("overflow-wrap"),
+        "the rule of the label: {body}"
+    );
+    assert!(!body.contains("nowrap"), "the rule of the label: {body}");
+    assert!(!body.contains("ellipsis"), "the rule of the label: {body}");
 }

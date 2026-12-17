@@ -34,6 +34,9 @@ pub struct Input {
     /// The two revisions as an answer names them.
     pub from: String,
     pub to: String,
+    /// The two revisions as the command was given them.
+    pub from_given: String,
+    pub to_given: String,
     pub within: Option<String>,
     /// Every definition of each end, modules included.
     pub a: Vec<Def>,
@@ -131,6 +134,7 @@ pub struct Thing {
 }
 
 mod describe;
+mod notes;
 mod pack;
 mod page;
 mod sentences;
