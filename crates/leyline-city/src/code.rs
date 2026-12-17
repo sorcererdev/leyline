@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::Serialize;
 
 use crate::compare::compare;
+use crate::folds::folds;
 use crate::sentences::index;
 use crate::{Def, Input, Item, Sources};
 
@@ -35,7 +36,8 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Code {
     pub lines: Vec<Line>,
-    /// Empty for now.
+    /// The runs of `lines` the page shows as one line each: the index of the first line
+    /// and the index after the last, in order, none touching another.
     pub folds: Vec<[u32; 2]>,
 }
 
@@ -183,8 +185,8 @@ pub(crate) fn code(input: &Input, sources: &Sources) -> Vec<Code> {
                 (None, None) => unreachable!("an item shows one end at least"),
             };
             Code {
+                folds: folds(&lines),
                 lines,
-                folds: Vec::new(),
             }
         })
         .collect()

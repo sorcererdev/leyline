@@ -161,6 +161,7 @@ pub struct Thing {
 mod code;
 mod compare;
 mod describe;
+mod folds;
 mod notes;
 mod pack;
 mod page;
@@ -178,6 +179,19 @@ pub use page::page;
 /// input: it never fails, and the same input gives the same result.
 pub fn layout(input: &Input) -> Placed {
     pack::place(&input.b, &tree::tree(input))
+}
+
+/// The size of the code a description carries: the bytes of the text of every line of
+/// every entry, summed. Marks, numbers and line feeds are not counted. 0 when it carries
+/// no code.
+pub fn code_bytes(description: &Description) -> u64 {
+    description
+        .code
+        .iter()
+        .flatten()
+        .flat_map(|entry| &entry.lines)
+        .map(|line| line.text.len() as u64)
+        .sum()
 }
 
 /// The files whose bytes the code of `input.items` needs, at each end: the file of each

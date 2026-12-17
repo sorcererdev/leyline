@@ -42,3 +42,40 @@ pub(crate) fn compare(a: &[String], b: &[String]) -> Vec<(Mark, Option<usize>, O
     }
     steps
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(list: &[&str]) -> Vec<String> {
+        list.iter().map(|line| line.to_string()).collect()
+    }
+
+    #[test]
+    fn compare_keeps_removes_and_adds() {
+        let steps = compare(&lines(&["x", "y", "z"]), &lines(&["x", "q", "z"]));
+        assert_eq!(
+            steps,
+            [
+                (Mark::Kept, Some(0), Some(0)),
+                (Mark::Removed, Some(1), None),
+                (Mark::Added, None, Some(1)),
+                (Mark::Kept, Some(2), Some(2)),
+            ]
+        );
+    }
+
+    #[test]
+    fn compare_is_the_same_each_time_and_keeps_the_first() {
+        let (a, b) = (lines(&["a", "a"]), lines(&["a"]));
+        let first = compare(&a, &b);
+        assert_eq!(
+            first,
+            [
+                (Mark::Kept, Some(0), Some(0)),
+                (Mark::Removed, Some(1), None)
+            ]
+        );
+        assert_eq!(first, compare(&a, &b));
+    }
+}

@@ -7,7 +7,9 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::{input, item, placed, whole};
-use sorcerer_leyline_city::{Code, Def, Input, Line, Mark, Sources, code_paths, describe};
+use sorcerer_leyline_city::{
+    Code, Def, Input, Line, Mark, Sources, code_bytes, code_paths, describe,
+};
 
 const SHOP: &str = "import os
 
@@ -619,4 +621,128 @@ fn bytes_outside_the_file_are_the_caller_s_fault() {
     let mut data = shop_added("shop.py:Shop.open");
     data.sources = Some(sources(&[], &[("shop.py", "import os\n")]));
     describe(&data);
+}
+
+/// `count` lines, `line 0` to `line {count - 1}`, each ended by a line feed.
+fn numbered(count: usize) -> String {
+    (0..count).map(|i| format!("line {i}\n")).collect()
+}
+
+/// `numbered(count)` with each line whose index is in `changed` written otherwise.
+fn numbered_with(count: usize, changed: &[usize]) -> String {
+    (0..count)
+        .map(|i| match changed.contains(&i) {
+            true => format!("changed {i}\n"),
+            false => format!("line {i}\n"),
+        })
+        .collect()
+}
+
+/// Whether the line at `index` lies inside one of `folds`.
+fn folded(folds: &[[u32; 2]], index: usize) -> bool {
+    folds
+        .iter()
+        .any(|&[first, after]| (first as usize..after as usize).contains(&index))
+}
+
+#[test]
+fn sixty_lines_are_not_folded() {
+    let code = code_of(&one_file(&numbered(60)));
+    assert_eq!(code[0].lines.len(), 60);
+    assert_eq!(code[0].folds, Vec::<[u32; 2]>::new());
+}
+
+#[test]
+fn a_long_text_keeps_its_head_and_tail() {
+    let code = code_of(&one_file(&numbered(61)));
+    assert_eq!(code[0].lines.len(), 61);
+    assert_eq!(code[0].folds, [[40, 51]]);
+
+    let code = code_of(&one_file(&numbered(200)));
+    assert_eq!(code[0].lines.len(), 200);
+    assert_eq!(code[0].folds, [[40, 190]]);
+}
+
+#[test]
+fn a_long_comparison_folds_only_kept_runs() {
+    let code = code_of(&two_texts(&numbered(100), &numbered_with(100, &[50])));
+    let entry = &code[0];
+    // Kept 0 to 49, line 50 removed at 50 and added at 51, kept 52 to 100.
+    assert_eq!(entry.lines.len(), 101);
+    let changed: Vec<usize> = (0..entry.lines.len())
+        .filter(|&i| entry.lines[i].mark != Some(Mark::Kept))
+        .collect();
+    assert_eq!(changed, [50, 51]);
+
+    let folds = &entry.folds;
+    assert!(!folds.is_empty());
+    for &i in &changed {
+        assert!(!folded(folds, i), "changed line {i} is folded");
+    }
+    for i in 0..3 {
+        assert!(!folded(folds, i), "line {i} is folded");
+    }
+    for i in 47..=54 {
+        assert!(!folded(folds, i), "line {i}, near a change, is folded");
+    }
+    assert!(folds.iter().all(|&[first, after]| after - first >= 5));
+    assert_eq!(*folds, [[3, 47], [55, 101]]);
+}
+
+#[test]
+fn a_short_kept_run_is_not_folded() {
+    let code = code_of(&two_texts(&numbered(100), &numbered_with(100, &[40, 51])));
+    let entry = &code[0];
+    // Line 40 removed at 40 and added at 41; lines 41 to 50 kept at 42 to 51; line 51
+    // removed at 52 and added at 53. Of the 10 kept between them, 42 to 44 and 49 to 51
+    // are near a change, and the 4 left, 45 to 48, are too few to fold.
+    assert_eq!(entry.lines.len(), 102);
+    assert_eq!(entry.lines[41].mark, Some(Mark::Added));
+    assert_eq!(entry.lines[52].mark, Some(Mark::Removed));
+    assert!((42..52).all(|i| entry.lines[i].mark == Some(Mark::Kept)));
+    for i in 42..52 {
+        assert!(!folded(&entry.folds, i), "line {i} is folded");
+    }
+    assert_eq!(entry.folds, [[3, 37], [57, 102]]);
+}
+
+#[test]
+fn a_long_comparison_with_nothing_changed_folds_as_one_text() {
+    let code = code_of(&two_texts(&numbered(61), &numbered(61)));
+    assert_eq!(code[0].lines.len(), 61);
+    assert!(
+        code[0]
+            .lines
+            .iter()
+            .all(|line| line.mark == Some(Mark::Kept))
+    );
+    assert_eq!(code[0].folds, [[40, 51]]);
+
+    let code = code_of(&two_texts(&numbered(200), &numbered(200)));
+    assert_eq!(code[0].folds, [[40, 190]]);
+}
+
+#[test]
+fn code_bytes_counts_the_text() {
+    // The module of `SHOP`, every line its own: 9 + 0 + 11 + 19 + 16 + 0 + 20 + 16.
+    let data = input(
+        vec![],
+        vec![whole("shop.py", SHOP)],
+        vec![item("shop.py", "added", None)],
+    );
+    let data = with_sources(data, sources(&[], &[("shop.py", SHOP)]));
+    assert_eq!(code_bytes(&describe(&data)), 91);
+    // The line feeds are not counted.
+    assert_eq!(SHOP.len(), 91 + 8);
+
+    // Every entry is counted: "    def open(self):" (19), "        return 1" (16) and
+    // "        return 7" (16).
+    assert_eq!(code_bytes(&describe(&body_changed())), 51);
+
+    // Two characters of two bytes each.
+    assert_eq!(code_bytes(&describe(&one_file("\u{e9}\u{e9}"))), 4);
+
+    let mut data = body_changed();
+    data.sources = None;
+    assert_eq!(code_bytes(&describe(&data)), 0);
 }

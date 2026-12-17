@@ -1619,13 +1619,15 @@ written by the page.
 
 `code` holds, for each item of `changes`, the lines of the definition it names, cut from
 its file at the revision named. Each entry is `{"lines": [...], "folds": [...]}`;
-`folds` is empty. A line is `{"mark": ..., "a": ..., "b": ..., "text": ...}`, where
-`mark`, `a` and `b` are left out when they have no value.
+`folds` names the lines the page shows folded (see below). A line is
+`{"mark": ..., "a": ..., "b": ..., "text": ...}`, where `mark`, `a` and `b` are left out
+when they have no value.
 
 - A definition's text is the bytes of its file from where it begins to where it ends,
-  read as UTF-8 (a byte that is not is written as the replacement character). Its first
-  line keeps its indentation: when only spaces and tabs stand before the definition on
-  its first line, they are part of its text. Nothing else outside its bytes is.
+  read as UTF-8 (bytes that are not valid UTF-8 are written as the replacement
+  character; a run of them may give a single one, not one for each byte). Its first line
+  keeps its indentation: when only spaces and tabs stand before the definition on its
+  first line, they are part of its text. Nothing else outside its bytes is.
 - Its lines are that text cut at every line feed; a carriage return stays in its line,
   and a last line with no line feed is a line. A line feed that ends the text ends its
   last line and starts none: a definition whose text ends in a line feed has no empty
@@ -1650,6 +1652,16 @@ its file at the revision named. Each entry is `{"lines": [...], "folds": [...]}`
   replaced, the removed come before the added. The lines with `b` are the own lines at
   `B`, in order; the lines with `a`, those at `A`. The same two texts are always compared
   the same way.
+- `folds`: the runs of `lines` the page shows as one line each, every other line shown
+  as it is. A fold is `[first, after]`: the index in `lines` of its first line and the
+  index after its last. The folds are in order and none touches another; `lines` still
+  holds every line. An entry of 60 lines or fewer (removed and added lines counted
+  together) has none. Of a longer one: of one text, the first 40 lines and the last 10
+  stay and the lines between them are one fold. Of two texts, a kept line stays when it
+  is one of the first 3 lines, or when a removed or added line is 3 lines or fewer from
+  it in the order of `lines`; each run of 5 or more kept lines that do not stay is a
+  fold, and a shorter run is shown. Two texts with no line removed or added are folded
+  as one text is.
 
 A method added, of one text:
 
