@@ -1753,6 +1753,7 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
+ "sorcerer-leyline-city",
  "sorcerer-leyline-deps",
  "sorcerer-leyline-dupes",
  "sorcerer-leyline-history",
@@ -1762,6 +1763,14 @@ dependencies = [
  "tempfile",
  "toml",
  "unicode-ident",
+]
+
+[[package]]
+name = "sorcerer-leyline-city"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

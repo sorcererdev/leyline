@@ -11,6 +11,16 @@ cairn of stones that marks the road and tells a traveller where they are, and it
 Charlemagne's rallying cry. The horn calls, the sword acts, the cairn shows the way.
 The project was named Montjoie until December 2026; it is now Leyline.
 
+**Note, 16 December 2026.** The engine came first: what this plan calls the analyzer and
+the store was built as a command line engine that answers questions about definitions
+and their history, and the city was left until the engine could feed it. The city now
+arrives as `docs/design/2026-12-09-city-of-a-change.md` has it: `leyline city` draws
+one change between two revisions as a read-only map in a browser page, sized and
+placed by the definitions themselves, with what the change reaches lit on request. The
+tiers, lenses, navigation and rendering of sections 9 to 14 are not built; they stand as
+written, for the day the city grows past one change. The rest of this document is left
+as it was.
+
 Written 2026-10-08 for the team. Replaces the 2026-10-07 plan. This
 version is long on purpose. Every decision carries its reasoning so that either track can
 act on it without a follow-up conversation, and so that when a decision turns out wrong we
@@ -661,6 +671,11 @@ principle 4 across the most common structural change.
 ---
 
 ## 9. The city: tiers and representation
+
+*Note, 16 December 2026: the first city is narrower than this section. It is the map of
+one change described in `docs/design/2026-12-09-city-of-a-change.md` and built as
+`leyline city` (outcome: `docs/plans/2026-12-16-city-of-a-change-outcome.md`). A file is
+a block and a definition is a building; there are no tiers yet.*
 
 | Tier | C4 alias | Metaphor | What you see | Building unit | Question it answers |
 |---|---|---|---|---|---|

@@ -10,9 +10,9 @@ The name: a ley line is a line of power under the land that other things draw on
 ## Status
 
 The syntactic layer is built: `leyline` reads a commit's tree, finds every definition in
-each source file, and gives each one an identity based on its content. Sixteen commands exist
+each source file, and gives each one an identity based on its content. Seventeen commands exist
 so far (`defs`, `show`, `index`, `lineage`, `diff`, `dupes`, `users`, `uses`, `reach`,
-`changed`, `changes`, `origin`, `copies`, `rename`, `doctor`, `setup`); the plan below is the longer road.
+`changed`, `city`, `changes`, `origin`, `copies`, `rename`, `doctor`, `setup`); the plan below is the longer road.
 
 Build:
 
@@ -487,6 +487,21 @@ Moved or renamed, content identical (1)
 References updated only: 0
 Formatting, comments and docs only: 0 files
 Dependencies: python: the working folder is not indexed: the uses of HEAD are followed.
+```
+
+`leyline city A B [PATH]` draws what `changed` lists as a map, and writes two files: a page,
+`city.html`, that opens in a browser from the disk and needs no server and no network, and
+the description it draws, `city.json`. They go in the directory `city` beside the store
+file (in an ordinary repository, `.git/leyline/city/`), or in the directory `--out` names,
+and each run replaces them. The map computes no change of its own: what it shows is what
+`changed` lists. With `--json` the description is written on stdout and no file is written.
+`--deps` also lights what uses what changed, as `diff` finds it, and may run the indexer.
+`docs/json.md` says what the description holds.
+
+```console
+$ leyline city HEAD~1 HEAD src/billing
+wrote /home/me/billing/.git/leyline/city/city.html
+wrote /home/me/billing/.git/leyline/city/city.json
 ```
 
 `leyline rename TARGET NEW` renames a definition and every reference to it that

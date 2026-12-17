@@ -1,0 +1,150 @@
+//! The page: one file that carries the description and names no other origin.
+
+mod common;
+
+use common::{def, input, item, module};
+use sorcerer_leyline_city::{describe, page};
+
+const OPEN: &str = "<script type=\"application/json\" id=\"city-description\">";
+
+/// The text of the element that carries the description, parsed as the page parses it.
+fn read_back(page: &str) -> serde_json::Value {
+    let start = page.find(OPEN).expect("the element is there") + OPEN.len();
+    let rest = &page[start..];
+    let end = rest.find("</script>").expect("the element is closed");
+    serde_json::from_str(&rest[..end]).expect("its text is JSON")
+}
+
+#[test]
+fn the_description_is_read_back_whole() {
+    let awkward = [
+        "a.py:f<T>",
+        "a.py:g>h",
+        "a.py:a&b",
+        "a.py:q\"r",
+        "a.py:s't",
+        "a.py:l\u{2028}m",
+        "a.py:</script>",
+        "a.py:/*DESCRIPTION*/",
+    ];
+    let mut defs = vec![module("a.py", 1)];
+    let mut items = Vec::new();
+    for address in awkward {
+        defs.push(def(address, Some("a.py"), 10));
+        items.push(item(address, "body_changed", None));
+    }
+    let description = describe(&input(defs.clone(), defs, items));
+    let text = page(&description);
+    assert_eq!(
+        read_back(&text),
+        serde_json::to_value(&description).unwrap()
+    );
+    // The only `</script>` of the page are the closing tags of its own elements.
+    assert_eq!(
+        text.matches("</script>").count(),
+        text.matches("<script").count()
+    );
+    assert!(text.contains("\\u003c/script>"));
+    // The line that stood for the description is gone, and appears nowhere twice.
+    assert!(!text.lines().any(|line| line == "/*DESCRIPTION*/"));
+}
+
+#[test]
+fn the_page_names_no_other_origin() {
+    let defs = vec![module("a.py", 1)];
+    let text = page(&describe(&input(defs.clone(), defs, Vec::new())));
+    for banned in [
+        "http:",
+        "https:",
+        "src=",
+        "fetch(",
+        "import",
+        "@import",
+        "url(",
+        "<link",
+        "XMLHttpRequest",
+        "WebSocket",
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+    ] {
+        assert!(!text.contains(banned), "the page holds {banned}");
+    }
+    let template =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/page.html")).unwrap();
+    assert_eq!(
+        template.lines().filter(|l| *l == "/*DESCRIPTION*/").count(),
+        1
+    );
+}
+
+/// The text of the page as it is written in the crate, before any description is put in.
+fn template() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/page.html")).unwrap()
+}
+
+#[test]
+fn the_page_has_its_hook() {
+    let text = template();
+    for name in [
+        "leylineCity",
+        "select",
+        "selected",
+        "lit",
+        "drawn",
+        "firstDrawMs",
+    ] {
+        assert!(text.contains(name), "the page lacks {name}");
+    }
+    assert!(text.contains("window.leylineCity"));
+}
+
+#[test]
+fn the_page_never_sets_inner_html() {
+    let text = template();
+    for banned in [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+    ] {
+        assert!(!text.contains(banned), "the page holds {banned}");
+    }
+}
+
+#[test]
+fn the_page_holds_every_colour_of_the_plan() {
+    let text = template().to_lowercase();
+    let light = [
+        "#257de0", "#f47230", "#00b894", "#9c9c9c", "#d9d9d9", "#f5dc8a", "#ffffff", "#f2f2f2",
+        "#191919", "#666666",
+    ];
+    let dark = [
+        "#338ced", "#e76624", "#00a888", "#666666", "#3a3a3a", "#6b5a1e", "#191919", "#242424",
+        "#efefef", "#9c9c9c",
+    ];
+    for colour in light.iter().chain(&dark) {
+        assert!(text.contains(colour), "the page lacks {colour}");
+    }
+}
+
+#[test]
+fn the_page_says_every_kind_in_words() {
+    let text = template();
+    for words in [
+        "added",
+        "removed",
+        "changed",
+        "identifiers changed",
+        "references updated",
+        "reordered",
+        "moved",
+    ] {
+        assert!(
+            text.contains(&format!("\"{words}\"")),
+            "the page does not say \"{words}\""
+        );
+    }
+}

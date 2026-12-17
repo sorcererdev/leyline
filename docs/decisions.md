@@ -408,6 +408,44 @@ the engine's code did not change.
 - **Open:** whether the extras need a bar.
 - The result: `docs/plans/2026-12-15-what-a-folder-edit-reaches-outcome.md`.
 
+## After the city of a change, 16 December 2026
+
+- **`leyline city` draws one change as a map.** A page for the browser and the
+  description it draws, for two revisions or for the working folder. A file is a block,
+  a definition is a building, and what `A` had and `B` has not is an outline at its old
+  place. The design was approved by the owner on 15 December and confirmed on 16
+  December.
+- **What is drawn is plain data.** A crate of its own takes the definitions and the
+  list of changes and knows nothing of git or the store, so that the editor can feed
+  it later in place of a file.
+- **With `--deps` the map lights what the change reaches,** as `diff` finds it, and
+  marks the files of which the engine cannot tell. A half that cannot be had fails the
+  command; it does not quietly draw less.
+- **Measured:** the map holds exactly what `changed` lists on httpx between two tags
+  (267 items) and on this repository over 30 commits (898), byte for byte the same
+  twice; what is lit equals `diff --deps` on httpx (583 definitions). On Django between
+  two tags (38,236 buildings) the command takes 2.9 s with the history indexed, the
+  page is 10.4 MB, and it first draws in 68 ms.
+- **A page is opened in a browser before it is called done.** A page that threw on
+  its first frame passed every gate and a review of its diff, and was found by opening
+  it: the suite then read the page only as text. A test now runs the page's script
+  under `node`, with stand-ins for the browser and nothing installed
+  (`crates/leyline-city/tests/page_script.rs`), in the suite wherever `node` is on the
+  `PATH`. It proves the script runs and answers, not what is drawn.
+- **A string that a tool decodes is checked by its bytes.** The page's escape for a
+  less-than sign was written three times as a bare less-than sign, in the plan, a
+  comment and the reference, because the tool that carried the text decoded it.
+- **When the engine did not look, it does not say it found nothing.** With `--deps`
+  and no language's half had, the sentence of what uses the change is left out.
+  Decided in the build, for the owner to confirm, with two other changes a reader
+  sees: a block that holds something lit is lit at the far view, and the joins of
+  moved things are drawn in the quieter ink.
+- **Open:** the owner's reading of three real changes, and the sentences read by
+  someone who does not program; whether a test that runs the page is added; two
+  points of wording ("in 1 of 1 files", and a renamed file counted twice among the
+  files).
+- The result: `docs/plans/2026-12-16-city-of-a-change-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

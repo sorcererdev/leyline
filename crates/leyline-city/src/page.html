@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What changed</title>
+<style>
+/* The colours of the plan's call 12. The script reads them from here, so the map and
+   the panel follow the browser's light or dark setting together. */
+:root {
+  color-scheme: light dark;
+  --surface: #ffffff;
+  --ground: #f2f2f2;
+  --ink: #191919;
+  --ink2: #666666;
+  --added: #257de0;
+  --body: #f47230;
+  --identifiers: #00b894;
+  --quiet: #9c9c9c;
+  --plain: #d9d9d9;
+  --lit: #f5dc8a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #191919;
+    --ground: #242424;
+    --ink: #efefef;
+    --ink2: #9c9c9c;
+    --added: #338ced;
+    --body: #e76624;
+    --identifiers: #00a888;
+    --quiet: #666666;
+    --plain: #3a3a3a;
+    --lit: #6b5a1e;
+  }
+}
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+#map { position: relative; flex: 1 1 auto; min-width: 0; height: 100%; }
+#canvas {
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%;
+  cursor: grab; touch-action: none;
+}
+#canvas.over { cursor: pointer; }
+#canvas.dragging { cursor: grabbing; }
+#controls { position: absolute; top: 12px; left: 12px; display: flex; gap: 4px; }
+#controls button {
+  min-width: 30px; height: 28px; padding: 0 8px;
+  font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--plain); border-radius: 4px; cursor: pointer;
+}
+#controls button:hover { background: var(--ground); }
+button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+#panel {
+  flex: 0 0 360px; width: 360px; height: 100%;
+  display: flex; flex-direction: column;
+  border-left: 1px solid var(--plain); background: var(--surface);
+}
+#selection { flex: none; padding: 10px 16px 12px; border-bottom: 1px solid var(--plain); }
+#selection[hidden] { display: none; }
+#scroll { flex: 1 1 auto; overflow-y: auto; padding: 0 16px 24px; }
+h1 { font-size: 14px; font-weight: 600; margin: 14px 0 8px; overflow-wrap: anywhere; }
+h2 {
+  font-size: 11px; font-weight: 600; color: var(--ink2);
+  margin: 18px 0 6px; letter-spacing: 0.03em;
+}
+p { margin: 0 0 6px; }
+ul.plain { list-style: none; margin: 0 0 8px; padding: 0; }
+ul.plain li { margin: 0 0 4px; }
+.second { color: var(--ink2); }
+.mono, .address {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; overflow-wrap: anywhere;
+}
+.revisions { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; margin: 0 0 6px; }
+.revisions dt { color: var(--ink2); }
+.revisions dd { margin: 0; }
+.legend { display: grid; grid-template-columns: 26px 1fr auto; gap: 3px 8px; align-items: center; }
+.legend canvas { width: 24px; height: 16px; display: block; }
+.legend .count { color: var(--ink2); font-variant-numeric: tabular-nums; text-align: right; }
+#selection .address { font-weight: 600; display: block; margin-bottom: 2px; }
+#selection .line { display: block; }
+.entry {
+  display: block; width: 100%; margin: 0; padding: 5px 6px;
+  text-align: left; font: inherit; color: inherit;
+  background: none; border: 0; border-radius: 4px; cursor: pointer;
+  content-visibility: auto; contain-intrinsic-size: auto 42px;
+}
+.entry:hover { background: var(--ground); }
+.entry[aria-current="true"] { background: var(--ground); box-shadow: inset 3px 0 0 var(--ink); }
+.entry .kindline { display: block; color: var(--ink2); font-size: 12px; }
+.entry .address { display: block; }
+.entry .was { color: var(--ink2); }
+.entry .unknown { margin-left: 8px; }
+.chip {
+  display: inline-block; width: 10px; height: 10px; margin-right: 6px;
+  vertical-align: -1px; border-radius: 2px; box-sizing: border-box;
+  background: var(--plain);
+}
+.chip.added { background: var(--added); }
+.chip.body_changed { background: var(--body); }
+.chip.identifiers_changed { background: var(--identifiers); }
+.chip.removed {
+  border: 1px dashed var(--ink);
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.5px), var(--ink) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.5px), var(--ink) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+}
+.chip.moved { border: 1px solid var(--ink); }
+.chip.reordered { background: repeating-linear-gradient(135deg, var(--quiet) 0 1px, var(--plain) 1px 3px); }
+.chip.references_updated { background: radial-gradient(circle, var(--quiet) 0 1.5px, var(--plain) 2px); }
+</style>
+</head>
+<body>
+<div id="map">
+<canvas id="canvas" role="img" aria-label="map"></canvas>
+<div id="controls">
+<button type="button" id="zoom-in" aria-label="zoom in">+</button>
+<button type="button" id="zoom-out" aria-label="zoom out">−</button>
+<button type="button" id="fit">fit</button>
+</div>
+</div>
+<aside id="panel">
+<section id="selection" hidden></section>
+<div id="scroll">
+<h1 id="title"></h1>
+<ul class="plain" id="sentences"></ul>
+<dl class="revisions" id="revisions"></dl>
+<p id="status"></p>
+<h2>legend</h2>
+<div class="legend" id="legend"></div>
+<h2>reach</h2>
+<ul class="plain" id="reach"></ul>
+<h2 id="changes-title"></h2>
+<div id="changes"></div>
+</div>
+</aside>
+<script type="application/json" id="city-description">
+/*DESCRIPTION*/
+</script>
+<script>
+(function () {
+  "use strict";
+  var started = performance.now();
+  var description = JSON.parse(document.getElementById("city-description").textContent);
+
+  // ---------------------------------------------------------------------------------
+  // 1. The words and numbers of the plan.
+
+  /** Call 11: the vertical axis is drawn at 0.8 of the horizontal scale. */
+  var TILT = 0.8;
+  /** Call 11: a building's roof is its footprint raised by half a unit. */
+  var RAISE = 0.5;
+  /** Call 11: the zoom levels, by how many pixels one unit takes on screen. */
+  var LEVELS = [
+    { name: "blocks", from: 0 },
+    { name: "buildings", from: 3 },
+    { name: "file names", from: 8 },
+    { name: "definition names", from: 16 }
+  ];
+  var WORDS = {
+    "added": "added",
+    "removed": "removed",
+    "body_changed": "changed",
+    "identifiers_changed": "identifiers changed",
+    "references_updated": "references updated",
+    "reordered": "reordered",
+    "moved": "moved"
+  };
+  /** The three kinds told by hue, and the colour of each. */
+  var LOUD_FILL = { "added": "added", "body_changed": "body", "identifiers_changed": "identifiers" };
+  /** The ink of a name drawn on one of the three loud fills, in both settings. */
+  var INK_ON_LOUD = "#191919";
+  var HEAD_LINE = "the working folder is not indexed: the uses of HEAD are followed";
+  var NO_REACH = "What this change reaches was not asked for (--deps).";
+
+  function has(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
+  function words(change) { return has(WORDS, change) ? WORDS[change] : String(change); }
+  function present(value) { return value !== null && value !== undefined; }
+
+  /** A new element, its text set only through `textContent`. */
+  function el(tag, className, text, parent) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (present(text)) { node.textContent = String(text); }
+    if (parent) { parent.appendChild(node); }
+    return node;
+  }
+
+  // ---------------------------------------------------------------------------------
+  // 2. The things of the description, indexed once.
+
+  var size = description.size || [0, 0];
+  var W = Math.max(1, size[0]);
+  var H = Math.max(1, size[1]);
+  var districts = description.districts || [];
+  var changes = description.changes || [];
+  var reach = description.reach || null;
+  var atFolder = has(description, "base");
+  var held = new Set(description.held || []);
+  var cannot = new Set(reach ? reach.cannot_speak_for : []);
+  var notKnown = new Set(reach ? reach.not_known : []);
+
+  var things = [];
+  function addThing(source, isBlock) {
+    var at = source.at;
+    var t = {
+      i: things.length,
+      block: isBlock,
+      source: source,
+      address: source.address,
+      drawn: source.drawn,
+      now: source.now,
+      change: source.change,
+      lot: !isBlock && source.lot === true,
+      kind: isBlock ? "module" : source.kind,
+      x: at[0], y: at[1], w: at[2], h: at[3],
+      area: at[2] * at[3],
+      // A present building is raised: what is drawn of it is its roof and the wall below.
+      raised: !isBlock && source.drawn === "present",
+      container: null,
+      file: null,
+      name: "",
+      hatch: false,
+      item: -1
+    };
+    // What is drawn of it, in layout units. Hit testing reads the same box.
+    t.bx = t.x;
+    t.by = t.raised ? t.y - RAISE : t.y;
+    t.bw = t.w;
+    t.bh = t.raised ? t.h + RAISE : t.h;
+    things.push(t);
+    return t;
+  }
+  (description.blocks || []).forEach(function (block) { addThing(block, true); });
+  (description.buildings || []).forEach(function (building) { addThing(building, false); });
+
+  // The order things are drawn in: blocks as the description gives them, then buildings
+  // from the largest down, so that a lot is drawn before what stands in it.
+  var order = things.map(function (t) { return t.i; });
+  order.sort(function (a, b) {
+    var ta = things[a], tb = things[b];
+    if (ta.block !== tb.block) { return ta.block ? -1 : 1; }
+    if (ta.block) { return a - b; }
+    return (tb.area - ta.area) || (a - b);
+  });
+  var rank = new Int32Array(things.length);
+  order.forEach(function (i, r) { rank[i] = r; });
+
+  // The grid: every thing, in each cell its drawn box touches.
+  var CELL = Math.max(4, Math.ceil(Math.max(W, H) / 128));
+  var COLS = Math.floor(W / CELL) + 1;
+  var ROWS = Math.floor(H / CELL) + 1;
+  var cells = new Array(COLS * ROWS);
+  function cellX(x) { return Math.min(COLS - 1, Math.max(0, Math.floor(x / CELL))); }
+  function cellY(y) { return Math.min(ROWS - 1, Math.max(0, Math.floor(y / CELL))); }
+  things.forEach(function (t) {
+    for (var cy = cellY(t.by); cy <= cellY(t.by + t.bh); cy++) {
+      for (var cx = cellX(t.bx); cx <= cellX(t.bx + t.bw); cx++) {
+        var k = cy * COLS + cx;
+        (cells[k] || (cells[k] = [])).push(t.i);
+      }
+    }
+  });
+  var stamps = new Int32Array(things.length);
+  var stamp = 0;
+  /** The things whose drawn box meets the rectangle `x0..x1, y0..y1`, in drawing order. */
+  function within(x0, y0, x1, y1) {
+    stamp++;
+    var found = [];
+    for (var cy = cellY(y0); cy <= cellY(y1); cy++) {
+      for (var cx = cellX(x0); cx <= cellX(x1); cx++) {
+        var list = cells[cy * COLS + cx];
+        if (!list) { continue; }
+        for (var j = 0; j < list.length; j++) {
+          var i = list[j];
+          if (stamps[i] === stamp) { continue; }
+          stamps[i] = stamp;
+          var t = things[i];
+          if (t.bx <= x1 && t.bx + t.bw >= x0 && t.by <= y1 && t.by + t.bh >= y0) { found.push(i); }
+        }
+      }
+    }
+    found.sort(function (a, b) { return rank[a] - rank[b]; });
+    return found;
+  }
+
+  function contains(outer, inner) {
+    return outer.x <= inner.x && outer.y <= inner.y &&
+      outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h;
+  }
+  function lastPart(path) { var i = path.lastIndexOf("/"); return i < 0 ? path : path.slice(i + 1); }
+
+  // Each building's container (the smallest block or lot around its footprint), then its
+  // file and the name it is drawn with.
+  things.forEach(function (t) {
+    if (t.block) { t.file = t; t.name = lastPart(t.address); return; }
+    var best = null;
+    var around = within(t.x, t.y, t.x + t.w, t.y + t.h);
+    for (var j = 0; j < around.length; j++) {
+      var c = things[around[j]];
+      if (c === t || !(c.block || c.lot) || c.area <= t.area || !contains(c, t)) { continue; }
+      if (!best || c.area < best.area) { best = c; }
+    }
+    t.container = best;
+  });
+  things.forEach(function (t) {
+    if (t.block) { return; }
+    var c = t.container;
+    while (c && !c.block) { c = c.container; }
+    t.file = c;
+    var base = t.container ? t.container.address : null;
+    if (base && t.address.length > base.length + 1 && t.address.slice(0, base.length) === base) {
+      t.name = t.address.slice(base.length + 1);
+    } else {
+      var colon = t.address.indexOf(":");
+      t.name = colon < 0 ? t.address : t.address.slice(colon + 1);
+    }
+  });
+
+  var presentAt = new Map();
+  var removedAt = new Map();
+  things.forEach(function (t) {
+    if (t.drawn === "present" && !presentAt.has(t.address)) { presentAt.set(t.address, t); }
+    if (t.drawn === "removed" && !removedAt.has(t.address)) { removedAt.set(t.address, t); }
+    if (t.drawn === "present") {
+      t.hatch = cannot.has(t.address) ||
+        (t.block && (t.source.reach === "not_known" || held.has(t.source.path)));
+    }
+  });
+
+  // The thing each entry of the list is drawn as.
+  var thingOfItem = changes.map(function (item, i) {
+    var t = item.change === "removed" ? removedAt.get(item.address) : presentAt.get(item.address);
+    if (!t) { t = presentAt.get(item.address) || removedAt.get(item.address) || null; }
+    if (t && t.item < 0) { t.item = i; }
+    return t;
+  });
+
+  /** The entry of the list that speaks of `t`: its own, or that of the thing it now is. */
+  function entryOf(t) {
+    if (t.item >= 0) { return t.item; }
+    if (present(t.now) && presentAt.has(t.now)) { return presentAt.get(t.now).item; }
+    return -1;
+  }
+
+  /** Whether reach was asked and the engine cannot tell what uses the file of entry `i`. */
+  function reachNotKnown(i) {
+    if (!reach) { return false; }
+    var t = thingOfItem[i];
+    if (t && t.file) {
+      return t.file.source.reach === "not_known" || notKnown.has(t.file.source.path);
+    }
+    var address = changes[i].address;
+    var colon = address.indexOf(":");
+    return notKnown.has(colon < 0 ? address : address.slice(0, colon));
+  }
+
+  // The joins: from the middle of each `was` thing to the middle of the thing at its `now`.
+  var joins = [];
+  things.forEach(function (t) {
+    if (t.drawn === "was" && present(t.now) && presentAt.has(t.now)) {
+      joins.push({ from: t, to: presentAt.get(t.now) });
+    }
+  });
+
+  // What is lit: with nothing selected, all of it; with a cause selected, what it reaches.
+  var causes = new Map();
+  var allLit = new Set();
+  if (reach) {
+    (reach.causes || []).forEach(function (cause) {
+      causes.set(cause.cause, cause.definitions);
+      cause.definitions.forEach(function (a) { allLit.add(a); });
+    });
+    (reach.unattributed || []).forEach(function (a) { allLit.add(a); });
+  }
+  var selected = null;
+  var litNow = allLit;
+  /** The present blocks that hold a definition lit now, by index; with `litNow`. */
+  var litBlocks = blocksHolding(litNow);
+  function blocksHolding(lit) {
+    var found = new Set();
+    lit.forEach(function (address) {
+      var t = presentAt.get(address);
+      if (t && t.file && t.file.drawn === "present") { found.add(t.file.i); }
+    });
+    return found;
+  }
+  function computeLit() {
+    if (!reach) { return new Set(); }
+    if (selected === null) { return allLit; }
+    var t = things[selected];
+    if (t.drawn === "present" && causes.has(t.address)) { return new Set(causes.get(t.address)); }
+    return new Set();
+  }
+
+  // ---------------------------------------------------------------------------------
+  // 3. Colours, read from the style sheet, and the forms, drawn with canvas lines.
+
+  var C = {};
+  function readColours() {
+    var style = getComputedStyle(document.documentElement);
+    ["surface", "ground", "ink", "ink2", "added", "body", "identifiers", "quiet", "plain", "lit"]
+      .forEach(function (name) { C[name] = style.getPropertyValue("--" + name).trim(); });
+    C.half = mix(C.body, C.surface, 0.5);
+  }
+  function rgb(text) {
+    var m = /^#([0-9a-f]{6})$/i.exec(text);
+    if (!m) { return null; }
+    var n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function hex(c) {
+    return "#" + c.map(function (v) {
+      var s = Math.round(Math.max(0, Math.min(255, v))).toString(16);
+      return s.length < 2 ? "0" + s : s;
+    }).join("");
+  }
+  /** `a` taken `t` of the way towards `b`. */
+  function mix(a, b, t) {
+    var x = rgb(a), y = rgb(b);
+    if (!x || !y) { return a; }
+    return hex([0, 1, 2].map(function (j) { return x[j] + (y[j] - x[j]) * t; }));
+  }
+  /** The darker colour of the wall below a roof of colour `c`. */
+  function wallOf(c) { return mix(c, "#000000", 0.28); }
+
+  /** A repeating tile of diagonal lines in `colour`, crossed when `cross`. */
+  function makePattern(g, cross, colour, ratio) {
+    var s = 6;
+    var tile = document.createElement("canvas");
+    var px = Math.max(1, Math.round(s * ratio));
+    tile.width = px;
+    tile.height = px;
+    var t = tile.getContext("2d");
+    t.scale(px / s, px / s);
+    t.strokeStyle = colour;
+    t.lineWidth = 1;
+    t.beginPath();
+    for (var o = -s; o <= s; o += s) {
+      t.moveTo(o, s); t.lineTo(o + s, 0);
+      if (cross) { t.moveTo(o, 0); t.lineTo(o + s, s); }
+    }
+    t.stroke();
+    return { pattern: g.createPattern(tile, "repeat"), scale: s / px };
+  }
+  function patternsFor(g, ratio) {
+    return { stripes: makePattern(g, false, C.quiet, ratio), hatch: makePattern(g, true, C.quiet, ratio) };
+  }
+  /** Anchors a pattern at `(x, y)`, its tile `s` CSS pixels wide whatever the pixel ratio. */
+  function anchor(p, x, y) {
+    if (p.pattern && p.pattern.setTransform && typeof DOMMatrix === "function") {
+      p.pattern.setTransform(new DOMMatrix([p.scale, 0, 0, p.scale, x, y]));
+    }
+  }
+
+  /** How a present thing is painted: its kind's colour, or plain with its form. */
+  function paintOf(t) {
+    var p = { fill: C.plain, stripes: false, dot: false, ink: false, hatch: t.hatch, dashed: false, cross: false };
+    if (has(LOUD_FILL, t.change)) {
+      p.fill = C[LOUD_FILL[t.change]];
+      return p;
+    }
+    if (litNow.has(t.address)) { p.fill = C.lit; }
+    if (t.change === "reordered") { p.stripes = true; }
+    if (t.change === "references_updated") { p.dot = true; }
+    if (t.change === "moved") { p.ink = true; }
+    return p;
+  }
+  /** How an outline is painted: dashed, crossed when removed. */
+  function outlineOf(t) {
+    return { fill: null, dashed: true, cross: t.drawn === "removed" };
+  }
+
+  /** Paints the screen rectangle `r` on `g` in the paint `p`. */
+  function paintRect(g, patterns, r, p) {
+    if (r.w <= 0 || r.h <= 0) { return; }
+    if (p.fill) { g.fillStyle = p.fill; g.fillRect(r.x, r.y, r.w, r.h); }
+    if (p.stripes) { g.fillStyle = patterns.stripes.pattern; g.fillRect(r.x, r.y, r.w, r.h); }
+    if (p.hatch) { g.fillStyle = patterns.hatch.pattern; g.fillRect(r.x, r.y, r.w, r.h); }
+    if (p.dot) { dot(g, r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h)); }
+    if (p.ink) { stroke(g, r, C.ink, false); }
+    if (p.dashed) { stroke(g, r, C.ink, true); }
+    if (p.cross) {
+      g.strokeStyle = C.ink;
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(r.x, r.y); g.lineTo(r.x + r.w, r.y + r.h);
+      g.moveTo(r.x + r.w, r.y); g.lineTo(r.x, r.y + r.h);
+      g.stroke();
+    }
+  }
+  function dot(g, x, y, room) {
+    if (room < 4) { return; }
+    g.fillStyle = C.quiet;
+    g.beginPath();
+    g.arc(x, y, Math.max(1.2, Math.min(3, room * 0.16)), 0, Math.PI * 2);
+    g.fill();
+  }
+  function stroke(g, r, colour, dashed) {
+    g.strokeStyle = colour;
+    g.lineWidth = 1;
+    g.setLineDash(dashed ? [3, 2] : []);
+    g.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
+    g.setLineDash([]);
+  }
+  /** Paints the ring between `outer` and `inner` in `p`'s fill and forms. */
+  function paintRing(g, patterns, outer, inner, p) {
+    g.save();
+    g.beginPath();
+    g.rect(outer.x, outer.y, outer.w, outer.h);
+    g.rect(inner.x, inner.y, inner.w, inner.h);
+    g.clip("evenodd");
+    paintRect(g, patterns, outer, { fill: p.fill, stripes: p.stripes, hatch: p.hatch });
+    g.restore();
+    if (p.dot) { dot(g, outer.x + outer.w / 2, (outer.y + inner.y) / 2, (inner.y - outer.y) * 2); }
+    if (p.ink) { stroke(g, outer, C.ink, false); }
+  }
+  function inset(r, dx, dy) { return { x: r.x + dx, y: r.y + dy, w: r.w - 2 * dx, h: r.h - 2 * dy }; }
+
+  // ---------------------------------------------------------------------------------
+  // 4. The view: one map from layout units to CSS pixels, and its inverse.
+
+  var view = { k: 1, ox: 0, oy: 0, w: 0, h: 0, ratio: 0 };
+  var fitted = true;
+  /** The CSS pixel of the layout point `(x, y)`. */
+  function toScreen(x, y) { return [view.ox + x * view.k, view.oy + y * view.k * TILT]; }
+  /** The layout point under the CSS pixel `(px, py)`. */
+  function toLayout(px, py) { return [(px - view.ox) / view.k, (py - view.oy) / (view.k * TILT)]; }
+  /** The CSS pixel rectangle of the layout rectangle `x, y, w, h`. */
+  function screenRect(x, y, w, h) {
+    var p = toScreen(x, y);
+    var q = toScreen(x + w, y + h);
+    return { x: p[0], y: p[1], w: q[0] - p[0], h: q[1] - p[1] };
+  }
+  function levelOf(k) {
+    var level = 0;
+    for (var j = 0; j < LEVELS.length; j++) { if (k >= LEVELS[j].from) { level = j; } }
+    return level;
+  }
+  function fitScale() {
+    var margin = 16;
+    var kw = (view.w - 2 * margin) / W;
+    var kh = (view.h - 2 * margin) / (H * TILT);
+    return Math.min(K_MAX, Math.max(0.01, Math.min(kw, kh)));
+  }
+  function kMin() { return Math.min(fitScale() / 2, 1); }
+  var K_MAX = 96;
+  function fit() {
+    view.k = fitScale();
+    view.ox = (view.w - W * view.k) / 2;
+    view.oy = (view.h - H * view.k * TILT) / 2;
+    fitted = true;
+  }
+  function zoomAbout(px, py, factor) {
+    var at = toLayout(px, py);
+    view.k = Math.min(K_MAX, Math.max(kMin(), view.k * factor));
+    view.ox = px - at[0] * view.k;
+    view.oy = py - at[1] * view.k * TILT;
+    fitted = false;
+    invalidate();
+  }
+  /** The middle of what is drawn of `t`, in layout units. */
+  function middleOf(t) { return [t.bx + t.bw / 2, t.by + t.bh / 2]; }
+  /** Brings `t` to the middle of the view, at the buildings level or nearer. */
+  function bringToMiddle(t) {
+    var room = Math.min(view.w * 0.6 / Math.max(1, t.bw), view.h * 0.6 / (Math.max(1, t.bh) * TILT));
+    var k = view.k;
+    if (k < LEVELS[1].from) { k = Math.max(LEVELS[1].from, Math.min(6, room)); }
+    else if (room < k) { k = Math.max(LEVELS[1].from, room); }
+    view.k = Math.min(K_MAX, k);
+    var m = middleOf(t);
+    view.ox = view.w / 2 - m[0] * view.k;
+    view.oy = view.h / 2 - m[1] * view.k * TILT;
+    fitted = false;
+    invalidate();
+  }
+
+  // ---------------------------------------------------------------------------------
+  // 5. The frame: drawn only when something changed, and only what is in view.
+
+  var mapEl = document.getElementById("map");
+  var canvas = document.getElementById("canvas");
+  var ctx = canvas.getContext("2d");
+  var pats = null;
+  var stats = { level: LEVELS[0].name, blocks: 0, buildings: 0 };
+  var pending = false;
+  var api = null;
+
+  function invalidate() {
+    if (pending) { return; }
+    pending = true;
+    requestAnimationFrame(frame);
+  }
+
+  /** Sizes the canvas to its box at the device's pixel ratio; fits again if never moved. */
+  function resize() {
+    var box = mapEl.getBoundingClientRect();
+    var ratio = window.devicePixelRatio || 1;
+    var w = Math.max(0, box.width), h = Math.max(0, box.height);
+    var pw = Math.round(w * ratio), ph = Math.round(h * ratio);
+    if (canvas.width !== pw) { canvas.width = pw; }
+    if (canvas.height !== ph) { canvas.height = ph; }
+    var changed = w !== view.w || h !== view.h;
+    if (ratio !== view.ratio || !pats) { pats = patternsFor(ctx, ratio); }
+    view.w = w;
+    view.h = h;
+    view.ratio = ratio;
+    if (changed && fitted) { fit(); }
+  }
+
+  function inView(r) { return r.x <= view.w && r.y <= view.h && r.x + r.w >= 0 && r.y + r.h >= 0; }
+
+  function drawDistrict(d) {
+    if (d.path === "") { return; }
+    var r = screenRect(d.at[0], d.at[1], d.at[2], d.at[3]);
+    if (inView(r)) { stroke(ctx, r, C.plain, false); }
+  }
+
+  /** A block at the blocks level: one flat shape, shaded by how loud its changes are. */
+  function drawFlatBlock(t) {
+    var r = screenRect(t.x, t.y, t.w, t.h);
+    if (t.drawn !== "present") { paintRect(ctx, pats, r, outlineOf(t)); return; }
+    var s = t.source;
+    // A block with no change that holds something lit now is lit (the controller's ruling).
+    var p = { fill: litBlocks.has(t.i) ? C.lit : C.plain, stripes: false, hatch: t.hatch };
+    if (s.changes > 0) {
+      p.fill = C.plain;
+      if (s.loud === 0) { p.stripes = true; }
+      else if (s.loud * 4 < s.definitions) { p.fill = C.half; }
+      else { p.fill = C.body; }
+    }
+    paintRect(ctx, pats, r, p);
+  }
+
+  /** A block nearer: its ground, and its module's own change on a band at its edge. */
+  function drawBlock(t) {
+    var r = screenRect(t.x, t.y, t.w, t.h);
+    if (t.drawn !== "present") { paintRect(ctx, pats, r, outlineOf(t)); return; }
+    paintRect(ctx, pats, r, { fill: litNow.has(t.address) ? C.lit : C.ground, hatch: t.hatch });
+    if (present(t.change)) {
+      var p = paintOf(t);
+      p.hatch = false;
+      var band = screenRect(t.x, t.y, RAISE, RAISE);
+      var inner = inset(r, band.w, band.h);
+      if (inner.w > 0 && inner.h > 0) { paintRing(ctx, pats, r, inner, p); }
+      else { paintRect(ctx, pats, r, p); }
+    } else {
+      stroke(ctx, r, C.plain, false);
+    }
+  }
+
+  /** A building: a present one as a roof raised over its wall; an outline flat. */
+  function drawBuilding(t) {
+    if (!t.raised) { paintRect(ctx, pats, screenRect(t.x, t.y, t.w, t.h), outlineOf(t)); return; }
+    var p = paintOf(t);
+    var foot = screenRect(t.x, t.y, t.w, t.h);
+    var roof = screenRect(t.x, t.y - RAISE, t.w, t.h);
+    var lift = foot.y - roof.y;
+    ctx.fillStyle = wallOf(p.fill);
+    ctx.fillRect(foot.x, roof.y + roof.h, foot.w, lift);
+    if (!t.lot) { paintRect(ctx, pats, roof, p); return; }
+    // A lot: a raised wall around ground; what stands in it is drawn after.
+    var band = screenRect(t.x, t.y, RAISE, RAISE);
+    var inner = inset(roof, band.w, band.h);
+    if (inner.w <= 0 || inner.h <= 0) { paintRect(ctx, pats, roof, p); return; }
+    paintRing(ctx, pats, roof, inner, p);
+    ctx.fillStyle = C.ground;
+    ctx.fillRect(inner.x, inner.y, inner.w, inner.h);
+    ctx.fillStyle = wallOf(p.fill);
+    ctx.fillRect(inner.x, inner.y, inner.w, Math.min(lift, inner.h));
+  }
+
+  function drawJoin(join, bold) {
+    var a = middleOf(join.from), b = middleOf(join.to);
+    var p = toScreen(a[0], a[1]), q = toScreen(b[0], b[1]);
+    if (Math.max(p[0], q[0]) < 0 || Math.min(p[0], q[0]) > view.w ||
+        Math.max(p[1], q[1]) < 0 || Math.min(p[1], q[1]) > view.h) { return; }
+    ctx.strokeStyle = bold ? C.ink : C.ink2;
+    ctx.lineWidth = bold ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    ctx.lineTo(q[0], q[1]);
+    ctx.stroke();
+  }
+
+  /** The ring around the selected thing; dashed around where an outline now is. */
+  function ring(t, dashed) {
+    var r = screenRect(t.bx, t.by, t.bw, t.bh);
+    var grow = 3;
+    var w = Math.max(r.w, 6), h = Math.max(r.h, 6);
+    var box = { x: r.x + (r.w - w) / 2 - grow, y: r.y + (r.h - h) / 2 - grow, w: w + 2 * grow, h: h + 2 * grow };
+    ctx.setLineDash([]);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = C.surface;
+    ctx.strokeRect(box.x, box.y, box.w, box.h);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = C.ink;
+    ctx.setLineDash(dashed ? [4, 3] : []);
+    ctx.strokeRect(box.x, box.y, box.w, box.h);
+    ctx.setLineDash([]);
+  }
+
+  // Labels: text of the description, drawn with `fillText` only where it fits.
+  var labels = [];
+  function meets(box) {
+    for (var j = 0; j < labels.length; j++) {
+      var o = labels[j];
+      if (box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h) { return true; }
+    }
+    return false;
+  }
+  function font(px, weight) { return weight + " " + px + "px system-ui, -apple-system, sans-serif"; }
+  /**
+   * `text` as it fits `room` pixels in the current font: whole, or as much of its start as
+   * fits followed by an ellipsis when at least three characters do; else null.
+   */
+  function shortened(text, room) {
+    if (ctx.measureText(text).width <= room) { return text; }
+    var chars = Array.from(text);
+    function cut(n) { return chars.slice(0, n).join("") + "\u2026"; }
+    if (chars.length <= 3 || ctx.measureText(cut(3)).width > room) { return null; }
+    var lo = 3, hi = chars.length - 1;
+    while (lo < hi) {
+      var mid = Math.ceil((lo + hi) / 2);
+      if (ctx.measureText(cut(mid)).width <= room) { lo = mid; } else { hi = mid - 1; }
+    }
+    return cut(lo);
+  }
+  /**
+   * Draws `whole`, shortened to fit `room` pixels from `x` (centred in it when `centre`),
+   * its top at `y`, if it meets no label kept before; keeps its box when `keep`. A `halo`
+   * is a stroke of ground behind it.
+   */
+  function label(whole, x, y, room, px, weight, colour, halo, keep, centre) {
+    ctx.font = font(px, weight);
+    var text = shortened(whole, room);
+    if (text === null) { return; }
+    var w = ctx.measureText(text).width;
+    if (centre) { x += (room - w) / 2; }
+    var box = { x: x - 2, y: y - 1, w: w + 4, h: px + 2 };
+    if (meets(box)) { return; }
+    if (keep) { labels.push(box); }
+    if (halo) {
+      ctx.lineWidth = 3;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = halo;
+      ctx.strokeText(text, x, y);
+    }
+    ctx.fillStyle = colour;
+    ctx.fillText(text, x, y);
+  }
+  function districtLabel(d) {
+    if (d.path === "") { return; }
+    var r = screenRect(d.at[0], d.at[1], d.at[2], d.at[3]);
+    if (!inView(r)) { return; }
+    // A district's border is 2 units: its name goes there when it fits, else over its top.
+    var strip = screenRect(0, 0, 2, 2).h;
+    var px = 11;
+    if (strip >= px + 2) {
+      label(lastPart(d.path), r.x + 4, r.y + (strip - px) / 2, r.w - 8, px, "600", C.ink2, null, true);
+    } else if (r.h >= 4 * px) {
+      label(lastPart(d.path), r.x + 4, r.y + 3, r.w - 8, px, "600", C.ink2, C.surface, true);
+    }
+  }
+  function blockLabel(t) {
+    var r = screenRect(t.x, t.y, t.w, t.h);
+    if (r.h < 15) { return; }
+    label(t.name, r.x + 3, r.y + 2, r.w - 6, 11, "500", t.drawn === "present" ? C.ink : C.ink2, C.ground, true);
+  }
+  function buildingLabel(t) {
+    var r = screenRect(t.x, t.raised ? t.y - RAISE : t.y, t.w, t.h);
+    var colour = t.drawn === "present" ? C.ink : C.ink2;
+    if (t.raised && !t.lot && has(LOUD_FILL, t.change)) { colour = INK_ON_LOUD; }
+    if (t.lot) {
+      if (r.h >= 28) { label(t.name, r.x + 3, r.y + 2, r.w - 6, 10, "500", colour, C.ground, true); }
+      return;
+    }
+    var px = 10;
+    if (r.h < px + 3) { return; }
+    label(t.name, r.x + 2, r.y + (r.h - px) / 2, r.w - 4, px, "400", colour, null, false, true);
+  }
+
+  function frame() {
+    pending = false;
+    resize();
+    ctx.setTransform(view.ratio, 0, 0, view.ratio, 0, 0);
+    ctx.fillStyle = C.surface;
+    ctx.fillRect(0, 0, view.w, view.h);
+    anchor(pats.stripes, view.ox, view.oy);
+    anchor(pats.hatch, view.ox, view.oy);
+    ctx.textBaseline = "top";
+    var level = levelOf(view.k);
+    var topLeft = toLayout(0, 0), bottomRight = toLayout(view.w, view.h);
+    var seen = within(topLeft[0], topLeft[1], bottomRight[0], bottomRight[1]);
+    var blocks = 0, buildings = 0;
+
+    districts.forEach(drawDistrict);
+    for (var j = 0; j < seen.length; j++) {
+      var t = things[seen[j]];
+      if (t.block) {
+        if (level === 0) { drawFlatBlock(t); } else { drawBlock(t); }
+        blocks++;
+      } else if (level > 0) {
+        drawBuilding(t);
+        buildings++;
+      }
+    }
+    var chosen = selected === null ? null : things[selected];
+    var chosenNow = chosen && present(chosen.now) ? presentAt.get(chosen.now) || null : null;
+    joins.forEach(function (join) {
+      if (level === 0 && !join.from.block) { return; }
+      drawJoin(join, chosen !== null && (join.from === chosen || join.to === chosen));
+    });
+
+    labels = [];
+    districts.forEach(districtLabel);
+    if (level >= 2) {
+      seen.forEach(function (i) { if (things[i].block) { blockLabel(things[i]); } });
+    }
+    if (level >= 3) {
+      seen.forEach(function (i) { if (!things[i].block) { buildingLabel(things[i]); } });
+    }
+
+    if (chosen) {
+      ring(chosen, false);
+      if (chosenNow && chosenNow !== chosen) { ring(chosenNow, true); }
+    }
+
+    stats = { level: LEVELS[level].name, blocks: blocks, buildings: buildings };
+    if (!api) { publish(); }
+  }
+
+  // ---------------------------------------------------------------------------------
+  // 6. Choosing.
+
+  /** The innermost thing drawn at this level under the CSS pixel `(px, py)`, or null. */
+  function thingAt(px, py) {
+    var at = toLayout(px, py);
+    var x = at[0], y = at[1];
+    var level = levelOf(view.k);
+    var under = within(x, y, x, y);
+    var best = null;
+    for (var j = 0; j < under.length; j++) {
+      var t = things[under[j]];
+      if (level === 0 && !t.block) { continue; }
+      if (x < t.bx || x > t.bx + t.bw || y < t.by || y > t.by + t.bh) { continue; }
+      if (!best || t.area <= best.area) { best = t; }
+    }
+    return best;
+  }
+
+  var entries = new Array(changes.length);
+  var built = 0;
+  var marked = -1;
+
+  /** Selects `t`, or nothing for null; `from` is where the choice was made. */
+  function choose(t, from) {
+    selected = t ? t.i : null;
+    litNow = computeLit();
+    litBlocks = blocksHolding(litNow);
+    showSelection();
+    var entry = t ? entryOf(t) : -1;
+    if (marked >= 0 && entries[marked]) { entries[marked].removeAttribute("aria-current"); }
+    marked = entry;
+    if (entry >= 0) {
+      build(entry + 1);
+      entries[entry].setAttribute("aria-current", "true");
+      if (from !== "list") { entries[entry].scrollIntoView({ block: "nearest" }); }
+    }
+    invalidate();
+  }
+
+  // ---------------------------------------------------------------------------------
+  // 7. The panel.
+
+  var selectionEl = document.getElementById("selection");
+  function showSelection() {
+    while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
+    if (selected === null) { selectionEl.hidden = true; return; }
+    selectionEl.hidden = false;
+    var t = things[selected];
+    var item = t.item >= 0 ? changes[t.item] : null;
+    var nowThing = present(t.now) ? presentAt.get(t.now) : null;
+    var change = present(t.change) ? t.change : (nowThing && present(nowThing.change) ? nowThing.change : null);
+    el("span", "address", t.address, selectionEl);
+    el("span", "line second", item ? item.kind : t.kind, selectionEl);
+    if (present(change)) {
+      var line = el("span", "line", null, selectionEl);
+      el("span", "chip " + (has(WORDS, change) ? change : ""), null, line);
+      el("span", null, words(change), line);
+    }
+    if (item && present(item.from)) { el("span", "line mono", "was " + item.from, selectionEl); }
+    if (present(t.now)) { el("span", "line mono", "now " + t.now, selectionEl); }
+    if (item && present(item.guess)) { el("span", "line second", "score " + item.guess, selectionEl); }
+    if (t.drawn === "present" && causes.has(t.address)) {
+      el("span", "line second", "reaches " + causes.get(t.address).length, selectionEl);
+    }
+  }
+
+  /** A revision of 40 hexadecimal characters by its first 12; any other name whole. */
+  function short(revision) {
+    var name = String(revision);
+    return /^[0-9a-f]{40}$/i.test(name) ? name.slice(0, 12) : name;
+  }
+
+  function buildPanel() {
+    var revisions = short(description.from) + " .. " + short(description.to);
+    document.querySelector("title").textContent = revisions;
+    document.getElementById("title").textContent = revisions;
+
+    var sentences = document.getElementById("sentences");
+    (description.sentences || []).forEach(function (s) { el("li", null, s, sentences); });
+
+    var dl = document.getElementById("revisions");
+    el("dt", null, "from", dl); el("dd", "mono", description.from, dl);
+    el("dt", null, "to", dl); el("dd", "mono", description.to, dl);
+    if (present(description.within)) { el("dt", null, "path", dl); el("dd", "mono", description.within, dl); }
+
+    var status = "complete";
+    if (!description.complete) {
+      var parts = [description.files_not_read + " files not read"];
+      if (description.held) { parts.push(description.held.length + " held"); }
+      if (description.broken) { parts.push(description.broken.length + " not read for a syntax error"); }
+      status = "not complete: " + parts.join(", ");
+    }
+    document.getElementById("status").textContent = status;
+
+    buildLegend();
+
+    var reachEl = document.getElementById("reach");
+    if (!reach) {
+      el("li", null, NO_REACH, reachEl);
+    } else {
+      el("li", null, "reached: " + reach.total, reachEl);
+      (reach.languages || []).forEach(function (l) {
+        var text;
+        if (l.status === "head") { text = HEAD_LINE; }
+        else if (l.status === "ok" && present(l.unresolved) && present(l.names)) {
+          text = l.unresolved + " of " + l.names + " names not settled";
+        }
+        else { text = present(l.reason) ? l.reason : l.status; }
+        el("li", null, l.language + ": " + text, reachEl);
+      });
+      el("li", null, "files not known: " + reach.not_known.length, reachEl);
+      if (atFolder) {
+        el("li", null, "cannot speak for: " + reach.cannot_speak_for.length, reachEl);
+        el("li", null, "inputs changed: " + reach.inputs_changed.length, reachEl);
+      }
+    }
+
+    document.getElementById("changes-title").textContent = "changes: " + changes.length;
+  }
+
+  // The legend: every kind of call 12, its swatch drawn as the map draws it.
+  var swatches = [];
+  function buildLegend() {
+    var legend = document.getElementById("legend");
+    var counts = description.counts || {};
+    var rows = [
+      ["added"], ["body_changed"], ["identifiers_changed"], ["removed"], ["moved"],
+      ["reordered"], ["references_updated"],
+      ["plain", "unchanged"], ["lit", "reached"], ["unknown", "not known"]
+    ];
+    rows.forEach(function (row) {
+      var key = row[0];
+      var swatch = el("canvas", null, null, legend);
+      swatch.setAttribute("aria-hidden", "true");
+      swatches.push({ canvas: swatch, key: key });
+      el("span", null, row.length > 1 ? row[1] : words(key), legend);
+      var count = has(counts, key) ? counts[key] : (key === "lit" && reach ? reach.total : null);
+      el("span", "count", present(count) ? count : "", legend);
+    });
+    drawSwatches();
+  }
+  function drawSwatches() {
+    var ratio = window.devicePixelRatio || 1;
+    swatches.forEach(function (s) {
+      var c = s.canvas;
+      c.width = Math.round(24 * ratio);
+      c.height = Math.round(16 * ratio);
+      var g = c.getContext("2d");
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
+      var own = patternsFor(g, ratio);
+      anchor(own.stripes, 0, 0);
+      anchor(own.hatch, 0, 0);
+      if (s.key === "removed") {
+        paintRect(g, own, { x: 3, y: 3, w: 18, h: 11 }, { fill: null, dashed: true, cross: true });
+        return;
+      }
+      var p = { fill: C.plain, stripes: false, dot: false, ink: false, hatch: false };
+      if (has(LOUD_FILL, s.key)) { p.fill = C[LOUD_FILL[s.key]]; }
+      if (s.key === "lit") { p.fill = C.lit; }
+      if (s.key === "reordered") { p.stripes = true; }
+      if (s.key === "references_updated") { p.dot = true; }
+      if (s.key === "moved") { p.ink = true; }
+      if (s.key === "unknown") { p.hatch = true; }
+      var lift = 3;
+      g.fillStyle = wallOf(p.fill);
+      g.fillRect(3, 14 - lift, 18, lift);
+      paintRect(g, own, { x: 3, y: 2, w: 18, h: 14 - lift - 2 }, p);
+    });
+  }
+
+  // The list of changes: real buttons, built a part at a time so the page opens at once.
+  var listEl = document.getElementById("changes");
+  function makeEntry(i) {
+    var item = changes[i];
+    var b = el("button", "entry");
+    b.type = "button";
+    b.setAttribute("data-entry", String(i));
+    var top = el("span", "kindline", null, b);
+    el("span", "chip " + (has(WORDS, item.change) ? item.change : ""), null, top);
+    el("span", null, words(item.change), top);
+    if (reachNotKnown(i)) { el("span", "unknown", "reach not known", top); }
+    el("span", "address", item.address, b);
+    if (present(item.from)) { el("span", "address was", "was " + item.from, b); }
+    entries[i] = b;
+    return b;
+  }
+  /** Builds the entries up to, not including, `until`. */
+  function build(until) {
+    if (until <= built) { return; }
+    var part = document.createDocumentFragment();
+    for (; built < until && built < changes.length; built++) { part.appendChild(makeEntry(built)); }
+    listEl.appendChild(part);
+  }
+  function buildSome() {
+    build(built + 400);
+    if (built < changes.length) { setTimeout(buildSome, 0); }
+  }
+  listEl.addEventListener("click", function (event) {
+    var b = event.target.closest ? event.target.closest("button.entry") : null;
+    if (!b) { return; }
+    var t = thingOfItem[Number(b.getAttribute("data-entry"))];
+    if (!t) { return; }
+    choose(t, "list");
+    bringToMiddle(t);
+  });
+
+  // ---------------------------------------------------------------------------------
+  // 8. Moving.
+
+  var drag = null;
+  function local(event) {
+    var box = canvas.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  }
+  canvas.addEventListener("pointerdown", function (event) {
+    if (event.button !== 0) { return; }
+    drag = { x: event.clientX, y: event.clientY, ox: view.ox, oy: view.oy, moved: false };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", function (event) {
+    if (!drag) {
+      var p = local(event);
+      canvas.classList.toggle("over", thingAt(p[0], p[1]) !== null);
+      return;
+    }
+    var dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && dx * dx + dy * dy < 16) { return; }
+    drag.moved = true;
+    canvas.classList.add("dragging");
+    view.ox = drag.ox + dx;
+    view.oy = drag.oy + dy;
+    fitted = false;
+    invalidate();
+  });
+  canvas.addEventListener("pointerup", function (event) {
+    if (!drag) { return; }
+    var click = !drag.moved;
+    drag = null;
+    canvas.classList.remove("dragging");
+    if (click) {
+      var p = local(event);
+      choose(thingAt(p[0], p[1]), "map");
+    }
+  });
+  canvas.addEventListener("pointercancel", function () {
+    drag = null;
+    canvas.classList.remove("dragging");
+  });
+  canvas.addEventListener("wheel", function (event) {
+    event.preventDefault();
+    var unit = event.deltaMode === 1 ? 0.05 : (event.deltaMode === 2 ? 1 : 0.0015);
+    var p = local(event);
+    zoomAbout(p[0], p[1], Math.exp(-event.deltaY * unit));
+  }, { passive: false });
+  document.getElementById("zoom-in").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1.5); });
+  document.getElementById("zoom-out").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1 / 1.5); });
+  document.getElementById("fit").addEventListener("click", function () { fit(); invalidate(); });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") { choose(null, "key"); }
+  });
+  window.addEventListener("resize", invalidate);
+  if (typeof ResizeObserver === "function") { new ResizeObserver(invalidate).observe(mapEl); }
+  var scheme = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  if (scheme && scheme.addEventListener) {
+    scheme.addEventListener("change", function () {
+      readColours();
+      pats = null;
+      drawSwatches();
+      invalidate();
+    });
+  }
+
+  // ---------------------------------------------------------------------------------
+  // 9. The hook, set once the first frame is drawn.
+
+  function publish() {
+    api = {
+      version: description.version,
+      /** Selects the present thing at `address`, or nothing for null; whether one was found. */
+      select: function (address) {
+        if (!present(address)) { choose(null, "api"); return true; }
+        var t = presentAt.get(address) || null;
+        choose(t, "api");
+        return t !== null;
+      },
+      selected: function () { return selected === null ? null : things[selected].address; },
+      lit: function () { return Array.from(litNow).sort(); },
+      drawn: function () { return { level: stats.level, blocks: stats.blocks, buildings: stats.buildings }; },
+      firstDrawMs: performance.now() - started
+    };
+    window.leylineCity = api;
+  }
+
+  readColours();
+  buildPanel();
+  resize();
+  fit();
+  frame();
+  setTimeout(buildSome, 0);
+})();
+</script>
+</body>
+</html>
