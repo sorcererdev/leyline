@@ -3,7 +3,8 @@
 17 December 2026. The design is `docs/design/2026-12-17-reading-code-in-the-city.md`, the
 plan `docs/plans/2026-12-17-reading-code-in-the-city.md`. Built on the branch `city-code`
 by a builder for each of six tasks, each reviewed, then a review of the whole branch, one
-round of fixes, and a review of those. One more fix followed on the owner's word.
+round of fixes, and a review of those. One more fix and the panel's width followed on
+the owner's word, each reviewed.
 
 ## What changed
 
@@ -27,6 +28,10 @@ round of fixes, and a review of those. One more fix followed on the owner's word
    is the most code a page may carry; past it the command fails and writes nothing.
 7. **The comparison is bounded.** When more than 20,000 lines are left after the common
    head and tail, they are given as removed and added with no search.
+8. **The panel's width can be changed.** Its left edge is a handle: a drag moves it, the
+   arrow keys move it 16 pixels, a double click puts back 360 pixels. It is never under
+   280 pixels and never leaves the map under 240. Nothing is stored: a page opened again
+   starts at 360. The owner asked for it after seeing the pages.
 
 ## How it was proven
 
@@ -48,7 +53,7 @@ The design's judgments, in its order.
 
    | | With code | With `--no-code` |
    |---|---|---|
-   | `city.html` | 10,723,198 bytes | 10,460,132 bytes |
+   | `city.html` | 10,727,704 bytes | 10,464,638 bytes |
    | The command | 2.8 to 4.0 s | 2.8 to 4.1 s |
    | First draw, two loads each | 77 ms and 69 ms | 65 ms and 76 ms |
 
@@ -64,7 +69,7 @@ Besides these:
 
 - **The gates pass** on the branch's head: the formatter, clippy with warnings denied,
   the check for language names, and the suite with `LEYLINE_REQUIRE_TOOLS` set
-  (1,930 passed, 0 failed, 62 ignored; 1,869 before the branch).
+  (1,932 passed, 0 failed, 62 ignored; 1,869 before the branch).
 - **The city's judgments still hold:** the map holds what `changed` lists on httpx (267)
   and on this repository over 30 commits (898); what is lit is what `diff` lists on
   httpx with the real indexer (49 causes, 4 unattributed, 1,378 lit).
@@ -86,7 +91,7 @@ Besides these:
 | Middle entry | 14 lines | 13 lines | 12 lines |
 | Entries folded | 22 (8.2%) | 68 (7.6%) | 9 (6.3%) |
 | Longest line | 108 characters | 333 characters | 88 characters |
-| `city.html` | 972,712 bytes | 2,826,720 bytes | 10,723,198 bytes |
+| `city.html` | 977,218 bytes | 2,831,226 bytes | 10,727,704 bytes |
 
 The largest uses 38% of the limit of 2,000,000 bytes. On httpx the page was 474,952
 bytes before the code. The numbers 60, 40, 10, 3 and 5 fold about one entry in thirteen;
@@ -114,7 +119,13 @@ nothing measured argues for changing them.
   `minmax(max-content, 1fr)`, was measured in the page before it was built. On an entry
   2,475 pixels wide every row keeps its number, sign and mark at any scroll.
 - **The panel is 360 pixels wide, about 37 columns of code.** Most real lines need a
-  sideways scroll.
+  sideways scroll. The owner asked that its width can be changed; at 600 pixels the
+  code of httpx's `request` shows 565 pixels of each line.
+- **The panel's width, measured with a real pointer and keys** on httpx at 1200 pixels
+  wide: a drag to the middle gives 600; past either end it stops at 960 and at 280;
+  three presses of the left arrow from 280 give 328; a window made 800 wide clamps 750
+  to 560, and made wide again gives 750 back; a double click gives 360. What is chosen
+  stays chosen, and a map that was never moved is fitted again as the edge moves.
 - **At 800 by 600 under five sentences the selection has 211 pixels.** A cause with many
   users shows one user and four lines of code at a time; each scrolls by itself, and
   short code is never squeezed.
@@ -170,6 +181,10 @@ Each was decided without stopping the build, and is the owner's to overturn.
 13. **Short rows losing their number far to the right was left, real and deferred,**
     since the process allows one round of fixes. The owner asked for it before the
     merge, and it was fixed.
+14. **The panel's width:** the numbers above; a view never moved is fitted again while
+    the edge is dragged, as when the window is resized; the width the reader set comes
+    back when a narrowed window is widened; the panel is now exactly 360 pixels where
+    it was 361. If wrong: a constant or a few lines each.
 
 ## What is left
 

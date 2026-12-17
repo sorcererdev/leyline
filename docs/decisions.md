@@ -492,7 +492,10 @@ the engine's code did not change.
   no layout and pin a rule's text, so a rule that does nothing passes them. A rule for
   the width of the code's rows passed its test and made the page worse; the one that
   works was measured in the live page first.
-- **For the owner to confirm:** the plan's nine calls and the build's thirteen rulings,
+- **The panel's width can be changed by the reader,** by dragging its left edge or with
+  the arrow keys; 360 pixels at the start, and nothing is stored. The owner asked for it
+  after seeing the pages.
+- **For the owner to confirm:** the plan's nine calls and the build's fourteen rulings,
   listed in the outcome.
 - The result: `docs/plans/2026-12-17-reading-code-in-the-city-outcome.md`.
 
