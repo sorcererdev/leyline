@@ -56,13 +56,15 @@ pub fn placed(address: &str, parent: Option<&str>, source: &str, first: &str, la
     }
 }
 
-/// A module whose bytes are the whole of `source`.
+/// A module whose bytes are the whole of `source`. Its last line is counted as the
+/// engine counts it: a final line feed ends the last line and starts none.
 pub fn whole(path: &str, source: &str) -> Def {
+    let unterminated = usize::from(!source.ends_with('\n'));
     Def {
         start_byte: 0,
         end_byte: source.len() as u32,
         start_line: 1,
-        end_line: 1 + source.matches('\n').count() as u32,
+        end_line: (source.matches('\n').count() + unterminated).max(1) as u32,
         ..module(path, 10)
     }
 }

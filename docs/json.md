@@ -1627,8 +1627,12 @@ its file at the revision named. Each entry is `{"lines": [...], "folds": [...]}`
   line keeps its indentation: when only spaces and tabs stand before the definition on
   its first line, they are part of its text. Nothing else outside its bytes is.
 - Its lines are that text cut at every line feed; a carriage return stays in its line,
-  and a last line with no line feed is a line. The first line has the number of the
-  definition's first line in its file, and each next one more.
+  and a last line with no line feed is a line. A line feed that ends the text ends its
+  last line and starts none: a definition whose text ends in a line feed has no empty
+  line after it (one that ends in two has one empty last line). The lines joined by a
+  line feed, with the final line feed put back when the text ends in one, are the text.
+  The first line has the number of the definition's first line in its file, and each
+  next one more. A final line feed at one end and not at the other marks no line.
 - Its own lines are its lines less those of a definition it holds directly (one whose
   parent is it): of such a definition, every line after its first, up to its last, is left
   out, unless that line is the first line of another definition it holds directly. A

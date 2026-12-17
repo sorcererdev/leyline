@@ -367,6 +367,77 @@ fn carriage_returns_and_a_missing_last_line_feed_are_kept() {
         ]
     );
     assert_eq!(texts(&code[0].lines.iter().collect::<Vec<_>>()), text);
+
+    // The same with a final line feed: it ends the last line, and the carriage returns
+    // stay.
+    let text = "first\r\n  second\r\nthird\r\n";
+    let code = code_of(&one_file(text));
+    assert_eq!(
+        rows(&code[0]),
+        [
+            (None, None, Some(1), "first\r"),
+            (None, None, Some(2), "  second\r"),
+            (None, None, Some(3), "third\r"),
+        ]
+    );
+    let joined = texts(&code[0].lines.iter().collect::<Vec<_>>());
+    assert_eq!(joined + "\n", text);
+}
+
+/// A file `a.txt` whose text is `text` at `B`, its module added.
+fn one_file(text: &str) -> Input {
+    let data = input(
+        vec![],
+        vec![whole("a.txt", text)],
+        vec![item("a.txt", "added", None)],
+    );
+    with_sources(data, sources(&[], &[("a.txt", text)]))
+}
+
+#[test]
+fn a_final_line_feed_makes_no_line() {
+    // `SHOP` ends in a line feed, and the module's bytes run to the end of the file.
+    assert!(SHOP.ends_with('\n'));
+    let mut defs = plain_shop("shop.py");
+    defs[0] = whole("shop.py", SHOP);
+    assert_eq!(defs[0].end_line, 8);
+    let data = input(vec![], defs, vec![item("shop.py", "added", None)]);
+    let code = code_of(&with_sources(data, sources(&[], &[("shop.py", SHOP)])));
+    assert_eq!(
+        rows(&code[0]),
+        [
+            (None, None, Some(1), "import os"),
+            (None, None, Some(2), ""),
+            (None, None, Some(3), "class Shop:"),
+        ]
+    );
+
+    // With nothing held, the last line is the file's last line.
+    let code = code_of(&one_file(SHOP));
+    let last = code[0].lines.last().unwrap();
+    assert_eq!((last.b, last.text.as_str()), (Some(8), "        return 2"));
+    assert_eq!(code[0].lines.len(), 8);
+}
+
+#[test]
+fn two_final_line_feeds_keep_one_empty_line() {
+    let code = code_of(&one_file("x\n\n"));
+    assert_eq!(
+        rows(&code[0]),
+        [(None, None, Some(1), "x"), (None, None, Some(2), "")]
+    );
+}
+
+#[test]
+fn a_final_line_feed_alone_marks_no_line() {
+    let code = code_of(&two_texts("x\ny", "x\ny\n"));
+    assert_eq!(
+        rows(&code[0]),
+        [
+            (Some(Mark::Kept), Some(1), Some(1), "x"),
+            (Some(Mark::Kept), Some(2), Some(2), "y"),
+        ]
+    );
 }
 
 #[test]

@@ -79,6 +79,7 @@ impl<'a> End<'a> {
 
     /// The own lines of the definition at `address`, each with its number: its lines less
     /// those inside a definition it holds directly, a held definition's first line kept.
+    /// Its lines are its text cut at every line feed, but for a final one.
     ///
     /// Panics when this end holds no definition at `address`, when its file is not among
     /// the files, or when its bytes lie outside the file.
@@ -108,6 +109,8 @@ impl<'a> End<'a> {
             _ => start,
         };
         let text = String::from_utf8_lossy(&bytes[from..stop]);
+        // A final line feed ends the last line and starts none.
+        let text = text.strip_suffix('\n').unwrap_or(&text);
 
         let held = self.held.get(address).map(Vec::as_slice).unwrap_or(&[]);
         let firsts: BTreeSet<u32> = held.iter().map(|d| d.start_line).collect();
