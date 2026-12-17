@@ -62,6 +62,10 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
   display: flex; flex-direction: column;
   border-left: 1px solid var(--plain); background: var(--surface);
 }
+#head {
+  flex: none; max-height: 40%; overflow-y: auto;
+  padding: 0 16px 8px; border-bottom: 1px solid var(--plain);
+}
 #selection { flex: none; padding: 10px 16px 12px; border-bottom: 1px solid var(--plain); }
 #selection[hidden] { display: none; }
 #scroll { flex: 1 1 auto; overflow-y: auto; padding: 0 16px 24px; }
@@ -127,16 +131,17 @@ ul.plain li { margin: 0 0 4px; }
 </div>
 </div>
 <aside id="panel">
-<section id="selection" hidden></section>
-<div id="scroll">
+<header id="head">
 <h1 id="title"></h1>
 <ul class="plain" id="sentences"></ul>
+</header>
+<section id="selection" hidden></section>
+<div id="scroll">
 <dl class="revisions" id="revisions"></dl>
-<p id="status"></p>
 <h2>legend</h2>
 <div class="legend" id="legend"></div>
-<h2>reach</h2>
-<ul class="plain" id="reach"></ul>
+<h2 id="notes-title" hidden>What may be missing</h2>
+<ul class="plain" id="notes"></ul>
 <h2 id="changes-title"></h2>
 <div id="changes"></div>
 </div>
@@ -177,8 +182,6 @@ ul.plain li { margin: 0 0 4px; }
   var LOUD_FILL = { "added": "added", "body_changed": "body", "identifiers_changed": "identifiers" };
   /** The ink of a name drawn on one of the three loud fills, in both settings. */
   var INK_ON_LOUD = "#191919";
-  var HEAD_LINE = "the working folder is not indexed: the uses of HEAD are followed";
-  var NO_REACH = "What this change reaches was not asked for (--deps).";
 
   function has(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
   function words(change) { return has(WORDS, change) ? WORDS[change] : String(change); }
@@ -202,7 +205,6 @@ ul.plain li { margin: 0 0 4px; }
   var districts = description.districts || [];
   var changes = description.changes || [];
   var reach = description.reach || null;
-  var atFolder = has(description, "base");
   var held = new Set(description.held || []);
   var cannot = new Set(reach ? reach.cannot_speak_for : []);
   var notKnown = new Set(reach ? reach.not_known : []);
@@ -911,7 +913,7 @@ ul.plain li { margin: 0 0 4px; }
   }
 
   function buildPanel() {
-    var revisions = short(description.from) + " .. " + short(description.to);
+    var revisions = short(description.from_given) + " .. " + short(description.to_given);
     document.querySelector("title").textContent = revisions;
     document.getElementById("title").textContent = revisions;
 
@@ -923,37 +925,12 @@ ul.plain li { margin: 0 0 4px; }
     el("dt", null, "to", dl); el("dd", "mono", description.to, dl);
     if (present(description.within)) { el("dt", null, "path", dl); el("dd", "mono", description.within, dl); }
 
-    var status = "complete";
-    if (!description.complete) {
-      var parts = [description.files_not_read + " files not read"];
-      if (description.held) { parts.push(description.held.length + " held"); }
-      if (description.broken) { parts.push(description.broken.length + " not read for a syntax error"); }
-      status = "not complete: " + parts.join(", ");
-    }
-    document.getElementById("status").textContent = status;
-
     buildLegend();
 
-    var reachEl = document.getElementById("reach");
-    if (!reach) {
-      el("li", null, NO_REACH, reachEl);
-    } else {
-      el("li", null, "reached: " + reach.total, reachEl);
-      (reach.languages || []).forEach(function (l) {
-        var text;
-        if (l.status === "head") { text = HEAD_LINE; }
-        else if (l.status === "ok" && present(l.unresolved) && present(l.names)) {
-          text = l.unresolved + " of " + l.names + " names not settled";
-        }
-        else { text = present(l.reason) ? l.reason : l.status; }
-        el("li", null, l.language + ": " + text, reachEl);
-      });
-      el("li", null, "files not known: " + reach.not_known.length, reachEl);
-      if (atFolder) {
-        el("li", null, "cannot speak for: " + reach.cannot_speak_for.length, reachEl);
-        el("li", null, "inputs changed: " + reach.inputs_changed.length, reachEl);
-      }
-    }
+    var notes = description.notes || [];
+    var notesEl = document.getElementById("notes");
+    notes.forEach(function (note) { el("li", null, note, notesEl); });
+    document.getElementById("notes-title").hidden = notes.length === 0;
 
     document.getElementById("changes-title").textContent = "changes: " + changes.length;
   }

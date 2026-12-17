@@ -625,9 +625,9 @@ const steps = [
       document_title: titleElement ? titleElement.textContent : null,
       sentences: texts("sentences"),
       revisions: texts("revisions"),
-      status: text("status"),
       legend: texts("legend"),
-      reach: texts("reach"),
+      notes: texts("notes"),
+      notes_title_hidden: byIdOrThrow("notes-title").hidden,
       changes_title: text("changes-title"),
       entries: entryButtons().map(function (b) {
         const address = b.children.find(function (c) { return c.classList.contains("address"); });

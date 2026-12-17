@@ -93,6 +93,32 @@ fn check_drawn(label: &str, what: &str, drawn: &Value, description: &Value) {
     assert_eq!(drawn["buildings"], expected, "{label}: {what}: {drawn}");
 }
 
+/// A revision of 40 hexadecimal characters by its first 12; any other name whole.
+fn short(name: &str) -> &str {
+    if name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+        &name[..12]
+    } else {
+        name
+    }
+}
+
+/// The heading and the tab's title are the two names as they were given, shortened.
+fn check_head(label: &str, boot: &Value, d: &Value) {
+    let from = d["from_given"].as_str().unwrap();
+    let to = d["to_given"].as_str().unwrap();
+    let title = format!("{} .. {}", short(from), short(to));
+    assert_eq!(boot["title"], title, "{label}");
+    assert_eq!(boot["document_title"], title, "{label}");
+}
+
+/// The notes are the description's, one to an item, and their heading shows only over
+/// at least one.
+fn check_notes(label: &str, boot: &Value, d: &Value) {
+    assert_eq!(boot["notes"], d["notes"], "{label}");
+    let none = d["notes"].as_array().unwrap().is_empty();
+    assert_eq!(boot["notes_title_hidden"], none, "{label}: {boot}");
+}
+
 /// Runs the page of `input` and checks what it showed against its description.
 fn check(label: &str, input: &Input) {
     let description = describe(input);
@@ -146,10 +172,8 @@ fn check(label: &str, input: &Input) {
         assert_eq!(entry["entry"], i.to_string(), "{label}");
         assert_eq!(entry["address"], change["address"], "{label}: entry {i}");
     }
-    assert!(
-        !boot["reach"].as_array().unwrap().is_empty(),
-        "{label}: no line under reach"
-    );
+    check_head(label, boot, &d);
+    check_notes(label, boot, &d);
 
     // 4. The counts at fit.
     check_drawn(label, "at fit", &boot["at_fit"], &d);
@@ -373,10 +397,7 @@ fn the_script_runs_with_a_reach() {
         )],
         unattributed: owned(&["src/a.py:f3"]),
         cannot_speak_for: Vec::new(),
-        languages: vec![
-            ok,
-            language("hs", "none", Some("no indexer for this language"), &[]),
-        ],
+        languages: vec![ok, language("hs", "none", Some(REASON), &[])],
         inputs_changed: Vec::new(),
     });
     let description = describe(&data);
@@ -384,6 +405,34 @@ fn the_script_runs_with_a_reach() {
     assert_eq!(reach.not_known, ["other/b.hs"], "the fixture is as meant");
     assert_eq!(reach.total, 3, "the fixture is as meant");
     check("a reach between two revisions", &data);
+
+    // The reason reaches the page as text, character for character.
+    let report = run("a reason of markup", &page(&description));
+    assert_eq!(report["ok"], true, "{}", report["error"]);
+    let notes = strings(&report["boot"]["notes"]);
+    assert!(
+        notes.iter().any(|n| n.contains(REASON)),
+        "no note holds the reason: {notes:?}"
+    );
+}
+
+/// A reason that looks like markup and holds an ampersand and quotes.
+const REASON: &str = "<b>no & \"half\"</b>";
+
+#[test]
+fn the_heading_shortens_a_full_id() {
+    if !node_available() {
+        return;
+    }
+    let defs = vec![module("a.py", 1)];
+    let mut data = input(defs.clone(), defs, Vec::new());
+    data.from_given = "a".repeat(40);
+    data.to_given = "HEAD~1".to_string();
+    let report = run("a full id given", &page(&describe(&data)));
+    assert_eq!(report["ok"], true, "{}", report["error"]);
+    let title = format!("{} .. HEAD~1", "a".repeat(12));
+    assert_eq!(report["boot"]["title"], title);
+    assert_eq!(report["boot"]["document_title"], title);
 }
 
 #[test]

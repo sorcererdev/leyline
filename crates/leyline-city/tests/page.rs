@@ -101,6 +101,46 @@ fn the_page_has_its_hook() {
 }
 
 #[test]
+fn the_sentences_are_outside_what_scrolls() {
+    let text = template();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the page lacks {what}"))
+    };
+    let head = at("id=\"head\"");
+    let sentences = at("id=\"sentences\"");
+    let scroll = at("id=\"scroll\"");
+    assert!(head < sentences, "the sentences come before the head");
+    assert!(sentences < scroll, "the sentences are inside what scrolls");
+    let closed = text[head..]
+        .find("</header>")
+        .map(|i| head + i)
+        .expect("the head is closed");
+    assert!(
+        closed < scroll,
+        "the head is not closed before what scrolls"
+    );
+    let rule = at("#head {");
+    let body = &text[rule..rule + text[rule..].find('}').expect("the rule ends")];
+    assert!(body.contains("flex: none"), "the rule of the head: {body}");
+}
+
+#[test]
+fn the_page_writes_no_line_of_its_own() {
+    let text = template();
+    for line in [
+        "not settled",
+        "files not known",
+        "cannot speak for",
+        "inputs changed",
+        "not complete",
+        "was not asked for",
+    ] {
+        assert!(!text.contains(line), "the page writes {line}");
+    }
+}
+
+#[test]
 fn the_page_never_sets_inner_html() {
     let text = template();
     for banned in [
