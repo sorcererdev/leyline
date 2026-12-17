@@ -87,11 +87,14 @@ fn the_keys_in_their_order() {
             "version",
             "from",
             "to",
+            "from_given",
+            "to_given",
             "within",
             "complete",
             "files",
             "files_not_read",
             "sentences",
+            "notes",
             "counts",
             "changes",
             "size",
@@ -187,7 +190,7 @@ fn the_folder_adds_its_three_keys() {
     let (text, value) = written(&data);
     let all = keys(&text);
     assert_eq!(all[all.len() - 4..], ["reach", "base", "held", "broken"]);
-    assert_eq!(all.len(), 18);
+    assert_eq!(all.len(), 21);
     assert_eq!(value["complete"], false);
     assert_eq!(value["base"], "abc123");
     assert_eq!(value["held"], serde_json::json!(["src/b.py"]));
@@ -974,4 +977,151 @@ fn no_reach_no_sentence() {
     data.items.clear();
     data.reach = Some(reach_of(&[], &[], &all_covered()));
     assert_eq!(sentences(&data), ["Nothing differs in the code."]);
+}
+
+// ---- the names as given, and the notes ----
+
+#[test]
+fn the_given_names_are_carried() {
+    let mut data = two_commits();
+    data.from_given = "v1".to_string();
+    data.to_given = "HEAD~1".to_string();
+    let described = describe(&data);
+    assert_eq!(described.from_given, "v1");
+    assert_eq!(described.to_given, "HEAD~1");
+    assert_eq!(described.from, "main");
+    assert_eq!(described.to, "feature");
+}
+
+#[test]
+fn the_keys_are_in_their_order() {
+    let (text, _) = written(&two_commits());
+    let all = keys(&text);
+    let at = |key: &str| all.iter().position(|k| k == key).unwrap();
+    assert!(at("to") < at("from_given"));
+    assert!(at("from_given") < at("to_given"));
+    assert!(at("to_given") < at("within"));
+    assert!(at("sentences") < at("notes"));
+    assert!(at("notes") < at("counts"));
+}
+
+fn notes_of(reach: Reach) -> Vec<String> {
+    describe(&reaching(None, reach)).notes
+}
+
+fn reach_with(languages: Vec<ReachLanguage>, inputs_changed: &[&str]) -> Reach {
+    let mut reach = reach_of(&[], &[], &languages);
+    reach.inputs_changed = strings(inputs_changed);
+    reach
+}
+
+fn counted(name: &str, names: u64, unresolved: u64) -> ReachLanguage {
+    ReachLanguage {
+        names: Some(names),
+        unresolved: Some(unresolved),
+        ..language(name, "ok", &[])
+    }
+}
+
+fn not_followed(name: &str, status: &str, reason: Option<&str>) -> ReachLanguage {
+    ReachLanguage {
+        reason: reason.map(str::to_string),
+        ..language(name, status, &[])
+    }
+}
+
+#[test]
+fn no_reach_one_note() {
+    let data = input(Vec::new(), Vec::new(), Vec::new());
+    assert_eq!(
+        describe(&data).notes,
+        ["What this change reaches was not asked for (--deps)."]
+    );
+}
+
+fn a_reach_of_three_notes() -> Reach {
+    reach_with(
+        vec![
+            counted("py", 24744, 4996),
+            not_followed("hs", "none", Some("no indexer for this language")),
+        ],
+        &["package.json", "uv.lock"],
+    )
+}
+
+#[test]
+fn the_notes_of_a_reach() {
+    assert_eq!(
+        notes_of(a_reach_of_three_notes()),
+        [
+            "py: 4996 of 24744 names could not be followed to a definition here. A use made through one of them is not counted.",
+            "hs: what uses these files is not known (no indexer for this language).",
+            "2 files the indexer reads were edited, so names it settles may have moved.",
+        ]
+    );
+}
+
+#[test]
+fn one_file_the_indexer_reads() {
+    let notes = notes_of(reach_with(Vec::new(), &["package.json"]));
+    assert_eq!(
+        notes,
+        ["1 file the indexer reads was edited, so names it settles may have moved."]
+    );
+}
+
+#[test]
+fn a_language_at_head() {
+    let notes = notes_of(reach_with(vec![language("py", "head", &[])], &[]));
+    assert_eq!(
+        notes,
+        ["py: uses are followed as they stood at the last commit, not in the edited files."]
+    );
+}
+
+#[test]
+fn a_status_with_no_reason_is_named() {
+    let notes = notes_of(reach_with(vec![not_followed("py", "failed", None)], &[]));
+    assert_eq!(notes, ["py: what uses these files is not known (failed)."]);
+}
+
+#[test]
+fn nothing_to_say_no_note() {
+    let covered = ["src/a.py", "src/c.py", "other/b.py"];
+    let mut reach = reach_with(
+        vec![counted("rs", 10, 0), language("py", "ok", &covered)],
+        &[],
+    );
+    reach.cannot_speak_for = strings(&["src/a.py:f0", "src/a.py:f1"]);
+    let described = describe(&reaching(None, reach));
+    let kept = described.reach.as_ref().unwrap();
+    assert_eq!(kept.not_known.len(), 3);
+    assert_eq!(kept.cannot_speak_for.len(), 2);
+    assert!(described.notes.is_empty());
+}
+
+#[test]
+fn every_number_in_a_note_is_a_count() {
+    let reach = a_reach_of_three_notes();
+    let allowed = [4996, 24744, reach.inputs_changed.len() as u64];
+    for note in notes_of(reach) {
+        for n in numbers(&note) {
+            assert!(allowed.contains(&n), "{n} in {note}");
+        }
+    }
+}
+
+#[test]
+fn a_reason_is_kept_as_it_is() {
+    let reason = r#"<b>no & "half"</b>"#;
+    let notes = notes_of(reach_with(
+        vec![not_followed("py", "none", Some(reason))],
+        &[],
+    ));
+    assert_eq!(
+        notes,
+        [format!(
+            "py: what uses these files is not known ({reason})."
+        )]
+    );
 }

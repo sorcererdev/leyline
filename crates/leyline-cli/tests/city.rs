@@ -137,6 +137,20 @@ fn the_description_holds_every_item_of_changed() {
 }
 
 #[test]
+fn the_description_says_what_was_given() {
+    let h = history();
+    let (a, b) = (&h.c[0], &h.c[1]);
+    let city = city_json(&h, &["HEAD~1", "HEAD"]);
+    assert_eq!(city["from_given"], "HEAD~1");
+    assert_eq!(city["to_given"], "HEAD");
+    assert_eq!(city["from"], a.as_str());
+    assert_eq!(city["to"], b.as_str());
+    let at_folder = city_json(&h, &[]);
+    assert_eq!(at_folder["to_given"], "WORKTREE");
+    assert_eq!(at_folder["to"], "WORKTREE");
+}
+
+#[test]
 fn the_same_bytes_twice_and_with_one_thread() {
     let h = history();
     let args = ["city", &h.c[0], &h.c[1], "--json"];

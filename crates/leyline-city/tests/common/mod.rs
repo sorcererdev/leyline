@@ -50,6 +50,8 @@ pub fn input(a: Vec<Def>, b: Vec<Def>, items: Vec<Item>) -> Input {
     Input {
         from: "A".to_string(),
         to: "B".to_string(),
+        from_given: "a-name".to_string(),
+        to_given: "b-name".to_string(),
         within: None,
         a,
         b,
