@@ -1,0 +1,477 @@
+//! The page's script, run under `node` with stand-ins for the browser
+//! (`tests/page_script.js`): it runs on every page, and what it shows and lights agrees
+//! with the description it carries.
+
+mod common;
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use common::{def, input, item, module};
+use serde_json::Value;
+use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, describe, page};
+
+const HARNESS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/page_script.js");
+
+/// Whether `node` runs; when it does not, says why and the test returns, unless
+/// `LEYLINE_REQUIRE_TOOLS` is set.
+fn node_available() -> bool {
+    let ok = Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !ok {
+        assert!(
+            std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none(),
+            "node is not on the PATH and LEYLINE_REQUIRE_TOOLS is set"
+        );
+        eprintln!("notice: node is not on the PATH; skipping the test of the page's script");
+    }
+    ok
+}
+
+/// The harness's report on `page`, given on standard input.
+fn run(label: &str, page: &str) -> Value {
+    let mut child = Command::new("node")
+        .arg(HARNESS)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("node runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(page.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{label}: the harness could not report: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "{label}: the report is not JSON ({e}): {}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("not a list: {value}"))
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .unwrap_or_else(|| panic!("not text: {v}"))
+                .to_string()
+        })
+        .collect()
+}
+
+fn sorted(mut list: Vec<String>) -> Vec<String> {
+    list.sort();
+    list.dedup();
+    list
+}
+
+const LEVELS: [&str; 4] = ["blocks", "buildings", "file names", "definition names"];
+
+/// The counts `drawn()` must give at `level` when every thing is in view.
+fn check_drawn(label: &str, what: &str, drawn: &Value, description: &Value) {
+    let blocks = description["blocks"].as_array().unwrap().len() as u64;
+    let buildings = description["buildings"].as_array().unwrap().len() as u64;
+    assert_eq!(drawn["blocks"], blocks, "{label}: {what}: {drawn}");
+    let expected = if drawn["level"] == "blocks" {
+        0
+    } else {
+        buildings
+    };
+    assert_eq!(drawn["buildings"], expected, "{label}: {what}: {drawn}");
+}
+
+/// Runs the page of `input` and checks what it showed against its description.
+fn check(label: &str, input: &Input) {
+    let description = describe(input);
+    let text = page(&description);
+    let d = serde_json::to_value(&description).unwrap();
+    let report = run(label, &text);
+
+    // 1. It ran to the end.
+    if report["ok"] != true {
+        let error = &report["error"];
+        panic!(
+            "{label}: the script failed in {}: {}\n{}",
+            error["step"],
+            error["message"].as_str().unwrap_or("?"),
+            error["stack"].as_str().unwrap_or("?")
+        );
+    }
+
+    // 2. The hook and the canvas.
+    let boot = &report["boot"];
+    assert_eq!(boot["hook"], true, "{label}");
+    assert_eq!(boot["version"], d["version"], "{label}");
+    let ms = boot["first_draw_ms"].as_f64();
+    assert!(ms.is_some_and(|ms| ms >= 0.0), "{label}: {boot}");
+    assert!(
+        boot["first_frame_calls"].as_u64().is_some_and(|n| n > 0),
+        "{label}: {boot}"
+    );
+    assert_eq!(
+        boot["canvas"],
+        serde_json::json!({"width": 2400, "height": 1600}),
+        "{label}"
+    );
+    assert_eq!(
+        report["resize"]["canvas"],
+        serde_json::json!({"width": 1800, "height": 1200}),
+        "{label}"
+    );
+
+    // 3. The panel.
+    assert_eq!(boot["sentences"], d["sentences"], "{label}");
+    let changes = d["changes"].as_array().unwrap();
+    assert_eq!(
+        boot["changes_title"],
+        format!("changes: {}", changes.len()),
+        "{label}"
+    );
+    let entries = boot["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), changes.len(), "{label}: {}", boot["entries"]);
+    for (i, (entry, change)) in entries.iter().zip(changes).enumerate() {
+        assert_eq!(entry["entry"], i.to_string(), "{label}");
+        assert_eq!(entry["address"], change["address"], "{label}: entry {i}");
+    }
+    assert!(
+        !boot["reach"].as_array().unwrap().is_empty(),
+        "{label}: no line under reach"
+    );
+
+    // 4. The counts at fit.
+    check_drawn(label, "at fit", &boot["at_fit"], &d);
+    check_drawn(label, "after fit", &report["levels"]["after_fit"], &d);
+
+    // 5. The levels: down to blocks, then up through every level, never back.
+    let clicks = report["levels"]["levels"].as_array().unwrap();
+    let rank = |v: &Value| {
+        let name = v["drawn"]["level"].as_str().unwrap();
+        LEVELS
+            .iter()
+            .position(|l| *l == name)
+            .unwrap_or_else(|| panic!("{label}: no such level {name}"))
+    };
+    let first_in = clicks
+        .iter()
+        .position(|c| c["click"] == "zoom-in")
+        .unwrap_or_else(|| panic!("{label}: never zoomed in"));
+    assert!(first_in > 0, "{label}: never zoomed out");
+    let out: Vec<usize> = clicks[..first_in].iter().map(rank).collect();
+    assert!(
+        out.windows(2).all(|w| w[0] >= w[1]),
+        "{label}: zooming out came back: {out:?}"
+    );
+    // From where zooming out stopped, through every click in.
+    let up: Vec<usize> = clicks[first_in - 1..].iter().map(rank).collect();
+    assert!(
+        clicks[first_in..].iter().all(|c| c["click"] == "zoom-in"),
+        "{label}"
+    );
+    assert!(
+        up.windows(2).all(|w| w[0] <= w[1]),
+        "{label}: a level came back: {up:?}"
+    );
+    let mut seen = up.clone();
+    seen.dedup();
+    assert_eq!(seen, [0, 1, 2, 3], "{label}: the levels seen: {up:?}");
+
+    // 6. Selecting each present thing.
+    let reach = &d["reach"];
+    let causes: Vec<(String, Vec<String>)> = if reach.is_null() {
+        Vec::new()
+    } else {
+        reach["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["cause"].as_str().unwrap().to_string(),
+                    strings(&c["definitions"]),
+                )
+            })
+            .collect()
+    };
+    let present: Vec<String> = d["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(d["buildings"].as_array().unwrap())
+        .filter(|t| t["drawn"] == "present")
+        .map(|t| t["address"].as_str().unwrap().to_string())
+        .collect();
+    let selects = report["select"]["selects"].as_array().unwrap();
+    assert_eq!(
+        selects.len(),
+        present.len(),
+        "{label}: {}",
+        report["select"]
+    );
+    for (s, address) in selects.iter().zip(&present) {
+        assert_eq!(s["address"], *address, "{label}");
+        assert_eq!(s["found"], true, "{label}: {s}");
+        assert_eq!(s["selected"], *address, "{label}: {s}");
+        let expected: Vec<String> = causes
+            .iter()
+            .filter(|(cause, _)| cause == address)
+            .flat_map(|(_, found)| found.clone())
+            .collect();
+        assert_eq!(strings(&s["lit"]), sorted(expected), "{label}: {s}");
+        let selection = strings(&s["selection"]);
+        assert_eq!(
+            selection.first(),
+            Some(address),
+            "{label}: the selection {selection:?}"
+        );
+    }
+
+    // 7. Selecting nothing, and what nothing is.
+    let none = &report["select_none"];
+    assert!(none["selected"].is_null(), "{label}: {none}");
+    assert_eq!(none["selection_hidden"], true, "{label}: {none}");
+    let all_lit = if reach.is_null() {
+        Vec::new()
+    } else {
+        let mut all: Vec<String> = causes.iter().flat_map(|(_, f)| f.clone()).collect();
+        all.extend(strings(&reach["unattributed"]));
+        sorted(all)
+    };
+    assert_eq!(strings(&none["lit"]), all_lit, "{label}: {none}");
+    assert_eq!(none["made_up"]["found"], false, "{label}: {none}");
+    assert!(none["made_up"]["selected"].is_null(), "{label}: {none}");
+
+    // 8. The list, and a click on the map.
+    let things: Vec<&str> = d["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(d["buildings"].as_array().unwrap())
+        .map(|t| t["address"].as_str().unwrap())
+        .collect();
+    let list = report["list"]["list_clicks"].as_array().unwrap();
+    assert_eq!(list.len(), changes.len(), "{label}");
+    for (i, (click, change)) in list.iter().zip(changes).enumerate() {
+        assert_eq!(click["entry"], i.to_string(), "{label}");
+        assert_eq!(click["selected"], change["address"], "{label}: {click}");
+        assert_eq!(
+            click["current"],
+            serde_json::json!([i.to_string()]),
+            "{label}: {click}"
+        );
+        let on_map = &click["map_click"];
+        assert!(
+            on_map.is_null() || on_map.as_str().is_some_and(|a| things.contains(&a)),
+            "{label}: {click}"
+        );
+    }
+
+    // 9. Escape.
+    assert!(
+        report["escape"]["selected"].is_null(),
+        "{label}: {}",
+        report["escape"]
+    );
+
+    // 10. Every colour asked for is declared.
+    assert_eq!(
+        report["undeclared"],
+        serde_json::json!([]),
+        "{label}: colours the style sheet never declares"
+    );
+}
+
+#[test]
+fn the_script_runs_on_every_fixture() {
+    if !node_available() {
+        return;
+    }
+    for (label, data) in common::fixtures() {
+        check(label, &data);
+    }
+}
+
+fn language(name: &str, status: &str, reason: Option<&str>, not_covered: &[&str]) -> ReachLanguage {
+    ReachLanguage {
+        language: name.to_string(),
+        status: status.to_string(),
+        reason: reason.map(str::to_string),
+        names: None,
+        unresolved: None,
+        not_covered: not_covered.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn owned(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// `src/a.py` with `f0` to `f3`, `src/c.py` with `f0` and `f1`, and `other/b.hs` with
+/// `g`, the same at both ends; `f0` of `src/a.py` and `g` are edited.
+fn three_files() -> Input {
+    let mut defs = vec![module("src/a.py", 1)];
+    for i in 0..4 {
+        defs.push(def(&format!("src/a.py:f{i}"), Some("src/a.py"), 10));
+    }
+    defs.push(module("src/c.py", 1));
+    defs.push(def("src/c.py:f0", Some("src/c.py"), 10));
+    defs.push(def("src/c.py:f1", Some("src/c.py"), 10));
+    let mut other = vec![
+        module("other/b.hs", 1),
+        def("other/b.hs:g", Some("other/b.hs"), 10),
+    ];
+    for d in &mut other {
+        d.language = "hs".to_string();
+    }
+    defs.extend(other);
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![
+            item("src/a.py:f0", "body_changed", None),
+            item("other/b.hs:g", "body_changed", None),
+        ],
+    );
+    data.files = 3;
+    data
+}
+
+#[test]
+fn the_script_runs_with_a_reach() {
+    if !node_available() {
+        return;
+    }
+    let mut data = three_files();
+    let mut ok = language("py", "ok", None, &[]);
+    ok.names = Some(40);
+    ok.unresolved = Some(3);
+    data.reach = Some(Reach {
+        basis: "meaning".to_string(),
+        causes: vec![(
+            "src/a.py:f0".to_string(),
+            owned(&["src/c.py:f0", "src/c.py:f1"]),
+        )],
+        unattributed: owned(&["src/a.py:f3"]),
+        cannot_speak_for: Vec::new(),
+        languages: vec![
+            ok,
+            language("hs", "none", Some("no indexer for this language"), &[]),
+        ],
+        inputs_changed: Vec::new(),
+    });
+    let description = describe(&data);
+    let reach = description.reach.as_ref().unwrap();
+    assert_eq!(reach.not_known, ["other/b.hs"], "the fixture is as meant");
+    assert_eq!(reach.total, 3, "the fixture is as meant");
+    check("a reach between two revisions", &data);
+}
+
+#[test]
+fn the_script_runs_at_the_working_folder() {
+    if !node_available() {
+        return;
+    }
+    let mut data = three_files();
+    data.b.push(module("src/h.py", 1));
+    data.b.push(def("src/h.py:k", Some("src/h.py"), 10));
+    data.a.push(module("src/h.py", 1));
+    data.a.push(def("src/h.py:k", Some("src/h.py"), 10));
+    data.files = 4;
+    data.folder = Some(Folder {
+        base: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        held: owned(&["src/h.py"]),
+        broken: Vec::new(),
+    });
+    data.reach = Some(Reach {
+        basis: "uses_at_head".to_string(),
+        causes: vec![("src/a.py:f0".to_string(), owned(&["src/a.py:f1"]))],
+        unattributed: Vec::new(),
+        cannot_speak_for: owned(&["src/a.py:f2"]),
+        languages: vec![language("py", "head", Some("the working folder"), &[])],
+        inputs_changed: owned(&["src/a.py"]),
+    });
+    let description = describe(&data);
+    assert!(description.base.is_some(), "the fixture is as meant");
+    assert_eq!(
+        description.reach.as_ref().unwrap().cannot_speak_for,
+        ["src/a.py:f2"],
+        "the fixture is as meant"
+    );
+    check("a reach at the working folder", &data);
+}
+
+#[test]
+fn the_script_reads_a_description_that_tries_to_close_its_element() {
+    if !node_available() {
+        return;
+    }
+    let defs = vec![
+        module("a.py", 1),
+        def("a.py:f</script><script>", Some("a.py"), 10),
+        def("a.py:g<!--", Some("a.py"), 10),
+    ];
+    let items = vec![
+        item("a.py:f</script><script>", "body_changed", None),
+        item("a.py:g<!--", "added", None),
+    ];
+    check(
+        "an address that tries to close the element",
+        &input(defs.clone(), defs, items),
+    );
+}
+
+/// The first fixture's page with its first `"use strict";` replaced by `with`.
+fn planted(with: &str) -> String {
+    let (_, data) = common::fixtures().into_iter().next().unwrap();
+    let text = page(&describe(&data));
+    let changed = text.replacen("\"use strict\";", with, 1);
+    assert_ne!(changed, text, "the replacement changed the page");
+    changed
+}
+
+#[test]
+fn a_throw_in_the_first_run_is_reported() {
+    if !node_available() {
+        return;
+    }
+    let text = planted("\"use strict\"; throw new Error(\"planted in the first run\");");
+    let report = run("planted in the first run", &text);
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(report["error"]["step"], "boot", "{report}");
+    assert!(
+        report["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("planted in the first run")),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_throw_in_a_timer_is_reported() {
+    if !node_available() {
+        return;
+    }
+    let text = planted(
+        "\"use strict\"; setTimeout(function () { throw new Error(\"planted in a timer\"); }, 0);",
+    );
+    let report = run("planted in a timer", &text);
+    assert_eq!(report["ok"], false, "{report}");
+    assert!(
+        report["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("planted in a timer")),
+        "{report}"
+    );
+}

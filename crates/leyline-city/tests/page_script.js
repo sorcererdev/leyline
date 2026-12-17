@@ -1,0 +1,791 @@
+// Runs the script of one page of the city under node, with stand-ins for what a browser
+// gives it, and writes down what it saw.
+//
+//     node page_script.js < page.html
+//
+// It reads one whole page on standard input and writes one JSON report on standard
+// output. It exits 0 whenever it wrote a report, whether the page ran or threw; it exits
+// non-zero only when it could not report at all (no input, or a page with no
+// description element or no script). It decides nothing about what is right: the test
+// (`page_script.rs`) compares the report with the description.
+//
+// Only what node ships is used (`fs`, `vm`), nothing newer than node 18.
+
+"use strict";
+
+const fs = require("fs");
+const vm = require("vm");
+
+/** Ends the run without a report. */
+function cannotReport(why) {
+  process.stderr.write("page_script.js: " + why + "\n");
+  process.exit(2);
+}
+
+function has(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
+
+// -------------------------------------------------------------------------------------
+// 1. The page, read as a browser reads it.
+
+/** The elements whose text is raw: it ends at the first `</tag`, letters in either case. */
+const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
+
+/** The attributes of a start tag, from the text between its name and its `>`. */
+function attributes(text) {
+  const found = new Map();
+  const re = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const name = m[1].toLowerCase();
+    if (found.has(name)) { continue; }
+    let value = "";
+    if (m[2] !== undefined) { value = m[2]; }
+    else if (m[3] !== undefined) { value = m[3]; }
+    else if (m[4] !== undefined) { value = m[4]; }
+    found.set(name, value);
+  }
+  return found;
+}
+
+/**
+ * Every element of the markup, in order: its tag, its attributes and, for an element
+ * whose text is raw, its text.
+ */
+function scan(html) {
+  const elements = [];
+  const lower = html.toLowerCase();
+  let at = 0;
+  for (;;) {
+    const open = html.indexOf("<", at);
+    if (open < 0) { break; }
+    if (html.startsWith("<!--", open)) {
+      const end = html.indexOf("-->", open + 4);
+      at = end < 0 ? html.length : end + 3;
+      continue;
+    }
+    if (html.startsWith("<!", open) || html.startsWith("</", open) || html.startsWith("<?", open)) {
+      const end = html.indexOf(">", open);
+      at = end < 0 ? html.length : end + 1;
+      continue;
+    }
+    const name = /^<([a-zA-Z][^\s\/>]*)/.exec(html.slice(open, open + 256));
+    if (!name) { at = open + 1; continue; }
+    // The end of the start tag: the first `>` outside a quoted value.
+    let i = open + name[0].length;
+    let quote = null;
+    for (; i < html.length; i++) {
+      const c = html[i];
+      if (quote) { if (c === quote) { quote = null; } }
+      else if (c === "\"" || c === "'") { quote = c; }
+      else if (c === ">") { break; }
+    }
+    const tag = name[1].toLowerCase();
+    const element = { tag: tag, attrs: attributes(html.slice(open + name[0].length, i)), text: null };
+    elements.push(element);
+    at = i + 1;
+    if (RAW_TEXT.has(tag)) {
+      const close = lower.indexOf("</" + tag, at);
+      const end = close < 0 ? html.length : close;
+      element.text = html.slice(at, end);
+      at = end;
+    }
+  }
+  return elements;
+}
+
+/** The custom properties (`--name: value;`) of a block of declarations, into `into`. */
+function customProperties(block, into) {
+  const re = /--([A-Za-z0-9_-]+)\s*:\s*([^;}]*)/g;
+  let m;
+  while ((m = re.exec(block)) !== null) { into.set("--" + m[1], m[2].trim()); }
+}
+
+/** The text between the `{` at `open` and the `}` that closes it, and where that ends. */
+function braced(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") { depth++; }
+    else if (text[i] === "}") {
+      depth--;
+      if (depth === 0) { return { body: text.slice(open + 1, i), end: i + 1 }; }
+    }
+  }
+  return { body: text.slice(open + 1), end: text.length };
+}
+
+/**
+ * The colours of the style sheets: the custom properties of the `:root` block, and of
+ * the `:root` block inside `@media (prefers-color-scheme: dark)`.
+ */
+function colours(sheets) {
+  const light = new Map();
+  const dark = new Map();
+  sheets.forEach(function (sheet) {
+    const css = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
+    let at = 0;
+    while (at < css.length) {
+      const brace = css.indexOf("{", at);
+      if (brace < 0) { break; }
+      const prelude = css.slice(at, brace).trim();
+      const block = braced(css, brace);
+      if (prelude === ":root") {
+        customProperties(block.body, light);
+      } else if (/^@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)$/.test(prelude)) {
+        const inner = /:root\s*\{/.exec(block.body);
+        if (inner) {
+          customProperties(braced(block.body, inner.index + inner[0].length - 1).body, dark);
+        }
+      }
+      at = block.end;
+    }
+  });
+  return { light: light, dark: dark };
+}
+
+const html = fs.readFileSync(0, "utf8");
+if (html.length === 0) { cannotReport("no input"); }
+const markup = scan(html);
+const descriptionElement = markup.find(function (e) { return e.attrs.get("id") === "city-description"; });
+if (!descriptionElement) { cannotReport("the page has no element with id city-description"); }
+const scripts = markup.filter(function (e) { return e.tag === "script" && !e.attrs.has("type"); });
+if (scripts.length === 0) { cannotReport("the page has no script"); }
+const sheet = colours(markup
+  .filter(function (e) { return e.tag === "style"; })
+  .map(function (e) { return e.text; }));
+
+// -------------------------------------------------------------------------------------
+// 2. The stand-ins: only what a browser gives.
+
+let scheme = "light";
+let box = { width: 1200, height: 800 };
+const undeclared = [];
+const consoleLines = [];
+
+/** The timers and frames, queued; the harness runs them itself (`settle`). */
+const queue = [];
+let nextHandle = 1;
+function enqueue(kind, fn, args) {
+  const handle = nextHandle++;
+  queue.push({ handle: handle, kind: kind, fn: fn, args: args });
+  return handle;
+}
+function dequeue(handle) {
+  const i = queue.findIndex(function (q) { return q.handle === handle; });
+  if (i >= 0) { queue.splice(i, 1); }
+}
+
+/** The listeners of one target, by type, in the order they were added. */
+function listeners() {
+  const all = new Map();
+  return {
+    add: function (type, fn) {
+      if (typeof fn !== "function" && !(fn && typeof fn.handleEvent === "function")) { return; }
+      if (!all.has(type)) { all.set(type, []); }
+      const list = all.get(type);
+      if (list.indexOf(fn) < 0) { list.push(fn); }
+    },
+    remove: function (type, fn) {
+      const list = all.get(type);
+      if (list && list.indexOf(fn) >= 0) { list.splice(list.indexOf(fn), 1); }
+    },
+    of: function (type) { return (all.get(type) || []).slice(); }
+  };
+}
+/** Calls every listener of `event.type` on `target`. Errors are not caught here. */
+function dispatch(target, event) {
+  event.currentTarget = target;
+  if (!event.target) { event.target = target; }
+  target.__listeners.of(event.type).forEach(function (fn) {
+    if (typeof fn === "function") { fn.call(target, event); } else { fn.handleEvent(event); }
+  });
+}
+function makeEvent(type, fields) {
+  const event = {
+    type: type,
+    target: null,
+    defaultPrevented: false,
+    preventDefault: function () { event.defaultPrevented = true; },
+    stopPropagation: function () {},
+    stopImmediatePropagation: function () {}
+  };
+  Object.keys(fields || {}).forEach(function (k) { event[k] = fields[k]; });
+  return event;
+}
+
+/** The methods of the real two-dimensional context, the whole standard set. */
+const CONTEXT_METHODS = [
+  // state
+  "save", "restore", "reset", "isContextLost", "getContextAttributes",
+  // transformations
+  "scale", "rotate", "translate", "transform", "getTransform", "setTransform", "resetTransform",
+  // fill and stroke styles
+  "createLinearGradient", "createRadialGradient", "createConicGradient", "createPattern",
+  // rectangles
+  "clearRect", "fillRect", "strokeRect",
+  // drawing paths
+  "beginPath", "fill", "stroke", "clip", "isPointInPath", "isPointInStroke",
+  "drawFocusIfNeeded",
+  // text
+  "fillText", "strokeText", "measureText",
+  // images and pixels
+  "drawImage", "createImageData", "getImageData", "putImageData",
+  // line styles
+  "setLineDash", "getLineDash",
+  // paths
+  "closePath", "moveTo", "lineTo", "quadraticCurveTo", "bezierCurveTo", "arcTo", "rect",
+  "roundRect", "arc", "ellipse"
+];
+/** The attributes of the real context, with their first values. */
+const CONTEXT_PROPERTIES = {
+  globalAlpha: 1, globalCompositeOperation: "source-over",
+  imageSmoothingEnabled: true, imageSmoothingQuality: "low",
+  strokeStyle: "#000000", fillStyle: "#000000",
+  shadowOffsetX: 0, shadowOffsetY: 0, shadowBlur: 0, shadowColor: "rgba(0, 0, 0, 0)",
+  filter: "none",
+  lineWidth: 1, lineCap: "butt", lineJoin: "miter", miterLimit: 10, lineDashOffset: 0,
+  font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", direction: "inherit",
+  letterSpacing: "0px", fontKerning: "auto", fontStretch: "normal", fontVariantCaps: "normal",
+  textRendering: "auto", wordSpacing: "0px"
+};
+
+/** `DOMMatrix`, enough to be made from six numbers and handed to `setTransform`. */
+class DOMMatrix {
+  constructor(init) {
+    const v = Array.isArray(init) && init.length === 6 ? init : [1, 0, 0, 1, 0, 0];
+    this.a = v[0]; this.b = v[1]; this.c = v[2]; this.d = v[3]; this.e = v[4]; this.f = v[5];
+  }
+}
+
+function makeContext(canvas) {
+  const counts = { total: 0 };
+  const ctx = { canvas: canvas };
+  Object.keys(CONTEXT_PROPERTIES).forEach(function (k) { ctx[k] = CONTEXT_PROPERTIES[k]; });
+  function gradient() { return { addColorStop: function () {} }; }
+  function pixels(w, h) {
+    return { width: w, height: h, data: new Uint8ClampedArray(Math.max(0, w * h * 4)) };
+  }
+  const answers = {
+    isContextLost: function () { return false; },
+    getContextAttributes: function () {
+      return { alpha: true, desynchronized: false, colorSpace: "srgb", willReadFrequently: false };
+    },
+    getTransform: function () { return new DOMMatrix(); },
+    createLinearGradient: gradient,
+    createRadialGradient: gradient,
+    createConicGradient: gradient,
+    createPattern: function () { return { setTransform: function () {} }; },
+    isPointInPath: function () { return false; },
+    isPointInStroke: function () { return false; },
+    measureText: function (text) {
+      const px = /(\d+(?:\.\d+)?)px/.exec(String(ctx.font));
+      const size = px ? Number(px[1]) : 10;
+      const width = String(text).length * size * 0.6;
+      return {
+        width: width,
+        actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
+        actualBoundingBoxAscent: size * 0.8, actualBoundingBoxDescent: size * 0.2,
+        fontBoundingBoxAscent: size * 0.8, fontBoundingBoxDescent: size * 0.2
+      };
+    },
+    createImageData: function (w, h) { return pixels(w, h); },
+    getImageData: function (x, y, w, h) { return pixels(w, h); },
+    getLineDash: function () { return []; }
+  };
+  CONTEXT_METHODS.forEach(function (name) {
+    ctx[name] = function () {
+      counts.total++;
+      counts[name] = (counts[name] || 0) + 1;
+      return has(answers, name) ? answers[name].apply(null, arguments) : undefined;
+    };
+  });
+  return { ctx: ctx, counts: counts };
+}
+
+function textNode(data) {
+  return { nodeType: 3, data: String(data), parentNode: null, get textContent() { return this.data; } };
+}
+
+/** A selector of a tag, a class, or a tag and one class: `button`, `.entry`, `button.entry`. */
+function simpleSelector(selector) {
+  const m = /^([a-zA-Z][a-zA-Z0-9-]*)?(?:\.([A-Za-z0-9_-]+))?$/.exec(String(selector).trim());
+  if (!m || (!m[1] && !m[2])) { throw new Error("the stand-in cannot read the selector " + selector); }
+  return function (e) {
+    if (e.nodeType !== 1) { return false; }
+    if (m[1] && e.tagName !== m[1].toUpperCase()) { return false; }
+    if (m[2] && !e.classList.contains(m[2])) { return false; }
+    return true;
+  };
+}
+
+class Element {
+  constructor(tag, attrs) {
+    this.nodeType = tag === "#fragment" ? 11 : 1;
+    this.tagName = tag.toUpperCase();
+    this.localName = tag;
+    this.childNodes = [];
+    this.parentNode = null;
+    this.__attrs = new Map();
+    this.__classes = [];
+    this.__listeners = listeners();
+    this.hidden = false;
+    this.type = "";
+    const self = this;
+    if (attrs) {
+      attrs.forEach(function (v, k) { self.setAttribute(k, v); });
+      if (attrs.has("type")) { this.type = attrs.get("type"); }
+    }
+  }
+  get id() { return this.getAttribute("id") || ""; }
+  get className() { return this.__classes.join(" "); }
+  set className(value) { this.setAttribute("class", value); }
+  get classList() {
+    const self = this;
+    function sync() { self.__attrs.set("class", self.__classes.join(" ")); }
+    const list = {
+      add: function () {
+        Array.prototype.forEach.call(arguments, function (c) {
+          if (self.__classes.indexOf(c) < 0) { self.__classes.push(c); }
+        });
+        sync();
+      },
+      remove: function () {
+        Array.prototype.forEach.call(arguments, function (c) {
+          const i = self.__classes.indexOf(c);
+          if (i >= 0) { self.__classes.splice(i, 1); }
+        });
+        sync();
+      },
+      toggle: function (c, force) {
+        const on = force === undefined ? self.__classes.indexOf(c) < 0 : Boolean(force);
+        if (on) { list.add(c); } else { list.remove(c); }
+        return on;
+      },
+      contains: function (c) { return self.__classes.indexOf(c) >= 0; }
+    };
+    return list;
+  }
+  get children() { return this.childNodes.filter(function (n) { return n.nodeType === 1; }); }
+  get firstChild() { return this.childNodes.length ? this.childNodes[0] : null; }
+  get textContent() { return this.childNodes.map(function (n) { return n.textContent; }).join(""); }
+  set textContent(value) {
+    this.childNodes.forEach(function (n) { n.parentNode = null; });
+    this.childNodes = [];
+    const text = value === null || value === undefined ? "" : String(value);
+    if (text !== "") {
+      const t = textNode(text);
+      t.parentNode = this;
+      this.childNodes.push(t);
+    }
+  }
+  appendChild(node) {
+    if (!node || (node.nodeType !== 1 && node.nodeType !== 3 && node.nodeType !== 11)) {
+      throw new TypeError("appendChild: the argument is not a node");
+    }
+    const self = this;
+    if (node.nodeType === 11) {
+      const moved = node.childNodes;
+      node.childNodes = [];
+      moved.forEach(function (n) { n.parentNode = self; self.childNodes.push(n); });
+      return node;
+    }
+    if (node.parentNode) { node.parentNode.removeChild(node); }
+    node.parentNode = this;
+    this.childNodes.push(node);
+    return node;
+  }
+  removeChild(node) {
+    const i = this.childNodes.indexOf(node);
+    if (i < 0) { throw new Error("NotFoundError: the node to be removed is not a child of this node"); }
+    this.childNodes.splice(i, 1);
+    node.parentNode = null;
+    return node;
+  }
+  setAttribute(name, value) {
+    const key = String(name).toLowerCase();
+    this.__attrs.set(key, String(value));
+    if (key === "class") { this.__classes = String(value).split(/\s+/).filter(Boolean); }
+    if (key === "hidden") { this.hidden = true; }
+  }
+  getAttribute(name) {
+    const key = String(name).toLowerCase();
+    return this.__attrs.has(key) ? this.__attrs.get(key) : null;
+  }
+  removeAttribute(name) {
+    const key = String(name).toLowerCase();
+    this.__attrs.delete(key);
+    if (key === "class") { this.__classes = []; }
+    if (key === "hidden") { this.hidden = false; }
+  }
+  addEventListener(type, fn) { this.__listeners.add(type, fn); }
+  removeEventListener(type, fn) { this.__listeners.remove(type, fn); }
+  closest(selector) {
+    const match = simpleSelector(selector);
+    for (let e = this; e; e = e.parentNode) { if (match(e)) { return e; } }
+    return null;
+  }
+  scrollIntoView() {}
+  setPointerCapture() {}
+  releasePointerCapture() {}
+  getBoundingClientRect() {
+    const measured = this.id === "map" || this.localName === "canvas" && this.id === "canvas";
+    const w = measured ? box.width : 0;
+    const h = measured ? box.height : 0;
+    return { x: 0, y: 0, left: 0, top: 0, width: w, height: h, right: w, bottom: h };
+  }
+}
+
+/** A canvas: an element with `width`, `height` and a two-dimensional context. */
+class Canvas extends Element {
+  constructor(attrs) {
+    super("canvas", attrs);
+    this.width = 300;
+    this.height = 150;
+    this.__context = null;
+  }
+  getContext(kind) {
+    if (kind !== "2d") { return null; }
+    if (!this.__context) { this.__context = makeContext(this); }
+    return this.__context.ctx;
+  }
+  /** How many calls its context has had. */
+  get __calls() { return this.__context ? this.__context.counts.total : 0; }
+}
+
+function element(tag, attrs) {
+  return tag === "canvas" ? new Canvas(attrs) : new Element(tag, attrs);
+}
+
+// The elements of the markup that have an id (the first of each id, as a browser finds
+// it), and the `title` element. An element of raw text keeps its text.
+const byId = new Map();
+let titleElement = null;
+markup.forEach(function (m) {
+  const id = m.attrs.get("id");
+  if (id !== undefined && !byId.has(id)) {
+    const e = element(m.tag, m.attrs);
+    if (m.text !== null) { e.textContent = m.text; }
+    byId.set(id, e);
+  }
+  if (m.tag === "title" && !titleElement) {
+    titleElement = element("title", m.attrs);
+    titleElement.textContent = m.text;
+  }
+});
+
+const documentListeners = listeners();
+const doc = {
+  documentElement: element("html"),
+  getElementById: function (id) { return byId.has(String(id)) ? byId.get(String(id)) : null; },
+  querySelector: function (selector) {
+    if (String(selector).trim() === "title") { return titleElement; }
+    throw new Error("the stand-in of querySelector cannot read " + selector);
+  },
+  createElement: function (tag) { return element(String(tag).toLowerCase()); },
+  createDocumentFragment: function () { return new Element("#fragment"); },
+  addEventListener: function (type, fn) { documentListeners.add(type, fn); },
+  removeEventListener: function (type, fn) { documentListeners.remove(type, fn); },
+  __listeners: documentListeners
+};
+
+const mediaLists = [];
+function matchMedia(query) {
+  const text = String(query);
+  const darkQuery = /prefers-color-scheme\s*:\s*dark/.test(text);
+  const list = {
+    media: text,
+    get matches() { return darkQuery && scheme === "dark"; },
+    onchange: null,
+    __listeners: listeners(),
+    addEventListener: function (type, fn) { list.__listeners.add(type, fn); },
+    removeEventListener: function (type, fn) { list.__listeners.remove(type, fn); },
+    addListener: function (fn) { list.__listeners.add("change", fn); },
+    removeListener: function (fn) { list.__listeners.remove("change", fn); }
+  };
+  mediaLists.push(list);
+  return list;
+}
+
+function getComputedStyle() {
+  return {
+    getPropertyValue: function (name) {
+      const key = String(name);
+      if (scheme === "dark" && sheet.dark.has(key)) { return sheet.dark.get(key); }
+      if (sheet.light.has(key)) { return sheet.light.get(key); }
+      if (undeclared.indexOf(key) < 0) { undeclared.push(key); }
+      return "";
+    }
+  };
+}
+
+const observers = [];
+class ResizeObserver {
+  constructor(callback) {
+    this.__callback = callback;
+    this.__targets = [];
+    observers.push(this);
+  }
+  observe(target) { if (this.__targets.indexOf(target) < 0) { this.__targets.push(target); } }
+  unobserve(target) {
+    const i = this.__targets.indexOf(target);
+    if (i >= 0) { this.__targets.splice(i, 1); }
+  }
+  disconnect() { this.__targets = []; }
+}
+
+function logged() { consoleLines.push(Array.prototype.join.call(arguments, " ")); }
+
+const windowListeners = listeners();
+const context = vm.createContext({
+  document: doc,
+  devicePixelRatio: 2,
+  matchMedia: matchMedia,
+  getComputedStyle: getComputedStyle,
+  addEventListener: function (type, fn) { windowListeners.add(type, fn); },
+  removeEventListener: function (type, fn) { windowListeners.remove(type, fn); },
+  performance: { now: function () { return performance.now(); } },
+  requestAnimationFrame: function (fn) { return enqueue("frame", fn, []); },
+  cancelAnimationFrame: function (handle) { dequeue(handle); },
+  setTimeout: function (fn) { return enqueue("timer", fn, Array.prototype.slice.call(arguments, 2)); },
+  clearTimeout: function (handle) { dequeue(handle); },
+  ResizeObserver: ResizeObserver,
+  DOMMatrix: DOMMatrix,
+  console: { log: logged, info: logged, warn: logged, error: logged, debug: logged }
+});
+/** The page's global object, which is its `window`. */
+const page = vm.runInContext("globalThis", context);
+page.window = page;
+page.self = page;
+
+// -------------------------------------------------------------------------------------
+// 3. Settling, and the steps.
+
+const SETTLE_LIMIT = 100000;
+/** Runs the queued timers and frames, each of which may queue more, until none is left. */
+function settle() {
+  let ran = 0;
+  while (queue.length > 0) {
+    if (++ran > SETTLE_LIMIT) { throw new Error("did not settle"); }
+    const next = queue.shift();
+    if (typeof next.fn !== "function") { continue; }
+    if (next.kind === "frame") { next.fn.call(page, performance.now()); }
+    else { next.fn.apply(page, next.args); }
+  }
+}
+
+function byIdOrThrow(id) {
+  const e = doc.getElementById(id);
+  if (!e) { throw new Error("the page has no element with id " + id); }
+  return e;
+}
+/** The text of each child of the element `id`. */
+function texts(id) { return byIdOrThrow(id).children.map(function (c) { return c.textContent; }); }
+function text(id) { return byIdOrThrow(id).textContent; }
+function hook() {
+  const api = page.leylineCity;
+  if (!api) { throw new Error("window.leylineCity is not set"); }
+  return api;
+}
+/** A value of the page's realm as plain JSON. */
+function plain(value) { return value === undefined ? null : JSON.parse(JSON.stringify(value)); }
+function click(id) {
+  dispatch(byIdOrThrow(id), makeEvent("click", { button: 0 }));
+  settle();
+}
+function entryButtons() {
+  return byIdOrThrow("changes").children.filter(function (b) { return b.tagName === "BUTTON"; });
+}
+function middle() { return { x: box.width / 2, y: box.height / 2 }; }
+function pointer(type, x, y, buttons) {
+  return makeEvent(type, {
+    button: 0, buttons: buttons, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse"
+  });
+}
+function level() { return hook().drawn().level; }
+
+const report = { ok: false, error: null };
+const canvas = byId.get("canvas") || null;
+let description = null;
+
+const steps = [
+  ["boot", function () {
+    scripts.forEach(function (s, i) {
+      new vm.Script(s.text, { filename: "page-script-" + (i + 1) + ".js" }).runInContext(context);
+    });
+    const firstFrameCalls = canvas ? canvas.__calls : 0;
+    settle();
+    const api = page.leylineCity;
+    report.boot = {
+      scripts: scripts.length,
+      hook: api !== undefined && api !== null,
+      version: api ? plain(api.version) : null,
+      first_draw_ms: api ? plain(api.firstDrawMs) : null,
+      canvas: canvas ? { width: canvas.width, height: canvas.height } : null,
+      first_frame_calls: firstFrameCalls,
+      title: text("title"),
+      document_title: titleElement ? titleElement.textContent : null,
+      sentences: texts("sentences"),
+      revisions: texts("revisions"),
+      status: text("status"),
+      legend: texts("legend"),
+      reach: texts("reach"),
+      changes_title: text("changes-title"),
+      entries: entryButtons().map(function (b) {
+        const address = b.children.find(function (c) { return c.classList.contains("address"); });
+        return { entry: b.getAttribute("data-entry"), address: address ? address.textContent : null };
+      }),
+      selection_hidden: byIdOrThrow("selection").hidden,
+      at_fit: api ? plain(api.drawn()) : null
+    };
+  }],
+  ["levels", function () {
+    // Down to blocks (at least one click, so that blocks is seen), then up.
+    const levels = [];
+    report.levels = { levels: levels };
+    let n = 0;
+    do {
+      if (++n > 200) { throw new Error("200 clicks of zoom-out did not reach blocks"); }
+      click("zoom-out");
+      levels.push({ click: "zoom-out", drawn: plain(hook().drawn()) });
+    } while (level() !== "blocks");
+    n = 0;
+    while (level() !== "definition names") {
+      if (++n > 200) { throw new Error("200 clicks of zoom-in did not reach definition names"); }
+      click("zoom-in");
+      levels.push({ click: "zoom-in", drawn: plain(hook().drawn()) });
+    }
+    click("fit");
+    report.levels.after_fit = plain(hook().drawn());
+  }],
+  ["select", function () {
+    description = JSON.parse(descriptionElement.text);
+    const things = (description.blocks || []).concat(description.buildings || []);
+    const selects = [];
+    report.select = { selects: selects };
+    things.filter(function (t) { return t.drawn === "present"; }).forEach(function (t) {
+      const found = hook().select(t.address);
+      settle();
+      selects.push({
+        address: t.address,
+        found: plain(found),
+        selected: plain(hook().selected()),
+        lit: plain(hook().lit()),
+        selection: texts("selection")
+      });
+    });
+  }],
+  ["select_none", function () {
+    hook().select(null);
+    settle();
+    report.select_none = {
+      selected: plain(hook().selected()),
+      lit: plain(hook().lit()),
+      selection_hidden: byIdOrThrow("selection").hidden
+    };
+    // An address no thing, change or join of the description holds.
+    const held = new Set();
+    (description.blocks || []).concat(description.buildings || []).forEach(function (t) {
+      held.add(t.address);
+      if (typeof t.now === "string") { held.add(t.now); }
+    });
+    (description.changes || []).forEach(function (c) {
+      held.add(c.address);
+      if (typeof c.from === "string") { held.add(c.from); }
+    });
+    let madeUp = "no such address";
+    while (held.has(madeUp)) { madeUp += "!"; }
+    const found = hook().select(madeUp);
+    settle();
+    report.select_none.made_up = {
+      address: madeUp, found: plain(found), selected: plain(hook().selected())
+    };
+  }],
+  ["list", function () {
+    const clicks = [];
+    report.list = { list_clicks: clicks };
+    const list = byIdOrThrow("changes");
+    entryButtons().forEach(function (b) {
+      dispatch(list, makeEvent("click", { target: b, button: 0 }));
+      settle();
+      const record = {
+        entry: b.getAttribute("data-entry"),
+        selected: plain(hook().selected()),
+        current: entryButtons()
+          .filter(function (e) { return e.getAttribute("aria-current") !== null; })
+          .map(function (e) { return e.getAttribute("data-entry"); })
+      };
+      const m = middle();
+      dispatch(canvas, pointer("pointerdown", m.x, m.y, 1));
+      dispatch(canvas, pointer("pointerup", m.x, m.y, 0));
+      settle();
+      record.map_click = plain(hook().selected());
+      clicks.push(record);
+    });
+  }],
+  ["escape", function () {
+    dispatch(doc, makeEvent("keydown", { key: "Escape", code: "Escape" }));
+    settle();
+    report.escape = { selected: plain(hook().selected()) };
+  }],
+  ["drag_and_wheel", function () {
+    const m = middle();
+    dispatch(canvas, pointer("pointerdown", m.x, m.y, 1));
+    settle();
+    dispatch(canvas, pointer("pointermove", m.x + 50, m.y, 1));
+    settle();
+    dispatch(canvas, pointer("pointerup", m.x + 50, m.y, 0));
+    settle();
+    dispatch(canvas, pointer("pointermove", m.x - 20, m.y - 20, 0));
+    settle();
+    dispatch(canvas, makeEvent("wheel", {
+      clientX: m.x, clientY: m.y, deltaX: 0, deltaY: 120, deltaZ: 0, deltaMode: 0
+    }));
+    settle();
+    dispatch(canvas, pointer("pointercancel", m.x, m.y, 0));
+    settle();
+    report.drag_and_wheel = { ran: true };
+  }],
+  ["dark", function () {
+    scheme = "dark";
+    mediaLists.forEach(function (list) {
+      const event = makeEvent("change", { matches: list.matches, media: list.media });
+      dispatch(list, event);
+      if (typeof list.onchange === "function") { list.onchange.call(list, event); }
+    });
+    settle();
+    report.dark = { undeclared: undeclared.slice() };
+  }],
+  ["resize", function () {
+    box = { width: 900, height: 600 };
+    dispatch({ __listeners: windowListeners }, makeEvent("resize", { target: page }));
+    observers.forEach(function (o) {
+      if (o.__targets.length > 0) {
+        const entries = o.__targets.map(function (t) {
+          return { target: t, contentRect: t.getBoundingClientRect() };
+        });
+        o.__callback.call(o, entries, o);
+      }
+    });
+    settle();
+    report.resize = { canvas: canvas ? { width: canvas.width, height: canvas.height } : null };
+  }]
+];
+
+let failed = false;
+for (const [name, run] of steps) {
+  try {
+    run();
+  } catch (e) {
+    const thrown = e !== null && typeof e === "object";
+    report.error = {
+      step: name,
+      message: thrown && "message" in e ? String(e.message) : String(e),
+      stack: thrown && e.stack ? String(e.stack) : null
+    };
+    failed = true;
+    break;
+  }
+}
+report.ok = !failed;
+report.undeclared = undeclared;
+report.console = consoleLines;
+process.stdout.write(JSON.stringify(report) + "\n");
