@@ -278,18 +278,26 @@ fn check(label: &str, input: &Input) {
         );
     }
 
-    // 9. Escape.
-    assert!(
-        report["escape"]["selected"].is_null(),
-        "{label}: {}",
-        report["escape"]
-    );
+    // 9. Escape clears what was selected.
+    let escape = &report["escape"];
+    match present.first() {
+        Some(first) => assert_eq!(escape["before"], *first, "{label}: {escape}"),
+        None => assert!(escape["before"].is_null(), "{label}: {escape}"),
+    }
+    assert!(escape["selected"].is_null(), "{label}: {escape}");
 
     // 10. Every colour asked for is declared.
     assert_eq!(
         report["undeclared"],
         serde_json::json!([]),
         "{label}: colours the style sheet never declares"
+    );
+
+    // 11. The page logs nothing.
+    assert_eq!(
+        report["console"],
+        serde_json::json!([]),
+        "{label}: the page wrote to the console"
     );
 }
 
@@ -468,6 +476,7 @@ fn a_throw_in_a_timer_is_reported() {
     );
     let report = run("planted in a timer", &text);
     assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(report["error"]["step"], "boot", "{report}");
     assert!(
         report["error"]["message"]
             .as_str()

@@ -722,9 +722,17 @@ const steps = [
     });
   }],
   ["escape", function () {
+    // First a selection, so that Escape has something to clear.
+    const first = (description.blocks || []).concat(description.buildings || [])
+      .find(function (t) { return t.drawn === "present"; });
+    if (first) {
+      hook().select(first.address);
+      settle();
+    }
+    report.escape = { before: first ? plain(hook().selected()) : null };
     dispatch(doc, makeEvent("keydown", { key: "Escape", code: "Escape" }));
     settle();
-    report.escape = { selected: plain(hook().selected()) };
+    report.escape.selected = plain(hook().selected());
   }],
   ["drag_and_wheel", function () {
     const m = middle();
