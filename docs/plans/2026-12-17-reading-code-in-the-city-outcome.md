@@ -3,8 +3,8 @@
 17 December 2026. The design is `docs/design/2026-12-17-reading-code-in-the-city.md`, the
 plan `docs/plans/2026-12-17-reading-code-in-the-city.md`. Built on the branch `city-code`
 by a builder for each of six tasks, each reviewed, then a review of the whole branch, one
-round of fixes, and a review of those. One more fix and the panel's width followed on
-the owner's word, each reviewed.
+round of fixes, and a review of those. One more fix, the panel's width and two points of
+the first sentence's wording followed on the owner's word, each reviewed.
 
 ## What changed
 
@@ -32,6 +32,12 @@ the owner's word, each reviewed.
    arrow keys move it 16 pixels, a double click puts back 360 pixels. It is never under
    280 pixels and never leaves the map under 240. Nothing is stored: a page opened again
    starts at 360. The owner asked for it after seeing the pages.
+9. **The first sentence counts a renamed file once, and one file reads `in the only
+   file.`** Both were left open by the first city. A file is the same file under a new
+   path when the engine carries the file's own definition from the old path to the
+   new, the old path is no file at `B` and the new is no file at `A`: the pairs by
+   which the map already joins a renamed file. Both numbers of `in F of T files`
+   follow it, and so does the description's `files`.
 
 ## How it was proven
 
@@ -69,12 +75,27 @@ Besides these:
 
 - **The gates pass** on the branch's head: the formatter, clippy with warnings denied,
   the check for language names, and the suite with `LEYLINE_REQUIRE_TOOLS` set
-  (1,932 passed, 0 failed, 62 ignored; 1,869 before the branch).
+  (1,946 passed, 0 failed, 62 ignored; 1,869 before the branch).
 - **The city's judgments still hold:** the map holds what `changed` lists on httpx (267)
   and on this repository over 30 commits (898); what is lit is what `diff` lists on
   httpx with the real indexer (49 causes, 4 unattributed, 1,378 lit).
 - **A cause's direct users are the ones `diff --json` marks direct:** on httpx, all 49
   causes, 699 direct users, in the same order.
+- **The first sentence on real changes,** before and after its fix, on clones of httpx
+  (60 files) and a repository of one file:
+
+  | The change | Before | Now |
+  |---|---|---|
+  | One file renamed | `in 1 of 61 files.` | `in 1 of 60 files.` |
+  | The same, and a function taken out of it | `in 2 of 61 files.` | `in 1 of 60 files.` |
+  | A folder of 6 files renamed | `in 6 of 66 files.` | `in 6 of 60 files.` |
+  | A file renamed, a new file put at the old path | `in 2 of 61 files.` | the same: 61 files exist |
+  | One file, one change | `in 1 of 1 files.` | `in the only file.` |
+  | That file renamed | `in 1 of 2 files.` | `in the only file.` |
+
+  Of the four real pages only Django's sentence changed, from 2,789 files to 2,788;
+  git names the one file whose path changed between those tags. httpx between its
+  tags still reads `in 45 of 61 files`: its 61st path is a file that was removed.
 - **Pages were opened in a browser** at 800 by 600 and 1200 by 800, light and dark:
   httpx between its tags with `--deps`, this repository over 30 commits, and a clone of
   httpx with an edit with `--deps`.
@@ -185,6 +206,12 @@ Each was decided without stopping the build, and is the owner's to overturn.
     the edge is dragged, as when the window is resized; the width the reader set comes
     back when a narrowed window is widened; the panel is now exactly 360 pixels where
     it was 361. If wrong: a constant or a few lines each.
+15. **The wording fix:** the rule for a renamed file above, since the engine has no
+    other notion of one; `F` joined as `T` is, since a renamed file that lost a member
+    would else read `in 2 of 1 files`; the description's `files` follows the sentence
+    and `version` stays 1; the sentence of the folders with the most is unchanged, so
+    a removal stays counted in the folder it was in. If wrong: one function, or one
+    line each.
 
 ## What is left
 

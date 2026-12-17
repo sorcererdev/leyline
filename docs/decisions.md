@@ -495,7 +495,11 @@ the engine's code did not change.
 - **The panel's width can be changed by the reader,** by dragging its left edge or with
   the arrow keys; 360 pixels at the start, and nothing is stored. The owner asked for it
   after seeing the pages.
-- **For the owner to confirm:** the plan's nine calls and the build's fourteen rulings,
+- **The first city's two points of wording are closed,** on the owner's word: a file
+  whose path changed is counted once in `in F of T files`, and one file reads `in the
+  only file.` A file is the same file when the engine carries its own definition from
+  the old path to the new.
+- **For the owner to confirm:** the plan's nine calls and the build's fifteen rulings,
   listed in the outcome.
 - The result: `docs/plans/2026-12-17-reading-code-in-the-city-outcome.md`.
 
