@@ -426,6 +426,96 @@ fn check_users(label: &str, report: &Value, d: &Value) {
     }
 }
 
+/// The panel's width at the start, its least, and the least the map keeps, in pixels.
+const PANEL_START: i64 = 360;
+const PANEL_LEAST: i64 = 280;
+const MAP_LEAST: i64 = 240;
+
+/// What the page says of a panel `width` pixels wide in a window whose bound is `most`.
+fn panel_state(width: i64, most: i64) -> Value {
+    serde_json::json!({
+        "width": width,
+        "style": format!("{width}px"),
+        "now": width.to_string(),
+        "min": PANEL_LEAST.to_string(),
+        "max": most.to_string(),
+    })
+}
+
+/// The handle on the panel's edge: a drag sets the width to the window's width less the
+/// pointer's x, within the bounds, and hides the label at the pointer; the drag ends on
+/// pointer up or cancel; the keys move it 16 pixels and leave the map's view where it was;
+/// a double click puts back 360; a narrower window holds it within the bounds.
+fn check_panel(label: &str, panel: &Value) {
+    let window = panel["window"].as_i64().unwrap();
+    let most = (window - MAP_LEAST).max(PANEL_LEAST);
+    assert_eq!(
+        panel["start"],
+        panel_state(PANEL_START, most),
+        "{label}: {panel}"
+    );
+    if !panel["hover_before"].is_null() {
+        assert_eq!(panel["hover_before"], true, "{label}: {panel}");
+    }
+    assert_eq!(panel["down"]["hover_hidden"], true, "{label}: {panel}");
+    assert_eq!(panel["down"]["resizing"], true, "{label}: {panel}");
+    let mut widths = Vec::new();
+    for drag in panel["drags"].as_array().unwrap() {
+        let x = drag["x"].as_i64().unwrap();
+        let width = (window - x).clamp(PANEL_LEAST, most);
+        assert_eq!(drag["state"], panel_state(width, most), "{label}: {drag}");
+        widths.push(width);
+    }
+    // Wider, narrower, and stopped at each bound.
+    assert_eq!(widths, [500, 300, PANEL_LEAST, most], "{label}: {panel}");
+    for (after, width) in [("after_up", most), ("after_cancel", 400)] {
+        assert_eq!(
+            panel[after]["state"],
+            panel_state(width, most),
+            "{label}: {after}: {panel}"
+        );
+        assert_eq!(panel[after]["resizing"], false, "{label}: {after}");
+    }
+    assert_eq!(
+        panel["double_click"],
+        panel_state(PANEL_START, most),
+        "{label}"
+    );
+    let keys: Vec<Value> = [16, 0, -16]
+        .iter()
+        .zip(["ArrowLeft", "ArrowRight", "ArrowRight"])
+        .map(|(step, key)| {
+            serde_json::json!({
+                "key": key,
+                "default_prevented": true,
+                "state": panel_state(PANEL_START + step, most),
+            })
+        })
+        .collect();
+    assert_eq!(panel["keys"], Value::from(keys), "{label}");
+    // The thing chosen before the first drag is chosen still.
+    assert_eq!(
+        panel["view_before"]["selected"], panel["chosen"],
+        "{label}: {panel}"
+    );
+    assert_eq!(
+        panel["view_after"], panel["view_before"],
+        "{label}: {panel}"
+    );
+    assert_eq!(
+        panel["key_at_least"]["state"],
+        panel_state(PANEL_LEAST, most),
+        "{label}"
+    );
+    // 560 leaves the map 240 of the 360; 400 is too narrow for both; then back to 360.
+    let windows = serde_json::json!([
+        {"window": 560, "state": panel_state(320, 320)},
+        {"window": 400, "state": panel_state(PANEL_LEAST, PANEL_LEAST)},
+        {"window": window, "state": panel_state(PANEL_START, most)},
+    ]);
+    assert_eq!(panel["windows"], windows, "{label}");
+}
+
 /// Runs the page of `input` and checks what it showed against its description.
 fn check(label: &str, input: &Input) {
     let description = describe(input);
@@ -613,6 +703,7 @@ fn check(label: &str, input: &Input) {
     }
     check_hover(label, list, &d);
     check_hover_goes(label, &report["drag_and_wheel"], &d);
+    check_panel(label, &report["panel"]);
 
     // 9. Escape clears what was selected.
     let escape = &report["escape"];

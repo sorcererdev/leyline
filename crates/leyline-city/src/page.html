@@ -65,11 +65,29 @@ body {
 }
 #hover[hidden] { display: none; }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* The panel's width is one value, `--panel-width`, which the script sets on the root as
+   the reader drags the handle; its left rule counts within it. */
 #panel {
-  flex: 0 0 360px; width: 360px; height: 100%;
-  display: flex; flex-direction: column;
+  flex: 0 0 var(--panel-width, 360px); width: var(--panel-width, 360px); height: 100%;
+  box-sizing: border-box; display: flex; flex-direction: column;
   border-left: 1px solid var(--plain); background: var(--surface);
 }
+/* The handle: 6 pixels to grab, centred on the panel's left rule and taking no room of its
+   own (its margins give back its width), over the map's edge and the panel's. Unheld it
+   shows nothing but the rule under it; held, hovered or focused from the keyboard, the
+   rule is drawn a little stronger. */
+#panel-handle {
+  flex: none; width: 6px; margin: 0 -3px; position: relative; z-index: 1;
+  cursor: col-resize; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#panel-handle:focus { outline: none; }
+#panel-handle:hover, #panel-handle:focus-visible, #panel-handle.dragging {
+  background: linear-gradient(to right, transparent 2px, var(--quiet) 2px, var(--quiet) 4px, transparent 4px);
+}
+/* While the handle is dragged, no text is selected and the pointer stays a resize one,
+   over the cursors of the map and the panel too (rules of an id, which the id here outweighs). */
+html.resizing, html.resizing * { user-select: none; -webkit-user-select: none; }
+html.resizing, html.resizing #map *, html.resizing #panel * { cursor: col-resize; }
 #head {
   flex: none; max-height: 40%; overflow-y: auto;
   padding: 0 16px 8px; border-bottom: 1px solid var(--plain);
@@ -223,6 +241,7 @@ ul.plain li { margin: 0 0 4px; }
 </div>
 <div id="hover" hidden></div>
 </div>
+<div id="panel-handle" role="separator" aria-orientation="vertical" aria-label="Panel width" tabindex="0"></div>
 <aside id="panel">
 <header id="head">
 <h1 id="title"></h1>
@@ -1355,6 +1374,8 @@ ul.plain li { margin: 0 0 4px; }
   document.getElementById("zoom-out").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1 / 1.5); });
   document.getElementById("fit").addEventListener("click", function () { hideHover(); fit(); invalidate(); });
   document.addEventListener("keydown", function (event) {
+    // A key the panel's handle took is its own.
+    if (event.defaultPrevented) { return; }
     if (event.key === "Escape") { choose(null, "key"); }
   });
   window.addEventListener("resize", function () { hideHover(); invalidate(); });
@@ -1370,7 +1391,70 @@ ul.plain li { margin: 0 0 4px; }
   }
 
   // ---------------------------------------------------------------------------------
-  // 9. The hook, set once the first frame is drawn.
+  // 9. The panel's width: its left edge is a handle, dragged or moved by keys. The map
+  //    follows by itself: it is measured anew at each frame, and its own size change
+  //    asks for one.
+
+  /** The panel's width at the start, its least, and the least the map keeps, in pixels. */
+  var PANEL_START = 360;
+  var PANEL_LEAST = 280;
+  var MAP_LEAST = 240;
+  /** How far a key on the handle moves it, in pixels. */
+  var PANEL_STEP = 16;
+  var handleEl = document.getElementById("panel-handle");
+  /** The width the reader set last, and the width in force: that one within the bounds. */
+  var panelWanted = PANEL_START;
+  var panelNow = PANEL_START;
+  var panelHeld = false;
+
+  /** The most the panel may take: all the window but the map's least, never under its own. */
+  function panelMost() { return Math.max(PANEL_LEAST, (window.innerWidth || 0) - MAP_LEAST); }
+  function bounded(width) { return Math.max(PANEL_LEAST, Math.min(panelMost(), Math.round(width))); }
+  /** Puts the width wanted, within the bounds, on the root's style and on the handle. */
+  function showPanel() {
+    panelNow = bounded(panelWanted);
+    document.documentElement.style.setProperty("--panel-width", panelNow + "px");
+    handleEl.setAttribute("aria-valuenow", String(panelNow));
+    handleEl.setAttribute("aria-valuemin", String(PANEL_LEAST));
+    handleEl.setAttribute("aria-valuemax", String(panelMost()));
+  }
+  /** The reader sets the width: kept within the bounds of the window as it is now. */
+  function setPanel(width) {
+    panelWanted = bounded(width);
+    showPanel();
+  }
+  function letGo() {
+    panelHeld = false;
+    handleEl.classList.remove("dragging");
+    document.documentElement.classList.remove("resizing");
+  }
+  handleEl.addEventListener("pointerdown", function (event) {
+    if (event.button !== 0) { return; }
+    event.preventDefault();
+    panelHeld = true;
+    handleEl.setPointerCapture(event.pointerId);
+    handleEl.classList.add("dragging");
+    document.documentElement.classList.add("resizing");
+    hideHover();
+  });
+  handleEl.addEventListener("pointermove", function (event) {
+    if (panelHeld) { setPanel(window.innerWidth - event.clientX); }
+  });
+  handleEl.addEventListener("pointerup", letGo);
+  handleEl.addEventListener("pointercancel", letGo);
+  handleEl.addEventListener("lostpointercapture", letGo);
+  handleEl.addEventListener("dblclick", function () { setPanel(PANEL_START); });
+  // The handle moves the way the arrow points: left makes the panel wider.
+  handleEl.addEventListener("keydown", function (event) {
+    var step = event.key === "ArrowLeft" ? PANEL_STEP : (event.key === "ArrowRight" ? -PANEL_STEP : 0);
+    if (step === 0) { return; }
+    event.preventDefault();
+    setPanel(panelNow + step);
+  });
+  window.addEventListener("resize", showPanel);
+
+  // ---------------------------------------------------------------------------------
+  // 10. The hook, set once the first frame is drawn.
 
   function publish() {
     api = {
@@ -1385,11 +1469,14 @@ ul.plain li { margin: 0 0 4px; }
       selected: function () { return selected === null ? null : things[selected].address; },
       lit: function () { return Array.from(litNow).sort(); },
       drawn: function () { return { level: stats.level, blocks: stats.blocks, buildings: stats.buildings }; },
+      /** The panel's width in force, in pixels. */
+      panelWidth: function () { return panelNow; },
       firstDrawMs: performance.now() - started
     };
     window.leylineCity = api;
   }
 
+  showPanel();
   readColours();
   buildPanel();
   resize();

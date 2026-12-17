@@ -584,6 +584,8 @@ const context = vm.createContext({
 const page = vm.runInContext("globalThis", context);
 page.window = page;
 page.self = page;
+/** The window's width: the map's box and the panel's 360 pixels at the start. */
+page.innerWidth = box.width + 360;
 
 // -------------------------------------------------------------------------------------
 // 3. Settling, and the steps.
@@ -1073,8 +1075,97 @@ const steps = [
     });
     settle();
     report.resize = { canvas: canvas ? { width: canvas.width, height: canvas.height } : null };
-  }]
+  }],
+  ["panel", panelStep]
 ];
+
+/** The window made `width` pixels wide, and told so. */
+function windowWidth(width) {
+  page.innerWidth = width;
+  dispatch({ __listeners: windowListeners }, makeEvent("resize", { target: page }));
+  settle();
+}
+/** The width of the panel as the hook, the root's style and the handle each say it. */
+function panelState() {
+  const handle = byIdOrThrow("panel-handle");
+  return {
+    width: plain(hook().panelWidth()),
+    style: doc.documentElement.style.getPropertyValue("--panel-width"),
+    now: handle.getAttribute("aria-valuenow"),
+    min: handle.getAttribute("aria-valuemin"),
+    max: handle.getAttribute("aria-valuemax")
+  };
+}
+/** A key pressed on the handle, then met by the document, as a browser bubbles it. */
+function keyOnHandle(key) {
+  const event = makeEvent("keydown", { key: key, code: key });
+  dispatch(byIdOrThrow("panel-handle"), event);
+  dispatch(doc, event);
+  settle();
+  return { key: key, default_prevented: event.defaultPrevented, state: panelState() };
+}
+/** What the map shows: what is at the middle of the view, what is drawn, what is chosen. */
+function mapView() {
+  return { middle: atMiddle(), drawn: plain(hook().drawn()), selected: plain(hook().selected()) };
+}
+/**
+ * The handle on the panel's left edge: dragged wider, narrower and past each bound, a
+ * drag cancelled, moved by keys, put back by a double click, and held within a window
+ * made narrower; with a thing chosen all along.
+ */
+function panelStep() {
+  const handle = byIdOrThrow("panel-handle");
+  const root = doc.documentElement;
+  const width = page.innerWidth;
+  const first = (description.blocks || []).concat(description.buildings || [])
+    .find(function (t) { return t.drawn === "present"; });
+  hook().select(first ? first.address : null);
+  settle();
+  const record = { window: width, chosen: first ? first.address : null, start: panelState(), drags: [] };
+  report.panel = record;
+  // The label shown over a thing, then a drag begun on the handle.
+  const over = overAThing();
+  record.hover_before = over ? !byIdOrThrow("hover").hidden : null;
+  const down = pointer("pointerdown", width - 360, 300, 1);
+  dispatch(handle, down);
+  settle();
+  record.down = { hover_hidden: byIdOrThrow("hover").hidden, resizing: root.classList.contains("resizing") };
+  [width - 500, width - 300, width - 100, 10].forEach(function (x) {
+    dispatch(handle, pointer("pointermove", x, 300, 1));
+    settle();
+    record.drags.push({ x: x, state: panelState() });
+  });
+  dispatch(handle, pointer("pointerup", 10, 300, 0));
+  dispatch(handle, pointer("pointermove", width - 600, 300, 0));
+  settle();
+  record.after_up = { state: panelState(), resizing: root.classList.contains("resizing") };
+  // A drag cancelled: moves after it change nothing.
+  dispatch(handle, pointer("pointerdown", 10, 300, 1));
+  dispatch(handle, pointer("pointermove", width - 400, 300, 1));
+  dispatch(handle, pointer("pointercancel", width - 400, 300, 0));
+  dispatch(handle, pointer("pointermove", width - 700, 300, 0));
+  settle();
+  record.after_cancel = { state: panelState(), resizing: root.classList.contains("resizing") };
+  dispatch(handle, makeEvent("dblclick", { button: 0, clientX: width - 400, clientY: 300 }));
+  settle();
+  record.double_click = panelState();
+  // The keys, with the map's view before and after.
+  record.view_before = mapView();
+  record.keys = ["ArrowLeft", "ArrowRight", "ArrowRight"].map(keyOnHandle);
+  record.view_after = mapView();
+  dispatch(handle, pointer("pointerdown", width - 360, 300, 1));
+  dispatch(handle, pointer("pointermove", width - 100, 300, 1));
+  dispatch(handle, pointer("pointerup", width - 100, 300, 0));
+  settle();
+  record.key_at_least = keyOnHandle("ArrowRight");
+  dispatch(handle, makeEvent("dblclick", { button: 0, clientX: width - 280, clientY: 300 }));
+  settle();
+  // A window made narrower, narrower than both can take, then as wide as at the start.
+  record.windows = [560, 400, width].map(function (w) {
+    windowWidth(w);
+    return { window: w, state: panelState() };
+  });
+}
 
 let failed = false;
 for (const [name, run] of steps) {

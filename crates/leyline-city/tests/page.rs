@@ -376,3 +376,56 @@ fn every_row_is_as_wide_as_the_widest() {
         assert!(fold.contains(part), "the rule of a fold: {fold}");
     }
 }
+
+#[test]
+fn the_panel_takes_its_width_from_one_value() {
+    let text = template();
+    // The panel's width is the custom property `--panel-width`, 360 pixels when unset; the
+    // rule holds no other width of its own, and its border counts within that width.
+    let panel = rule(&text, "#panel {");
+    let flex = "flex: 0 0 var(--panel-width, 360px)";
+    let width = "width: var(--panel-width, 360px)";
+    for part in [flex, width, "box-sizing: border-box"] {
+        assert!(panel.contains(part), "the rule of the panel: {panel}");
+    }
+    let rest = panel.replace(flex, "").replace(width, "");
+    for fixed in ["360", "width:", "flex:", "flex-basis"] {
+        assert!(!rest.contains(fixed), "the rule of the panel: {panel}");
+    }
+    for constant in ["PANEL_START = 360", "PANEL_LEAST = 280", "MAP_LEAST = 240"] {
+        assert!(text.contains(constant), "the page lacks {constant}");
+    }
+    assert!(text.contains("panelWidth"), "the hook lacks panelWidth");
+}
+
+#[test]
+fn the_handle_is_between_the_map_and_the_panel() {
+    let text = template();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the page lacks {what}"))
+    };
+    let map = at("<div id=\"map\">");
+    let start = at("<div id=\"panel-handle\"");
+    let tag = &text[start..start + text[start..].find('>').expect("the tag ends")];
+    assert!(start < at("id=\"panel\""), "the handle is after the panel");
+    // Every element opened since the map, the map with them, is closed before the handle.
+    let between = &text[map..start];
+    assert_eq!(
+        between.matches("<div").count(),
+        between.matches("</div>").count(),
+        "the handle is inside the map"
+    );
+    for part in [
+        "role=\"separator\"",
+        "aria-orientation=\"vertical\"",
+        "aria-label=\"Panel width\"",
+        "tabindex=\"0\"",
+    ] {
+        assert!(tag.contains(part), "the handle: {tag}");
+    }
+    let handle = rule(&text, "#panel-handle {");
+    for part in ["width: 6px", "cursor: col-resize"] {
+        assert!(handle.contains(part), "the rule of the handle: {handle}");
+    }
+}
