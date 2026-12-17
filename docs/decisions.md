@@ -426,9 +426,12 @@ the engine's code did not change.
   twice; what is lit equals `diff --deps` on httpx (583 definitions). On Django between
   two tags (38,236 buildings) the command takes 2.9 s with the history indexed, the
   page is 10.4 MB, and it first draws in 68 ms.
-- **No automated test runs the page's script.** The suite reads the page as text. A
-  page that threw on its first frame passed every gate and a review of its diff, and
-  was found by opening it. A page is opened in a browser before it is called done.
+- **A page is opened in a browser before it is called done.** A page that threw on
+  its first frame passed every gate and a review of its diff, and was found by opening
+  it: the suite then read the page only as text. A test now runs the page's script
+  under `node`, with stand-ins for the browser and nothing installed
+  (`crates/leyline-city/tests/page_script.rs`), in the suite wherever `node` is on the
+  `PATH`. It proves the script runs and answers, not what is drawn.
 - **A string that a tool decodes is checked by its bytes.** The page's escape for a
   less-than sign was written three times as a bare less-than sign, in the plan, a
   comment and the reference, because the tool that carried the text decoded it.

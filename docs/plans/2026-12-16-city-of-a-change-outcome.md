@@ -10,10 +10,12 @@ its, and "call" numbers are the plan's.
 three real changes to open, and the sentences of one of them to put before someone who
 does not program.
 
-**No automated test runs the page's script.** Its tests read the page as text. The
-drawing was checked by opening real pages in a browser, and that look found the one
-serious defect of the build after every gate and a review of the diff had passed it
-(see "What the build found").
+**A test now runs the page's script, added after the build at the owner's word** (see
+"The test that runs the page's script"). During the build there was none: the page's
+tests read it as text, the drawing was checked by opening real pages in a browser, and
+that look found the one serious defect of the build after every gate and a review of
+the diff had passed it (see "What the build found"). The test proves the script runs
+and answers; it does not prove what is drawn, which is still looked at in a browser.
 
 ## What is built
 
@@ -129,7 +131,7 @@ costs if wrong.
    slip. If wrong: one function.
 5. **The page's tests are text-only.** A test of its behaviour needs a browser or a
    script runner, which the suite and CI do not have and the plan does not add. If
-   wrong: see "For the owner".
+   wrong: see "For the owner". Superseded after the build by the test below.
 6. **At the far view, a block that holds something lit takes the lit colour,** when
    nothing in it changed. Without this the far view showed nothing of 242 reached
    definitions. This adds to call 11. If wrong: one branch of the drawing.
@@ -157,7 +159,60 @@ costs if wrong.
     the answer cannot speak for at the working folder has no mark of its own in the
     list, only on the map; and the smaller findings of the task reviews, each of which
     the whole-branch review read and let stand.
-15. No test that runs the page's script is added on this branch.
+15. No test that runs the page's script is added on this branch. Superseded: the
+    owner asked for it after the build, and it is on this branch.
+
+## The test that runs the page's script
+
+Added after the build, on the same branch (commits `22ef429` and `7622a94`), reviewed
+as the tasks were, with one small round after the review.
+
+- **What it is.** `crates/leyline-city/tests/page_script.js` is run by `node` with
+  nothing installed. It takes a page on standard input, reads the description and the
+  script out of it by the rule a browser ends a `script` element with, runs the script
+  with stand-ins for the window, the document, the elements the markup names and the
+  canvas, and writes what it saw. `crates/leyline-city/tests/page_script.rs` makes
+  pages from inputs and compares what was seen with the description.
+- **What it does to a page.** The first run and every timer and frame after it; a
+  click on each zoom button through all four levels, and fit; `select` of every
+  present thing; a click on every entry of the list, and a click on the map after
+  each; Escape; a drag, a wheel, the dark setting, a resize. Anything thrown anywhere
+  fails the test with the step, the message and the stack.
+- **What it compares.** The hook's version; the sentences and the entries of the list
+  against the description's; the counts drawn at fit against the description's blocks
+  and buildings; what is lit for each cause and with nothing chosen against the reach;
+  what a click in the list selects; that Escape clears a selection; that every colour
+  the script asks of the style sheet is declared there, light and dark; that the page
+  writes nothing to the console.
+- **The pages.** The twelve inputs the layout's tests share; a reach between two
+  revisions; a reach at the working folder; names that hold the text that would close
+  the description's element.
+- **It can fail.** Two tests plant a throw, in the first run and in a timer, and
+  require the report to name it. Run on the httpx page made by the build that had the
+  defect (`010abed`), it reports the first frame's error, "fitted is not a function";
+  on four real pages of `c6a8294` it reports none.
+- **When it runs.** With the rest of the suite, wherever `node` is on the `PATH`.
+  Without `node` it says why and returns; with `LEYLINE_REQUIRE_TOOLS` set, as in CI's
+  check job, it fails instead. This is the rule of the formatter tests. The proposal
+  had said an ignored test; an ignored test would not run in the gates, which is where
+  the defect passed. CI is not changed: its check job already runs the suite with that
+  variable, on a runner that has `node`. That last is not yet seen on a runner.
+- **What it does not prove.** Nothing is drawn: calls to the canvas are counted, not
+  looked at, so a wrong colour, place or label passes. The style sheet is not applied.
+  The width of text is a stand-in. Events do not bubble. The drag, the wheel, the dark
+  setting and the resize are proved only not to throw. The wording of the panel's
+  reach lines is not compared. A page is still opened in a browser before it is called
+  done.
+- **Rulings.** The test is not ignored, and it is on this branch (above). The
+  builder's departures from its brief stand: the levels are checked going down and
+  then going up, because the brief's rule could not hold over both; `DOMMatrix`, the
+  console and the calls that cancel a timer or a frame are given as a browser gives
+  them. Left as they are: the click on the map is held only to select nothing or a
+  thing of the description; the stand-in for `ResizeObserver` gives no first
+  observation.
+
+After it, on the head of the branch: the four gates pass, the suite with
+`LEYLINE_REQUIRE_TOOLS` set (1,849 passed, 0 failed, 60 ignored).
 
 ## What is left
 
@@ -191,10 +246,8 @@ costs if wrong.
   F of T files" counts the paths at both revisions, so a renamed file counts twice.
   And one file gives "in 1 of 1 files".
 - **Rulings 6, 7 and 12** change what a reader sees and are the owner's to confirm.
-- **A test that runs the page.** The whole-branch review recommends, as the first
-  follow-up, an ignored test that runs the page's script under `node` with stand-ins
-  for the browser and skips where `node` is absent, as the indexer tests skip. It
-  installs nothing. Without it the next change to the page can throw at its first
-  frame and pass every gate, as one did here.
+- **The test that runs the page** is done (above). Two things of it are the owner's
+  to confirm: that it runs with the suite and is not ignored, and that CI's check job
+  may now fail for want of `node` on its runner.
 - **`city WORKTREE HEAD`** fails with the message `changed` gives, which names
   "changed and diff" and not `city`. Changing it changes an existing command's stderr.
