@@ -447,6 +447,29 @@ the engine's code did not change.
   ("in 1 of 1 files", and a renamed file counted twice among the files).
 - The result: `docs/plans/2026-12-16-city-of-a-change-outcome.md`.
 
+## After the city page's polish, 17 December 2026
+
+- **The page shows what the command was given.** The heading reads `0.27.0 .. 0.28.1`
+  and not two ids; the description holds both.
+- **The page writes no line of its own.** What a reader must be told about how far the
+  map can be trusted is made by the engine as `notes`, beside the sentences, in plain
+  words, and tested there. A later viewer fed by the description shows the same lines.
+- **A file's name is drawn at every zoom when it fits, and the pointer names what it is
+  over.** On a large map few names fit from afar; the pointer's label is how the rest
+  are read, and it shows a long name whole.
+- **Measured:** on Django between two tags the names about double a frame at the far
+  view (7.3 ms against 3.3 ms), under the 16 ms of a smooth frame; the first draw is
+  unchanged.
+- **A build in a worktree under the shared target directory is checked before it is
+  trusted.** Cargo keeps one record of a crate's sources for all such worktrees, by a
+  path from the target directory, and judged a build fresh against another worktree's
+  files. The tests of real history passed against the binary of the day before. Before
+  a run counts, the changed crates are cleaned in that profile, and the run shows a
+  `Compiling` line or a word only the new code has.
+- **For the owner to confirm:** the plan's six calls and the build's eight rulings,
+  listed in the outcome.
+- The result: `docs/plans/2026-12-17-city-page-polish-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
