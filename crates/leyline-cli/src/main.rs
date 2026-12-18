@@ -678,93 +678,19 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
     let out = match &cli.command {
         // Before anything looks for a repository: `setup` runs anywhere.
         Command::Setup => setup::run(),
-        Command::Defs { path, at, json } => {
-            defs::run(load(&cli, at, false)?, path.as_deref(), *json)
-        }
-        Command::Show {
-            target,
-            at,
-            json,
-            deps,
-            indexer_budget,
-        } => {
-            if *deps {
-                Env::refuse_deps_at_worktree(at)?;
-            }
-            let deps = deps::DepsArgs {
-                run: *deps,
-                budget_seconds: *indexer_budget,
-                errors_file: false,
-            };
-            show::run(load(&cli, at, true)?, target, at, *json, &deps)
-        }
-        Command::Index {
-            revs,
-            json,
-            deps,
-            retry,
-            indexer_budget,
-        } => {
-            let deps = deps.then_some(deps::DepsArgs {
-                run: true,
-                budget_seconds: *indexer_budget,
-                errors_file: true,
-            });
-            index::run(&mut Env::new(&cli)?, revs, *json, deps.as_ref(), *retry)
-        }
-        Command::Lineage {
-            target,
-            at,
-            all,
-            json,
-        } => lineage::run(&mut Env::new(&cli)?, target, at, *all, *json),
-        Command::Diff {
-            a,
-            b,
-            all,
-            json,
-            no_deps,
-            indexer_budget,
-        } => {
-            let deps = (!no_deps).then_some(deps::DepsArgs {
-                run: true,
-                budget_seconds: *indexer_budget,
-                errors_file: false,
-            });
-            diff::run(&mut Env::new(&cli)?, a, b, *all, *json, deps.as_ref())
-        }
-        Command::Dupes {
-            path,
-            at,
-            level,
-            json,
-        } => dupes::run(&mut Env::new(&cli)?, path.as_deref(), at, *level, *json),
-        Command::Users {
-            target,
-            path,
-            asked,
-        } => {
-            let question = question::Question::Users {
-                target,
-                path: path.as_deref(),
-            };
-            question::run(&mut Env::new(&cli)?, question, &asked.asked())
-        }
-        Command::Uses { target, asked } => {
-            let question = question::Question::Uses { target };
-            question::run(&mut Env::new(&cli)?, question, &asked.asked())
-        }
-        Command::Reach { a, b, asked } => {
-            let question = question::Question::Reach { a, b };
-            question::run(&mut Env::new(&cli)?, question, &asked.asked())
-        }
-        Command::Changed { a, b, path, json } => history_questions::changed(
-            &mut Env::new(&cli)?,
-            a.as_deref().unwrap_or("HEAD"),
-            b.as_deref().unwrap_or(WORKTREE),
-            path.as_deref(),
-            *json,
-        ),
+        Command::Defs { .. }
+        | Command::Show { .. }
+        | Command::Index { .. }
+        | Command::Lineage { .. }
+        | Command::Diff { .. }
+        | Command::Dupes { .. } => of_a_revision(&cli),
+        Command::Users { .. }
+        | Command::Uses { .. }
+        | Command::Reach { .. }
+        | Command::Changed { .. }
+        | Command::Changes { .. }
+        | Command::Origin { .. }
+        | Command::Copies { .. } => of_a_question(&cli),
         Command::City {
             a,
             b,
@@ -795,18 +721,6 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
                 &wanted,
             )
         }
-        Command::Changes {
-            target,
-            since,
-            at,
-            json,
-        } => history_questions::changes(&mut Env::new(&cli)?, target, since.as_deref(), at, *json),
-        Command::Origin { target, at, json } => {
-            history_questions::origin(&mut Env::new(&cli)?, target, at, *json)
-        }
-        Command::Copies { target, at, json } => {
-            history_questions::copies(&mut Env::new(&cli)?, target, at, *json)
-        }
         Command::Rename {
             target,
             new,
@@ -819,6 +733,144 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
         }
     };
     out.map(|out| (out, 0))
+}
+
+/// The commands that answer for one revision: `defs`, `show`, `index`, `lineage`, `diff`
+/// and `dupes`.
+fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
+    match &cli.command {
+        Command::Defs { path, at, json } => {
+            defs::run(load(cli, at, false)?, path.as_deref(), *json)
+        }
+        Command::Show {
+            target,
+            at,
+            json,
+            deps,
+            indexer_budget,
+        } => {
+            if *deps {
+                Env::refuse_deps_at_worktree(at)?;
+            }
+            let deps = deps::DepsArgs {
+                run: *deps,
+                budget_seconds: *indexer_budget,
+                errors_file: false,
+            };
+            show::run(load(cli, at, true)?, target, at, *json, &deps)
+        }
+        Command::Index {
+            revs,
+            json,
+            deps,
+            retry,
+            indexer_budget,
+        } => {
+            let deps = deps.then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+                errors_file: true,
+            });
+            index::run(&mut Env::new(cli)?, revs, *json, deps.as_ref(), *retry)
+        }
+        Command::Lineage {
+            target,
+            at,
+            all,
+            json,
+        } => lineage::run(&mut Env::new(cli)?, target, at, *all, *json),
+        Command::Diff {
+            a,
+            b,
+            all,
+            json,
+            no_deps,
+            indexer_budget,
+        } => {
+            let deps = (!no_deps).then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+                errors_file: false,
+            });
+            diff::run(&mut Env::new(cli)?, a, b, *all, *json, deps.as_ref())
+        }
+        Command::Dupes {
+            path,
+            at,
+            level,
+            json,
+        } => dupes::run(&mut Env::new(cli)?, path.as_deref(), at, *level, *json),
+        Command::Setup
+        | Command::Users { .. }
+        | Command::Uses { .. }
+        | Command::Reach { .. }
+        | Command::Changed { .. }
+        | Command::Changes { .. }
+        | Command::Origin { .. }
+        | Command::Copies { .. }
+        | Command::City { .. }
+        | Command::Rename { .. }
+        | Command::Doctor { .. } => {
+            unreachable!("`run` sends this function the commands it answers")
+        }
+    }
+}
+
+/// The commands that ask a question: `users`, `uses`, `reach`, `changed`, `changes`,
+/// `origin` and `copies`.
+fn of_a_question(cli: &Cli) -> Result<String, Failure> {
+    match &cli.command {
+        Command::Users {
+            target,
+            path,
+            asked,
+        } => {
+            let question = question::Question::Users {
+                target,
+                path: path.as_deref(),
+            };
+            question::run(&mut Env::new(cli)?, question, &asked.asked())
+        }
+        Command::Uses { target, asked } => {
+            let question = question::Question::Uses { target };
+            question::run(&mut Env::new(cli)?, question, &asked.asked())
+        }
+        Command::Reach { a, b, asked } => {
+            let question = question::Question::Reach { a, b };
+            question::run(&mut Env::new(cli)?, question, &asked.asked())
+        }
+        Command::Changed { a, b, path, json } => history_questions::changed(
+            &mut Env::new(cli)?,
+            a.as_deref().unwrap_or("HEAD"),
+            b.as_deref().unwrap_or(WORKTREE),
+            path.as_deref(),
+            *json,
+        ),
+        Command::Changes {
+            target,
+            since,
+            at,
+            json,
+        } => history_questions::changes(&mut Env::new(cli)?, target, since.as_deref(), at, *json),
+        Command::Origin { target, at, json } => {
+            history_questions::origin(&mut Env::new(cli)?, target, at, *json)
+        }
+        Command::Copies { target, at, json } => {
+            history_questions::copies(&mut Env::new(cli)?, target, at, *json)
+        }
+        Command::Setup
+        | Command::Defs { .. }
+        | Command::Show { .. }
+        | Command::Index { .. }
+        | Command::Lineage { .. }
+        | Command::Diff { .. }
+        | Command::Dupes { .. }
+        | Command::City { .. }
+        | Command::Rename { .. }
+        | Command::Doctor { .. } => {
+            unreachable!("`run` sends this function the commands it answers")
+        }
+    }
 }
 
 fn main() -> ExitCode {

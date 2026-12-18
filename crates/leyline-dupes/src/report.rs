@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::exact::sets;
+use crate::exact::{ExactSet, sets};
 use crate::{Def, Level, Params, Wholes, alike, by_address};
 
 /// A definition of a family.
@@ -83,49 +83,14 @@ pub fn report(defs: &[Def], loosest: Level, params: &Params) -> Report {
 
     let mut families: Vec<Family> = Vec::new();
     for g in &alike {
-        let mut in_family: BTreeMap<usize, usize> = BTreeMap::new();
-        for s in g.members.iter().filter_map(|&m| set_of[m]) {
-            *in_family.entry(s).or_default() += 1;
-        }
-        // Numbered in the order of their first members.
-        let mut numbers: BTreeMap<usize, u32> = BTreeMap::new();
-        let members = g
-            .members
-            .iter()
-            .map(|&m| {
-                let set = set_of[m].filter(|s| in_family[s] >= 2);
-                let exact = set.map(|s| {
-                    let next = numbers.len() as u32 + 1;
-                    (*numbers.entry(s).or_insert(next), exact[s].level)
-                });
-                Member { def: m, exact }
-            })
-            .collect();
-        families.push(Family {
-            level: Level::Alike,
-            likeness: Some(g.likeness),
-            members,
-            lines_repeated: 0,
-        });
+        families.push(alike_family(g, &set_of, &exact));
     }
     // An exact set inside an alike family is listed there, marked.
     for set in exact
         .iter()
         .filter(|s| !s.members.iter().all(|&m| in_alike[m]))
     {
-        families.push(Family {
-            level: set.level,
-            likeness: None,
-            members: set
-                .members
-                .iter()
-                .map(|&m| Member {
-                    def: m,
-                    exact: None,
-                })
-                .collect(),
-            lines_repeated: 0,
-        });
+        families.push(exact_family(set));
     }
 
     // Families inside families (design 13, item 3). A member's cover is the nearest
@@ -142,34 +107,7 @@ pub fn report(defs: &[Def], loosest: Level, params: &Params) -> Report {
     let other = |f: usize, c: usize| family_of[c].iter().copied().find(|&g| g != f);
     let mut listed: Vec<Family> = Vec::new();
     for (f, mut family) in families.into_iter().enumerate() {
-        // Those with no cover count; for each other family, those under the one cover
-        // that holds the most of them, on a tie the cover whose address comes first.
-        let mut count: Vec<usize> = Vec::new();
-        let mut under: BTreeMap<usize, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
-        for m in &family.members {
-            let cover = w
-                .containers(m.def)
-                .find_map(|c| other(f, c).map(|g| (g, c)));
-            match cover {
-                None => count.push(m.def),
-                Some((g, c)) => under
-                    .entry(g)
-                    .or_default()
-                    .entry(c)
-                    .or_default()
-                    .push(m.def),
-            }
-        }
-        for covers in under.into_values() {
-            let most = covers
-                .into_iter()
-                .max_by(|(a, x), (b, y)| {
-                    x.len().cmp(&y.len()).then_with(|| by_address(defs, *b, *a))
-                })
-                .map(|(_, members)| members)
-                .unwrap_or_default();
-            count.extend(most);
-        }
+        let count = counted_members(defs, &w, f, &family, &other);
         if count.len() < 2 {
             continue;
         }
@@ -191,4 +129,86 @@ pub fn report(defs: &[Def], loosest: Level, params: &Params) -> Report {
         code: Section::of(code),
         tests: Section::of(tests),
     }
+}
+
+/// The family of an alike group, its members marked with the exact sets that repeat in it.
+fn alike_family(g: &alike::Group, set_of: &[Option<usize>], exact: &[ExactSet]) -> Family {
+    let mut in_family: BTreeMap<usize, usize> = BTreeMap::new();
+    for s in g.members.iter().filter_map(|&m| set_of[m]) {
+        *in_family.entry(s).or_default() += 1;
+    }
+    // Numbered in the order of their first members.
+    let mut numbers: BTreeMap<usize, u32> = BTreeMap::new();
+    let members = g
+        .members
+        .iter()
+        .map(|&m| {
+            let set = set_of[m].filter(|s| in_family[s] >= 2);
+            let exact = set.map(|s| {
+                let next = numbers.len() as u32 + 1;
+                (*numbers.entry(s).or_insert(next), exact[s].level)
+            });
+            Member { def: m, exact }
+        })
+        .collect();
+    Family {
+        level: Level::Alike,
+        likeness: Some(g.likeness),
+        members,
+        lines_repeated: 0,
+    }
+}
+
+/// The family of an exact set, its members unmarked.
+fn exact_family(set: &ExactSet) -> Family {
+    Family {
+        level: set.level,
+        likeness: None,
+        members: set
+            .members
+            .iter()
+            .map(|&m| Member {
+                def: m,
+                exact: None,
+            })
+            .collect(),
+        lines_repeated: 0,
+    }
+}
+
+/// The members of `family` that count: those with no cover, and for each other family,
+/// those under the one cover that holds the most of them, on a tie the cover whose
+/// address comes first. `other` is the other family of a definition.
+fn counted_members(
+    defs: &[Def],
+    w: &Wholes,
+    f: usize,
+    family: &Family,
+    other: &impl Fn(usize, usize) -> Option<usize>,
+) -> Vec<usize> {
+    let mut count: Vec<usize> = Vec::new();
+    let mut under: BTreeMap<usize, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
+    for m in &family.members {
+        let cover = w
+            .containers(m.def)
+            .find_map(|c| other(f, c).map(|g| (g, c)));
+        match cover {
+            None => count.push(m.def),
+            Some((g, c)) => under
+                .entry(g)
+                .or_default()
+                .entry(c)
+                .or_default()
+                .push(m.def),
+        }
+    }
+    for covers in under.into_values() {
+        let most = covers
+            .into_iter()
+            .max_by(|(a, x), (b, y)| x.len().cmp(&y.len()).then_with(|| by_address(defs, *b, *a)))
+            .map(|(_, members)| members)
+            .unwrap_or_default();
+        count.extend(most);
+    }
+    count
 }

@@ -46,6 +46,9 @@ pub(super) struct Made<'a> {
 /// for a tiny definition, only those of its name.
 type Question = (Hash, String, bool, Option<String>);
 
+/// Each question's answer from the store: the cached definitions that hold it.
+type Answers = BTreeMap<Question, Vec<Holder>>;
+
 /// A definition the commit created whose question has an answer in the cache.
 struct Wanted {
     event: usize,
@@ -120,11 +123,28 @@ pub(super) fn fill<S: Store + LineageStore>(
     made: &[Made],
     events: &mut [Event],
 ) -> Result<(), Error> {
+    let (answers, wanted) = wanted(store, commit, made, events)?;
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let at = unchanged_files(repo, first, changed, options)?;
+    let placed = placed(&answers, &at);
+    set_copied_from(store, graph, first, wanted, &placed, events)
+}
+
+/// The created definitions with no source whose question the store has an answer to,
+/// and each question's answer.
+fn wanted<S: Store>(
+    store: &S,
+    commit: &CommitId,
+    made: &[Made],
+    events: &[Event],
+) -> Result<(Answers, Vec<Wanted>), Error> {
     let by_path: BTreeMap<&str, &Made> = made.iter().map(|m| (m.path, m)).collect();
     let mut read: BTreeMap<&str, FileDefs> = BTreeMap::new();
     // Each file's whole sizes, and each question's answer from the store, once.
     let mut sizes: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
-    let mut answers: BTreeMap<Question, Vec<Holder>> = BTreeMap::new();
+    let mut answers: Answers = BTreeMap::new();
     let mut wanted = Vec::new();
     for (n, e) in events.iter().enumerate() {
         if e.kind != EventKind::Created
@@ -139,24 +159,7 @@ pub(super) fn fill<S: Store + LineageStore>(
         let Some(index) = file.lineages.iter().position(|l| *l == e.lineage) else {
             continue;
         };
-        let defs = match file.defs {
-            Some(defs) => defs,
-            None => {
-                if !read.contains_key(file.path) {
-                    let defs = store
-                        .blob_defs(&file.blob.0, file.lang.name)?
-                        .ok_or_else(|| {
-                            Error::HistoryNotIndexed(format!(
-                                "{} at {}",
-                                file.path,
-                                commit.0.to_hex()
-                            ))
-                        })?;
-                    read.insert(file.path, defs);
-                }
-                &read[file.path]
-            }
-        };
+        let defs = defs_of(store, commit, file, &mut read)?;
         // A file taken whole has the other parent's state, read from the store.
         check_state(file.path, file.lineages, defs)?;
         if !sizes.contains_key(file.path) {
@@ -178,15 +181,7 @@ pub(super) fn fill<S: Store + LineageStore>(
             module,
             tiny.then(|| def.name.clone()),
         );
-        if !answers.contains_key(&question) {
-            // The copy's own blob is cached when the same content was indexed
-            // before; it is no exception: the same blob at an unchanged path holds a
-            // source.
-            let (tree, kind, module, name) = &question;
-            let holders = store.defs_like(tree, kind, *module, name.as_deref())?;
-            count_copy_work(1 + holders.len() as u64);
-            answers.insert(question.clone(), holders);
-        }
+        ask(store, &question, &mut answers)?;
         if !answers[&question].is_empty() {
             wanted.push(Wanted {
                 event: n,
@@ -196,11 +191,54 @@ pub(super) fn fill<S: Store + LineageStore>(
             });
         }
     }
-    if wanted.is_empty() {
-        return Ok(());
-    }
+    Ok((answers, wanted))
+}
 
-    // The first parent's language files the commit leaves unchanged, by blob.
+/// A file's definitions: its own, or for a file taken whole, those the cache holds,
+/// read once.
+fn defs_of<'r, 'a: 'r, S: Store>(
+    store: &S,
+    commit: &CommitId,
+    file: &Made<'a>,
+    read: &'r mut BTreeMap<&'a str, FileDefs>,
+) -> Result<&'r FileDefs, Error> {
+    Ok(match file.defs {
+        Some(defs) => defs,
+        None => {
+            if !read.contains_key(file.path) {
+                let defs = store
+                    .blob_defs(&file.blob.0, file.lang.name)?
+                    .ok_or_else(|| {
+                        Error::HistoryNotIndexed(format!("{} at {}", file.path, commit.0.to_hex()))
+                    })?;
+                read.insert(file.path, defs);
+            }
+            &read[file.path]
+        }
+    })
+}
+
+/// Asks the store a question it has not been asked in this commit.
+fn ask<S: Store>(store: &S, question: &Question, answers: &mut Answers) -> Result<(), Error> {
+    if !answers.contains_key(question) {
+        // The copy's own blob is cached when the same content was indexed
+        // before; it is no exception: the same blob at an unchanged path holds a
+        // source.
+        let (tree, kind, module, name) = question;
+        let holders = store.defs_like(tree, kind, *module, name.as_deref())?;
+        count_copy_work(1 + holders.len() as u64);
+        answers.insert(question.clone(), holders);
+    }
+    Ok(())
+}
+
+/// The first parent's language files the commit leaves unchanged, by blob.
+fn unchanged_files(
+    repo: &Repo,
+    first: &CommitId,
+    changed: &BTreeSet<String>,
+    options: &Options,
+) -> Result<BTreeMap<(Oid, &'static str), Vec<String>>, Error> {
     count_listing();
     let mut at: BTreeMap<(Oid, &str), Vec<String>> = BTreeMap::new();
     for (file, lang) in language_files(repo, first, options)?.files {
@@ -210,9 +248,16 @@ pub(super) fn fill<S: Store + LineageStore>(
                 .push(file.path);
         }
     }
-    // Each question's holders that are in those files, indexed once.
+    Ok(at)
+}
+
+/// Each question's holders that are in those files, indexed once.
+fn placed<'q>(
+    answers: &'q Answers,
+    at: &BTreeMap<(Oid, &'static str), Vec<String>>,
+) -> BTreeMap<&'q Question, Sources> {
     let mut placed: BTreeMap<&Question, Sources> = BTreeMap::new();
-    for (question, holders) in &answers {
+    for (question, holders) in answers {
         let mut sources = Sources::default();
         for h in holders {
             let blob = Oid(h.blob.clone());
@@ -235,6 +280,19 @@ pub(super) fn fill<S: Store + LineageStore>(
         }
         placed.insert(question, sources);
     }
+    placed
+}
+
+/// Sets each wanted event's `copied_from` to the lineage of its first candidate, if it
+/// has one.
+fn set_copied_from<S: LineageStore>(
+    store: &S,
+    graph: &mut Graph,
+    first: &CommitId,
+    wanted: Vec<Wanted>,
+    placed: &BTreeMap<&Question, Sources>,
+    events: &mut [Event],
+) -> Result<(), Error> {
     // The states of the files that hold a source, each read once.
     let mut states: BTreeMap<(String, Oid), FileState> = BTreeMap::new();
     for w in wanted {

@@ -445,62 +445,13 @@ fn show_has_the_lineage_once_indexed_and_a_dash_before() {
 #[test]
 fn a_shallow_clone_says_so() {
     let r = TestRepo::new();
-    let mut ids = Vec::new();
-    for n in 0..4 {
-        r.write("a.py", format!("def f():\n    return {n}\n"));
-        ids.push(r.commit(&format!("c{n}")));
-    }
+    let ids = four_commits_of_f(&r);
     let dest = tempfile::tempdir().unwrap();
-    let clone = dest.path().join("clone");
-    r.git(&[
-        "clone",
-        "--quiet",
-        "--depth",
-        "2",
-        &format!("file://{}", r.path().display()),
-        clone.to_str().unwrap(),
-    ]);
+    let clone = shallow_clone_of(&r, dest.path());
     let home = common::empty_home();
-    let mut cmd = Command::cargo_bin("leyline").unwrap();
     let store = dest.path().join("s.db");
-    let out = cmd
-        .env("LEYLINE_HOME", home.path())
-        .arg("-C")
-        .arg(&clone)
-        .arg("--store")
-        .arg(&store)
-        .args(["lineage", "f"])
-        .assert()
-        .success()
-        .get_output()
-        .clone();
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.ends_with("; the history is shallow\n"), "{stderr}");
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    let id = lineage_id(&ids[2], "a.py", "f");
-    assert_eq!(
-        stdout,
-        format!(
-            "lineage {}  a.py:f\n2026-01-01  {}  created as a.py:f\n2026-01-01  {}  body changed\n",
-            id.short(),
-            &ids[2][..7],
-            &ids[3][..7]
-        )
-    );
-    let idx = Command::cargo_bin("leyline")
-        .unwrap()
-        .env("LEYLINE_HOME", home.path())
-        .arg("-C")
-        .arg(&clone)
-        .arg("--store")
-        .arg(&store)
-        .args(["index", "--json"])
-        .assert()
-        .success()
-        .get_output()
-        .clone();
-    let v: Value = serde_json::from_slice(&idx.stdout).unwrap();
-    assert_eq!(v["shallow"], true);
+    assert_shallow_lineage_answer(&home, &clone, &store, &ids);
+    assert_index_reports_shallow(&home, &clone, &store);
 
     // Deepened: the next command says the stored lineages were rebuilt, in one line,
     // and answers as a fresh store does.
@@ -511,32 +462,117 @@ fn a_shallow_clone_says_so() {
         "--quiet",
         "--unshallow",
     ]);
-    let lineage = |store: &std::path::Path| {
-        let out = Command::cargo_bin("leyline")
-            .unwrap()
-            .env("LEYLINE_HOME", home.path())
-            .arg("-C")
-            .arg(&clone)
-            .arg("--store")
-            .arg(store)
-            .args(["lineage", "f"])
-            .assert()
-            .success()
-            .get_output()
-            .clone();
-        (
-            String::from_utf8(out.stdout).unwrap(),
-            String::from_utf8(out.stderr).unwrap(),
+    assert_deepened_lineages_rebuilt(&home, &clone, &store, dest.path(), &ids);
+}
+
+// Four commits that each change the body of `f` in `a.py`; returns their ids.
+fn four_commits_of_f(r: &TestRepo) -> Vec<String> {
+    let mut ids = Vec::new();
+    for n in 0..4 {
+        r.write("a.py", format!("def f():\n    return {n}\n"));
+        ids.push(r.commit(&format!("c{n}")));
+    }
+    ids
+}
+
+// A clone of the repo two commits deep, made inside `dest`; returns its path.
+fn shallow_clone_of(r: &TestRepo, dest: &std::path::Path) -> std::path::PathBuf {
+    let clone = dest.join("clone");
+    r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &format!("file://{}", r.path().display()),
+        clone.to_str().unwrap(),
+    ]);
+    clone
+}
+
+// Runs `lineage f` in the clone with this store; returns its stdout and stderr.
+fn lineage_f_in(
+    home: &tempfile::TempDir,
+    clone: &std::path::Path,
+    store: &std::path::Path,
+) -> (String, String) {
+    let out = Command::cargo_bin("leyline")
+        .unwrap()
+        .env("LEYLINE_HOME", home.path())
+        .arg("-C")
+        .arg(clone)
+        .arg("--store")
+        .arg(store)
+        .args(["lineage", "f"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+// The shallow clone's lineage answer says it is shallow and shows only the two commits it has.
+fn assert_shallow_lineage_answer(
+    home: &tempfile::TempDir,
+    clone: &std::path::Path,
+    store: &std::path::Path,
+    ids: &[String],
+) {
+    let (stdout, stderr) = lineage_f_in(home, clone, store);
+    assert!(stderr.ends_with("; the history is shallow\n"), "{stderr}");
+    let id = lineage_id(&ids[2], "a.py", "f");
+    assert_eq!(
+        stdout,
+        format!(
+            "lineage {}  a.py:f\n2026-01-01  {}  created as a.py:f\n2026-01-01  {}  body changed\n",
+            id.short(),
+            &ids[2][..7],
+            &ids[3][..7]
         )
-    };
-    let (stdout, stderr) = lineage(&store);
+    );
+}
+
+// `index --json` on the shallow clone reports `shallow: true`.
+fn assert_index_reports_shallow(
+    home: &tempfile::TempDir,
+    clone: &std::path::Path,
+    store: &std::path::Path,
+) {
+    let idx = Command::cargo_bin("leyline")
+        .unwrap()
+        .env("LEYLINE_HOME", home.path())
+        .arg("-C")
+        .arg(clone)
+        .arg("--store")
+        .arg(store)
+        .args(["index", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let v: Value = serde_json::from_slice(&idx.stdout).unwrap();
+    assert_eq!(v["shallow"], true);
+}
+
+// After the clone is deepened: the stored lineages are rebuilt, the answer equals a fresh
+// store's, and the run after that finds nothing stale.
+fn assert_deepened_lineages_rebuilt(
+    home: &tempfile::TempDir,
+    clone: &std::path::Path,
+    store: &std::path::Path,
+    dest: &std::path::Path,
+    ids: &[String],
+) {
+    let (stdout, stderr) = lineage_f_in(home, clone, store);
     assert_eq!(
         stderr,
         "leyline: the history is deeper than when it was indexed (a shallow clone was \
          deepened); the stored lineages were cleared and computed again\n\
          indexed history: 4 commits (4 processed, 0 already done), 5 events\n"
     );
-    let (fresh, fresh_stderr) = lineage(&dest.path().join("fresh.db"));
+    let (fresh, fresh_stderr) = lineage_f_in(home, clone, &dest.join("fresh.db"));
     assert_eq!(
         fresh_stderr,
         "indexed history: 4 commits (4 processed, 0 already done), 5 events\n"
@@ -547,7 +583,7 @@ fn a_shallow_clone_says_so() {
         "{stdout}"
     );
     // Nothing is stale any more.
-    let (_, stderr) = lineage(&store);
+    let (_, stderr) = lineage_f_in(home, clone, store);
     assert_eq!(
         stderr,
         "indexed history: 4 commits (0 processed, 4 already done), 0 events\n"
@@ -984,7 +1020,12 @@ fn diff_json_matches_the_contract() {
     assert_eq!(v["changed"][2]["guess"].as_f64(), Some(0.875));
     // The file followed its one function, whose own link is that guess.
     assert_eq!(v["moved"][0]["guess"].as_f64(), Some(0.875));
-    let expected = format!(
+    assert_eq!(raw, expected_billing_diff_json(&c1, &c2));
+}
+
+// The whole `diff --json --no-deps` answer expected between the two billing commits.
+fn expected_billing_diff_json(c1: &str, c2: &str) -> String {
+    format!(
         r#"{{
   "from": "{c1}",
   "to": "{c2}",
@@ -1079,8 +1120,7 @@ fn diff_json_matches_the_contract() {
   "through_dependency": null
 }}
 "#
-    );
-    assert_eq!(raw, expected);
+    )
 }
 
 #[test]
@@ -1591,13 +1631,22 @@ fn dupes_json_matches_the_contract() {
     assert!(out.starts_with("{\n  \"commit\""), "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(keys(&v), ["code", "commit", "tests"]);
+    assert_dupes_keys_in_the_contract_order(&out);
+    assert_dupes_sections(&v, &r);
+    assert_dupes_families(&v, &r);
+    assert_dupes_exact_numbered_by_set();
+}
+
+// The keys of the whole answer, of `code`, of a family and of a definition come in the
+// contract's order.
+fn assert_dupes_keys_in_the_contract_order(out: &str) {
     assert!(
-        keys_in_order(&out, "{", 2, &["commit", "code", "tests"]),
+        keys_in_order(out, "{", 2, &["commit", "code", "tests"]),
         "{out}"
     );
     assert!(
         keys_in_order(
-            &out,
+            out,
             "\"code\"",
             4,
             &["families", "definitions", "lines_repeated"]
@@ -1606,7 +1655,7 @@ fn dupes_json_matches_the_contract() {
     );
     assert!(
         keys_in_order(
-            &out,
+            out,
             "\"families\"",
             8,
             &["level", "likeness", "lines_repeated", "definitions"]
@@ -1614,14 +1663,13 @@ fn dupes_json_matches_the_contract() {
         "{out}"
     );
     assert!(
-        keys_in_order(
-            &out,
-            "\"definitions\": [",
-            12,
-            &["address", "lines", "size"]
-        ),
+        keys_in_order(out, "\"definitions\": [", 12, &["address", "lines", "size"]),
         "{out}"
     );
+}
+
+// The commit, and the keys and counts of the `code` and `tests` sections.
+fn assert_dupes_sections(v: &Value, r: &TestRepo) {
     assert_eq!(v["commit"], r.git(&["rev-parse", "HEAD"]).trim());
     for section in ["code", "tests"] {
         assert_eq!(
@@ -1634,7 +1682,10 @@ fn dupes_json_matches_the_contract() {
     assert_eq!(v["tests"]["families"], serde_json::json!([]));
     assert_eq!(v["tests"]["definitions"], 0);
     assert_eq!(v["tests"]["lines_repeated"], 0);
+}
 
+// The families of `code`: their levels, the keys of each, and the definitions listed.
+fn assert_dupes_families(v: &Value, r: &TestRepo) {
     let families = v["code"]["families"].as_array().unwrap();
     let levels: Vec<&str> = families
         .iter()
@@ -1654,7 +1705,7 @@ fn dupes_json_matches_the_contract() {
     assert_eq!(keys(east), ["address", "lines", "size"]);
     assert_eq!(east["address"], "importers/east.py:load_east");
     assert_eq!(east["lines"], 32);
-    assert_eq!(east["size"], size_of(&r, "importers/east.py:load_east"));
+    assert_eq!(east["size"], size_of(r, "importers/east.py:load_east"));
     for f in &families[1..] {
         assert_eq!(keys(f), ["definitions", "level", "lines_repeated"]);
         for d in f["definitions"].as_array().unwrap() {
@@ -1666,13 +1717,15 @@ fn dupes_json_matches_the_contract() {
         families[2]["definitions"],
         serde_json::json!([
             {"address": "src/north.py:parse_row", "lines": 7,
-             "size": size_of(&r, "src/north.py:parse_row")},
+             "size": size_of(r, "src/north.py:parse_row")},
             {"address": "src/south.py:read_row", "lines": 7,
-             "size": size_of(&r, "src/south.py:read_row")},
+             "size": size_of(r, "src/south.py:read_row")},
         ])
     );
+}
 
-    // `exact` in an alike family, numbered by set.
+// `exact` in an alike family, numbered by set.
+fn assert_dupes_exact_numbered_by_set() {
     let r = requests_repo();
     let out = run(&r, &["dupes", "--json"]).stdout;
     assert!(

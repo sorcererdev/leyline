@@ -2683,8 +2683,14 @@ fn report_dependency_timings() {
     let repo = Repo::discover(&bare).unwrap();
     let ends = [RELEASE_FROM, RELEASE_TO].map(|r| repo.resolve(r).unwrap());
 
-    // Each indexer run alone, on the tree exported.
-    for (name, commit) in [RELEASE_FROM, RELEASE_TO].iter().zip(&ends) {
+    time_each_indexer_run(&dir, &repo, &ends, &found);
+    let store = time_the_diffs_through_the_binary(&dir, &bare);
+    time_the_warm_dependency_half(&repo, &store, &ends, &found);
+}
+
+// Each indexer run alone, on the tree exported.
+fn time_each_indexer_run(dir: &Path, repo: &Repo, ends: &[CommitId; 2], found: &Found) {
+    for (name, commit) in [RELEASE_FROM, RELEASE_TO].iter().zip(ends) {
         let export = dir.join(format!("export-{name}"));
         let exported = config().export_set();
         let limits = ExportLimits {
@@ -2696,7 +2702,7 @@ fn report_dependency_timings() {
         let t = Instant::now();
         let index = sorcerer_leyline_deps::run(
             config(),
-            &found,
+            found,
             &export,
             &dir.join(format!("scratch-{name}")),
             Duration::from_secs(600),
@@ -2709,13 +2715,17 @@ fn report_dependency_timings() {
         );
         std::fs::remove_dir_all(&export).unwrap();
     }
+}
 
+// The diff through the binary: with no dependency half, with empty stores, and warm.
+// Returns the store the full diffs filled.
+fn time_the_diffs_through_the_binary(dir: &Path, bare: &Path) -> PathBuf {
     let diff = ["diff", RELEASE_FROM, RELEASE_TO, "--json"];
     let syntactic = dir.join("syntactic").join("s.db");
     std::fs::create_dir_all(syntactic.parent().unwrap()).unwrap();
     let t = Instant::now();
     mj(
-        &bare,
+        bare,
         &syntactic,
         &["diff", RELEASE_FROM, RELEASE_TO, "--json", "--no-deps"],
     );
@@ -2727,7 +2737,7 @@ fn report_dependency_timings() {
     let store = dir.join("full").join("s.db");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     let t = Instant::now();
-    let cold = mj(&bare, &store, &diff);
+    let cold = mj(bare, &store, &diff);
     eprintln!(
         "diff, empty stores (history and two indexer runs): {}",
         ms(t.elapsed())
@@ -2735,88 +2745,47 @@ fn report_dependency_timings() {
     let v: Value = serde_json::from_slice(&cold).unwrap();
     assert_ok(&v["dependency_half"]["languages"]);
     let t = Instant::now();
-    let warm = mj(&bare, &store, &diff);
+    let warm = mj(bare, &store, &diff);
     eprintln!("diff, warm (same stores): {}", ms(t.elapsed()));
     assert!(cold == warm, "the warm diff differs from the cold one");
+    store
+}
 
-    // The warm diff's dependency half, step by step, with the library.
+// The wall time of each step of the dependency half, summed over the two ends.
+#[derive(Default)]
+struct HalfTimings {
+    read: Duration,
+    parse: Duration,
+    build: Duration,
+    hash: Duration,
+}
+
+// The warm diff's dependency half, step by step, with the library.
+fn time_the_warm_dependency_half(repo: &Repo, store: &Path, ends: &[CommitId; 2], found: &Found) {
     let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
         .iter()
         .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
         .collect();
-    let mut lineage = SqliteStore::open(&store, &languages).unwrap();
+    let mut lineage = SqliteStore::open(store, &languages).unwrap();
     let options = Options::default();
     let t = Instant::now();
-    let d = semantic_diff(&repo, &mut lineage, &ends[0], &ends[1], &options).unwrap();
+    let d = semantic_diff(repo, &mut lineage, &ends[0], &ends[1], &options).unwrap();
     eprintln!("  semantic diff (stored history): {}", ms(t.elapsed()));
     let renames = Some(&d.renames).filter(|r| !r.is_empty());
-    let deps = SqliteDepsStore::open(&SqliteDepsStore::path_beside(&store)).unwrap();
+    let deps = SqliteDepsStore::open(&SqliteDepsStore::path_beside(store)).unwrap();
     let mut halves = Vec::new();
-    let (mut read, mut parse, mut build, mut hash) = (
-        Duration::ZERO,
-        Duration::ZERO,
-        Duration::ZERO,
-        Duration::ZERO,
-    );
-    for commit in &ends {
-        let t = Instant::now();
-        let bytes = deps
-            .positions(&key(&repo, commit, &found))
-            .unwrap()
-            .unwrap();
-        let positions = stored_positions(&bytes).unwrap();
-        read += t.elapsed();
-
-        let t = Instant::now();
-        let files: Vec<(String, sorcerer_leyline_history::BlobId)> =
-            language_files(&repo, commit, &options)
-                .unwrap()
-                .files
-                .into_iter()
-                .filter(|(_, l)| l.name == python().name)
-                .map(|(f, _)| (f.path, f.blob))
-                .collect();
-        let sources: Vec<Vec<u8>> = files
-            .iter()
-            .map(|(_, b)| repo.read_blob(b).unwrap())
-            .collect();
-        let parsed = parse_parallel(&sources);
-        parse += t.elapsed();
-        let tree: Vec<sorcerer_leyline_deps::TreeFile> = files
-            .iter()
-            .zip(&parsed)
-            .map(|((path, _), parsed)| sorcerer_leyline_deps::TreeFile { path, parsed })
-            .collect();
-
-        let t = Instant::now();
-        let g = graph(&tree, &positions, config().rules()).unwrap();
-        build += t.elapsed();
-
-        let t = Instant::now();
-        let plain = meanings(&tree, &g, &config().binds, None).unwrap();
-        let renamed = renames.map(|r| meanings(&tree, &g, &config().binds, Some(r)).unwrap());
-        hash += t.elapsed();
-
-        halves.push(TreeDeps {
-            language: python().name,
-            indexer: sorcerer_leyline_deps::IndexerId {
-                name: config().indexer.clone(),
-                version: found.version.clone(),
-                mode: "isolated".to_string(),
-            },
-            files,
-            graph: g,
-            meanings: plain,
-            meanings_renamed: renamed,
-            not_covered: Vec::new(),
-        });
+    let mut spent = HalfTimings::default();
+    for commit in ends {
+        halves.push(timed_half_of(
+            repo, &deps, commit, found, &options, renames, &mut spent,
+        ));
     }
     let t = Instant::now();
     let through = through_dependency(&halves[0], &halves[1], &d);
     let walk = t.elapsed();
-    eprintln!("  reading the two stored entries: {}", ms(read));
-    eprintln!("  parsing both ends: {}", ms(parse));
-    eprintln!("  graph, both ends: {}", ms(build));
+    eprintln!("  reading the two stored entries: {}", ms(spent.read));
+    eprintln!("  parsing both ends: {}", ms(spent.parse));
+    eprintln!("  graph, both ends: {}", ms(spent.build));
     eprintln!(
         "  meanings, both ends{}: {}",
         if renames.is_some() {
@@ -2824,13 +2793,74 @@ fn report_dependency_timings() {
         } else {
             ", one pass (no renames)"
         },
-        ms(hash)
+        ms(spent.hash)
     );
     eprintln!(
         "  through_dependency: {} ({} definitions)",
         ms(walk),
         through.total
     );
+}
+
+// One end of the diff: its stored positions read, its files parsed, its graph and meanings
+// built; the time of each step added to `spent`.
+fn timed_half_of(
+    repo: &Repo,
+    deps: &SqliteDepsStore,
+    commit: &CommitId,
+    found: &Found,
+    options: &Options,
+    renames: Option<&Renames>,
+    spent: &mut HalfTimings,
+) -> TreeDeps {
+    let t = Instant::now();
+    let bytes = deps.positions(&key(repo, commit, found)).unwrap().unwrap();
+    let positions = stored_positions(&bytes).unwrap();
+    spent.read += t.elapsed();
+
+    let t = Instant::now();
+    let files: Vec<(String, sorcerer_leyline_history::BlobId)> =
+        language_files(repo, commit, options)
+            .unwrap()
+            .files
+            .into_iter()
+            .filter(|(_, l)| l.name == python().name)
+            .map(|(f, _)| (f.path, f.blob))
+            .collect();
+    let sources: Vec<Vec<u8>> = files
+        .iter()
+        .map(|(_, b)| repo.read_blob(b).unwrap())
+        .collect();
+    let parsed = parse_parallel(&sources);
+    spent.parse += t.elapsed();
+    let tree: Vec<sorcerer_leyline_deps::TreeFile> = files
+        .iter()
+        .zip(&parsed)
+        .map(|((path, _), parsed)| sorcerer_leyline_deps::TreeFile { path, parsed })
+        .collect();
+
+    let t = Instant::now();
+    let g = graph(&tree, &positions, config().rules()).unwrap();
+    spent.build += t.elapsed();
+
+    let t = Instant::now();
+    let plain = meanings(&tree, &g, &config().binds, None).unwrap();
+    let renamed = renames.map(|r| meanings(&tree, &g, &config().binds, Some(r)).unwrap());
+    spent.hash += t.elapsed();
+
+    TreeDeps {
+        language: python().name,
+        indexer: sorcerer_leyline_deps::IndexerId {
+            name: config().indexer.clone(),
+            version: found.version.clone(),
+            mode: "isolated".to_string(),
+        },
+        files,
+        graph: g,
+        meanings: plain,
+        meanings_renamed: renamed,
+        not_covered: Vec::new(),
+    }
 }
 
 /// The files parsed on as many threads as the machine has, in order.

@@ -187,6 +187,51 @@ impl State<'_, '_> {
     /// Scores the definitions without members into `best`; returns the groups of equal
     /// skeletons, whose pairs at the floor are not listed.
     fn score_definitions(&mut self, best: &mut Best) -> Result<Vec<Group>, MatchError> {
+        let (gone, came) = self.unscored_ends();
+        if gone.is_empty() || came.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (gone, came) = self.of_kinds_on_both_sides(gone, came);
+
+        let mut old_shingles: Vec<Vec<u64>> = Vec::with_capacity(gone.len());
+        for &o in &gone {
+            old_shingles.push(self.old.shingles(o)?.to_vec());
+        }
+        let mut new_shingles: Vec<Vec<u64>> = Vec::with_capacity(came.len());
+        for &n in &came {
+            new_shingles.push(self.new.shingles(n)?.to_vec());
+        }
+        let old_tokens: Vec<Vec<Token>> = old_shingles.iter().map(|s| tokens(s)).collect();
+        let new_tokens: Vec<Vec<Token>> = new_shingles.iter().map(|s| tokens(s)).collect();
+
+        // The global order: rarest first, then by value.
+        let frequency = frequency(&old_tokens, &new_tokens);
+        let rank = |t: &Token| (frequency.get(t).copied().unwrap_or(0), *t);
+        let prefix = |ts: &[Token]| -> Vec<Token> {
+            let mut ts = ts.to_vec();
+            ts.sort_by_key(rank);
+            ts.truncate(prefix_len(ts.len()));
+            ts
+        };
+        let index = prefix_index(&old_tokens, &prefix);
+        let groups = self.skeleton_groups(&gone, &came);
+
+        for (c, &n) in came.iter().enumerate() {
+            let mut partners: Vec<usize> = prefix(&new_tokens[c])
+                .iter()
+                .filter_map(|t| index.get(t))
+                .flatten()
+                .copied()
+                .collect();
+            partners.sort_unstable();
+            partners.dedup();
+            self.score_partners(n, &new_shingles[c], &partners, &gone, &old_shingles, best);
+        }
+        Ok(groups)
+    }
+
+    /// The definitions of each side without members and not tiny.
+    fn unscored_ends(&self) -> (Vec<At>, Vec<At>) {
         let gone: Vec<At> = self
             .gone()
             .into_iter()
@@ -197,9 +242,12 @@ impl State<'_, '_> {
             .into_iter()
             .filter(|&n| !self.new.has_members(n) && !self.new.tiny(n, false))
             .collect();
-        if gone.is_empty() || came.is_empty() {
-            return Ok(Vec::new());
-        }
+        (gone, came)
+    }
+
+    /// Those of `came` of a kind some of `gone` has, then those of `gone` of a kind left
+    /// in `came`.
+    fn of_kinds_on_both_sides(&self, gone: Vec<At>, came: Vec<At>) -> (Vec<At>, Vec<At>) {
         let gone_kinds: BTreeMap<&str, ()> = gone
             .iter()
             .map(|&o| (self.old.def(o).kind.as_str(), ()))
@@ -216,38 +264,14 @@ impl State<'_, '_> {
             .into_iter()
             .filter(|&o| came_kinds.contains_key(self.old.def(o).kind.as_str()))
             .collect();
+        (gone, came)
+    }
 
-        let mut old_shingles: Vec<Vec<u64>> = Vec::with_capacity(gone.len());
-        for &o in &gone {
-            old_shingles.push(self.old.shingles(o)?.to_vec());
-        }
-        let mut new_shingles: Vec<Vec<u64>> = Vec::with_capacity(came.len());
-        for &n in &came {
-            new_shingles.push(self.new.shingles(n)?.to_vec());
-        }
-        let old_tokens: Vec<Vec<Token>> = old_shingles.iter().map(|s| tokens(s)).collect();
-        let new_tokens: Vec<Vec<Token>> = new_shingles.iter().map(|s| tokens(s)).collect();
-
-        // The global order: rarest first, then by value.
-        let mut frequency: BTreeMap<Token, u32> = BTreeMap::new();
-        for t in old_tokens.iter().chain(&new_tokens).flatten() {
-            *frequency.entry(*t).or_default() += 1;
-        }
-        let rank = |t: &Token| (frequency.get(t).copied().unwrap_or(0), *t);
-        let prefix = |ts: &[Token]| -> Vec<Token> {
-            let mut ts = ts.to_vec();
-            ts.sort_by_key(rank);
-            ts.truncate(prefix_len(ts.len()));
-            ts
-        };
-        let mut index: BTreeMap<Token, Vec<usize>> = BTreeMap::new();
-        for (g, ts) in old_tokens.iter().enumerate() {
-            for t in prefix(ts) {
-                index.entry(t).or_default().push(g);
-            }
-        }
+    /// The groups of equal skeletons (module or not, kind and skeleton) with definitions
+    /// on both sides.
+    fn skeleton_groups(&self, gone: &[At], came: &[At]) -> Vec<Group> {
         let mut by_skeleton: BTreeMap<(bool, &str, Hash), Group> = BTreeMap::new();
-        for &o in &gone {
+        for &o in gone {
             let d = self.old.def(o);
             let group = by_skeleton.entry((self.old.is_module(o), d.kind.as_str(), d.skeleton));
             group
@@ -258,55 +282,57 @@ impl State<'_, '_> {
                 .gone
                 .push(o);
         }
-        for &n in &came {
+        for &n in came {
             let d = self.new.def(n);
             let key = (self.new.is_module(n), d.kind.as_str(), d.skeleton);
             if let Some(group) = by_skeleton.get_mut(&key) {
                 group.came.push(n);
             }
         }
-        let groups: Vec<Group> = by_skeleton
+        by_skeleton
             .into_values()
             .filter(|g| !g.came.is_empty())
-            .collect();
+            .collect()
+    }
 
-        for (c, &n) in came.iter().enumerate() {
-            let nd = self.new.def(n);
-            let mut partners: Vec<usize> = prefix(&new_tokens[c])
-                .iter()
-                .filter_map(|t| index.get(t))
-                .flatten()
-                .copied()
-                .collect();
-            partners.sort_unstable();
-            partners.dedup();
-            for g in partners {
-                let o = gone[g];
-                let od = self.old.def(o);
-                if !self.same_kind(o, n) {
-                    continue;
-                }
-                let floor = od.skeleton == nd.skeleton;
-                let (a, b) = (&old_shingles[g], &new_shingles[c]);
-                if !floor && bound(a.len(), b.len()) < SIMILARITY_THRESHOLD {
-                    continue;
-                }
-                let score = similarity(a, b);
-                // A pair of a group at the floor is linked from the group.
-                if floor && score <= SKELETON_FLOOR {
-                    continue;
-                }
-                if score >= SIMILARITY_THRESHOLD {
-                    best.push(Scored {
-                        score,
-                        key: self.order_key(o, n),
-                        o,
-                        n,
-                    });
-                }
+    /// Scores new definition `n`, shingles `b`, against its `partners` (indexes into
+    /// `gone`) into `best`, each pair that can reach the threshold and is not linked
+    /// from its group at the floor.
+    fn score_partners(
+        &self,
+        n: At,
+        b: &[u64],
+        partners: &[usize],
+        gone: &[At],
+        old_shingles: &[Vec<u64>],
+        best: &mut Best,
+    ) {
+        let nd = self.new.def(n);
+        for &g in partners {
+            let o = gone[g];
+            let od = self.old.def(o);
+            if !self.same_kind(o, n) {
+                continue;
+            }
+            let floor = od.skeleton == nd.skeleton;
+            let a = &old_shingles[g];
+            if !floor && bound(a.len(), b.len()) < SIMILARITY_THRESHOLD {
+                continue;
+            }
+            let score = similarity(a, b);
+            // A pair of a group at the floor is linked from the group.
+            if floor && score <= SKELETON_FLOOR {
+                continue;
+            }
+            if score >= SIMILARITY_THRESHOLD {
+                best.push(Scored {
+                    score,
+                    key: self.order_key(o, n),
+                    o,
+                    n,
+                });
             }
         }
-        Ok(groups)
     }
 
     /// Containers with members, by their direct members, not their own text: the
@@ -547,6 +573,29 @@ fn overlap(ours: &[Member], theirs: &[Member]) -> (f64, u64) {
         u => shared as f64 / u as f64,
     };
     (score, size)
+}
+
+/// How many times each token occurs, on either side.
+fn frequency(old_tokens: &[Vec<Token>], new_tokens: &[Vec<Token>]) -> BTreeMap<Token, u32> {
+    let mut frequency: BTreeMap<Token, u32> = BTreeMap::new();
+    for t in old_tokens.iter().chain(new_tokens).flatten() {
+        *frequency.entry(*t).or_default() += 1;
+    }
+    frequency
+}
+
+/// The old definitions, as indexes into `old_tokens`, by each token of their prefix.
+fn prefix_index(
+    old_tokens: &[Vec<Token>],
+    prefix: &impl Fn(&[Token]) -> Vec<Token>,
+) -> BTreeMap<Token, Vec<usize>> {
+    let mut index: BTreeMap<Token, Vec<usize>> = BTreeMap::new();
+    for (g, ts) in old_tokens.iter().enumerate() {
+        for t in prefix(ts) {
+            index.entry(t).or_default().push(g);
+        }
+    }
+    index
 }
 
 /// Each shingle with the number of times it occurred before it in the sorted list.

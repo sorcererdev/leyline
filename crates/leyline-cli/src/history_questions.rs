@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use sorcerer_leyline_history::{
-    CommitId, DefAt, SemanticDiff, defs_at, events_at, language_files, semantic_diff,
+    CommitId, DefAt, LanguageFiles, SemanticDiff, defs_at, events_at, language_files, semantic_diff,
 };
 use sorcerer_leyline_lang::{address, for_path};
 use sorcerer_leyline_store::{Event, EventKind, LineageId, Oid, SqliteStore};
@@ -245,14 +245,7 @@ pub(crate) fn changed_between(
     b: &str,
     path: Option<&str>,
 ) -> Result<Changed, Failure> {
-    Env::refuse_worktree(a)?;
-    // The root is as no path.
-    let under = path
-        .map(|p| repo_path(env, p))
-        .transpose()?
-        .filter(|u| !u.is_empty());
-    let from = env.resolve(a)?;
-    let to = env.resolve(b)?;
+    let (under, from, to) = revisions_under(env, a, b, path)?;
     let env = &*env;
     let mut store = env.open_store()?;
     index_revs(env, &mut store, &[from.clone(), to.clone()])?;
@@ -261,22 +254,8 @@ pub(crate) fn changed_between(
         language_files(&env.repo, &from, &env.options)?,
         language_files(&env.repo, &to, &env.options)?,
     );
-    if let (Some(path), Some(_)) = (path, &under)
-        && !files_a
-            .files
-            .iter()
-            .chain(&files_b.files)
-            .any(|(f, _)| inside(&f.path))
-    {
-        return Err(Failure {
-            code: 2,
-            message: format!(
-                "leyline: no file read at {} or {} matches {}",
-                clean(a),
-                clean(b),
-                clean(path)
-            ),
-        });
+    if let (Some(path), Some(_)) = (path, &under) {
+        refuse_a_path_that_reads_nothing(a, b, path, &inside, &files_a, &files_b)?;
     }
     let unread: BTreeSet<&String> = files_a
         .unread
@@ -298,44 +277,14 @@ pub(crate) fn changed_between(
         defs_at(&env.repo, &store, &to, &env.options)?,
     );
     let (first, second) = (by_address(&defs_a), by_address(&defs_b));
-    // A definition is under the path when its address at either revision is.
-    let mut items: Vec<ChangedItem> = Vec::new();
-    for i in changed_items(&d, &first, &second)? {
-        let (here, _) = match i.change {
-            "removed" => def_at(&i.address, &first, &second)?,
-            _ => def_at(&i.address, &second, &first)?,
-        };
-        let was = match &i.from {
-            Some(from) => Some(def_at(from, &first, &second)?.0),
-            None => None,
-        };
-        if inside(here) || was.is_some_and(inside) {
-            items.push(i);
-        }
-    }
-    // Stable: two items of one address stay in the order of the lists.
-    items.sort_by(|x, y| x.address.cmp(&y.address));
+    let items = items_under_the_path(&d, &first, &second, &inside)?;
 
     // The path from the root, never as typed.
     let target = match &under {
         Some(under) => format!("{under} {a}..{b}"),
         None => format!("{a}..{b}"),
     };
-    let mut body = String::new();
-    for i in &items {
-        let mut line = format!("{}  {}", i.change, i.address);
-        if i.kind == "module" {
-            line.push_str(" (module)");
-        }
-        if let Some(from) = &i.from {
-            line.push_str(&format!(" (was {from})"));
-        }
-        line.push_str(&guess_suffix(i.guess));
-        body.push_str(&format!("{}\n", clean(&line)));
-    }
-    if items.is_empty() {
-        body.push_str("-\n");
-    }
+    let body = changed_lines(&items);
     let answer = answer::<_, Item>(
         env,
         "changed",
@@ -360,6 +309,101 @@ pub(crate) fn changed_between(
         answer,
         body,
     })
+}
+
+/// Refuses a revision that is the working folder, and finds the path under which to look
+/// (the root is as no path) and the two commits.
+fn revisions_under(
+    env: &mut Env,
+    a: &str,
+    b: &str,
+    path: Option<&str>,
+) -> Result<(Option<String>, CommitId, CommitId), Failure> {
+    Env::refuse_worktree(a)?;
+    // The root is as no path.
+    let under = path
+        .map(|p| repo_path(env, p))
+        .transpose()?
+        .filter(|u| !u.is_empty());
+    let from = env.resolve(a)?;
+    let to = env.resolve(b)?;
+    Ok((under, from, to))
+}
+
+/// Fails (status 2) when no file read at either revision is inside the path.
+fn refuse_a_path_that_reads_nothing(
+    a: &str,
+    b: &str,
+    path: &str,
+    inside: &impl Fn(&str) -> bool,
+    files_a: &LanguageFiles,
+    files_b: &LanguageFiles,
+) -> Result<(), Failure> {
+    if !files_a
+        .files
+        .iter()
+        .chain(&files_b.files)
+        .any(|(f, _)| inside(&f.path))
+    {
+        return Err(Failure {
+            code: 2,
+            message: format!(
+                "leyline: no file read at {} or {} matches {}",
+                clean(a),
+                clean(b),
+                clean(path)
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// The diff's items whose address, at either revision, is inside the path, sorted by
+/// address.
+fn items_under_the_path(
+    d: &SemanticDiff,
+    first: &BTreeMap<String, (&str, &str)>,
+    second: &BTreeMap<String, (&str, &str)>,
+    inside: &impl Fn(&str) -> bool,
+) -> Result<Vec<ChangedItem>, Failure> {
+    // A definition is under the path when its address at either revision is.
+    let mut items: Vec<ChangedItem> = Vec::new();
+    for i in changed_items(d, first, second)? {
+        let (here, _) = match i.change {
+            "removed" => def_at(&i.address, first, second)?,
+            _ => def_at(&i.address, second, first)?,
+        };
+        let was = match &i.from {
+            Some(from) => Some(def_at(from, first, second)?.0),
+            None => None,
+        };
+        if inside(here) || was.is_some_and(inside) {
+            items.push(i);
+        }
+    }
+    // Stable: two items of one address stay in the order of the lists.
+    items.sort_by(|x, y| x.address.cmp(&y.address));
+    Ok(items)
+}
+
+/// The text lines of `changed`, one for each item, or `-` for none.
+fn changed_lines(items: &[ChangedItem]) -> String {
+    let mut body = String::new();
+    for i in items {
+        let mut line = format!("{}  {}", i.change, i.address);
+        if i.kind == "module" {
+            line.push_str(" (module)");
+        }
+        if let Some(from) = &i.from {
+            line.push_str(&format!(" (was {from})"));
+        }
+        line.push_str(&guess_suffix(i.guess));
+        body.push_str(&format!("{}\n", clean(&line)));
+    }
+    if items.is_empty() {
+        body.push_str("-\n");
+    }
+    body
 }
 
 /// `leyline changed A B [PATH]`.

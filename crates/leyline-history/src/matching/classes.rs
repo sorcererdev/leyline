@@ -116,202 +116,301 @@ pub(super) fn link_by_class<B: Ord + Clone>(
     if sources.is_empty() || targets.is_empty() {
         return;
     }
-    let depth = |n: &Node| if by_depth { n.depth } else { 0 };
-    let mut buckets: BTreeMap<B, u32> = BTreeMap::new();
-    let mut names = Interner::default();
-    let mut paths = Interner::default();
-    let mut index: BTreeMap<IndexKey, BTreeSet<At>> = BTreeMap::new();
-    let mut target_depths: BTreeSet<u32> = BTreeSet::new();
-    let mut deepest = 0;
-    let mut node_of: BTreeMap<At, usize> = BTreeMap::new();
-    for (j, (t, _)) in targets.iter().enumerate() {
-        node_of.entry(t.at).or_insert(j);
-    }
-    for (t, bs) in targets {
-        let d = depth(t);
-        target_depths.insert(d);
-        let pre = prefixes(&t.path);
-        deepest = deepest.max(pre.len());
-        let (bare, full) = (names.id(&t.bare), names.id(&t.full));
-        let pre: Vec<u32> = pre.iter().map(|p| paths.id(p)).collect();
-        let whole = pre[pre.len() - 1];
-        for b in bs {
-            let next = u32::try_from(buckets.len()).unwrap_or(ANY);
-            let b = *buckets.entry(b.clone()).or_insert(next);
-            let mut put = |variant, name, prefix| {
-                index
-                    .entry((b, d, variant, name, prefix))
-                    .or_default()
-                    .insert(t.at);
-            };
-            put(ALL_NAME, bare, whole);
-            put(ALL_ANY, ANY, whole);
-            for &p in &pre {
-                put(FULL_ALL, full, p);
-                if t.tiny {
-                    put(FULL_TINY, full, p);
-                } else {
-                    put(BIG_NAME, bare, p);
-                    put(BIG_ANY, ANY, p);
-                }
-            }
-        }
-    }
-    // Sources in order, each with what its queries need.
-    struct Source {
-        i: usize,
-        depth: u32,
-        buckets: Vec<u32>,
-        bare: Option<u32>,
-        full: Option<u32>,
-        prefixes: Vec<Option<u32>>,
-        extras: Vec<usize>,
-    }
-    let mut extra_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for &(s, t) in extras {
-        if s < sources.len() && t < targets.len() {
-            extra_of.entry(s).or_default().push(t);
-        }
-    }
-    let mut order: Vec<usize> = (0..sources.len()).collect();
-    order.sort_by_key(|&i| sources[i].0.at);
-    let mut list: Vec<Source> = Vec::new();
-    for i in order {
-        let (o, bs) = &sources[i];
-        let pre = prefixes(&o.path);
-        deepest = deepest.max(pre.len());
-        let ids: Vec<u32> = bs.iter().filter_map(|b| buckets.get(b).copied()).collect();
-        let extras = extra_of.remove(&i).unwrap_or_default();
-        if ids.is_empty() && extras.is_empty() {
-            continue;
-        }
-        list.push(Source {
-            i,
-            depth: depth(o),
-            buckets: ids,
-            bare: names.get(&o.bare),
-            full: names.get(&o.full),
-            prefixes: pre.iter().map(|p| paths.get(p)).collect(),
-            extras,
-        });
-    }
-    let source_depths: BTreeSet<u32> = list.iter().map(|s| s.depth).collect();
-    let mut levels: BTreeSet<u32> = BTreeSet::new();
-    for &a in &source_depths {
-        for &b in &target_depths {
-            levels.insert(a.saturating_add(b));
-        }
-    }
-    let mut classes: Vec<(bool, Option<usize>)> = Vec::new();
-    for same_name in [true, false] {
-        classes.push((same_name, None));
-        for c in (0..deepest).rev() {
-            classes.push((same_name, Some(c)));
-        }
-    }
+    let mut ix = TargetIndex::build(targets, by_depth);
+    // Gathering the sources also raises `ix.deepest`, so `class_order` comes after it.
+    let list = ix.sources(sources, extras);
+    let levels = levels(&list, &ix.depths);
+    let classes = class_order(ix.deepest);
     for level in levels {
         let here: Vec<&Source> = list
             .iter()
             .filter(|s| {
                 level
                     .checked_sub(s.depth)
-                    .is_some_and(|dt| target_depths.contains(&dt))
+                    .is_some_and(|dt| ix.depths.contains(&dt))
             })
             .collect();
-        for &(same_name, common_len) in &classes {
+        for &visit in &classes {
             for s in &here {
                 let o = &sources[s.i].0;
                 if !linker.old_free(o.at) {
                     continue;
                 }
                 let dt = level - s.depth;
-                // The index sets that hold this class's candidates.
-                let mut keys: Vec<(u8, Option<u32>, Option<u32>)> = Vec::new();
-                match common_len {
-                    None => {
-                        let whole = s.prefixes.last().copied().flatten();
-                        if same_name {
-                            keys.push((ALL_NAME, s.bare, whole));
-                        } else {
-                            keys.push((ALL_ANY, Some(ANY), whole));
-                        }
-                    }
-                    Some(c) if c < s.prefixes.len() => {
-                        let p = s.prefixes[c];
-                        // A tiny end needs the same full name.
-                        if o.tiny {
-                            keys.push((FULL_ALL, s.full, p));
-                        } else {
-                            if same_name {
-                                keys.push((BIG_NAME, s.bare, p));
-                            } else {
-                                keys.push((BIG_ANY, Some(ANY), p));
-                            }
-                            keys.push((FULL_TINY, s.full, p));
-                        }
-                    }
-                    Some(_) => {}
-                }
-                let want: Class = match common_len {
-                    None => (!same_name, false, Reverse(common(&o.path, &o.path))),
-                    Some(c) => (!same_name, true, Reverse(c)),
-                };
-                let fits = |n: &Node| {
-                    let k = class(o, n);
-                    let same = match common_len {
-                        None => (k.0, k.1) == (want.0, want.1),
-                        Some(_) => k == want,
-                    };
-                    same && allowed(o, n)
-                };
-                let mut best: Option<At> = None;
-                for &b in &s.buckets {
-                    for &(variant, name, prefix) in &keys {
-                        let (Some(name), Some(prefix)) = (name, prefix) else {
-                            continue;
-                        };
-                        let Some(set) = index.get_mut(&(b, dt, variant, name, prefix)) else {
-                            continue;
-                        };
-                        // Taken entries never become free again: drop them as met.
-                        while let Some(&n) = set.first() {
-                            *work += 1;
-                            if linker.new_free(n) {
-                                break;
-                            }
-                            set.pop_first();
-                        }
-                        // The first is of this class but in odd cases (a name with an
-                        // ordinal, say); look on for one that is.
-                        for &n in set.iter() {
-                            *work += 1;
-                            if best.is_some_and(|b| b <= n) {
-                                break;
-                            }
-                            let node = node_of.get(&n).map(|&j| &targets[j].0);
-                            if linker.new_free(n) && node.is_some_and(fits) {
-                                best = Some(n);
-                                break;
-                            }
-                        }
-                    }
-                }
-                for &t in &s.extras {
-                    *work += 1;
-                    let n = &targets[t].0;
-                    if depth(n) == dt
-                        && fits(n)
-                        && linker.new_free(n.at)
-                        && best.is_none_or(|b| n.at < b)
-                    {
-                        best = Some(n.at);
-                    }
-                }
-                if let Some(n) = best {
+                if let Some(n) = ix.best(s, o, dt, visit, linker, work) {
                     linker.link(o.at, n);
                 }
             }
         }
+    }
+}
+
+/// The new definitions indexed by bucket, depth, name and leading path, with what a
+/// query against the index needs.
+struct TargetIndex<'a, B> {
+    targets: &'a [(Node, Vec<B>)],
+    by_depth: bool,
+    buckets: BTreeMap<B, u32>,
+    names: Interner,
+    paths: Interner,
+    index: BTreeMap<IndexKey, BTreeSet<At>>,
+    /// The depths of the targets.
+    depths: BTreeSet<u32>,
+    /// The most leading paths a path of either side has.
+    deepest: usize,
+    /// Each target's place in `targets`, by its address.
+    node_of: BTreeMap<At, usize>,
+}
+
+/// A source in order, with what its queries need.
+struct Source {
+    i: usize,
+    depth: u32,
+    buckets: Vec<u32>,
+    bare: Option<u32>,
+    full: Option<u32>,
+    prefixes: Vec<Option<u32>>,
+    extras: Vec<usize>,
+}
+
+/// An index set a query looks in: the variant, the name and the leading path.
+type Query = (u8, Option<u32>, Option<u32>);
+
+/// A class as linking visits it: the same name or not, and the length of the common
+/// leading path (none: the whole path).
+type Visit = (bool, Option<usize>);
+
+/// The depth sums at which a source can meet a target.
+fn levels(list: &[Source], target_depths: &BTreeSet<u32>) -> BTreeSet<u32> {
+    let source_depths: BTreeSet<u32> = list.iter().map(|s| s.depth).collect();
+    let mut levels: BTreeSet<u32> = BTreeSet::new();
+    for &a in &source_depths {
+        for &b in target_depths {
+            levels.insert(a.saturating_add(b));
+        }
+    }
+    levels
+}
+
+/// The classes in the order they are linked in.
+fn class_order(deepest: usize) -> Vec<Visit> {
+    let mut classes: Vec<Visit> = Vec::new();
+    for same_name in [true, false] {
+        classes.push((same_name, None));
+        for c in (0..deepest).rev() {
+            classes.push((same_name, Some(c)));
+        }
+    }
+    classes
+}
+
+/// The index sets that hold a class's candidates for source `s`, old definition `o`.
+fn queries(s: &Source, o: &Node, same_name: bool, common_len: Option<usize>) -> Vec<Query> {
+    let mut keys: Vec<Query> = Vec::new();
+    match common_len {
+        None => {
+            let whole = s.prefixes.last().copied().flatten();
+            if same_name {
+                keys.push((ALL_NAME, s.bare, whole));
+            } else {
+                keys.push((ALL_ANY, Some(ANY), whole));
+            }
+        }
+        Some(c) if c < s.prefixes.len() => {
+            let p = s.prefixes[c];
+            // A tiny end needs the same full name.
+            if o.tiny {
+                keys.push((FULL_ALL, s.full, p));
+            } else {
+                if same_name {
+                    keys.push((BIG_NAME, s.bare, p));
+                } else {
+                    keys.push((BIG_ANY, Some(ANY), p));
+                }
+                keys.push((FULL_TINY, s.full, p));
+            }
+        }
+        Some(_) => {}
+    }
+    keys
+}
+
+impl<'a, B: Ord + Clone> TargetIndex<'a, B> {
+    /// Indexes every target in each of its buckets.
+    fn build(targets: &'a [(Node, Vec<B>)], by_depth: bool) -> Self {
+        let mut ix = TargetIndex {
+            targets,
+            by_depth,
+            buckets: BTreeMap::new(),
+            names: Interner::default(),
+            paths: Interner::default(),
+            index: BTreeMap::new(),
+            depths: BTreeSet::new(),
+            deepest: 0,
+            node_of: BTreeMap::new(),
+        };
+        for (j, (t, _)) in targets.iter().enumerate() {
+            ix.node_of.entry(t.at).or_insert(j);
+        }
+        for (t, bs) in targets {
+            let d = ix.depth(t);
+            ix.depths.insert(d);
+            let pre = prefixes(&t.path);
+            ix.deepest = ix.deepest.max(pre.len());
+            let (bare, full) = (ix.names.id(&t.bare), ix.names.id(&t.full));
+            let pre: Vec<u32> = pre.iter().map(|p| ix.paths.id(p)).collect();
+            let whole = pre[pre.len() - 1];
+            for b in bs {
+                let next = u32::try_from(ix.buckets.len()).unwrap_or(ANY);
+                let b = *ix.buckets.entry(b.clone()).or_insert(next);
+                let mut put = |variant, name, prefix| {
+                    ix.index
+                        .entry((b, d, variant, name, prefix))
+                        .or_default()
+                        .insert(t.at);
+                };
+                put(ALL_NAME, bare, whole);
+                put(ALL_ANY, ANY, whole);
+                for &p in &pre {
+                    put(FULL_ALL, full, p);
+                    if t.tiny {
+                        put(FULL_TINY, full, p);
+                    } else {
+                        put(BIG_NAME, bare, p);
+                        put(BIG_ANY, ANY, p);
+                    }
+                }
+            }
+        }
+        ix
+    }
+
+    /// A definition's depth when depth counts, else 0.
+    fn depth(&self, n: &Node) -> u32 {
+        if self.by_depth { n.depth } else { 0 }
+    }
+
+    /// The sources in address order, each with what its queries need, leaving out those
+    /// that share no bucket with a target and have no extra.
+    fn sources(&mut self, sources: &[(Node, Vec<B>)], extras: &[(usize, usize)]) -> Vec<Source> {
+        let mut extra_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &(s, t) in extras {
+            if s < sources.len() && t < self.targets.len() {
+                extra_of.entry(s).or_default().push(t);
+            }
+        }
+        let mut order: Vec<usize> = (0..sources.len()).collect();
+        order.sort_by_key(|&i| sources[i].0.at);
+        let mut list: Vec<Source> = Vec::new();
+        for i in order {
+            let (o, bs) = &sources[i];
+            let pre = prefixes(&o.path);
+            self.deepest = self.deepest.max(pre.len());
+            let ids: Vec<u32> = bs
+                .iter()
+                .filter_map(|b| self.buckets.get(b).copied())
+                .collect();
+            let extras = extra_of.remove(&i).unwrap_or_default();
+            if ids.is_empty() && extras.is_empty() {
+                continue;
+            }
+            list.push(Source {
+                i,
+                depth: self.depth(o),
+                buckets: ids,
+                bare: self.names.get(&o.bare),
+                full: self.names.get(&o.full),
+                prefixes: pre.iter().map(|p| self.paths.get(p)).collect(),
+                extras,
+            });
+        }
+        list
+    }
+
+    /// The first free target of the class `visit` for source `s`, old definition `o`, at
+    /// target depth `dt`: from the index, or one of its extras before it.
+    fn best(
+        &mut self,
+        s: &Source,
+        o: &Node,
+        dt: u32,
+        (same_name, common_len): Visit,
+        linker: &dyn Linker,
+        work: &mut u64,
+    ) -> Option<At> {
+        // The index sets that hold this class's candidates.
+        let keys = queries(s, o, same_name, common_len);
+        let want: Class = match common_len {
+            None => (!same_name, false, Reverse(common(&o.path, &o.path))),
+            Some(c) => (!same_name, true, Reverse(c)),
+        };
+        let fits = |n: &Node| {
+            let k = class(o, n);
+            let same = match common_len {
+                None => (k.0, k.1) == (want.0, want.1),
+                Some(_) => k == want,
+            };
+            same && allowed(o, n)
+        };
+        let mut best = self.first_in_index(&s.buckets, dt, &keys, &fits, linker, work);
+        for &t in &s.extras {
+            *work += 1;
+            let n = &self.targets[t].0;
+            if self.depth(n) == dt
+                && fits(n)
+                && linker.new_free(n.at)
+                && best.is_none_or(|b| n.at < b)
+            {
+                best = Some(n.at);
+            }
+        }
+        best
+    }
+
+    /// The first free target that `fits` in the index sets `keys` of each of `buckets`
+    /// at target depth `dt`, dropping the taken ones met at the front of a set.
+    fn first_in_index(
+        &mut self,
+        buckets: &[u32],
+        dt: u32,
+        keys: &[Query],
+        fits: &impl Fn(&Node) -> bool,
+        linker: &dyn Linker,
+        work: &mut u64,
+    ) -> Option<At> {
+        let mut best: Option<At> = None;
+        for &b in buckets {
+            for &(variant, name, prefix) in keys {
+                let (Some(name), Some(prefix)) = (name, prefix) else {
+                    continue;
+                };
+                let Some(set) = self.index.get_mut(&(b, dt, variant, name, prefix)) else {
+                    continue;
+                };
+                // Taken entries never become free again: drop them as met.
+                while let Some(&n) = set.first() {
+                    *work += 1;
+                    if linker.new_free(n) {
+                        break;
+                    }
+                    set.pop_first();
+                }
+                // The first is of this class but in odd cases (a name with an
+                // ordinal, say); look on for one that is.
+                for &n in set.iter() {
+                    *work += 1;
+                    if best.is_some_and(|b| b <= n) {
+                        break;
+                    }
+                    let node = self.node_of.get(&n).map(|&j| &self.targets[j].0);
+                    if linker.new_free(n) && node.is_some_and(fits) {
+                        best = Some(n);
+                        break;
+                    }
+                }
+            }
+        }
+        best
     }
 }
 

@@ -166,20 +166,7 @@ pub(crate) fn extract<'t>(
     let ancestry = Ancestry::new(config, root, meter)?;
     let candidates = candidates(lang, source, tree, &ancestry, meter.budget())?;
 
-    let mut defs = vec![Definition {
-        name: String::new(),
-        kind: "module".to_string(),
-        parent: None,
-        start_byte: 0,
-        end_byte: to_u32(source.len()),
-        start_line: 1,
-        end_line: line_count(source),
-        partial: root.has_error(),
-        shape: Hash([0; 32]),
-        skeleton: Hash([0; 32]),
-        tree: Hash([0; 32]),
-        size: 0,
-    }];
+    let mut defs = vec![module_definition(source, root)];
     let mut nodes = vec![DefNodes {
         nodes: vec![root],
         names: Vec::new(),
@@ -244,31 +231,10 @@ pub(crate) fn extract<'t>(
 
         let count = seen.entry((parent, c.name.clone())).or_insert(0);
         *count += 1;
-        let parent_name = &defs[parent as usize].name;
-        let mut name = if parent_name.is_empty() {
-            c.name.clone()
-        } else {
-            format!("{parent_name}.{}", c.name)
-        };
-        if *count > 1 {
-            name = format!("{name}#{count}");
-        }
+        let name = qualified_name(&defs[parent as usize].name, &c.name, *count);
 
         let index = to_u32(defs.len());
-        defs.push(Definition {
-            name,
-            kind: c.kind,
-            parent: Some(parent),
-            start_byte: to_u32(c.node.start_byte()),
-            end_byte: to_u32(c.node.end_byte()),
-            start_line: to_u32(c.node.start_position().row + 1),
-            end_line: end_line(c.node),
-            partial: c.node.has_error(),
-            shape: Hash([0; 32]),
-            skeleton: Hash([0; 32]),
-            tree: Hash([0; 32]),
-            size: 0,
-        });
+        defs.push(found_definition(name, c.kind, parent, c.node));
         nodes.push(DefNodes {
             nodes: vec![c.node],
             names: c.names,
@@ -297,6 +263,57 @@ pub(crate) fn extract<'t>(
         },
         nodes,
     })
+}
+
+/// The definition of the module: the whole file, with its hashes still to be set.
+fn module_definition(source: &[u8], root: Node<'_>) -> Definition {
+    Definition {
+        name: String::new(),
+        kind: "module".to_string(),
+        parent: None,
+        start_byte: 0,
+        end_byte: to_u32(source.len()),
+        start_line: 1,
+        end_line: line_count(source),
+        partial: root.has_error(),
+        shape: Hash([0; 32]),
+        skeleton: Hash([0; 32]),
+        tree: Hash([0; 32]),
+        size: 0,
+    }
+}
+
+/// The name of a definition inside `parent_name`, numbered if it is the `count`th
+/// sibling of that name.
+fn qualified_name(parent_name: &str, own: &str, count: u32) -> String {
+    let mut name = if parent_name.is_empty() {
+        own.to_string()
+    } else {
+        format!("{parent_name}.{own}")
+    };
+    if count > 1 {
+        name = format!("{name}#{count}");
+    }
+    name
+}
+
+/// The definition `name` of `kind` at `node`, inside `parent`, with its hashes still to
+/// be set.
+fn found_definition(name: String, kind: String, parent: u32, node: Node<'_>) -> Definition {
+    Definition {
+        name,
+        kind,
+        parent: Some(parent),
+        start_byte: to_u32(node.start_byte()),
+        end_byte: to_u32(node.end_byte()),
+        start_line: to_u32(node.start_position().row + 1),
+        end_line: end_line(node),
+        partial: node.has_error(),
+        shape: Hash([0; 32]),
+        skeleton: Hash([0; 32]),
+        tree: Hash([0; 32]),
+        size: 0,
+    }
 }
 
 /// No node: the marker for an absent parent or sibling in a [`Record`].

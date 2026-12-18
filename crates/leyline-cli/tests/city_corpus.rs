@@ -227,6 +227,19 @@ fn check_changes_are_carried(corpus: &str, description: &Value, answer: &Value) 
 /// the answer alone: this is the test's own statement of the wording.
 fn expected_sentences(answer: &[Value], files: u64, not_read: u64) -> Vec<String> {
     let mut out = Vec::new();
+    push_not_read_sentence(&mut out, not_read);
+    if answer.is_empty() {
+        out.push("Nothing differs in the code.".to_string());
+        return out;
+    }
+    push_total_sentence(&mut out, answer, files);
+    push_change_clauses(&mut out, answer);
+    push_folders_sentence(&mut out, answer);
+    out
+}
+
+// The sentence about files that could not be read, when there are any.
+fn push_not_read_sentence(out: &mut Vec<String>, not_read: u64) {
     if not_read == 1 {
         out.push("1 file could not be read, so what changed in it is not shown.".to_string());
     } else if not_read > 1 {
@@ -234,41 +247,25 @@ fn expected_sentences(answer: &[Value], files: u64, not_read: u64) -> Vec<String
             "{not_read} files could not be read, so what changed in them is not shown."
         ));
     }
-    if answer.is_empty() {
-        out.push("Nothing differs in the code.".to_string());
-        return out;
-    }
-    let of = |kinds: &[&str]| -> usize {
-        answer
-            .iter()
-            .filter(|i| kinds.contains(&i["change"].as_str().unwrap()))
-            .count()
-    };
-    let clauses = |parts: &[(usize, &str, &str)]| -> Option<String> {
-        let parts: Vec<String> = parts
-            .iter()
-            .filter(|(n, _, _)| *n > 0)
-            .map(|(n, many, one)| {
-                if *n == 1 {
-                    format!("1 {one}")
-                } else {
-                    format!("{n} {many}")
-                }
-            })
-            .collect();
-        match parts.split_last() {
-            None => None,
-            Some((last, [])) => Some(format!("{last}.")),
-            Some((last, first)) => Some(format!("{} and {last}.", first.join(", "))),
-        }
-    };
+}
 
-    // The file of an item is what stands before the first colon of its address.
-    let file_of = |item: &Value| -> String {
-        let address = item["address"].as_str().unwrap();
-        address.split(':').next().unwrap().to_string()
-    };
-    let touched: BTreeSet<String> = answer.iter().map(file_of).collect();
+// How many items of the answer have one of these kinds of change.
+fn count_of_kinds(answer: &[Value], kinds: &[&str]) -> usize {
+    answer
+        .iter()
+        .filter(|i| kinds.contains(&i["change"].as_str().unwrap()))
+        .count()
+}
+
+// The file of an item is what stands before the first colon of its address.
+fn file_of_item(item: &Value) -> String {
+    let address = item["address"].as_str().unwrap();
+    address.split(':').next().unwrap().to_string()
+}
+
+// How many definitions differ, and in how many of the files.
+fn push_total_sentence(out: &mut Vec<String>, answer: &[Value], files: u64) {
+    let touched: BTreeSet<String> = answer.iter().map(file_of_item).collect();
     let total = answer.len();
     out.push(if total == 1 {
         format!(
@@ -281,7 +278,32 @@ fn expected_sentences(answer: &[Value], files: u64, not_read: u64) -> Vec<String
             touched.len()
         )
     });
-    out.extend(clauses(&[
+}
+
+// Joins the non-empty counts as "a, b and c." with each in its singular or plural wording.
+fn clause_sentence(parts: &[(usize, &str, &str)]) -> Option<String> {
+    let parts: Vec<String> = parts
+        .iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, many, one)| {
+            if *n == 1 {
+                format!("1 {one}")
+            } else {
+                format!("{n} {many}")
+            }
+        })
+        .collect();
+    match parts.split_last() {
+        None => None,
+        Some((last, [])) => Some(format!("{last}.")),
+        Some((last, first)) => Some(format!("{} and {last}.", first.join(", "))),
+    }
+}
+
+// The two sentences that count the kinds of change.
+fn push_change_clauses(out: &mut Vec<String>, answer: &[Value]) {
+    let of = |kinds: &[&str]| -> usize { count_of_kinds(answer, kinds) };
+    out.extend(clause_sentence(&[
         (of(&["added"]), "were added", "was added"),
         (of(&["removed"]), "were removed", "was removed"),
         (
@@ -290,7 +312,7 @@ fn expected_sentences(answer: &[Value], files: u64, not_read: u64) -> Vec<String
             "was changed",
         ),
     ]));
-    out.extend(clauses(&[
+    out.extend(clause_sentence(&[
         (
             of(&["moved"]),
             "were moved or renamed with nothing else changed",
@@ -307,10 +329,14 @@ fn expected_sentences(answer: &[Value], files: u64, not_read: u64) -> Vec<String
             "had its parts put in another order",
         ),
     ]));
+}
+
+// The sentence that names the folders with the most items, if there are any.
+fn push_folders_sentence(out: &mut Vec<String>, answer: &[Value]) {
     // The folders by the number of items in them, most first, ties in path order.
     let mut by_folder: BTreeMap<String, usize> = BTreeMap::new();
     for item in answer {
-        let file = file_of(item);
+        let file = file_of_item(item);
         let folder = file.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
         *by_folder.entry(folder).or_default() += 1;
     }
@@ -347,7 +373,6 @@ fn expected_sentences(answer: &[Value], files: u64, not_read: u64) -> Vec<String
             named(three)
         )),
     }
-    out
 }
 
 /// The map of one range of one corpus against `changed`, and its determinism.

@@ -28,13 +28,14 @@ use sorcerer_leyline_lang::{
 use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, language_half, language_positions, needed,
 };
-use crate::question::{Asked, find_with, no_indexer_failure, tables};
+use crate::question::{Asked, Tables, find_with, no_indexer_failure, tables};
 use crate::render::{clean, json};
 use crate::show::not_one;
 use crate::{Env, Failure};
 use check::{Check, CheckFailure, ReadBack};
 use edits::{Edit, Refusal, Tree};
 use lists::Sources;
+use report::Report;
 
 /// The revision a rename reads.
 const HEAD: &str = "HEAD";
@@ -75,15 +76,7 @@ pub fn run(
     json_out: bool,
 ) -> Result<(String, u8), Failure> {
     let commit = env.repo.resolve(HEAD)?;
-    let asked = Asked {
-        at: HEAD.to_string(),
-        json: json_out,
-        all: false,
-        remainder: false,
-        fresh: false,
-        indexer_budget: INDEXER_BUDGET,
-    };
-    let tables = tables(env, &commit, HEAD, &asked)?;
+    let tables = head_tables(env, &commit, json_out)?;
     let found = find_with(&tables, target, &|| without_indexer(env, &commit, target))?;
     let places = &tables.tables[found.table];
     let language =
@@ -93,57 +86,16 @@ pub fn run(
     let target_address = without_ordinals(&def.address);
     let target_path = places.files[def.file as usize].path.clone();
 
-    let args = DepsArgs {
-        run: true,
-        budget_seconds: INDEXER_BUDGET,
-        errors_file: false,
-    };
     let mut file = DepsFile::new(env);
-    let deps = had(
-        language,
-        language_half(env, &mut file, &commit, language, &args, None, &[], None)?,
-    )?;
-    let positions = had(
-        language,
-        language_positions(env, &mut file, &commit, language, &args)?,
-    )?;
-    if let Some(n) = positions.not_covered.iter().find(|n| n.path == target_path) {
-        return Err(refused(Refusal::NotCovered {
-            path: n.path.clone(),
-            why: n.why.clone(),
-        }));
-    }
-    if let Some(stub) = stub_beside(env, &commit, config, &target_path)? {
-        return Err(refused(Refusal::Stub {
-            stub,
-            path: target_path,
-        }));
-    }
+    let (deps, positions) = halves(env, &mut file, &commit, language)?;
+    target_file_is_read(env, &commit, config, &positions.not_covered, target_path)?;
 
     let seconds = env.options.file_budget_seconds;
-    let over = |path: &str| Error::OverBudget {
-        path: path.to_string(),
-        seconds,
-    };
-    let sources = deps
-        .files
-        .iter()
-        .map(|(_, blob)| env.repo.read_blob(blob))
-        .collect::<Result<Vec<_>, _>>()?;
-    let parsed = deps
-        .files
-        .iter()
-        .zip(&sources)
-        .map(|((path, _), source)| {
-            parse_file(language, source, Budget::seconds(seconds)).map_err(|_| over(path))
-        })
-        .collect::<Result<Vec<ParsedFile>, _>>()?;
+    let sources = sources_of(env, &deps)?;
+    let parsed = parsed(language, &deps, &sources, seconds)?;
     let tree = Tree::new(language, config, &deps, &parsed, &positions.positions)
-        .map_err(|path| over(&path))?;
-    // Every definition of the graph that shares the target's address.
-    let ids: Vec<u32> = (0..deps.graph.defs.len() as u32)
-        .filter(|&d| without_ordinals(&deps.graph.defs[d as usize].address) == target_address)
-        .collect();
+        .map_err(|path| over_budget(&path, seconds))?;
+    let ids = sharing_the_address(&deps, &target_address);
     let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
     let edits = renamed.edits;
     let folder = Folder::read(&env.repo, &commit, &env.options)?;
@@ -155,75 +107,24 @@ pub fn run(
     } else {
         &renamed.family
     };
-    let head: BTreeMap<String, Vec<u8>> = edits
-        .iter()
-        .map(|e| &e.path)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|path| {
-            let file = deps.files.iter().position(|(p, _)| p == path);
-            let file = file.expect("a file that holds an edit is read");
-            (path.clone(), sources[file].clone())
-        })
-        .collect();
+    let head = head_bytes(&deps, &sources, &edits);
     let edited = check::apply(&head, &edits, &renamed.old, new);
     within_the_limit(&edited)?;
-    let line_of = |path: &str, byte: usize| -> u32 {
-        let bytes = edited.get(path).or_else(|| {
-            let file = deps.files.iter().position(|(p, _)| p == path)?;
-            Some(&sources[file])
-        });
-        match bytes {
-            Some(bytes) => line_at(bytes, byte),
-            None => line_in_tree(env, &commit, path, byte),
-        }
-    };
-    let failed = |failures: Vec<CheckFailure>| Failure {
-        code: 1,
-        message: failures
-            .iter()
-            .map(|f| f.message(&line_of))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    };
-
-    // The read-back first; the indexer runs only when it passes. The time of each check
-    // run goes to stderr, pass or fail, so that the answer of one request is the same
-    // bytes each time.
-    let started = Instant::now();
-    let read = check::read_back(&ReadBack {
-        tree: &tree,
-        edited: &edited,
-        edits: &edits,
-        renamed: members,
-        old: &renamed.old,
-        new,
-        seconds,
-    })?;
-    let read_back = started.elapsed().as_secs_f64();
-    let read_as_changed = match read {
-        Ok(read) => read,
-        Err(failure) => {
-            eprintln!("checks: read back {read_back:.3} s");
-            return Err(failed(vec![failure]));
-        }
-    };
-    let started = Instant::now();
-    let second = second_check(
+    let read_as_changed = checked(
         env,
         &commit,
-        language,
-        &deps,
         &positions,
-        &edited,
-        &edits,
-        &tree,
-        members,
-        (&renamed.old, new),
+        &sources,
+        &ReadBack {
+            tree: &tree,
+            edited: &edited,
+            edits: &edits,
+            renamed: members,
+            old: &renamed.old,
+            new,
+            seconds,
+        },
     )?;
-    let indexed_again = started.elapsed().as_secs_f64();
-    eprintln!("checks: read back {read_back:.3} s, indexed again {indexed_again:.3} s");
-    second.map_err(failed)?;
 
     let lists = lists::lists(&Sources {
         env,
@@ -255,15 +156,200 @@ pub fn run(
         })?;
         answer = answer.written();
     }
+    answer_and_status(&answer, json_out, edits.len())
+}
+
+/// HEAD's tables, read as a question asked at HEAD reads them.
+fn head_tables(env: &Env, commit: &CommitId, json_out: bool) -> Result<Tables, Failure> {
+    let asked = Asked {
+        at: HEAD.to_string(),
+        json: json_out,
+        all: false,
+        remainder: false,
+        fresh: false,
+        indexer_budget: INDEXER_BUDGET,
+    };
+    tables(env, commit, HEAD, &asked)
+}
+
+/// The dependency half and the positions of `language` at HEAD, or why they cannot be had.
+fn halves(
+    env: &Env,
+    file: &mut DepsFile,
+    commit: &CommitId,
+    language: &'static Language,
+) -> Result<(TreeDeps, TreePositions), Failure> {
+    let args = DepsArgs {
+        run: true,
+        budget_seconds: INDEXER_BUDGET,
+        errors_file: false,
+    };
+    let deps = had(
+        language,
+        language_half(env, file, commit, language, &args, None, &[], None)?,
+    )?;
+    let positions = had(
+        language,
+        language_positions(env, file, commit, language, &args)?,
+    )?;
+    Ok((deps, positions))
+}
+
+/// Refuses the rename when the indexer did not read the target's file or a stub is beside it.
+fn target_file_is_read(
+    env: &Env,
+    commit: &CommitId,
+    config: &DepsConfig,
+    not_covered: &[NotCovered],
+    target_path: String,
+) -> Result<(), Failure> {
+    if let Some(n) = not_covered.iter().find(|n| n.path == target_path) {
+        return Err(refused(Refusal::NotCovered {
+            path: n.path.clone(),
+            why: n.why.clone(),
+        }));
+    }
+    if let Some(stub) = stub_beside(env, commit, config, &target_path)? {
+        return Err(refused(Refusal::Stub {
+            stub,
+            path: target_path,
+        }));
+    }
+    Ok(())
+}
+
+/// HEAD's bytes of each file of the dependency half, in its order.
+fn sources_of(env: &Env, deps: &TreeDeps) -> Result<Vec<Vec<u8>>, Failure> {
+    Ok(deps
+        .files
+        .iter()
+        .map(|(_, blob)| env.repo.read_blob(blob))
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Each file of the dependency half parsed from `sources` within the file budget.
+fn parsed<'s>(
+    language: &'static Language,
+    deps: &TreeDeps,
+    sources: &'s [Vec<u8>],
+    seconds: f64,
+) -> Result<Vec<ParsedFile<'s>>, Failure> {
+    Ok(deps
+        .files
+        .iter()
+        .zip(sources)
+        .map(|((path, _), source)| {
+            parse_file(language, source, Budget::seconds(seconds))
+                .map_err(|_| over_budget(path, seconds))
+        })
+        .collect::<Result<Vec<ParsedFile>, _>>()?)
+}
+
+/// The error of the file `path` read past the file budget of `seconds`.
+fn over_budget(path: &str, seconds: f64) -> Error {
+    Error::OverBudget {
+        path: path.to_string(),
+        seconds,
+    }
+}
+
+/// Every definition of the graph that shares the target's address.
+fn sharing_the_address(deps: &TreeDeps, target_address: &str) -> Vec<u32> {
+    (0..deps.graph.defs.len() as u32)
+        .filter(|&d| without_ordinals(&deps.graph.defs[d as usize].address) == target_address)
+        .collect()
+}
+
+/// HEAD's bytes of each file that holds an edit, by path.
+fn head_bytes(deps: &TreeDeps, sources: &[Vec<u8>], edits: &[Edit]) -> BTreeMap<String, Vec<u8>> {
+    edits
+        .iter()
+        .map(|e| &e.path)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|path| {
+            let file = deps.files.iter().position(|(p, _)| p == path);
+            let file = file.expect("a file that holds an edit is read");
+            (path.clone(), sources[file].clone())
+        })
+        .collect()
+}
+
+/// The two checks of the edited bytes: what the read-back reads as changed, or the failure.
+fn checked(
+    env: &Env,
+    commit: &CommitId,
+    positions: &TreePositions,
+    sources: &[Vec<u8>],
+    r: &ReadBack,
+) -> Result<Vec<String>, Failure> {
+    let deps = r.tree.deps;
+    let line_of = |path: &str, byte: usize| -> u32 {
+        let bytes = r.edited.get(path).or_else(|| {
+            let file = deps.files.iter().position(|(p, _)| p == path)?;
+            Some(&sources[file])
+        });
+        match bytes {
+            Some(bytes) => line_at(bytes, byte),
+            None => line_in_tree(env, commit, path, byte),
+        }
+    };
+    let failed = |failures: Vec<CheckFailure>| Failure {
+        code: 1,
+        message: failures
+            .iter()
+            .map(|f| f.message(&line_of))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+
+    // The read-back first; the indexer runs only when it passes. The time of each check
+    // run goes to stderr, pass or fail, so that the answer of one request is the same
+    // bytes each time.
+    let started = Instant::now();
+    let read = check::read_back(r)?;
+    let read_back = started.elapsed().as_secs_f64();
+    let read_as_changed = match read {
+        Ok(read) => read,
+        Err(failure) => {
+            eprintln!("checks: read back {read_back:.3} s");
+            return Err(failed(vec![failure]));
+        }
+    };
+    let started = Instant::now();
+    let second = second_check(
+        env,
+        commit,
+        r.tree.language,
+        deps,
+        positions,
+        r.edited,
+        r.edits,
+        r.tree,
+        r.renamed,
+        (r.old, r.new),
+    )?;
+    let indexed_again = started.elapsed().as_secs_f64();
+    eprintln!("checks: read back {read_back:.3} s, indexed again {indexed_again:.3} s");
+    second.map_err(failed)?;
+    Ok(read_as_changed)
+}
+
+/// The report, in JSON or in text, and the status it gives the rename.
+fn answer_and_status(
+    answer: &Report,
+    json_out: bool,
+    edits: usize,
+) -> Result<(String, u8), Failure> {
     let status = if answer.a_list_is_not_empty() {
         LISTED
     } else {
         SETTLED
     };
     let out = if json_out {
-        json(&answer)?
+        json(answer)?
     } else {
-        report::text(&answer, edits.len())
+        report::text(answer, edits)
     };
     Ok((out, status))
 }

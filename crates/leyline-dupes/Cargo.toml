@@ -3,6 +3,10 @@ name = "sorcerer-leyline-dupes"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 sorcerer-leyline-lang = { path = "../leyline-lang" }

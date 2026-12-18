@@ -3,6 +3,10 @@ name = "sorcerer-leyline-history"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
 
 [features]
 # Lets environment variables replace some constants, for tuning runs only.

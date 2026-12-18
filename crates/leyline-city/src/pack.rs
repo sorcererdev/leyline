@@ -219,6 +219,18 @@ fn plus(base: u32, offset: u32, border: u32) -> u32 {
 
 /// Where every rectangle goes.
 pub(crate) fn place<'a>(b: &'a [Def], nodes: &'a [Node<'a>]) -> Placed {
+    let (kids, blocks) = group_nodes(nodes);
+    let sizer = size_blocks(b, nodes, kids, &blocks);
+    let districts = lay_districts(nodes, &blocks, &sizer);
+    let (at, district_at) = absolute_places(nodes, &sizer, &districts);
+    placed_things(nodes, &sizer.kids, &at, district_at)
+}
+
+/// What the nodes hold, and the nodes that stand in a directory.
+type Groups = (Vec<Vec<usize>>, Vec<usize>);
+
+/// The nodes each node holds and the blocks, each list in the order of its things.
+fn group_nodes(nodes: &[Node]) -> Groups {
     let mut kids: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     let mut blocks: Vec<usize> = Vec::new();
     for (i, node) in nodes.iter().enumerate() {
@@ -231,21 +243,34 @@ pub(crate) fn place<'a>(b: &'a [Def], nodes: &'a [Node<'a>]) -> Placed {
         order(nodes, list, |def| def.own.as_str());
     }
     order(nodes, &mut blocks, file_name);
+    (kids, blocks)
+}
 
+/// The sizes of every block and of what it holds, the blocks laid in their order.
+fn size_blocks<'a>(
+    b: &'a [Def],
+    nodes: &'a [Node<'a>],
+    kids: Vec<Vec<usize>>,
+    blocks: &[usize],
+) -> Sizer<'a> {
     let mut sizer = Sizer {
         nodes,
         kids,
         first: FirstPass::new(b),
         laid: (0..nodes.len()).map(|_| None).collect(),
     };
-    for &block in &blocks {
+    for &block in blocks {
         sizer.lay(block);
     }
+    sizer
+}
 
+/// The size of every district, by path, and what stands in it, deepest directory first.
+fn lay_districts(nodes: &[Node], blocks: &[usize], sizer: &Sizer) -> HashMap<String, Laid<Child>> {
     // The directories: every one on the path of a block, and the root.
     let mut dirs: BTreeSet<String> = BTreeSet::from([String::new()]);
     let mut files: HashMap<&str, Vec<Child>> = HashMap::new();
-    for &block in &blocks {
+    for &block in blocks {
         let mut dir = directory(&nodes[block].def.path);
         files.entry(dir).or_default().push(Child::Block(block));
         while dirs.insert(dir.to_string()) {
@@ -287,8 +312,15 @@ pub(crate) fn place<'a>(b: &'a [Def], nodes: &'a [Node<'a>]) -> Placed {
             },
         );
     }
+    districts
+}
 
-    // Absolute places, from the root down.
+/// Absolute places, from the root down: the rectangle of every node and of every district.
+fn absolute_places(
+    nodes: &[Node],
+    sizer: &Sizer,
+    districts: &HashMap<String, Laid<Child>>,
+) -> (Vec<At>, BTreeMap<String, At>) {
     let mut at: Vec<At> = vec![[0; 4]; nodes.len()];
     let mut district_at: BTreeMap<String, At> = BTreeMap::new();
     let mut pending: Vec<(Child, u32, u32)> = vec![(Child::Dir(String::new()), 0, 0)];
@@ -312,7 +344,16 @@ pub(crate) fn place<'a>(b: &'a [Def], nodes: &'a [Node<'a>]) -> Placed {
             }
         }
     }
+    (at, district_at)
+}
 
+/// The things placed: modules and the rest, each by address with a present one first.
+fn placed_things(
+    nodes: &[Node],
+    kids: &[Vec<usize>],
+    at: &[At],
+    district_at: BTreeMap<String, At>,
+) -> Placed {
     let thing = |i: usize| {
         let node = &nodes[i];
         Thing {
@@ -320,7 +361,7 @@ pub(crate) fn place<'a>(b: &'a [Def], nodes: &'a [Node<'a>]) -> Placed {
             drawn: node.drawn,
             now: node.now.clone(),
             at: at[i],
-            lot: node.def.parent.is_some() && !sizer.kids[i].is_empty(),
+            lot: node.def.parent.is_some() && !kids[i].is_empty(),
             change: node.change.clone(),
             kind: node.def.kind.clone(),
             shape: node.def.shape.clone(),

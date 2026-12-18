@@ -416,29 +416,7 @@ pub fn edited_tree(
     }
     let bytes = match result {
         Ok(bytes) => bytes,
-        Err(failure) => {
-            let RunFailure {
-                why,
-                named,
-                signalled,
-                engine,
-                ..
-            } = failure;
-            let Some(named) = named.filter(|_| !signalled && !engine) else {
-                return Ok(Err(why));
-            };
-            let path = within(&named.path, &spellings);
-            let (files, outside) = if exported.contains(path) {
-                (vec![path.to_string()], false)
-            } else {
-                (vec![outside_name(path)], true)
-            };
-            return Ok(Err(Unavailable::CannotAnalyse {
-                indexer: config.indexer.clone(),
-                files,
-                outside,
-            }));
-        }
+        Err(failure) => return Ok(Err(why_run_failed(failure, &exported, &spellings, config))),
     };
     let index = match read_scip(&bytes) {
         Ok(index) => index,
@@ -473,6 +451,36 @@ pub fn edited_tree(
         positions: entry.positions,
         graph: deps.graph,
     }))
+}
+
+/// Why the run gave no index: its own failure, or the file it could not analyse.
+fn why_run_failed(
+    failure: RunFailure,
+    exported: &BTreeSet<String>,
+    spellings: &[String],
+    config: &DepsConfig,
+) -> Unavailable {
+    let RunFailure {
+        why,
+        named,
+        signalled,
+        engine,
+        ..
+    } = failure;
+    let Some(named) = named.filter(|_| !signalled && !engine) else {
+        return why;
+    };
+    let path = within(&named.path, spellings);
+    let (files, outside) = if exported.contains(path) {
+        (vec![path.to_string()], false)
+    } else {
+        (vec![outside_name(path)], true)
+    };
+    Unavailable::CannotAnalyse {
+        indexer: config.indexer.clone(),
+        files,
+        outside,
+    }
 }
 
 /// `files`, each path once, with the first why given for it, in their order.

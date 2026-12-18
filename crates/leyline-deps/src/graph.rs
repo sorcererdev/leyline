@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_lang::{ImportShape, OverBudget, ParsedFile, address, container, own_name};
+use sorcerer_leyline_lang::{
+    ImportShape, ImportStatement, Name, OverBudget, ParsedFile, address, container, own_name,
+};
 
 use crate::exports::{Exports, ModuleFile};
 use crate::modules::{Imports, Named, Resolved, file_in, package_dir, resolve};
@@ -306,40 +308,10 @@ fn build<'a>(
     } = rules;
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&f| files[f].path);
-    let mut defs = Vec::new();
-    // The first definition of each file, by path.
-    let mut first: BTreeMap<&str, DefId> = BTreeMap::new();
-    for &f in &order {
-        let file = files[f];
-        first.insert(file.path, defs.len() as DefId);
-        for (i, def) in file.parsed.defs().defs.iter().enumerate() {
-            defs.push(GraphDef {
-                file: f as u32,
-                index: i as u32,
-                address: address(file.path, &def.name),
-            });
-        }
-    }
-    let by_path: BTreeMap<&str, &[NameAt]> = positions
-        .files
-        .iter()
-        .map(|p| (p.path.as_str(), p.names.as_slice()))
-        .collect();
-    // Each file's import statements and aliases, in the order of `order`.
-    let mut of_files = Vec::with_capacity(order.len());
-    for &f in &order {
-        let file = files[f];
-        let statements = file.parsed.import_statements(shape)?;
-        let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, file.parsed.source());
-        of_files.push((statements, aliases));
-    }
-    // What each file's import statements name, once per file, every file's before any
-    // is asked: rule 1 follows a module's own import of a name into another file.
-    let imports: Vec<Imports> = order
-        .iter()
-        .zip(&of_files)
-        .map(|(&f, (statements, _))| Imports::of(statements, files[f].parsed.source(), separator))
-        .collect();
+    let (defs, first) = lay_out_defs(files, &order);
+    let by_path = names_by_path(positions);
+    let of_files = import_lists(files, &order, shape, alias)?;
+    let imports = file_imports(files, &order, &of_files, separator);
     let imports_by_path: BTreeMap<&str, &Imports> = order
         .iter()
         .zip(&imports)
@@ -355,49 +327,17 @@ fn build<'a>(
         module_files,
         &imports_by_path,
     );
-    let mut exports = Exports::new();
-    for ((&f, (statements, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
-        let file = files[f];
-        exports.add(
-            ModuleFile {
-                module: first[file.path],
-                path: file.path,
-                parsed: file.parsed,
-                at: by_path.get(file.path).copied().unwrap_or_default(),
-                statements,
-                imports,
-                aliases,
-            },
-            &targets,
-        );
-    }
-    exports.seal();
-    let mut names = Vec::with_capacity(defs.len());
-    let mut recovered_uses = Vec::with_capacity(defs.len());
-    let mut on_no_name = Vec::new();
-    let (mut distrusted, mut recovered, mut recovered_bare) = (0, 0, 0);
+    let mut exports = module_exports(
+        files, &order, &first, &by_path, &of_files, &imports, &targets,
+    );
+    let mut classified = Classified::new(defs.len());
     for ((&f, (_, aliases)), imports) in order.iter().zip(&of_files).zip(&imports) {
         let file = files[f];
-        let defs_of_file = &file.parsed.defs().defs;
         let at: &[NameAt] = by_path.get(file.path).copied().unwrap_or_default();
         let source = file.parsed.source();
-        let mut leaves: BTreeSet<(usize, usize)> = BTreeSet::new();
-        let mut of_defs = Vec::with_capacity(file.parsed.defs().defs.len());
-        for i in 0..file.parsed.defs().defs.len() {
-            let leaf_names = file.parsed.names(i, binds)?.unwrap_or_default();
-            leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
-            of_defs.push(leaf_names);
-        }
+        let (of_defs, leaves) = leaf_names(file, binds)?;
         let separator_bytes = separator.as_bytes();
-        // The texts the file's own top level writes, other than right after the
-        // separator: a bare name of one of them is not rewritten.
-        let top = of_defs
-            .first()
-            .into_iter()
-            .flatten()
-            .filter(|n| !after_separator(source, n.range.start, separator_bytes))
-            .map(|n| &source[n.range.clone()])
-            .collect();
+        let top = top_texts(&of_defs, source, separator_bytes);
         let context = FileContext {
             at,
             path: file.path,
@@ -410,32 +350,15 @@ fn build<'a>(
         };
         // The file each module's symbol outside import statements was given, by range.
         let mut decided: BTreeMap<(usize, usize), Option<DefId>> = BTreeMap::new();
-        for (i, leaf_names) in of_defs.iter().enumerate() {
-            let mut ancestors = Vec::new();
-            let mut up = container(defs_of_file, i);
-            while let Some(c) = up {
-                ancestors.push(c);
-                up = container(defs_of_file, c);
-            }
-            let owner = Owner {
-                def: i,
-                ancestors: &ancestors,
-            };
-            let (def_names, only_recovered) = classify(
-                leaf_names,
-                &context,
-                owner,
-                &targets,
-                &mut exports,
-                &mut decided,
-            );
-            distrusted += def_names.distrusted;
-            recovered += def_names.recovered;
-            recovered_bare += def_names.recovered_bare;
-            names.push(def_names);
-            recovered_uses.push(only_recovered);
-        }
-        on_no_name.extend(
+        classified.defs_of_file(
+            &of_defs,
+            file,
+            &context,
+            &targets,
+            &mut exports,
+            &mut decided,
+        );
+        classified.on_no_name.extend(
             at.iter()
                 .filter(|n| !leaves.contains(&(n.range.start, n.range.end)))
                 .map(|n| (f as u32, n.range.clone())),
@@ -444,9 +367,167 @@ fn build<'a>(
             refs.extend(file_module_refs(&context, &decided, &targets));
         }
     }
-    let mut uses = Vec::with_capacity(defs.len());
-    let mut outside = Vec::with_capacity(defs.len());
-    let mut used_by: Vec<BTreeSet<DefId>> = vec![BTreeSet::new(); defs.len()];
+    let (uses, outside, used_by) = use_lists(&classified.names, defs.len());
+    exports.forget();
+    Ok(Graph {
+        by_address: ids_by_address(&defs),
+        defs,
+        names: classified.names,
+        uses,
+        used_by: used_by
+            .into_iter()
+            .map(|s| s.into_iter().collect())
+            .collect(),
+        outside,
+        off_leaf: positions.off_leaf + classified.on_no_name.len() as u32,
+        on_no_name: classified.on_no_name,
+        distrusted: classified.distrusted,
+        recovered: classified.recovered,
+        recovered_bare: classified.recovered_bare,
+        recovered_uses: classified.recovered_uses,
+        exports,
+    })
+}
+
+/// The definitions of every file, files by path, and the first definition of each file.
+fn lay_out_defs<'a>(
+    files: &[TreeFile<'a>],
+    order: &[usize],
+) -> (Vec<GraphDef>, BTreeMap<&'a str, DefId>) {
+    let mut defs = Vec::new();
+    // The first definition of each file, by path.
+    let mut first: BTreeMap<&str, DefId> = BTreeMap::new();
+    for &f in order {
+        let file = files[f];
+        first.insert(file.path, defs.len() as DefId);
+        for (i, def) in file.parsed.defs().defs.iter().enumerate() {
+            defs.push(GraphDef {
+                file: f as u32,
+                index: i as u32,
+                address: address(file.path, &def.name),
+            });
+        }
+    }
+    (defs, first)
+}
+
+/// What the index says in each file, by path.
+fn names_by_path(positions: &Positions) -> BTreeMap<&str, &[NameAt]> {
+    positions
+        .files
+        .iter()
+        .map(|p| (p.path.as_str(), p.names.as_slice()))
+        .collect()
+}
+
+/// Each definition's id, by address.
+fn ids_by_address(defs: &[GraphDef]) -> BTreeMap<String, DefId> {
+    defs.iter()
+        .enumerate()
+        .map(|(d, def)| (def.address.clone(), d as DefId))
+        .collect()
+}
+
+/// A file's import statements, and its aliases.
+type FileImports<'a> = (Vec<ImportStatement>, AliasPairs<'a>);
+
+/// Each file's import statements and aliases, in the order of `order`.
+fn import_lists<'a>(
+    files: &[TreeFile<'a>],
+    order: &[usize],
+    shape: ImportShape,
+    alias: &[String],
+) -> Result<Vec<FileImports<'a>>, OverBudget> {
+    let mut of_files = Vec::with_capacity(order.len());
+    for &f in order {
+        let file = files[f];
+        let statements = file.parsed.import_statements(shape)?;
+        let aliases = alias_pairs(&file.parsed.alias_groups(alias)?, file.parsed.source());
+        of_files.push((statements, aliases));
+    }
+    Ok(of_files)
+}
+
+/// What each file's import statements name, once per file, every file's before any is
+/// asked: rule 1 follows a module's own import of a name into another file.
+fn file_imports<'s>(
+    files: &[TreeFile<'s>],
+    order: &[usize],
+    of_files: &'s [FileImports],
+    separator: &str,
+) -> Vec<Imports<'s>> {
+    order
+        .iter()
+        .zip(of_files)
+        .map(|(&f, (statements, _))| Imports::of(statements, files[f].parsed.source(), separator))
+        .collect()
+}
+
+/// What the top level of each file binds, every file added before the lookups start.
+fn module_exports(
+    files: &[TreeFile],
+    order: &[usize],
+    first: &BTreeMap<&str, DefId>,
+    by_path: &BTreeMap<&str, &[NameAt]>,
+    of_files: &[FileImports],
+    imports: &[Imports],
+    targets: &Targets,
+) -> Exports {
+    let mut exports = Exports::new();
+    for ((&f, (statements, aliases)), imports) in order.iter().zip(of_files).zip(imports) {
+        let file = files[f];
+        exports.add(
+            ModuleFile {
+                module: first[file.path],
+                path: file.path,
+                parsed: file.parsed,
+                at: by_path.get(file.path).copied().unwrap_or_default(),
+                statements,
+                imports,
+                aliases,
+            },
+            targets,
+        );
+    }
+    exports.seal();
+    exports
+}
+
+/// The names of each definition of a file, and the byte ranges of all of them.
+type LeafNames = (Vec<Vec<Name>>, BTreeSet<(usize, usize)>);
+
+/// The names in each definition of `file`, and the byte ranges of all of them.
+fn leaf_names(file: TreeFile, binds: &[String]) -> Result<LeafNames, OverBudget> {
+    let mut leaves: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut of_defs = Vec::with_capacity(file.parsed.defs().defs.len());
+    for i in 0..file.parsed.defs().defs.len() {
+        let leaf_names = file.parsed.names(i, binds)?.unwrap_or_default();
+        leaves.extend(leaf_names.iter().map(|n| (n.range.start, n.range.end)));
+        of_defs.push(leaf_names);
+    }
+    Ok((of_defs, leaves))
+}
+
+/// The texts the file's own top level writes, other than right after the separator: a
+/// bare name of one of them is not rewritten.
+fn top_texts<'a>(of_defs: &[Vec<Name>], source: &'a [u8], separator: &[u8]) -> BTreeSet<&'a [u8]> {
+    of_defs
+        .first()
+        .into_iter()
+        .flatten()
+        .filter(|n| !after_separator(source, n.range.start, separator))
+        .map(|n| &source[n.range.clone()])
+        .collect()
+}
+
+/// What each definition refers to, what is outside, and the inverse of the first.
+type UseLists = (Vec<Vec<DefId>>, Vec<Vec<String>>, Vec<BTreeSet<DefId>>);
+
+/// The uses of each of `defs` definitions, read from `names`: inside, outside, and inverse.
+fn use_lists(names: &[DefNames], defs: usize) -> UseLists {
+    let mut uses = Vec::with_capacity(defs);
+    let mut outside = Vec::with_capacity(defs);
+    let mut used_by: Vec<BTreeSet<DefId>> = vec![BTreeSet::new(); defs];
     for (d, def_names) in names.iter().enumerate() {
         let mut to: BTreeSet<DefId> = BTreeSet::new();
         let mut out: BTreeSet<String> = BTreeSet::new();
@@ -465,30 +546,62 @@ fn build<'a>(
         uses.push(to.into_iter().collect());
         outside.push(out.into_iter().collect());
     }
-    exports.forget();
-    let by_address = defs
-        .iter()
-        .enumerate()
-        .map(|(d, def)| (def.address.clone(), d as DefId))
-        .collect();
-    Ok(Graph {
-        by_address,
-        defs,
-        names,
-        uses,
-        used_by: used_by
-            .into_iter()
-            .map(|s| s.into_iter().collect())
-            .collect(),
-        outside,
-        off_leaf: positions.off_leaf + on_no_name.len() as u32,
-        on_no_name,
-        distrusted,
-        recovered,
-        recovered_bare,
-        recovered_uses,
-        exports,
-    })
+    (uses, outside, used_by)
+}
+
+/// What the classification of every file's definitions adds up to.
+struct Classified {
+    names: Vec<DefNames>,
+    recovered_uses: Vec<Vec<DefId>>,
+    on_no_name: Vec<(u32, Range<usize>)>,
+    distrusted: u32,
+    recovered: u32,
+    recovered_bare: u32,
+}
+
+impl Classified {
+    fn new(defs: usize) -> Classified {
+        Classified {
+            names: Vec::with_capacity(defs),
+            recovered_uses: Vec::with_capacity(defs),
+            on_no_name: Vec::new(),
+            distrusted: 0,
+            recovered: 0,
+            recovered_bare: 0,
+        }
+    }
+
+    /// Classifies the names of each definition of one file, in order, and adds them up.
+    fn defs_of_file(
+        &mut self,
+        of_defs: &[Vec<Name>],
+        file: TreeFile,
+        context: &FileContext,
+        targets: &Targets,
+        exports: &mut Exports,
+        decided: &mut BTreeMap<(usize, usize), Option<DefId>>,
+    ) {
+        let defs_of_file = &file.parsed.defs().defs;
+        for (i, leaf_names) in of_defs.iter().enumerate() {
+            let mut ancestors = Vec::new();
+            let mut up = container(defs_of_file, i);
+            while let Some(c) = up {
+                ancestors.push(c);
+                up = container(defs_of_file, c);
+            }
+            let owner = Owner {
+                def: i,
+                ancestors: &ancestors,
+            };
+            let (def_names, only_recovered) =
+                classify(leaf_names, context, owner, targets, exports, decided);
+            self.distrusted += def_names.distrusted;
+            self.recovered += def_names.recovered;
+            self.recovered_bare += def_names.recovered_bare;
+            self.names.push(def_names);
+            self.recovered_uses.push(only_recovered);
+        }
+    }
 }
 
 impl DefNames {
@@ -665,53 +778,102 @@ pub(crate) fn after_separator(source: &[u8], start: usize, separator: &[u8]) -> 
 /// `decided` receives the module each module's symbol was given by rules 2 to 6, by
 /// range.
 fn classify<'a>(
-    leaf_names: &[sorcerer_leyline_lang::Name],
+    leaf_names: &[Name],
     file: &FileContext<'_, 'a>,
     owner: Owner,
     targets: &Targets,
     exports: &mut Exports,
     decided: &mut BTreeMap<(usize, usize), Option<DefId>>,
 ) -> (DefNames, Vec<DefId>) {
-    let mut out = DefNames {
-        written: Vec::new(),
-        hidden: Vec::new(),
-        hidden_at: Vec::new(),
-        turned_away: Vec::new(),
-        module_symbols: Vec::new(),
-        names: 0,
-        unresolved: 0,
-        distrusted: 0,
-        recovered: 0,
-        recovered_bare: 0,
+    let mut state = DefClassifier {
+        file,
+        owner,
+        targets,
+        exports,
+        decided,
+        out: DefNames {
+            written: Vec::new(),
+            hidden: Vec::new(),
+            hidden_at: Vec::new(),
+            turned_away: Vec::new(),
+            module_symbols: Vec::new(),
+            names: 0,
+            unresolved: 0,
+            distrusted: 0,
+            recovered: 0,
+            recovered_bare: 0,
+        },
+        locals: BTreeMap::new(),
+        through_recovered: BTreeSet::new(),
+        through_others: BTreeSet::new(),
+        previous: None,
     };
-    let source = file.source;
-    // The index's number of each local, and its number in this definition.
-    let mut locals: BTreeMap<u32, u32> = BTreeMap::new();
-    // The definitions reached through recovered names, and through the others.
-    let mut through_recovered: BTreeSet<DefId> = BTreeSet::new();
-    let mut through_others: BTreeSet<DefId> = BTreeSet::new();
-    // The previous name: where it ends, and the module it is, if exactly one.
-    let mut previous: Option<(usize, Option<DefId>)> = None;
     for name in leaf_names {
-        let text = &source[name.range.clone()];
-        // The definitions turned away, when every one the index gave was.
+        let text = &file.source[name.range.clone()];
+        let follows = state.follows(name);
+        let (mut u, mut turned_away, module_without_file) = state.name_use(name, text, follows);
+        let recovered = state.recover(
+            name,
+            text,
+            follows,
+            &mut u,
+            &mut turned_away,
+            module_without_file,
+        );
+        state.record(name, u, turned_away, recovered);
+    }
+    state.finish()
+}
+
+/// What the classification of one definition's names holds while it goes.
+struct DefClassifier<'x, 'a> {
+    file: &'x FileContext<'x, 'a>,
+    owner: Owner<'x>,
+    targets: &'x Targets<'x>,
+    exports: &'x mut Exports,
+    /// Receives the module each module's symbol was given by rules 2 to 6, by range.
+    decided: &'x mut BTreeMap<(usize, usize), Option<DefId>>,
+    out: DefNames,
+    /// The index's number of each local, and its number in this definition.
+    locals: BTreeMap<u32, u32>,
+    /// The definitions reached through recovered names, and through the others.
+    through_recovered: BTreeSet<DefId>,
+    through_others: BTreeSet<DefId>,
+    /// The previous name: where it ends, and the module it is, if exactly one.
+    previous: Option<(usize, Option<DefId>)>,
+}
+
+impl DefClassifier<'_, '_> {
+    /// The module the name follows across the separator, if any name of this definition
+    /// ends exactly there; `Some(None)` when that name is not one module.
+    fn follows(&self, name: &Name) -> Option<Option<DefId>> {
+        self.previous.and_then(|(end, module)| {
+            let gap = self.file.source.get(end..name.range.start)?;
+            (gap == self.file.separator).then_some(module)
+        })
+    }
+
+    /// What the index says the name is; with the definitions turned away, when every one
+    /// the index gave was, and whether the index says it is a module the six rules gave
+    /// no file.
+    fn name_use(
+        &mut self,
+        name: &Name,
+        text: &[u8],
+        follows: Option<Option<DefId>>,
+    ) -> (Use, Vec<DefId>, bool) {
+        let file = self.file;
+        let targets = self.targets;
         let mut turned_away: Vec<DefId> = Vec::new();
-        // The module the name follows across the separator, if any name of this
-        // definition ends exactly there; `Some(None)` when that name is not one module.
-        let follows = previous.and_then(|(end, module)| {
-            let gap = source.get(end..name.range.start)?;
-            (gap == file.separator).then_some(module)
-        });
-        // Whether the index says the name is a module, and the six rules gave it none.
         let mut module_without_file = false;
-        let mut u = if name.binds {
+        let u = if name.binds {
             Use::Binds
         } else {
             match name_at(file.at, &name.range) {
                 None => Use::Unresolved,
                 Some(What::Local(n)) => {
-                    let next = locals.len() as u32 + 1;
-                    Use::Local(*locals.entry(*n).or_insert(next))
+                    let next = self.locals.len() as u32 + 1;
+                    Use::Local(*self.locals.entry(*n).or_insert(next))
                 }
                 Some(What::Outside(s)) => Use::Outside(s.clone()),
                 Some(What::Defined(places)) => {
@@ -724,17 +886,18 @@ fn classify<'a>(
                     defined,
                     outside,
                 }) => {
-                    out.module_symbols.push(name.range.clone());
+                    self.out.module_symbols.push(name.range.clone());
                     let found = file.module_of(
                         text,
                         name.range.start,
                         n,
                         defined,
-                        owner,
+                        self.owner,
                         follows.flatten(),
                         targets,
                     );
-                    decided.insert((name.range.start, name.range.end), found.first().copied());
+                    self.decided
+                        .insert((name.range.start, name.range.end), found.first().copied());
                     if found.is_empty() {
                         module_without_file = true;
                         Use::Outside(outside.clone())
@@ -744,38 +907,61 @@ fn classify<'a>(
                 }
             }
         };
+        (u, turned_away, module_without_file)
+    }
+
+    /// Looks the name up in a module's exports when the index got it wrong (design 6.2);
+    /// whether it did.
+    fn recover(
+        &mut self,
+        name: &Name,
+        text: &[u8],
+        follows: Option<Option<DefId>>,
+        u: &mut Use,
+        turned_away: &mut Vec<DefId>,
+        module_without_file: bool,
+    ) -> bool {
+        let (file, targets) = (self.file, self.targets);
         let mut recovered = false;
-        if u == Use::Unresolved
+        if *u == Use::Unresolved
             && let Some(Some(module)) = follows
         {
-            let found = exports.lookup(module, text);
+            let found = self.exports.lookup(module, text);
             if !found.is_empty() {
-                u = targets.defs_use(found.into_iter().collect());
+                *u = targets.defs_use(found.into_iter().collect());
                 recovered = true;
                 turned_away.clear();
-                out.recovered += 1;
+                self.out.recovered += 1;
             }
-        } else if !after_separator(source, name.range.start, file.separator)
+        } else if !after_separator(file.source, name.range.start, file.separator)
             && !file.top.contains(text)
-            && (targets.one_module(&u).is_some() || module_without_file)
-            && let Some(found) = exports.through_stars(file.module, text, |d| targets.is_module(d))
+            && (targets.one_module(u).is_some() || module_without_file)
+            && let Some(found) = self
+                .exports
+                .through_stars(file.module, text, |d| targets.is_module(d))
         {
-            u = targets.defs_use(found.into_iter().collect());
+            *u = targets.defs_use(found.into_iter().collect());
             recovered = true;
-            out.recovered += 1;
-            out.recovered_bare += 1;
+            self.out.recovered += 1;
+            self.out.recovered_bare += 1;
         }
+        recovered
+    }
+
+    /// Counts the name and files what it is under written or hidden.
+    fn record(&mut self, name: &Name, u: Use, turned_away: Vec<DefId>, recovered: bool) {
+        let out = &mut self.out;
         if !turned_away.is_empty() {
             out.distrusted += 1;
             out.turned_away.push((name.range.clone(), turned_away));
         }
         if let Use::Defs(ids) = &u {
             match recovered {
-                true => through_recovered.extend(ids),
-                false => through_others.extend(ids),
+                true => self.through_recovered.extend(ids),
+                false => self.through_others.extend(ids),
             }
         }
-        previous = Some((name.range.end, targets.one_module(&u)));
+        self.previous = Some((name.range.end, self.targets.one_module(&u)));
         if u != Use::Binds {
             out.names += 1;
         }
@@ -789,11 +975,16 @@ fn classify<'a>(
             out.hidden_at.push(name.range.clone());
         }
     }
-    let only_recovered = through_recovered
-        .difference(&through_others)
-        .copied()
-        .collect();
-    (out, only_recovered)
+
+    /// The names, and the definitions reached only through recovered names, sorted.
+    fn finish(self) -> (DefNames, Vec<DefId>) {
+        let only_recovered = self
+            .through_recovered
+            .difference(&self.through_others)
+            .copied()
+            .collect();
+        (self.out, only_recovered)
+    }
 }
 
 /// What the index says at exactly `range`: the first of the names there, if several.

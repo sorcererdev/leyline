@@ -132,81 +132,25 @@ impl Refusal {
             Refusal::SameName { address, new } => {
                 format!("{} is already named {}", clean(address), clean(new))
             }
-            Refusal::Called { name, old: true } => format!(
-                "{} is a name the language itself calls: a definition of that name is not \
-                 renamed",
-                clean(name)
-            ),
-            Refusal::Called { name, old: false } => format!(
-                "{} is a name the language itself calls: no definition is renamed to it",
-                clean(name)
-            ),
-            Refusal::NoBases { address, language } => format!(
-                "{} is a method, and the {} language data gives no way to read a class's \
-                 bases: its family cannot be worked out, and no method of the language is \
-                 renamed",
-                clean(address),
-                clean(language)
-            ),
+            Refusal::Called { name, old } => Self::called(name, *old),
+            Refusal::NoBases { address, language } => Self::no_bases(address, language),
             Refusal::Outside { member, symbol } => format!(
                 "{} implements {}, outside the repository: its family is not renamed",
                 clean(member),
                 clean(symbol)
             ),
-            Refusal::Unplaced { member, at } if at.is_empty() => format!(
-                "the index relates {} to a symbol where the engine reads no definition: its \
-                 family cannot be worked out",
-                clean(member)
-            ),
-            Refusal::Unplaced { member, at } => {
-                let mut lines: Vec<String> = at
-                    .iter()
-                    .take(NAMED)
-                    .map(|(path, line)| {
-                        let place = match line {
-                            Some(line) => format!("{}:{line}", clean(path)),
-                            None => clean(path),
-                        };
-                        format!(
-                            "the index relates {} to a symbol at {place}, where the engine \
-                             reads no definition: its family cannot be worked out",
-                            clean(member)
-                        )
-                    })
-                    .collect();
-                if at.len() > NAMED {
-                    lines.push(format!("and {} more", at.len() - NAMED));
-                }
-                lines.join("\n")
-            }
+            Refusal::Unplaced { member, at } => Self::unplaced(member, at),
             Refusal::Unsettled {
                 class,
                 base,
                 member,
-            } => format!(
-                "{} names the base {}, which is not settled: what {} implements cannot be \
-                 worked out",
-                clean(class),
-                clean(base),
-                clean(member)
-            ),
+            } => Self::unsettled(class, base, member),
             Refusal::NoClass {
                 class,
                 base,
                 on,
                 member,
-            } => format!(
-                "{} names the base {}, which is settled on {}, no class: what {} implements \
-                 cannot be worked out",
-                clean(class),
-                clean(base),
-                if on.is_empty() {
-                    "nothing".to_string()
-                } else {
-                    listed(on)
-                },
-                clean(member)
-            ),
+            } => Self::no_class(class, base, on, member),
             Refusal::Stub { stub, path } => format!(
                 "{} is a stub beside {}: the index resolves its names through the stub, \
                  which the engine does not read",
@@ -223,29 +167,7 @@ impl Refusal {
                 differ,
                 missing,
                 links,
-            } => {
-                let mut lines = Vec::new();
-                if !differ.is_empty() {
-                    lines.push(format!(
-                        "these files to be edited differ from HEAD in the working folder: {}",
-                        listed(differ)
-                    ));
-                }
-                if !missing.is_empty() {
-                    lines.push(format!(
-                        "these files to be edited are missing from the working folder: {}",
-                        listed(missing)
-                    ));
-                }
-                if !links.is_empty() {
-                    lines.push(format!(
-                        "these files to be edited are symbolic links, or are reached \
-                         through one, in the working folder: {}",
-                        listed(links)
-                    ));
-                }
-                lines.join("\n")
-            }
+            } => Self::folder(differ, missing, links),
             Refusal::Taken { new, other, beside } => format!(
                 "{} is already the own name of {}, in the container of {}",
                 clean(new),
@@ -257,29 +179,148 @@ impl Refusal {
                 clean(new),
                 clean(path)
             ),
-            Refusal::Imported { new, paths } => paths
-                .iter()
-                .map(|path| format!("{} imports something under {}", clean(path), clean(new)))
-                .collect::<Vec<_>>()
-                .join("\n"),
+            Refusal::Imported { new, paths } => Self::imported(new, paths),
             Refusal::Overlap {
                 path,
                 first,
                 second,
-            } => format!(
-                "two edits overlap in {}, at bytes {}..{} and {}..{}: nothing is edited",
-                clean(path),
-                first.start,
-                first.end,
-                second.start,
-                second.end
-            ),
+            } => Self::overlap(path, first, second),
         };
         // A refusal of several lines prefixes each, as every other message does.
         text.lines()
             .map(|line| format!("leyline: {line}"))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// The text of a refusal for a name the language itself calls, old or new.
+    fn called(name: &str, old: bool) -> String {
+        if old {
+            format!(
+                "{} is a name the language itself calls: a definition of that name is not \
+                 renamed",
+                clean(name)
+            )
+        } else {
+            format!(
+                "{} is a name the language itself calls: no definition is renamed to it",
+                clean(name)
+            )
+        }
+    }
+
+    /// The text of a refusal for a method whose language cannot read a class's bases.
+    fn no_bases(address: &str, language: &str) -> String {
+        format!(
+            "{} is a method, and the {} language data gives no way to read a class's \
+             bases: its family cannot be worked out, and no method of the language is \
+             renamed",
+            clean(address),
+            clean(language)
+        )
+    }
+
+    /// The lines of a refusal for related symbols where the engine reads no definition.
+    fn unplaced(member: &str, at: &[(String, Option<u32>)]) -> String {
+        if at.is_empty() {
+            return format!(
+                "the index relates {} to a symbol where the engine reads no definition: its \
+                 family cannot be worked out",
+                clean(member)
+            );
+        }
+        let mut lines: Vec<String> = at
+            .iter()
+            .take(NAMED)
+            .map(|(path, line)| {
+                let place = match line {
+                    Some(line) => format!("{}:{line}", clean(path)),
+                    None => clean(path),
+                };
+                format!(
+                    "the index relates {} to a symbol at {place}, where the engine \
+                     reads no definition: its family cannot be worked out",
+                    clean(member)
+                )
+            })
+            .collect();
+        if at.len() > NAMED {
+            lines.push(format!("and {} more", at.len() - NAMED));
+        }
+        lines.join("\n")
+    }
+
+    /// The text of a refusal for a base `class` names that is not settled.
+    fn unsettled(class: &str, base: &str, member: &str) -> String {
+        format!(
+            "{} names the base {}, which is not settled: what {} implements cannot be \
+             worked out",
+            clean(class),
+            clean(base),
+            clean(member)
+        )
+    }
+
+    /// The text of a refusal for a base `class` names that is settled on no class.
+    fn no_class(class: &str, base: &str, on: &[String], member: &str) -> String {
+        format!(
+            "{} names the base {}, which is settled on {}, no class: what {} implements \
+             cannot be worked out",
+            clean(class),
+            clean(base),
+            if on.is_empty() {
+                "nothing".to_string()
+            } else {
+                listed(on)
+            },
+            clean(member)
+        )
+    }
+
+    /// The lines of a refusal for files to be edited that differ from HEAD in the folder.
+    fn folder(differ: &[String], missing: &[String], links: &[String]) -> String {
+        let mut lines = Vec::new();
+        if !differ.is_empty() {
+            lines.push(format!(
+                "these files to be edited differ from HEAD in the working folder: {}",
+                listed(differ)
+            ));
+        }
+        if !missing.is_empty() {
+            lines.push(format!(
+                "these files to be edited are missing from the working folder: {}",
+                listed(missing)
+            ));
+        }
+        if !links.is_empty() {
+            lines.push(format!(
+                "these files to be edited are symbolic links, or are reached \
+                 through one, in the working folder: {}",
+                listed(links)
+            ));
+        }
+        lines.join("\n")
+    }
+
+    /// The lines of a refusal for files to be edited that import something under `new`.
+    fn imported(new: &str, paths: &[String]) -> String {
+        paths
+            .iter()
+            .map(|path| format!("{} imports something under {}", clean(path), clean(new)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The text of a refusal for two edits of `path` that overlap.
+    fn overlap(path: &str, first: &Range<usize>, second: &Range<usize>) -> String {
+        format!(
+            "two edits overlap in {}, at bytes {}..{} and {}..{}: nothing is edited",
+            clean(path),
+            first.start,
+            first.end,
+            second.start,
+            second.end
+        )
     }
 }
 

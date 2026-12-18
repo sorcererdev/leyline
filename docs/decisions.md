@@ -503,6 +503,35 @@ the engine's code did not change.
   listed in the outcome.
 - The result: `docs/plans/2026-12-17-reading-code-in-the-city-outcome.md`.
 
+## After meeting the monorepo's rules, part 1, 18 December 2026
+
+- **No function is over 100 lines of code,** tests included, as clippy counts them:
+  blank lines and comments are not counted. `clippy.toml` sets the threshold, the
+  workspace's lints turn `too_many_lines` on for every crate, and the gate's
+  `-D warnings` refuses a longer one. There are no `#[expect]` exceptions; one is only
+  for a body that is one table of data.
+- **A `mod.rs` holds only `mod` and `use` lines.** `scripts/check-mod-rs.sh` is the
+  gate, and it runs in CI beside the check for language names.
+- **The code is under Apache-2.0,** with `LICENSE` and `NOTICE`; each crate's `license`
+  comes from the workspace.
+- **Every commit is signed off** from this part on. The earlier ones are left as they
+  are until the last part of the move.
+- **A split is not a change of behaviour.** A long function became named steps in the
+  same order. On the branch's head the answers on real histories are the same, and so
+  are the bytes of 70 command lines, four real cities and four stores, each made by the
+  binary from before the branch and by the head's.
+- **Lesson: a gate that builds in debug does not see a warning that only a release
+  build gives.** An import used only under `debug_assertions` was left by one task and
+  found when a release build was read. Whoever closes a branch reads a release build
+  of every target for warnings first; no gate does it yet.
+- **Lesson: a timing counts only on a quiet machine.** One run showed a history
+  indexing a sixth slower; the machine's load was the cause, and the same commit
+  measured level when repeated. A figure more than a tenth slower is repeated, with the
+  load read before and after, before it is believed.
+- **For the owner to confirm:** the build's nine rulings, listed in the outcome, and
+  whether the one test of the rename that could not run here is run before the move.
+- The result: `docs/plans/2026-12-17-monorepo-rules-part1-small-rules-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

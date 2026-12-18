@@ -1249,7 +1249,6 @@ fn pairs_at_the_floor_are_linked_in_candidate_order() {
     // sorting every pair in candidate order and linking greedily.
     let paths_old = ["a/x.py", "a/y.py", "b/x.py", "c/d/e.py", "c/g.py"];
     let paths_new = ["a/x.py", "a/z.py", "b/y.py", "c/d/f.py", "q.py"];
-    let names = ["get", "put", "run", "load", "save"];
     let mut seed = 12345u64;
     let mut next = |m: usize| {
         seed = seed
@@ -1259,106 +1258,130 @@ fn pairs_at_the_floor_are_linked_in_candidate_order() {
     };
     for round in 0..20 {
         let mut uniq = 0;
-        let mut make = |paths: &[&str],
-                        avoid: &[(String, String)],
-                        next: &mut dyn FnMut(usize) -> usize| {
-            let mut files: Vec<(String, Vec<String>)> =
-                paths.iter().map(|p| (p.to_string(), vec![])).collect();
-            for _ in 0..12 {
-                let f = next(paths.len());
-                let name = names[next(names.len())].to_string();
-                if files[f].1.contains(&name)
-                    || avoid.contains(&(paths[f].to_string(), name.clone()))
-                {
-                    continue;
-                }
-                files[f].1.push(name);
-            }
-            files
-                .into_iter()
-                .map(|(p, ns)| {
-                    let src: Vec<String> = ns
-                        .iter()
-                        .map(|n| {
-                            uniq += 1;
-                            format!("def {n}(self, a{uniq}):\n    return self.f{uniq}(a{uniq}).g{uniq}\n")
-                        })
-                        .collect();
-                    (p, ns, src.join("\n"))
-                })
-                .collect::<Vec<_>>()
-        };
-        let old = make(&paths_old, &[], &mut next);
+        let old = floor_side(&paths_old, &[], &mut uniq, &mut next);
         let taken: Vec<(String, String)> = old
             .iter()
             .flat_map(|(p, ns, _)| ns.iter().map(move |n| (p.clone(), n.clone())))
             .collect();
-        let new = make(&paths_new, &taken, &mut next);
-        // Brute force: (path, index, name) of each definition, every pair sorted.
-        let defs = |side: &Vec<(String, Vec<String>, String)>| -> Vec<(String, usize, String)> {
-            side.iter()
-                .flat_map(|(p, ns, _)| {
-                    ns.iter()
-                        .enumerate()
-                        .map(move |(i, n)| (p.clone(), i + 1, n.clone()))
-                })
-                .collect()
-        };
-        let (od, nd) = (defs(&old), defs(&new));
-        let mut pairs = Vec::new();
-        for o in &od {
-            for n in &nd {
-                let common =
-                    o.0.split('/')
-                        .zip(n.0.split('/'))
-                        .take_while(|(a, b)| a == b)
-                        .count();
-                pairs.push((
-                    (
-                        o.2 != n.2,
-                        o.0 != n.0,
-                        std::cmp::Reverse(common),
-                        (o.0.clone(), o.1),
-                        (n.0.clone(), n.1),
-                    ),
-                    o,
-                    n,
-                ));
-            }
-        }
-        pairs.sort();
-        let mut expected = BTreeMap::new();
-        let (mut used_o, mut used_n) = (Vec::new(), Vec::new());
-        for (_, o, n) in pairs {
-            if !used_o.contains(o) && !used_n.contains(n) {
-                used_o.push(o.clone());
-                used_n.push(n.clone());
-                expected.insert(format!("{}:{}", n.0, n.2), format!("{}:{}", o.0, o.2));
-            }
-        }
-        let as_refs = |side: &Vec<(String, Vec<String>, String)>| -> Vec<(String, String)> {
-            side.iter()
-                .map(|(p, _, s)| (p.clone(), s.clone()))
-                .collect()
-        };
-        let (o2, n2) = (as_refs(&old), as_refs(&new));
-        let o3: Vec<(&str, &str)> = o2.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
-        let n3: Vec<(&str, &str)> = n2.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
-        let r = run(&o3, &n3);
-        let mut got = BTreeMap::new();
-        for (addr, (from, _)) in &r.outcomes {
-            // Files follow their members (the last pass); here only the functions count.
-            if addr.ends_with(':') {
-                continue;
-            }
-            if let From::Old(o, Some(score)) = from {
-                assert_eq!(*score, 0.8, "{addr}");
-                got.insert(addr.clone(), o.clone());
-            }
-        }
+        let new = floor_side(&paths_new, &taken, &mut uniq, &mut next);
+        let expected = greedy_links_in_candidate_order(&old, &new);
+        let got = links_the_matcher_makes(&old, &new);
         assert!(expected.len() >= 5, "round {round}: {expected:?}");
         assert_eq!(got, expected, "round {round}");
     }
+}
+
+/// One side of a round: the files at `paths`, each with a few of the function names
+/// (none of `avoid`), as (path, names, source). The draws come from `next`.
+fn floor_side(
+    paths: &[&str],
+    avoid: &[(String, String)],
+    uniq: &mut usize,
+    next: &mut dyn FnMut(usize) -> usize,
+) -> Vec<(String, Vec<String>, String)> {
+    let names = ["get", "put", "run", "load", "save"];
+    let mut files: Vec<(String, Vec<String>)> =
+        paths.iter().map(|p| (p.to_string(), vec![])).collect();
+    for _ in 0..12 {
+        let f = next(paths.len());
+        let name = names[next(names.len())].to_string();
+        if files[f].1.contains(&name) || avoid.contains(&(paths[f].to_string(), name.clone())) {
+            continue;
+        }
+        files[f].1.push(name);
+    }
+    files
+        .into_iter()
+        .map(|(p, ns)| {
+            let src: Vec<String> = ns
+                .iter()
+                .map(|n| {
+                    *uniq += 1;
+                    format!("def {n}(self, a{uniq}):\n    return self.f{uniq}(a{uniq}).g{uniq}\n")
+                })
+                .collect();
+            (p, ns, src.join("\n"))
+        })
+        .collect::<Vec<_>>()
+}
+
+/// Brute force: (path, index, name) of each definition, every pair sorted in candidate
+/// order and linked greedily, as new address to old address.
+fn greedy_links_in_candidate_order(
+    old: &[(String, Vec<String>, String)],
+    new: &[(String, Vec<String>, String)],
+) -> BTreeMap<String, String> {
+    let defs = |side: &[(String, Vec<String>, String)]| -> Vec<(String, usize, String)> {
+        side.iter()
+            .flat_map(|(p, ns, _)| {
+                ns.iter()
+                    .enumerate()
+                    .map(move |(i, n)| (p.clone(), i + 1, n.clone()))
+            })
+            .collect()
+    };
+    let (od, nd) = (defs(old), defs(new));
+    let mut pairs = Vec::new();
+    for o in &od {
+        for n in &nd {
+            let common =
+                o.0.split('/')
+                    .zip(n.0.split('/'))
+                    .take_while(|(a, b)| a == b)
+                    .count();
+            pairs.push((
+                (
+                    o.2 != n.2,
+                    o.0 != n.0,
+                    std::cmp::Reverse(common),
+                    (o.0.clone(), o.1),
+                    (n.0.clone(), n.1),
+                ),
+                o,
+                n,
+            ));
+        }
+    }
+    pairs.sort();
+    let mut expected = BTreeMap::new();
+    let (mut used_o, mut used_n) = (Vec::new(), Vec::new());
+    for (_, o, n) in pairs {
+        if !used_o.contains(o) && !used_n.contains(n) {
+            used_o.push(o.clone());
+            used_n.push(n.clone());
+            expected.insert(format!("{}:{}", n.0, n.2), format!("{}:{}", o.0, o.2));
+        }
+    }
+    expected
+}
+
+/// What the matcher links between the two sides, as new address to old address: the
+/// functions it paired by a score, each checked to score the floor.
+fn links_the_matcher_makes(
+    old: &[(String, Vec<String>, String)],
+    new: &[(String, Vec<String>, String)],
+) -> BTreeMap<String, String> {
+    let as_refs = |side: &[(String, Vec<String>, String)]| -> Vec<(String, String)> {
+        side.iter()
+            .map(|(p, _, s)| (p.clone(), s.clone()))
+            .collect()
+    };
+    let (o2, n2) = (as_refs(old), as_refs(new));
+    let o3: Vec<(&str, &str)> = o2.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let n3: Vec<(&str, &str)> = n2.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+    let r = run(&o3, &n3);
+    let mut got = BTreeMap::new();
+    for (addr, (from, _)) in &r.outcomes {
+        // Files follow their members (the last pass); here only the functions count.
+        if addr.ends_with(':') {
+            continue;
+        }
+        if let From::Old(o, Some(score)) = from {
+            assert_eq!(*score, 0.8, "{addr}");
+            got.insert(addr.clone(), o.clone());
+        }
+    }
+    got
 }
 
 // ---- scale ----

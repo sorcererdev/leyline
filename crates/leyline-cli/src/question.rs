@@ -403,15 +403,7 @@ fn users_of(
     view: &View,
     asked: &Asked,
 ) -> Result<String, Failure> {
-    if target.module {
-        return Err(Failure {
-            code: 2,
-            message: format!(
-                "leyline: {} is a module; users answers for a definition, not for a module",
-                clean(&without_ordinals(&target.here))
-            ),
-        });
-    }
+    refuse_a_module(target)?;
     let empty = no_table();
     let places = table_of(tables, target, view, &empty);
     // The root is as no path.
@@ -419,39 +411,18 @@ fn users_of(
         .map(|p| repo_path(env, p))
         .transpose()?
         .filter(|u| !u.is_empty());
-    let mut files: Box<dyn Iterator<Item = &str>> = match &view.folder {
-        None => Box::new(places.files.iter().map(|f| f.path.as_str())),
-        Some(w) => Box::new(w.files.keys().map(String::as_str)),
-    };
-    if let (Some(path), Some(under)) = (path, &under)
-        && !files.any(|f| within(f, under))
-    {
-        return Err(Failure {
-            code: 2,
-            message: format!(
-                "leyline: no file read at {} matches {}",
-                clean(&asked.at),
-                clean(path)
-            ),
-        });
+    if let (Some(path), Some(under)) = (path, &under) {
+        refuse_a_path_that_reads_nothing(places, view, asked, path, under)?;
     }
-    let inside_here = |file: &str| under.as_deref().is_none_or(|u| within(file, u));
-    // A file of the table is under the path when it is there in the folder: its
-    // module's address is its path.
-    let inside = |file: &str| match &view.folder {
-        None => inside_here(file),
-        Some(w) => w.here(file).is_some_and(|here| inside_here(&here)),
+    let asking = UsersOf {
+        env,
+        places,
+        target,
+        view,
+        under: under.as_deref(),
     };
     let mut notes = Vec::new();
-    let lists = match target.found {
-        Some(f) => {
-            if places.defs[f.def as usize].implied {
-                notes.push(IMPLIED_USERS.to_string());
-            }
-            users(places, &self::target(places, f.def), &inside)
-        }
-        None => no_lists(),
-    };
+    let lists = asking.lists(&mut notes);
     let mut answer = answer(
         "users",
         places,
@@ -463,12 +434,112 @@ fn users_of(
         asked,
     );
     if let Some(w) = &view.folder {
-        // The files not read are paths of the folder: under the path as they are there.
-        let counted = places.unread.iter().filter(|p| inside(p)).count() as u32;
-        let unread = places.unread.iter().filter(|p| inside_here(p)).count() as u32;
+        asking.not_read_in_the_folder(&mut answer);
+        let edited = asking.edited_users(w, &lists)?;
+        view.finish(&mut answer, edited);
+    }
+    write(answer, asked)
+}
+
+/// Fails (status 2) when the target is a module, which `users` does not answer for.
+fn refuse_a_module(target: &Target) -> Result<(), Failure> {
+    if target.module {
+        return Err(Failure {
+            code: 2,
+            message: format!(
+                "leyline: {} is a module; users answers for a definition, not for a module",
+                clean(&without_ordinals(&target.here))
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Fails (status 2) when no file read at the revision is under `under`, the path
+/// `path` as the repository names it.
+fn refuse_a_path_that_reads_nothing(
+    places: &Places,
+    view: &View,
+    asked: &Asked,
+    path: &str,
+    under: &str,
+) -> Result<(), Failure> {
+    let mut files: Box<dyn Iterator<Item = &str>> = match &view.folder {
+        None => Box::new(places.files.iter().map(|f| f.path.as_str())),
+        Some(w) => Box::new(w.files.keys().map(String::as_str)),
+    };
+    if !files.any(|f| within(f, under)) {
+        return Err(Failure {
+            code: 2,
+            message: format!(
+                "leyline: no file read at {} matches {}",
+                clean(&asked.at),
+                clean(path)
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// What `users` of one target reads: the table, the view and the path it looks under.
+struct UsersOf<'a> {
+    env: &'a Env,
+    places: &'a Places,
+    target: &'a Target,
+    view: &'a View,
+    /// The path as the repository names it; none for the root.
+    under: Option<&'a str>,
+}
+
+impl UsersOf<'_> {
+    /// Whether `file` is under the path, as it is named in the working folder.
+    fn inside_here(&self, file: &str) -> bool {
+        self.under.is_none_or(|u| within(file, u))
+    }
+
+    /// Whether a file of the table is under the path. In the folder it is there when its
+    /// module's address, its path, is.
+    fn inside(&self, file: &str) -> bool {
+        match &self.view.folder {
+            None => self.inside_here(file),
+            Some(w) => w.here(file).is_some_and(|here| self.inside_here(&here)),
+        }
+    }
+
+    /// The lists of the target's users in the files under the path; `notes` gains the
+    /// note of an implied member.
+    fn lists(&self, notes: &mut Vec<String>) -> Lists {
+        match self.target.found {
+            Some(f) => {
+                if self.places.defs[f.def as usize].implied {
+                    notes.push(IMPLIED_USERS.to_string());
+                }
+                users(self.places, &target(self.places, f.def), &|file: &str| {
+                    self.inside(file)
+                })
+            }
+            None => no_lists(),
+        }
+    }
+
+    /// Counts the files not read as the folder has them: under the path as they are
+    /// there.
+    fn not_read_in_the_folder(&self, answer: &mut Answer<Vec<String>>) {
+        let counted = self.places.unread.iter().filter(|p| self.inside(p)).count() as u32;
+        let unread = self
+            .places
+            .unread
+            .iter()
+            .filter(|p| self.inside_here(p))
+            .count() as u32;
         answer.files_not_read = answer.files_not_read.saturating_sub(counted) + unread;
         answer.complete = answer.complete && answer.files_not_read == 0;
-        // The edited users at HEAD.
+    }
+
+    /// The edited users at HEAD, and the edited definitions that write the target's name
+    /// in the folder.
+    fn edited_users(&self, w: &Worktree, lists: &Lists) -> Result<BTreeSet<String>, Failure> {
+        let (places, target, view) = (self.places, self.target, self.view);
         let were: BTreeSet<String> = lists
             .answer
             .iter()
@@ -496,34 +567,49 @@ fn users_of(
             );
         }
         let names_in = |_: &str| names.clone();
-        let edited_here = |here: &str, path: &str| w.edited.contains(here) && inside_here(path);
-        edited.extend(w.writers(env, &names_in, &edited_here)?);
-        // Renamed: every definition that was no user at HEAD and writes the new name;
-        // but not one whose references alone were updated and which did not write the
-        // new name at HEAD, since each name it writes that differs is a rename.
+        let edited_here =
+            |here: &str, path: &str| w.edited.contains(here) && self.inside_here(path);
+        edited.extend(w.writers(self.env, &names_in, &edited_here)?);
         if let (Some(new), Some(old)) = (&own_here, &own_at_head)
             && new != old
         {
-            let wrote_new: BTreeSet<String> = places
-                .names
-                .iter()
-                .filter(|n| &places.texts[n.text as usize] == new)
-                .filter_map(|n| view.here(&places.defs[n.def as usize].address))
-                .collect();
-            let renamed = |here: &str| w.renamed_only.contains(here) && !wrote_new.contains(here);
-            let new = std::slice::from_ref(new);
-            let not_a_user = |here: &str, path: &str| {
-                !were.contains(here) && !renamed(here) && inside_here(path)
-            };
-            edited.extend(w.writers(env, &|_| new.to_vec(), &not_a_user)?);
+            self.writers_of_the_new_name(w, &were, new, &mut edited)?;
         }
-        edited.retain(|here| w.def(here).is_some_and(|(path, _, _)| inside_here(path)));
+        edited.retain(|here| {
+            w.def(here)
+                .is_some_and(|(path, _, _)| self.inside_here(path))
+        });
         if target.found.is_none() {
             edited.insert(target.here.clone());
         }
-        view.finish(&mut answer, edited);
+        Ok(edited)
     }
-    write(answer, asked)
+
+    /// Adds to `edited` every definition that was no user at HEAD and writes the new
+    /// name; but not one whose references alone were updated and which did not write the
+    /// new name at HEAD, since each name it writes that differs is a rename.
+    fn writers_of_the_new_name(
+        &self,
+        w: &Worktree,
+        were: &BTreeSet<String>,
+        new: &String,
+        edited: &mut BTreeSet<String>,
+    ) -> Result<(), Failure> {
+        let places = self.places;
+        let wrote_new: BTreeSet<String> = places
+            .names
+            .iter()
+            .filter(|n| &places.texts[n.text as usize] == new)
+            .filter_map(|n| self.view.here(&places.defs[n.def as usize].address))
+            .collect();
+        let renamed = |here: &str| w.renamed_only.contains(here) && !wrote_new.contains(here);
+        let new = std::slice::from_ref(new);
+        let not_a_user = |here: &str, path: &str| {
+            !were.contains(here) && !renamed(here) && self.inside_here(path)
+        };
+        edited.extend(w.writers(self.env, &|_| new.to_vec(), &not_a_user)?);
+        Ok(())
+    }
 }
 
 /// `uses` of `target`.

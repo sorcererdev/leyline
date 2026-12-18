@@ -680,3 +680,5 @@ since.
 - [`docs/PLAN.md`](docs/PLAN.md): the plan, version 2 (2026-10-08). It is the starting
   point for discussion, not a settled spec. Open questions include whether Leyline is a
   standalone app or an add-on to VS Code, Neovim and other editors.
+
+The code is under the Apache License 2.0: see [`LICENSE`](LICENSE), and [`NOTICE`](NOTICE) for the grammars and queries it ships.

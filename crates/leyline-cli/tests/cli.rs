@@ -862,6 +862,53 @@ fn a_missing_ignore_file_flag_is_an_error() {
     assert_eq!(err.lines().count(), 1, "{err}");
 }
 
+/// A command line that holds two faults is refused for the one `run` checks first, with
+/// the whole of stderr and the status of that one. The order: `--deps` asked of `WORKTREE`
+/// (the arguments), then no repository, then the ignore file, then the revision. Each
+/// second fault, alone, is refused too, which shows that two were present.
+#[test]
+fn the_first_of_two_faults_is_reported() {
+    let outside = tempfile::tempdir().unwrap();
+    let not_a_repository = format!(
+        "leyline: not a git repository: {}\n",
+        outside.path().display()
+    );
+    // The arguments before the repository.
+    let both = ["show", "x", "--at", "WORKTREE", "--deps"];
+    let (code, out, err) = run_in(outside.path(), &both);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "leyline: --deps cannot be asked of WORKTREE\n")
+    );
+    let (code, out, err) = run_in(outside.path(), &["show", "x", "--at", "WORKTREE"]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", not_a_repository.as_str())
+    );
+    // The repository before the ignore file.
+    let (code, out, err) = run_in(outside.path(), &["--ignore-file", "nope", "defs"]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", not_a_repository.as_str())
+    );
+    let (r, _) = shop_repo();
+    let (code, out, err) = run_in(r.path(), &["--ignore-file", "nope", "defs"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    let missing = "leyline: cannot read the ignore file nope: ";
+    assert!(err.starts_with(missing), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    // The ignore file before the revision.
+    let (code, out, err) = run_in(r.path(), &["--ignore-file", "nope", "defs", "--at", "nope"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.starts_with(missing), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    let (code, out, err) = run_in(r.path(), &["defs", "--at", "nope"]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "leyline: unknown revision: nope\n")
+    );
+}
+
 /// Runs `defs` expecting the one-line failure about the ignore file, and returns the
 /// reason: the text after `cannot read the ignore file PATH: `.
 fn ignore_refusal(r: &TestRepo, args: &[&str], path: &std::path::Path) -> String {

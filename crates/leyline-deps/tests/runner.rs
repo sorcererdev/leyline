@@ -61,6 +61,14 @@ fn assert_empty(dir: &Path) {
 #[test]
 fn config_parses_pythons_file() {
     let config = python_config();
+    runs_and_binds_are_read(config);
+    optional_parts_may_be_left_out(config);
+    required_parts_may_not(config);
+    helpers_modules_and_files_are_read(config);
+}
+
+/// The indexer, how it is run, and what binds and what is implied, as Python's file says.
+fn runs_and_binds_are_read(config: &DepsConfig) {
     assert_eq!(config.indexer, "scip-python");
     assert_eq!(config.program, "scip-python");
     assert_eq!(config.program_env, "LEYLINE_SCIP_PYTHON");
@@ -91,6 +99,10 @@ fn config_parses_pythons_file() {
     );
     assert_eq!(config.alias, ["aliased_import"]);
     assert_eq!(config.implied_members, ["__init__", "__new__"]);
+}
+
+/// What may be left out of Python's file, and the kinds a rename takes.
+fn optional_parts_may_be_left_out(config: &DepsConfig) {
     // `exports` and `called` are optional: left out, the file is still read.
     assert!(config.exports.as_deref().unwrap().contains("@entry"));
     assert_eq!(
@@ -139,6 +151,10 @@ fn config_parses_pythons_file() {
     let wrong = text.replace("method = \"method\"", "method = \"meth\"");
     assert_ne!(wrong, text);
     assert!(DepsConfig::parse(&wrong).is_err());
+}
+
+/// What may not be left out of Python's file: the star imports and the import parts.
+fn required_parts_may_not(config: &DepsConfig) {
     assert_eq!(config.star, ["wildcard_import"]);
     // `star` is required, like `binds`: left out, the file is refused.
     let text = sorcerer_leyline_lang::by_name("python")
@@ -163,6 +179,10 @@ fn config_parses_pythons_file() {
             "{line:?}"
         );
     }
+}
+
+/// The helpers, the module rules and the files to write, as Python's file says.
+fn helpers_modules_and_files_are_read(config: &DepsConfig) {
     let helpers: Vec<(&str, &str)> = config
         .helpers
         .iter()

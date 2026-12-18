@@ -7,14 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use sorcerer_leyline_deps::{
-    DefId, FilePositions, Graph, Implements, Place, Positions, TreeDeps, TreePositions, Use, What,
-    without_ordinals,
+    DefId, DefNames, FilePositions, Graph, Implements, Place, Positions, TreeDeps, TreePositions,
+    Use, What, without_ordinals,
 };
-use sorcerer_leyline_history::{Error, Origin, Side, SideFile, match_commit};
+use sorcerer_leyline_history::{Error, Matching, Origin, Side, SideFile, match_commit};
 use sorcerer_leyline_lang::{Budget, ParsedFile, address, container, parse_file};
 use sorcerer_leyline_store::{EventKind, LineageId};
 
 use super::edits::{Edit, EditKind, Tree};
+use super::over_budget;
 use crate::render::clean;
 
 /// How many places a failed check names.
@@ -644,129 +645,152 @@ pub fn resolved_again(
     let mut places = Vec::new();
     for (d, def) in before.defs.iter().enumerate() {
         let path = &head.files[def.file as usize].0;
-        let all = |names: &sorcerer_leyline_deps::DefNames, carried: bool| {
-            let mut out: Vec<((usize, usize), Refers)> = names
-                .written
-                .iter()
-                .map(|(range, u)| (range, u))
-                .chain(names.hidden_at.iter().zip(&names.hidden))
-                .map(|(range, u)| {
-                    let range = if carried {
-                        carry.range(path, range)
-                    } else {
-                        range.clone()
-                    };
-                    ((range.start, range.end), Refers::of(u))
-                })
-                .collect();
-            out.sort();
-            out
-        };
-        let (b, a) = (all(&before.names[d], true), all(&edited.names[d], false));
-        if b != a {
-            let grouped = |names: &[((usize, usize), Refers)]| {
-                let mut at: BTreeMap<(usize, usize), Vec<Refers>> = BTreeMap::new();
-                for (range, refers) in names {
-                    at.entry(*range).or_default().push(refers.clone());
-                }
-                at
-            };
-            let (gb, ga) = (grouped(&b), grouped(&a));
-            let ranges: BTreeSet<&(usize, usize)> = gb.keys().chain(ga.keys()).collect();
-            for range in ranges {
-                let (x, y) = (gb.get(range), ga.get(range));
-                if x == y {
-                    continue;
-                }
-                let described = |refers: Option<&Vec<Refers>>, graph: &Graph| match refers {
-                    None => said("no name"),
-                    Some(list) => said(
-                        list.iter()
-                            .map(|r| r.described(graph))
-                            .collect::<Vec<_>>()
-                            .join("; "),
-                    ),
-                };
-                places.push(Mismatch {
-                    path: path.clone(),
-                    spot: Spot::Byte(range.0),
-                    expected: described(x, before),
-                    found: described(y, edited),
-                });
-            }
-        }
-        let turned = |list: &[(Range<usize>, Vec<DefId>)], carried: bool| {
-            let mut out: Vec<(usize, usize, Vec<DefId>)> = list
-                .iter()
-                .map(|(range, ids)| {
-                    let range = if carried {
-                        carry.range(path, range)
-                    } else {
-                        range.clone()
-                    };
-                    (range.start, range.end, ids.clone())
-                })
-                .collect();
-            out.sort();
-            out
-        };
-        let (tb, ta) = (
-            turned(&before.names[d].turned_away, true),
-            turned(&edited.names[d].turned_away, false),
-        );
-        if tb != ta {
-            let at = tb
-                .iter()
-                .zip(&ta)
-                .position(|(x, y)| x != y)
-                .unwrap_or(tb.len().min(ta.len()));
-            let start = tb.get(at).or(ta.get(at)).map_or(0, |t| t.0);
-            places.push(Mismatch {
-                path: path.clone(),
-                spot: Spot::Byte(start),
-                expected: said(format!("{} names turned away", tb.len())),
-                found: said(format!("{} names turned away", ta.len())),
-            });
-        }
-        let modules = |list: &[Range<usize>], carried: bool| {
-            let mut out: Vec<(usize, usize)> = list
-                .iter()
-                .map(|range| {
-                    let range = if carried {
-                        carry.range(path, range)
-                    } else {
-                        range.clone()
-                    };
-                    (range.start, range.end)
-                })
-                .collect();
-            out.sort();
-            out
-        };
-        let (mb, ma) = (
-            modules(&before.names[d].module_symbols, true),
-            modules(&edited.names[d].module_symbols, false),
-        );
-        if mb != ma {
-            let (sb, sa): (BTreeSet<_>, BTreeSet<_>) = (mb.iter().collect(), ma.iter().collect());
-            for range in sb.symmetric_difference(&sa) {
-                let yes = said("a module's symbol");
-                let no = said("no module's symbol");
-                let (expected, found) = if sb.contains(range) {
-                    (yes, no)
-                } else {
-                    (no, yes)
-                };
-                places.push(Mismatch {
-                    path: path.clone(),
-                    spot: Spot::Byte(range.0),
-                    expected,
-                    found,
-                });
-            }
-        }
+        let (b, a) = (&before.names[d], &edited.names[d]);
+        places.extend(names_compared(&carry, path, (b, before), (a, edited)));
+        places.extend(turned_away_compared(&carry, path, b, a));
+        places.extend(module_symbols_compared(&carry, path, b, a));
     }
     CheckFailure::at(Check::ResolvedAgain, places)
+}
+
+/// Where the names of one definition refer to other things at HEAD and once edited.
+fn names_compared(
+    carry: &Carry,
+    path: &str,
+    (b_names, before): (&DefNames, &Graph),
+    (a_names, edited): (&DefNames, &Graph),
+) -> Vec<Mismatch> {
+    let mut places = Vec::new();
+    let all = |names: &DefNames, carried: bool| {
+        let mut out: Vec<((usize, usize), Refers)> = names
+            .written
+            .iter()
+            .map(|(range, u)| (range, u))
+            .chain(names.hidden_at.iter().zip(&names.hidden))
+            .map(|(range, u)| {
+                let range = if carried {
+                    carry.range(path, range)
+                } else {
+                    range.clone()
+                };
+                ((range.start, range.end), Refers::of(u))
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let (b, a) = (all(b_names, true), all(a_names, false));
+    if b != a {
+        let grouped = |names: &[((usize, usize), Refers)]| {
+            let mut at: BTreeMap<(usize, usize), Vec<Refers>> = BTreeMap::new();
+            for (range, refers) in names {
+                at.entry(*range).or_default().push(refers.clone());
+            }
+            at
+        };
+        let (gb, ga) = (grouped(&b), grouped(&a));
+        let ranges: BTreeSet<&(usize, usize)> = gb.keys().chain(ga.keys()).collect();
+        for range in ranges {
+            let (x, y) = (gb.get(range), ga.get(range));
+            if x == y {
+                continue;
+            }
+            let described = |refers: Option<&Vec<Refers>>, graph: &Graph| match refers {
+                None => said("no name"),
+                Some(list) => said(
+                    list.iter()
+                        .map(|r| r.described(graph))
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                ),
+            };
+            places.push(Mismatch {
+                path: path.to_string(),
+                spot: Spot::Byte(range.0),
+                expected: described(x, before),
+                found: described(y, edited),
+            });
+        }
+    }
+    places
+}
+
+/// Where the names one definition turned away first differ at HEAD and once edited.
+fn turned_away_compared(carry: &Carry, path: &str, b: &DefNames, a: &DefNames) -> Option<Mismatch> {
+    let turned = |list: &[(Range<usize>, Vec<DefId>)], carried: bool| {
+        let mut out: Vec<(usize, usize, Vec<DefId>)> = list
+            .iter()
+            .map(|(range, ids)| {
+                let range = if carried {
+                    carry.range(path, range)
+                } else {
+                    range.clone()
+                };
+                (range.start, range.end, ids.clone())
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let (tb, ta) = (turned(&b.turned_away, true), turned(&a.turned_away, false));
+    if tb != ta {
+        let at = tb
+            .iter()
+            .zip(&ta)
+            .position(|(x, y)| x != y)
+            .unwrap_or(tb.len().min(ta.len()));
+        let start = tb.get(at).or(ta.get(at)).map_or(0, |t| t.0);
+        return Some(Mismatch {
+            path: path.to_string(),
+            spot: Spot::Byte(start),
+            expected: said(format!("{} names turned away", tb.len())),
+            found: said(format!("{} names turned away", ta.len())),
+        });
+    }
+    None
+}
+
+/// Each name a module's symbol at HEAD or once edited, but not both, of one definition.
+fn module_symbols_compared(carry: &Carry, path: &str, b: &DefNames, a: &DefNames) -> Vec<Mismatch> {
+    let mut places = Vec::new();
+    let modules = |list: &[Range<usize>], carried: bool| {
+        let mut out: Vec<(usize, usize)> = list
+            .iter()
+            .map(|range| {
+                let range = if carried {
+                    carry.range(path, range)
+                } else {
+                    range.clone()
+                };
+                (range.start, range.end)
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let (mb, ma) = (
+        modules(&b.module_symbols, true),
+        modules(&a.module_symbols, false),
+    );
+    if mb != ma {
+        let (sb, sa): (BTreeSet<_>, BTreeSet<_>) = (mb.iter().collect(), ma.iter().collect());
+        for range in sb.symmetric_difference(&sa) {
+            let yes = said("a module's symbol");
+            let no = said("no module's symbol");
+            let (expected, found) = if sb.contains(range) {
+                (yes, no)
+            } else {
+                (no, yes)
+            };
+            places.push(Mismatch {
+                path: path.to_string(),
+                spot: Spot::Byte(range.0),
+                expected,
+                found,
+            });
+        }
+    }
+    places
 }
 
 /// What the read-back is given.
@@ -812,11 +836,60 @@ enum Role {
 /// spelled as the old name that is no edit, or one spelled as the new name. A file or a
 /// match over the file budget is the error.
 pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Error> {
+    let mut by_path: BTreeMap<&str, Vec<&Edit>> = BTreeMap::new();
+    for edit in r.edits {
+        by_path.entry(&edit.path).or_default().push(edit);
+    }
+    let paths: Vec<&str> = by_path.keys().copied().collect();
+    let (heads, editeds) = parsed_both(r, &paths)?;
+
+    // A file the edits keep from parsing is read no further.
+    let mut places = syntax_errors(&paths, &heads, &editeds, &by_path);
+    if !places.is_empty() {
+        return Ok(Err(CheckFailure {
+            check: Check::ReadBack,
+            reason: None,
+            places,
+        }));
+    }
+
+    let roles = roles(r, &paths, &heads, &by_path);
+    places.extend(
+        exports(r, &paths, &heads, &editeds, &by_path).map_err(|p| over_budget(&p, r.seconds))?,
+    );
+
+    let (old, new) = sides(&paths, heads, editeds);
+    let matching = match_commit(&old, &new).map_err(|e| match e {
+        sorcerer_leyline_history::MatchError::OverBudget { path } => over_budget(&path, r.seconds),
+    })?;
+
+    let (judged, changed) = judged(&matching, &old, &new, &roles);
+    places.extend(judged);
+    for &(file, index) in &matching.deleted {
+        let side = &old.files[file];
+        places.push(Mismatch {
+            path: side.path.clone(),
+            spot: Spot::Line(side.parsed.defs().defs[index].start_line),
+            expected: said("the definition continued"),
+            found: said("it deleted"),
+        });
+    }
+    if !places.is_empty() {
+        return Ok(Err(CheckFailure {
+            check: Check::ReadBack,
+            reason: None,
+            places,
+        }));
+    }
+    Ok(Ok(changed.into_iter().collect()))
+}
+
+/// Each file of `paths` parsed within the file budget: HEAD's bytes, then the edited.
+fn parsed_both<'a>(
+    r: &ReadBack<'a>,
+    paths: &[&str],
+) -> Result<(Vec<ParsedFile<'a>>, Vec<ParsedFile<'a>>), Error> {
     let tree = r.tree;
-    let over = |path: &str| Error::OverBudget {
-        path: path.to_string(),
-        seconds: r.seconds,
-    };
     let file_of: BTreeMap<&str, usize> = tree
         .deps
         .files
@@ -824,28 +897,31 @@ pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Erro
         .enumerate()
         .map(|(i, (path, _))| (path.as_str(), i))
         .collect();
-    let mut by_path: BTreeMap<&str, Vec<&Edit>> = BTreeMap::new();
-    for edit in r.edits {
-        by_path.entry(&edit.path).or_default().push(edit);
-    }
-    let paths: Vec<&str> = by_path.keys().copied().collect();
     let mut heads = Vec::with_capacity(paths.len());
     let mut editeds = Vec::with_capacity(paths.len());
-    for path in &paths {
+    for path in paths {
         let file = file_of[path];
         let head = parse_file(
             tree.language,
             tree.parsed[file].source(),
             Budget::seconds(r.seconds),
         )
-        .map_err(|_| over(path))?;
+        .map_err(|_| over_budget(path, r.seconds))?;
         let edited = parse_file(tree.language, &r.edited[*path], Budget::seconds(r.seconds))
-            .map_err(|_| over(path))?;
+            .map_err(|_| over_budget(path, r.seconds))?;
         heads.push(head);
         editeds.push(edited);
     }
+    Ok((heads, editeds))
+}
 
-    // A file the edits keep from parsing is read no further.
+/// A place at the first edit of each file that parsed at HEAD and no longer parses.
+fn syntax_errors(
+    paths: &[&str],
+    heads: &[ParsedFile],
+    editeds: &[ParsedFile],
+    by_path: &BTreeMap<&str, Vec<&Edit>>,
+) -> Vec<Mismatch> {
     let mut places = Vec::new();
     for (i, path) in paths.iter().enumerate() {
         let partial = |p: &ParsedFile| p.defs().defs.first().is_some_and(|m| m.partial);
@@ -858,17 +934,15 @@ pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Erro
             });
         }
     }
-    if !places.is_empty() {
-        return Ok(Err(CheckFailure {
-            check: Check::ReadBack,
-            reason: None,
-            places,
-        }));
-    }
+    places
+}
 
-    let roles = roles(r, &paths, &heads, &by_path);
-    places.extend(exports(r, &paths, &heads, &editeds, &by_path).map_err(|p| over(&p))?);
-
+/// The two sides the matcher is given: HEAD's files, with made-up lineages, and the edited.
+fn sides<'a>(
+    paths: &[&str],
+    heads: Vec<ParsedFile<'a>>,
+    editeds: Vec<ParsedFile<'a>>,
+) -> (Side<'a>, Side<'a>) {
     let mut old = Side { files: Vec::new() };
     let mut new = Side { files: Vec::new() };
     for (i, (head, edited)) in heads.into_iter().zip(editeds).enumerate() {
@@ -884,10 +958,17 @@ pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Erro
             lineages: Vec::new(),
         });
     }
-    let matching = match_commit(&old, &new).map_err(|e| match e {
-        sorcerer_leyline_history::MatchError::OverBudget { path } => over(&path),
-    })?;
+    (old, new)
+}
 
+/// The places where a new definition breaks [`link`] or [`event_rule`], and those read as changed.
+fn judged(
+    matching: &Matching,
+    old: &Side,
+    new: &Side,
+    roles: &BTreeMap<(usize, usize), Role>,
+) -> (Vec<Mismatch>, BTreeSet<String>) {
+    let mut places = Vec::new();
     let mut changed = BTreeSet::new();
     for outcome in &matching.outcomes {
         let file = &new.files[outcome.file];
@@ -943,23 +1024,7 @@ pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Erro
             places.push(at(said(expected), said(found)));
         }
     }
-    for &(file, index) in &matching.deleted {
-        let side = &old.files[file];
-        places.push(Mismatch {
-            path: side.path.clone(),
-            spot: Spot::Line(side.parsed.defs().defs[index].start_line),
-            expected: said("the definition continued"),
-            found: said("it deleted"),
-        });
-    }
-    if !places.is_empty() {
-        return Ok(Err(CheckFailure {
-            check: Check::ReadBack,
-            reason: None,
-            places,
-        }));
-    }
-    Ok(Ok(changed.into_iter().collect()))
+    (places, changed)
 }
 
 /// Whether `kinds` are exactly one change of the body: `body_changed` or

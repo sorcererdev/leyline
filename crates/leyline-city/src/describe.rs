@@ -9,7 +9,7 @@ use crate::code::{Code, code};
 use crate::notes::notes;
 use crate::sentences::{index, sentences};
 use crate::tree::directory;
-use crate::{At, Def, Drawn, Input, Item, Reach, ReachLanguage, Thing, User, layout};
+use crate::{At, Def, Drawn, Input, Item, Placed, Reach, ReachLanguage, Thing, User, layout};
 
 /// How many items there are of each kind of change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -287,139 +287,11 @@ pub fn describe(input: &Input) -> Description {
     let a = index(&input.a);
     let b = index(&input.b);
 
-    // The end a thing is drawn from: `B`'s for a present one, `A`'s for the others.
-    let def_of = |thing: &Thing| -> Option<&Def> {
-        let end = if thing.drawn == Drawn::Present {
-            &b
-        } else {
-            &a
-        };
-        end.get(thing.address.as_str()).copied()
-    };
-
-    // Blocks by path: more than one when a file is drawn present and as an outline.
-    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, block) in placed.blocks.iter().enumerate() {
-        by_path.entry(block.address.as_str()).or_default().push(i);
-    }
-    let mut tallies = vec![Tally::default(); placed.blocks.len()];
-    for (i, block) in placed.blocks.iter().enumerate() {
-        tallies[i].add(block);
-    }
-    for building in &placed.buildings {
-        let Some(def) = def_of(building) else {
-            continue;
-        };
-        let holder = by_path.get(def.path.as_str()).and_then(|candidates| {
-            candidates
-                .iter()
-                .copied()
-                .find(|&i| within(building.at, placed.blocks[i].at))
-        });
-        if let Some(i) = holder {
-            tallies[i].add(building);
-        }
-    }
-
-    let mut districts: Vec<District> = placed
-        .districts
-        .iter()
-        .map(|(path, at)| District {
-            path: path.clone(),
-            at: *at,
-            files: 0,
-            definitions: 0,
-            changes: 0,
-        })
-        .collect();
-    let at_path: HashMap<String, usize> = placed
-        .districts
-        .iter()
-        .enumerate()
-        .map(|(i, (path, _))| (path.clone(), i))
-        .collect();
-    for (i, block) in placed.blocks.iter().enumerate() {
-        let file = matches!(block.drawn, Drawn::Present | Drawn::Removed);
-        let mut dir = directory(&block.address);
-        loop {
-            if let Some(&d) = at_path.get(dir) {
-                districts[d].files += u32::from(file);
-                districts[d].definitions += tallies[i].definitions;
-                districts[d].changes += tallies[i].changes;
-            }
-            if dir.is_empty() {
-                break;
-            }
-            dir = directory(dir);
-        }
-    }
-
-    let language_of = |block: &Thing| {
-        def_of(block)
-            .map(|def| def.language.clone())
-            .unwrap_or_default()
-    };
-    // What each present block says about the reach, when it was asked.
-    let block_reach = |block: &Thing| {
-        let languages = &input.reach.as_ref()?.languages;
-        (block.drawn == Drawn::Present).then(|| {
-            if not_known(languages, &language_of(block), &block.address) {
-                BlockReach::NotKnown
-            } else {
-                BlockReach::Known
-            }
-        })
-    };
-    let blocks: Vec<Block> = placed
-        .blocks
-        .iter()
-        .zip(&tallies)
-        .map(|(block, tally)| Block {
-            path: block.address.clone(),
-            address: block.address.clone(),
-            drawn: block.drawn,
-            now: block.now.clone(),
-            at: block.at,
-            language: language_of(block),
-            shape: block.shape.clone(),
-            change: block.change.clone(),
-            definitions: tally.definitions,
-            changes: tally.changes,
-            loud: tally.loud,
-            reach: block_reach(block),
-        })
-        .collect();
-    let reach = input.reach.as_ref().map(|reach| {
-        let drawn: HashSet<&str> = placed
-            .blocks
-            .iter()
-            .chain(&placed.buildings)
-            .filter(|thing| thing.drawn == Drawn::Present)
-            .map(|thing| thing.address.as_str())
-            .collect();
-        let mut unknown: Vec<String> = blocks
-            .iter()
-            .filter(|block| block.reach == Some(BlockReach::NotKnown))
-            .map(|block| block.path.clone())
-            .collect();
-        unknown.sort();
-        unknown.dedup();
-        reached(reach, &drawn, input.within.as_deref(), unknown)
-    });
-    let buildings = placed
-        .buildings
-        .iter()
-        .map(|thing| Building {
-            address: thing.address.clone(),
-            drawn: thing.drawn,
-            now: thing.now.clone(),
-            at: thing.at,
-            lot: thing.lot,
-            kind: thing.kind.clone(),
-            shape: thing.shape.clone(),
-            change: thing.change.clone(),
-        })
-        .collect();
+    let tallies = tally_blocks(&placed, &a, &b);
+    let districts = describe_districts(&placed, &tallies);
+    let blocks = describe_blocks(input, &placed, (&a, &b), &tallies);
+    let reach = describe_reach(input, &placed, &blocks);
+    let buildings = describe_buildings(&placed);
 
     let (base, held, broken) = match &input.folder {
         Some(folder) => (
@@ -466,4 +338,165 @@ pub fn describe(input: &Input) -> Description {
         held,
         broken,
     }
+}
+
+/// The definitions of one end of the change by address.
+type Index<'a> = HashMap<&'a str, &'a Def>;
+
+/// The end a thing is drawn from: `B`'s for a present one, `A`'s for the others.
+fn def_of<'a>(thing: &Thing, a: &Index<'a>, b: &Index<'a>) -> Option<&'a Def> {
+    let end = if thing.drawn == Drawn::Present { b } else { a };
+    end.get(thing.address.as_str()).copied()
+}
+
+/// The language of the definition a thing is drawn from; empty when it has none.
+fn language_of(thing: &Thing, a: &Index<'_>, b: &Index<'_>) -> String {
+    def_of(thing, a, b)
+        .map(|def| def.language.clone())
+        .unwrap_or_default()
+}
+
+/// What each block holds, in the order of the blocks: the block itself, then every
+/// building whose rectangle lies in it.
+fn tally_blocks(placed: &Placed, a: &Index<'_>, b: &Index<'_>) -> Vec<Tally> {
+    // Blocks by path: more than one when a file is drawn present and as an outline.
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, block) in placed.blocks.iter().enumerate() {
+        by_path.entry(block.address.as_str()).or_default().push(i);
+    }
+    let mut tallies = vec![Tally::default(); placed.blocks.len()];
+    for (i, block) in placed.blocks.iter().enumerate() {
+        tallies[i].add(block);
+    }
+    for building in &placed.buildings {
+        let Some(def) = def_of(building, a, b) else {
+            continue;
+        };
+        let holder = by_path.get(def.path.as_str()).and_then(|candidates| {
+            candidates
+                .iter()
+                .copied()
+                .find(|&i| within(building.at, placed.blocks[i].at))
+        });
+        if let Some(i) = holder {
+            tallies[i].add(building);
+        }
+    }
+    tallies
+}
+
+/// The districts with the files, definitions and changes of the blocks below each one.
+fn describe_districts(placed: &Placed, tallies: &[Tally]) -> Vec<District> {
+    let mut districts: Vec<District> = placed
+        .districts
+        .iter()
+        .map(|(path, at)| District {
+            path: path.clone(),
+            at: *at,
+            files: 0,
+            definitions: 0,
+            changes: 0,
+        })
+        .collect();
+    let at_path: HashMap<String, usize> = placed
+        .districts
+        .iter()
+        .enumerate()
+        .map(|(i, (path, _))| (path.clone(), i))
+        .collect();
+    for (i, block) in placed.blocks.iter().enumerate() {
+        let file = matches!(block.drawn, Drawn::Present | Drawn::Removed);
+        let mut dir = directory(&block.address);
+        loop {
+            if let Some(&d) = at_path.get(dir) {
+                districts[d].files += u32::from(file);
+                districts[d].definitions += tallies[i].definitions;
+                districts[d].changes += tallies[i].changes;
+            }
+            if dir.is_empty() {
+                break;
+            }
+            dir = directory(dir);
+        }
+    }
+    districts
+}
+
+/// The blocks as they are written, each with its tally and what it says about the reach.
+fn describe_blocks(
+    input: &Input,
+    placed: &Placed,
+    (a, b): (&Index<'_>, &Index<'_>),
+    tallies: &[Tally],
+) -> Vec<Block> {
+    // What each present block says about the reach, when it was asked.
+    let block_reach = |block: &Thing| {
+        let languages = &input.reach.as_ref()?.languages;
+        (block.drawn == Drawn::Present).then(|| {
+            if not_known(languages, &language_of(block, a, b), &block.address) {
+                BlockReach::NotKnown
+            } else {
+                BlockReach::Known
+            }
+        })
+    };
+    placed
+        .blocks
+        .iter()
+        .zip(tallies)
+        .map(|(block, tally)| Block {
+            path: block.address.clone(),
+            address: block.address.clone(),
+            drawn: block.drawn,
+            now: block.now.clone(),
+            at: block.at,
+            language: language_of(block, a, b),
+            shape: block.shape.clone(),
+            change: block.change.clone(),
+            definitions: tally.definitions,
+            changes: tally.changes,
+            loud: tally.loud,
+            reach: block_reach(block),
+        })
+        .collect()
+}
+
+/// What the change reaches, when it was asked, from the things drawn present and the
+/// blocks the engine cannot tell what uses.
+fn describe_reach(input: &Input, placed: &Placed, blocks: &[Block]) -> Option<DescribedReach> {
+    input.reach.as_ref().map(|reach| {
+        let drawn: HashSet<&str> = placed
+            .blocks
+            .iter()
+            .chain(&placed.buildings)
+            .filter(|thing| thing.drawn == Drawn::Present)
+            .map(|thing| thing.address.as_str())
+            .collect();
+        let mut unknown: Vec<String> = blocks
+            .iter()
+            .filter(|block| block.reach == Some(BlockReach::NotKnown))
+            .map(|block| block.path.clone())
+            .collect();
+        unknown.sort();
+        unknown.dedup();
+        reached(reach, &drawn, input.within.as_deref(), unknown)
+    })
+}
+
+/// The buildings as they are written, in the order they are placed.
+fn describe_buildings(placed: &Placed) -> Vec<Building> {
+    placed
+        .buildings
+        .iter()
+        .map(|thing| Building {
+            address: thing.address.clone(),
+            drawn: thing.drawn,
+            now: thing.now.clone(),
+            at: thing.at,
+            lot: thing.lot,
+            kind: thing.kind.clone(),
+            shape: thing.shape.clone(),
+            change: thing.change.clone(),
+        })
+        .collect()
 }

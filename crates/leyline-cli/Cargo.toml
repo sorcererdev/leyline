@@ -3,6 +3,10 @@ name = "sorcerer-leyline"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
 
 [[bin]]
 name = "leyline"
