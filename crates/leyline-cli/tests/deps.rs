@@ -1623,9 +1623,17 @@ fn doctor_json_matches_the_contract() {
     let h = edit_with_callers();
     h.run_fake(&["diff", "HEAD~1"], 0);
     let p = Places::new();
+    let raw = assert_doctor_json_with_the_indexer_by_variable(&h, &p);
+    assert_doctor_json_keys_in_order(&raw);
+    assert_doctor_json_found_by_setup_and_on_path(&h, &p);
+}
+
+// The whole document, key by key, with the indexer named by its variable. Returns the
+// raw output.
+fn assert_doctor_json_with_the_indexer_by_variable(h: &History, p: &Places) -> String {
     let fake = h.tools().join("fake-indexer");
     let store = h.store();
-    let deps = deps_file(&h);
+    let deps = deps_file(h);
     let mut env = h.fake_env();
     env.push(p.home_env());
     let raw = run_in_env(&store, &h.r, &["doctor", "--json"], 0, &env).stdout;
@@ -1633,7 +1641,7 @@ fn doctor_json_matches_the_contract() {
     assert_eq!(
         v,
         json!({
-            "repository": git_dir(&h),
+            "repository": git_dir(h),
             "store": { "path": store.display().to_string(), "state": "schema 6" },
             "dependency_file": { "path": deps.display().to_string(), "state": "schema 3" },
             "languages": [
@@ -1669,7 +1677,11 @@ fn doctor_json_matches_the_contract() {
             ]
         })
     );
-    // The keys come in this order.
+    raw
+}
+
+// The keys come in this order.
+fn assert_doctor_json_keys_in_order(raw: &str) {
     let python = &raw[raw.find("\"python\"").unwrap()..];
     let mut at = 0;
     for key in [
@@ -1691,7 +1703,11 @@ fn doctor_json_matches_the_contract() {
             .unwrap_or_else(|| panic!("{key} missing or out of order"))
             + key.len();
     }
-    // The other two ways.
+}
+
+// The other two ways.
+fn assert_doctor_json_found_by_setup_and_on_path(h: &History, p: &Places) {
+    let store = h.store();
     let copy = p.install_copy("0.6.8", h.tools());
     let v: Value = serde_json::from_str(
         &common::run_not_installed(

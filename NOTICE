@@ -7,3 +7,8 @@ Shipped language grammars and queries (languages/*/SOURCES):
 - tree-sitter-haskell: MIT, Copyright Max Brunsfeld
 - tree-sitter-rust: MIT, Copyright Maxim Sokolov
 - Olifant (the Haskell query): Apache-2.0
+- tree-sitter-javascript: MIT, Copyright Max Brunsfeld
+- tree-sitter-typescript: MIT
+- tree-sitter-json: MIT
+- tree-sitter-toml-ng: MIT
+- tree-sitter-md: MIT
