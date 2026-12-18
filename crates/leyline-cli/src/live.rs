@@ -47,7 +47,8 @@ pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     drop(stdout);
     let board = Arc::new(Board::new());
     answer_once(cli, wanted, Arc::clone(&board));
-    serve::serve(&server, &serve::Guard { port, token }, &board, &stopped);
+    let guard = Arc::new(serve::Guard { port, token });
+    serve::serve(&server, &guard, &board, &stopped)?;
     Ok(String::new())
 }
 

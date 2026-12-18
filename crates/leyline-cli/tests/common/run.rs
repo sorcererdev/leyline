@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::Path;
+use std::time::Duration;
 
 use assert_cmd::Command;
 use sorcerer_leyline_testkit::TestRepo;
@@ -45,6 +46,15 @@ pub fn run_in_env(
     for (name, value) in env {
         cmd.env(name, value);
     }
+    finish(cmd, store, r, args, code)
+}
+
+/// [`run_in`], failing when the binary has not ended within `limit`: for a run that is
+/// expected to end at once, and might not.
+pub fn run_in_within(store: &Path, r: &TestRepo, args: &[&str], code: i32, limit: Duration) -> Out {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = leyline(home.path());
+    cmd.timeout(limit);
     finish(cmd, store, r, args, code)
 }
 

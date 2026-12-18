@@ -4,6 +4,7 @@
 use std::io::{Cursor, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tiny_http::{Header, Method, Request, Response, Server};
 
@@ -16,6 +17,10 @@ const GUARDS: [(&str, &str); 3] = [
     ("Referrer-Policy", "no-referrer"),
     ("X-Content-Type-Options", "nosniff"),
 ];
+
+/// How long a stream goes without a message before a comment is written on it, so that a
+/// client that has gone is found out.
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// The page, until the page that redraws is served.
 const PAGE: &str = "the live city\n";
@@ -39,15 +44,28 @@ pub(crate) fn bind(port: Option<u16>) -> Result<(Arc<Server>, u16), Failure> {
     Ok((Arc::new(server), port))
 }
 
-/// Answers requests until `stopped` is set and the server is unblocked. Each stream of
-/// events is served on a thread of its own.
-pub(crate) fn serve(server: &Server, guard: &Guard, board: &Arc<Board>, stopped: &AtomicBool) {
+/// Answers requests until `stopped` is set and the server is unblocked. Each request is
+/// answered on a thread of its own, so that a client that reads slowly, or not at all,
+/// holds up no other. Fails when the server stops accepting connections: it does not
+/// accept again after an error.
+pub(crate) fn serve(
+    server: &Server,
+    guard: &Arc<Guard>,
+    board: &Arc<Board>,
+    stopped: &AtomicBool,
+) -> Result<(), Failure> {
     loop {
         match server.recv() {
-            Ok(request) => answer(request, guard, board),
-            Err(_) if stopped.load(Ordering::SeqCst) => return,
-            // A connection that could not be accepted: the next one may be.
-            Err(_) => {}
+            Ok(request) => {
+                let (guard, board) = (Arc::clone(guard), Arc::clone(board));
+                std::thread::spawn(move || answer(request, &guard, &board));
+            }
+            Err(_) if stopped.load(Ordering::SeqCst) => return Ok(()),
+            Err(e) => {
+                return Err(Failure::error(format!(
+                    "stopped accepting connections: {e}"
+                )));
+            }
         }
     }
 }
@@ -109,8 +127,8 @@ fn refused(request: &Request, guard: &Guard) -> Option<u16> {
     None
 }
 
-/// Answers one request; a stream of events is handed to a thread of its own.
-fn answer(request: Request, guard: &Guard, board: &Arc<Board>) {
+/// Answers one request.
+fn answer(request: Request, guard: &Guard, board: &Board) {
     let response = match refused(&request, guard) {
         Some(status) => reply(status, None, Vec::new()),
         None => match request.url().split('?').next().unwrap_or_default() {
@@ -125,8 +143,8 @@ fn answer(request: Request, guard: &Guard, board: &Arc<Board>) {
                 reply(200, Some("application/json"), format!("{message}\n").into())
             }
             "/events" => {
-                let board = Arc::clone(board);
-                std::thread::spawn(move || stream(request, &board));
+                let mut writer = request.into_writer();
+                feed(&mut writer, board, KEEP_ALIVE);
                 return;
             }
             _ => reply(404, None, Vec::new()),
@@ -136,15 +154,21 @@ fn answer(request: Request, guard: &Guard, board: &Arc<Board>) {
     let _ = request.respond(response);
 }
 
-/// The stream of events: the message at once, and again each time it changes, each
-/// flushed. It ends when writing to it fails.
-fn stream(request: Request, board: &Board) {
-    let mut writer = request.into_writer();
+/// The status line and the headers of the stream of events.
+fn stream_head() -> String {
     let mut head = String::from("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n");
     for (name, value) in GUARDS {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("Connection: close\r\n\r\n");
+    head
+}
+
+/// The stream of events, its status line and headers first: the message at once, and
+/// again each time it changes; a comment when it has not changed for `keep_alive`; each
+/// flushed. It ends when writing to it fails.
+fn feed(writer: &mut impl Write, board: &Board, keep_alive: Duration) {
+    let head = stream_head();
     if writer
         .write_all(head.as_bytes())
         .and_then(|()| writer.flush())
@@ -152,21 +176,72 @@ fn stream(request: Request, board: &Board) {
     {
         return;
     }
-    let (mut seen, mut message) = board.message();
+    let (mut seen, message) = board.message();
+    let mut text = format!("data: {message}\n\n");
     loop {
-        if write!(writer, "data: {message}\n\n")
+        if writer
+            .write_all(text.as_bytes())
             .and_then(|()| writer.flush())
             .is_err()
         {
             return;
         }
-        (seen, message) = board.next(seen);
+        text = match board.next(seen, keep_alive) {
+            Some((version, message)) => {
+                seen = version;
+                format!("data: {message}\n\n")
+            }
+            None => ":\n\n".to_string(),
+        };
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::bind;
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+
+    use super::{Board, bind, feed, stream_head};
+
+    /// A client that takes `room` bytes and then is gone: every write after fails.
+    struct Client {
+        got: Vec<u8>,
+        room: usize,
+    }
+
+    impl Write for Client {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.got.len() + buf.len() > self.room {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.got.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_idle_stream_is_written_comments_and_ends_when_the_client_is_gone() {
+        let board = Board::new();
+        let (_, message) = board.message();
+        let expected = format!("{}data: {message}\n\n:\n\n:\n\n", stream_head());
+        // Room for the head, the message and two comments: the third comment fails.
+        let mut client = Client {
+            got: Vec::new(),
+            room: expected.len(),
+        };
+        let start = Instant::now();
+        feed(&mut client, &board, Duration::from_millis(20));
+        assert_eq!(String::from_utf8(client.got).unwrap(), expected);
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
 
     #[test]
     fn the_listener_is_on_a_loopback_address() {

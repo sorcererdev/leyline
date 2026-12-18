@@ -3,12 +3,15 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::net::TcpListener;
+use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
-use common::{History, Reply, after_progress, run_in, watch};
-#[cfg(unix)]
-use std::time::{Duration, Instant};
+use common::{History, Reply, after_progress, run_in, run_in_within, watch};
+
+/// The most a run that is expected to end at once may take before it fails.
+const QUICK: Duration = Duration::from_secs(30);
 
 const PY_KEEP: &str = "def keep(x):\n    y = x + 1\n    return y * 2\n";
 const PY_EDIT: &str = "def edit_me(a, b):\n    return a + b\n";
@@ -109,6 +112,15 @@ fn the_state_s_keys_come_in_their_order() {
     }
     assert_eq!(line.matches('\n').count(), 1, "{line}");
     assert!(line.ends_with("}\n"), "{line}");
+    // These six, and no other.
+    let parsed: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let found: BTreeSet<&str> = parsed
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(found, keys.into_iter().collect::<BTreeSet<_>>());
 }
 
 #[test]
@@ -198,6 +210,137 @@ fn what_does_not_belong_is_refused() {
     }
 }
 
+/// Each case breaks two checks at once and is answered by the one that comes first: the
+/// host, the origin, the method, the token, the path. The method's place against each
+/// check before it and after it, and the path's after the token, are told apart by the
+/// status. The host, the origin and the token all refuse with 403, so the order among
+/// those three cannot be told apart by the status alone: the last case breaks all three
+/// and says only that one of them refuses.
+#[test]
+fn the_refusals_come_in_their_order() {
+    let h = edited();
+    let w = watch(&h, &[]);
+    let state = w.with_token("/state");
+    let other = w.with_token("/other");
+    let bad_host = [("Host", "example.test")];
+    let bad_origin = [("Origin", "http://example.test")];
+    let cases: Vec<(&str, Reply, u16)> = vec![
+        (
+            "POST without t: the method before the token",
+            w.request("POST", "/state", &[]),
+            405,
+        ),
+        (
+            "/other without t: the token before the path",
+            w.get("/other", &[]),
+            403,
+        ),
+        (
+            "POST with another Host: the host before the method",
+            w.request("POST", &state, &bad_host),
+            403,
+        ),
+        (
+            "POST with another Origin: the origin before the method",
+            w.request("POST", &state, &bad_origin),
+            403,
+        ),
+        (
+            "/other with another Host: the host before the path",
+            w.get(&other, &bad_host),
+            403,
+        ),
+        (
+            "/other with another Origin: the origin before the path",
+            w.get(&other, &bad_origin),
+            403,
+        ),
+        (
+            "another Host and Origin, no t",
+            w.get(
+                "/state",
+                &[("Host", "example.test"), ("Origin", "http://example.test")],
+            ),
+            403,
+        ),
+    ];
+    for (what, reply, status) in &cases {
+        assert_eq!(reply.status, *status, "{what}");
+        assert_guarded(reply, what);
+    }
+}
+
+/// [`history`] with 20 files of long lines edited: an answer of about 20 MB, more than
+/// the buffers of a connection hold.
+fn large() -> History {
+    let mut h = History::new();
+    let file = |op: &str| -> String {
+        let long = "abcdefgh".repeat(1000);
+        (0..20)
+            .map(|i| {
+                let lines: String = (0..3)
+                    .map(|j| format!("    x{j} = a {op} b + {i} + len('{long}')\n"))
+                    .collect();
+                format!("def f{i}(a, b):\n{lines}    return x0\n\n\n")
+            })
+            .collect()
+    };
+    for k in 0..20 {
+        h.write(&format!("big{k}.py"), file("+"));
+    }
+    h.commit("one");
+    for k in 0..20 {
+        h.write(&format!("big{k}.py"), file("-"));
+    }
+    h
+}
+
+#[test]
+fn a_client_that_does_not_read_holds_no_one_up() {
+    let h = large();
+    let w = watch(&h, &["--code-limit", "1000000000"]);
+    w.settled(0);
+    let size = w.answer().1.len();
+    assert!(size > 16_000_000, "the answer is only {size} bytes");
+    // Asks for the answer, and reads none of it.
+    let request = format!(
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        w.with_token("/answer"),
+        w.port
+    );
+    let _held = w.open(&request);
+    // The response cannot all be written; another client is still answered.
+    assert_eq!(w.state()["number"], 1);
+    #[cfg(unix)]
+    {
+        let start = Instant::now();
+        let (code, stderr) = w.interrupt();
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn a_request_behind_a_stream_holds_no_one_up() {
+    let h = edited();
+    let w = watch(&h, &[]);
+    w.settled(0);
+    let ask = |path: &str| {
+        format!(
+            "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+            w.with_token(path),
+            w.port
+        )
+    };
+    // A stream, and a second request on its connection, which waits for the stream.
+    let _held = w.open(&format!("{}{}", ask("/events"), ask("/state")));
+    assert_eq!(w.state()["number"], 1);
+}
+
 #[test]
 fn the_events_say_the_state_at_once() {
     let h = edited();
@@ -221,7 +364,7 @@ fn watch_takes_no_revision_and_writes_no_file() {
         vec!["city", a, b, "--watch"],
         vec!["city", "--port", "1"],
     ] {
-        let out = run_in(&h.store(), &h.r, &args, 2);
+        let out = run_in_within(&h.store(), &h.r, &args, 2, QUICK);
         assert!(out.stdout.is_empty(), "{args:?}: {}", out.stdout);
     }
     assert!(!h.r.path().join("d").exists());
@@ -249,7 +392,13 @@ fn a_port_in_use_is_refused() {
     let h = edited();
     let held = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = held.local_addr().unwrap().port().to_string();
-    let out = run_in(&h.store(), &h.r, &["city", "--watch", "--port", &port], 1);
+    let out = run_in_within(
+        &h.store(),
+        &h.r,
+        &["city", "--watch", "--port", &port],
+        1,
+        QUICK,
+    );
     let prefix = format!("leyline: cannot listen on 127.0.0.1:{port}: ");
     assert!(out.stderr.starts_with(&prefix), "{}", out.stderr);
     assert!(out.stderr.len() > prefix.len() + 1, "{}", out.stderr);
@@ -265,6 +414,7 @@ fn outside_a_repository_it_fails_as_city_does() {
         let out = Command::cargo_bin("leyline")
             .unwrap()
             .env("LEYLINE_HOME", home.path())
+            .timeout(QUICK)
             .arg("-C")
             .arg(dir.path())
             .args(args)

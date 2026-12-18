@@ -2,7 +2,7 @@
 //! message that says them, which a stream waits on.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -144,13 +144,14 @@ impl Board {
         (inner.version, inner.message.clone())
     }
 
-    /// The message once it has changed since the count `seen`, and its count.
-    pub(crate) fn next(&self, seen: u64) -> (u64, String) {
-        let inner = self
+    /// The message once it has changed since the count `seen`, and its count; `None` when
+    /// it has not changed `within` this time.
+    pub(crate) fn next(&self, seen: u64, within: Duration) -> Option<(u64, String)> {
+        let (inner, _) = self
             .changed
-            .wait_while(self.inner(), |inner| inner.version <= seen)
+            .wait_timeout_while(self.inner(), within, |inner| inner.version <= seen)
             .unwrap_or_else(PoisonError::into_inner);
-        (inner.version, inner.message.clone())
+        (inner.version > seen).then(|| (inner.version, inner.message.clone()))
     }
 
     /// The current answer's number and bytes; `None` while none has been made.
@@ -160,5 +161,37 @@ impl Board {
             .current
             .as_ref()
             .map(|c| (c.number, Arc::clone(&c.bytes)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use super::Board;
+
+    #[test]
+    fn nothing_changed_within_the_time_is_said() {
+        let board = Board::new();
+        let (seen, _) = board.message();
+        let start = Instant::now();
+        assert_eq!(board.next(seen, Duration::from_millis(20)), None);
+        assert!(start.elapsed() >= Duration::from_millis(20));
+    }
+
+    #[test]
+    fn a_change_wakes_the_one_that_waits() {
+        let board = Arc::new(Board::new());
+        let (seen, _) = board.message();
+        let waiting = {
+            let board = Arc::clone(&board);
+            std::thread::spawn(move || board.next(seen, Duration::from_secs(30)))
+        };
+        board.failed("leyline: no".to_string());
+        let (version, message) = waiting.join().unwrap().expect("the change");
+        assert!(version > seen);
+        assert_eq!(message, board.message().1);
+        assert!(message.contains("\"failed\""), "{message}");
     }
 }

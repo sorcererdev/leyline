@@ -137,6 +137,7 @@ impl Watching {
     pub fn state(&self) -> Value {
         let reply = self.get(&self.with_token("/state"), &[]);
         assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.header("Content-Type"), Some("application/json"));
         serde_json::from_slice(&reply.body).unwrap_or_else(|e| panic!("{e}: {}", reply.text()))
     }
 
@@ -229,6 +230,14 @@ impl Watching {
             );
             std::thread::sleep(PAUSE);
         }
+    }
+
+    /// A fresh connection with `text` written on it as it is, left open: for requests
+    /// that [`Watching::get`] does not write, several on one connection, say.
+    pub fn open(&self, text: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream.write_all(text.as_bytes()).unwrap();
+        stream
     }
 
     /// Kills the process: its exit code (-1 when killed) and stderr.
