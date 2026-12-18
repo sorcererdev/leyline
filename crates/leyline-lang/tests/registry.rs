@@ -7,7 +7,14 @@ fn python_is_registered() {
             .iter()
             .map(|l| l.name)
             .collect::<Vec<_>>(),
-        ["haskell", "python", "rust"]
+        [
+            "haskell",
+            "javascript",
+            "python",
+            "rust",
+            "tsx",
+            "typescript"
+        ]
     );
 }
 
@@ -23,6 +30,10 @@ fn paths_map_to_languages() {
     // Rust leaves out no directory by name: the engine reads committed trees only.
     assert_eq!(lang("target/debug/build/x/out/gen.rs"), Some("rust"));
     assert_eq!(lang("src/target/mod.rs"), Some("rust"));
+    assert_eq!(lang("lib/money.ts"), Some("typescript"));
+    assert_eq!(lang("app/page.tsx"), Some("tsx"));
+    assert_eq!(lang("next.config.mjs"), Some("javascript"));
+    assert_eq!(lang("node_modules/next/index.d.ts"), None);
 }
 
 #[test]

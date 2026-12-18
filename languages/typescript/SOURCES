@@ -1,0 +1,63 @@
+tags.scm, likeness.toml, tests.toml
+  Leyline's own, not copied: tree-sitter-typescript ships a tags.scm, but it tags
+  references and signatures for code navigation, not the definitions an address
+  needs. The language `tsx` uses these three files as they are (see
+  languages/tsx/SOURCES).
+
+Grammar: tree-sitter-typescript 0.23.2, revision f975a621f4e7f532fe322e13c4f79495e0a7b2e7,
+  licence MIT (https://github.com/tree-sitter/tree-sitter-typescript), its TypeScript
+  grammar (LANGUAGE_TYPESCRIPT). No file of it is copied into this directory.
+Crate used: tree-sitter-typescript 0.23.2 with tree-sitter 0.27 (loads without
+  pinning).
+
+Why three languages and not one with two grammars: a language in the registry is one
+grammar, one tags query and one set of file globs, and `for_path` picks a language by
+path. TypeScript and TSX cannot share a grammar (`<T>x` is a type assertion in one and
+JSX in the other), so they are two registered languages with one set of data files;
+JavaScript has its own grammar and its own node kinds (`class` names are
+`identifier`s, not `type_identifier`s), so its own files. One language with two
+grammars would need the registry to choose a grammar by path inside a language, which
+nothing else needs.
+
+What is a definition (tags.scm):
+- function declarations, generators, and overload signatures, which merge with the
+  implementation below them into one `function` (merge_adjacent);
+- a `const`, `let` or `var` whose value is an arrow function, a function expression or
+  a generator: a `function`; any other with a plain name: a `variable`;
+- the default export when it is not a named declaration: an anonymous function, arrow
+  or class is named `default`; an object literal is `default`, kind `object`, a
+  container of its methods;
+- classes (abstract too), with their methods, getters, setters, method overloads and
+  abstract methods as `method`s and their fields as `field`s; a getter and a setter of
+  one name are one method;
+- interfaces, type aliases, enums, and namespaces (`namespace A.B`, `module M`,
+  `declare module "x"`, named `x`), whose members are definitions;
+- `declare` declarations, and those inside `declare global`, as members of the module.
+An `export` is part of the definition it exports (widen_to). A decorator before a
+class member joins that member (join_next). A comment on its own lines directly above
+a definition, with no blank line between, is in its span but not its hash
+(lead_comments).
+
+Known extraction limits:
+- A declaration of several names, `const a = 1, b = 2`, is one definition named by its
+  first (by its first function, if one is a function); a destructuring declaration,
+  `const { a, b } = x`, is no definition and stays in the module.
+- A function wrapped in a call is a variable: `const C = memo(() => ...)`,
+  `const C = forwardRef(...)`, `const C = styled.div\`...\``.
+- Definitions inside a function, an arrow, an object literal (other than the default
+  export's) or a statement (`if`, `try`) are not definitions: they are part of what
+  holds them. An interface's or a type literal's members are part of it.
+- `export { a as b }` and `export * from` name nothing: the exported definition is
+  addressed by its own name. `export default someName;` names nothing.
+- A top-level block `{ ... }` is transparent (namespaces' bodies are the same kind of
+  node), so its declarations are the module's members.
+
+Known limits of normalisation (comments and layout only; rows in
+crates/leyline-lang/tests/rules_typescript.rs):
+- No rule drops, unwraps or reorders anything. So the quotes of a string (`'a'` and
+  `"a"`), an optional semicolon, a trailing comma, the parentheses a formatter puts
+  around JSX of several lines, and the order of imports all change a hash, though none
+  changes what the code does.
+- Whitespace inside a string or template is in the hash (verbatim); whitespace between
+  JSX tokens is not, but JSX text is a leaf and its text, spaces included, is.
+- Types are code: a changed annotation changes the hash.

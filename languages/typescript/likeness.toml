@@ -1,0 +1,21 @@
+# What a literal is, for the frame: a node of a listed kind is one value, written as a
+# mark naming its kind. Node kinds are those of tree-sitter-typescript 0.23.2, the same
+# in its TypeScript and TSX grammars; used by the languages `typescript` and `tsx`.
+#
+# A string's quotes are its own tokens and its contents fragments and escapes, all one
+# value. A template string keeps its substitutions, which are code. A regular
+# expression's pattern and flags are its one value. `true`, `false`, `null` and
+# `undefined` are not values: they stay as they are.
+
+[[literals]]
+node = "string"
+
+[[literals]]
+node = "template_string"
+keep = ["template_substitution"]
+
+[[literals]]
+node = "number"
+
+[[literals]]
+node = "regex"

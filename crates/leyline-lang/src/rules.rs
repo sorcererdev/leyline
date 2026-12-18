@@ -314,6 +314,12 @@ pub(crate) fn check_config(
         }
     }
     check_join_next(name, grammar, config);
+    for kind in &config.lead_comments {
+        assert!(
+            config.comments.contains(kind),
+            "languages/{name}/language.toml: lead_comments: {kind:?} is not one of comments"
+        );
+    }
     check_module_path(name, grammar, config);
     assert!(
         config.name_prefixes.iter().all(|p| !p.is_empty()),

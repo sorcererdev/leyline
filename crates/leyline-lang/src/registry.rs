@@ -151,6 +151,19 @@ const ENTRIES: &[(&str, Entry)] = &[
         },
     ),
     (
+        "javascript",
+        Entry {
+            grammar: || tree_sitter_javascript::LANGUAGE.into(),
+            config_toml: include_str!("../../../languages/javascript/language.toml"),
+            tags_scm: include_str!("../../../languages/javascript/tags.scm"),
+            deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
+            likeness_toml: Some(include_str!("../../../languages/javascript/likeness.toml")),
+            tests_toml: Some(include_str!("../../../languages/javascript/tests.toml")),
+        },
+    ),
+    (
         "python",
         Entry {
             grammar: || tree_sitter_python::LANGUAGE.into(),
@@ -183,6 +196,34 @@ const ENTRIES: &[(&str, Entry)] = &[
             setup_files: &[],
             likeness_toml: Some(include_str!("../../../languages/rust/likeness.toml")),
             tests_toml: Some(include_str!("../../../languages/rust/tests.toml")),
+        },
+    ),
+    // TypeScript with JSX: another grammar, so another language, with TypeScript's tags
+    // query, likeness and test paths (the two grammars have the same node kinds).
+    (
+        "tsx",
+        Entry {
+            grammar: || tree_sitter_typescript::LANGUAGE_TSX.into(),
+            config_toml: include_str!("../../../languages/tsx/language.toml"),
+            tags_scm: include_str!("../../../languages/typescript/tags.scm"),
+            deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
+            likeness_toml: Some(include_str!("../../../languages/typescript/likeness.toml")),
+            tests_toml: Some(include_str!("../../../languages/typescript/tests.toml")),
+        },
+    ),
+    (
+        "typescript",
+        Entry {
+            grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            config_toml: include_str!("../../../languages/typescript/language.toml"),
+            tags_scm: include_str!("../../../languages/typescript/tags.scm"),
+            deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
+            likeness_toml: Some(include_str!("../../../languages/typescript/likeness.toml")),
+            tests_toml: Some(include_str!("../../../languages/typescript/tests.toml")),
         },
     ),
 ];

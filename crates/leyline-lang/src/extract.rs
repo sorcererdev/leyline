@@ -153,6 +153,9 @@ struct Candidate<'t> {
     names: Vec<Node<'t>>,
     name: String,
     kind: String,
+    /// The index of the tags query's pattern that matched: of two candidates for one
+    /// node, the earlier pattern's is the definition.
+    pattern: usize,
 }
 
 pub(crate) fn extract<'t>(
@@ -287,6 +290,9 @@ pub(crate) fn extract<'t>(
     }
     if !config.join_next.is_empty() {
         join_following(&scan, &mut defs, &mut nodes, &mut owner)?;
+    }
+    if !config.lead_comments.is_empty() {
+        lead_with_comments(&scan, source, &mut defs, &nodes, &owner)?;
     }
 
     Ok(Extraction {
@@ -435,9 +441,28 @@ impl<'t> Ancestry<'t> {
     }
 
     fn lookup(&self, node: Node<'t>) -> Option<&Record> {
+        self.position(node).map(|i| &self.records[i])
+    }
+
+    /// The index into `nodes` of a recorded node.
+    fn position(&self, node: Node<'t>) -> Option<usize> {
         let id = node.id();
         let at = self.index.binary_search_by_key(&id, |&(k, _)| k).ok()?;
-        Some(&self.records[self.index[at].1 as usize])
+        Some(self.index[at].1 as usize)
+    }
+
+    /// The named sibling directly before `node`, comments included. A node's recorded
+    /// children are recorded one after the other, so it is the recorded node before it
+    /// when that one has the same parent (an anonymous leaf is not recorded, and is
+    /// passed over).
+    fn prev_named(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let Some(i) = self.position(node) else {
+            return node.prev_named_sibling();
+        };
+        let before = i.checked_sub(1)?;
+        (self.records[before].parent == self.records[i].parent)
+            .then(|| self.nodes[before])
+            .filter(|n| n.is_named())
     }
 
     fn node(&self, i: u32) -> Option<Node<'t>> {
@@ -497,7 +522,8 @@ impl<'t> Ancestry<'t> {
     }
 }
 
-/// Every `definition.*` match with a name, widened, outermost first and in source order.
+/// Every `definition.*` match with a name, widened, outermost first and in source order;
+/// of several matches widened to one node, only that of the earliest pattern.
 /// tree-sitter calls the progress callback after a bounded amount of matching work, and
 /// a callback that breaks ends the matches early; that is reported as `OverBudget`.
 fn candidates<'t>(
@@ -564,6 +590,7 @@ fn candidates<'t>(
             names,
             name,
             kind: kind.to_string(),
+            pattern: m.pattern_index,
         });
     }
     if halted.get() || budget.exceeded() {
@@ -574,6 +601,7 @@ fn candidates<'t>(
             c.node.start_byte(),
             Reverse(c.node.end_byte()),
             ancestry.depth(c.node),
+            c.pattern,
         )
     });
     found.dedup_by_key(|c| c.node.id());
@@ -818,6 +846,69 @@ fn join_following<'t>(
         def.start_byte = to_u32(first.start_byte());
         def.start_line = to_u32(first.start_position().row + 1);
         def.partial = def_nodes.nodes.iter().any(|n| n.has_error());
+    }
+    Ok(())
+}
+
+/// Moves the start of each definition up over the comments of a `lead_comments` kind
+/// directly above it (see [`LanguageConfig::lead_comments`]): each one a named sibling
+/// before the definition's first node, or before the comment below it, that begins its
+/// own line and is separated from what follows it by whitespace with at most one line
+/// break. When the first node begins a transparent node that no definition owns, the
+/// sibling before that node is looked at, as for attached nodes (a grammar may put a
+/// comment before a body's first member outside the body). Only the span moves: the
+/// comments are still comments, in no hash, and the definition's nodes are unchanged.
+/// Each scan stops at the first sibling that is not such a comment.
+fn lead_with_comments<'t>(
+    scan: &Scan<'_, 't>,
+    source: &[u8],
+    defs: &mut [Definition],
+    nodes: &[DefNodes<'t>],
+    owner: &BTreeMap<usize, u32>,
+) -> Result<(), OverBudget> {
+    let (config, ancestry) = (scan.config, scan.ancestry);
+    let blank = |b: &u8| b.is_ascii_whitespace();
+    for i in 1..defs.len() {
+        let Some(&first) = nodes[i].nodes.first() else {
+            continue;
+        };
+        // `top` is the highest node of the span so far; `at`, the node whose sibling
+        // before is looked at: `top`, or a transparent node `top` begins.
+        let (mut top, mut at) = (first, first);
+        loop {
+            scan.meter.tick()?;
+            let Some(comment) = ancestry.prev_named(at) else {
+                match ancestry.parent(at) {
+                    Some(p)
+                        if config.transparent.iter().any(|k| k == p.kind())
+                            && !owner.contains_key(&p.id()) =>
+                    {
+                        at = p;
+                        continue;
+                    }
+                    _ => break,
+                }
+            };
+            let gap = source
+                .get(comment.end_byte()..top.start_byte())
+                .unwrap_or_default();
+            // What is before the comment on its line: scanned back only while blank.
+            let line = &source[..comment.start_byte().min(source.len())];
+            let mut before = line.iter().rev().take_while(|&&b| b != b'\n');
+            if !config.lead_comments.iter().any(|k| k == comment.kind())
+                || !gap.iter().all(blank)
+                || gap.iter().filter(|&&b| b == b'\n').count() > 1
+                || !before.all(blank)
+            {
+                break;
+            }
+            (top, at) = (comment, comment);
+        }
+        if top.id() != first.id() {
+            let def = &mut defs[i];
+            def.start_byte = to_u32(top.start_byte());
+            def.start_line = to_u32(top.start_position().row + 1);
+        }
     }
     Ok(())
 }
@@ -1167,6 +1258,80 @@ name = '^#@ (\w+)'"#;
         let defs = analyze(&l, src.as_bytes()).defs;
         assert!(start.elapsed() < std::time::Duration::from_secs(30));
         assert_eq!((defs[1].start_line, defs[1].end_line), (100_002, 200_002));
+    }
+
+    /// A language on the test grammar where a `comment` above a definition leads it.
+    fn leading() -> Language {
+        let config = r#"name = "synthetic"
+files = []
+ignore = []
+normalization_version = 1
+identifiers = ["identifier"]
+comments = ["comment"]
+containers = ["class"]
+transparent = ["module", "block"]
+widen_to = []
+merge_adjacent = []
+keep_name = []
+lead_comments = ["comment"]
+"#;
+        for_test("synthetic", TEST_GRAMMAR, config, TAGS)
+    }
+
+    #[test]
+    fn a_comment_directly_above_leads_its_definition() {
+        let l = leading();
+        let src = "x = 1
+
+# one
+# two
+def f(): pass
+";
+        assert_eq!(lines(&l, src), owned(&[("", 1, 5), ("f", 3, 5)]));
+        let f = &analyze(&l, src.as_bytes()).defs[1];
+        assert_eq!(f.start_byte as usize, src.find("# one").unwrap());
+        // Inside a container too.
+        let src = "class C:\n    # m\n    def m(self): pass\n";
+        assert_eq!(
+            lines(&l, src),
+            owned(&[("", 1, 3), ("C", 1, 3), ("C.m", 2, 3)])
+        );
+        // Without lead_comments, the comment stays out of the span.
+        let plain = lang(r#"["class"]"#, "[]", "", TAGS);
+        assert_eq!(
+            lines(&plain, "# c\ndef f(): pass\n"),
+            owned(&[("", 1, 2), ("f", 2, 2)])
+        );
+    }
+
+    #[test]
+    fn a_blank_line_or_code_before_on_its_line_keeps_a_comment_out() {
+        let l = leading();
+        // A blank line ends the run: only the comment below it leads.
+        let src = "# licence\n\n# f\ndef f(): pass\n";
+        assert_eq!(lines(&l, src), owned(&[("", 1, 4), ("f", 3, 4)]));
+        // A comment after code on its line belongs to that line.
+        let src = "x = 1  # note\ndef f(): pass\n";
+        assert_eq!(lines(&l, src), owned(&[("", 1, 2), ("f", 2, 2)]));
+    }
+
+    #[test]
+    fn a_leading_comment_is_in_no_hash() {
+        let l = leading();
+        let a = analyze(&l, "# one\ndef f(): pass\n".as_bytes());
+        let b = analyze(&l, "# two\ndef f(): pass\n".as_bytes());
+        assert_eq!(a.defs[1].shape, b.defs[1].shape);
+        assert_eq!(a.defs[0].shape, b.defs[0].shape);
+    }
+
+    #[test]
+    #[should_panic(expected = "lead_comments: \"block\" is not one of comments")]
+    fn a_lead_comment_kind_must_be_a_comment() {
+        let config = "name = \"synthetic\"\nfiles = []\nignore = []\nnormalization_version = 1\n\
+                      identifiers = [\"identifier\"]\ncomments = [\"comment\"]\ncontainers = []\n\
+                      transparent = [\"module\"]\nwiden_to = []\nmerge_adjacent = []\n\
+                      keep_name = []\nlead_comments = [\"block\"]\n";
+        for_test("synthetic", TEST_GRAMMAR, config, TAGS);
     }
 
     #[test]

@@ -1,0 +1,58 @@
+name = "typescript"
+files = ["**/*.ts", "**/*.mts", "**/*.cts"]
+# Installed packages, if a repository commits them. A build directory that is
+# committed belongs in `.leyline/ignore`.
+ignore = ["node_modules"]
+normalization_version = 1
+# Names: what a rename can change and what the skeleton numbers. Values and functions
+# (`identifier`), types (`type_identifier`), properties and methods
+# (`property_identifier`, `private_property_identifier` for `#x`), a property written
+# by its own name in an object or a pattern (`shorthand_property_identifier`,
+# `shorthand_property_identifier_pattern`) and a label (`statement_identifier`).
+# `this`, `super` and the predefined types (`number`, `string`) are keywords.
+identifiers = [
+  "identifier",
+  "type_identifier",
+  "property_identifier",
+  "private_property_identifier",
+  "shorthand_property_identifier",
+  "shorthand_property_identifier_pattern",
+  "statement_identifier",
+]
+# `//` and `/* */`, JSDoc (`/** */`) included; `<!--` is the legacy HTML form.
+comments = ["comment", "html_comment"]
+# A string's and a template's text is its contents; whitespace no child covers stays.
+verbatim = ["string", "template_string"]
+# A class's members, a namespace's, and the members of `export default { ... }`.
+containers = ["class", "namespace", "object"]
+# What a file's definitions sit under: an `export`'s declaration is reached through it
+# when it is not widened (`export { a }` holds none), `declare` and `declare global`
+# hold declarations, a namespace is an expression statement to this grammar, and a
+# namespace's body, a class's body and a default-exported object hold members.
+transparent = [
+  "program",
+  "expression_statement",
+  "ambient_declaration",
+  "statement_block",
+  "class_body",
+  "object",
+]
+# `export function f` is one definition, `export` included.
+widen_to = ["export_statement"]
+# Overload signatures and the implementation are one function; a method's overloads,
+# and a getter and setter of one name, are one method.
+merge_adjacent = ["function", "method"]
+keep_name = []
+# A decorator is a sibling of the class member it decorates.
+join_next = ["decorator"]
+# JSDoc, or any comment on its own lines directly above a definition, is in its span
+# (not in its hash).
+lead_comments = ["comment"]
+top_level_only = []
+name_prefixes = []
+# `"x"` in `declare module "x"` names the namespace `x`.
+name_trim = "\"'"
+
+# Normalisation is comments and layout only, as for Rust: no rule drops, unwraps or
+# reorders anything. Node kinds are those of tree-sitter-typescript 0.23.2. Each choice
+# is guarded by rows in crates/leyline-lang/tests/rules_typescript.rs.

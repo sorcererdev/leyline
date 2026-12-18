@@ -396,6 +396,314 @@ const RUST_PINNED: &[Pinned] = &[
     ),
 ];
 
+const TYPESCRIPT: &str = r#"// The till.
+import { cents } from "./money";
+
+/** What a refund owes. */
+export interface Refund {
+  id: string;
+  amount: number;
+}
+
+export type Status = "open" | "closed";
+
+export enum Kind {
+  Card,
+  Cash,
+}
+
+const LIMIT = 10;
+
+export function total(a: number): number;
+export function total(a: number, b = 2): number {
+  return a + b; // trailing comment
+}
+
+export const describe = async ({ id }: Refund) => `refund ${id}: ${cents(LIMIT)}`;
+
+export default class Till {
+  open = false;
+
+  @logged()
+  ring(amount: number): void {
+    this.open = amount > 0 && /x+/g.test(String(amount));
+  }
+
+  static get rate() {
+    return 0.5;
+  }
+}
+
+namespace Ledger {
+  export const opened = 1;
+}
+"#;
+
+const TYPESCRIPT_PINNED: &[Pinned] = &[
+    (
+        "",
+        "module",
+        "9ba818a8fd316b17413a64841031703ba93d544a8d8faf4ead9cb8e1e54ee540",
+        "d253b7c4abf9a43e2f8c706a1cd2611cedfe0684d2c03392dad2063cb5414d5d",
+        "1dd040afa5dbc3ac99ea6001303d2af9e12e367bb73f914b75b0095bc7b9c32d",
+        17,
+    ),
+    (
+        "Refund",
+        "interface",
+        "b52c6a49585a203834d4d4b742edb0721e0f825bea3ad5ec45570efb9ce9a181",
+        "f00002bef6cf1fb9ee9c264e7c3fdb01f4de266ba95611c953b5afdf1bb664d7",
+        "07a028815a5b2eb8108981fc6a31fb0fd2ee9e770a5c1783c9511a0a12694f91",
+        13,
+    ),
+    (
+        "Status",
+        "type",
+        "77148afa92a8db169b96911027c17d2722a0beb3af3a74c279354d8e4f9648e4",
+        "0e43f226845bfc3a70cd150c996497e2182195ec38cf38839811162583607c2b",
+        "814c0ef0c0b04c37caccf2b4b7d75ec67a6d9d45e396d330141ff47a0f3e43b0",
+        12,
+    ),
+    (
+        "Kind",
+        "enum",
+        "dedfda96b8e3f4aa5c1c656911aa11b94ce5386afb374486a0145c8e829d434c",
+        "935353a200f605ac119bd335cae98d731af48a01963406450504f012b05f76fb",
+        "eed8f87d3840b040710f4676eaf88d3e2020c57acca2c1d8eb250dda4dad6235",
+        9,
+    ),
+    (
+        "LIMIT",
+        "variable",
+        "ef7b76c0a2f58ca62a900ede140b4b973588ed783956e53b561bfd2fb5bcb70d",
+        "6f16115250f6f01813c545015f1686895c5dca22b6a99f8af37468e7ad8e740e",
+        "6f2a9b989b7a9ffaab67b222539125c688846b9a98aa8c559f22b73e1a8b5e93",
+        5,
+    ),
+    (
+        "total",
+        "function",
+        "23e298ffc1ef333384e47005316b456eb23776202b917a2d045b10f612016beb",
+        "a97962b142c1e6a3ec1ee49260f195e8a9c4306a921c15a96e2a182fe5f2ed61",
+        "0f63f0d51f56ab699e2e99de03cb13b0c6943b4ba19268757673e83c77fc9025",
+        32,
+    ),
+    (
+        "describe",
+        "function",
+        "fa904988e5592f69b0dc07fe6d6fa9366a18a7867fc3830cb9c92940d1c7b8f7",
+        "cf9bd68288103a9ae311d96c9400da61a80f762d6bf06b6b1affbc7f82532482",
+        "a0294a9e99bca64dee3fa3b2cf954f228f6ec7057971f5a4582a31791b533209",
+        27,
+    ),
+    (
+        "Till",
+        "class",
+        "f7ead737deabab791c64d7e15d58c2f8e9fdeeff4dc69e89d6cf4735ecabcc01",
+        "803dfeaa40f0e84b18019a8485df59502b94da5d17b6eb7a0327c81ec0031ad2",
+        "c83a0c23c6012c19b97437e83408e4694894da6c74fdbd802417e8a0fb99ce78",
+        10,
+    ),
+    (
+        "Till.open",
+        "field",
+        "23fe0ee9c574826db0e74aac411b3f8605bfca9c2ddd7a0096b58ee4210edd5e",
+        "599a63986488faaa29bfda795ba5c16ce02607a7e2074db54498a8656f5879ec",
+        "9739247a4bb12ad8eab65f6008da479e8cc948cbf83aa015fc5c3e8c6b9fefab",
+        3,
+    ),
+    (
+        "Till.ring",
+        "method",
+        "5b1ffb62608d860ffb9847706d5263d9044ef6e74d10d0fe16756b9727324dd0",
+        "0cf3bf4e56bc7462adf501834a2a85e39370b1f0cea42f9314cfa87ca240fbc2",
+        "de754dbda832c310a09ba22c34e0efd0ce21b5a13932d2707f0e0358df1e1aa9",
+        35,
+    ),
+    (
+        "Till.rate",
+        "method",
+        "4cee2d3435ffa246647d9ff7b70c32cd07f0e6582c62a5fcd94ccd1a025ab40a",
+        "e689db812d3b4f09cd8acde441976e9c98ad30b8213e47b8b792e8438c6419a0",
+        "19146c4f1079a5d2fc896f51d0ad403a5f400d2ca81996d517b2b6ea2015f8b4",
+        10,
+    ),
+    (
+        "Ledger",
+        "namespace",
+        "52894c1c793f7c3cbdc25a1933abb2e089db9a7d09a3630c5c97d8e8c2b85fdb",
+        "94ea548bab617a03a8aab9b9dc0db18b568e7fa29f7db1cb0b72343145598b85",
+        "fbc640f98455b2b3d354f35805135b8a739a5c7e3d5d86a24ef0411752298c5a",
+        5,
+    ),
+    (
+        "Ledger.opened",
+        "variable",
+        "7670e00ca1698b0def236316af0f7596f018867a0eae9c287156fd5ff0414c38",
+        "bda2c086d392a9965f44f519a4fc1e40ba92647808397212275f110939a319a1",
+        "ec83d3e2c33f4f2d410b6e88be1bac0af99fa5ab88795e440214eb94ba40ac18",
+        6,
+    ),
+];
+
+const TSX: &str = r#"import { Refund } from "./till";
+
+type Props = { refund: Refund };
+
+/** A refund, summed up. */
+export const RefundSummary = ({ refund }: Props) => {
+  return (
+    <section className="refund">
+      <h2>Refund {refund.id}</h2>
+      {refund.amount > 0 ? <p>{refund.amount}</p> : null}
+    </section>
+  );
+};
+
+export default function Page() {
+  return <RefundSummary refund={{ id: "r1", amount: 5 }} />;
+}
+"#;
+
+const TSX_PINNED: &[Pinned] = &[
+    (
+        "",
+        "module",
+        "02e4b570d191ccc5544a2b7f4ca011906c57528f3c382c17a7cc143a0178fc0a",
+        "53ad734e8cbfc560623395a3b323f0f967d285b3d5724ed6d155656e3ac4915c",
+        "e58111732b195be64b78ceef3ce0f5b6bd0a507998068986c828513e45623286",
+        12,
+    ),
+    (
+        "Props",
+        "type",
+        "7168633bc26fdec76ab53163d7ce5d4e4e92c29d2006617d7380252be3370436",
+        "8b0a542c691d098282f2cb428cdcc4377c6bcef2a33fd57a95fbedc59169dafb",
+        "d2b57ec6a57f0fc5f43bfc84cad396775af52f305fcc539e07a80c2a30d98757",
+        9,
+    ),
+    (
+        "RefundSummary",
+        "function",
+        "9bc8a1a1da162a5caca0270fae6e6bfeb0dae1fb868675e908a67d79120154f0",
+        "c63ac56c22dfba0e9a36f828b10ae5c3bb3e57a35d352aabace57e298dfa76cb",
+        "2ac9eb366160dd253a1765c057c60a12789bc4a5b29bd246a4ee706dca9af57a",
+        63,
+    ),
+    (
+        "Page",
+        "function",
+        "78d37d7500e00f5a85ee936049b13b10e98c1baca1953cb4d61fdf3ca0c9cb23",
+        "949aa8d71429d6a95d771646df1de3b427b30594bb015004bc19a46d76cc92a7",
+        "81decb4a4bea9a5ac1c3644dfd4412f11756bc4dffb88b63a5b6084201440fda",
+        28,
+    ),
+];
+
+const JAVASCRIPT: &str = r#"#!/usr/bin/env node
+"use strict";
+
+const path = require("path");
+
+/** Handles a request. */
+module.exports = function handler(req, res) {
+  res.end(path.join("a", req.url));
+};
+
+export function Card({ title }) {
+  return <div className="card">{title}</div>;
+}
+
+export default {
+  routes() {
+    return ["/", `/x/${1e3}`];
+  },
+  name: "shop",
+};
+
+class Till {
+  #total = 0;
+  ring(n) {
+    this.#total += n;
+  }
+}
+"#;
+
+const JAVASCRIPT_PINNED: &[Pinned] = &[
+    (
+        "",
+        "module",
+        "973d4fe597271269c61f3d164eb6ce88c084622b6689e25f88b72fc875a6e91b",
+        "7ddab32560b8cc97e2539c3665b0630d50e327bb060e58f8bbbed0948e26ebcf",
+        "74e435f2a2283ef5e29b64b98003af211cdf7be9b0686ae54dcd048cc7fe38d9",
+        10,
+    ),
+    (
+        "path",
+        "variable",
+        "76d99ac0250566992887081d56b0c4076f67f27ded28cdbd8e02fe37789fadef",
+        "8d7d76b935fc6e22c280ef31910cff2c864c46dc3297d818f03d665b4c7d61eb",
+        "b0526d500d47ad0c407c9719fca550922017a0d4cfa693070cb5fb6681455a1d",
+        10,
+    ),
+    (
+        "handler",
+        "function",
+        "2fc274c48625457087dfa1188668195a67116df8572cc3f8a0a3f4942c0e21ef",
+        "bf39aa6286d0edc3b26692bc3b2d9f5b56f6cac66f32e98066d4ed768b875b1f",
+        "4768a7d0f3c6834428cc029d34ea196f815df2076b96e2a78b1468d0306593e7",
+        32,
+    ),
+    (
+        "Card",
+        "function",
+        "f4bd57031c3e8550f6ab192186e6cf3253f4fc2ae6df920862966be13fb2bbf8",
+        "6ac03db0d1e6b5aaab46cad6acbc20de14139e402cc4b90f4c2cbff2936b4d75",
+        "08d5074860c33aeb242171dd73bf091666f75547d43a84dc6577c0f61164bb98",
+        26,
+    ),
+    (
+        "default",
+        "object",
+        "81a0dea34121759da8620622c01d64ae6e98409d78f73baa3db844ba2adc63a0",
+        "20fbac0c9d3d6ce4f4bbb962d17462cafe835008c3ca5ec5e49adff62550a1ba",
+        "9a0bc00baefa94877b8418c56d739da15cf6c55761923a2baeffd4a64959bdc3",
+        13,
+    ),
+    (
+        "default.routes",
+        "method",
+        "33ba7dd8b78e7350366d59e521879778ce82474be7bcd5806f1bce97b2c79aaf",
+        "446d29ade6af3e9b7976da4c04d6b40855c91eb17061a22b4e859824573da7d2",
+        "b4d60e8f1c2c35ad559daf81e9d769739dfb1a8addcdb29c1f8584a24e66fc92",
+        19,
+    ),
+    (
+        "Till",
+        "class",
+        "6e8ca8b8bb520c77d752fb2934de326bb95bba6281d7be3d842261e24e5bd377",
+        "67f0fcb51ae2d68fec77f931439fe173e7125fb8d71790c1167b5c2b4d7b4834",
+        "78c784a39eda4a2bfae7d7e036841b5fd0f9cc7ce564f765a43f5bfdef2f5470",
+        7,
+    ),
+    (
+        "Till.#total",
+        "field",
+        "36d1aae1ca43b4460119db45bd4b4838fd74ca4b3e3ae7a544f7753ba48200c0",
+        "02d220d3f003daf983602b69cfe4c67a62c48fd25d8eb8db6276c401ef8b8f6e",
+        "7c9d03e502e7f9aa485400cb35be3e59b96c67d0ddce0d7afc24db0ada3c809b",
+        3,
+    ),
+    (
+        "Till.ring",
+        "method",
+        "0eb79d669b284588d8374f84b01891f10eccd29c649ed92c6cccc55875f54044",
+        "51913e33c9c5fb7f83cada2e9ea54d76356bd4862320903867e344c9c8bb2aeb",
+        "8fec4078879433de9fe293a2a64f16ca97edfedc373d654154df2ae8efa17213",
+        12,
+    ),
+];
+
 fn check(language: &str, version: u32, source: &str, pinned: &[Pinned]) {
     let lang = sorcerer_leyline_lang::by_name(language).unwrap();
     assert_eq!(
@@ -454,4 +762,19 @@ fn haskell_hashes_are_pinned() {
 #[test]
 fn rust_hashes_are_pinned() {
     check("rust", 1, RUST, RUST_PINNED);
+}
+
+#[test]
+fn typescript_hashes_are_pinned() {
+    check("typescript", 1, TYPESCRIPT, TYPESCRIPT_PINNED);
+}
+
+#[test]
+fn tsx_hashes_are_pinned() {
+    check("tsx", 1, TSX, TSX_PINNED);
+}
+
+#[test]
+fn javascript_hashes_are_pinned() {
+    check("javascript", 1, JAVASCRIPT, JAVASCRIPT_PINNED);
 }

@@ -155,6 +155,14 @@ pub struct LanguageConfig {
     /// own, and the node joins it.
     #[serde(default)]
     pub join_next: Vec<String>,
+    /// Comment kinds that lead the definition below them: a comment of one of these
+    /// kinds that begins its own line, directly above a definition's first node (or
+    /// above another such comment) with no blank line between, is in the definition's
+    /// span, so its start line is the comment's. Only the span: the comment is still a
+    /// comment, in no hash. Each kind must be one of `comments`. For documentation
+    /// written above what it documents.
+    #[serde(default)]
+    pub lead_comments: Vec<String>,
     /// Node kinds that hold a dotted name made of identifier-kind children, such as a
     /// module name: a module rename rewrites such a node as a whole. Needs `module_path`,
     /// whose separator is the token between the components.

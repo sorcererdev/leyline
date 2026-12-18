@@ -85,7 +85,7 @@ kind and the first 12 hex characters of its shape. The second `top` is `top#2`. 
 function inside a function is part of the definition around it, so the fixture's `inner`
 has no line of its own; `windows_only`, under an `if` at module level, has one.
 
-Three languages are read: Python, Haskell and Rust. Rust has definitions and history;
+Six languages are read: Python, Haskell, Rust, TypeScript, TSX and JavaScript. Rust has definitions and history;
 `users`, `uses` and `reach` have no indexer for it yet. A Rust method is addressed through
 its `impl` block, a container named by its header: `src/a.rs:impl Display for Foo.fmt`.
 The header is written without the block's own generic parameter list (`impl<T> Foo<T>` is
@@ -93,6 +93,16 @@ The header is written without the block's own generic parameter list (`impl<T> F
 bare name such as `fmt` lists the candidates. Such an address holds spaces, so quote it in
 a shell; `Foo.fmt` and `Foo::fmt` are not addresses. An item with attributes starts at
 its first attribute, and an inline `mod` is a definition of kind `module`.
+
+TypeScript (`.ts`, `.mts`, `.cts`), TSX (`.tsx`) and JavaScript (`.js`, `.mjs`, `.cjs`,
+`.jsx`) are three more, with definitions and history and no indexer yet. TSX is a
+language of its own because it needs its own grammar; it shares TypeScript's data files.
+A `const` bound to an arrow or a function is a `function`
+(`app/refund.tsx:RefundSummary`); overload signatures are one definition with their
+implementation; an anonymous default export is named `default`, and the methods of
+`export default { ... }` are its members (`default.routes`). A comment on its own lines
+directly above a definition is in its span, not its hash. What each captures, and the
+known limits, are in `languages/typescript/SOURCES`.
 
 Show one definition by address, by name (`show top` lists both `top` and `top#2`), or by
 a hex prefix (six or more characters) of its shape or skeleton; anything but exactly one
@@ -602,10 +612,13 @@ repository: /home/me/shop/.git
 store: schema 6 (/home/me/shop/.git/leyline/store.db)
 dependency file: absent (/home/me/shop/.git/leyline/store.deps.db)
 haskell: no indexer
+javascript: no indexer
 python: scip-python found at /home/me/.cache/leyline/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python (installed by setup), version 0.6.8
   setup's copy: installed in /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
   node: found at /usr/bin/node
 rust: no indexer
+tsx: no indexer
+typescript: no indexer
 ```
 
 All but `setup` take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR`

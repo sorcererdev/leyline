@@ -3,11 +3,12 @@
 # file allowed to: crates/leyline-lang/src/registry.rs. Tests directories are not
 # checked. A name that is also part of ordinary words, rust, counts only between
 # characters that are not letters or digits (any case), so `is_rust`, `RUST_X` and
-# `Rust` are refused and `trust`, `rustc` and `rustfmt` pass; the others count anywhere.
+# `Rust` are refused and `trust`, `rustc` and `rustfmt` pass; tsx counts the same way;
+# the others count anywhere.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 status=0
-found=$(grep -rniE 'python|haskell|(^|[^[:alnum:]])rust([^[:alnum:]]|$)' crates/*/src) || status=$?
+found=$(grep -rniE 'python|haskell|typescript|javascript|(^|[^[:alnum:]])(rust|tsx)([^[:alnum:]]|$)' crates/*/src) || status=$?
 if [ "$status" -ge 2 ]; then
   echo "check-language-neutral: grep failed (status $status)" >&2
   exit "$status"
