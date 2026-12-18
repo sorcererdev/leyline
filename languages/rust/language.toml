@@ -26,6 +26,11 @@ identifiers = [
 # child: `///` and `//!` are line comments, `/** */` and `/*! */` block comments. All
 # are dropped, as Python's docstrings are. `#[doc = "..."]` is an attribute and kept.
 comments = ["line_comment", "block_comment"]
+# A comment that begins its own line directly above an item, or above its attributes,
+# with no blank line between, is in the item's span: the editor takes Leyline's ranges
+# as they are, and a doc comment belongs with what it documents. Only the span: the
+# comment is still dropped, in no hash.
+lead_comments = ["line_comment", "block_comment"]
 # Whitespace inside a raw string is its contents. The grammar covers a raw string's
 # contents with a `string_content` leaf, and a string's with `string_content` and
 # `escape_sequence` leaves, so no whitespace of theirs is text between nodes today;
