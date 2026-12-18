@@ -117,6 +117,7 @@ pub(super) fn link_by_class<B: Ord + Clone>(
         return;
     }
     let mut ix = TargetIndex::build(targets, by_depth);
+    // Gathering the sources also raises `ix.deepest`, so `class_order` comes after it.
     let list = ix.sources(sources, extras);
     let levels = levels(&list, &ix.depths);
     let classes = class_order(ix.deepest);
@@ -193,7 +194,7 @@ fn levels(list: &[Source], target_depths: &BTreeSet<u32>) -> BTreeSet<u32> {
 
 /// The classes in the order they are linked in.
 fn class_order(deepest: usize) -> Vec<Visit> {
-    let mut classes: Vec<(bool, Option<usize>)> = Vec::new();
+    let mut classes: Vec<Visit> = Vec::new();
     for same_name in [true, false] {
         classes.push((same_name, None));
         for c in (0..deepest).rev() {
@@ -205,7 +206,7 @@ fn class_order(deepest: usize) -> Vec<Visit> {
 
 /// The index sets that hold a class's candidates for source `s`, old definition `o`.
 fn queries(s: &Source, o: &Node, same_name: bool, common_len: Option<usize>) -> Vec<Query> {
-    let mut keys: Vec<(u8, Option<u32>, Option<u32>)> = Vec::new();
+    let mut keys: Vec<Query> = Vec::new();
     match common_len {
         None => {
             let whole = s.prefixes.last().copied().flatten();

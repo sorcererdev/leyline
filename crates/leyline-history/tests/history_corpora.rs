@@ -20,8 +20,7 @@ fn measure(name: &str) {
     let dir = tempfile::tempdir_in(&target).unwrap();
     let mut store = open_timing_store(dir.path());
     let (summary, elapsed, listings) = index_timed(&repo, &mut store, &head);
-    // Guesses: over every lineage present at some commit. Duplicates: definitions that
-    // share a lineage with another at the same commit, over every commit.
+    // Guesses: over every lineage present at some commit.
     let walk = repo.walk(std::slice::from_ref(&head)).unwrap();
     let (lineages, held) = check_one_definition_per_lineage(name, &repo, &store, &walk);
     check_no_lineage_ends_without_deleted(name, &repo, &store, &walk, &held);
@@ -82,7 +81,8 @@ fn index_timed(
 
 /// Asks `lineages_at` at every commit of `walk`, prints how long it took and checks no
 /// lineage is on two definitions at one commit; every lineage seen, and those each
-/// commit holds.
+/// commit holds. Duplicates: definitions that share a lineage with another at the same
+/// commit, over every commit.
 fn check_one_definition_per_lineage(
     name: &str,
     repo: &Repo,

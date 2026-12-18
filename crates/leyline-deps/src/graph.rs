@@ -496,6 +496,7 @@ fn module_exports(
 /// The names of each definition of a file, and the byte ranges of all of them.
 type LeafNames = (Vec<Vec<Name>>, BTreeSet<(usize, usize)>);
 
+/// The names in each definition of `file`, and the byte ranges of all of them.
 fn leaf_names(file: TreeFile, binds: &[String]) -> Result<LeafNames, OverBudget> {
     let mut leaves: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut of_defs = Vec::with_capacity(file.parsed.defs().defs.len());
@@ -522,6 +523,7 @@ fn top_texts<'a>(of_defs: &[Vec<Name>], source: &'a [u8], separator: &[u8]) -> B
 /// What each definition refers to, what is outside, and the inverse of the first.
 type UseLists = (Vec<Vec<DefId>>, Vec<Vec<String>>, Vec<BTreeSet<DefId>>);
 
+/// The uses of each of `defs` definitions, read from `names`: inside, outside, and inverse.
 fn use_lists(names: &[DefNames], defs: usize) -> UseLists {
     let mut uses = Vec::with_capacity(defs);
     let mut outside = Vec::with_capacity(defs);

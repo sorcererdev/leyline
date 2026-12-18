@@ -800,7 +800,19 @@ fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
             level,
             json,
         } => dupes::run(&mut Env::new(cli)?, path.as_deref(), at, *level, *json),
-        _ => unreachable!("`run` sends this function the commands it answers"),
+        Command::Setup
+        | Command::Users { .. }
+        | Command::Uses { .. }
+        | Command::Reach { .. }
+        | Command::Changed { .. }
+        | Command::Changes { .. }
+        | Command::Origin { .. }
+        | Command::Copies { .. }
+        | Command::City { .. }
+        | Command::Rename { .. }
+        | Command::Doctor { .. } => {
+            unreachable!("`run` sends this function the commands it answers")
+        }
     }
 }
 
@@ -846,7 +858,18 @@ fn of_a_question(cli: &Cli) -> Result<String, Failure> {
         Command::Copies { target, at, json } => {
             history_questions::copies(&mut Env::new(cli)?, target, at, *json)
         }
-        _ => unreachable!("`run` sends this function the commands it answers"),
+        Command::Setup
+        | Command::Defs { .. }
+        | Command::Show { .. }
+        | Command::Index { .. }
+        | Command::Lineage { .. }
+        | Command::Diff { .. }
+        | Command::Dupes { .. }
+        | Command::City { .. }
+        | Command::Rename { .. }
+        | Command::Doctor { .. } => {
+            unreachable!("`run` sends this function the commands it answers")
+        }
     }
 }
 

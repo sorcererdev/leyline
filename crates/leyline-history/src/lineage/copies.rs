@@ -46,6 +46,9 @@ pub(super) struct Made<'a> {
 /// for a tiny definition, only those of its name.
 type Question = (Hash, String, bool, Option<String>);
 
+/// Each question's answer from the store: the cached definitions that hold it.
+type Answers = BTreeMap<Question, Vec<Holder>>;
+
 /// A definition the commit created whose question has an answer in the cache.
 struct Wanted {
     event: usize,
@@ -131,18 +134,17 @@ pub(super) fn fill<S: Store + LineageStore>(
 
 /// The created definitions with no source whose question the store has an answer to,
 /// and each question's answer.
-#[allow(clippy::type_complexity)]
 fn wanted<S: Store>(
     store: &S,
     commit: &CommitId,
     made: &[Made],
     events: &[Event],
-) -> Result<(BTreeMap<Question, Vec<Holder>>, Vec<Wanted>), Error> {
+) -> Result<(Answers, Vec<Wanted>), Error> {
     let by_path: BTreeMap<&str, &Made> = made.iter().map(|m| (m.path, m)).collect();
     let mut read: BTreeMap<&str, FileDefs> = BTreeMap::new();
     // Each file's whole sizes, and each question's answer from the store, once.
     let mut sizes: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
-    let mut answers: BTreeMap<Question, Vec<Holder>> = BTreeMap::new();
+    let mut answers: Answers = BTreeMap::new();
     let mut wanted = Vec::new();
     for (n, e) in events.iter().enumerate() {
         if e.kind != EventKind::Created
@@ -217,11 +219,7 @@ fn defs_of<'r, 'a: 'r, S: Store>(
 }
 
 /// Asks the store a question it has not been asked in this commit.
-fn ask<S: Store>(
-    store: &S,
-    question: &Question,
-    answers: &mut BTreeMap<Question, Vec<Holder>>,
-) -> Result<(), Error> {
+fn ask<S: Store>(store: &S, question: &Question, answers: &mut Answers) -> Result<(), Error> {
     if !answers.contains_key(question) {
         // The copy's own blob is cached when the same content was indexed
         // before; it is no exception: the same blob at an unchanged path holds a
@@ -255,7 +253,7 @@ fn unchanged_files(
 
 /// Each question's holders that are in those files, indexed once.
 fn placed<'q>(
-    answers: &'q BTreeMap<Question, Vec<Holder>>,
+    answers: &'q Answers,
     at: &BTreeMap<(Oid, &'static str), Vec<String>>,
 ) -> BTreeMap<&'q Question, Sources> {
     let mut placed: BTreeMap<&Question, Sources> = BTreeMap::new();

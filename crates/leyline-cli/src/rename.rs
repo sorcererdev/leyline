@@ -156,7 +156,7 @@ pub fn run(
         })?;
         answer = answer.written();
     }
-    told(&answer, json_out, edits.len())
+    answer_and_status(&answer, json_out, edits.len())
 }
 
 /// HEAD's tables, read as a question asked at HEAD reads them.
@@ -336,7 +336,11 @@ fn checked(
 }
 
 /// The report, in JSON or in text, and the status it gives the rename.
-fn told(answer: &Report, json_out: bool, places: usize) -> Result<(String, u8), Failure> {
+fn answer_and_status(
+    answer: &Report,
+    json_out: bool,
+    edits: usize,
+) -> Result<(String, u8), Failure> {
     let status = if answer.a_list_is_not_empty() {
         LISTED
     } else {
@@ -345,7 +349,7 @@ fn told(answer: &Report, json_out: bool, places: usize) -> Result<(String, u8), 
     let out = if json_out {
         json(answer)?
     } else {
-        report::text(answer, places)
+        report::text(answer, edits)
     };
     Ok((out, status))
 }

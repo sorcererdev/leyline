@@ -4,14 +4,16 @@
 
 // Each test binary uses its own part of this module.
 #![allow(dead_code)]
-// A test binary that uses nothing of one of these files would otherwise be warned about
-// its `pub use`.
-#![allow(unused_imports)]
 
 mod diff_properties;
 mod invariants;
 mod stores;
 
+// A test binary that uses nothing of one of these files would otherwise be warned about
+// its `pub use`.
+#[allow(unused_imports)]
 pub use diff_properties::*;
+#[allow(unused_imports)]
 pub use invariants::*;
+#[allow(unused_imports)]
 pub use stores::*;

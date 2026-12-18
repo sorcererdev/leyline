@@ -20,21 +20,24 @@ const PLAIN: u8 = 0;
 const SENTINEL: u8 = 1;
 const NAMED: u8 = 2;
 
-/// What the old definitions of a round of step 5 ask of the new ones.
-struct Kinds {
-    /// Module name counts of the new modules, and of the old modules that refer to
-    /// themselves, by (members, kind).
-    new_counts: BTreeMap<(bool, String), BTreeSet<usize>>,
-    self_kinds: BTreeMap<(bool, bool, String), BTreeSet<usize>>,
-    named_kinds: BTreeSet<(bool, String)>,
-}
-
 /// A definition's own name, written so that no identifier can be it.
 const NAME_SENTINEL: &str = "\u{1}self";
 
 /// A module's `i`th module name, likewise.
 fn module_sentinel(i: usize) -> String {
     format!("\u{1}module{i}")
+}
+
+/// What the old definitions of a round of step 5 ask of the new ones.
+struct Kinds {
+    /// Module name counts of the new modules, by (members, kind).
+    new_counts: BTreeMap<(bool, String), BTreeSet<usize>>,
+    /// Module name counts of the old definitions that refer to themselves and join by
+    /// sentinel (0 for a definition that is no module), by (members, module, kind).
+    self_kinds: BTreeMap<(bool, bool, String), BTreeSet<usize>>,
+    /// The (members, kind) of the old definitions whose own name is renamed elsewhere,
+    /// which the new ones of that kind are also bucketed by name for.
+    named_kinds: BTreeSet<(bool, String)>,
 }
 
 impl State<'_, '_> {

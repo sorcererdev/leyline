@@ -2,9 +2,6 @@
 //!
 //! Each test file uses some of these and not others.
 #![allow(dead_code)]
-// A test binary that uses nothing of one of these files would otherwise be warned about
-// its `pub use`.
-#![allow(unused_imports)]
 
 pub mod corpora;
 
@@ -15,9 +12,17 @@ mod run;
 mod rust_history;
 mod stand_ins;
 
+// A test binary that uses nothing of one of these files would otherwise be warned about
+// its `pub use`.
+#[allow(unused_imports)]
 pub use diff_json::*;
+#[allow(unused_imports)]
 pub use guessed_class::*;
+#[allow(unused_imports)]
 pub use history::*;
+#[allow(unused_imports)]
 pub use run::*;
+#[allow(unused_imports)]
 pub use rust_history::*;
+#[allow(unused_imports)]
 pub use stand_ins::*;

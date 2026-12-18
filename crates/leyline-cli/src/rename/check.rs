@@ -15,6 +15,7 @@ use sorcerer_leyline_lang::{Budget, ParsedFile, address, container, parse_file};
 use sorcerer_leyline_store::{EventKind, LineageId};
 
 use super::edits::{Edit, EditKind, Tree};
+use super::over_budget;
 use crate::render::clean;
 
 /// How many places a failed check names.
@@ -912,14 +913,6 @@ fn parsed_both<'a>(
         editeds.push(edited);
     }
     Ok((heads, editeds))
-}
-
-/// The error of the file `path` read or matched past the file budget of `seconds`.
-fn over_budget(path: &str, seconds: f64) -> Error {
-    Error::OverBudget {
-        path: path.to_string(),
-        seconds,
-    }
 }
 
 /// A place at the first edit of each file that parsed at HEAD and no longer parses.

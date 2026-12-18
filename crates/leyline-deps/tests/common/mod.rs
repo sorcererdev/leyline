@@ -5,14 +5,16 @@
 
 // Each test binary uses some of these.
 #![allow(dead_code)]
-// A test binary that uses nothing of one of these files would otherwise be warned about
-// its `pub use`.
-#![allow(unused_imports)]
 
 mod names;
 mod python_data;
 mod trees;
 
+// A test binary that uses nothing of one of these files would otherwise be warned about
+// its `pub use`.
+#[allow(unused_imports)]
 pub use names::*;
+#[allow(unused_imports)]
 pub use python_data::*;
+#[allow(unused_imports)]
 pub use trees::*;

@@ -479,6 +479,7 @@ impl Generator {
         }
     }
 
+    /// Changes the body of one function and keeps its name.
     fn step_edit(&mut self, tree: &mut Tree) -> Option<String> {
         let (path, i) = self.some_function(tree)?;
         let f = &mut tree.get_mut(path)?[i];
@@ -487,6 +488,7 @@ impl Generator {
         Some(format!("edit {path}:{}", f.name))
     }
 
+    /// Gives a function that others call a new name and a new body, and updates its callers.
     fn step_rewrite_and_rename(&mut self, tree: &mut Tree) -> Option<String> {
         // A function gets another name and another structure, and every
         // definition that calls it calls the new name: only a name nothing
@@ -544,6 +546,7 @@ impl Generator {
         Some(format!("rewrite and rename {path}:{} to {name}", old.name))
     }
 
+    /// Gives one function a new name that nothing else in its file has.
     fn step_rename(&mut self, tree: &mut Tree) -> Option<String> {
         let (path, i) = self.some_function(tree)?;
         let name = self.free_name(&tree[path])?;
@@ -553,6 +556,7 @@ impl Generator {
         Some(format!("rename {path}:{old} to {name}"))
     }
 
+    /// Moves one function to another file, which may be new, replacing a function of its name there.
     fn step_move_function(&mut self, tree: &mut Tree) -> Option<String> {
         let (path, i) = self.some_function(tree)?;
         let to = self.some_target(tree, Some(path))?;
@@ -575,6 +579,7 @@ impl Generator {
         Some(format!("move {path}:{} to {to}", f.name))
     }
 
+    /// Deletes one function; a file left empty may go too.
     fn step_delete_function(&mut self, tree: &mut Tree) -> Option<String> {
         let (path, i) = self.some_function(tree)?;
         let name = tree[path][i].name;
@@ -583,6 +588,7 @@ impl Generator {
         Some(format!("delete {path}:{name}"))
     }
 
+    /// Adds a new function at the end of a file, which may be new.
     fn step_add_function(&mut self, tree: &mut Tree) -> Option<String> {
         let path = self.some_target(tree, None)?;
         let f = self.new_function(tree.get(path).unwrap_or(&File::new()))?;
@@ -591,6 +597,7 @@ impl Generator {
         Some(format!("add {path}:{}", f.name))
     }
 
+    /// Moves a whole file to a free path, or over another file.
     fn step_move_file(&mut self, tree: &mut Tree) -> Option<String> {
         let paths: Vec<&'static str> = tree.keys().copied().collect();
         if paths.is_empty() {
@@ -618,6 +625,7 @@ impl Generator {
         Some(format!("move {from} to {to}"))
     }
 
+    /// Deletes a whole file, if the tree has more than one.
     fn step_delete_file(&mut self, tree: &mut Tree) -> Option<String> {
         let paths: Vec<&'static str> = tree.keys().copied().collect();
         if paths.len() < 2 {
@@ -629,6 +637,7 @@ impl Generator {
         Some(format!("delete {path}"))
     }
 
+    /// Adds a file at a free path, often one that a commit had there before.
     fn step_add_file(&mut self, tree: &mut Tree) -> Option<String> {
         let free: Vec<&'static str> = PATHS
             .iter()

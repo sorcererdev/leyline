@@ -30,6 +30,9 @@ use crate::{
 /// A blob's definitions, as the cache takes them.
 type CacheEntry = (Vec<u8>, FileDefs);
 
+/// Each definition's take, by file and by index in the file; `None` while undecided.
+type FileTakes = Vec<Vec<Option<merge::Take>>>;
+
 /// What processing a commit produced, for the caller to write.
 pub(crate) struct Processed {
     pub record: CommitRecord,
@@ -364,7 +367,7 @@ fn written<S: Store>(
 /// the created definitions' takes and the rest of the files taken whole, in (path,
 /// index) order. `created` events for the entries of a taken file that are refused go
 /// into `events`.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn merge_takes<S: Store + LineageStore>(
     repo: &Repo,
     store: &S,
@@ -375,7 +378,7 @@ fn merge_takes<S: Store + LineageStore>(
     matching: &Matching,
     versions: &mut merge::Versions,
     events: &mut Events,
-) -> Result<(Vec<FileState>, Vec<Vec<Option<merge::Take>>>), Error> {
+) -> Result<(Vec<FileState>, FileTakes), Error> {
     let mut placed = merge::Placed::new(&info.parents[0], &changed.paths);
     let by_file = place_continued(&mut placed, matching, (old, new));
     let mut wholes = Vec::with_capacity(changed.inherited.len());
@@ -463,7 +466,7 @@ struct Takes<'t, 's, 'v, S> {
     placed: merge::Placed<'t>,
     by_file: Vec<Vec<&'t Outcome>>,
     old_by_path: BTreeMap<&'t str, usize>,
-    takes: Vec<Vec<Option<merge::Take>>>,
+    takes: FileTakes,
 }
 
 impl<'t, S: Store + LineageStore> Takes<'t, '_, '_, S> {
@@ -888,11 +891,7 @@ struct Descent<'d, 's, S> {
 impl<'d, S: Store + LineageStore> Descent<'d, '_, S> {
     /// At a merge, the states of the files taken whole and each definition's take, by
     /// [`merge_takes`]; otherwise none.
-    #[allow(clippy::type_complexity)]
-    fn takes(
-        &mut self,
-        matching: &Matching,
-    ) -> Result<(Vec<FileState>, Vec<Vec<Option<merge::Take>>>), Error> {
+    fn takes(&mut self, matching: &Matching) -> Result<(Vec<FileState>, FileTakes), Error> {
         if self.is_merge {
             merge_takes(
                 self.repo,
