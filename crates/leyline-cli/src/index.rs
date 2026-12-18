@@ -11,14 +11,18 @@ use crate::deps::{
 use crate::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
 use crate::{Env, Failure};
 
-/// Indexes the history reachable from `tips`, and says what it did on stderr. When the
-/// working folder is among them, its step is run in memory after HEAD's history.
+/// Indexes the history reachable from `tips`, and says what it did on stderr unless
+/// `env.quiet`. When the working folder is among them, its step is run in memory after
+/// HEAD's history.
 pub fn index_revs(
     env: &Env,
     store: &mut SqliteStore,
     tips: &[CommitId],
 ) -> Result<HistorySummary, Failure> {
     let s = index_history(&env.repo, store, tips, &env.options)?;
+    if env.quiet {
+        return Ok(s);
+    }
     if s.rebuilt {
         eprintln!(
             "leyline: the history is deeper than when it was indexed (a shallow clone was \

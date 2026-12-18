@@ -11,6 +11,7 @@ mod history;
 mod run;
 mod rust_history;
 mod stand_ins;
+mod watching;
 
 // A test binary that uses nothing of one of these files would otherwise be warned about
 // its `pub use`.
@@ -26,3 +27,5 @@ pub use run::*;
 pub use rust_history::*;
 #[allow(unused_imports)]
 pub use stand_ins::*;
+#[allow(unused_imports)]
+pub use watching::*;

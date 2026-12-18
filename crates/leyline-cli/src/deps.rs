@@ -18,6 +18,7 @@ use crate::render::{DepLanguageJson, NotCoveredJson, clean, thousands};
 use crate::{Env, Failure};
 
 /// How the dependency half is asked for.
+#[derive(Clone)]
 pub struct DepsArgs {
     /// Whether the indexer may run when nothing is stored for the tree.
     pub run: bool,
@@ -367,7 +368,7 @@ pub fn language_positions(
 }
 
 /// What `call` gives with the dependency file and the [`Ask`] that [`language_half`]
-/// describes, and the lines it says on stderr.
+/// describes, and the lines it says on stderr unless `env.quiet`.
 #[allow(clippy::too_many_arguments)]
 fn asked<T>(
     env: &Env,
@@ -398,6 +399,9 @@ fn asked<T>(
     let left_out = Cell::new(false);
     let on_run = || {
         ran.set(true);
+        if env.quiet {
+            return;
+        }
         match running {
             Some(line) => eprintln!("{}", clean(line)),
             None => eprintln!(
@@ -409,6 +413,9 @@ fn asked<T>(
     };
     let on_again = |path: &str| {
         left_out.set(true);
+        if env.quiet {
+            return;
+        }
         eprintln!(
             "{} could not analyse {}; running it again without that file…",
             clean(&config.indexer),

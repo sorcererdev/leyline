@@ -12,6 +12,7 @@ mod dupes;
 mod history_questions;
 mod index;
 mod lineage;
+mod live;
 mod question;
 mod rename;
 mod render;
@@ -31,7 +32,7 @@ use sorcerer_leyline_history::{
 };
 use sorcerer_leyline_store::{LineageId, Oid, SqliteDepsStore, SqliteStore};
 
-#[derive(Parser)]
+#[derive(Parser, Clone)]
 #[command(
     name = "leyline",
     version,
@@ -58,7 +59,7 @@ struct Cli {
     command: Command,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum Command {
     /// List the definitions at a revision.
     Defs {
@@ -251,6 +252,14 @@ enum Command {
         #[arg(long, value_name = "BYTES", default_value_t = 2_000_000,
               value_parser = clap::value_parser!(u64).range(1..))]
         code_limit: u64,
+        /// Keep running: watch the working folder against HEAD and serve the page on this
+        /// machine. PATH as for the command without it.
+        #[arg(long, value_name = "PATH", num_args = 0..=1,
+              conflicts_with_all = ["a", "b", "path", "out", "json"])]
+        watch: Option<Option<String>>,
+        /// The port to listen on, on the loopback address; a free one when not given.
+        #[arg(long, value_name = "PORT", requires = "watch")]
+        port: Option<u16>,
     },
     /// List the commits that changed one definition, and how each changed it.
     Changes {
@@ -318,7 +327,7 @@ enum Command {
 }
 
 /// What `users`, `uses` and `reach` take besides their targets.
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct QuestionArgs {
     /// The revision to read.
     #[arg(long, default_value = "HEAD")]
@@ -455,6 +464,9 @@ pub struct Env {
     pub repo: Repo,
     pub options: Options,
     pub store_path: PathBuf,
+    /// Whether the lines that say what is being done are left unwritten: the working
+    /// folder's, the history indexed, the indexer run. `city --watch` sets it.
+    pub quiet: bool,
 }
 
 /// The revision that names the working folder.
@@ -504,6 +516,7 @@ impl Env {
             repo,
             options,
             store_path,
+            quiet: false,
         })
     }
 
@@ -527,13 +540,13 @@ impl Env {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        if !folder.held.is_empty() {
+        if !folder.held.is_empty() && !self.quiet {
             eprintln!(
                 "working folder: held at HEAD's reading (a syntax error): {}",
                 named(&folder.held)
             );
         }
-        if !folder.broken.is_empty() {
+        if !folder.broken.is_empty() && !self.quiet {
             eprintln!(
                 "working folder: not read (a syntax error, and not in HEAD): {}",
                 named(&folder.broken)
@@ -695,36 +708,7 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
         | Command::Changes { .. }
         | Command::Origin { .. }
         | Command::Copies { .. } => of_a_question(&cli),
-        Command::City {
-            a,
-            b,
-            path,
-            out,
-            json,
-            deps,
-            indexer_budget,
-            no_code,
-            code_limit,
-        } => {
-            let deps = deps.then_some(deps::DepsArgs {
-                run: true,
-                budget_seconds: *indexer_budget,
-                errors_file: false,
-            });
-            let wanted = city::Wanted {
-                path: path.as_deref(),
-                out: out.as_deref(),
-                as_json: *json,
-                deps: deps.as_ref(),
-                code_limit: (!no_code).then_some(*code_limit),
-            };
-            city::run(
-                &mut Env::new(&cli)?,
-                a.as_deref().unwrap_or("HEAD"),
-                b.as_deref().unwrap_or(WORKTREE),
-                &wanted,
-            )
-        }
+        Command::City { .. } => of_a_city(&cli),
         Command::Rename {
             target,
             new,
@@ -737,6 +721,54 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
         }
     };
     out.map(|out| (out, 0))
+}
+
+/// `city`, and with `--watch` the command that keeps running and serves its answer.
+fn of_a_city(cli: &Cli) -> Result<String, Failure> {
+    let Command::City {
+        a,
+        b,
+        path,
+        out,
+        json,
+        deps,
+        indexer_budget,
+        no_code,
+        code_limit,
+        watch,
+        port,
+    } = &cli.command
+    else {
+        unreachable!("`run` sends this function the command it answers")
+    };
+    let deps = deps.then_some(deps::DepsArgs {
+        run: true,
+        budget_seconds: *indexer_budget,
+        errors_file: false,
+    });
+    let code_limit = (!no_code).then_some(*code_limit);
+    if let Some(watch) = watch {
+        let wanted = live::Wanted {
+            path: watch.as_deref(),
+            port: *port,
+            deps,
+            code_limit,
+        };
+        return live::run(cli, &wanted);
+    }
+    let wanted = city::Wanted {
+        path: path.as_deref(),
+        out: out.as_deref(),
+        as_json: *json,
+        deps: deps.as_ref(),
+        code_limit,
+    };
+    city::run(
+        &mut Env::new(cli)?,
+        a.as_deref().unwrap_or("HEAD"),
+        b.as_deref().unwrap_or(WORKTREE),
+        &wanted,
+    )
 }
 
 /// The commands that answer for one revision: `defs`, `show`, `index`, `lineage`, `diff`

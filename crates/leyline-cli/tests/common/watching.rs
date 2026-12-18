@@ -1,0 +1,323 @@
+//! `leyline city --watch` running beside a test: its address, what it serves, its end.
+
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::history::History;
+use super::run::NO_INDEXER;
+
+/// How long a test asks again before it fails with what it last saw.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The pause between two asks.
+const PAUSE: Duration = Duration::from_millis(50);
+
+/// One response, as read off the socket.
+pub struct Reply {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    /// The value of the header `name`, whatever its case; `None` when it is not there.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8(self.body.clone()).unwrap()
+    }
+}
+
+/// The command running, with the address it printed. Dropping it kills the process.
+pub struct Watching {
+    pub address: String,
+    pub port: u16,
+    pub token: String,
+    child: Option<Child>,
+    /// Kept open, so that the command never writes into a closed pipe.
+    stdout_kept: BufReader<ChildStdout>,
+    /// Everything the command writes on stderr, read as it comes.
+    stderr: Option<JoinHandle<String>>,
+    _home: tempfile::TempDir,
+}
+
+/// `leyline -C <repo> --store <store> city --watch <args>`, with the environment
+/// `run_in_env` gives, once it has printed its address.
+pub fn watch(h: &History, args: &[&str]) -> Watching {
+    watch_env(h, args, &[])
+}
+
+/// [`watch`] with these variables set after `LEYLINE_SCIP_PYTHON` set to `NO_INDEXER`
+/// and `LEYLINE_HOME` to an empty folder of this run's own, which they may replace.
+pub fn watch_env(h: &History, args: &[&str], env: &[(&str, OsString)]) -> Watching {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
+    cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env("LEYLINE_HOME", home.path());
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    cmd.arg("-C")
+        .arg(h.r.path())
+        .arg("--store")
+        .arg(h.store())
+        .args(["city", "--watch"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut stderr = child.stderr.take().unwrap();
+    let stderr = std::thread::spawn(move || {
+        let mut text = String::new();
+        stderr.read_to_string(&mut text).unwrap();
+        text
+    });
+    let mut watching = Watching {
+        address: String::new(),
+        port: 0,
+        token: String::new(),
+        child: Some(child),
+        stdout_kept: stdout,
+        stderr: Some(stderr),
+        _home: home,
+    };
+    let mut line = String::new();
+    watching.stdout_kept.read_line(&mut line).unwrap();
+    if !line.ends_with('\n') {
+        let (code, stderr) = watching.end();
+        panic!("no address: stdout {line:?}, exit {code}, stderr {stderr}");
+    }
+    line.pop();
+    let rest = line
+        .strip_prefix("http://127.0.0.1:")
+        .unwrap_or_else(|| panic!("not on this machine: {line}"));
+    let (port, token) = rest
+        .split_once("/?t=")
+        .unwrap_or_else(|| panic!("no token: {line}"));
+    watching.port = port.parse().unwrap_or_else(|_| panic!("no port: {line}"));
+    watching.token = token.to_string();
+    watching.address = line;
+    watching
+}
+
+impl Watching {
+    /// `GET path_and_query` with `Host: 127.0.0.1:PORT`, unless `headers` names another
+    /// `Host`, and these headers.
+    pub fn get(&self, path_and_query: &str, headers: &[(&str, &str)]) -> Reply {
+        self.request("GET", path_and_query, headers)
+    }
+
+    /// [`Watching::get`] with another method.
+    pub fn request(&self, method: &str, path_and_query: &str, headers: &[(&str, &str)]) -> Reply {
+        let mut stream = self.send(method, path_and_query, headers);
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).unwrap();
+        parse(&bytes)
+    }
+
+    /// The path with this run's token: `/answer` gives `/answer?t=TOKEN`.
+    pub fn with_token(&self, path: &str) -> String {
+        format!("{path}?t={}", self.token)
+    }
+
+    /// The state the command says, parsed.
+    pub fn state(&self) -> Value {
+        let reply = self.get(&self.with_token("/state"), &[]);
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        serde_json::from_slice(&reply.body).unwrap_or_else(|e| panic!("{e}: {}", reply.text()))
+    }
+
+    /// The state once `holds` is true of it; fails, saying `what` and the last state seen,
+    /// after 30 seconds.
+    pub fn until(&self, what: &str, holds: impl Fn(&Value) -> bool) -> Value {
+        let start = Instant::now();
+        loop {
+            let state = self.state();
+            if holds(&state) {
+                return state;
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "waited 30 s for {what}; the last state: {state}"
+            );
+            std::thread::sleep(PAUSE);
+        }
+    }
+
+    /// The state once an answer numbered above `after` is current and the reach is not
+    /// being worked out.
+    pub fn settled(&self, after: u64) -> Value {
+        self.until(&format!("an answer after {after}"), |s| {
+            s["state"] == "following"
+                && s["number"].as_u64().is_some_and(|n| n > after)
+                && s["reach"] != "working"
+        })
+    }
+
+    /// The current answer's number and text.
+    pub fn answer(&self) -> (u64, String) {
+        let reply = self.get(&self.with_token("/answer"), &[]);
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.header("Content-Type"), Some("application/json"));
+        let number = reply
+            .header("Leyline-Answer")
+            .expect("the answer's number")
+            .parse()
+            .unwrap();
+        (number, reply.text())
+    }
+
+    /// The headers of `/events` and the first message it sends: the text after `data: `.
+    pub fn first_event(&self) -> (Reply, String) {
+        let stream = self.send("GET", &self.with_token("/events"), &[]);
+        let mut reader = BufReader::new(stream);
+        let mut head = Vec::new();
+        loop {
+            let mut line = Vec::new();
+            reader.read_until(b'\n', &mut line).unwrap();
+            assert!(!line.is_empty(), "the stream ended in its headers");
+            head.extend_from_slice(&line);
+            if line == b"\r\n" {
+                break;
+            }
+        }
+        let mut data = String::new();
+        reader.read_line(&mut data).unwrap();
+        let mut empty = String::new();
+        reader.read_line(&mut empty).unwrap();
+        assert_eq!(empty, "\n", "an empty line after {data:?}");
+        let message = data
+            .strip_prefix("data: ")
+            .and_then(|d| d.strip_suffix('\n'))
+            .unwrap_or_else(|| panic!("not a message: {data:?}"))
+            .to_string();
+        (parse(&head), message)
+    }
+
+    /// Sends the interrupt, and gives the exit code and stderr once the command has
+    /// ended; fails after 30 seconds.
+    #[cfg(unix)]
+    pub fn interrupt(mut self) -> (i32, String) {
+        let pid = self.child.as_ref().unwrap().id().to_string();
+        let sent = Command::new("kill").args(["-INT", &pid]).status().unwrap();
+        assert!(sent.success(), "kill -INT {pid}");
+        let start = Instant::now();
+        let child = self.child.as_mut().unwrap();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                let code = status.code().unwrap_or(-1);
+                let stderr = self.stderr.take().unwrap().join().unwrap();
+                self.child = None;
+                return (code, stderr);
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "the command did not end within 30 s of the interrupt"
+            );
+            std::thread::sleep(PAUSE);
+        }
+    }
+
+    /// Kills the process: its exit code (-1 when killed) and stderr.
+    fn end(&mut self) -> (i32, String) {
+        let Some(mut child) = self.child.take() else {
+            return (-1, String::new());
+        };
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        let stderr = self
+            .stderr
+            .take()
+            .map(|s| s.join().unwrap())
+            .unwrap_or_default();
+        (status.code().unwrap_or(-1), stderr)
+    }
+
+    /// The request written on a fresh connection, closed after the response.
+    fn send(&self, method: &str, path_and_query: &str, headers: &[(&str, &str)]) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut head = format!("{method} {path_and_query} HTTP/1.1\r\n");
+        if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("Host")) {
+            head.push_str(&format!("Host: 127.0.0.1:{}\r\n", self.port));
+        }
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str("Connection: close\r\n\r\n");
+        stream.write_all(head.as_bytes()).unwrap();
+        stream
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// A response's status, headers and body; a chunked body is joined.
+fn parse(bytes: &[u8]) -> Reply {
+    let end = bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("no end of headers: {}", String::from_utf8_lossy(bytes)));
+    let head = std::str::from_utf8(&bytes[..end]).unwrap();
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap();
+    let status = status_line
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no status: {status_line}"));
+    let headers: Vec<(String, String)> = lines
+        .map(|l| {
+            let (n, v) = l.split_once(':').unwrap();
+            (n.trim().to_string(), v.trim().to_string())
+        })
+        .collect();
+    let mut reply = Reply {
+        status,
+        headers,
+        body: Vec::new(),
+    };
+    let rest = &bytes[end + 4..];
+    reply.body = if reply
+        .header("Transfer-Encoding")
+        .is_some_and(|t| t.eq_ignore_ascii_case("chunked"))
+    {
+        unchunk(rest)
+    } else {
+        rest.to_vec()
+    };
+    reply
+}
+
+/// The body of a chunked response.
+fn unchunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    loop {
+        let line_end = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size = std::str::from_utf8(&rest[..line_end]).unwrap();
+        let size = usize::from_str_radix(size.split(';').next().unwrap().trim(), 16).unwrap();
+        if size == 0 {
+            return body;
+        }
+        let start = line_end + 2;
+        body.extend_from_slice(&rest[start..start + size]);
+        rest = &rest[start + size + 2..];
+    }
+}

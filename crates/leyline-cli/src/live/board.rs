@@ -1,0 +1,164 @@
+//! What the threads share: the state, the current answer, the reach's state, and the
+//! message that says them, which a stream waits on.
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+/// Where the command stands.
+#[derive(Clone, Copy)]
+enum State {
+    /// The first answer is being worked out.
+    First,
+    /// The current answer is the folder's.
+    Following,
+    /// The last answer could not be made.
+    Failed,
+}
+
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            State::First => "first",
+            State::Following => "following",
+            State::Failed => "failed",
+        }
+    }
+}
+
+/// The current answer: its number, counted from 1, when it was made, and its bytes.
+struct Current {
+    number: u64,
+    made: u64,
+    bytes: Arc<[u8]>,
+}
+
+struct Inner {
+    state: State,
+    current: Option<Current>,
+    /// The reach's state; `None` without `--deps`.
+    reach: Option<String>,
+    /// The first line of the engine's message for a reach that failed.
+    reason: Option<String>,
+    /// The engine's message for an answer that could not be made.
+    error: Option<String>,
+    /// The message, and how many times it has changed.
+    message: String,
+    version: u64,
+}
+
+/// The message, one line of JSON, its keys in this order.
+#[derive(Serialize)]
+struct Message<'a> {
+    state: &'static str,
+    number: Option<u64>,
+    made: Option<u64>,
+    reach: Option<&'a str>,
+    reason: Option<&'a str>,
+    error: Option<&'a str>,
+}
+
+impl Inner {
+    /// Writes the message again after a change, and counts it.
+    fn said(&mut self) {
+        let message = Message {
+            state: self.state.name(),
+            number: self.current.as_ref().map(|c| c.number),
+            made: self.current.as_ref().map(|c| c.made),
+            reach: self.reach.as_deref(),
+            reason: self.reason.as_deref(),
+            error: self.error.as_deref(),
+        };
+        self.message = serde_json::to_string(&message).expect("the message is plain JSON");
+        self.version += 1;
+    }
+}
+
+/// The board the threads share.
+pub(crate) struct Board {
+    inner: Mutex<Inner>,
+    changed: Condvar,
+}
+
+impl Board {
+    /// The first answer being worked out, without a reach.
+    pub(crate) fn new() -> Board {
+        let mut inner = Inner {
+            state: State::First,
+            current: None,
+            reach: None,
+            reason: None,
+            error: None,
+            message: String::new(),
+            version: 0,
+        };
+        inner.said();
+        Board {
+            inner: Mutex::new(inner),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the board, writes the message again and wakes the streams.
+    fn change(&self, how: impl FnOnce(&mut Inner)) {
+        let mut inner = self.inner();
+        how(&mut inner);
+        inner.said();
+        self.changed.notify_all();
+    }
+
+    /// An answer was made: it is the current one.
+    pub(crate) fn made(&self, text: String) {
+        let made = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.change(|inner| {
+            let number = inner.current.as_ref().map_or(1, |c| c.number + 1);
+            inner.current = Some(Current {
+                number,
+                made,
+                bytes: Arc::from(text.into_bytes()),
+            });
+            inner.state = State::Following;
+            inner.error = None;
+        });
+    }
+
+    /// An answer could not be made, for this message of the engine's; the current answer,
+    /// if there is one, stays.
+    pub(crate) fn failed(&self, error: String) {
+        self.change(|inner| {
+            inner.state = State::Failed;
+            inner.error = Some(error);
+        });
+    }
+
+    /// The message, and the count of its changes.
+    pub(crate) fn message(&self) -> (u64, String) {
+        let inner = self.inner();
+        (inner.version, inner.message.clone())
+    }
+
+    /// The message once it has changed since the count `seen`, and its count.
+    pub(crate) fn next(&self, seen: u64) -> (u64, String) {
+        let inner = self
+            .changed
+            .wait_while(self.inner(), |inner| inner.version <= seen)
+            .unwrap_or_else(PoisonError::into_inner);
+        (inner.version, inner.message.clone())
+    }
+
+    /// The current answer's number and bytes; `None` while none has been made.
+    pub(crate) fn answer(&self) -> Option<(u64, Arc<[u8]>)> {
+        let inner = self.inner();
+        inner
+            .current
+            .as_ref()
+            .map(|c| (c.number, Arc::clone(&c.bytes)))
+    }
+}
