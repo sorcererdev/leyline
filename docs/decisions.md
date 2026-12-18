@@ -470,6 +470,39 @@ the engine's code did not change.
   listed in the outcome.
 - The result: `docs/plans/2026-12-17-city-page-polish-outcome.md`.
 
+## After reading code in the city, part A, 17 December 2026
+
+- **The page shows the code of what changed.** The engine cuts each changed definition's
+  text from the file at its revision, compares the two ends line by line, and says what
+  to fold; the page draws what it is given and compares nothing.
+- **The code travels with the page unless told otherwise.** `--no-code` leaves it out,
+  and the page says so. `--code-limit` is the most code a page may carry (2,000,000
+  bytes by default); past it the command fails.
+- **A definition that holds others shows its own lines,** with each member cut after its
+  first line. Two things follow that the owner has yet to judge: a member with a
+  decorator or an attribute is stood for by that line and not by its name, and a change
+  to a member's first line is marked in its holder too.
+- **With a reach, a cause lists who uses it directly,** and the page goes there and back.
+- **The comparison is bounded** at 20,000 lines left after the common head and tail.
+- **Measured:** on httpx the code is 201,527 bytes for 267 items, on this repository
+  over 30 commits 759,799 bytes for 898, on Django between two tags 130,928 bytes for
+  142; about one entry in thirteen is folded. On Django the code adds 2.5% to the page
+  and nothing measurable to the first draw.
+- **A style rule is measured in a browser before it is trusted.** The page's tests have
+  no layout and pin a rule's text, so a rule that does nothing passes them. A rule for
+  the width of the code's rows passed its test and made the page worse; the one that
+  works was measured in the live page first.
+- **The panel's width can be changed by the reader,** by dragging its left edge or with
+  the arrow keys; 360 pixels at the start, and nothing is stored. The owner asked for it
+  after seeing the pages.
+- **The first city's two points of wording are closed,** on the owner's word: a file
+  whose path changed is counted once in `in F of T files`, and one file reads `in the
+  only file.` A file is the same file when the engine carries its own definition from
+  the old path to the new.
+- **For the owner to confirm:** the plan's nine calls and the build's fifteen rulings,
+  listed in the outcome.
+- The result: `docs/plans/2026-12-17-reading-code-in-the-city-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational

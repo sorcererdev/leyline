@@ -496,6 +496,10 @@ file (in an ordinary repository, `.git/leyline/city/`), or in the directory `--o
 and each run replaces them. The map computes no change of its own: what it shows is what
 `changed` lists. With `--json` the description is written on stdout and no file is written.
 `--deps` also lights what uses what changed, as `diff` finds it, and may run the indexer.
+By default the page carries the code of the definitions that changed, and shows it when
+one is chosen. `--no-code` leaves the code out, for a repository whose code should not
+travel with the page. `--code-limit BYTES` sets the most code the page may carry
+(2,000,000 bytes by default); past it the command fails and writes nothing.
 `docs/json.md` says what the description holds.
 
 ```console

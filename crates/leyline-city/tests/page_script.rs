@@ -7,9 +7,12 @@ mod common;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use common::{def, input, item, module};
+use common::{
+    SHOP, def, empty_sources, input, item, module, numbered, one_file, placed, shop, sources, user,
+    whole, with_sources,
+};
 use serde_json::Value;
-use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, describe, page};
+use sorcerer_leyline_city::{Folder, Input, Reach, ReachLanguage, User, describe, page};
 
 const HARNESS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/page_script.js");
 
@@ -219,6 +222,300 @@ fn check_hover_goes(label: &str, record: &Value, d: &Value) {
     }
 }
 
+/// The label of call 7: what the panel says of a thing that has no code.
+const NO_CODE: &str = "Code is on this page only for definitions that changed.";
+
+/// The index in `changes` of the item a present thing at `address` is drawn for, as the
+/// page finds it: the first item at its address, but for a removal drawn as an outline.
+fn item_of(address: &str, d: &Value) -> Option<usize> {
+    let outline = d["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(d["buildings"].as_array().unwrap())
+        .any(|t| t["drawn"] == "removed" && t["address"] == address);
+    d["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["address"] == address && !(c["change"] == "removed" && outline))
+}
+
+/// The rows the panel shows of `entry`: each line outside a fold as its number (`b`,
+/// else `a`), its sign and its text, and one row for each fold, closed when `open` is
+/// false. With each, the class it is shown with.
+fn rows_of(entry: &Value, open: bool) -> (Vec<Value>, Vec<String>) {
+    let lines = entry["lines"].as_array().unwrap();
+    let folds: Vec<(usize, usize)> = entry["folds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f[0].as_u64().unwrap() as usize,
+                f[1].as_u64().unwrap() as usize,
+            )
+        })
+        .collect();
+    let (mut rows, mut classes) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < lines.len() {
+        if let Some(&(_, after)) = folds.iter().find(|(first, _)| !open && *first == i) {
+            rows.push(serde_json::json!([
+                "fold",
+                format!("{} lines not shown", after - i)
+            ]));
+            classes.push("fold".to_string());
+            i = after;
+            continue;
+        }
+        let line = &lines[i];
+        let no = line["b"]
+            .as_u64()
+            .or(line["a"].as_u64())
+            .unwrap()
+            .to_string();
+        let (sign, class) = match line["mark"].as_str() {
+            Some("added") => ("+", "row added"),
+            Some("removed") => ("-", "row removed"),
+            _ => ("", "row"),
+        };
+        rows.push(serde_json::json!([no, sign, line["text"]]));
+        classes.push(class.to_string());
+        i += 1;
+    }
+    (rows, classes)
+}
+
+/// How many digits the largest number of `entry` shown has (`b`, else `a`), as the page
+/// sets it on the code's box.
+fn digits_of(entry: &Value) -> String {
+    let most = entry["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["b"].as_u64().or(line["a"].as_u64()).unwrap())
+        .max()
+        .unwrap_or(0);
+    most.to_string().len().to_string()
+}
+
+/// Each present thing with an item shows the code of its item, its folds closed; one
+/// without shows the label of call 7; a description with no code shows neither. A fold
+/// clicked opens every fold of its definition, and they are closed when it is chosen again.
+fn check_code(label: &str, report: &Value, d: &Value) {
+    let code = d.get("code").and_then(Value::as_array);
+    for s in report["select"]["selects"].as_array().unwrap() {
+        let address = s["address"].as_str().unwrap();
+        let entry = code.and_then(|code| item_of(address, d).map(|i| &code[i]));
+        match (code, entry) {
+            (Some(_), Some(entry)) => {
+                let (rows, classes) = rows_of(entry, false);
+                assert_eq!(s["code"], Value::from(rows), "{label}: {address}");
+                assert_eq!(
+                    s["code_classes"],
+                    Value::from(classes),
+                    "{label}: {address}"
+                );
+                assert!(s["no_code"].is_null(), "{label}: {s}");
+                // Code of four rows or more may shrink to its floor; shorter code never does.
+                let long = s["code"].as_array().unwrap().len() >= 4;
+                assert_eq!(s["code_long"], long, "{label}: {s}");
+                assert_eq!(s["code_digits"], digits_of(entry), "{label}: {s}");
+            }
+            (Some(_), None) => {
+                assert!(s["code"].is_null(), "{label}: {s}");
+                assert_eq!(s["no_code"], NO_CODE, "{label}: {s}");
+            }
+            (None, _) => {
+                assert!(s["code"].is_null(), "{label}: {s}");
+                assert!(s["no_code"].is_null(), "{label}: {s}");
+            }
+        }
+    }
+    let unfold = &report["unfold"];
+    if unfold.is_null() {
+        return;
+    }
+    let address = unfold["address"].as_str().unwrap();
+    let entry = &code.unwrap()[item_of(address, d).unwrap()];
+    assert_eq!(
+        unfold["before"],
+        Value::from(rows_of(entry, false).0),
+        "{label}"
+    );
+    assert_eq!(
+        unfold["after"],
+        Value::from(rows_of(entry, true).0),
+        "{label}"
+    );
+    assert_eq!(unfold["again"], unfold["before"], "{label}: chosen again");
+    assert_eq!(
+        unfold["focus_on_code"], true,
+        "{label}: focus after the fold"
+    );
+}
+
+/// Call 7: the title of the users of a cause.
+const USERS_TITLE: &str = "used directly by";
+
+/// Each present cause shows its direct users drawn as a list, in the description's order,
+/// the count of those not drawn, and `reaches N` only when N is over 0; a thing that is
+/// no cause, or a page without a reach, shows none of it. A user chosen from the list
+/// shows the way back, back shows the cause again, and another choice forgets the way.
+fn check_users(label: &str, report: &Value, d: &Value) {
+    let causes = d["reach"]["causes"].as_array().cloned().unwrap_or_default();
+    for s in report["select"]["selects"].as_array().unwrap() {
+        let address = s["address"].as_str().unwrap();
+        let cause = causes.iter().find(|c| c["cause"] == address);
+        let direct = cause.map(|c| strings(&c["direct"])).unwrap_or_default();
+        let elsewhere = cause.map_or(0, |c| c["direct_elsewhere"].as_u64().unwrap());
+        let reaches = cause.map_or(0, |c| c["definitions"].as_array().unwrap().len());
+        let list = match direct.is_empty() {
+            true => Value::Null,
+            false => Value::from(direct.clone()),
+        };
+        assert_eq!(s["users"], list, "{label}: {s}");
+        let title = match direct.is_empty() && elsewhere == 0 {
+            true => Value::Null,
+            false => Value::from(USERS_TITLE),
+        };
+        assert_eq!(s["users_title"], title, "{label}: {s}");
+        let count = match elsewhere {
+            0 => Value::Null,
+            1 => Value::from("1 more is not drawn"),
+            n => Value::from(format!("{n} more are not drawn")),
+        };
+        assert_eq!(s["users_elsewhere"], count, "{label}: {s}");
+        let lines: Vec<String> = strings(&s["selection"])
+            .into_iter()
+            .filter(|line| line.starts_with("reaches "))
+            .collect();
+        let expected: Vec<String> = match reaches {
+            0 => Vec::new(),
+            n => vec![format!("reaches {n}")],
+        };
+        assert_eq!(lines, expected, "{label}: {s}");
+    }
+    let users = &report["users"];
+    let first = causes
+        .iter()
+        .find(|c| !c["direct"].as_array().unwrap().is_empty());
+    let Some(first) = first else {
+        assert!(users.is_null(), "{label}: {users}");
+        return;
+    };
+    assert_eq!(users["list"], first["direct"], "{label}: {users}");
+    let way_back = format!("back to {}", first["cause"].as_str().unwrap());
+    assert_eq!(
+        users["to_user"]["selected"], first["direct"][0],
+        "{label}: {users}"
+    );
+    assert_eq!(users["to_user"]["back"], way_back, "{label}: {users}");
+    assert_eq!(users["to_user"]["ids"][0], "back", "{label}: {users}");
+    // The focus goes where the choice leads: to the way back, then to the first user.
+    assert_eq!(users["to_user"]["focus"], "#back", "{label}: {users}");
+    let first_user = format!("button.user {}", first["direct"][0].as_str().unwrap());
+    assert_eq!(users["back"]["focus"], first_user, "{label}: {users}");
+    assert_eq!(
+        users["back"]["selected"], first["cause"],
+        "{label}: {users}"
+    );
+    for after in ["back", "after_list", "after_map"] {
+        assert!(users[after]["back"].is_null(), "{label}: {after}: {users}");
+    }
+}
+
+/// The panel's width at the start, its least, and the least the map keeps, in pixels.
+const PANEL_START: i64 = 360;
+const PANEL_LEAST: i64 = 280;
+const MAP_LEAST: i64 = 240;
+
+/// What the page says of a panel `width` pixels wide in a window whose bound is `most`.
+fn panel_state(width: i64, most: i64) -> Value {
+    serde_json::json!({
+        "width": width,
+        "style": format!("{width}px"),
+        "now": width.to_string(),
+        "min": PANEL_LEAST.to_string(),
+        "max": most.to_string(),
+    })
+}
+
+/// The handle on the panel's edge: a drag sets the width to the window's width less the
+/// pointer's x, within the bounds, and hides the label at the pointer; the drag ends on
+/// pointer up or cancel; the keys move it 16 pixels and leave the map's view where it was;
+/// a double click puts back 360; a narrower window holds it within the bounds.
+fn check_panel(label: &str, panel: &Value) {
+    let window = panel["window"].as_i64().unwrap();
+    let most = (window - MAP_LEAST).max(PANEL_LEAST);
+    assert_eq!(
+        panel["start"],
+        panel_state(PANEL_START, most),
+        "{label}: {panel}"
+    );
+    if !panel["hover_before"].is_null() {
+        assert_eq!(panel["hover_before"], true, "{label}: {panel}");
+    }
+    assert_eq!(panel["down"]["hover_hidden"], true, "{label}: {panel}");
+    assert_eq!(panel["down"]["resizing"], true, "{label}: {panel}");
+    let mut widths = Vec::new();
+    for drag in panel["drags"].as_array().unwrap() {
+        let x = drag["x"].as_i64().unwrap();
+        let width = (window - x).clamp(PANEL_LEAST, most);
+        assert_eq!(drag["state"], panel_state(width, most), "{label}: {drag}");
+        widths.push(width);
+    }
+    // Wider, narrower, and stopped at each bound.
+    assert_eq!(widths, [500, 300, PANEL_LEAST, most], "{label}: {panel}");
+    for (after, width) in [("after_up", most), ("after_cancel", 400)] {
+        assert_eq!(
+            panel[after]["state"],
+            panel_state(width, most),
+            "{label}: {after}: {panel}"
+        );
+        assert_eq!(panel[after]["resizing"], false, "{label}: {after}");
+    }
+    assert_eq!(
+        panel["double_click"],
+        panel_state(PANEL_START, most),
+        "{label}"
+    );
+    let keys: Vec<Value> = [16, 0, -16]
+        .iter()
+        .zip(["ArrowLeft", "ArrowRight", "ArrowRight"])
+        .map(|(step, key)| {
+            serde_json::json!({
+                "key": key,
+                "default_prevented": true,
+                "state": panel_state(PANEL_START + step, most),
+            })
+        })
+        .collect();
+    assert_eq!(panel["keys"], Value::from(keys), "{label}");
+    // The thing chosen before the first drag is chosen still.
+    assert_eq!(
+        panel["view_before"]["selected"], panel["chosen"],
+        "{label}: {panel}"
+    );
+    assert_eq!(
+        panel["view_after"], panel["view_before"],
+        "{label}: {panel}"
+    );
+    assert_eq!(
+        panel["key_at_least"]["state"],
+        panel_state(PANEL_LEAST, most),
+        "{label}"
+    );
+    // 560 leaves the map 240 of the 360; 400 is too narrow for both; then back to 360.
+    let windows = serde_json::json!([
+        {"window": 560, "state": panel_state(320, 320)},
+        {"window": 400, "state": panel_state(PANEL_LEAST, PANEL_LEAST)},
+        {"window": window, "state": panel_state(PANEL_START, most)},
+    ]);
+    assert_eq!(panel["windows"], windows, "{label}");
+}
+
 /// Runs the page of `input` and checks what it showed against its description.
 fn check(label: &str, input: &Input) {
     let description = describe(input);
@@ -362,6 +659,8 @@ fn check(label: &str, input: &Input) {
             "{label}: the selection {selection:?}"
         );
     }
+    check_code(label, &report, &d);
+    check_users(label, &report, &d);
 
     // 7. Selecting nothing, and what nothing is.
     let none = &report["select_none"];
@@ -404,6 +703,7 @@ fn check(label: &str, input: &Input) {
     }
     check_hover(label, list, &d);
     check_hover_goes(label, &report["drag_and_wheel"], &d);
+    check_panel(label, &report["panel"]);
 
     // 9. Escape clears what was selected.
     let escape = &report["escape"];
@@ -453,6 +753,16 @@ fn owned(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
 
+/// Users of a cause, none of them direct.
+fn users(list: &[&str]) -> Vec<User> {
+    list.iter()
+        .map(|s| User {
+            address: s.to_string(),
+            direct: false,
+        })
+        .collect()
+}
+
 /// `src/a.py` with `f0` to `f3`, `src/c.py` with `f0` and `f1`, and `other/b.hs` with
 /// `g`, the same at both ends; `f0` of `src/a.py` and `g` are edited.
 fn three_files() -> Input {
@@ -496,7 +806,7 @@ fn the_script_runs_with_a_reach() {
         basis: "meaning".to_string(),
         causes: vec![(
             "src/a.py:f0".to_string(),
-            owned(&["src/c.py:f0", "src/c.py:f1"]),
+            users(&["src/c.py:f0", "src/c.py:f1"]),
         )],
         unattributed: owned(&["src/a.py:f3"]),
         cannot_speak_for: Vec::new(),
@@ -556,7 +866,7 @@ fn the_script_runs_at_the_working_folder() {
     });
     data.reach = Some(Reach {
         basis: "uses_at_head".to_string(),
-        causes: vec![("src/a.py:f0".to_string(), owned(&["src/a.py:f1"]))],
+        causes: vec![("src/a.py:f0".to_string(), users(&["src/a.py:f1"]))],
         unattributed: Vec::new(),
         cannot_speak_for: owned(&["src/a.py:f2"]),
         languages: vec![language("py", "head", Some("the working folder"), &[])],
@@ -708,6 +1018,8 @@ fn no_notes_no_heading() {
         languages: vec![ok],
         inputs_changed: Vec::new(),
     });
+    // The files' bytes, so that the code is not left out.
+    data.sources = Some(empty_sources(&["src/a.py", "other/b.hs"]));
     let description = describe(&data);
     assert!(description.notes.is_empty(), "the fixture is as meant");
     let report = run("no notes", &page(&description));
@@ -759,4 +1071,415 @@ fn a_throw_in_a_timer_is_reported() {
             .is_some_and(|m| m.contains("planted in a timer")),
         "{report}"
     );
+}
+
+/// The report on the page of `data`, which ran to the end.
+fn report_on(label: &str, data: &Input) -> Value {
+    let report = run(label, &page(&describe(data)));
+    assert_eq!(report["ok"], true, "{label}: {}", report["error"]);
+    report
+}
+
+/// What the select step saw of the thing at `address`.
+fn selected<'a>(report: &'a Value, address: &str) -> &'a Value {
+    report["select"]["selects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["address"] == address)
+        .unwrap_or_else(|| panic!("{address} was not selected: {}", report["select"]))
+}
+
+#[test]
+fn a_changed_building_shows_its_code() {
+    if !node_available() {
+        return;
+    }
+    let shop_7 = SHOP.replace("return 1", "return 7");
+    let data = input(
+        shop("shop.py", SHOP, "class Shop:", "return 1"),
+        shop("shop.py", &shop_7, "class Shop:", "return 7"),
+        vec![item("shop.py:Shop.open", "body_changed", None)],
+    );
+    let data = with_sources(data, sources(&[("shop.py", SHOP)], &[("shop.py", &shop_7)]));
+    let report = report_on("a changed body", &data);
+    let open = selected(&report, "shop.py:Shop.open");
+    assert_eq!(
+        open["code"],
+        serde_json::json!([
+            ["4", "", "    def open(self):"],
+            ["5", "-", "        return 1"],
+            ["5", "+", "        return 7"]
+        ]),
+        "{open}"
+    );
+    assert_eq!(
+        open["code_classes"],
+        serde_json::json!(["row", "row removed", "row added"]),
+        "{open}"
+    );
+    let close = selected(&report, "shop.py:Shop.close");
+    assert!(close["code"].is_null(), "{close}");
+    assert_eq!(close["no_code"], NO_CODE, "{close}");
+    check("a changed body", &data);
+}
+
+#[test]
+fn a_fold_opens_to_every_line() {
+    if !node_available() {
+        return;
+    }
+    let data = one_file(&numbered(200, &[]));
+    let report = report_on("a long definition", &data);
+    let unfold = &report["unfold"];
+    assert_eq!(unfold["address"], "a.txt", "{unfold}");
+    let before = unfold["before"].as_array().unwrap();
+    assert_eq!(before.len(), 51, "{unfold}");
+    let folds: Vec<&Value> = before.iter().filter(|r| r[0] == "fold").collect();
+    assert_eq!(folds, [&serde_json::json!(["fold", "150 lines not shown"])]);
+    let after = unfold["after"].as_array().unwrap();
+    assert_eq!(after.len(), 200, "{unfold}");
+    assert!(after.iter().all(|r| r[0] != "fold"), "{unfold}");
+    assert_eq!(after[199], serde_json::json!(["200", "", "line 199"]));
+    check("a long definition", &data);
+
+    // Two folds, around one changed line: one click opens both.
+    let a = numbered(100, &[]);
+    let b = numbered(100, &[50]);
+    let data = input(
+        vec![whole("c.txt", &a)],
+        vec![whole("c.txt", &b)],
+        vec![item("c.txt", "body_changed", None)],
+    );
+    let data = with_sources(data, sources(&[("c.txt", &a)], &[("c.txt", &b)]));
+    let report = report_on("two folds", &data);
+    let unfold = &report["unfold"];
+    let count = |rows: &Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r[0] == "fold")
+            .count()
+    };
+    assert_eq!(count(&unfold["before"]), 2, "{unfold}");
+    assert_eq!(count(&unfold["after"]), 0, "{unfold}");
+    assert_eq!(unfold["after"].as_array().unwrap().len(), 101, "{unfold}");
+    check("two folds", &data);
+}
+
+#[test]
+fn code_is_shown_as_text() {
+    if !node_available() {
+        return;
+    }
+    let line = "x = '<b>&\"</script>'";
+    assert!(line.contains("<b>&\"") && line.contains("</script>"));
+    let data = one_file(&format!("{line}\n"));
+    let report = report_on("code of markup", &data);
+    let code = &selected(&report, "a.txt")["code"];
+    assert_eq!(code, &serde_json::json!([["1", "", line]]), "{code}");
+    check("code of markup", &data);
+}
+
+#[test]
+fn no_code_no_label() {
+    if !node_available() {
+        return;
+    }
+    let mut all = common::fixtures();
+    let mut left_out = one_file(&numbered(200, &[]));
+    left_out.sources = None;
+    all.push(("code left out", left_out));
+    let mut chosen = 0;
+    for (label, data) in all {
+        assert!(
+            describe(&data).code.is_none(),
+            "{label}: the fixture is as meant"
+        );
+        let report = report_on(label, &data);
+        let selects = report["select"]["selects"].as_array().unwrap();
+        chosen += selects.len();
+        for s in selects {
+            assert!(s["code"].is_null(), "{label}: {s}");
+            assert!(s["no_code"].is_null(), "{label}: {s}");
+        }
+        assert!(report["unfold"].is_null(), "{label}");
+    }
+    assert!(chosen > 0, "no thing was chosen");
+}
+
+/// `src/a.py` with `f0` to `f3`, `src/c.py` with `f0` and `f1`, and `other/b.py` with `g`
+/// and `h`, drawn within `src`; `f0` and `f1` of `src/a.py` are edited. `f0` is used
+/// directly by `f1` and `f0` of `src/c.py`, in that order, and by `g` and `h`, which are
+/// not drawn, and through others by `f2` of `src/a.py`; `f1` is used directly by `g` and
+/// `h` alone.
+fn direct_users() -> Input {
+    let mut defs = vec![module("src/a.py", 1)];
+    for i in 0..4 {
+        defs.push(def(&format!("src/a.py:f{i}"), Some("src/a.py"), 10));
+    }
+    defs.push(module("src/c.py", 1));
+    defs.push(def("src/c.py:f0", Some("src/c.py"), 10));
+    defs.push(def("src/c.py:f1", Some("src/c.py"), 10));
+    defs.push(module("other/b.py", 1));
+    defs.push(def("other/b.py:g", Some("other/b.py"), 10));
+    defs.push(def("other/b.py:h", Some("other/b.py"), 10));
+    let mut data = input(
+        defs.clone(),
+        defs,
+        vec![
+            item("src/a.py:f0", "body_changed", None),
+            item("src/a.py:f1", "body_changed", None),
+        ],
+    );
+    data.files = 3;
+    data.within = Some("src".to_string());
+    let mut ok = language("py", "ok", None, &[]);
+    ok.names = Some(40);
+    ok.unresolved = Some(0);
+    data.reach = Some(Reach {
+        basis: "meaning".to_string(),
+        causes: vec![
+            (
+                "src/a.py:f0".to_string(),
+                vec![
+                    user("src/c.py:f1", true),
+                    user("src/a.py:f2", false),
+                    user("src/c.py:f0", true),
+                    user("other/b.py:g", true),
+                    user("other/b.py:h", true),
+                ],
+            ),
+            (
+                "src/a.py:f1".to_string(),
+                vec![user("other/b.py:g", true), user("other/b.py:h", true)],
+            ),
+        ],
+        unattributed: Vec::new(),
+        cannot_speak_for: Vec::new(),
+        languages: vec![ok],
+        inputs_changed: Vec::new(),
+    });
+    // The file's bytes, so that the code of the two edited definitions is shown.
+    data.sources = Some(sources(&[("src/a.py", "")], &[("src/a.py", "")]));
+    let reach = serde_json::to_value(describe(&data).reach).unwrap();
+    assert_eq!(
+        reach["causes"],
+        serde_json::json!([
+            {
+                "cause": "src/a.py:f0",
+                "definitions": ["src/c.py:f1", "src/a.py:f2", "src/c.py:f0"],
+                "direct": ["src/c.py:f1", "src/c.py:f0"],
+                "direct_elsewhere": 2
+            },
+            {
+                "cause": "src/a.py:f1",
+                "definitions": [],
+                "direct": [],
+                "direct_elsewhere": 2
+            }
+        ]),
+        "the fixture is as meant"
+    );
+    data
+}
+
+/// Where `id` is among the ids of the children of the selection.
+fn place(ids: &Value, id: &str) -> usize {
+    ids.as_array()
+        .unwrap()
+        .iter()
+        .position(|i| i == id)
+        .unwrap_or_else(|| panic!("no {id} in the selection: {ids}"))
+}
+
+#[test]
+fn a_cause_lists_its_direct_users() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("direct users", &data);
+    let cause = selected(&report, "src/a.py:f0");
+    let list = serde_json::json!(["src/c.py:f1", "src/c.py:f0"]);
+    assert_eq!(cause["users_title"], "used directly by", "{cause}");
+    assert_eq!(cause["users"], list, "{cause}");
+    assert_eq!(cause["users_elsewhere"], "2 more are not drawn", "{cause}");
+    assert!(
+        !strings(&cause["users"]).contains(&"src/a.py:f2".to_string()),
+        "{cause}"
+    );
+    let users = &report["users"];
+    assert_eq!(users["list"], list, "{users}");
+    // The users come after the lines of the selection, and the code stays last.
+    let ids = &users["ids"];
+    let title = place(ids, "users-title");
+    assert!(title > 0, "{ids}");
+    assert_eq!(place(ids, "users"), title + 1, "{ids}");
+    assert_eq!(place(ids, "users-elsewhere"), title + 2, "{ids}");
+    assert_eq!(place(ids, "code"), title + 3, "{ids}");
+    assert_eq!(ids.as_array().unwrap().len(), title + 4, "{ids}");
+    check("direct users", &data);
+}
+
+#[test]
+fn to_a_user_and_back() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("to a user and back", &data);
+    let users = &report["users"];
+    let to_user = &users["to_user"];
+    assert_eq!(to_user["selected"], "src/c.py:f1", "{users}");
+    assert_eq!(to_user["middle"], "src/c.py:f1", "{users}");
+    assert_eq!(to_user["back"], "back to src/a.py:f0", "{users}");
+    assert_eq!(to_user["ids"][0], "back", "{users}");
+    assert_eq!(to_user["focus"], "#back", "{users}");
+    let back = &users["back"];
+    assert_eq!(back["focus"], "button.user src/c.py:f1", "{users}");
+    assert_eq!(back["selected"], "src/a.py:f0", "{users}");
+    assert_eq!(back["middle"], "src/a.py:f0", "{users}");
+    assert!(back["back"].is_null(), "{users}");
+    assert_ne!(back["ids"][0], "back", "{users}");
+    check("to a user and back", &data);
+}
+
+#[test]
+fn another_choice_forgets_the_way_back() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("another choice", &data);
+    let users = &report["users"];
+    assert_eq!(users["to_user"]["back"], "back to src/a.py:f0", "{users}");
+    // The first entry of the list, then the user again, at the middle of the map.
+    assert_eq!(users["after_list"]["selected"], "src/a.py:f0", "{users}");
+    assert!(users["after_list"]["back"].is_null(), "{users}");
+    assert_eq!(users["after_map"]["selected"], "src/c.py:f1", "{users}");
+    assert!(users["after_map"]["back"].is_null(), "{users}");
+    check("another choice", &data);
+}
+
+#[test]
+fn a_cause_with_users_only_elsewhere() {
+    if !node_available() {
+        return;
+    }
+    let data = direct_users();
+    let report = report_on("users only elsewhere", &data);
+    let cause = selected(&report, "src/a.py:f1");
+    assert!(cause["users"].is_null(), "{cause}");
+    assert_eq!(cause["users_title"], "used directly by", "{cause}");
+    assert_eq!(cause["users_elsewhere"], "2 more are not drawn", "{cause}");
+    let selection = strings(&cause["selection"]);
+    assert!(
+        !selection.iter().any(|line| line.starts_with("reaches")),
+        "{selection:?}"
+    );
+    // A thing that is no cause shows none of it.
+    let plain = selected(&report, "src/c.py:f0");
+    assert!(plain["users_title"].is_null(), "{plain}");
+    assert!(plain["users_elsewhere"].is_null(), "{plain}");
+    check("users only elsewhere", &data);
+}
+
+#[test]
+fn an_outline_shows_the_code_of_its_item() {
+    if !node_available() {
+        return;
+    }
+    let a = "def f():\n    return 1\n\ndef h():\n    return 3\n";
+    let b = "def k():\n    return 1\n";
+    let data = input(
+        vec![
+            whole("x.py", a),
+            placed("x.py:f", Some("x.py"), a, "def f():", "return 1"),
+            placed("x.py:h", Some("x.py"), a, "def h():", "return 3"),
+        ],
+        vec![
+            whole("x.py", b),
+            placed("x.py:k", Some("x.py"), b, "def k():", "return 1"),
+        ],
+        vec![
+            item("x.py:k", "moved", Some("x.py:f")),
+            item("x.py:h", "removed", None),
+        ],
+    );
+    let mut data = with_sources(data, sources(&[("x.py", a)], &[("x.py", b)]));
+    data.carried = common::pairs(&[("x.py:f", "x.py:k")]);
+    let d = serde_json::to_value(describe(&data)).unwrap();
+    let report = report_on("outlines", &data);
+    let outlines = report["outlines"].as_array().unwrap();
+    // The outline where `f` was, now `k`, and the outline of `h`, removed.
+    for (address, drawn, item) in [("x.py:f", "was", 0), ("x.py:h", "removed", 1)] {
+        let outline = outlines
+            .iter()
+            .find(|o| o["address"] == address)
+            .unwrap_or_else(|| panic!("no outline at {address}: {outlines:?}"));
+        assert_eq!(
+            outline["drawn"], drawn,
+            "the fixture is as meant: {outline}"
+        );
+        assert_eq!(outline["found"], true, "{outline}");
+        assert_eq!(outline["selected"], address, "{outline}");
+        let rows = Value::from(rows_of(&d["code"][item], false).0);
+        assert!(!rows.as_array().unwrap().is_empty(), "{rows}");
+        assert_eq!(outline["code"], rows, "{outline}");
+    }
+    check("outlines", &data);
+}
+
+#[test]
+fn one_user_not_drawn_is_singular() {
+    if !node_available() {
+        return;
+    }
+    let mut data = direct_users();
+    // `f1` is used directly by `g` alone, which is not drawn.
+    let reach = data.reach.as_mut().unwrap();
+    reach.causes[1].1 = vec![user("other/b.py:g", true)];
+    let report = report_on("one user not drawn", &data);
+    let one = selected(&report, "src/a.py:f1");
+    assert_eq!(one["users_elsewhere"], "1 more is not drawn", "{one}");
+    let two = selected(&report, "src/a.py:f0");
+    assert_eq!(two["users_elsewhere"], "2 more are not drawn", "{two}");
+    check("one user not drawn", &data);
+}
+
+#[test]
+fn the_numbers_take_the_width_of_the_largest() {
+    if !node_available() {
+        return;
+    }
+    // `f` at line 100 at `A` and at line 9999 at `B`: its rows show 9999, 101 and 10000.
+    let body = |n: u32| format!("def f():\n    return {n}\n");
+    let a = format!("{}{}", "\n".repeat(99), body(1));
+    let b = format!("{}{}", "\n".repeat(9_998), body(7));
+    let data = input(
+        vec![
+            whole("x.py", &a),
+            placed("x.py:f", Some("x.py"), &a, "def f():", "return 1"),
+        ],
+        vec![
+            whole("x.py", &b),
+            placed("x.py:f", Some("x.py"), &b, "def f():", "return 7"),
+        ],
+        vec![item("x.py:f", "body_changed", None)],
+    );
+    let data = with_sources(data, sources(&[("x.py", &a)], &[("x.py", &b)]));
+    let report = report_on("numbers of three and five digits", &data);
+    let f = selected(&report, "x.py:f");
+    assert_eq!(
+        f["code"],
+        serde_json::json!([
+            ["9999", "", "def f():"],
+            ["101", "-", "    return 1"],
+            ["10000", "+", "    return 7"]
+        ]),
+        "{f}"
+    );
+    assert_eq!(f["code_digits"], "5", "{f}");
+    check("numbers of three and five digits", &data);
 }

@@ -3,9 +3,10 @@
 
 mod common;
 
-use common::{def, fixtures, input, item, module};
+use common::{def, empty_sources, fixtures, input, item, module, pairs, user};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
-use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, describe};
+
+use sorcerer_leyline_city::{Folder, Input, Item, Reach, ReachLanguage, Sources, User, describe};
 
 /// The keys of a JSON object, in the order it writes them.
 struct Keys(Vec<String>);
@@ -180,6 +181,18 @@ fn the_keys_in_their_order() {
 }
 
 #[test]
+fn code_comes_straight_after_changes() {
+    // With the files' bytes, the code comes straight after the changes.
+    let mut data = two_commits();
+    data.sources = Some(empty_sources(&["src/a.py"]));
+    let (text, _) = written(&data);
+    let all = keys(&text);
+    let at = all.iter().position(|key| key == "changes").unwrap();
+    assert_eq!(all[at + 1], "code");
+    assert_eq!(all.len(), 19);
+}
+
+#[test]
 fn the_folder_adds_its_three_keys() {
     let mut data = two_commits();
     data.folder = Some(Folder {
@@ -187,10 +200,13 @@ fn the_folder_adds_its_three_keys() {
         held: vec!["src/b.py".to_string()],
         broken: vec![],
     });
+    // The code is carried, as the command carries it unless told not to.
+    data.sources = Some(empty_sources(&["src/a.py"]));
     let (text, value) = written(&data);
     let all = keys(&text);
     assert_eq!(all[all.len() - 4..], ["reach", "base", "held", "broken"]);
-    assert_eq!(all.len(), 21);
+    assert!(all.contains(&"code".to_string()));
+    assert_eq!(all.len(), 22);
     assert_eq!(value["complete"], false);
     assert_eq!(value["base"], "abc123");
     assert_eq!(value["held"], serde_json::json!(["src/b.py"]));
@@ -634,8 +650,21 @@ fn reaching(within: Option<&str>, reach: Reach) -> Input {
     data
 }
 
+/// A reach whose users all use their cause through others.
 fn reach_of(
     causes: &[(&str, &[&str])],
+    unattributed: &[&str],
+    languages: &[ReachLanguage],
+) -> Reach {
+    let causes: Vec<(&str, Vec<User>)> = causes
+        .iter()
+        .map(|(cause, found)| (*cause, found.iter().map(|a| user(a, false)).collect()))
+        .collect();
+    reach_of_users(&causes, unattributed, languages)
+}
+
+fn reach_of_users(
+    causes: &[(&str, Vec<User>)],
     unattributed: &[&str],
     languages: &[ReachLanguage],
 ) -> Reach {
@@ -643,7 +672,7 @@ fn reach_of(
         basis: "meaning".to_string(),
         causes: causes
             .iter()
-            .map(|(cause, found)| (cause.to_string(), strings(found)))
+            .map(|(cause, users)| (cause.to_string(), users.clone()))
             .collect(),
         unattributed: strings(unattributed),
         cannot_speak_for: Vec::new(),
@@ -686,7 +715,10 @@ fn the_reach_keeps_what_is_drawn() {
     assert_eq!(reach["elsewhere"], 1);
     assert_eq!(
         reach["causes"],
-        serde_json::json!([{"cause": "src/a.py:f0", "definitions": ["src/a.py:f1"]}])
+        serde_json::json!([{
+            "cause": "src/a.py:f0", "definitions": ["src/a.py:f1"],
+            "direct": [], "direct_elsewhere": 0
+        }])
     );
     assert!(text.contains("\"causes\":[{\"cause\":\"src/a.py:f0\",\"definitions\":"));
     assert_eq!(
@@ -747,10 +779,149 @@ fn a_cause_with_nothing_kept_is_left_out() {
     let reach = &value["reach"];
     assert_eq!(
         reach["causes"],
-        serde_json::json!([{"cause": "src/a.py:f2", "definitions": ["src/a.py:f3"]}])
+        serde_json::json!([{
+            "cause": "src/a.py:f2", "definitions": ["src/a.py:f3"],
+            "direct": [], "direct_elsewhere": 0
+        }])
     );
     assert_eq!(reach["total"], 1);
     assert_eq!(reach["elsewhere"], 1);
+}
+
+/// The first listed cause of the description of `data`, as written.
+fn first_cause(data: &Input) -> serde_json::Value {
+    written(data).1["reach"]["causes"][0].clone()
+}
+
+#[test]
+fn direct_users_are_named() {
+    let reach = reach_of_users(
+        &[(
+            "src/a.py:f0",
+            vec![
+                user("src/a.py:f1", true),
+                user("src/a.py:f2", false),
+                user("src/a.py:f3", true),
+            ],
+        )],
+        &[],
+        &all_covered(),
+    );
+    let data = reaching(None, reach);
+    let cause = &describe(&data).reach.unwrap().causes[0];
+    assert_eq!(
+        keys(&serde_json::to_string(cause).unwrap()),
+        ["cause", "definitions", "direct", "direct_elsewhere"]
+    );
+    assert_eq!(
+        first_cause(&data),
+        serde_json::json!({
+            "cause": "src/a.py:f0",
+            "definitions": ["src/a.py:f1", "src/a.py:f2", "src/a.py:f3"],
+            "direct": ["src/a.py:f1", "src/a.py:f3"],
+            "direct_elsewhere": 0
+        })
+    );
+}
+
+#[test]
+fn direct_users_outside_the_path_are_counted() {
+    // `g` is in `other`, which is not drawn within `src`.
+    let reach = reach_of_users(
+        &[(
+            "src/a.py:f0",
+            vec![
+                user("src/a.py:f1", true),
+                user("src/a.py:f2", false),
+                user("other/b.py:g", true),
+            ],
+        )],
+        &[],
+        &all_covered(),
+    );
+    let (_, value) = written(&reaching(Some("src"), reach));
+    let reach = &value["reach"];
+    assert_eq!(
+        reach["causes"],
+        serde_json::json!([{
+            "cause": "src/a.py:f0",
+            "definitions": ["src/a.py:f1", "src/a.py:f2"],
+            "direct": ["src/a.py:f1"],
+            "direct_elsewhere": 1
+        }])
+    );
+    assert_eq!(reach["total"], 2);
+    assert_eq!(reach["elsewhere"], 1);
+}
+
+#[test]
+fn a_cause_with_only_direct_users_elsewhere_is_listed() {
+    // Within `src`, `f0`'s users are both outside and both direct; `f2`'s only user is
+    // outside and uses it through others.
+    let reach = reach_of_users(
+        &[
+            (
+                "src/a.py:f0",
+                vec![user("other/b.py:g", true), user("other/b.py:h", true)],
+            ),
+            ("src/a.py:f2", vec![user("other/b.py:h", false)]),
+        ],
+        &[],
+        &all_covered(),
+    );
+    let (_, value) = written(&reaching(Some("src"), reach));
+    assert_eq!(
+        value["reach"]["causes"],
+        serde_json::json!([{
+            "cause": "src/a.py:f0",
+            "definitions": [],
+            "direct": [],
+            "direct_elsewhere": 2
+        }])
+    );
+}
+
+#[test]
+fn the_sentences_do_not_move() {
+    // The expected sentences were made from this input by the description as it stood
+    // before it named the direct users, when every user was a plain address.
+    let reach = reach_of_users(
+        &[
+            (
+                "src/a.py:f0",
+                vec![
+                    user("src/a.py:f1", true),
+                    user("src/a.py:f2", false),
+                    user("other/b.py:g", true),
+                ],
+            ),
+            (
+                "src/a.py:f2",
+                vec![user("other/b.py:g", true), user("other/b.py:h", true)],
+            ),
+            ("src/a.py:f3", vec![user("other/b.py:h", false)]),
+        ],
+        &["src/c.py:f0"],
+        &all_covered(),
+    );
+    let mut data = reaching(Some("src"), reach);
+    data.a.push(def("other/b.py:h", Some("other/b.py"), 10));
+    data.b.push(def("other/b.py:h", Some("other/b.py"), 10));
+    let description = describe(&data);
+    assert_eq!(
+        description.sentences,
+        [
+            "1 definition (a function, a class or the like) differs, in 1 of 3 files.",
+            "1 was changed.",
+            "All of it is in src.",
+            "3 other definitions use what changed, directly or through others.",
+            "2 more are outside src.",
+        ]
+    );
+    let reach = description.reach.unwrap();
+    assert_eq!((reach.total, reach.elsewhere), (3, 2));
+    // `f2` is listed now, for its two direct users outside `src`.
+    assert_eq!(reach.causes.len(), 2);
 }
 
 #[test]
@@ -1032,11 +1203,43 @@ fn not_followed(name: &str, status: &str, reason: Option<&str>) -> ReachLanguage
 
 #[test]
 fn no_reach_one_note() {
-    let data = input(Vec::new(), Vec::new(), Vec::new());
+    let mut data = input(Vec::new(), Vec::new(), Vec::new());
+    data.sources = Some(Sources::default());
     assert_eq!(
         describe(&data).notes,
         ["What this change reaches was not asked for (--deps)."]
     );
+}
+
+const NO_CODE: &str = "The code was left out (--no-code).";
+
+#[test]
+fn the_note_of_code_left_out() {
+    // Without a reach: after the note of the reach.
+    let notes = describe(&two_commits()).notes;
+    assert_eq!(
+        notes,
+        [
+            "What this change reaches was not asked for (--deps).",
+            NO_CODE
+        ]
+    );
+    // With a reach, after every other note, and alone when there is no other.
+    let notes = notes_of(a_reach_of_three_notes());
+    assert_eq!(notes.len(), 4);
+    assert_eq!(notes.last().unwrap(), NO_CODE);
+    let quiet = || reach_with(vec![counted("py", 10, 0)], &[]);
+    assert_eq!(notes_of(quiet()), [NO_CODE]);
+    // With the files' bytes there is none, reach or not.
+    let mut data = two_commits();
+    data.sources = Some(empty_sources(&["src/a.py"]));
+    assert!(!describe(&data).notes.iter().any(|n| n == NO_CODE));
+    let mut data = reaching(None, quiet());
+    data.sources = Some(empty_sources(&["src/a.py"]));
+    assert!(describe(&data).notes.is_empty());
+    let mut data = reaching(None, a_reach_of_three_notes());
+    data.sources = Some(empty_sources(&["src/a.py"]));
+    assert_eq!(describe(&data).notes.len(), 3);
 }
 
 fn a_reach_of_three_notes() -> Reach {
@@ -1057,6 +1260,7 @@ fn the_notes_of_a_reach() {
             "py: 4996 of 24744 names could not be followed to a definition here. A use made through one of them is not counted.",
             "hs: what uses these files is not known (no indexer for this language).",
             "2 files the indexer reads were edited, so names it settles may have moved.",
+            NO_CODE,
         ]
     );
 }
@@ -1066,7 +1270,10 @@ fn one_file_the_indexer_reads() {
     let notes = notes_of(reach_with(Vec::new(), &["package.json"]));
     assert_eq!(
         notes,
-        ["1 file the indexer reads was edited, so names it settles may have moved."]
+        [
+            "1 file the indexer reads was edited, so names it settles may have moved.",
+            NO_CODE
+        ]
     );
 }
 
@@ -1075,14 +1282,20 @@ fn a_language_at_head() {
     let notes = notes_of(reach_with(vec![language("py", "head", &[])], &[]));
     assert_eq!(
         notes,
-        ["py: uses are followed as they stood at the last commit, not in the edited files."]
+        [
+            "py: uses are followed as they stood at the last commit, not in the edited files.",
+            NO_CODE
+        ]
     );
 }
 
 #[test]
 fn a_status_with_no_reason_is_named() {
     let notes = notes_of(reach_with(vec![not_followed("py", "failed", None)], &[]));
-    assert_eq!(notes, ["py: what uses these files is not known (failed)."]);
+    assert_eq!(
+        notes,
+        ["py: what uses these files is not known (failed).", NO_CODE]
+    );
 }
 
 #[test]
@@ -1093,7 +1306,9 @@ fn nothing_to_say_no_note() {
         &[],
     );
     reach.cannot_speak_for = strings(&["src/a.py:f0", "src/a.py:f1"]);
-    let described = describe(&reaching(None, reach));
+    let mut data = reaching(None, reach);
+    data.sources = Some(empty_sources(&["src/a.py"]));
+    let described = describe(&data);
     let kept = described.reach.as_ref().unwrap();
     assert_eq!(kept.not_known.len(), 3);
     assert_eq!(kept.cannot_speak_for.len(), 2);
@@ -1120,9 +1335,10 @@ fn a_reason_is_kept_as_it_is() {
     ));
     assert_eq!(
         notes,
-        [format!(
-            "py: what uses these files is not known ({reason})."
-        )]
+        [
+            format!("py: what uses these files is not known ({reason})."),
+            NO_CODE.to_string()
+        ]
     );
 }
 
@@ -1147,4 +1363,209 @@ fn the_note_says_not_known_exactly_when_the_reach_does() {
             .any(|note| note.starts_with("py:") && note.contains("is not known"));
         assert_eq!(noted, listed, "{status}: {:?}", described.notes);
     }
+}
+
+// A file whose path changed is counted once, and one file reads "in the only file".
+
+fn first_sentence(data: &Input) -> String {
+    sentences(data).remove(0)
+}
+
+fn files_key(data: &Input) -> u64 {
+    written(data).1["files"].as_u64().unwrap()
+}
+
+/// `old.py` becomes `new.py` among `other.py`, nothing else: the command counts 3.
+fn renamed_among_others() -> Input {
+    let a = vec![module("old.py", 1), module("other.py", 1)];
+    let b = vec![module("new.py", 1), module("other.py", 1)];
+    let items = vec![item("new.py", "moved", Some("old.py"))];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("old.py", "new.py")]);
+    data.files = 3;
+    data
+}
+
+#[test]
+fn a_renamed_file_is_counted_once() {
+    let data = renamed_among_others();
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn a_removal_in_a_renamed_file_counts_with_the_moved_file() {
+    let mut a = file("old.py", 2);
+    a.push(module("other.py", 1));
+    let mut b = vec![module("new.py", 1), def("new.py:f0", Some("new.py"), 10)];
+    b.push(module("other.py", 1));
+    let items = vec![
+        item("new.py", "moved", Some("old.py")),
+        item("old.py:f1", "removed", None),
+    ];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("old.py", "new.py"), ("old.py:f0", "new.py:f0")]);
+    data.files = 3;
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "2 definitions (functions, classes and the like) differ, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn the_only_file_is_said_so() {
+    let defs = file("a.py", 3);
+    let mut data = input(
+        defs.clone(),
+        defs.clone(),
+        vec![item("a.py:f0", "body_changed", None)],
+    );
+    data.files = 1;
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in the only file."
+    );
+    data.items = vec![
+        item("a.py:f0", "body_changed", None),
+        item("a.py:f1", "body_changed", None),
+        item("a.py:f2", "body_changed", None),
+    ];
+    assert_eq!(
+        first_sentence(&data),
+        "3 definitions (functions, classes and the like) differ, in the only file."
+    );
+}
+
+#[test]
+fn a_renamed_only_file_is_the_only_file() {
+    let mut data = input(
+        vec![module("old.py", 1)],
+        vec![module("new.py", 1)],
+        vec![item("new.py", "moved", Some("old.py"))],
+    );
+    data.carried = pairs(&[("old.py", "new.py")]);
+    data.files = 2;
+    assert_eq!(files_key(&data), 1);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in the only file."
+    );
+}
+
+#[test]
+fn nothing_is_joined_when_the_old_path_is_still_a_file() {
+    let mut data = renamed_among_others();
+    data.b.push(module("old.py", 1));
+    data.files = 4;
+    assert_eq!(files_key(&data), 4);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 4 files."
+    );
+}
+
+#[test]
+fn nothing_is_joined_when_the_new_path_was_a_file() {
+    let mut data = renamed_among_others();
+    data.a.push(module("new.py", 1));
+    data.files = 3;
+    assert_eq!(files_key(&data), 3);
+}
+
+#[test]
+fn a_file_that_came_into_the_path_does_not_lower_the_count() {
+    // `old.py` is outside `src`, `src/new.py` inside: the command counted the paths
+    // under `src` (2) and one more for the file outside that an item is at (`old.py`
+    // holds no item address here, so only the two).
+    let a = vec![module("old.py", 1), module("src/other.py", 1)];
+    let b = vec![module("src/new.py", 1), module("src/other.py", 1)];
+    let items = vec![item("src/new.py", "moved", Some("old.py"))];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("old.py", "src/new.py")]);
+    data.within = Some("src".to_string());
+    data.files = 2;
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn a_file_renamed_inside_the_path_lowers_the_count() {
+    let a = vec![module("src/old.py", 1), module("src/other.py", 1)];
+    let b = vec![module("src/new.py", 1), module("src/other.py", 1)];
+    let items = vec![item("src/new.py", "moved", Some("src/old.py"))];
+    let mut data = input(a, b, items);
+    data.carried = pairs(&[("src/old.py", "src/new.py")]);
+    data.within = Some("src".to_string());
+    data.files = 3;
+    assert_eq!(files_key(&data), 2);
+}
+
+#[test]
+fn a_definition_moved_between_files_joins_no_file() {
+    let a = vec![
+        module("a.py", 1),
+        def("a.py:f", Some("a.py"), 5),
+        module("b.py", 1),
+    ];
+    let b = vec![
+        module("a.py", 1),
+        module("b.py", 1),
+        def("b.py:f", Some("b.py"), 5),
+    ];
+    let mut data = input(a, b, vec![item("b.py:f", "moved", Some("a.py:f"))]);
+    data.carried = pairs(&[("a.py:f", "b.py:f")]);
+    data.files = 2;
+    assert_eq!(files_key(&data), 2);
+    assert_eq!(
+        first_sentence(&data),
+        "1 definition (a function, a class or the like) differs, in 1 of 2 files."
+    );
+}
+
+#[test]
+fn two_files_carried_to_one_path_join_once() {
+    let a = vec![module("x.py", 1), module("y.py", 1), module("z.py", 1)];
+    let b = vec![module("n.py", 1), module("z.py", 1)];
+    let mut data = input(a, b, vec![item("n.py", "moved", Some("x.py"))]);
+    data.carried = pairs(&[("x.py", "n.py"), ("y.py", "n.py")]);
+    data.files = 4;
+    assert_eq!(files_key(&data), 3);
+}
+
+#[test]
+fn a_definition_that_became_a_file_joins_no_file() {
+    // Only a file's own definition at each end makes a pair: a member at `A` going to a
+    // whole file at `B`, and a whole file going to a member, join nothing.
+    let a = vec![
+        module("a.py", 1),
+        def("a.py:f", Some("a.py"), 5),
+        module("gone.py", 1),
+    ];
+    let b = vec![
+        module("a.py", 1),
+        module("c.py", 1),
+        module("b.py", 1),
+        def("b.py:g", Some("b.py"), 5),
+    ];
+    let mut data = input(a, b, vec![item("c.py", "moved", Some("a.py:f"))]);
+    data.carried = pairs(&[("a.py:f", "c.py"), ("gone.py", "b.py:g")]);
+    data.files = 4;
+    assert_eq!(files_key(&data), 4);
+}
+
+#[test]
+fn a_path_is_joined_to_the_first_new_path_only() {
+    let a = vec![module("x.py", 1), module("z.py", 1)];
+    let b = vec![module("n.py", 1), module("m.py", 1), module("z.py", 1)];
+    let mut data = input(a, b, vec![item("n.py", "moved", Some("x.py"))]);
+    data.carried = pairs(&[("x.py", "n.py"), ("x.py", "m.py")]);
+    data.files = 4;
+    assert_eq!(files_key(&data), 3);
 }

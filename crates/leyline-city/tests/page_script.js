@@ -158,6 +158,8 @@ const sheet = colours(markup
 
 let scheme = "light";
 let box = { width: 1200, height: 800 };
+/** The element that has the keyboard's focus, or null. */
+let focused = null;
 const undeclared = [];
 const consoleLines = [];
 
@@ -304,6 +306,22 @@ function makeContext(canvas) {
   return { ctx: ctx, counts: counts, texts: texts };
 }
 
+/**
+ * An inline style: what the script sets on it as a property is kept as it is, and a
+ * custom property is set and read with `setProperty` and `getPropertyValue`.
+ */
+function inlineStyle() {
+  const style = {};
+  Object.defineProperties(style, {
+    setProperty: { value: function (name, value) { style[String(name)] = String(value); } },
+    getPropertyValue: {
+      value: function (name) { return has(style, String(name)) ? style[String(name)] : ""; }
+    },
+    removeProperty: { value: function (name) { delete style[String(name)]; } }
+  });
+  return style;
+}
+
 function textNode(data) {
   return { nodeType: 3, data: String(data), parentNode: null, get textContent() { return this.data; } };
 }
@@ -333,7 +351,7 @@ class Element {
     this.hidden = false;
     this.type = "";
     // The inline style: what the script sets on it, kept and read back.
-    this.style = {};
+    this.style = inlineStyle();
     const self = this;
     if (attrs) {
       attrs.forEach(function (v, k) { self.setAttribute(k, v); });
@@ -341,6 +359,7 @@ class Element {
     }
   }
   get id() { return this.getAttribute("id") || ""; }
+  set id(value) { this.setAttribute("id", value); }
   get className() { return this.__classes.join(" "); }
   set className(value) { this.setAttribute("class", value); }
   get classList() {
@@ -429,6 +448,8 @@ class Element {
     return null;
   }
   scrollIntoView() {}
+  focus() { focused = this; }
+  blur() { if (focused === this) { focused = null; } }
   setPointerCapture() {}
   releasePointerCapture() {}
   getBoundingClientRect() {
@@ -491,6 +512,7 @@ const doc = {
   createDocumentFragment: function () { return new Element("#fragment"); },
   addEventListener: function (type, fn) { documentListeners.add(type, fn); },
   removeEventListener: function (type, fn) { documentListeners.remove(type, fn); },
+  get activeElement() { return focused; },
   __listeners: documentListeners
 };
 
@@ -562,6 +584,8 @@ const context = vm.createContext({
 const page = vm.runInContext("globalThis", context);
 page.window = page;
 page.self = page;
+/** The window's width: the map's box and the panel's 360 pixels at the start. */
+page.innerWidth = box.width + 360;
 
 // -------------------------------------------------------------------------------------
 // 3. Settling, and the steps.
@@ -626,6 +650,116 @@ function level() { return hook().drawn().level; }
 function textsSince(from) { return canvas ? canvas.__texts.slice(from) : []; }
 /** Whether the element `id` is hidden, and its text. */
 function shown(id) { return { hidden: byIdOrThrow(id).hidden, text: text(id) }; }
+/** The element under `root` (or `root` itself) whose id is `id`, or null. */
+function descendant(root, id) {
+  if (root.nodeType === 1 && root.id === id) { return root; }
+  for (const child of root.children || []) {
+    const found = descendant(child, id);
+    if (found) { return found; }
+  }
+  return null;
+}
+function codeElement() { return descendant(byIdOrThrow("selection"), "code"); }
+/** The text of the child of `row` with the class `name`, or null. */
+function part(row, name) {
+  const found = row.children.find(function (c) { return c.classList.contains(name); });
+  return found ? found.textContent : null;
+}
+function isFold(e) { return e.tagName === "BUTTON" && e.classList.contains("fold"); }
+/** The rows of the code shown: `[no, sign, text]`, a fold `["fold", text]`; null with none. */
+function codeRows() {
+  const code = codeElement();
+  if (!code) { return null; }
+  return code.children.map(function (c) {
+    return isFold(c) ? ["fold", c.textContent] : [part(c, "no"), part(c, "sign"), part(c, "text")];
+  });
+}
+/** The class of each row of the code shown; null with none. */
+function codeClasses() {
+  const code = codeElement();
+  return code ? code.children.map(function (c) { return c.className; }) : null;
+}
+/** The text of the label shown for a thing with no code, or null. */
+function noCode() {
+  const label = descendant(byIdOrThrow("selection"), "no-code");
+  return label ? label.textContent : null;
+}
+/** The text of the element under the selection whose id is `id`, or null. */
+function selectionPart(id) {
+  const found = descendant(byIdOrThrow("selection"), id);
+  return found ? found.textContent : null;
+}
+/** The buttons of the users' list shown, in order; empty with none. */
+function userButtons() {
+  const list = descendant(byIdOrThrow("selection"), "users");
+  if (!list) { return []; }
+  const found = [];
+  (function walk(e) {
+    e.children.forEach(function (c) {
+      if (c.tagName === "BUTTON" && c.classList.contains("user")) { found.push(c); } else { walk(c); }
+    });
+  })(list);
+  return found;
+}
+/** The users' list shown, by the text of each button; null with none. */
+function usersShown() {
+  return descendant(byIdOrThrow("selection"), "users") ? userButtons().map(function (b) { return b.textContent; }) : null;
+}
+/** The id of each child of the selection, in order (`""` for one with none). */
+function selectionIds() { return byIdOrThrow("selection").children.map(function (c) { return c.id; }); }
+/** What the label at the pointer names at the middle of the view, or null. */
+function atMiddle() {
+  const m = middle();
+  dispatch(canvas, pointer("pointermove", m.x, m.y, 0));
+  settle();
+  const hover = byIdOrThrow("hover");
+  const name = hover.hidden ? null : hover.textContent;
+  dispatch(canvas, pointer("pointerleave", m.x, m.y, 0));
+  settle();
+  return name;
+}
+/**
+ * What has the keyboard's focus: `#id` for an element with an id, else its tag, its
+ * classes and its text; null for nothing.
+ */
+function focusName() {
+  if (!focused) { return null; }
+  if (focused.id) { return "#" + focused.id; }
+  return focused.localName + "." + focused.className + " " + focused.textContent;
+}
+/** What has the focus, what is selected, what is at the middle and the back button's text. */
+function afterChoice() {
+  return {
+    focus: focusName(),
+    selected: plain(hook().selected()),
+    middle: atMiddle(),
+    back: selectionPart("back"),
+    ids: selectionIds()
+  };
+}
+/** A click on the map at the point `(x, y)`. */
+function clickAt(x, y) {
+  dispatch(canvas, pointer("pointerdown", x, y, 1));
+  dispatch(canvas, pointer("pointerup", x, y, 0));
+  settle();
+}
+/**
+ * For each name the label at the pointer shows, the first point, row by row across the
+ * map, where a move with no button shows it.
+ */
+function namedPoints() {
+  const found = new Map();
+  for (let y = 4; y < box.height; y += 8) {
+    for (let x = 4; x < box.width; x += 8) {
+      dispatch(canvas, pointer("pointermove", x, y, 0));
+      const hover = byIdOrThrow("hover");
+      if (!hover.hidden && !found.has(hover.textContent)) { found.set(hover.textContent, { x: x, y: y }); }
+    }
+  }
+  dispatch(canvas, pointer("pointerleave", 1, 1, 0));
+  settle();
+  return found;
+}
 
 const report = { ok: false, error: null };
 const canvas = byId.get("canvas") || null;
@@ -696,9 +830,68 @@ const steps = [
         found: plain(found),
         selected: plain(hook().selected()),
         lit: plain(hook().lit()),
-        selection: texts("selection")
+        selection: texts("selection"),
+        code: codeRows(),
+        code_classes: codeClasses(),
+        no_code: noCode(),
+        code_long: codeElement() ? codeElement().classList.contains("long") : null,
+        code_digits: codeElement() ? codeElement().style.getPropertyValue("--digits") : null,
+        users_title: selectionPart("users-title"),
+        users: usersShown(),
+        users_elsewhere: selectionPart("users-elsewhere")
       });
     });
+  }],
+  ["unfold", function () {
+    // The first thing whose code has a fold: chosen again, then its first fold clicked,
+    // then chosen once more.
+    report.unfold = null;
+    const first = report.select.selects.find(function (s) {
+      return Array.isArray(s.code) && s.code.some(function (row) { return row[0] === "fold"; });
+    });
+    if (!first) { return; }
+    hook().select(first.address);
+    settle();
+    const before = codeRows();
+    const fold = codeElement().children.find(isFold);
+    focused = fold;
+    dispatch(fold, makeEvent("click", { button: 0 }));
+    settle();
+    const after = codeRows();
+    const focusOnCode = focused !== null && focused === codeElement();
+    // Chosen once more: its folds are closed again.
+    hook().select(null);
+    settle();
+    hook().select(first.address);
+    settle();
+    report.unfold = {
+      address: first.address, before: before, after: after, again: codeRows(), focus_on_code: focusOnCode
+    };
+  }],
+  ["outlines", function () {
+    // Each outline (a thing not drawn present) found under the pointer at the fitted view
+    // is chosen by a click on the map, and its code recorded; then nothing is chosen.
+    const outlines = [];
+    report.outlines = outlines;
+    const things = (description.blocks || []).concat(description.buildings || [])
+      .filter(function (t) { return t.drawn !== "present"; });
+    if (things.length === 0) { return; }
+    click("fit");
+    const points = namedPoints();
+    things.forEach(function (t) {
+      const name = description.blocks.indexOf(t) >= 0 ? t.path : t.address;
+      const at = points.get(name);
+      const record = { address: t.address, drawn: t.drawn, found: at !== undefined };
+      if (at) {
+        clickAt(at.x, at.y);
+        record.selected = plain(hook().selected());
+        record.code = codeRows();
+        record.no_code = noCode();
+      }
+      outlines.push(record);
+    });
+    hook().select(null);
+    settle();
   }],
   ["select_none", function () {
     hook().select(null);
@@ -754,6 +947,49 @@ const steps = [
       record.hover_hidden_after_leave = byIdOrThrow("hover").hidden;
       clicks.push(record);
     });
+  }],
+  ["users", function () {
+    // The first cause with a direct user drawn: chosen, then its first user, then back;
+    // then to that user again before a click on an entry of the list, and once more
+    // before a click on the map.
+    report.users = null;
+    const reach = description.reach;
+    const cause = reach ? (reach.causes || []).find(function (c) { return c.direct.length > 0; }) : null;
+    if (!cause) { return; }
+    function toFirstUser() {
+      hook().select(cause.cause);
+      settle();
+      dispatch(userButtons()[0], makeEvent("click", { button: 0 }));
+      settle();
+    }
+    hook().select(cause.cause);
+    settle();
+    const record = { cause: cause.cause, list: usersShown(), ids: selectionIds() };
+    report.users = record;
+    if (userButtons().length === 0) { return; }
+    // A click gives the button clicked the focus, as a browser does.
+    focused = userButtons()[0];
+    dispatch(focused, makeEvent("click", { button: 0 }));
+    settle();
+    record.to_user = afterChoice();
+    const back = descendant(byIdOrThrow("selection"), "back");
+    if (back) {
+      focused = back;
+      dispatch(back, makeEvent("click", { button: 0 }));
+      settle();
+    }
+    record.back = afterChoice();
+    toFirstUser();
+    const entry = entryButtons()[0];
+    dispatch(byIdOrThrow("changes"), makeEvent("click", { target: entry, button: 0 }));
+    settle();
+    record.after_list = { selected: plain(hook().selected()), back: selectionPart("back") };
+    toFirstUser();
+    const m = middle();
+    clickAt(m.x, m.y);
+    record.after_map = { selected: plain(hook().selected()), back: selectionPart("back") };
+    hook().select(null);
+    settle();
   }],
   ["escape", function () {
     // First a selection, so that Escape has something to clear.
@@ -839,8 +1075,97 @@ const steps = [
     });
     settle();
     report.resize = { canvas: canvas ? { width: canvas.width, height: canvas.height } : null };
-  }]
+  }],
+  ["panel", panelStep]
 ];
+
+/** The window made `width` pixels wide, and told so. */
+function windowWidth(width) {
+  page.innerWidth = width;
+  dispatch({ __listeners: windowListeners }, makeEvent("resize", { target: page }));
+  settle();
+}
+/** The width of the panel as the hook, the root's style and the handle each say it. */
+function panelState() {
+  const handle = byIdOrThrow("panel-handle");
+  return {
+    width: plain(hook().panelWidth()),
+    style: doc.documentElement.style.getPropertyValue("--panel-width"),
+    now: handle.getAttribute("aria-valuenow"),
+    min: handle.getAttribute("aria-valuemin"),
+    max: handle.getAttribute("aria-valuemax")
+  };
+}
+/** A key pressed on the handle, then met by the document, as a browser bubbles it. */
+function keyOnHandle(key) {
+  const event = makeEvent("keydown", { key: key, code: key });
+  dispatch(byIdOrThrow("panel-handle"), event);
+  dispatch(doc, event);
+  settle();
+  return { key: key, default_prevented: event.defaultPrevented, state: panelState() };
+}
+/** What the map shows: what is at the middle of the view, what is drawn, what is chosen. */
+function mapView() {
+  return { middle: atMiddle(), drawn: plain(hook().drawn()), selected: plain(hook().selected()) };
+}
+/**
+ * The handle on the panel's left edge: dragged wider, narrower and past each bound, a
+ * drag cancelled, moved by keys, put back by a double click, and held within a window
+ * made narrower; with a thing chosen all along.
+ */
+function panelStep() {
+  const handle = byIdOrThrow("panel-handle");
+  const root = doc.documentElement;
+  const width = page.innerWidth;
+  const first = (description.blocks || []).concat(description.buildings || [])
+    .find(function (t) { return t.drawn === "present"; });
+  hook().select(first ? first.address : null);
+  settle();
+  const record = { window: width, chosen: first ? first.address : null, start: panelState(), drags: [] };
+  report.panel = record;
+  // The label shown over a thing, then a drag begun on the handle.
+  const over = overAThing();
+  record.hover_before = over ? !byIdOrThrow("hover").hidden : null;
+  const down = pointer("pointerdown", width - 360, 300, 1);
+  dispatch(handle, down);
+  settle();
+  record.down = { hover_hidden: byIdOrThrow("hover").hidden, resizing: root.classList.contains("resizing") };
+  [width - 500, width - 300, width - 100, 10].forEach(function (x) {
+    dispatch(handle, pointer("pointermove", x, 300, 1));
+    settle();
+    record.drags.push({ x: x, state: panelState() });
+  });
+  dispatch(handle, pointer("pointerup", 10, 300, 0));
+  dispatch(handle, pointer("pointermove", width - 600, 300, 0));
+  settle();
+  record.after_up = { state: panelState(), resizing: root.classList.contains("resizing") };
+  // A drag cancelled: moves after it change nothing.
+  dispatch(handle, pointer("pointerdown", 10, 300, 1));
+  dispatch(handle, pointer("pointermove", width - 400, 300, 1));
+  dispatch(handle, pointer("pointercancel", width - 400, 300, 0));
+  dispatch(handle, pointer("pointermove", width - 700, 300, 0));
+  settle();
+  record.after_cancel = { state: panelState(), resizing: root.classList.contains("resizing") };
+  dispatch(handle, makeEvent("dblclick", { button: 0, clientX: width - 400, clientY: 300 }));
+  settle();
+  record.double_click = panelState();
+  // The keys, with the map's view before and after.
+  record.view_before = mapView();
+  record.keys = ["ArrowLeft", "ArrowRight", "ArrowRight"].map(keyOnHandle);
+  record.view_after = mapView();
+  dispatch(handle, pointer("pointerdown", width - 360, 300, 1));
+  dispatch(handle, pointer("pointermove", width - 100, 300, 1));
+  dispatch(handle, pointer("pointerup", width - 100, 300, 0));
+  settle();
+  record.key_at_least = keyOnHandle("ArrowRight");
+  dispatch(handle, makeEvent("dblclick", { button: 0, clientX: width - 280, clientY: 300 }));
+  settle();
+  // A window made narrower, narrower than both can take, then as wide as at the start.
+  record.windows = [560, 400, width].map(function (w) {
+    windowWidth(w);
+    return { window: w, state: panelState() };
+  });
+}
 
 let failed = false;
 for (const [name, run] of steps) {

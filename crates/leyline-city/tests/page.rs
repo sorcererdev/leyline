@@ -215,3 +215,217 @@ fn the_label_wraps_and_is_never_cut() {
     assert!(!body.contains("nowrap"), "the rule of the label: {body}");
     assert!(!body.contains("ellipsis"), "the rule of the label: {body}");
 }
+
+/// The body of the style rule that begins `start`, up to its `}`.
+fn rule(text: &str, start: &str) -> String {
+    let at = text
+        .find(start)
+        .unwrap_or_else(|| panic!("the page has no rule {start}"));
+    text[at..at + text[at..].find('}').expect("the rule ends")].to_string()
+}
+
+#[test]
+fn the_code_scrolls_by_itself() {
+    let text = template();
+    let code = rule(&text, "#code {");
+    assert!(
+        code.contains("overflow: auto"),
+        "the rule of the code: {code}"
+    );
+    assert!(code.contains("max-height"), "the rule of the code: {code}");
+    let scroll = rule(&text, "#scroll {");
+    assert!(
+        scroll.contains("min-height"),
+        "the rule of the list: {scroll}"
+    );
+}
+
+#[test]
+fn the_label_of_no_code_is_the_page_s_only_new_sentence() {
+    let text = template();
+    let label = "Code is on this page only for definitions that changed.";
+    assert_eq!(text.matches(label).count(), 1, "the label of call 7");
+}
+
+#[test]
+fn the_selection_keeps_to_its_box() {
+    let text = template();
+    // In a short window the selection scrolls rather than paint over the list.
+    let selection = rule(&text, "#selection {");
+    assert!(
+        selection.contains("overflow: auto"),
+        "the rule of the selection: {selection}"
+    );
+    // The users' list grows to a few entries' height, then scrolls by itself.
+    let users = rule(&text, "#users {");
+    assert!(
+        users.contains("max-height"),
+        "the rule of the users: {users}"
+    );
+    assert!(
+        users.contains("overflow-y: auto"),
+        "the rule of the users: {users}"
+    );
+}
+
+#[test]
+fn the_code_keeps_a_floor() {
+    let text = template();
+    assert!(!text.contains(":has("), "the page leans on :has()");
+    // Code of fewer than four rows never shrinks: it keeps its whole height.
+    let code = rule(&text, "#code {");
+    assert!(
+        code.contains("flex: 0 0 auto"),
+        "the rule of the code: {code}"
+    );
+    // Longer code shrinks, but not below four rows.
+    let long = rule(&text, "#code.long {");
+    assert!(
+        long.contains("flex-shrink: 1"),
+        "the rule of long code: {long}"
+    );
+    assert!(
+        long.contains("min-height: 6em"),
+        "the rule of long code: {long}"
+    );
+}
+
+#[test]
+fn the_list_s_minimum_counts_its_padding() {
+    let text = template();
+    let scroll = rule(&text, "#scroll {");
+    assert!(
+        scroll.contains("box-sizing: border-box"),
+        "the rule of the list: {scroll}"
+    );
+    assert!(
+        scroll.contains("min-height: 140px"),
+        "the rule of the list: {scroll}"
+    );
+}
+
+#[test]
+fn the_number_and_the_sign_stay_in_view() {
+    let text = template();
+    // The number and the sign stay at the left edge, on the surface, while the text
+    // scrolls under them; the number column is as wide as the entry's largest number.
+    let no = rule(&text, "#code .no {");
+    for part in [
+        "position: sticky",
+        "left: 0",
+        "background: var(--surface)",
+        "width: var(--no-width)",
+    ] {
+        assert!(no.contains(part), "the rule of the number: {no}");
+    }
+    let sign = rule(&text, "#code .sign {");
+    for part in [
+        "position: sticky",
+        "left: var(--no-width)",
+        "background: var(--surface)",
+    ] {
+        assert!(sign.contains(part), "the rule of the sign: {sign}");
+    }
+    let code = rule(&text, "#code {");
+    assert!(
+        code.contains("--no-width: calc(max(4, var(--digits, 4)) * 1ch + 1ch + 7px)"),
+        "the rule of the code: {code}"
+    );
+    // The marks of added and removed lines are on the number, which stays.
+    let row = rule(&text, "#code .row {");
+    assert!(!row.contains("border-left"), "the rule of a row: {row}");
+    let added = rule(&text, "#code .row.added .no {");
+    assert!(
+        added.contains("border-left-color: var(--added)"),
+        "the rule of an added number: {added}"
+    );
+    let removed = rule(&text, "#code .row.removed .no {");
+    assert!(
+        removed.contains("border-left: 3px dashed var(--ink)"),
+        "the rule of a removed number: {removed}"
+    );
+}
+
+#[test]
+fn every_row_is_as_wide_as_the_widest() {
+    let text = template();
+    // One column whose minimum is the widest row and which takes the box's free space
+    // when it is narrower: every row stretches to it, so each row's number stays in view
+    // at any sideways scroll. (A minimum of 100% of the box, as `minmax(100%, max-content)`
+    // gave, left the track at the box's width: a track grows to its maximum only into
+    // free space.)
+    let code = rule(&text, "#code {");
+    for part in [
+        "display: grid",
+        "grid-template-columns: minmax(max-content, 1fr)",
+        "container-type: inline-size",
+    ] {
+        assert!(code.contains(part), "the rule of the code: {code}");
+    }
+    let row = rule(&text, "#code .row {");
+    assert!(!row.contains("max-content"), "the rule of a row: {row}");
+    // The fold keeps the box's width and stays at its left edge, so its line reads at
+    // any sideways scroll.
+    let fold = rule(&text, "#code .fold {");
+    for part in [
+        "position: sticky",
+        "left: 0",
+        "justify-self: start",
+        "width: 100cqi",
+    ] {
+        assert!(fold.contains(part), "the rule of a fold: {fold}");
+    }
+}
+
+#[test]
+fn the_panel_takes_its_width_from_one_value() {
+    let text = template();
+    // The panel's width is the custom property `--panel-width`, 360 pixels when unset; the
+    // rule holds no other width of its own, and its border counts within that width.
+    let panel = rule(&text, "#panel {");
+    let flex = "flex: 0 0 var(--panel-width, 360px)";
+    let width = "width: var(--panel-width, 360px)";
+    for part in [flex, width, "box-sizing: border-box"] {
+        assert!(panel.contains(part), "the rule of the panel: {panel}");
+    }
+    let rest = panel.replace(flex, "").replace(width, "");
+    for fixed in ["360", "width:", "flex:", "flex-basis"] {
+        assert!(!rest.contains(fixed), "the rule of the panel: {panel}");
+    }
+    for constant in ["PANEL_START = 360", "PANEL_LEAST = 280", "MAP_LEAST = 240"] {
+        assert!(text.contains(constant), "the page lacks {constant}");
+    }
+    assert!(text.contains("panelWidth"), "the hook lacks panelWidth");
+}
+
+#[test]
+fn the_handle_is_between_the_map_and_the_panel() {
+    let text = template();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the page lacks {what}"))
+    };
+    let map = at("<div id=\"map\">");
+    let start = at("<div id=\"panel-handle\"");
+    let tag = &text[start..start + text[start..].find('>').expect("the tag ends")];
+    assert!(start < at("id=\"panel\""), "the handle is after the panel");
+    // Every element opened since the map, the map with them, is closed before the handle.
+    let between = &text[map..start];
+    assert_eq!(
+        between.matches("<div").count(),
+        between.matches("</div>").count(),
+        "the handle is inside the map"
+    );
+    for part in [
+        "role=\"separator\"",
+        "aria-orientation=\"vertical\"",
+        "aria-label=\"Panel width\"",
+        "tabindex=\"0\"",
+    ] {
+        assert!(tag.contains(part), "the handle: {tag}");
+    }
+    let handle = rule(&text, "#panel-handle {");
+    for part in ["width: 6px", "cursor: col-resize"] {
+        assert!(handle.contains(part), "the rule of the handle: {handle}");
+    }
+}

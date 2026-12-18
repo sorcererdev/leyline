@@ -2,11 +2,11 @@
 //! that carries it. It computes no change of its own: the items and the definitions are
 //! what `changed` finds.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use sorcerer_leyline_city as city;
-use sorcerer_leyline_history::DefAt;
+use sorcerer_leyline_history::{BlobId, DefAt};
 use sorcerer_leyline_lang::{address, parse_address};
 
 use crate::defs::within;
@@ -47,6 +47,10 @@ fn defs_of(defs: &[DefAt]) -> Vec<city::Def> {
                 language: d.language.clone(),
                 shape: d.def.shape.to_hex(),
                 size: d.def.size,
+                start_byte: d.def.start_byte,
+                end_byte: d.def.end_byte,
+                start_line: d.def.start_line,
+                end_line: d.def.end_line,
             }
         })
         .collect()
@@ -85,6 +89,14 @@ fn reach_of(found: Found) -> city::Reach {
     let addresses = |list: Vec<sorcerer_leyline_deps::Affected>| -> Vec<String> {
         list.into_iter().map(|a| a.address).collect()
     };
+    let users = |list: Vec<sorcerer_leyline_deps::Affected>| -> Vec<city::User> {
+        list.into_iter()
+            .map(|a| city::User {
+                address: a.address,
+                direct: a.direct,
+            })
+            .collect()
+    };
     match found {
         Found::Commit {
             languages, through, ..
@@ -97,7 +109,7 @@ fn reach_of(found: Found) -> city::Reach {
                 basis: MEANING.to_string(),
                 causes: causes
                     .into_iter()
-                    .map(|c| (c.cause, addresses(c.definitions)))
+                    .map(|c| (c.cause, users(c.definitions)))
                     .collect(),
                 unattributed: addresses(unattributed),
                 cannot_speak_for: Vec::new(),
@@ -121,7 +133,7 @@ fn reach_of(found: Found) -> city::Reach {
                 basis: USES_AT_HEAD.to_string(),
                 causes: causes
                     .into_iter()
-                    .map(|c| (c.cause, addresses(c.definitions)))
+                    .map(|c| (c.cause, users(c.definitions)))
                     .collect(),
                 unattributed: addresses(unattributed),
                 cannot_speak_for,
@@ -179,18 +191,79 @@ fn write_file(path: &Path, bytes: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `leyline city A B [PATH] [--out DIR] [--json] [--deps]`. With `deps`, what uses what
-/// changed is asked as `diff` asks it, and a half that cannot be had fails the command
-/// before anything is written.
-pub fn run(
-    env: &mut Env,
-    a: &str,
-    b: &str,
-    path: Option<&str>,
+/// The bytes of each file whose code is carried, at each end: the blob of a definition of
+/// the file at that end, read once. At the working folder these are the bytes the engine
+/// read, and for a held file its last commit's.
+fn sources_of(env: &Env, input: &city::Input, found: &Changed) -> Result<city::Sources, Failure> {
+    let read = |defs: &[DefAt], paths: BTreeSet<String>| {
+        let blobs: HashMap<&str, &BlobId> =
+            defs.iter().map(|d| (d.path.as_str(), &d.blob)).collect();
+        paths
+            .into_iter()
+            .map(|path| {
+                let blob = blobs
+                    .get(path.as_str())
+                    .expect("a file the code needs is a file of that end's definitions");
+                Ok((path, env.repo.read_blob(blob)?))
+            })
+            .collect::<Result<BTreeMap<String, Vec<u8>>, Failure>>()
+    };
+    let paths = city::code_paths(input);
+    Ok(city::Sources {
+        a: read(&found.defs_a, paths.a)?,
+        b: read(&found.defs_b, paths.b)?,
+    })
+}
+
+/// Writes the page and its description in `out`, or in `city` beside the store file, and
+/// says where.
+fn write_both(
+    env: &Env,
     out: Option<&Path>,
-    as_json: bool,
-    deps: Option<&DepsArgs>,
+    description: &city::Description,
+    text: &str,
 ) -> Result<String, Failure> {
+    let page = city::page(description);
+    let dir: PathBuf = match out {
+        Some(dir) => dir.to_path_buf(),
+        None => match env.store_path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(DEFAULT_DIR),
+            _ => PathBuf::from(DEFAULT_DIR),
+        },
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        Failure::error(format!(
+            "cannot create {}: {e}",
+            clean(&dir.display().to_string())
+        ))
+    })?;
+    let (html, data) = (dir.join("city.html"), dir.join("city.json"));
+    write_file(&html, &page)?;
+    write_file(&data, text)?;
+    Ok(format!(
+        "wrote {}\nwrote {}\n",
+        clean(&html.display().to_string()),
+        clean(&data.display().to_string())
+    ))
+}
+
+/// What the command line asks of `city`, but for the two revisions.
+pub struct Wanted<'a> {
+    pub path: Option<&'a str>,
+    pub out: Option<&'a Path>,
+    pub as_json: bool,
+    pub deps: Option<&'a DepsArgs>,
+    /// The most bytes of line text the code may hold; `None`: the code is left out
+    /// (`--no-code`).
+    pub code_limit: Option<u64>,
+}
+
+/// `leyline city A B [PATH] [--out DIR] [--json] [--deps] [--no-code | --code-limit
+/// BYTES]`. With `deps`, what uses what changed is asked as `diff` asks it, and a half
+/// that cannot be had fails the command before anything is written. So does code over
+/// the limit.
+pub fn run(env: &mut Env, a: &str, b: &str, wanted: &Wanted) -> Result<String, Failure> {
+    let (path, deps) = (wanted.path, wanted.deps);
     if deps.is_some() {
         // Before the store or an indexer is asked anything.
         Env::refuse_worktree(a)?;
@@ -234,7 +307,7 @@ pub fn run(
         .filter(|p| p.from != p.to)
         .map(|p| (p.from.clone(), p.to.clone()))
         .collect();
-    let input = city::Input {
+    let mut input = city::Input {
         from: env.shown(&found.from),
         to: env.shown(&found.to),
         from_given: a.to_string(),
@@ -252,32 +325,23 @@ pub fn run(
         }),
         items,
         reach,
+        sources: None,
     };
+    if wanted.code_limit.is_some() {
+        input.sources = Some(sources_of(env, &input, &found)?);
+    }
     let description = city::describe(&input);
+    if let Some(limit) = wanted.code_limit {
+        let size = city::code_bytes(&description);
+        if size > limit {
+            return Err(Failure::error(format!(
+                "the code of this change is {size} bytes, over the limit of {limit}: --code-limit BYTES allows more, --no-code leaves the code out"
+            )));
+        }
+    }
     let text = json(&description)?;
-    if as_json {
+    if wanted.as_json {
         return Ok(text);
     }
-    let page = city::page(&description);
-    let dir: PathBuf = match out {
-        Some(dir) => dir.to_path_buf(),
-        None => match env.store_path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.join(DEFAULT_DIR),
-            _ => PathBuf::from(DEFAULT_DIR),
-        },
-    };
-    std::fs::create_dir_all(&dir).map_err(|e| {
-        Failure::error(format!(
-            "cannot create {}: {e}",
-            clean(&dir.display().to_string())
-        ))
-    })?;
-    let (html, data) = (dir.join("city.html"), dir.join("city.json"));
-    write_file(&html, &page)?;
-    write_file(&data, &text)?;
-    Ok(format!(
-        "wrote {}\nwrote {}\n",
-        clean(&html.display().to_string()),
-        clean(&data.display().to_string())
-    ))
+    write_both(env, wanted.out, &description, &text)
 }

@@ -65,18 +65,46 @@ body {
 }
 #hover[hidden] { display: none; }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* The panel's width is one value, `--panel-width`, which the script sets on the root as
+   the reader drags the handle; its left rule counts within it. */
 #panel {
-  flex: 0 0 360px; width: 360px; height: 100%;
-  display: flex; flex-direction: column;
+  flex: 0 0 var(--panel-width, 360px); width: var(--panel-width, 360px); height: 100%;
+  box-sizing: border-box; display: flex; flex-direction: column;
   border-left: 1px solid var(--plain); background: var(--surface);
 }
+/* The handle: 6 pixels to grab, centred on the panel's left rule and taking no room of its
+   own (its margins give back its width), over the map's edge and the panel's. Unheld it
+   shows nothing but the rule under it; held, hovered or focused from the keyboard, the
+   rule is drawn a little stronger. */
+#panel-handle {
+  flex: none; width: 6px; margin: 0 -3px; position: relative; z-index: 1;
+  cursor: col-resize; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#panel-handle:focus { outline: none; }
+#panel-handle:hover, #panel-handle:focus-visible, #panel-handle.dragging {
+  background: linear-gradient(to right, transparent 2px, var(--quiet) 2px, var(--quiet) 4px, transparent 4px);
+}
+/* While the handle is dragged, no text is selected and the pointer stays a resize one,
+   over the cursors of the map and the panel too (rules of an id, which the id here outweighs). */
+html.resizing, html.resizing * { user-select: none; -webkit-user-select: none; }
+html.resizing, html.resizing #map *, html.resizing #panel * { cursor: col-resize; }
 #head {
   flex: none; max-height: 40%; overflow-y: auto;
   padding: 0 16px 8px; border-bottom: 1px solid var(--plain);
 }
-#selection { flex: none; padding: 10px 16px 12px; border-bottom: 1px solid var(--plain); }
+/* The selection may give up height, from its users' list and its code, down to what
+   leaves the list its own 140 pixels: the list starts from no height and takes what is
+   left. Below what its parts keep, it scrolls rather than paint over the list. */
+#selection {
+  flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto;
+  padding: 10px 16px 12px; border-bottom: 1px solid var(--plain);
+}
 #selection[hidden] { display: none; }
-#scroll { flex: 1 1 auto; overflow-y: auto; padding: 8px 16px 24px; }
+/* The list's own 140 pixels count its padding. */
+#scroll {
+  flex: 1 1 0; min-height: 140px; box-sizing: border-box; overflow-y: auto;
+  padding: 8px 16px 24px;
+}
 h1 { font-size: 14px; font-weight: 600; margin: 14px 0 8px; overflow-wrap: anywhere; }
 h2 {
   font-size: 11px; font-weight: 600; color: var(--ink2);
@@ -97,6 +125,81 @@ ul.plain li { margin: 0 0 4px; }
 .legend .count { color: var(--ink2); font-variant-numeric: tabular-nums; text-align: right; }
 #selection .address { font-weight: 600; display: block; margin-bottom: 2px; }
 #selection .line { display: block; }
+#no-code { margin: 6px 0 0; }
+/* The way back to the cause a user was chosen from. */
+#back {
+  flex: none; align-self: flex-start; max-width: 100%; margin: 0 0 8px; padding: 2px 8px;
+  text-align: left; overflow-wrap: anywhere;
+  font: inherit; font-size: 12px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--plain); border-radius: 4px; cursor: pointer;
+}
+#back:hover { background: var(--ground); }
+#users-title {
+  flex: none; font-size: 11px; font-weight: 600; color: var(--ink2);
+  margin: 8px 0 2px; letter-spacing: 0.03em;
+}
+/* The users of a cause: four entries' height at most (20 pixels each), then it scrolls by
+   itself; in a short window it gives up height down to one entry. */
+#users {
+  flex: 0 1 auto; min-height: 20px; max-height: 80px; overflow-y: auto;
+  list-style: none; margin: 0; padding: 0;
+}
+#users .user {
+  display: block; width: 100%; margin: 0; padding: 1px 4px; box-sizing: border-box;
+  text-align: left; overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 18px; color: inherit;
+  background: none; border: 0; border-radius: 3px; cursor: pointer;
+}
+#users .user:hover { background: var(--ground); }
+/* The code of what is chosen: it scrolls by itself, both ways, and no line wraps. Code
+   of fewer than four rows keeps its whole height and never shrinks. Its rows are one
+   column at least as wide as the widest row (its minimum is the rows' max-content width)
+   and, when that is narrower, as wide as the box (the `1fr` takes the free space): every
+   row stretches to it, so that each row keeps its number in view however far the code is
+   scrolled. The box is a container, so that a fold can take the box's own width. */
+#code {
+  flex: 0 0 auto; max-height: 50vh; overflow: auto; margin-top: 8px;
+  display: grid; grid-template-columns: minmax(max-content, 1fr);
+  container-type: inline-size;
+  --no-width: calc(max(4, var(--digits, 4)) * 1ch + 1ch + 7px);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.5;
+  border: 1px solid var(--plain); border-radius: 4px;
+}
+/* Code of four rows or more (the script marks it `long`) may shrink, but keeps four
+   rows' height (6em at 1.5) however short the window; the selection scrolls below that. */
+#code.long { flex-shrink: 1; min-height: 6em; }
+#code .row { display: flex; box-sizing: border-box; }
+/* The number and the sign of a row stay at the left edge, on the surface, while the text
+   scrolls under them; the number carries the mark of an added or a removed line. The
+   number column is as wide as the entry's largest number (the script sets `--digits`, the
+   count of its digits, once when the box is filled), so that every row's text starts at
+   the same column. */
+#code .no {
+  position: sticky; left: 0;
+  flex: none; box-sizing: border-box; width: var(--no-width); padding: 0 1ch 0 4px;
+  border-left: 3px solid transparent;
+  text-align: right; color: var(--ink2); background: var(--surface); user-select: none;
+}
+#code .sign {
+  position: sticky; left: var(--no-width);
+  flex: none; width: 2ch; text-align: center; background: var(--surface); user-select: none;
+}
+#code .text { flex: none; white-space: pre; padding-right: 12px; }
+#code .row.added .no { border-left-color: var(--added); }
+#code .row.added .sign { color: var(--added); font-weight: 600; }
+#code .row.removed .no { border-left: 3px dashed var(--ink); }
+#code .row.removed .text { color: var(--ink2); }
+/* A fold is as wide as the box, not as the column, and stays at its left edge, so that its
+   line reads at any sideways scroll. */
+#code .fold {
+  display: block; position: sticky; left: 0; justify-self: start;
+  width: 100%; width: 100cqi; box-sizing: border-box; padding: 1px 8px;
+  text-align: left; font: inherit; color: var(--ink2);
+  background: var(--ground); border: 0; cursor: pointer;
+}
+#code .fold:hover { color: var(--ink); }
 .entry {
   display: block; width: 100%; margin: 0; padding: 5px 6px;
   text-align: left; font: inherit; color: inherit;
@@ -138,6 +241,7 @@ ul.plain li { margin: 0 0 4px; }
 </div>
 <div id="hover" hidden></div>
 </div>
+<div id="panel-handle" role="separator" aria-orientation="vertical" aria-label="Panel width" tabindex="0"></div>
 <aside id="panel">
 <header id="head">
 <h1 id="title"></h1>
@@ -382,10 +486,13 @@ ul.plain li { margin: 0 0 4px; }
 
   // What is lit: with nothing selected, all of it; with a cause selected, what it reaches.
   var causes = new Map();
+  /** Each cause of the reach, whole, by its address. */
+  var causeAt = new Map();
   var allLit = new Set();
   if (reach) {
     (reach.causes || []).forEach(function (cause) {
       causes.set(cause.cause, cause.definitions);
+      causeAt.set(cause.cause, cause);
       cause.definitions.forEach(function (a) { allLit.add(a); });
     });
     (reach.unattributed || []).forEach(function (a) { allLit.add(a); });
@@ -879,9 +986,15 @@ ul.plain li { margin: 0 0 4px; }
   var entries = new Array(changes.length);
   var built = 0;
   var marked = -1;
+  /** The cause a user was chosen from, to go back to; null after any other choice. */
+  var backTo = null;
 
-  /** Selects `t`, or nothing for null; `from` is where the choice was made. */
-  function choose(t, from) {
+  /**
+   * Selects `t`, or nothing for null; `from` is where the choice was made. A user chosen
+   * from the list of a cause is given the cause, `back`, to go back to.
+   */
+  function choose(t, from, back) {
+    backTo = from === "user" && back ? back : null;
     selected = t ? t.i : null;
     litNow = computeLit();
     litBlocks = blocksHolding(litNow);
@@ -900,11 +1013,144 @@ ul.plain li { margin: 0 0 4px; }
   // ---------------------------------------------------------------------------------
   // 7. The panel.
 
+  /** Call 7: what the panel says of a thing chosen that has no code. */
+  var NO_CODE = "Code is on this page only for definitions that changed.";
+  /** The code of each item, or null when the description carries none. */
+  var code = Array.isArray(description.code) ? description.code : null;
+  var SIGNS = { "added": "+", "removed": "-" };
+
+  /** One line of code: its number (at `B`, else at `A`), its sign and its text. */
+  function codeRow(line) {
+    var mark = has(SIGNS, line.mark) ? line.mark : null;
+    var row = el("div", mark ? "row " + mark : "row");
+    el("span", "no", present(line.b) ? line.b : (present(line.a) ? line.a : ""), row);
+    el("span", "sign", mark ? SIGNS[mark] : "", row);
+    el("span", "text", line.text, row);
+    return row;
+  }
+  /** How many digits the largest number of `lines` shown has (at `B`, else at `A`). */
+  function digits(lines) {
+    var most = 0;
+    lines.forEach(function (line) {
+      var n = present(line.b) ? line.b : (present(line.a) ? line.a : 0);
+      if (n > most) { most = n; }
+    });
+    return String(most).length;
+  }
+  /**
+   * The rows of `entry` in `box`: every line when `open`, else each fold as one button
+   * that, chosen, opens every fold of the entry (call 9). The number column takes the
+   * width of the entry's largest number, folded or not.
+   */
+  function fillCode(box, entry, open) {
+    while (box.firstChild) { box.removeChild(box.firstChild); }
+    var lines = entry.lines || [];
+    box.style.setProperty("--digits", String(digits(lines)));
+    var folds = open ? [] : (entry.folds || []);
+    var part = document.createDocumentFragment();
+    var f = 0;
+    for (var i = 0; i < lines.length; i++) {
+      if (f < folds.length && folds[f][0] === i) {
+        var fold = el("button", "fold", (folds[f][1] - i) + " lines not shown", part);
+        fold.type = "button";
+        fold.addEventListener("click", function () {
+          fillCode(box, entry, true);
+          // The fold clicked is gone with the focus it held: the code box takes it.
+          box.focus();
+        });
+        i = folds[f][1] - 1;
+        f++;
+        continue;
+      }
+      part.appendChild(codeRow(lines[i]));
+    }
+    box.appendChild(part);
+    box.classList.toggle("long", box.children.length >= 4);
+  }
+  /**
+   * After the lines of the selection, the code of the item `t` is drawn for (an outline's
+   * is that of the thing it now is), its folds closed; or the label of call 7.
+   */
+  function showCode(t) {
+    if (!code) { return; }
+    var entry = entryOf(t);
+    if (entry < 0 || !code[entry]) {
+      el("p", "line second", NO_CODE, selectionEl).id = "no-code";
+      return;
+    }
+    var box = el("div", null, null, selectionEl);
+    box.id = "code";
+    box.tabIndex = 0;
+    fillCode(box, code[entry], false);
+  }
+
+  /** The way back shown, and the first user of the cause shown; null when none is. */
+  var backEl = null;
+  var firstUserEl = null;
+  /**
+   * Chooses the present thing at `address`, a direct user of `cause`, and brings it to the
+   * middle. The button clicked is gone with the list: the way back takes the focus.
+   */
+  function toUser(address, cause) {
+    var t = presentAt.get(address);
+    if (!t) { return; }
+    choose(t, "user", cause);
+    bringToMiddle(t);
+    if (backEl) { backEl.focus(); }
+  }
+  /** The way back to the cause the selection's user was chosen from, when there is one. */
+  function showBack() {
+    if (!backTo) { return; }
+    var cause = backTo;
+    var back = el("button", null, "back to " + cause.address, selectionEl);
+    back.id = "back";
+    back.type = "button";
+    back.addEventListener("click", function () {
+      choose(cause, "back");
+      bringToMiddle(cause);
+      // The way back is gone with the focus it held: the cause's first user takes it, or
+      // the selection when the cause shows none.
+      if (firstUserEl) { firstUserEl.focus(); return; }
+      selectionEl.tabIndex = -1;
+      selectionEl.focus();
+    });
+    backEl = back;
+  }
+  /**
+   * For a present cause, the users of call 7: those that use it themselves and are drawn,
+   * each a button that goes to it, and how many more are not drawn.
+   */
+  function showUsers(t) {
+    var cause = t.drawn === "present" ? causeAt.get(t.address) : null;
+    if (!cause) { return; }
+    var direct = cause.direct || [];
+    var elsewhere = cause.direct_elsewhere || 0;
+    if (direct.length === 0 && elsewhere === 0) { return; }
+    el("h3", null, "used directly by", selectionEl).id = "users-title";
+    if (direct.length > 0) {
+      var list = el("ul", null, null, selectionEl);
+      list.id = "users";
+      direct.forEach(function (address) {
+        var b = el("button", "user", address, el("li", null, null, list));
+        b.type = "button";
+        b.addEventListener("click", function () { toUser(address, t); });
+        if (!firstUserEl) { firstUserEl = b; }
+      });
+    }
+    if (elsewhere > 0) {
+      var more = elsewhere === 1 ? " more is not drawn" : " more are not drawn";
+      el("span", "line second", elsewhere + more, selectionEl).id = "users-elsewhere";
+    }
+  }
+
   var selectionEl = document.getElementById("selection");
   function showSelection() {
     while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
+    backEl = null;
+    firstUserEl = null;
     if (selected === null) { selectionEl.hidden = true; return; }
     selectionEl.hidden = false;
+    showBack();
     var t = things[selected];
     var item = t.item >= 0 ? changes[t.item] : null;
     var nowThing = present(t.now) ? presentAt.get(t.now) : null;
@@ -919,9 +1165,11 @@ ul.plain li { margin: 0 0 4px; }
     if (item && present(item.from)) { el("span", "line mono", "was " + item.from, selectionEl); }
     if (present(t.now)) { el("span", "line mono", "now " + t.now, selectionEl); }
     if (item && present(item.guess)) { el("span", "line second", "score " + item.guess, selectionEl); }
-    if (t.drawn === "present" && causes.has(t.address)) {
+    if (t.drawn === "present" && causes.has(t.address) && causes.get(t.address).length > 0) {
       el("span", "line second", "reaches " + causes.get(t.address).length, selectionEl);
     }
+    showUsers(t);
+    showCode(t);
   }
 
   /** A revision of 40 hexadecimal characters by its first 12; any other name whole. */
@@ -1126,6 +1374,8 @@ ul.plain li { margin: 0 0 4px; }
   document.getElementById("zoom-out").addEventListener("click", function () { zoomAbout(view.w / 2, view.h / 2, 1 / 1.5); });
   document.getElementById("fit").addEventListener("click", function () { hideHover(); fit(); invalidate(); });
   document.addEventListener("keydown", function (event) {
+    // A key the panel's handle took is its own.
+    if (event.defaultPrevented) { return; }
     if (event.key === "Escape") { choose(null, "key"); }
   });
   window.addEventListener("resize", function () { hideHover(); invalidate(); });
@@ -1141,7 +1391,70 @@ ul.plain li { margin: 0 0 4px; }
   }
 
   // ---------------------------------------------------------------------------------
-  // 9. The hook, set once the first frame is drawn.
+  // 9. The panel's width: its left edge is a handle, dragged or moved by keys. The map
+  //    follows by itself: it is measured anew at each frame, and its own size change
+  //    asks for one.
+
+  /** The panel's width at the start, its least, and the least the map keeps, in pixels. */
+  var PANEL_START = 360;
+  var PANEL_LEAST = 280;
+  var MAP_LEAST = 240;
+  /** How far a key on the handle moves it, in pixels. */
+  var PANEL_STEP = 16;
+  var handleEl = document.getElementById("panel-handle");
+  /** The width the reader set last, and the width in force: that one within the bounds. */
+  var panelWanted = PANEL_START;
+  var panelNow = PANEL_START;
+  var panelHeld = false;
+
+  /** The most the panel may take: all the window but the map's least, never under its own. */
+  function panelMost() { return Math.max(PANEL_LEAST, (window.innerWidth || 0) - MAP_LEAST); }
+  function bounded(width) { return Math.max(PANEL_LEAST, Math.min(panelMost(), Math.round(width))); }
+  /** Puts the width wanted, within the bounds, on the root's style and on the handle. */
+  function showPanel() {
+    panelNow = bounded(panelWanted);
+    document.documentElement.style.setProperty("--panel-width", panelNow + "px");
+    handleEl.setAttribute("aria-valuenow", String(panelNow));
+    handleEl.setAttribute("aria-valuemin", String(PANEL_LEAST));
+    handleEl.setAttribute("aria-valuemax", String(panelMost()));
+  }
+  /** The reader sets the width: kept within the bounds of the window as it is now. */
+  function setPanel(width) {
+    panelWanted = bounded(width);
+    showPanel();
+  }
+  function letGo() {
+    panelHeld = false;
+    handleEl.classList.remove("dragging");
+    document.documentElement.classList.remove("resizing");
+  }
+  handleEl.addEventListener("pointerdown", function (event) {
+    if (event.button !== 0) { return; }
+    event.preventDefault();
+    panelHeld = true;
+    handleEl.setPointerCapture(event.pointerId);
+    handleEl.classList.add("dragging");
+    document.documentElement.classList.add("resizing");
+    hideHover();
+  });
+  handleEl.addEventListener("pointermove", function (event) {
+    if (panelHeld) { setPanel(window.innerWidth - event.clientX); }
+  });
+  handleEl.addEventListener("pointerup", letGo);
+  handleEl.addEventListener("pointercancel", letGo);
+  handleEl.addEventListener("lostpointercapture", letGo);
+  handleEl.addEventListener("dblclick", function () { setPanel(PANEL_START); });
+  // The handle moves the way the arrow points: left makes the panel wider.
+  handleEl.addEventListener("keydown", function (event) {
+    var step = event.key === "ArrowLeft" ? PANEL_STEP : (event.key === "ArrowRight" ? -PANEL_STEP : 0);
+    if (step === 0) { return; }
+    event.preventDefault();
+    setPanel(panelNow + step);
+  });
+  window.addEventListener("resize", showPanel);
+
+  // ---------------------------------------------------------------------------------
+  // 10. The hook, set once the first frame is drawn.
 
   function publish() {
     api = {
@@ -1156,11 +1469,14 @@ ul.plain li { margin: 0 0 4px; }
       selected: function () { return selected === null ? null : things[selected].address; },
       lit: function () { return Array.from(litNow).sort(); },
       drawn: function () { return { level: stats.level, blocks: stats.blocks, buildings: stats.buildings }; },
+      /** The panel's width in force, in pixels. */
+      panelWidth: function () { return panelNow; },
       firstDrawMs: performance.now() - started
     };
     window.leylineCity = api;
   }
 
+  showPanel();
   readColours();
   buildPanel();
   resize();

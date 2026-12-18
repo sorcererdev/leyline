@@ -1,7 +1,9 @@
 //! Helpers shared by the tests of this crate: small definitions, items and inputs.
 #![allow(dead_code)]
 
-use sorcerer_leyline_city::{Def, Input, Item};
+use std::collections::BTreeMap;
+
+use sorcerer_leyline_city::{Def, Input, Item, Sources, User};
 
 /// A definition from its address, its parent and its size. A module has no parent.
 pub fn def(address: &str, parent: Option<&str>, size: u32) -> Def {
@@ -33,6 +35,39 @@ pub fn def(address: &str, parent: Option<&str>, size: u32) -> Def {
         language: "py".to_string(),
         shape,
         size,
+        start_byte: 0,
+        end_byte: 0,
+        start_line: 0,
+        end_line: 0,
+    }
+}
+
+/// A definition of `source` with its four places: its bytes begin at the first `first`
+/// in `source` and end after the first `last` from there. `first` and `last` are the
+/// texts its first and last line hold.
+pub fn placed(address: &str, parent: Option<&str>, source: &str, first: &str, last: &str) -> Def {
+    let start = source.find(first).unwrap();
+    let end = start + source[start..].find(last).unwrap() + last.len();
+    let line = |at: usize| 1 + source[..at].matches('\n').count() as u32;
+    Def {
+        start_byte: start as u32,
+        end_byte: end as u32,
+        start_line: line(start),
+        end_line: line(end),
+        ..def(address, parent, 10)
+    }
+}
+
+/// A module whose bytes are the whole of `source`. Its last line is counted as the
+/// engine counts it: a final line feed ends the last line and starts none.
+pub fn whole(path: &str, source: &str) -> Def {
+    let unterminated = usize::from(!source.ends_with('\n'));
+    Def {
+        start_byte: 0,
+        end_byte: source.len() as u32,
+        start_line: 1,
+        end_line: (source.matches('\n').count() + unterminated).max(1) as u32,
+        ..module(path, 10)
     }
 }
 
@@ -61,6 +96,7 @@ pub fn input(a: Vec<Def>, b: Vec<Def>, items: Vec<Item>) -> Input {
         files_not_read: 0,
         folder: None,
         reach: None,
+        sources: None,
     }
 }
 
@@ -231,4 +267,105 @@ pub fn fixtures() -> Vec<(&'static str, Input)> {
     all.push(("kind and shape", data));
 
     all
+}
+
+pub const SHOP: &str = "import os
+
+class Shop:
+    def open(self):
+        return 1
+
+    def close(self):
+        return 2
+";
+
+/// The definitions of a file whose text is `SHOP` or one like it: the module, `Shop`,
+/// `Shop.open` and `Shop.close`. `first` is the text of `Shop`'s first line and `body`
+/// the text of the last line of `Shop.open`.
+pub fn shop(path: &str, source: &str, first: &str, body: &str) -> Vec<Def> {
+    let class = format!("{path}:Shop");
+    vec![
+        placed(
+            path,
+            None,
+            source,
+            source.lines().next().unwrap(),
+            "return 2",
+        ),
+        placed(&class, Some(path), source, first, "return 2"),
+        placed(
+            &format!("{class}.open"),
+            Some(&class),
+            source,
+            "def open(self):",
+            body,
+        ),
+        placed(
+            &format!("{class}.close"),
+            Some(&class),
+            source,
+            "def close(self):",
+            "return 2",
+        ),
+    ]
+}
+
+pub fn files(list: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
+    list.iter()
+        .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
+        .collect()
+}
+
+pub fn sources(a: &[(&str, &str)], b: &[(&str, &str)]) -> Sources {
+    Sources {
+        a: files(a),
+        b: files(b),
+    }
+}
+
+pub fn with_sources(mut data: Input, given: Sources) -> Input {
+    data.sources = Some(given);
+    data
+}
+
+/// Each of `paths` with no bytes, at both ends.
+pub fn empty_sources(paths: &[&str]) -> Sources {
+    let empty = || {
+        paths
+            .iter()
+            .map(|path| (path.to_string(), Vec::new()))
+            .collect()
+    };
+    Sources {
+        a: empty(),
+        b: empty(),
+    }
+}
+
+/// A file `a.txt` whose text is `text` at `B`, its module added.
+pub fn one_file(text: &str) -> Input {
+    let data = input(
+        vec![],
+        vec![whole("a.txt", text)],
+        vec![item("a.txt", "added", None)],
+    );
+    with_sources(data, sources(&[], &[("a.txt", text)]))
+}
+
+/// `count` lines, `line 0` to `line {count - 1}`, each ended by a line feed; a line whose
+/// index is in `changed` is written otherwise.
+pub fn numbered(count: usize, changed: &[usize]) -> String {
+    (0..count)
+        .map(|i| match changed.contains(&i) {
+            true => format!("changed {i}\n"),
+            false => format!("line {i}\n"),
+        })
+        .collect()
+}
+
+pub fn user(address: &str, direct: bool) -> User {
+    User {
+        address: address.to_string(),
+        direct,
+    }
 }

@@ -5,10 +5,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
+use crate::code::{Code, code};
 use crate::notes::notes;
 use crate::sentences::{index, sentences};
 use crate::tree::directory;
-use crate::{At, Def, Drawn, Input, Item, Reach, ReachLanguage, Thing, layout};
+use crate::{At, Def, Drawn, Input, Item, Reach, ReachLanguage, Thing, User, layout};
 
 /// How many items there are of each kind of change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,6 +37,10 @@ pub enum BlockReach {
 pub struct ReachCause {
     pub cause: String,
     pub definitions: Vec<String>,
+    /// Those of `definitions` that use the cause themselves, in the same order.
+    pub direct: Vec<String>,
+    /// How many definitions use the cause themselves and are not kept; 0 without a path.
+    pub direct_elsewhere: u32,
 }
 
 /// What the change reaches, as the description writes it: only what is drawn is listed,
@@ -111,6 +116,10 @@ pub struct Description {
     pub notes: Vec<String>,
     pub counts: Counts,
     pub changes: Vec<Item>,
+    /// The code of each change, in the order of `changes`: absent when the input carries
+    /// no files' bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<Vec<Code>>,
     pub size: [u32; 2],
     pub districts: Vec<District>,
     pub blocks: Vec<Block>,
@@ -196,20 +205,34 @@ fn reached(
     not_known: Vec<String>,
 ) -> DescribedReach {
     let kept = |address: &String| drawn.contains(address.as_str());
+    let addresses = |users: &[&User]| -> Vec<String> {
+        users.iter().map(|user| user.address.clone()).collect()
+    };
     let mut causes = Vec::new();
-    for (cause, definitions) in &reach.causes {
-        let here: Vec<String> = definitions.iter().filter(|d| kept(d)).cloned().collect();
-        if !here.is_empty() {
+    for (cause, users) in &reach.causes {
+        let (here, away): (Vec<&User>, Vec<&User>) =
+            users.iter().partition(|user| kept(&user.address));
+        let direct: Vec<&User> = here.iter().copied().filter(|user| user.direct).collect();
+        // Without a path, everything reached is drawn.
+        let direct_elsewhere = if within.is_some() {
+            away.iter().filter(|user| user.direct).count() as u32
+        } else {
+            0
+        };
+        // A cause whose only users are direct and not kept is still listed.
+        if !here.is_empty() || direct_elsewhere > 0 {
             causes.push(ReachCause {
                 cause: cause.clone(),
-                definitions: here,
+                definitions: addresses(&here),
+                direct: addresses(&direct),
+                direct_elsewhere,
             });
         }
     }
     let reached = reach
         .causes
         .iter()
-        .flat_map(|(_, definitions)| definitions)
+        .flat_map(|(_, users)| users.iter().map(|u| &u.address))
         .chain(&reach.unattributed);
     let (listed, outside): (BTreeSet<&str>, BTreeSet<&str>) = {
         let (mut listed, mut outside) = (BTreeSet::new(), BTreeSet::new());
@@ -253,6 +276,12 @@ fn reached(
 
 /// Describes the change between two revisions: where everything is drawn, what each
 /// count is, and what is said in words. A function of its input.
+///
+/// # Panics
+///
+/// When `input.sources` is given and lacks a file that [`code_paths`](crate::code_paths)
+/// names, or when a definition whose code is carried has bytes that lie outside its file,
+/// or is missing from its end. The message names the path or the address.
 pub fn describe(input: &Input) -> Description {
     let placed = layout(input);
     let a = index(&input.a);
@@ -413,10 +442,10 @@ pub fn describe(input: &Input) -> Description {
         to_given: input.to_given.clone(),
         within: input.within.clone(),
         complete: input.files_not_read == 0 && !unsettled,
-        files: input.files,
+        files: crate::renames::files_counted(input),
         files_not_read: input.files_not_read,
         sentences: sentences(input, reach.as_ref()),
-        notes: notes(reach.as_ref()),
+        notes: notes(reach.as_ref(), input.sources.is_some()),
         counts: Counts {
             added: count(&input.items, "added"),
             removed: count(&input.items, "removed"),
@@ -427,6 +456,7 @@ pub fn describe(input: &Input) -> Description {
             moved: count(&input.items, "moved"),
         },
         changes: input.items.clone(),
+        code: input.sources.as_ref().map(|sources| code(input, sources)),
         size: placed.size,
         districts,
         blocks,

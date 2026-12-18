@@ -239,6 +239,14 @@ enum Command {
         #[arg(long, value_name = "SECONDS", default_value_t = 600,
               value_parser = clap::value_parser!(u64).range(1..))]
         indexer_budget: u64,
+        /// Leave the code of each change out of the description and the page.
+        #[arg(long, conflicts_with = "code_limit")]
+        no_code: bool,
+        /// Fail when the code is more than this many bytes of line text, a whole number
+        /// of 1 or more.
+        #[arg(long, value_name = "BYTES", default_value_t = 2_000_000,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        code_limit: u64,
     },
     /// List the commits that changed one definition, and how each changed it.
     Changes {
@@ -765,20 +773,26 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
             json,
             deps,
             indexer_budget,
+            no_code,
+            code_limit,
         } => {
             let deps = deps.then_some(deps::DepsArgs {
                 run: true,
                 budget_seconds: *indexer_budget,
                 errors_file: false,
             });
+            let wanted = city::Wanted {
+                path: path.as_deref(),
+                out: out.as_deref(),
+                as_json: *json,
+                deps: deps.as_ref(),
+                code_limit: (!no_code).then_some(*code_limit),
+            };
             city::run(
                 &mut Env::new(&cli)?,
                 a.as_deref().unwrap_or("HEAD"),
                 b.as_deref().unwrap_or(WORKTREE),
-                path.as_deref(),
-                out.as_deref(),
-                *json,
-                deps.as_ref(),
+                &wanted,
             )
         }
         Command::Changes {

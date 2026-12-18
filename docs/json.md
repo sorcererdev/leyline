@@ -1383,7 +1383,7 @@ guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files 
 read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
 step guessed starts with the first of these.
 
-## `leyline city [A B|WORKTREE [PATH]] [--deps] [--indexer-budget SECONDS] [--out DIR] [--json]`
+## `leyline city [A B|WORKTREE [PATH]] [--deps] [--indexer-budget SECONDS] [--no-code | --code-limit BYTES] [--out DIR] [--json]`
 
 `city` draws what `changed` lists as a map, and writes two files: the page `city.html`,
 which opens in a browser, and its description `city.json`. It computes no change of its
@@ -1402,6 +1402,15 @@ either revision exits with code 2 and `leyline: no file read at A or B matches P
 - `--deps`: also says what uses what changed; see "Reach" below. `--indexer-budget
   SECONDS` is as for `diff`: a whole number of 1 or more, default 600, and it matters only
   with `--deps`.
+- `--no-code`: the code of the changes is left out: the description has no key `code`,
+  and its last note says so (see "The notes" below). No file's text is read for it.
+- `--code-limit BYTES`: the most bytes the code may hold, counted as the bytes of the
+  text of every line of every entry of `code` (see "The code" below): a whole number of 1
+  or more, default 2000000. It cannot be given with `--no-code` (exit code 2, as for any
+  arguments that cannot be parsed). Code over the limit fails the command before
+  anything is written, with `--json` too: exit code 1, `leyline: the code of this change
+  is N bytes, over the limit of LIMIT: --code-limit BYTES allows more, --no-code leaves
+  the code out`, `N` the bytes of the code and `LIMIT` the limit.
 
 Without `--json`, the command writes `city.html` and `city.json` in the directory `city`
 beside the store file (in an ordinary repository, `.git/leyline/city/`), or in `DIR` when
@@ -1447,6 +1456,13 @@ know. Every coordinate and every count is a whole number.
   "changes": [
     {"address": "src/a.py:f", "from": null, "kind": "function", "change": "body_changed", "guess": null}
   ],
+  "code": [
+    {"lines": [
+      {"mark": "kept", "a": 4, "b": 4, "text": "def f(total):"},
+      {"mark": "removed", "a": 5, "text": "    return total"},
+      {"mark": "added", "b": 5, "text": "    return total + 1"}
+    ], "folds": []}
+  ],
   "size": [640, 480],
   "districts": [
     {"path": "", "at": [0, 0, 640, 480], "files": 212, "definitions": 3050, "changes": 9}
@@ -1479,7 +1495,10 @@ not add up):
   `broken` is not empty; else true. A guess does not make the description incomplete.
 - `files`: how many files `changed` read under the path at either revision, each once,
   and one more for each file that holds an item's address and is not under the path
-  (an item that crossed the edge of the path).
+  (an item that crossed the edge of the path); a file whose path changed between the
+  revisions is counted once: one for each old path of a file whose own definition is
+  carried to its own definition at a new path (the old path is no file at `B`, the new
+  path none at `A`) is taken off, and under a path only an old path under it.
 - `files_not_read`: as in `changed`.
 - `sentences`: see "The sentences" below.
 - `notes`: see "The notes" below.
@@ -1487,6 +1506,9 @@ not add up):
   seven, in the order shown.
 - `changes`: the `answer` of `changed` for the same revisions and path, unchanged:
   the same items with the same keys, in the same order.
+- `code`: the code of each item of `changes`, one entry for each, in the same order; see
+  "The code" below. The key is absent from a description that carries no code: with
+  `--no-code`.
 - `size`: `[width, height]` of the whole map.
 - `districts`: every directory that holds something drawn, the root (`""`) first, the
   others in the byte order of their paths. `path`; `at`, its rectangle; `files`, how
@@ -1598,7 +1620,9 @@ written by the page.
 - `N definitions (functions, classes and the like) differ, in F of T files.` (`1 definition
   (a function, a class or the like) differs, in 1 of T files.`): `N` is the number of
   items, `F` the number of files that hold the item's addresses (the file of a removal
-  is its file at `A`), `T` the description's `files`.
+  is its file at `A`; a file whose path changed counts once, at its new path, as for
+  `files`), `T` the description's `files`. When `T` is 1 the end is `in the only file.`
+  (`1 definition (a function, a class or the like) differs, in the only file.`).
 - One sentence of the clauses whose count is not 0, in this order, joined by `, ` and the
   last by ` and `: `A were added` (`1 was added`), `R were removed` (`1 was removed`),
   `C were changed` (`1 was changed`), where `C` is the number of `body_changed` and
@@ -1612,6 +1636,77 @@ written by the page.
   (n2).`; in three or more, `The folders with the most are D1 (n1), D2 (n2) and D3
   (n3).`
 - With `--deps` and at least one item, the sentences of the reach below.
+
+### The code
+
+`code` holds, for each item of `changes`, the lines of the definition it names, cut from
+its file at the revision named. Each entry is `{"lines": [...], "folds": [...]}`;
+`folds` names the lines the page shows folded (see below). A line is
+`{"mark": ..., "a": ..., "b": ..., "text": ...}`, where `mark`, `a` and `b` are left out
+when they have no value.
+
+- A definition's text is the bytes of its file from where it begins to where it ends,
+  read as UTF-8 (bytes that are not valid UTF-8 are written as the replacement
+  character; a run of them may give a single one, not one for each byte). Its first line
+  keeps its indentation: when only spaces and tabs stand before the definition on its
+  first line, they are part of its text. Nothing else outside its bytes is.
+- Its lines are that text cut at every line feed; a carriage return stays in its line,
+  and a last line with no line feed is a line. A line feed that ends the text ends its
+  last line and starts none: a definition whose text ends in a line feed has no empty
+  line after it (one that ends in two has one empty last line). The lines joined by a
+  line feed, with the final line feed put back when the text ends in one, are the text.
+  The first line has the number of the definition's first line in its file, and each
+  next one more. A final line feed at one end and not at the other marks no line.
+- Its own lines are its lines less those of a definition it holds directly (one whose
+  parent is it): of such a definition, every line after its first, up to its last, is left
+  out, unless that line is the first line of another definition it holds directly. A
+  class's entry shows the first line of each of its members, and not their bodies; the
+  members' own entries show those.
+- Which text: for `removed`, the definition at `address` at `A`. For `body_changed`,
+  `identifiers_changed` and `references_updated`, the definition at `from` at `A` (at
+  `address` when `from` is `null`) and the one at `address` at `B`, compared. For
+  `added`, `moved`, `reordered` and any other change, the definition at `address` at `B`.
+- One text: each own line in order, with `b` its number at `B` (`a` its number at `A`
+  for `removed`), and no `mark`.
+- Two texts: the own lines of the two ends compared, line by line, as a whole line
+  compares. A line kept at both ends has `"mark": "kept"`, `a` and `b`; a removed line
+  `"mark": "removed"` and `a`; an added line `"mark": "added"` and `b`. Where lines were
+  replaced, the removed come before the added. The lines with `b` are the own lines at
+  `B`, in order; the lines with `a`, those at `A`. The same two texts are always compared
+  the same way. The comparison is bounded: the lines the two ends begin with in common
+  are set aside, then those they end with in common among the lines left; when the lines
+  left at the two ends are more than 20,000 together, they are not compared line by
+  line: the lines in common at the head are kept, every line left at `A` is removed and
+  every line left at `B` added, and the lines in common at the tail are kept.
+- `folds`: the runs of `lines` the page shows as one line each, every other line shown
+  as it is. A fold is `[first, after]`: the index in `lines` of its first line and the
+  index after its last. The folds are in order and none touches another; `lines` still
+  holds every line. An entry of 60 lines or fewer (removed and added lines counted
+  together) has none. Of a longer one: of one text, the first 40 lines and the last 10
+  stay and the lines between them are one fold. Of two texts, a kept line stays when it
+  is one of the first 3 lines, or when a removed or added line is 3 lines or fewer from
+  it in the order of `lines`; each run of 5 or more kept lines that do not stay is a
+  fold, and a shorter run is shown. Two texts with no line removed or added are folded
+  as one text is.
+
+A method added, of one text:
+
+```json
+{"lines": [
+  {"b": 4, "text": "    def open(self):"},
+  {"b": 5, "text": "        return 1"}
+], "folds": []}
+```
+
+Its body changed, of two texts:
+
+```json
+{"lines": [
+  {"mark": "kept", "a": 4, "b": 4, "text": "    def open(self):"},
+  {"mark": "removed", "a": 5, "text": "        return 1"},
+  {"mark": "added", "b": 5, "text": "        return 7"}
+], "folds": []}
+```
 
 ### Reach
 
@@ -1633,7 +1728,8 @@ asked, exit code 1: `leyline: --deps at the working folder is answered only from
   "total": 3,
   "elsewhere": 0,
   "causes": [
-    {"cause": "src/a.py:f", "definitions": ["src/b.py:g", "src/c.py:h"]}
+    {"cause": "src/a.py:f", "definitions": ["src/b.py:g", "src/c.py:h"],
+     "direct": ["src/b.py:g"], "direct_elsewhere": 0}
   ],
   "unattributed": [],
   "cannot_speak_for": [],
@@ -1652,7 +1748,12 @@ asked, exit code 1: `leyline: --deps at the working folder is answered only from
   always 0 without a `PATH`, where everything reached is drawn.
 - `causes`: each cause of `diff`'s `through_dependency`, in its order, with the addresses
   under it, as `diff` gives them (at `B`), kept when a present thing is drawn at the
-  address. A cause with none kept is left out. `unattributed`: likewise, those of
+  address. `direct`: those of `definitions` that `diff` marks `direct` under the cause
+  (they use it themselves, not only through others), in the same order.
+  `direct_elsewhere`: how many of the definitions `diff` marks `direct` under the cause
+  are not kept; always 0 without a `PATH`. A cause is listed when it keeps a definition
+  or `direct_elsewhere` is above 0; a cause whose only users are not kept and use it
+  only through others is left out. `unattributed`: likewise, those of
   `through_dependency.unattributed`. `cannot_speak_for`: likewise for what the answer
   cannot speak for at the working folder; `[]` between two commits.
 - `not_known`: the paths, sorted, of the present blocks of which the engine cannot tell what
@@ -1689,8 +1790,8 @@ The sentences of the reach come after the others, only when some item is listed:
 `notes` says, in plain words, how far the sentences and the map can be trusted, in this
 order, each one only when it applies. A count of 1 uses the wording in brackets.
 
-1. With no reach (`reach` is `null`): the one note `What this change reaches was not asked
-   for (--deps).` and nothing else.
+1. With no reach (`reach` is `null`): `What this change reaches was not asked for
+   (--deps).`, the only note about the reach.
 2. For each entry of `reach.languages`, in its order, `L` its `language`:
    - `status` is `ok`, `names` is `N` and `unresolved` is `U` above 0: `L: U of N names could
      not be followed to a definition here. A use made through one of them is not counted.`
@@ -1702,6 +1803,8 @@ order, each one only when it applies. A count of 1 uses the wording in brackets.
 3. When `reach.inputs_changed` has `K` paths above 0: `K files the indexer reads were
    edited, so names it settles may have moved.` (`1 file the indexer reads was edited, so
    names it settles may have moved.`)
+4. With `--no-code` (the description has no `code`), last, whatever came before: `The
+   code was left out (--no-code).`
 
 A reason is written as it is. No note is written by the page.
 

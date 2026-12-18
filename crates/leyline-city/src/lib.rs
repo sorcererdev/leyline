@@ -1,6 +1,8 @@
 //! The layout of a change between two revisions: which things are drawn, and where each
 //! rectangle goes. It takes plain data and holds no git and no store.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::Serialize;
 
 /// One definition at one end.
@@ -17,6 +19,12 @@ pub struct Def {
     /// 64 hex characters.
     pub shape: String,
     pub size: u32,
+    /// Where its bytes begin in its file, and where they end (exclusive).
+    pub start_byte: u32,
+    pub end_byte: u32,
+    /// Its first and last line, counted from 1, both included.
+    pub start_line: u32,
+    pub end_line: u32,
 }
 
 /// One item of `changed`.
@@ -50,6 +58,23 @@ pub struct Input {
     pub files_not_read: u32,
     pub folder: Option<Folder>,
     pub reach: Option<Reach>,
+    /// The bytes of the files the code needs (see [`code_paths`]); `None`: no code is
+    /// carried.
+    pub sources: Option<Sources>,
+}
+
+/// A file's bytes by its path, at each end.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Sources {
+    pub a: BTreeMap<String, Vec<u8>>,
+    pub b: BTreeMap<String, Vec<u8>>,
+}
+
+/// The paths of the files whose bytes the code needs, at each end.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CodePaths {
+    pub a: BTreeSet<String>,
+    pub b: BTreeSet<String>,
 }
 
 /// The keys an answer about the working folder adds.
@@ -66,13 +91,22 @@ pub struct Reach {
     /// `meaning` between two commits, `uses_at_head` at the folder.
     pub basis: String,
     /// Each cause with the definitions under it, addresses at `B`, in `diff`'s order.
-    pub causes: Vec<(String, Vec<String>)>,
+    pub causes: Vec<(String, Vec<User>)>,
     pub unattributed: Vec<String>,
     /// Empty between two commits.
     pub cannot_speak_for: Vec<String>,
     pub languages: Vec<ReachLanguage>,
     /// Empty between two commits.
     pub inputs_changed: Vec<String>,
+}
+
+/// A definition under a cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    /// Its address at `B`.
+    pub address: String,
+    /// It uses the cause itself, not only through others.
+    pub direct: bool,
 }
 
 /// One language's entry of the dependency half.
@@ -133,13 +167,18 @@ pub struct Thing {
     pub shape: String,
 }
 
+mod code;
+mod compare;
 mod describe;
+mod folds;
 mod notes;
 mod pack;
 mod page;
+mod renames;
 mod sentences;
 mod tree;
 
+pub use code::{Code, Line, Mark};
 pub use describe::{
     Block, BlockReach, Building, Counts, DescribedReach, Description, District, ReachCause,
     describe,
@@ -150,4 +189,36 @@ pub use page::page;
 /// input: it never fails, and the same input gives the same result.
 pub fn layout(input: &Input) -> Placed {
     pack::place(&input.b, &tree::tree(input))
+}
+
+/// The size of the code a description carries: the bytes of the text of every line of
+/// every entry, summed. Marks, numbers and line feeds are not counted. 0 when it carries
+/// no code.
+pub fn code_bytes(description: &Description) -> u64 {
+    description
+        .code
+        .iter()
+        .flatten()
+        .flat_map(|entry| &entry.lines)
+        .map(|line| line.text.len() as u64)
+        .sum()
+}
+
+/// The files whose bytes the code of `input.items` needs, at each end: the file of each
+/// definition whose text an item shows. A definition that its end does not hold names
+/// no file.
+pub fn code_paths(input: &Input) -> CodePaths {
+    let a = sentences::index(&input.a);
+    let b = sentences::index(&input.b);
+    let mut paths = CodePaths::default();
+    for item in &input.items {
+        let (at_a, at_b) = code::texts(item);
+        if let Some(def) = at_a.and_then(|address| a.get(address)) {
+            paths.a.insert(def.path.clone());
+        }
+        if let Some(def) = at_b.and_then(|address| b.get(address)) {
+            paths.b.insert(def.path.clone());
+        }
+    }
+    paths
 }

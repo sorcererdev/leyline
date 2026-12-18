@@ -392,6 +392,252 @@ fn worktree_first_is_refused() {
     assert_eq!(out.stdout, "");
 }
 
+// ---- the code ----
+
+const NO_CODE_NOTE: &str = "The code was left out (--no-code).";
+
+/// The text of the lines of `entry` that have a number at `end` (`a` or `b`), joined by
+/// line feeds; `None` when no line has one.
+fn joined(entry: &Value, end: &str) -> Option<String> {
+    let lines: Vec<&str> = entry["lines"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no lines: {entry}"))
+        .iter()
+        .filter(|line| line.get(end).is_some())
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// A text as its lines read: with no final line feed.
+fn text(s: &str) -> String {
+    s.strip_suffix('\n').unwrap_or(s).to_string()
+}
+
+fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap()
+}
+
+/// The entry of `code` for the first item at `address`.
+fn code_at<'v>(city: &'v Value, address: &str) -> &'v Value {
+    let at = city["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|i| i["address"] == address)
+        .unwrap_or_else(|| panic!("no item at {address}: {}", city["changes"]));
+    &city["code"][at]
+}
+
+fn strings_of(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap_or_else(|| panic!("not a list: {list}"))
+        .iter()
+        .map(|s| s.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The lines of the bodies the history holds, but for a lone bracket, which a page may
+/// hold by chance.
+fn body_lines() -> Vec<&'static str> {
+    [
+        PY_KEEP,
+        PY_EDIT,
+        PY_EDIT_2,
+        PY_GONE,
+        PY_NEW,
+        PY_RENAME_ME,
+        PY_FIRST,
+        PY_SECOND,
+        RS_ONE,
+        RS_TWO,
+        RS_THREE,
+    ]
+    .iter()
+    .flat_map(|source| source.lines().skip(1))
+    .map(str::trim)
+    .filter(|line| line.len() > 1)
+    .collect()
+}
+
+#[test]
+fn the_code_of_each_change_is_carried() {
+    let h = history();
+    let (a, b) = (&h.c[0], &h.c[1]);
+    let city = city_json(&h, &[a, b]);
+    let changes = city["changes"].as_array().unwrap();
+    let code = city["code"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no code: {city}"));
+    assert_eq!(code.len(), changes.len());
+    // By hand, from what the test committed: the text at the first commit and at the
+    // second of the first item of each kind. The module's own lines are the first line
+    // of each function it holds, and the lines between them.
+    let renamed = PY_RENAME_ME.replace("rename_me", "renamed");
+    let lib_b = format!(
+        "{}\n\n{}\n\n{}",
+        first_line(RS_TWO),
+        first_line(RS_ONE),
+        first_line(RS_THREE)
+    );
+    let expected: [(&str, &str, Option<String>, Option<String>); 5] = [
+        ("added", "src/a.py:brand_new", None, Some(text(PY_NEW))),
+        ("removed", "src/a.py:gone", Some(text(PY_GONE)), None),
+        (
+            "body_changed",
+            "src/a.py:edit_me",
+            Some(text(PY_EDIT)),
+            Some(text(PY_EDIT_2)),
+        ),
+        ("moved", "src/a.py:renamed", None, Some(text(&renamed))),
+        ("reordered", "src/lib.rs", None, Some(lib_b)),
+    ];
+    let kinds: BTreeSet<&str> = changes
+        .iter()
+        .map(|i| i["change"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        expected.iter().map(|e| e.0).collect::<BTreeSet<&str>>()
+    );
+    for (kind, address, at_a, at_b) in expected {
+        let first = changes.iter().find(|i| i["change"] == kind).unwrap();
+        assert_eq!(first["address"], address, "the first {kind}");
+        let entry = code_at(&city, address);
+        assert_eq!(joined(entry, "a"), at_a, "{address} at the first commit");
+        assert_eq!(joined(entry, "b"), at_b, "{address} at the second commit");
+    }
+}
+
+#[test]
+fn no_code_leaves_the_code_out() {
+    let h = history();
+    let (a, b) = (&h.c[0], &h.c[1]);
+    let mut with = city_json(&h, &[a, b]);
+    let mut without = city_json(&h, &[a, b, "--no-code"]);
+    assert!(with.get("code").is_some());
+    assert!(without.get("code").is_none(), "{without}");
+    let notes = strings_of(&without["notes"]);
+    assert_eq!(notes.last().map(String::as_str), Some(NO_CODE_NOTE));
+    assert!(!strings_of(&with["notes"]).contains(&NO_CODE_NOTE.to_string()));
+    with.as_object_mut().unwrap().remove("code");
+    without["notes"].as_array_mut().unwrap().pop();
+    assert_eq!(with, without);
+
+    let dir = h.tools().join("pages");
+    let page_of = |args: &[&str]| {
+        let mut all = vec!["city", a, b, "--out", dir.to_str().unwrap()];
+        all.extend_from_slice(args);
+        h.run(&all);
+        std::fs::read_to_string(dir.join("city.html")).unwrap()
+    };
+    let lines = body_lines();
+    // The page with the code holds them: the test can see them.
+    let full = page_of(&[]);
+    assert!(lines.iter().any(|line| full.contains(line)));
+    let page = page_of(&["--no-code"]);
+    for line in lines {
+        assert!(!page.contains(line), "the page holds {line}");
+    }
+}
+
+#[test]
+fn over_the_limit_fails_and_writes_nothing() {
+    let h = history();
+    let (a, b) = (&h.c[0], &h.c[1]);
+    let city = city_json(&h, &[a, b]);
+    let size: usize = city["code"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|entry| entry["lines"].as_array().unwrap())
+        .map(|line| line["text"].as_str().unwrap().len())
+        .sum();
+    assert!(size > 1);
+    let said = format!(
+        "leyline: the code of this change is {size} bytes, over the limit of 1: --code-limit BYTES allows more, --no-code leaves the code out\n"
+    );
+    for args in [
+        &["city", a, b, "--code-limit", "1"][..],
+        &["city", a, b, "--code-limit", "1", "--json"],
+    ] {
+        let (out, code) = common::run_in_env_any(&h.store(), &h.r, args, &[]);
+        assert_eq!(code, 1, "{args:?}");
+        assert!(out.stderr.ends_with(&said), "{}", out.stderr);
+        assert_eq!(out.stdout, "", "{args:?}");
+        assert!(!h.store().parent().unwrap().join("city").exists());
+    }
+    // At the size itself it is not over.
+    city_json(&h, &[a, b, "--code-limit", &size.to_string()]);
+}
+
+#[test]
+fn no_code_and_a_limit_conflict() {
+    let h = history();
+    let (a, b) = (&h.c[0], &h.c[1]);
+    let (out, code) = common::run_in_env_any(
+        &h.store(),
+        &h.r,
+        &["city", a, b, "--no-code", "--code-limit", "5"],
+        &[],
+    );
+    assert_eq!(code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("--no-code"), "{}", out.stderr);
+    assert!(out.stderr.contains("--code-limit"), "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+    // A limit is a whole number of 1 or more.
+    for limit in ["0", "x"] {
+        let args = ["city", a, b, "--code-limit", limit];
+        let (_, code) = common::run_in_env_any(&h.store(), &h.r, &args, &[]);
+        assert_eq!(code, 2, "{limit}");
+    }
+}
+
+#[test]
+fn the_folder_s_code_is_what_was_read() {
+    let h = history();
+    // An edited file: its edited lines at `B`.
+    let edited = "def edit_me(a, b):\n    total = a - b\n    return total * 4\n";
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{edited}"));
+    let city = city_json(&h, &[]);
+    let entry = code_at(&city, "tests/t.py:edit_me");
+    assert_eq!(joined(entry, "b"), Some(text(edited)));
+    assert_eq!(joined(entry, "a"), Some(text(PY_EDIT_2)));
+
+    // A held file: its definitions are the last commit's, and so is their text.
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_EDIT_2}"));
+    h.write(
+        "src/a.py",
+        format!("{PY_KEEP}\n\ndef edit_me(a, b):\n    return (a + b\n"),
+    );
+    let city = city_json(&h, &[&h.c[0], "WORKTREE"]);
+    assert_eq!(city["held"], serde_json::json!(["src/a.py"]), "{city}");
+    let entry = code_at(&city, "src/a.py:edit_me");
+    assert_eq!(joined(entry, "b"), Some(text(PY_EDIT_2)));
+    assert_eq!(joined(entry, "a"), Some(text(PY_EDIT)));
+}
+
+#[test]
+fn bytes_that_are_not_text_are_replaced() {
+    let mut h = History::new();
+    h.write("s.py", "def f():\n    return \"ab\"\n");
+    h.commit("one");
+    h.write("s.py", b"def f():\n    return \"a\xffb\"\n");
+    h.commit("two");
+    let (a, b) = (&h.c[0], &h.c[1]);
+    let city = city_json(&h, &[a, b]);
+    let changes = city["changes"].as_array().unwrap();
+    let at = changes
+        .iter()
+        .position(|i| i["address"] == "s.py:f" && i["change"] == "body_changed")
+        .unwrap_or_else(|| panic!("{city}"));
+    assert_eq!(
+        joined(&city["code"][at], "b"),
+        Some("def f():\n    return \"a\u{FFFD}b\"".to_string())
+    );
+    h.run(&["city", a, b]);
+}
+
 /// What the change reaches: `--deps`, with the fake indexer. A package of `a.py` `f`,
 /// `b.py` `g` calling `f`, and `c.py` `h` calling `g`.
 #[cfg(unix)]
@@ -554,6 +800,60 @@ mod reach {
         for block in v["blocks"].as_array().unwrap() {
             assert_eq!(block["reach"], "known", "{block}");
         }
+    }
+
+    /// The addresses `diff` marks `direct` under each cause, cause by cause.
+    fn diff_direct(through: &Value) -> Vec<(String, Vec<String>)> {
+        through["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let direct = c["definitions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|d| d["direct"].as_bool().unwrap())
+                    .map(|d| d["address"].as_str().unwrap().to_string())
+                    .collect();
+                (c["cause"].as_str().unwrap().to_string(), direct)
+            })
+            .collect()
+    }
+
+    /// The `direct` of each cause of the city's `reach`.
+    fn city_direct(reach: &Value) -> Vec<(String, Vec<String>)> {
+        reach["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["cause"].as_str().unwrap().to_string(),
+                    strings(&c["direct"]),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn direct_users_come_from_diff() {
+        // By hand: `g` calls `f` itself; `h` reaches it through `g`.
+        let expected = [("a.py:f".to_string(), vec!["b.py:g".to_string()])];
+        let h = two_commits();
+        let v = city(&h, &["HEAD~1", "HEAD", "--deps"]);
+        let through = diff(&h, &["HEAD~1", "HEAD"])["through_dependency"].clone();
+        assert_eq!(city_direct(&v["reach"]), expected);
+        assert_eq!(city_direct(&v["reach"]), diff_direct(&through));
+        assert_eq!(v["reach"]["causes"][0]["direct_elsewhere"], 0);
+
+        // At the folder, from the folder's answer.
+        let h = one_commit();
+        h.write("a.py", A_EDITED);
+        let v = city(&h, &["--deps"]);
+        let through = diff(&h, &["HEAD", "WORKTREE"])["through_dependency"].clone();
+        assert_eq!(city_direct(&v["reach"]), expected);
+        assert_eq!(city_direct(&v["reach"]), diff_direct(&through));
     }
 
     #[test]
@@ -836,4 +1136,33 @@ mod reach {
             &format!("{total} other definitions use what changed, directly or through others.")
         );
     }
+}
+
+#[test]
+fn a_renamed_file_is_counted_once() {
+    let mut h = History::new();
+    h.write("src/old.py", PY_EDIT)
+        .write("src/other.py", PY_KEEP);
+    h.commit("one");
+    h.r.mv("src/old.py", "src/new.py");
+    h.commit("two");
+    let city = city_json(&h, &[&h.c[0], &h.c[1]]);
+    assert_eq!(city["files"], 2);
+    let first = city["sentences"][0].as_str().unwrap();
+    assert!(first.ends_with("in 1 of 2 files."), "{first}");
+}
+
+#[test]
+fn one_file_is_the_only_file() {
+    let mut h = History::new();
+    h.write("a.py", PY_EDIT);
+    h.commit("one");
+    h.write("a.py", PY_EDIT_2);
+    h.commit("two");
+    let city = city_json(&h, &[&h.c[0], &h.c[1]]);
+    assert_eq!(city["files"], 1);
+    assert_eq!(
+        city["sentences"][0],
+        "1 definition (a function, a class or the like) differs, in the only file."
+    );
 }
