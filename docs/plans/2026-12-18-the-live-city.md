@@ -195,7 +195,10 @@ two depart from the design's own words and are put to the owner with the plan.
     header `Leyline-Answer: N`; 404 with an empty body while no answer has been made.
   - `GET /state?t=TOKEN`: 200, `application/json`, the message and a newline.
   - `GET /events?t=TOKEN`: 200, `text/event-stream`: `data: MESSAGE` and an empty
-    line, at once and again each time the message changes; flushed each time.
+    line, at once and again each time the message changes; flushed each time. When
+    the message has not changed for 15 seconds the command writes a comment, a colon
+    and an empty line, which a page does not see: it is how the command learns that a
+    client has gone.
   - The message is one line of JSON with these keys in this order: `state` (`first`,
     `following`, `working`, `failed`), `number` (the current answer's, counted from 1,
     or `null`), `made` (seconds since 1970 when it was made, or `null`), `reach`
