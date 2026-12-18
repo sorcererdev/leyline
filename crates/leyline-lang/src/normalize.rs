@@ -1162,21 +1162,7 @@ impl<'a, 't> Walker<'a, 't> {
                 sink.item_end();
             }
             Step::Identifier if state.idents == Idents::Indexed => {
-                let text = &self.source[node.byte_range()];
-                let next = state.identifiers.len() + 1;
-                let n = *state.identifiers.entry(text).or_insert(next);
-                if n == next {
-                    sink.identifier(text);
-                }
-                sink.identifier_written();
-                sink.item();
-                sink.put(space);
-                if state.likeness == Some(LikenessText::Blank) {
-                    sink.put("$_");
-                } else {
-                    sink.put(&format!("${n}"));
-                }
-                sink.item_end();
+                self.write_indexed_identifier(node, space, state, sink);
             }
             Step::Source => {
                 sink.item();
@@ -1188,30 +1174,7 @@ impl<'a, 't> Walker<'a, 't> {
                 sink.put("\")");
                 sink.item_end();
             }
-            Step::Identifier => {
-                sink.put(space);
-                let text = &self.source[node.byte_range()];
-                let written = state.write.as_mut().map(|write| write(node.byte_range()));
-                match written {
-                    Some(Written::Mark(mark)) => self.write_mark(node, &mark, sink),
-                    Some(Written::As(new)) if node.is_named() => {
-                        self.write_leaf(node.kind(), node.kind(), new.as_bytes(), sink);
-                    }
-                    Some(Written::As(_)) => {
-                        self.write_node(node, node.kind(), sink);
-                    }
-                    Some(Written::Keep) | None => {
-                        match self.renamer.as_ref().and_then(|r| r.name(text)) {
-                            Some(new) if node.is_named() => {
-                                self.write_leaf(node.kind(), node.kind(), new.as_bytes(), sink);
-                            }
-                            _ => {
-                                self.write_node(node, node.kind(), sink);
-                            }
-                        }
-                    }
-                }
-            }
+            Step::Identifier => self.write_identifier(node, space, state, sink),
             Step::Node(kind) => {
                 sink.open_node();
                 sink.put(space);
@@ -1248,6 +1211,62 @@ impl<'a, 't> Walker<'a, 't> {
             }
         }
         None
+    }
+
+    /// Writes an identifier as the number of its first appearance, `$1`, `$2`, ..., or
+    /// `$_` when the likeness text is blanked; the first appearance is also reported.
+    fn write_indexed_identifier(
+        &self,
+        node: Node<'t>,
+        space: &str,
+        state: &mut State<'a, '_>,
+        sink: &mut impl Sink,
+    ) {
+        let text = &self.source[node.byte_range()];
+        let next = state.identifiers.len() + 1;
+        let n = *state.identifiers.entry(text).or_insert(next);
+        if n == next {
+            sink.identifier(text);
+        }
+        sink.identifier_written();
+        sink.item();
+        sink.put(space);
+        if state.likeness == Some(LikenessText::Blank) {
+            sink.put("$_");
+        } else {
+            sink.put(&format!("${n}"));
+        }
+        sink.item_end();
+    }
+
+    /// Writes an identifier as a leaf, renamed if the caller's `write` or the renamer says so.
+    fn write_identifier(
+        &self,
+        node: Node<'t>,
+        space: &str,
+        state: &mut State<'a, '_>,
+        sink: &mut impl Sink,
+    ) {
+        sink.put(space);
+        let text = &self.source[node.byte_range()];
+        let written = state.write.as_mut().map(|write| write(node.byte_range()));
+        match written {
+            Some(Written::Mark(mark)) => self.write_mark(node, &mark, sink),
+            Some(Written::As(new)) if node.is_named() => {
+                self.write_leaf(node.kind(), node.kind(), new.as_bytes(), sink);
+            }
+            Some(Written::As(_)) => {
+                self.write_node(node, node.kind(), sink);
+            }
+            Some(Written::Keep) | None => match self.renamer.as_ref().and_then(|r| r.name(text)) {
+                Some(new) if node.is_named() => {
+                    self.write_leaf(node.kind(), node.kind(), new.as_bytes(), sink);
+                }
+                _ => {
+                    self.write_node(node, node.kind(), sink);
+                }
+            },
+        }
     }
 
     /// When `node` is of a `qualified` kind and a module rename applies to its name,
