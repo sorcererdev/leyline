@@ -1448,7 +1448,15 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
     let h = edit_with_callers();
     let p = Places::new();
     let folder = p.folder();
-    // Nothing at all: the indexer, the copy, the helper.
+    assert_doctor_with_nothing_installed(&h, &p, &folder);
+    let copy = assert_doctor_with_the_copy_and_no_helper(&h, &p, &folder);
+    assert_doctor_with_a_helper_variable_naming_nothing(&h, &p);
+    assert_doctor_with_an_unexecutable_copy(&h, &p, &copy);
+    assert_doctor_with_no_folder_to_look_in(&h, &p);
+}
+
+// Nothing at all: the indexer, the copy, the helper.
+fn assert_doctor_with_nothing_installed(h: &History, p: &Places, folder: &Path) {
     let out = common::run_not_installed(&h.store(), &h.r, &["doctor"], 0, &[p.home_env()]);
     assert_eq!(
         doctor_languages(&out.stdout),
@@ -1476,8 +1484,11 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
             "helpers": [{ "program": "node", "found": null }]
         })
     );
+}
 
-    // The copy installed, and no helper to run it: the copy is still said to be there.
+// The copy installed, and no helper to run it: the copy is still said to be there.
+// Returns the copy's program.
+fn assert_doctor_with_the_copy_and_no_helper(h: &History, p: &Places, folder: &Path) -> PathBuf {
     let copy = p.install_copy("0.6.8", h.tools());
     let out = common::run_not_installed(&h.store(), &h.r, &["doctor"], 0, &[p.home_env()]);
     assert_eq!(
@@ -1491,8 +1502,11 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
             folder.display()
         )
     );
+    copy
+}
 
-    // A helper's variable that names nothing usable.
+// A helper's variable that names nothing usable.
+fn assert_doctor_with_a_helper_variable_naming_nothing(h: &History, p: &Places) {
     let env = [p.home_env(), ("LEYLINE_NODE", OsString::from(NO_INDEXER))];
     let v: Value = serde_json::from_str(
         &common::run_not_installed(&h.store(), &h.r, &["doctor", "--json"], 0, &env).stdout,
@@ -1507,9 +1521,11 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         json!([{ "program": "node", "found": null }])
     );
     assert_eq!(v["languages"][1]["setup"]["installed"], json!(true));
+}
 
-    // A copy whose program was made unexecutable is not installed.
-    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644)).unwrap();
+// A copy whose program was made unexecutable is not installed.
+fn assert_doctor_with_an_unexecutable_copy(h: &History, p: &Places, copy: &Path) {
+    std::fs::set_permissions(copy, std::fs::Permissions::from_mode(0o644)).unwrap();
     let v: Value = serde_json::from_str(
         &common::run_not_installed(
             &h.store(),
@@ -1526,8 +1542,10 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         v["languages"][1]["helpers"],
         json!([{ "program": "node", "found": "/bin/sh" }])
     );
+}
 
-    // No folder can be told: there is no copy to report.
+// No folder can be told: there is no copy to report.
+fn assert_doctor_with_no_folder_to_look_in(h: &History, p: &Places) {
     let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
     cmd.env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_HOME")

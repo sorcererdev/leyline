@@ -594,106 +594,22 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
             }
         };
 
-        // 1. The folder: the parent is HEAD, the commit's files are in the folder.
-        become_the_commit(&c, commit, parent);
-        let args = ["diff", "HEAD", "WORKTREE", "--json"];
-        let first = c.run(&args);
-        if first.code != 0 {
-            left_out(
-                Status::CommandFailed,
-                &format!(
-                    "diff HEAD WORKTREE: {}",
-                    first.stderr.lines().next().unwrap_or("")
-                ),
-                0,
-            );
-            continue;
-        }
-        let second = c.run(&args);
-        if second.code != 0 || first.stdout != second.stdout {
-            differing.push(commit.clone());
-        }
-        let folder: Value = serde_json::from_slice(&first.stdout).expect("--json gives JSON");
-        let inputs = folder["inputs_changed"].as_array().map_or(0, Vec::len);
-
-        // 2. A folder with a file held or broken is not compared.
-        let not_read = |key: &str| folder[key].as_array().is_none_or(|a| !a.is_empty());
-        if not_read("held") || not_read("broken") {
-            left_out(Status::HeldOrBroken, "held or broken", inputs);
-            continue;
-        }
-
-        // 3. The commit's own answer.
-        c.check_out(commit);
-        let ran = c.run(&["diff", parent, commit, "--json"]);
-        if ran.code != 0 {
-            let reason = format!("diff {parent} {commit}: {}", first_line(&ran.stderr));
-            left_out(Status::CommandFailed, &reason, inputs);
-            continue;
-        }
-        let at_commit: Value = serde_json::from_slice(&ran.stdout).expect("--json gives JSON");
+        let (folder, at_commit, inputs) = match the_two_answers(&c, commit, parent, &mut differing)
+        {
+            Ok(answers) => answers,
+            Err((status, reason, inputs)) => {
+                left_out(status, &reason, inputs);
+                continue;
+            }
+        };
         let (commit_through, folder_through) = (
             &at_commit["through_dependency"],
             &folder["through_dependency"],
         );
-        if commit_through.is_null() || folder_through.is_null() {
-            let side = match (commit_through.is_null(), folder_through.is_null()) {
-                (true, true) => "neither the commit's half nor the folder's",
-                (true, false) => "the commit's half",
-                _ => "the folder's half",
-            };
-            left_out(Status::HalfNotHad, &format!("{side} was not had"), inputs);
-            continue;
-        }
-
-        // 4. and 5. The judgement.
-        let mut j = judge(commit_through, folder_through);
-        let mut remembered: BTreeMap<(String, End), Option<Shown>> = BTreeMap::new();
-        for (address, _) in &j.misses {
-            if KNOWN_LIMIT.contains(&(commit.as_str(), address.as_str())) {
-                continue;
-            }
-            let lookup = |a: &str, end: End| {
-                let key = (a.to_string(), end);
-                remembered
-                    .entry(key)
-                    .or_insert_with(|| {
-                        let rev = match end {
-                            End::Parent => parent,
-                            End::Commit => commit,
-                        };
-                        shown(&c, a, rev)
-                    })
-                    .clone()
-            };
-            if let Some(n) = indexer_noise(commit_through, address, lookup) {
-                eprintln!(
-                    "{commit}: {address}: counted as indexer noise: {}: at the parent {}, at the commit {}",
-                    n.member,
-                    symbols(&n.parent_only),
-                    symbols(&n.commit_only)
-                );
-                j.noise.insert(address.clone(), n);
-            }
-        }
+        let j = judge_with_indexer_noise(&c, commit, parent, commit_through, folder_through);
         commit_rows.push(commit_row(commit, Status::Compared, "", &j, inputs));
         definition_rows_all.extend(definition_rows(commit, &j));
-        totals.compared += 1;
-        totals.listed += j.listed;
-        totals.reached_of_listed += j.covered_by_reached;
-        totals.only_cannot_speak_for += j.only_cannot_speak_for;
-        for (address, _) in &j.misses {
-            totals.misses += 1;
-            if KNOWN_LIMIT.contains(&(commit.as_str(), address.as_str())) {
-                totals.known_limit += 1;
-            } else if j.noise.contains_key(address) {
-                totals.indexer_noise += 1;
-            } else {
-                unknown_misses.push((commit.clone(), address.clone()));
-            }
-        }
-        totals.extras_under_cause += j.extras_under_cause.len();
-        totals.extras_apart += j.extras_apart.len();
+        count_compared_commit(&mut totals, &mut unknown_misses, commit, &j);
     }
 
     std::fs::write(root.join("commits.tsv"), commit_rows.join("\n") + "\n").unwrap();
@@ -703,6 +619,139 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
     )
     .unwrap();
 
+    print_httpx_totals(&totals, &root);
+    assert_httpx_totals(&totals, &differing, &unknown_misses);
+}
+
+// Steps 1 to 3 for one commit: the folder's answer, then the commit's own. Returns both
+// answers and how many inputs changed, or the status, reason and inputs to leave the commit
+// out with.
+fn the_two_answers(
+    c: &Clone,
+    commit: &str,
+    parent: &str,
+    differing: &mut Vec<String>,
+) -> Result<(Value, Value, usize), (Status, String, usize)> {
+    // 1. The folder: the parent is HEAD, the commit's files are in the folder.
+    become_the_commit(c, commit, parent);
+    let args = ["diff", "HEAD", "WORKTREE", "--json"];
+    let first = c.run(&args);
+    if first.code != 0 {
+        return Err((
+            Status::CommandFailed,
+            format!(
+                "diff HEAD WORKTREE: {}",
+                first.stderr.lines().next().unwrap_or("")
+            ),
+            0,
+        ));
+    }
+    let second = c.run(&args);
+    if second.code != 0 || first.stdout != second.stdout {
+        differing.push(commit.to_string());
+    }
+    let folder: Value = serde_json::from_slice(&first.stdout).expect("--json gives JSON");
+    let inputs = folder["inputs_changed"].as_array().map_or(0, Vec::len);
+
+    // 2. A folder with a file held or broken is not compared.
+    let not_read = |key: &str| folder[key].as_array().is_none_or(|a| !a.is_empty());
+    if not_read("held") || not_read("broken") {
+        return Err((Status::HeldOrBroken, "held or broken".to_string(), inputs));
+    }
+
+    // 3. The commit's own answer.
+    c.check_out(commit);
+    let ran = c.run(&["diff", parent, commit, "--json"]);
+    if ran.code != 0 {
+        let reason = format!("diff {parent} {commit}: {}", first_line(&ran.stderr));
+        return Err((Status::CommandFailed, reason, inputs));
+    }
+    let at_commit: Value = serde_json::from_slice(&ran.stdout).expect("--json gives JSON");
+    let (commit_through, folder_through) = (
+        &at_commit["through_dependency"],
+        &folder["through_dependency"],
+    );
+    if commit_through.is_null() || folder_through.is_null() {
+        let side = match (commit_through.is_null(), folder_through.is_null()) {
+            (true, true) => "neither the commit's half nor the folder's",
+            (true, false) => "the commit's half",
+            _ => "the folder's half",
+        };
+        return Err((Status::HalfNotHad, format!("{side} was not had"), inputs));
+    }
+    Ok((folder, at_commit, inputs))
+}
+
+// Steps 4 and 5, the judgement: what the commit lists and the folder does not reach, with
+// the misses that are indexer noise recorded.
+fn judge_with_indexer_noise(
+    c: &Clone,
+    commit: &str,
+    parent: &str,
+    commit_through: &Value,
+    folder_through: &Value,
+) -> Judgement {
+    // 4. and 5. The judgement.
+    let mut j = judge(commit_through, folder_through);
+    let mut remembered: BTreeMap<(String, End), Option<Shown>> = BTreeMap::new();
+    for (address, _) in &j.misses {
+        if KNOWN_LIMIT.contains(&(commit, address.as_str())) {
+            continue;
+        }
+        let lookup = |a: &str, end: End| {
+            let key = (a.to_string(), end);
+            remembered
+                .entry(key)
+                .or_insert_with(|| {
+                    let rev = match end {
+                        End::Parent => parent,
+                        End::Commit => commit,
+                    };
+                    shown(c, a, rev)
+                })
+                .clone()
+        };
+        if let Some(n) = indexer_noise(commit_through, address, lookup) {
+            eprintln!(
+                "{commit}: {address}: counted as indexer noise: {}: at the parent {}, at the commit {}",
+                n.member,
+                symbols(&n.parent_only),
+                symbols(&n.commit_only)
+            );
+            j.noise.insert(address.clone(), n);
+        }
+    }
+    j
+}
+
+// Adds a compared commit's judgement to the totals, and its unexplained misses to the list.
+fn count_compared_commit(
+    totals: &mut Totals,
+    unknown_misses: &mut Vec<(String, String)>,
+    commit: &str,
+    j: &Judgement,
+) {
+    totals.compared += 1;
+    totals.listed += j.listed;
+    totals.reached_of_listed += j.covered_by_reached;
+    totals.only_cannot_speak_for += j.only_cannot_speak_for;
+    for (address, _) in &j.misses {
+        totals.misses += 1;
+        if KNOWN_LIMIT.contains(&(commit, address.as_str())) {
+            totals.known_limit += 1;
+        } else if j.noise.contains_key(address) {
+            totals.indexer_noise += 1;
+        } else {
+            unknown_misses.push((commit.to_string(), address.clone()));
+        }
+    }
+    totals.extras_under_cause += j.extras_under_cause.len();
+    totals.extras_apart += j.extras_apart.len();
+}
+
+// The two lines the run prints: the commits by what became of them, the definitions by
+// whether the folder reached them.
+fn print_httpx_totals(totals: &Totals, root: &Path) {
     eprintln!(
         "httpx before {HTTPX_COMMIT}: {} commits in the window ({} merges left out); compared {}; \
          left out: held or broken {}, a command failed {}, a half not had {}",
@@ -726,7 +775,11 @@ fn the_folder_lists_what_the_commit_lists_on_httpx() {
         totals.extras_apart,
         root.display()
     );
+}
 
+// The run's assertions: the two runs agree, enough commits were compared, some definition
+// was listed, and every miss is explained.
+fn assert_httpx_totals(totals: &Totals, differing: &[String], unknown_misses: &[(String, String)]) {
     assert!(
         differing.is_empty(),
         "two runs of diff HEAD WORKTREE differ for {differing:?}"

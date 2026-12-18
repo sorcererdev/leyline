@@ -1475,104 +1475,156 @@ fn labelled_facts_hold() {
     let mut failures = Vec::new();
     let mut summary = Vec::new();
     for (name, in_tune, in_heldout) in fact_corpora() {
-        let all = read_facts(name);
-        let chosen: Vec<&Fact> = all
-            .iter()
-            .filter(|f| sets.contains(&f.set.as_str()))
-            .collect();
-        if chosen.is_empty() {
-            continue;
-        }
-        let commits: BTreeSet<&str> = chosen.iter().map(|f| f.commit.as_str()).collect();
-        let revs: Vec<&str> = commits.into_iter().collect();
-        let indexed = Indexed::new(name, &revs);
-        for &set in sets {
-            let facts: Vec<&Fact> = chosen.iter().copied().filter(|f| f.set == set).collect();
-            if facts.is_empty() && !report {
-                assert_eq!(
-                    if set == "tune" { in_tune } else { in_heldout },
-                    0,
-                    "{name}: facts in the {set} set"
-                );
-            }
-            if facts.is_empty() {
-                continue;
-            }
-            if !report {
-                assert_eq!(
-                    facts.len(),
-                    if set == "tune" { in_tune } else { in_heldout },
-                    "{name}: facts in the {set} set"
-                );
-            }
-            let mut judged: Vec<(&Fact, Outcome)> = Vec::new();
-            let mut not_correct: BTreeSet<String> = BTreeSet::new();
-            for f in &facts {
-                let v = indexed.judge(f);
-                let mark = match v.outcome {
-                    Outcome::Correct => "ok",
-                    Outcome::Missed => "MISSED",
-                    Outcome::WrongGuess => "WRONG",
-                    Outcome::WrongUnmarked => "WRONG, UNMARKED LINK",
-                };
-                eprintln!("{name} {set}: [{mark}] {}", fact_line(f));
-                if v.outcome != Outcome::Correct {
-                    eprintln!("{}", v.detail);
-                    not_correct.insert(fact_line(f));
-                }
-                judged.push((f, v.outcome));
-            }
-            let all_outcomes: Vec<Outcome> = judged.iter().map(|(_, o)| *o).collect();
-            let line = format!("{name} {set}: {}", tally(&all_outcomes));
-            eprintln!("{line}");
-            summary.push(line);
-            if set == "held-out" {
-                for (label, kind, edited) in [
-                    ("continues edited", "continues", "yes"),
-                    ("continues not edited", "continues", "no"),
-                    ("created", "created", ""),
-                    ("deleted", "deleted", ""),
-                ] {
-                    let outcomes: Vec<Outcome> = judged
-                        .iter()
-                        .filter(|(f, _)| f.kind == kind && f.edited == edited)
-                        .map(|(_, o)| *o)
-                        .collect();
-                    let line = format!("{name} {set} {label}: {}", tally(&outcomes));
-                    eprintln!("{line}");
-                    summary.push(line);
-                }
-            }
-            let unmarked = all_outcomes
-                .iter()
-                .filter(|&&o| o == Outcome::WrongUnmarked)
-                .count();
-            if unmarked > 0 {
-                failures.push(format!(
-                    "{name} {set}: {unmarked} links the facts say are wrong, made without \
-                     the guess mark"
-                ));
-            }
-            if report {
-                continue;
-            }
-            let pinned: BTreeSet<String> = PINNED_FAILURES
-                .iter()
-                .filter(|(c, s, _)| *c == name && *s == set)
-                .map(|(_, _, f)| f.to_string())
-                .collect();
-            for f in not_correct.difference(&pinned) {
-                failures.push(format!("{name} {set}: newly not correct, not pinned: {f}"));
-            }
-            for f in pinned.difference(&not_correct) {
-                failures.push(format!(
-                    "{name} {set}: pinned as not correct, now correct: {f}"
-                ));
-            }
-        }
+        judge_the_facts_of_a_corpus(
+            (name, in_tune, in_heldout),
+            sets,
+            report,
+            &mut failures,
+            &mut summary,
+        );
     }
     eprintln!("{}", summary.join("\n"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// The chosen sets of one corpus: the facts of each set counted, judged and compared with the
+// pins. `counts` is its name and the number of facts of its tune and held-out sets.
+fn judge_the_facts_of_a_corpus(
+    counts: (&str, usize, usize),
+    sets: &[&str],
+    report: bool,
+    failures: &mut Vec<String>,
+    summary: &mut Vec<String>,
+) {
+    let (name, in_tune, in_heldout) = counts;
+    let all = read_facts(name);
+    let chosen: Vec<&Fact> = all
+        .iter()
+        .filter(|f| sets.contains(&f.set.as_str()))
+        .collect();
+    if chosen.is_empty() {
+        return;
+    }
+    let commits: BTreeSet<&str> = chosen.iter().map(|f| f.commit.as_str()).collect();
+    let revs: Vec<&str> = commits.into_iter().collect();
+    let indexed = Indexed::new(name, &revs);
+    for &set in sets {
+        let facts: Vec<&Fact> = chosen.iter().copied().filter(|f| f.set == set).collect();
+        if facts.is_empty() && !report {
+            assert_eq!(
+                if set == "tune" { in_tune } else { in_heldout },
+                0,
+                "{name}: facts in the {set} set"
+            );
+        }
+        if facts.is_empty() {
+            continue;
+        }
+        if !report {
+            assert_eq!(
+                facts.len(),
+                if set == "tune" { in_tune } else { in_heldout },
+                "{name}: facts in the {set} set"
+            );
+        }
+        judge_one_set_of_facts(&indexed, (name, set), &facts, report, failures, summary);
+    }
+}
+
+// One set of facts of one corpus, judged against the engine; the lines it prints, the
+// failures it finds and the summary lines it adds.
+fn judge_one_set_of_facts(
+    indexed: &Indexed,
+    (name, set): (&str, &str),
+    facts: &[&Fact],
+    report: bool,
+    failures: &mut Vec<String>,
+    summary: &mut Vec<String>,
+) {
+    let mut judged: Vec<(&Fact, Outcome)> = Vec::new();
+    let mut not_correct: BTreeSet<String> = BTreeSet::new();
+    for f in facts {
+        let v = indexed.judge(f);
+        let mark = match v.outcome {
+            Outcome::Correct => "ok",
+            Outcome::Missed => "MISSED",
+            Outcome::WrongGuess => "WRONG",
+            Outcome::WrongUnmarked => "WRONG, UNMARKED LINK",
+        };
+        eprintln!("{name} {set}: [{mark}] {}", fact_line(f));
+        if v.outcome != Outcome::Correct {
+            eprintln!("{}", v.detail);
+            not_correct.insert(fact_line(f));
+        }
+        judged.push((f, v.outcome));
+    }
+    let all_outcomes: Vec<Outcome> = judged.iter().map(|(_, o)| *o).collect();
+    let line = format!("{name} {set}: {}", tally(&all_outcomes));
+    eprintln!("{line}");
+    summary.push(line);
+    if set == "held-out" {
+        tally_held_out_by_kind(name, set, &judged, summary);
+    }
+    let unmarked = all_outcomes
+        .iter()
+        .filter(|&&o| o == Outcome::WrongUnmarked)
+        .count();
+    if unmarked > 0 {
+        failures.push(format!(
+            "{name} {set}: {unmarked} links the facts say are wrong, made without \
+             the guess mark"
+        ));
+    }
+    if report {
+        return;
+    }
+    compare_with_the_pins(name, set, &not_correct, failures);
+}
+
+// The held-out outcomes by kind of fact, one printed line each.
+fn tally_held_out_by_kind(
+    name: &str,
+    set: &str,
+    judged: &[(&Fact, Outcome)],
+    summary: &mut Vec<String>,
+) {
+    for (label, kind, edited) in [
+        ("continues edited", "continues", "yes"),
+        ("continues not edited", "continues", "no"),
+        ("created", "created", ""),
+        ("deleted", "deleted", ""),
+    ] {
+        let outcomes: Vec<Outcome> = judged
+            .iter()
+            .filter(|(f, _)| f.kind == kind && f.edited == edited)
+            .map(|(_, o)| *o)
+            .collect();
+        let line = format!("{name} {set} {label}: {}", tally(&outcomes));
+        eprintln!("{line}");
+        summary.push(line);
+    }
+}
+
+// The facts not answered correctly are exactly the ones `PINNED_FAILURES` lists.
+fn compare_with_the_pins(
+    name: &str,
+    set: &str,
+    not_correct: &BTreeSet<String>,
+    failures: &mut Vec<String>,
+) {
+    let pinned: BTreeSet<String> = PINNED_FAILURES
+        .iter()
+        .filter(|(c, s, _)| *c == name && *s == set)
+        .map(|(_, _, f)| f.to_string())
+        .collect();
+    for f in not_correct.difference(&pinned) {
+        failures.push(format!("{name} {set}: newly not correct, not pinned: {f}"));
+    }
+    for f in pinned.difference(not_correct) {
+        failures.push(format!(
+            "{name} {set}: pinned as not correct, now correct: {f}"
+        ));
+    }
 }
 
 /// The held-out facts of each corpus, checked for form without looking at any answer:
@@ -1590,7 +1642,16 @@ fn labelled_facts_hold() {
 #[test]
 #[ignore]
 fn fresh_facts_are_well_formed() {
-    // The committed copies must be the frozen ones (skipped when another directory is used).
+    assert_the_committed_copies_are_the_frozen_ones();
+    // Every corpus with facts (or the one `LEYLINE_FACTS_CORPUS` names), montjoie's
+    // included; not `CORPORA`, which the tests of the other two corpora loop over.
+    for (name, in_tune, _) in fact_corpora() {
+        check_the_form_of_the_fresh_facts(name, in_tune);
+    }
+}
+
+// The committed copies must be the frozen ones (skipped when another directory is used).
+fn assert_the_committed_copies_are_the_frozen_ones() {
     if std::env::var_os("LEYLINE_HELDOUT_DIR").is_none() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
         let out = Command::new("shasum")
@@ -1604,122 +1665,136 @@ fn fresh_facts_are_well_formed() {
             String::from_utf8_lossy(&out.stdout)
         );
     }
-    const QUOTA: &str = "24 continues (12 edited, 12 not), 8 created, 8 deleted";
-    // Every corpus with facts (or the one `LEYLINE_FACTS_CORPUS` names), montjoie's
-    // included; not `CORPORA`, which the tests of the other two corpora loop over.
-    for (name, in_tune, _) in fact_corpora() {
-        let all = read_facts(name);
-        let tune: Vec<&Fact> = all.iter().filter(|f| f.set == "tune").collect();
-        let fresh: Vec<&Fact> = all.iter().filter(|f| f.set == "held-out").collect();
-        let repo = corpus(name);
-        let mut broken: Vec<String> = Vec::new();
-        let mut noted: Vec<String> = Vec::new();
-        let halved = in_tune > 0;
-        let mut per_commit: BTreeMap<&str, usize> = BTreeMap::new();
-        let tmp = tempfile::tempdir().unwrap();
-        let store = tmp.path().join("s.db");
-        // Neither of these may panic or print: a failure carries the commit.
-        let addresses = |rev: &str| -> Option<BTreeSet<String>> {
-            let args = ["defs", "--json", "--at", rev];
-            let (ok, stdout, _) = mj_status(&repo, &store, 8, &args);
-            let v: Value = ok.then(|| serde_json::from_slice(&stdout).ok()).flatten()?;
-            v["definitions"]
-                .as_array()?
-                .iter()
-                .map(|d| d["address"].as_str().map(str::to_string))
-                .collect()
-        };
-        let parent_count = |commit: &str| -> Option<usize> {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&repo)
-                .args(["rev-list", "--parents", "-n", "1", commit])
-                .output()
-                .ok()?;
-            let text = String::from_utf8(out.stdout).ok()?;
-            out.status
-                .success()
-                .then(|| text.split_whitespace().count() - 1)
-        };
-        for (i, f) in fresh.iter().enumerate() {
-            let mut fail = |rule: &str| broken.push(format!("fact {}: {rule}", i + 1));
-            *per_commit.entry(f.commit.as_str()).or_default() += 1;
-            match parent_count(&f.commit) {
-                None => fail("the commit cannot be read from the clone"),
-                Some(1) => {}
-                Some(_) => fail("the commit does not have exactly one parent"),
-            }
-            if !f
-                .commit
-                .starts_with(['8', '9', 'a', 'b', 'c', 'd', 'e', 'f'])
-            {
-                let rule = "the commit hash does not start with 8 to f";
-                if halved {
-                    fail(rule);
-                } else {
-                    noted.push(format!("fact {}: {rule}", i + 1));
-                }
-            }
-            if !f.to.is_empty() && !addresses(&f.commit).is_some_and(|a| a.contains(&f.to)) {
-                fail("`to` is not a definition at the commit");
-            }
-            let parent = format!("{}^1", f.commit);
-            if !f.from.is_empty() && !addresses(&parent).is_some_and(|a| a.contains(&f.from)) {
-                fail("`from` is not a definition at the commit's parent");
-            }
-            if tune.iter().any(|t| {
-                t.commit == f.commit
-                    && ((!f.from.is_empty() && t.from == f.from)
-                        || (!f.to.is_empty() && t.to == f.to))
-            }) {
-                fail("a tuning fact has the same commit and the same `from` or `to`");
-            }
-            let edited_ok = if f.kind == "continues" {
-                ["yes", "no"].contains(&f.edited.as_str())
+}
+
+// The definitions at a revision, or `None`.
+// Neither this nor `parent_count` may panic or print: a failure carries the commit.
+fn addresses_at(repo: &Path, store: &Path, rev: &str) -> Option<BTreeSet<String>> {
+    let args = ["defs", "--json", "--at", rev];
+    let (ok, stdout, _) = mj_status(repo, store, 8, &args);
+    let v: Value = ok.then(|| serde_json::from_slice(&stdout).ok()).flatten()?;
+    v["definitions"]
+        .as_array()?
+        .iter()
+        .map(|d| d["address"].as_str().map(str::to_string))
+        .collect()
+}
+
+// How many parents a commit has, or `None` if the clone cannot say.
+fn parent_count(repo: &Path, commit: &str) -> Option<usize> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-list", "--parents", "-n", "1", commit])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    out.status
+        .success()
+        .then(|| text.split_whitespace().count() - 1)
+}
+
+// The held-out facts of one corpus checked for form: each rule broken is printed, and the
+// run fails if any is.
+fn check_the_form_of_the_fresh_facts(name: &str, in_tune: usize) {
+    let all = read_facts(name);
+    let tune: Vec<&Fact> = all.iter().filter(|f| f.set == "tune").collect();
+    let fresh: Vec<&Fact> = all.iter().filter(|f| f.set == "held-out").collect();
+    let repo = corpus(name);
+    let mut broken: Vec<String> = Vec::new();
+    let mut noted: Vec<String> = Vec::new();
+    let halved = in_tune > 0;
+    let mut per_commit: BTreeMap<&str, usize> = BTreeMap::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("s.db");
+    for (i, f) in fresh.iter().enumerate() {
+        let mut fail = |rule: &str| broken.push(format!("fact {}: {rule}", i + 1));
+        *per_commit.entry(f.commit.as_str()).or_default() += 1;
+        match parent_count(&repo, &f.commit) {
+            None => fail("the commit cannot be read from the clone"),
+            Some(1) => {}
+            Some(_) => fail("the commit does not have exactly one parent"),
+        }
+        if !f
+            .commit
+            .starts_with(['8', '9', 'a', 'b', 'c', 'd', 'e', 'f'])
+        {
+            let rule = "the commit hash does not start with 8 to f";
+            if halved {
+                fail(rule);
             } else {
-                f.edited.is_empty()
-            };
-            if !edited_ok {
-                fail("`edited` is wrong for the kind of fact");
+                noted.push(format!("fact {}: {rule}", i + 1));
             }
         }
-        for (i, f) in fresh.iter().enumerate() {
-            if per_commit[f.commit.as_str()] > 2 {
-                let line = format!("fact {}: the commit carries more than two facts", i + 1);
-                if halved {
-                    broken.push(line);
-                } else {
-                    noted.push(line);
-                }
-            }
+        if !f.to.is_empty()
+            && !addresses_at(&repo, &store, &f.commit).is_some_and(|a| a.contains(&f.to))
+        {
+            fail("`to` is not a definition at the commit");
         }
-        let count = |kind: &str, edited: Option<&str>| {
-            fresh
-                .iter()
-                .filter(|f| f.kind == kind && edited.is_none_or(|e| f.edited == e))
-                .count()
+        let parent = format!("{}^1", f.commit);
+        if !f.from.is_empty()
+            && !addresses_at(&repo, &store, &parent).is_some_and(|a| a.contains(&f.from))
+        {
+            fail("`from` is not a definition at the commit's parent");
+        }
+        if tune.iter().any(|t| {
+            t.commit == f.commit
+                && ((!f.from.is_empty() && t.from == f.from) || (!f.to.is_empty() && t.to == f.to))
+        }) {
+            fail("a tuning fact has the same commit and the same `from` or `to`");
+        }
+        let edited_ok = if f.kind == "continues" {
+            ["yes", "no"].contains(&f.edited.as_str())
+        } else {
+            f.edited.is_empty()
         };
-        let (edited, plain) = (
-            count("continues", Some("yes")),
-            count("continues", Some("no")),
-        );
-        let (created, deleted) = (count("created", None), count("deleted", None));
-        eprintln!(
-            "{name}: {} held-out facts: {} continues ({edited} edited, {plain} not), \
-             {created} created, {deleted} deleted",
-            fresh.len(),
-            count("continues", None)
-        );
-        if (count("continues", None), edited, plain, created, deleted) != (24, 12, 12, 8, 8) {
-            eprintln!("{name}: short of the quota of {QUOTA}");
+        if !edited_ok {
+            fail("`edited` is wrong for the kind of fact");
         }
-        for line in &noted {
-            eprintln!("{name}: note, no tuning half: {line}");
+    }
+    for (i, f) in fresh.iter().enumerate() {
+        if per_commit[f.commit.as_str()] > 2 {
+            let line = format!("fact {}: the commit carries more than two facts", i + 1);
+            if halved {
+                broken.push(line);
+            } else {
+                noted.push(line);
+            }
         }
-        for line in &broken {
-            eprintln!("{name}: {line}");
-        }
-        assert!(broken.is_empty(), "{name}: {} rules broken", broken.len());
+    }
+    print_the_fresh_fact_counts(name, &fresh, &noted, &broken);
+    assert!(broken.is_empty(), "{name}: {} rules broken", broken.len());
+}
+
+// The counts of the held-out facts by kind, a note on a shortfall against the quota, then
+// the notes and the broken rules.
+fn print_the_fresh_fact_counts(name: &str, fresh: &[&Fact], noted: &[String], broken: &[String]) {
+    const QUOTA: &str = "24 continues (12 edited, 12 not), 8 created, 8 deleted";
+    let count = |kind: &str, edited: Option<&str>| {
+        fresh
+            .iter()
+            .filter(|f| f.kind == kind && edited.is_none_or(|e| f.edited == e))
+            .count()
+    };
+    let (edited, plain) = (
+        count("continues", Some("yes")),
+        count("continues", Some("no")),
+    );
+    let (created, deleted) = (count("created", None), count("deleted", None));
+    eprintln!(
+        "{name}: {} held-out facts: {} continues ({edited} edited, {plain} not), \
+         {created} created, {deleted} deleted",
+        fresh.len(),
+        count("continues", None)
+    );
+    if (count("continues", None), edited, plain, created, deleted) != (24, 12, 12, 8, 8) {
+        eprintln!("{name}: short of the quota of {QUOTA}");
+    }
+    for line in noted {
+        eprintln!("{name}: note, no tuning half: {line}");
+    }
+    for line in broken {
+        eprintln!("{name}: {line}");
     }
 }
 

@@ -1268,6 +1268,24 @@ fn changes_history() -> History {
 #[test]
 fn changes_is_by_commit_with_its_kinds() {
     let h = changes_history();
+    let guess = assert_changes_json_by_commit(&h);
+    assert_changes_text_with_the_guess(&h, &guess);
+    assert_changes_since_leaves_out_earlier_commits(&h);
+    assert_changes_item_keys_in_order(&h);
+    // At an older revision.
+    let v = parsed(&h.run(&["changes", "process", "--at", &h.c[1], "--json"]));
+    assert_eq!(v["answer"].as_array().unwrap().len(), 2);
+    assert_eq!(v["complete"], json!(true));
+}
+
+// One line of the text answer of `changes`: the date, the commit `n`, its kinds.
+fn changes_line(c: &[String], n: usize, kinds: &str) -> String {
+    format!("2026-01-01  {}  {kinds}\n", &c[n][..12])
+}
+
+// The JSON answer of `changes` on the handler: its steps, the guessed step as the remainder,
+// the answer not complete. Returns the guess of the renamed step.
+fn assert_changes_json_by_commit(h: &History) -> Value {
     let c = &h.c;
     let v = parsed(&h.run(&["changes", "src/a.py:handle", "--json"]));
     assert_eq!(v["question"], json!("changes"));
@@ -1317,9 +1335,14 @@ fn changes_is_by_commit_with_its_kinds() {
     assert_eq!(v["within"], Value::Null);
     assert_eq!(v["files_not_read"], json!(0));
     assert_eq!(v["notes"], json!(CHANGES_NOTES));
+    guess
+}
 
+// The text answer of `changes`: a line per step, the guess scored, and the count of guesses.
+fn assert_changes_text_with_the_guess(h: &History, guess: &Value) {
+    let c = &h.c;
     let score = format!("{:.2}", guess.as_f64().unwrap());
-    let line = |n: usize, kinds: &str| format!("2026-01-01  {}  {kinds}\n", &c[n][..12]);
+    let line = |n: usize, kinds: &str| changes_line(c, n, kinds);
     assert_eq!(
         h.run(&["changes", "handle"]).stdout,
         format!(
@@ -1330,8 +1353,11 @@ fn changes_is_by_commit_with_its_kinds() {
             line(3, "moved_with_parent"),
         )
     );
+}
 
-    // `--since` leaves out the commits of the lineage at that revision.
+// `--since` leaves out the commits of the lineage at that revision.
+fn assert_changes_since_leaves_out_earlier_commits(h: &History) {
+    let c = &h.c;
     let v = parsed(&h.run(&["changes", "handle", "--since", &c[1], "--json"]));
     let commits: Vec<&str> = v["answer"]
         .as_array()
@@ -1347,9 +1373,13 @@ fn changes_is_by_commit_with_its_kinds() {
     assert_eq!(v["remainder"]["count"], json!(0));
     assert_eq!(
         h.run(&["changes", "handle", "--since", &c[2]]).stdout,
-        format!("{}complete\n", line(3, "moved_with_parent"))
+        format!("{}complete\n", changes_line(c, 3, "moved_with_parent"))
     );
-    // The keys of an item, in their order.
+}
+
+// The keys of an item, in their order.
+fn assert_changes_item_keys_in_order(h: &History) {
+    let c = &h.c;
     let answer = format!(
         r#"[
     {{
@@ -1380,10 +1410,6 @@ fn changes_is_by_commit_with_its_kinds() {
             &CHANGES_NOTES,
         )
     );
-    // At an older revision.
-    let v = parsed(&h.run(&["changes", "process", "--at", &c[1], "--json"]));
-    assert_eq!(v["answer"].as_array().unwrap().len(), 2);
-    assert_eq!(v["complete"], json!(true));
 }
 
 const V1: &str =
@@ -1396,6 +1422,15 @@ const OTHER2: &str = "def charge(card, cents):\n    return card.send(cents * 100
 
 #[test]
 fn origin_gives_the_first_event_and_each_move() {
+    assert_origin_of_a_moved_and_renamed_function();
+    assert_origin_of_a_copy();
+    assert_origin_of_a_rename_then_a_move();
+    assert_origin_guessed_step_is_the_remainder();
+}
+
+// The history of `void_invoice`: created, logged, then moved and renamed in one commit,
+// then its identifiers changed.
+fn assert_origin_of_a_moved_and_renamed_function() {
     let mut h = History::new();
     h.write("src/invoices/service.py", format!("{OTHER}\n{V1}"))
         .write("src/billing/commands.py", OTHER2);
@@ -1471,8 +1506,10 @@ fn origin_gives_the_first_event_and_each_move() {
             s(2)
         )
     );
+}
 
-    // A copy says what it was copied from, where that was then.
+// A copy says what it was copied from, where that was then.
+fn assert_origin_of_a_copy() {
     let mut h = History::new();
     let body = "(x):\n    y = x + 1\n    for i in range(y):\n        y += i\n    return y * 2\n";
     h.write("a.py", format!("def f{body}"));
@@ -1489,8 +1526,11 @@ fn origin_gives_the_first_event_and_each_move() {
             &h.c[1][..12]
         )
     );
+}
 
-    // A rename and a move in two commits are two lines of `moves`.
+// A rename and a move in two commits are two lines of `moves`.
+fn assert_origin_of_a_rename_then_a_move() {
+    let body = "(x):\n    y = x + 1\n    for i in range(y):\n        y += i\n    return y * 2\n";
     let mut h = History::new();
     h.write("a.py", format!("{OTHER}\n\ndef f{body}"));
     h.commit("create f");
@@ -1534,8 +1574,10 @@ fn origin_gives_the_first_event_and_each_move() {
             &h.c[2][..12]
         )
     );
+}
 
-    // A guessed step anywhere in the list is the remainder, in the shape of a move.
+// A guessed step anywhere in the list is the remainder, in the shape of a move.
+fn assert_origin_guessed_step_is_the_remainder() {
     let h = changes_history();
     let v = parsed(&h.run(&["origin", "handle", "--json"]));
     let renamed = &v["answer"]["moves"][0];
