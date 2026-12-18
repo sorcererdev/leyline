@@ -1364,6 +1364,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
         format!(
             "haskell: no indexer\n\
              javascript: no indexer\n\
+             json: no indexer\n\
              python: scip-python found at {} (by LEYLINE_SCIP_PYTHON), version fake 1.0 \
              (setup installs 0.6.8)\n\
              \x20 setup's copy: installed in {}\n\
@@ -1390,6 +1391,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
         format!(
             "haskell: no indexer\n\
              javascript: no indexer\n\
+             json: no indexer\n\
              python: scip-python found at {} (installed by setup), version 0.6.8\n\
              \x20 setup's copy: installed in {}\n\
              \x20 node: found at /bin/sh\n\
@@ -1410,6 +1412,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
         format!(
             "haskell: no indexer\n\
              javascript: no indexer\n\
+             json: no indexer\n\
              python: scip-python found at {} (on PATH), version 0.6.8\n\
              \x20 setup's copy: not installed, would be in {}\n\
              \x20 node: found at /bin/sh\n\
@@ -1445,7 +1448,7 @@ fn doctor_notes_a_version_that_is_not_the_pinned_one() {
     let out = common::run_not_installed(&h.store(), &h.r, &["doctor", "--json"], 0, &env);
     let v: Value = serde_json::from_str(&out.stdout).unwrap();
     assert_eq!(
-        (&v["languages"][2]["version"], &v["languages"][2]["pinned"]),
+        (&v["languages"][3]["version"], &v["languages"][3]["pinned"]),
         (&json!("0.6.7"), &json!("0.6.8"))
     );
     // The pinned one has no note.
@@ -1467,6 +1470,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         format!(
             "haskell: no indexer\n\
              javascript: no indexer\n\
+             json: no indexer\n\
              python: scip-python unavailable: scip-python is not installed\n\
              \x20 setup's copy: not installed, would be in {}\n\
              \x20 node: not found\n\
@@ -1483,7 +1487,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
     )
     .unwrap();
     assert_eq!(
-        v["languages"][2],
+        v["languages"][3],
         json!({
             "language": "python", "indexer": "scip-python", "found": null, "found_by": null,
             "version": null, "pinned": "0.6.8",
@@ -1501,6 +1505,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         format!(
             "haskell: no indexer\n\
              javascript: no indexer\n\
+             json: no indexer\n\
              python: scip-python unavailable: node was not found\n\
              \x20 setup's copy: installed in {}\n\
              \x20 node: not found\n\
@@ -1519,14 +1524,14 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
     )
     .unwrap();
     assert_eq!(
-        v["languages"][2]["reason"],
+        v["languages"][3]["reason"],
         json!("unavailable: LEYLINE_NODE names a file that cannot be run")
     );
     assert_eq!(
-        v["languages"][2]["helpers"],
+        v["languages"][3]["helpers"],
         json!([{ "program": "node", "found": null }])
     );
-    assert_eq!(v["languages"][2]["setup"]["installed"], json!(true));
+    assert_eq!(v["languages"][3]["setup"]["installed"], json!(true));
 
     // A copy whose program was made unexecutable is not installed.
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -1541,9 +1546,9 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         .stdout,
     )
     .unwrap();
-    assert_eq!(v["languages"][2]["setup"]["installed"], json!(false));
+    assert_eq!(v["languages"][3]["setup"]["installed"], json!(false));
     assert_eq!(
-        v["languages"][2]["helpers"],
+        v["languages"][3]["helpers"],
         json!([{ "program": "node", "found": "/bin/sh" }])
     );
 
@@ -1565,6 +1570,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         doctor_languages(&out),
         "haskell: no indexer\n\
          javascript: no indexer\n\
+         json: no indexer\n\
          python: scip-python unavailable: scip-python was not found\n\
          \x20 setup's copy: no folder to look in; set LEYLINE_HOME\n\
          \x20 node: found at /bin/sh\n\
@@ -1578,8 +1584,8 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
         &String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap(),
     )
     .unwrap();
-    assert_eq!(v["languages"][2]["setup"], json!(null));
-    assert_eq!(v["languages"][2]["pinned"], json!("0.6.8"));
+    assert_eq!(v["languages"][3]["setup"], json!(null));
+    assert_eq!(v["languages"][3]["pinned"], json!("0.6.8"));
 }
 
 #[test]
@@ -1605,6 +1611,9 @@ fn doctor_json_matches_the_contract() {
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
                   "helpers": null },
                 { "language": "javascript", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
+                { "language": "json", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
                   "helpers": null },
                 { "language": "python", "indexer": "scip-python",
@@ -1663,7 +1672,7 @@ fn doctor_json_matches_the_contract() {
     )
     .unwrap();
     assert_eq!(
-        (&v["languages"][2]["found"], &v["languages"][2]["found_by"]),
+        (&v["languages"][3]["found"], &v["languages"][3]["found_by"]),
         (&json!(copy.display().to_string()), &json!("setup"))
     );
     std::fs::remove_dir_all(p.folder()).unwrap();
@@ -1678,7 +1687,7 @@ fn doctor_json_matches_the_contract() {
     )
     .unwrap();
     assert_eq!(
-        (&v["languages"][2]["found"], &v["languages"][2]["found_by"]),
+        (&v["languages"][3]["found"], &v["languages"][3]["found_by"]),
         (&json!(on_path.display().to_string()), &json!("path"))
     );
     assert_eq!(h.fake_runs(), 2);

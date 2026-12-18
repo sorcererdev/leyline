@@ -1,0 +1,33 @@
+{
+  "orders": [
+    {
+      "id": 1,
+      "opened": true,
+      "customer_email": "ana@example.com",
+      "lines": [
+        { "sku": "COFFEE-1KG", "qty": 2, "unit_price": 1000 },
+        { "sku": "FILTER-100", "qty": 1, "unit_price": 500 }
+      ]
+    },
+    {
+      "id": 2,
+      "opened": false,
+      "customer_email": "ben@example.com",
+      "lines": [{ "sku": "GRINDER-X", "qty": 1, "unit_price": 8900 }]
+    },
+    {
+      "id": 3,
+      "opened": true,
+      "customer_email": "ana@example.com",
+      "lines": [
+        { "sku": "MUG-BLUE", "qty": 4, "unit_price": 650 },
+        { "sku": "COFFEE-1KG", "qty": 1, "unit_price": 1000 }
+      ]
+    }
+  ],
+  "customers": [
+    { "email": "ana@example.com", "name": "Ana Souza" },
+    { "email": "ben@example.com", "name": "Ben Carter" }
+  ],
+  "currency": "EUR"
+}

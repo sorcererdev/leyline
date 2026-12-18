@@ -10,6 +10,7 @@ fn python_is_registered() {
         [
             "haskell",
             "javascript",
+            "json",
             "python",
             "rust",
             "toml",
@@ -36,6 +37,8 @@ fn paths_map_to_languages() {
     assert_eq!(lang("next.config.mjs"), Some("javascript"));
     assert_eq!(lang("node_modules/next/index.d.ts"), None);
     assert_eq!(lang("Cargo.toml"), Some("toml"));
+    assert_eq!(lang("web/package.json"), Some("json"));
+    assert_eq!(lang("web/node_modules/next/package.json"), None);
 }
 
 #[test]

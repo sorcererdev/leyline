@@ -796,6 +796,61 @@ const TOML_PINNED: &[Pinned] = &[
     ),
 ];
 
+const JSON: &str = r#"{
+  "orders": [
+    { "id": 1, "lines": [{ "sku": "COFFEE-1KG", "qty": 2 }], "opened": true },
+    { "id": 2, "lines": [], "opened": false, "note": null }
+  ],
+  "rate": 0.15,
+  "a\"b": "tab\there é  two spaces",
+  "": "an empty key is no part",
+  "rate": -1e3
+}
+"#;
+
+const JSON_PINNED: &[Pinned] = &[
+    (
+        "",
+        "module",
+        "877bf8e3df372979a00bc581843b35f2e8b6f0216a180b3170730224f8eab05b",
+        "b60413de80f8c65af4327cd5eda73cdce959393eb553efa6adb089be8268c795",
+        "d158bc23d1f40dd220b4abf1d8f293085be6845c855d8ccd28e0cf7dc8a2dd7e",
+        16,
+    ),
+    (
+        "orders",
+        "key",
+        "59d152954c6a7d083dc00b776106a754eeebe2430e67d4f0bca9b8ed79bb9de0",
+        "d5d94ad2d50299a6aa6d91baac79d9e1575f8744e86c059299462d4f39c87e9e",
+        "1677031b0f794c1f500f0c287dc0210488b28e6ed502b50b8e699b72152c580f",
+        66,
+    ),
+    (
+        "rate",
+        "key",
+        "afc0094368651f4214cffe22edfbcfb5429704f1853789d0e7bac681638d5a3f",
+        "0d1a2f2acc9d58799b7942443d32b8b28ef29a43db1fe36f07361f7175a61173",
+        "3535bf083c0e748e7111603266de2ef781e8d41343309580fe5ae9d5a1b217a6",
+        3,
+    ),
+    (
+        "a\\\"b",
+        "key",
+        "71880b7a722dedb9e3fbc27ac4ebf23adc833ffe922bb531d8c713672a47178b",
+        "ef4ab303c555fe5c9783196f9b6061838e9923c1efad9831b7f412c0cda850cd",
+        "0456c85e52563c7646d4e0739baf80ffe5dc0c67d0f04bbaa2656156f768a211",
+        7,
+    ),
+    (
+        "rate#2",
+        "key",
+        "5b8393ac8fae096c1d6dd6fa5450797222978da3141c61d0892af8ad57cb8da7",
+        "da9262d4a0309fafd91353f6367fb19b6afc6edc3ea3fa29ccca0b6771bf0d4e",
+        "cb00606a80d7ba1116540a910446a3de84f296a07e10f2882c8c0a7d8c16e952",
+        3,
+    ),
+];
+
 fn check(language: &str, version: u32, source: &str, pinned: &[Pinned]) {
     let lang = sorcerer_leyline_lang::by_name(language).unwrap();
     assert_eq!(
@@ -874,4 +929,9 @@ fn javascript_hashes_are_pinned() {
 #[test]
 fn toml_hashes_are_pinned() {
     check("toml", 1, TOML, TOML_PINNED);
+}
+
+#[test]
+fn json_hashes_are_pinned() {
+    check("json", 1, JSON, JSON_PINNED);
 }

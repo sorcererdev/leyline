@@ -1,10 +1,14 @@
-//! The parts of data files, found by the generic extractor from the data files alone:
-//! a TOML table or top-level key. The fixture is the example shop's
-//! `backend/config/default.toml`, byte for byte.
+//! TOML's, JSON's and Markdown's parts, found by the generic extractor from the data
+//! files alone: a TOML table or top-level key, a JSON top-level key, a Markdown section
+//! (a heading and everything up to the next heading of the same or a higher level).
+//! The fixtures are the example shop's `backend/config/default.toml`,
+//! `backend/fixtures/orders.json` and `docs/refunds.md`, byte for byte (the last has no
+//! newline at its end).
 
 use sorcerer_leyline_lang::{FileDefs, Language, analyze};
 
 const TOML: &str = include_str!("fixtures/data/default.toml");
+const JSON: &str = include_str!("fixtures/data/orders.json");
 
 fn lang(name: &str) -> &'static Language {
     sorcerer_leyline_lang::by_name(name).unwrap_or_else(|| panic!("no language {name}"))
@@ -67,6 +71,26 @@ fn toml_tables_and_top_keys() {
     assert!(f.defs.iter().skip(1).all(|d| d.parent == Some(0)));
 }
 
+#[test]
+fn json_top_level_keys() {
+    let f = parts(lang("json"), JSON);
+    assert_eq!(
+        rows(&f),
+        owned(&[
+            ("orders", "key", 2, 27),
+            ("customers", "key", 28, 31),
+            ("currency", "key", 32, 32),
+        ])
+    );
+    // The comma after a value belongs to the object, not to the part before it.
+    for name in ["orders", "customers"] {
+        let d = f.defs.iter().find(|d| d.name == name).unwrap();
+        assert_eq!(&JSON[d.end_byte as usize..d.end_byte as usize + 1], ",");
+        assert!(text(&f, JSON, name).ends_with(']'), "{name}");
+    }
+    assert_eq!(text(&f, JSON, "currency"), "\"currency\": \"EUR\"");
+}
+
 /// An edit inside one part changes that part's hash and no other part's.
 fn only_changed(lang: &Language, before: &str, after: &str) -> Vec<String> {
     let (a, b) = (parts(lang, before), parts(lang, after));
@@ -87,6 +111,15 @@ fn toml_an_edit_changes_only_its_part() {
     let layout = TOML.replace("rate = 0.15", "rate   =   0.15");
     assert!(only_changed(lang("toml"), TOML, &layout).is_empty());
     assert_eq!(path_language("backend/config/default.toml"), Some("toml"));
+}
+
+#[test]
+fn json_an_edit_changes_only_its_part() {
+    let after = JSON.replace("\"EUR\"", "\"USD\"");
+    assert_eq!(only_changed(lang("json"), JSON, &after), ["currency"]);
+    let layout = JSON.replace("\"currency\": \"EUR\"", "\"currency\":\"EUR\"");
+    assert!(only_changed(lang("json"), JSON, &layout).is_empty());
+    assert_eq!(path_language("backend/fixtures/orders.json"), Some("json"));
 }
 
 fn path_language(path: &str) -> Option<&'static str> {

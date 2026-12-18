@@ -1,0 +1,22 @@
+language.toml, tags.scm
+  Leyline's own. The grammar ships no tags query.
+
+Grammar: tree-sitter-json 0.24.8 (https://github.com/tree-sitter/tree-sitter-json),
+  licence MIT. No file of it is copied into this directory.
+Crate used: tree-sitter-json 0.24.8 with tree-sitter 0.27 (loads without pinning).
+
+A JSON file's definitions are its parts (no likeness.toml or tests.toml: a JSON file
+is data, with no literals to compare and no test code): each key of the top-level
+object, with its value, is a definition of kind `key`, named by the key without its
+quotes (`orders`). The comma after a value is the object's: a part's range ends at its
+value. Nested keys are in the part's hash and are not parts. Normalisation is layout
+only (whitespace between tokens); a string is written with its exact contents.
+
+Known limits:
+- A file whose top level is not an object (an array, a number) has no parts.
+- An empty key, `""`, names nothing and is not a part: its text is the module's. A key
+  with escapes is named by its escapes as written (`a\"b`), and a key that ends in an
+  escaped quote loses that quote (`"a\""` is `a\`). Two equal keys are `k` and `k#2`.
+- A part's lines can hold the comma after it and the next part's start when a file
+  puts two keys on one line (`{"a": 1, "b": 2}`): the ranges in bytes are exact, but a
+  line-widened range would take both.

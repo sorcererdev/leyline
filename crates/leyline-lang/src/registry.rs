@@ -164,6 +164,19 @@ const ENTRIES: &[(&str, Entry)] = &[
         },
     ),
     (
+        "json",
+        Entry {
+            grammar: || tree_sitter_json::LANGUAGE.into(),
+            config_toml: include_str!("../../../languages/json/language.toml"),
+            tags_scm: include_str!("../../../languages/json/tags.scm"),
+            deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
+            likeness_toml: None,
+            tests_toml: None,
+        },
+    ),
+    (
         "python",
         Entry {
             grammar: || tree_sitter_python::LANGUAGE.into(),
