@@ -1,14 +1,15 @@
-//! TOML's, JSON's and Markdown's parts, found by the generic extractor from the data
+//! The parts of data and prose files, found by the generic extractor from the data
 //! files alone: a TOML table or top-level key, a JSON top-level key, a Markdown section
 //! (a heading and everything up to the next heading of the same or a higher level).
 //! The fixtures are the example shop's `backend/config/default.toml`,
 //! `backend/fixtures/orders.json` and `docs/refunds.md`, byte for byte (the last has no
 //! newline at its end).
 
-use sorcerer_leyline_lang::{FileDefs, Language, analyze};
+use sorcerer_leyline_lang::{FileDefs, Language, analyze, own_name};
 
 const TOML: &str = include_str!("fixtures/data/default.toml");
 const JSON: &str = include_str!("fixtures/data/orders.json");
+const MARKDOWN: &str = include_str!("fixtures/data/refunds.md");
 
 fn lang(name: &str) -> &'static Language {
     sorcerer_leyline_lang::by_name(name).unwrap_or_else(|| panic!("no language {name}"))
@@ -51,6 +52,18 @@ fn text<'s>(f: &FileDefs, src: &'s str, name: &str) -> &'s str {
     &src[d.start_byte as usize..d.end_byte as usize]
 }
 
+/// A part's heading path: the own names of its containers and its own, joined by ` > `.
+fn path(f: &FileDefs, index: usize) -> String {
+    let mut names = vec![own_name(&f.defs, index).to_string()];
+    let mut at = f.defs[index].parent;
+    while let Some(p) = at.filter(|&p| p != 0) {
+        names.push(own_name(&f.defs, p as usize).to_string());
+        at = f.defs[p as usize].parent;
+    }
+    names.reverse();
+    names.join(" > ")
+}
+
 #[test]
 fn toml_tables_and_top_keys() {
     let f = parts(lang("toml"), TOML);
@@ -91,6 +104,59 @@ fn json_top_level_keys() {
     assert_eq!(text(&f, JSON, "currency"), "\"currency\": \"EUR\"");
 }
 
+#[test]
+fn markdown_sections() {
+    let f = parts(lang("markdown"), MARKDOWN);
+    assert_eq!(
+        rows(&f),
+        owned(&[
+            ("Refund rules", "section", 1, 17),
+            ("Refund rules.Restocking fee", "section", 3, 10),
+            (
+                "Refund rules.Restocking fee.Unopened orders",
+                "section",
+                7,
+                10
+            ),
+            ("Refund rules.Refund window", "section", 11, 14),
+            ("Refund rules.Emails", "section", 15, 17),
+        ])
+    );
+    let paths: Vec<String> = (1..f.defs.len()).map(|i| path(&f, i)).collect();
+    assert_eq!(
+        paths,
+        [
+            "Refund rules",
+            "Refund rules > Restocking fee",
+            "Refund rules > Restocking fee > Unopened orders",
+            "Refund rules > Refund window",
+            "Refund rules > Emails",
+        ]
+    );
+    // The last section ends at the end of the file, which has no newline.
+    assert!(!MARKDOWN.ends_with('\n'));
+    let last = f.defs.last().unwrap();
+    assert_eq!(last.end_byte as usize, MARKDOWN.len());
+    assert_eq!(f.defs[1].end_byte as usize, MARKDOWN.len());
+    // A section ends where the next heading of its level or higher begins.
+    assert!(text(&f, MARKDOWN, "Refund rules.Restocking fee").ends_with("waived.\n\n"));
+}
+
+#[test]
+fn markdown_section_without_heading_text() {
+    let src = "#\ntext\n";
+    let f = parts(lang("markdown"), src);
+    // With no heading text, a section is named by its marker.
+    assert_eq!(rows(&f), owned(&[("#", "section", 1, 2)]));
+}
+
+#[test]
+fn markdown_text_before_the_first_heading_is_the_modules() {
+    let src = "intro\n\n## Two\n\nbody\n";
+    let f = parts(lang("markdown"), src);
+    assert_eq!(rows(&f), owned(&[("Two", "section", 3, 5)]));
+}
+
 /// An edit inside one part changes that part's hash and no other part's.
 fn only_changed(lang: &Language, before: &str, after: &str) -> Vec<String> {
     let (a, b) = (parts(lang, before), parts(lang, after));
@@ -120,6 +186,23 @@ fn json_an_edit_changes_only_its_part() {
     let layout = JSON.replace("\"currency\": \"EUR\"", "\"currency\":\"EUR\"");
     assert!(only_changed(lang("json"), JSON, &layout).is_empty());
     assert_eq!(path_language("backend/fixtures/orders.json"), Some("json"));
+}
+
+#[test]
+fn markdown_an_edit_changes_only_its_section() {
+    let md = lang("markdown");
+    let after = MARKDOWN.replace("30 days", "14 days");
+    assert_eq!(
+        only_changed(md, MARKDOWN, &after),
+        ["Refund rules.Refund window"]
+    );
+    // A nested section is a hole in the one around it: only its own shape changes.
+    let after = MARKDOWN.replace("shipping label", "return label");
+    assert_eq!(
+        only_changed(md, MARKDOWN, &after),
+        ["Refund rules.Restocking fee.Unopened orders"]
+    );
+    assert_eq!(path_language("docs/refunds.md"), Some("markdown"));
 }
 
 fn path_language(path: &str) -> Option<&'static str> {

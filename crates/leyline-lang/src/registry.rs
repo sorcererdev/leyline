@@ -176,6 +176,21 @@ const ENTRIES: &[(&str, Entry)] = &[
             tests_toml: None,
         },
     ),
+    // Markdown's block grammar: sections and their headings. Its inline grammar is
+    // not used.
+    (
+        "markdown",
+        Entry {
+            grammar: || tree_sitter_md::LANGUAGE.into(),
+            config_toml: include_str!("../../../languages/markdown/language.toml"),
+            tags_scm: include_str!("../../../languages/markdown/tags.scm"),
+            deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
+            likeness_toml: None,
+            tests_toml: None,
+        },
+    ),
     (
         "python",
         Entry {

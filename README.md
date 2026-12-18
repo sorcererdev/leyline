@@ -85,7 +85,7 @@ kind and the first 12 hex characters of its shape. The second `top` is `top#2`. 
 function inside a function is part of the definition around it, so the fixture's `inner`
 has no line of its own; `windows_only`, under an `if` at module level, has one.
 
-Eight languages are read: Python, Haskell, Rust, TypeScript, TSX, JavaScript, TOML and JSON. Rust has definitions and history;
+Nine languages are read: Python, Haskell, Rust, TypeScript, TSX, JavaScript, TOML, JSON and Markdown. Rust has definitions and history;
 `users`, `uses` and `reach` have no indexer for it yet. A Rust method is addressed through
 its `impl` block, a container named by its header: `src/a.rs:impl Display for Foo.fmt`.
 The header is written without the block's own generic parameter list (`impl<T> Foo<T>` is
@@ -113,6 +113,13 @@ their own. See `languages/toml/SOURCES`.
 JSON (`.json`) is read the same way: each key of the top-level object, with its value,
 is a part of kind `key` named without its quotes (`fixtures/orders.json:orders`). The
 comma after a value is the object's, not the part's. See `languages/json/SOURCES`.
+
+Markdown (`.md`, `.markdown`) too: a section, a heading and everything up to the next
+heading of the same or a higher level, is a part of kind `section`, named by its
+heading's text and holding the sections below it, so its name is its heading path
+(`docs/refunds.md:Refund rules.Restocking fee`). Text before the first heading is the
+module's. A section's hash is its text, with the sections below it as holes. See
+`languages/markdown/SOURCES`.
 
 Show one definition by address, by name (`show top` lists both `top` and `top#2`), or by
 a hex prefix (six or more characters) of its shape or skeleton; anything but exactly one
@@ -624,6 +631,7 @@ dependency file: absent (/home/me/shop/.git/leyline/store.deps.db)
 haskell: no indexer
 javascript: no indexer
 json: no indexer
+markdown: no indexer
 python: scip-python found at /home/me/.cache/leyline/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python (installed by setup), version 0.6.8
   setup's copy: installed in /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
   node: found at /usr/bin/node

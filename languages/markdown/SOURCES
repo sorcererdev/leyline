@@ -1,0 +1,36 @@
+language.toml, tags.scm
+  Leyline's own. The grammar's highlights and injections queries are not used.
+
+Grammar: tree-sitter-md 0.5.4 (https://github.com/tree-sitter-grammars/tree-sitter-markdown),
+  licence MIT, its block grammar (LANGUAGE); the inline grammar (INLINE_LANGUAGE) is
+  not used. No file of it is copied into this directory.
+Crate used: tree-sitter-md 0.5.4 with tree-sitter 0.27 (loads without pinning).
+
+A Markdown file's definitions are its sections (no likeness.toml or tests.toml: prose
+has no literals to compare and no test code). The grammar's `section` is a heading and
+everything up to the next heading of the same or a higher level, and holds the
+sections below it, so `section` is a container and a section's name is its heading
+path, joined by `.` as every container's member is: `Refund rules.Restocking fee`. The
+own name of each (Leyline's `own_name`) is its heading's text, so a heading path can be
+shown with any separator (`Refund rules > Restocking fee`). Text before the first
+heading is the module's. A section ends where the next heading of its level or higher
+begins, so the blank lines before that heading are in it, and the last ends at the end
+of the file, with or without a newline.
+
+A section's hash is its own text, the sections below it holes, as a method is in a
+class: an edit in `### Unopened orders` changes that section's hash and not that of the
+`## Restocking fee` around it (whose `tree` hash changes). Text is written as it is,
+spaces included (`inline` and fenced code are `verbatim`); blank lines between blocks
+are layout. A heading with no text (`#` alone) names its section by its marker, `#`.
+
+Known limits:
+- A setext heading (`Title` over `=====`) starts no section: the grammar makes
+  sections of ATX headings (`#`) only. Its text is in the section around it.
+- A heading's closing sequence is in its name: `## Two ##` is `Two ##`.
+- Two sections of one heading under one parent are `Two` and `Two#2`. A heading may
+  hold `.` (`v1.2`), so a name cannot be split at `.` to find the heading path: use
+  the parents, as `own_name` does. An address splits at its first `:`, so a heading
+  holding `:` is still one name (`docs/a.md:v1.2: notes`).
+- A skipped level nests as written: `### Deep` under `# A` is `A.Deep`.
+- Headings inside a block quote or a list item start no section.
+- Inline markup is text: `## The *fee*` is named `The *fee*`.

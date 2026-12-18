@@ -25,7 +25,7 @@ fn setup() -> (TestRepo, Repo, tempfile::TempDir) {
 fn indexes_only_language_files() {
     let (r, repo, dir) = setup();
     r.write("a.py", TWO_FNS);
-    r.write("notes.md", "# hi\n");
+    r.write("notes.txt", "hi\n");
     r.write(".venv/x.py", "x = 1\n");
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);

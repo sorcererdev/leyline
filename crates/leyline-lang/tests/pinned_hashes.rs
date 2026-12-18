@@ -851,6 +851,82 @@ const JSON_PINNED: &[Pinned] = &[
     ),
 ];
 
+const MARKDOWN: &str = r#"Intro text before any heading.
+
+# Refunds
+
+A fee of 15%, *always*.
+
+## Restocking fee
+
+- opened: yes
+- unopened: no
+
+```toml
+rate = 0.15
+```
+
+### Unopened orders
+
+Two  spaces stay.
+
+## Refund window
+
+#
+
+Under an empty heading."#;
+
+const MARKDOWN_PINNED: &[Pinned] = &[
+    (
+        "",
+        "module",
+        "3b144f56a6e282378a0353d0b562cefa4f2d514cbca89f9ba128d75e79b5a79a",
+        "a6e759e4f8b6fdca2a2a946fe4d7466c7b98c89feb5ce0d8a51aaa230c031ac7",
+        "9f5393ce88d4e83224b01df25bfa623e80de11a769c01a81a878926826ee518b",
+        4,
+    ),
+    (
+        "Refunds",
+        "section",
+        "544048b5a9d7d8c0012d5455c109894410f12edb1c7bda0392f82e1811774300",
+        "bdf9e8d8f47b8a44c08ceeb80316dbc2c74f956641b63cb8f5ff0a00ecff7071",
+        "35a933e007b1a474f4ca0d3b100836374817af8a60ed3a5dca73b3b3d45f1f38",
+        12,
+    ),
+    (
+        "Refunds.Restocking fee",
+        "section",
+        "f4d5479e04c85eef6ccd298c12bfbdd6658b31eba9d92581404095a4e987274c",
+        "f0afa8a2d845e355e3806a0b59e5c4a14f739a363fe2eeba6d282a0027b853fa",
+        "ac73d08a304a68e22b6240d35871ff6b69e38fc2190c0c7214a9a14a06084fe8",
+        22,
+    ),
+    (
+        "Refunds.Restocking fee.Unopened orders",
+        "section",
+        "c8eef048e5470239f8fba0103b7b4c580f6c59f0daa83ec43ee732c39731bd44",
+        "9c7b9593bc6bcd963e4b7426cf4f2611b0202b07fbe42bc03f06c4b98f44e1f6",
+        "a550b5b638185a0174bd0ed7b6ea6ca5b2ea64ea9b7796677eff24c4b04b30e5",
+        4,
+    ),
+    (
+        "Refunds.Refund window",
+        "section",
+        "838c1d0bf19c198691f08ad73bafce4729de5f6e76df6cdaad8e1f21efb4c89d",
+        "53b11e59713eca2780ef0ffa9b7f293aff8de0215607f22e3acee9de3eae9dbe",
+        "69dde78388d19c3e9e729bf88d3a53ea581d3f66a4efbd44ec1f1e25e1395ad1",
+        2,
+    ),
+    (
+        "#",
+        "section",
+        "1eb0c16171c05cffbd7aaa80121bea47e93e42df2590e2eeb60fd5e25e33e33a",
+        "82b7574bc9acd47dbf44e9be5ef4137833c491bbef945f470baabaa61ffd8c23",
+        "f29db7161deed47d0aca053916695f58486525b31f836e1574ec2f178796e21f",
+        3,
+    ),
+];
+
 fn check(language: &str, version: u32, source: &str, pinned: &[Pinned]) {
     let lang = sorcerer_leyline_lang::by_name(language).unwrap();
     assert_eq!(
@@ -934,4 +1010,9 @@ fn toml_hashes_are_pinned() {
 #[test]
 fn json_hashes_are_pinned() {
     check("json", 1, JSON, JSON_PINNED);
+}
+
+#[test]
+fn markdown_hashes_are_pinned() {
+    check("markdown", 1, MARKDOWN, MARKDOWN_PINNED);
 }

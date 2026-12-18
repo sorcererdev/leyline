@@ -11,6 +11,7 @@ fn python_is_registered() {
             "haskell",
             "javascript",
             "json",
+            "markdown",
             "python",
             "rust",
             "toml",
@@ -25,7 +26,8 @@ fn paths_map_to_languages() {
     let lang = |p| sorcerer_leyline_lang::for_path(p).map(|l| l.name);
     assert_eq!(lang("src/app/models.py"), Some("python"));
     assert_eq!(lang("models.py"), Some("python"));
-    assert_eq!(lang("README.md"), None);
+    assert_eq!(lang("README.md"), Some("markdown"));
+    assert_eq!(lang("README.txt"), None);
     assert_eq!(lang(".venv/lib/site.py"), None);
     assert_eq!(lang("a/node_modules/b/c.py"), None);
     assert_eq!(lang("src/main.rs"), Some("rust"));
