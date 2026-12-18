@@ -69,28 +69,54 @@ pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
     }) {
         return Ok(Vec::new());
     }
-    let graph = &tree.deps.graph;
-    let address_of = |d: DefId| without_ordinals(&graph.defs[d as usize].address);
     if tree.config.bases.is_none() {
         return Err(Refusal::NoBases {
-            address: address_of(target[0]),
+            address: address_of(tree, target[0]),
             language: tree.language.name.to_string(),
         });
     }
+    let (defined_at, by_address) = own_names(tree);
+    let members = members_of(tree, target, &defined_at, &by_address)?;
+    bases_are_known(tree, &defined_at, &members)?;
+    let mut members: Vec<DefId> = members.into_iter().collect();
+    members.sort_by_key(|&d| (address_of(tree, d), d));
+    Ok(members)
+}
+
+/// The address, without ordinals, of the definition `d` of the graph.
+fn address_of(tree: &Tree, d: DefId) -> String {
+    without_ordinals(&tree.deps.graph.defs[d as usize].address)
+}
+
+/// The definitions at each place of a definition's own name.
+type DefinedAt = BTreeMap<Place, Vec<DefId>>;
+
+/// Where the definitions of the graph are, by place and by address.
+fn own_names(tree: &Tree) -> (DefinedAt, BTreeMap<String, Vec<DefId>>) {
     // Each place of a definition's own name, with the definitions that have it; and the
     // definitions of each address.
-    let mut defined_at: BTreeMap<Place, Vec<DefId>> = BTreeMap::new();
+    let mut defined_at: DefinedAt = BTreeMap::new();
     let mut by_address: BTreeMap<String, Vec<DefId>> = BTreeMap::new();
-    for d in 0..graph.defs.len() as DefId {
+    for d in 0..tree.deps.graph.defs.len() as DefId {
         for place in places(tree, d) {
             defined_at.entry(place).or_default().push(d);
         }
-        by_address.entry(address_of(d)).or_default().push(d);
+        by_address.entry(address_of(tree, d)).or_default().push(d);
     }
+    (defined_at, by_address)
+}
+
+/// The members of the family: `target` and all it is related to, each with its address.
+fn members_of(
+    tree: &Tree,
+    target: &[DefId],
+    defined_at: &DefinedAt,
+    by_address: &BTreeMap<String, Vec<DefId>>,
+) -> Result<BTreeSet<DefId>, Refusal> {
     let mut members: BTreeSet<DefId> = BTreeSet::new();
     let mut queue: Vec<DefId> = Vec::new();
     let join = |d: DefId, members: &mut BTreeSet<DefId>, queue: &mut Vec<DefId>| {
-        for &same in &by_address[&address_of(d)] {
+        for &same in &by_address[&address_of(tree, d)] {
             if members.insert(same) {
                 queue.push(same);
             }
@@ -100,70 +126,84 @@ pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
         join(d, &mut members, &mut queue);
     }
     while let Some(d) = queue.pop() {
-        let own: BTreeSet<Place> = places(tree, d).into_iter().collect();
-        // Whether a symbol related to `d` has no place, and the places of those related to
-        // it where the graph has no definition: either refuses, once every relation of
-        // `d` has been read.
-        let mut no_place = false;
-        let mut unplaced: BTreeSet<(String, Option<u32>)> = BTreeSet::new();
-        // The definitions at `related`, the places of a symbol related to `d`; whether
-        // it has none; and those of its places where the graph has no definition.
-        let reached = |related: &[Place]| {
-            let mut found = Vec::new();
-            let mut missing = Vec::new();
-            for place in related {
-                match defined_at.get(place) {
-                    Some(defs) => found.extend(defs),
-                    None => missing.push(line_of(tree, place)),
-                }
-            }
-            (found, related.is_empty(), missing)
-        };
-        let refused = |unplaced: BTreeSet<(String, Option<u32>)>| Refusal::Unplaced {
-            member: address_of(d),
-            at: unplaced.into_iter().collect(),
-        };
-        for relation in &tree.positions.implements {
-            let mine = |places: &[Place]| places.iter().any(|p| own.contains(p));
-            let mut got = Vec::new();
-            if mine(&relation.from) {
-                match &relation.to {
-                    // A relation read before this one refuses first, as it always did.
-                    What::Outside(_) if no_place || !unplaced.is_empty() => {
-                        return Err(refused(unplaced));
-                    }
-                    What::Outside(symbol) => {
-                        return Err(Refusal::Outside {
-                            member: address_of(d),
-                            symbol: symbol.clone(),
-                        });
-                    }
-                    What::Defined(to) => got.push(reached(to)),
-                    // A local or a module is nothing a method implements: what the
-                    // member implements cannot be worked out. `positions` drops such a
-                    // relation today; this guards a change that would keep it.
-                    What::Local(_) | What::Module { .. } => {
-                        got.push((Vec::new(), true, Vec::new()))
-                    }
-                }
-            }
-            if let What::Defined(to) = &relation.to
-                && mine(to)
-            {
-                got.push(reached(&relation.from));
-            }
-            for (found, none, missing) in got {
-                no_place |= none;
-                unplaced.extend(missing);
-                for n in found {
-                    join(n, &mut members, &mut queue);
-                }
-            }
-        }
-        if no_place || !unplaced.is_empty() {
-            return Err(refused(unplaced));
+        for n in related_to(tree, defined_at, d)? {
+            join(n, &mut members, &mut queue);
         }
     }
+    Ok(members)
+}
+
+/// The definitions related to `d`, in the order read, or why the family cannot be had.
+fn related_to(tree: &Tree, defined_at: &DefinedAt, d: DefId) -> Result<Vec<DefId>, Refusal> {
+    let own: BTreeSet<Place> = places(tree, d).into_iter().collect();
+    // Whether a symbol related to `d` has no place, and the places of those related to
+    // it where the graph has no definition: either refuses, once every relation of
+    // `d` has been read.
+    let mut no_place = false;
+    let mut unplaced: BTreeSet<(String, Option<u32>)> = BTreeSet::new();
+    let mut related = Vec::new();
+    // The definitions at `related`, the places of a symbol related to `d`; whether
+    // it has none; and those of its places where the graph has no definition.
+    let reached = |related: &[Place]| {
+        let mut found: Vec<DefId> = Vec::new();
+        let mut missing = Vec::new();
+        for place in related {
+            match defined_at.get(place) {
+                Some(defs) => found.extend(defs),
+                None => missing.push(line_of(tree, place)),
+            }
+        }
+        (found, related.is_empty(), missing)
+    };
+    let refused = |unplaced: BTreeSet<(String, Option<u32>)>| Refusal::Unplaced {
+        member: address_of(tree, d),
+        at: unplaced.into_iter().collect(),
+    };
+    for relation in &tree.positions.implements {
+        let mine = |places: &[Place]| places.iter().any(|p| own.contains(p));
+        let mut got = Vec::new();
+        if mine(&relation.from) {
+            match &relation.to {
+                // A relation read before this one refuses first, as it always did.
+                What::Outside(_) if no_place || !unplaced.is_empty() => {
+                    return Err(refused(unplaced));
+                }
+                What::Outside(symbol) => {
+                    return Err(Refusal::Outside {
+                        member: address_of(tree, d),
+                        symbol: symbol.clone(),
+                    });
+                }
+                What::Defined(to) => got.push(reached(to)),
+                // A local or a module is nothing a method implements: what the
+                // member implements cannot be worked out. `positions` drops such a
+                // relation today; this guards a change that would keep it.
+                What::Local(_) | What::Module { .. } => got.push((Vec::new(), true, Vec::new())),
+            }
+        }
+        if let What::Defined(to) = &relation.to
+            && mine(to)
+        {
+            got.push(reached(&relation.from));
+        }
+        for (found, none, missing) in got {
+            no_place |= none;
+            unplaced.extend(missing);
+            related.extend(found);
+        }
+    }
+    if no_place || !unplaced.is_empty() {
+        return Err(refused(unplaced));
+    }
+    Ok(related)
+}
+
+/// Refuses the family when a class above a member names a base that is not known.
+fn bases_are_known(
+    tree: &Tree,
+    defined_at: &DefinedAt,
+    members: &BTreeSet<DefId>,
+) -> Result<(), Refusal> {
     // Each class that holds a member, then every class of the repository its bases are
     // settled on, level by level, each with the member it stands above.
     let mut classes: Vec<(usize, usize, DefId)> = members
@@ -183,14 +223,12 @@ pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
         if !checked.insert((file, class)) {
             continue;
         }
-        for above in known_bases(tree, &defined_at, file, class, &address_of(member))? {
+        for above in known_bases(tree, defined_at, file, class, &address_of(tree, member))? {
             let (f, index) = tree.at(above);
             classes.push((f, index, member));
         }
     }
-    let mut members: Vec<DefId> = members.into_iter().collect();
-    members.sort_by_key(|&d| (address_of(d), d));
-    Ok(members)
+    Ok(())
 }
 
 /// The places of the own name of the definition `d` of the graph.

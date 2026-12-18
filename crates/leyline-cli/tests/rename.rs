@@ -911,6 +911,58 @@ fn a_target_no_table_holds_writes_no_store() {
     assert_eq!(std::fs::read(h.store()).unwrap(), store);
 }
 
+/// A command line that holds two faults is refused for the one checked first, with the
+/// whole of stderr and the status of that one, and no file of the working folder is
+/// written: a target no table holds before a new name that is no identifier; a stub
+/// beside the target's file before a file to be edited that differs from HEAD. Each
+/// second fault, alone, is refused too.
+#[test]
+fn rename_reports_the_first_of_two_faults() {
+    let running = |h: &History| {
+        let head = h.r.git(&["rev-parse", "HEAD"]);
+        format!("running scip-python on {}…\n", &head[..12])
+    };
+    let h = five_places();
+    let before = folder_files(h.r.path());
+    let out = run(&h, &["rename", "nothing", "2f"], 2);
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        format!("{}no definition matches nothing\n", running(&h))
+    );
+    assert_eq!(folder_files(h.r.path()), before);
+    assert_eq!(h.r.git(&["status", "--porcelain"]), "");
+    let out = run(&h, &["rename", "f", "2f"], 1);
+    assert!(
+        out.stderr.contains("is not an identifier"),
+        "{}",
+        out.stderr
+    );
+
+    let files: &[(&str, &str)] = &[
+        ("pkg/a.py", "def f():\n    return 1\n"),
+        ("pkg/a.pyi", "def f() -> int: ...\n"),
+    ];
+    let h = planted(files, index(&files[..1]), Edited::Head);
+    h.write("pkg/a.py", "def f():\n    return 2\n");
+    let before = folder_files(h.r.path());
+    let out = run(&h, &["rename", "f", "start"], 1);
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        format!(
+            "{}leyline: pkg/a.pyi is a stub beside pkg/a.py: the index resolves its names \
+             through the stub, which the engine does not read\n",
+            running(&h)
+        )
+    );
+    assert_eq!(folder_files(h.r.path()), before);
+    let h = planted(&files[..1], index(&files[..1]), Edited::Head);
+    h.write("pkg/a.py", "def f():\n    return 2\n");
+    let out = run(&h, &["rename", "f", "start"], 1);
+    assert!(out.stderr.contains("differ from HEAD"), "{}", out.stderr);
+}
+
 /// The index puts the target on letters of longer names that hold the old name: the
 /// first and the second `f` of `ff`, and the `f` of the keyword `def`. None is an edit.
 #[test]
