@@ -44,8 +44,10 @@ The suite today: 1,946 passed, 0 failed, 62 ignored.
 **The length check for one crate**, until Task 12 turns the lint on for all (the threshold file is in place from Task 1):
 
 ```bash
-cargo clippy --offline -p CRATE --all-targets -- -D warnings -D clippy::too_many_lines
+cargo clippy --offline -p CRATE --all-targets --no-deps -- -D warnings -D clippy::too_many_lines
 ```
+
+`--no-deps` keeps the check to the crate named: without it clippy also reports the crates it depends on.
 
 ## Review Focus
 
@@ -121,7 +123,7 @@ A report more than one tenth slower goes back to the task's builder with the fun
   - Olifant (the Haskell query): Apache-2.0
   ```
 - [ ] **Step 3: the package table.** `[workspace.package]` gains `license = "Apache-2.0"`; every crate's `[package]` gains `license.workspace = true`. Check: `cargo metadata --offline --no-deps --format-version 1 | python3 -c "import json,sys; print({p['name']: p['license'] for p in json.load(sys.stdin)['packages']})"` shows `Apache-2.0` for all eight.
-- [ ] **Step 4: `clippy.toml`** with the one line `too-many-lines-threshold = 100`. Check: `cargo clippy --offline -p sorcerer-leyline-dupes --all-targets -- -D clippy::too_many_lines` fails and names `report` with `(118/100)`.
+- [ ] **Step 4: `clippy.toml`** with the one line `too-many-lines-threshold = 100`. Check: `cargo clippy --offline -p sorcerer-leyline-dupes --all-targets --no-deps -- -D clippy::too_many_lines` fails and names `report` with `(118/100)`.
 - [ ] **Step 5: `README.md`** gains one line saying the code is under Apache-2.0, pointing at `LICENSE` and `NOTICE`.
 - [ ] **Step 6:** the gates pass (suite 1,946 passed, 0 failed, 62 ignored; `Cargo.lock` unchanged). Commit: `Apache-2.0, with the notice; the threshold for long functions`.
 
