@@ -512,6 +512,17 @@ the engine's code did not change.
 - **Hosts for the city.** One viewer bundle served on localhost: a browser tab beside any
   editor first, with a small Neovim bridge, then a VS Code webview.
 - **Olifant's `plans/*.md` replace Leyline's own plan format.** Leyline draws them.
+- **What the city grows into,** noted by the owner on 17 December 2026 after the first
+  demo, so that it is not lost. None is designed, and their order against the other
+  work is not set. The first is the one the owner said to work on; the rest are for
+  later.
+  - **A live city:** the code changing is read by the city and updates in real time,
+    both for edits in an IDE and for edits done by an agent.
+  - **A proposed view:** an agent's proposal of edits, with an ADR or the like, shows
+    up as a proposed view on the city.
+  - **Visual effects,** so that one can see things happening: highlighting files,
+    for one.
+  - **Keys to navigate the city,** in the manner of vim's key combinations.
 
 ## Open
 
