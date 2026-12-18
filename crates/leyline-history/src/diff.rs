@@ -18,8 +18,8 @@ use sorcerer_leyline_store::{EventKind, LineageId, LineageStore, Oid, Store};
 
 use crate::lineage::check_state;
 use crate::{
-    BlobId, CommitId, Error, GivenPair, MatchError, Options, Origin, Repo, Side, SideFile,
-    index_history, lineages_at, match_with,
+    BlobId, CommitId, Error, EventDraft, GivenPair, MatchError, Options, Origin, Outcome, Repo,
+    Side, SideFile, index_history, lineages_at, match_with,
 };
 
 /// What differs between two commits. Every list is sorted by address; each definition
@@ -263,37 +263,12 @@ pub fn semantic_diff<S: Store + LineageStore>(
     let (old_sources, new_sources) = (read(&old_files)?, read(&new_files)?);
     let old = side(repo, store, a, &old_files, &old_sources, options)?;
     let new = side(repo, store, b, &new_files, &new_sources, options)?;
-    let history = |c: &CommitId| -> Result<BTreeSet<Oid>, Error> {
-        Ok(repo
-            .walk(std::slice::from_ref(c))?
-            .into_iter()
-            .map(|i| i.id.0)
-            .collect())
-    };
-    let (in_a, in_b) = (history(a)?, history(b)?);
-    let carriers = Carriers {
-        store,
-        between: in_a.symmetric_difference(&in_b).cloned().collect(),
-    };
-    // Each lineage pair with the guess that carried its lineage across, if any: a
-    // guessed pair supplies no rename to the matcher.
-    let mut given = Vec::new();
-    for (o, n) in lineage_pairs(&old, &new) {
-        given.push(GivenPair {
-            old: o,
-            new: n,
-            guess: carriers.lowest_guess(old.files[o.0].lineages[o.1])?,
-        });
-    }
+    let given = given_pairs(repo, store, a, b, &old, &new)?;
     let seconds = options.file_budget_seconds;
     let matching = match_with(&old, &new, &given, Renames::default()).map_err(|e| match e {
         MatchError::OverBudget { path } => over_budget(&path, seconds),
     })?;
 
-    let addr = |side: &Side, f: usize, i: usize| {
-        let file = &side.files[f];
-        address(&file.path, &file.parsed.defs().defs[i].name)
-    };
     // The paths of the files where some definition is reported.
     let mut touched: BTreeSet<&str> = BTreeSet::new();
     for o in &matching.outcomes {
@@ -309,80 +284,7 @@ pub fn semantic_diff<S: Store + LineageStore>(
             touched.insert(new_path);
             continue;
         };
-        let from = addr(&old, old_file, old_index);
-        diff.pairs.push(PairedDef {
-            from: from.clone(),
-            to: to.clone(),
-            guess,
-            changed: false,
-        });
-        let has = |kind: EventKind| o.events.iter().any(|e| e.kind == kind);
-        // The content event; `members_changed` is not a change of content: the members
-        // gained or lost are listed themselves.
-        let event = o.events.iter().find(|e| {
-            matches!(
-                e.kind,
-                EventKind::BodyChanged
-                    | EventKind::IdentifiersChanged
-                    | EventKind::ReferencesUpdated
-                    | EventKind::MembersChanged
-            )
-        });
-        let content = event.filter(|e| e.kind != EventKind::MembersChanged);
-        // Carried: it went with its container and kept its own name, so its address
-        // changed only as its container's did. A member renamed inside a container that
-        // moved (or one whose ordinal changed) is listed itself.
-        let own = |side: &Side, f: usize, i: usize| {
-            let defs = &side.files[f].parsed.defs().defs;
-            own_name(defs, i).to_string()
-        };
-        let carried = has(EventKind::MovedWithParent)
-            && own(&old, old_file, old_index) == own(&new, o.file, o.index);
-        let refs_only = content.is_some_and(|c| c.kind == EventKind::ReferencesUpdated);
-        let reported = match content {
-            Some(c) if !refs_only => {
-                diff.changed.push(ChangedDef {
-                    address: to.clone(),
-                    from: (from != to).then(|| from.clone()),
-                    kind: c.kind,
-                    renaming: c.renaming.clone(),
-                    guess,
-                });
-                true
-            }
-            _ if has(EventKind::Reordered) => {
-                diff.reordered.push(ReorderedDef {
-                    address: to.clone(),
-                    from: (from != to).then(|| from.clone()),
-                    guess,
-                });
-                true
-            }
-            // A definition carried by its container under its own name is not a move
-            // of its own: the container is the one listed.
-            _ if from != to && !carried => {
-                let shape =
-                    |side: &Side, f: usize, i: usize| side.files[f].parsed.defs().defs[i].shape;
-                let references_updated = match event {
-                    Some(e) => e.kind == EventKind::ReferencesUpdated,
-                    None => shape(&old, old_file, old_index) != shape(&new, o.file, o.index),
-                };
-                diff.moved.push(MovedDef {
-                    references_updated,
-                    from,
-                    to,
-                    guess,
-                });
-                true
-            }
-            Some(_) => {
-                diff.references_updated
-                    .push(UpdatedDef { address: to, guess });
-                true
-            }
-            None => false,
-        };
-        if reported {
+        if report_continuing(&mut diff, &old, &new, o, (old_file, old_index), guess, to) {
             touched.insert(new_path);
             touched.insert(old.files[old_file].path.as_str());
         }
@@ -392,12 +294,159 @@ pub fn semantic_diff<S: Store + LineageStore>(
         touched.insert(old.files[f].path.as_str());
     }
 
+    diff.formatting_only_files = formatting_only_files(&old_files, &new_files, &touched);
+    sort_lists(&mut diff);
+    diff.renames = matching.renames;
+    Ok(diff)
+}
+
+/// The pairs the matcher starts from: the definitions that share a lineage.
+fn given_pairs<S: LineageStore>(
+    repo: &Repo,
+    store: &S,
+    a: &CommitId,
+    b: &CommitId,
+    old: &Side,
+    new: &Side,
+) -> Result<Vec<GivenPair>, Error> {
+    let history = |c: &CommitId| -> Result<BTreeSet<Oid>, Error> {
+        Ok(repo
+            .walk(std::slice::from_ref(c))?
+            .into_iter()
+            .map(|i| i.id.0)
+            .collect())
+    };
+    let (in_a, in_b) = (history(a)?, history(b)?);
+    let carriers = Carriers {
+        store,
+        between: in_a.symmetric_difference(&in_b).cloned().collect(),
+    };
+    // Each lineage pair with the guess that carried its lineage across, if any: a
+    // guessed pair supplies no rename to the matcher.
+    let mut given = Vec::new();
+    for (o, n) in lineage_pairs(old, new) {
+        given.push(GivenPair {
+            old: o,
+            new: n,
+            guess: carriers.lowest_guess(old.files[o.0].lineages[o.1])?,
+        });
+    }
+    Ok(given)
+}
+
+/// The address of definition `i` of file `f` of a side.
+fn addr(side: &Side, f: usize, i: usize) -> String {
+    let file = &side.files[f];
+    address(&file.path, &file.parsed.defs().defs[i].name)
+}
+
+/// Lists a definition that continues one of the first commit among the pairs, and in
+/// the list of the diff it belongs to if any; returns whether it is in one.
+fn report_continuing(
+    diff: &mut SemanticDiff,
+    old: &Side,
+    new: &Side,
+    o: &Outcome,
+    (old_file, old_index): (usize, usize),
+    guess: Option<f64>,
+    to: String,
+) -> bool {
+    let from = addr(old, old_file, old_index);
+    diff.pairs.push(PairedDef {
+        from: from.clone(),
+        to: to.clone(),
+        guess,
+        changed: false,
+    });
+    let has = |kind: EventKind| o.events.iter().any(|e| e.kind == kind);
+    let event = content_event(o);
+    let content = event.filter(|e| e.kind != EventKind::MembersChanged);
+    // Carried: it went with its container and kept its own name, so its address
+    // changed only as its container's did. A member renamed inside a container that
+    // moved (or one whose ordinal changed) is listed itself.
+    let carried = has(EventKind::MovedWithParent)
+        && own(old, old_file, old_index) == own(new, o.file, o.index);
+    let refs_only = content.is_some_and(|c| c.kind == EventKind::ReferencesUpdated);
+    match content {
+        Some(c) if !refs_only => {
+            diff.changed.push(ChangedDef {
+                address: to.clone(),
+                from: (from != to).then(|| from.clone()),
+                kind: c.kind,
+                renaming: c.renaming.clone(),
+                guess,
+            });
+            true
+        }
+        _ if has(EventKind::Reordered) => {
+            diff.reordered.push(ReorderedDef {
+                address: to.clone(),
+                from: (from != to).then(|| from.clone()),
+                guess,
+            });
+            true
+        }
+        // A definition carried by its container under its own name is not a move
+        // of its own: the container is the one listed.
+        _ if from != to && !carried => {
+            let shape = |side: &Side, f: usize, i: usize| side.files[f].parsed.defs().defs[i].shape;
+            let references_updated = match event {
+                Some(e) => e.kind == EventKind::ReferencesUpdated,
+                None => shape(old, old_file, old_index) != shape(new, o.file, o.index),
+            };
+            diff.moved.push(MovedDef {
+                references_updated,
+                from,
+                to,
+                guess,
+            });
+            true
+        }
+        Some(_) => {
+            diff.references_updated
+                .push(UpdatedDef { address: to, guess });
+            true
+        }
+        None => false,
+    }
+}
+
+/// The content event of an outcome; `members_changed` is not a change of content: the
+/// members gained or lost are listed themselves.
+fn content_event(o: &Outcome) -> Option<&EventDraft> {
+    o.events.iter().find(|e| {
+        matches!(
+            e.kind,
+            EventKind::BodyChanged
+                | EventKind::IdentifiersChanged
+                | EventKind::ReferencesUpdated
+                | EventKind::MembersChanged
+        )
+    })
+}
+
+/// The own name of definition `i` of file `f` of a side.
+fn own(side: &Side, f: usize, i: usize) -> String {
+    let defs = &side.files[f].parsed.defs().defs;
+    own_name(defs, i).to_string()
+}
+
+/// The changed language files in which no definition is reported.
+fn formatting_only_files(
+    old_files: &[Present],
+    new_files: &[Present],
+    touched: &BTreeSet<&str>,
+) -> u32 {
     let files: BTreeSet<&str> = old_files
         .iter()
-        .chain(&new_files)
+        .chain(new_files)
         .map(|p| p.path.as_str())
         .collect();
-    diff.formatting_only_files = files.difference(&touched).count() as u32;
+    files.difference(touched).count() as u32
+}
+
+/// Sorts every list of the diff, and marks the pairs whose address is in `changed`.
+fn sort_lists(diff: &mut SemanticDiff) {
     diff.added.sort();
     diff.removed.sort();
     diff.changed.sort_by(|x, y| x.address.cmp(&y.address));
@@ -412,6 +461,4 @@ pub fn semantic_diff<S: Store + LineageStore>(
     }
     diff.pairs
         .sort_by(|x, y| (&x.to, &x.from).cmp(&(&y.to, &y.from)));
-    diff.renames = matching.renames;
-    Ok(diff)
 }

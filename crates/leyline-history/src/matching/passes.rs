@@ -20,6 +20,15 @@ const PLAIN: u8 = 0;
 const SENTINEL: u8 = 1;
 const NAMED: u8 = 2;
 
+/// What the old definitions of a round of step 5 ask of the new ones.
+struct Kinds {
+    /// Module name counts of the new modules, and of the old modules that refer to
+    /// themselves, by (members, kind).
+    new_counts: BTreeMap<(bool, String), BTreeSet<usize>>,
+    self_kinds: BTreeMap<(bool, bool, String), BTreeSet<usize>>,
+    named_kinds: BTreeSet<(bool, String)>,
+}
+
 /// A definition's own name, written so that no identifier can be it.
 const NAME_SENTINEL: &str = "\u{1}self";
 
@@ -246,149 +255,198 @@ impl State<'_, '_> {
             let base = self.book.current();
             let came = self.came();
             // First the old definitions to test, with their buckets.
-            let mut sources: Vec<(Node, Vec<Bucket>)> = Vec::new();
-            // Module name counts of the new modules, and of the old modules that refer
-            // to themselves, by (members, kind).
-            let mut new_counts: BTreeMap<(bool, String), BTreeSet<usize>> = BTreeMap::new();
-            for &n in &came {
-                if self.new.is_module(n) {
-                    let shell = self.new.has_members(n);
-                    new_counts
-                        .entry((shell, self.new.def(n).kind.clone()))
-                        .or_default()
-                        .insert(self.new.module_names(n.0).len());
-                }
-            }
-            let mut self_kinds: BTreeMap<(bool, bool, String), BTreeSet<usize>> = BTreeMap::new();
-            let mut named_kinds: BTreeSet<(bool, String)> = BTreeSet::new();
-            for o in self.gone() {
-                let shell = self.old.has_members(o);
-                let ids = self.ids_of(true, o)?;
-                let sep = self.old.separator(o.0);
-                let relevant = for_definition(&base, &ids, sep);
-                let itself = self.refers_to_itself(o, &ids);
-                let sentinel = itself && self.by_sentinel(o, &relevant);
-                let unchanged = match tested.get(&o) {
-                    Some(before) => same(before, &relevant),
-                    // Without renames that apply, step 3 already compared its shape; but
-                    // it never compares containers with members.
-                    None => !shell && relevant.is_empty() && !itself,
-                };
-                tested.insert(o, relevant.clone());
-                if unchanged {
-                    continue;
-                }
-                let kind = self.old.def(o).kind.clone();
-                let module = self.old.is_module(o);
-                let mut buckets = Vec::new();
-                if itself && !sentinel {
-                    // Its own name is renamed elsewhere: candidates of its name only.
-                    if !module && let Some(h) = self.under(true, o, &base)? {
-                        let name = self.old.info(o).bare.clone();
-                        buckets.push((NAMED, 0, 0, name, self.key(true, o, h)));
-                        named_kinds.insert((shell, kind.clone()));
-                    }
-                } else if !itself {
-                    let mut hs = vec![self.under(true, o, &base)?];
-                    if shell {
-                        // A member is also equal when its plain shape is.
-                        hs.push(self.under(true, o, &Renames::default())?);
-                        hs.dedup();
-                    }
-                    for h in hs.into_iter().flatten() {
-                        buckets.push((PLAIN, 0, 0, String::new(), self.key(true, o, h)));
-                    }
-                } else if module {
-                    let lo = self.old.module_names(o.0).len();
-                    let lens = new_counts
-                        .get(&(shell, kind.clone()))
-                        .cloned()
-                        .unwrap_or_default();
-                    let mut by_m: BTreeMap<usize, Option<Hash>> = BTreeMap::new();
-                    for ln in lens {
-                        let m = lo.min(ln);
-                        let h = match by_m.get(&m) {
-                            Some(h) => *h,
-                            None => {
-                                let h = self.old_sentinel(o, &base, m)?;
-                                by_m.insert(m, h);
-                                h
-                            }
-                        };
-                        if let Some(h) = h {
-                            buckets.push((SENTINEL, lo, ln, String::new(), self.key(true, o, h)));
-                        }
-                    }
-                    self_kinds
-                        .entry((shell, true, kind))
-                        .or_default()
-                        .insert(lo);
-                } else {
-                    if let Some(h) = self.old_sentinel(o, &base, 0)? {
-                        buckets.push((SENTINEL, 0, 0, String::new(), self.key(true, o, h)));
-                    }
-                    self_kinds
-                        .entry((shell, false, kind))
-                        .or_default()
-                        .insert(0);
-                }
-                if !buckets.is_empty() {
-                    sources.push((self.old_node(o, shell), buckets));
-                }
-            }
+            let mut kinds = Kinds {
+                new_counts: self.new_module_counts(&came),
+                self_kinds: BTreeMap::new(),
+                named_kinds: BTreeSet::new(),
+            };
+            let sources = self.renamed_sources(&base, &mut tested, &mut kinds)?;
             if sources.is_empty() {
                 return Ok(());
             }
             // Then the new definitions, in each bucket they can be in.
-            let mut targets: Vec<(Node, Vec<Bucket>)> = Vec::new();
-            for &n in &came {
-                let shell = self.new.has_members(n);
-                let module = self.new.is_module(n);
-                let kind = self.new.def(n).kind.clone();
-                let mut buckets = Vec::new();
-                let plain = match new_plain.get(&n) {
-                    Some(h) => *h,
-                    None => {
-                        let h = self.under(false, n, &Renames::default())?;
-                        new_plain.insert(n, h);
-                        h
-                    }
-                };
-                if let Some(h) = plain {
-                    buckets.push((PLAIN, 0, 0, String::new(), self.key(false, n, h)));
-                    if !module && named_kinds.contains(&(shell, kind.clone())) {
-                        let name = self.new.info(n).bare.clone();
-                        buckets.push((NAMED, 0, 0, name, self.key(false, n, h)));
-                    }
-                }
-                if let Some(los) = self_kinds.get(&(shell, module, kind)) {
-                    let ln = if module {
-                        self.new.module_names(n.0).len()
-                    } else {
-                        0
-                    };
-                    for &lo in los {
-                        let m = lo.min(ln);
-                        let h = match new_sentinels.get(&(n, m)) {
-                            Some(h) => *h,
-                            None => {
-                                let h = self.new_sentinel(n, m)?;
-                                new_sentinels.insert((n, m), h);
-                                h
-                            }
-                        };
-                        if let Some(h) = h {
-                            buckets.push((SENTINEL, lo, ln, String::new(), self.key(false, n, h)));
-                        }
-                    }
-                }
-                targets.push((self.new_node(n, shell), buckets));
-            }
+            let targets =
+                self.renamed_targets(&came, &kinds, &mut new_plain, &mut new_sentinels)?;
             let made = self.link_classes(&sources, &targets, &[], true, None);
             if made.is_empty() || !self.record_renames(&made) {
                 return Ok(());
             }
         }
+    }
+
+    /// Module name counts of the new modules, by (members, kind).
+    fn new_module_counts(&self, came: &[At]) -> BTreeMap<(bool, String), BTreeSet<usize>> {
+        let mut new_counts: BTreeMap<(bool, String), BTreeSet<usize>> = BTreeMap::new();
+        for &n in came {
+            if self.new.is_module(n) {
+                let shell = self.new.has_members(n);
+                new_counts
+                    .entry((shell, self.new.def(n).kind.clone()))
+                    .or_default()
+                    .insert(self.new.module_names(n.0).len());
+            }
+        }
+        new_counts
+    }
+
+    /// The old definitions step 5 tests this round, each with its buckets: those whose
+    /// renames that apply changed since they were last tested.
+    fn renamed_sources(
+        &mut self,
+        base: &Renames,
+        tested: &mut BTreeMap<At, Renames>,
+        kinds: &mut Kinds,
+    ) -> Result<Vec<(Node, Vec<Bucket>)>, MatchError> {
+        let mut sources: Vec<(Node, Vec<Bucket>)> = Vec::new();
+        for o in self.gone() {
+            let shell = self.old.has_members(o);
+            let ids = self.ids_of(true, o)?;
+            let sep = self.old.separator(o.0);
+            let relevant = for_definition(base, &ids, sep);
+            let itself = self.refers_to_itself(o, &ids);
+            let sentinel = itself && self.by_sentinel(o, &relevant);
+            let unchanged = match tested.get(&o) {
+                Some(before) => same(before, &relevant),
+                // Without renames that apply, step 3 already compared its shape; but
+                // it never compares containers with members.
+                None => !shell && relevant.is_empty() && !itself,
+            };
+            tested.insert(o, relevant.clone());
+            if unchanged {
+                continue;
+            }
+            let buckets = self.old_buckets(o, shell, itself, sentinel, base, kinds)?;
+            if !buckets.is_empty() {
+                sources.push((self.old_node(o, shell), buckets));
+            }
+        }
+        Ok(sources)
+    }
+
+    /// The buckets of old definition `o`, noting in `kinds` what it asks of the new ones.
+    fn old_buckets(
+        &mut self,
+        o: At,
+        shell: bool,
+        itself: bool,
+        sentinel: bool,
+        base: &Renames,
+        kinds: &mut Kinds,
+    ) -> Result<Vec<Bucket>, MatchError> {
+        let kind = self.old.def(o).kind.clone();
+        let module = self.old.is_module(o);
+        let mut buckets = Vec::new();
+        if itself && !sentinel {
+            // Its own name is renamed elsewhere: candidates of its name only.
+            if !module && let Some(h) = self.under(true, o, base)? {
+                let name = self.old.info(o).bare.clone();
+                buckets.push((NAMED, 0, 0, name, self.key(true, o, h)));
+                kinds.named_kinds.insert((shell, kind.clone()));
+            }
+        } else if !itself {
+            let mut hs = vec![self.under(true, o, base)?];
+            if shell {
+                // A member is also equal when its plain shape is.
+                hs.push(self.under(true, o, &Renames::default())?);
+                hs.dedup();
+            }
+            for h in hs.into_iter().flatten() {
+                buckets.push((PLAIN, 0, 0, String::new(), self.key(true, o, h)));
+            }
+        } else if module {
+            let lo = self.old.module_names(o.0).len();
+            let lens = kinds
+                .new_counts
+                .get(&(shell, kind.clone()))
+                .cloned()
+                .unwrap_or_default();
+            let mut by_m: BTreeMap<usize, Option<Hash>> = BTreeMap::new();
+            for ln in lens {
+                let m = lo.min(ln);
+                let h = match by_m.get(&m) {
+                    Some(h) => *h,
+                    None => {
+                        let h = self.old_sentinel(o, base, m)?;
+                        by_m.insert(m, h);
+                        h
+                    }
+                };
+                if let Some(h) = h {
+                    buckets.push((SENTINEL, lo, ln, String::new(), self.key(true, o, h)));
+                }
+            }
+            kinds
+                .self_kinds
+                .entry((shell, true, kind))
+                .or_default()
+                .insert(lo);
+        } else {
+            if let Some(h) = self.old_sentinel(o, base, 0)? {
+                buckets.push((SENTINEL, 0, 0, String::new(), self.key(true, o, h)));
+            }
+            kinds
+                .self_kinds
+                .entry((shell, false, kind))
+                .or_default()
+                .insert(0);
+        }
+        Ok(buckets)
+    }
+
+    /// The new definitions, each in every bucket it can be in; a hash is worked out once
+    /// across rounds, in `new_plain` and `new_sentinels`.
+    fn renamed_targets(
+        &mut self,
+        came: &[At],
+        kinds: &Kinds,
+        new_plain: &mut BTreeMap<At, Option<Hash>>,
+        new_sentinels: &mut BTreeMap<(At, usize), Option<Hash>>,
+    ) -> Result<Vec<(Node, Vec<Bucket>)>, MatchError> {
+        let mut targets: Vec<(Node, Vec<Bucket>)> = Vec::new();
+        for &n in came {
+            let shell = self.new.has_members(n);
+            let module = self.new.is_module(n);
+            let kind = self.new.def(n).kind.clone();
+            let mut buckets = Vec::new();
+            let plain = match new_plain.get(&n) {
+                Some(h) => *h,
+                None => {
+                    let h = self.under(false, n, &Renames::default())?;
+                    new_plain.insert(n, h);
+                    h
+                }
+            };
+            if let Some(h) = plain {
+                buckets.push((PLAIN, 0, 0, String::new(), self.key(false, n, h)));
+                if !module && kinds.named_kinds.contains(&(shell, kind.clone())) {
+                    let name = self.new.info(n).bare.clone();
+                    buckets.push((NAMED, 0, 0, name, self.key(false, n, h)));
+                }
+            }
+            if let Some(los) = kinds.self_kinds.get(&(shell, module, kind)) {
+                let ln = if module {
+                    self.new.module_names(n.0).len()
+                } else {
+                    0
+                };
+                for &lo in los {
+                    let m = lo.min(ln);
+                    let h = match new_sentinels.get(&(n, m)) {
+                        Some(h) => *h,
+                        None => {
+                            let h = self.new_sentinel(n, m)?;
+                            new_sentinels.insert((n, m), h);
+                            h
+                        }
+                    };
+                    if let Some(h) = h {
+                        buckets.push((SENTINEL, lo, ln, String::new(), self.key(false, n, h)));
+                    }
+                }
+            }
+            targets.push((self.new_node(n, shell), buckets));
+        }
+        Ok(targets)
     }
 
     /// Step 7: for each new definition nothing continues, an old one that survives with
