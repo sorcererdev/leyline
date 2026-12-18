@@ -4,7 +4,7 @@ use sorcerer_leyline_lang::Renames;
 
 use super::input::{GivenPair, Side};
 use super::outcome::{MatchError, Matching, Origin, Outcome};
-use super::state::{Link, State};
+use super::state::State;
 
 /// What became of every definition of `new`, against `old`.
 pub fn match_commit(old: &Side, new: &Side) -> Result<Matching, MatchError> {
@@ -44,7 +44,8 @@ pub fn match_with(
     #[cfg(debug_assertions)]
     {
         let (old, new, renames) = before;
-        let same = |was: &[Vec<Option<Link>>], now: &[Vec<Option<Link>>]| {
+        let same = |was: &[Vec<Option<super::state::Link>>],
+                    now: &[Vec<Option<super::state::Link>>]| {
             was.iter()
                 .flatten()
                 .zip(now.iter().flatten())
