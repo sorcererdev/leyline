@@ -41,6 +41,8 @@ fn paths_map_to_languages() {
     assert_eq!(lang("Cargo.toml"), Some("toml"));
     assert_eq!(lang("web/package.json"), Some("json"));
     assert_eq!(lang("web/node_modules/next/package.json"), None);
+    assert_eq!(lang("web/package-lock.json"), None);
+    assert_eq!(lang("node_modules/x/Cargo.toml"), None);
 }
 
 #[test]

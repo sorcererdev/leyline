@@ -1,8 +1,9 @@
 name = "json"
 files = ["**/*.json"]
 # Installed packages, if a repository commits them (`package.json` files by the
-# hundred). A build directory that is committed belongs in `.leyline/ignore`.
-ignore = ["node_modules"]
+# hundred), and npm's lock file, which is written by a tool and changes with every
+# dependency bump. A build directory that is committed belongs in `.leyline/ignore`.
+ignore = ["node_modules", "package-lock.json"]
 normalization_version = 1
 # No names: keys are strings to this grammar.
 identifiers = []

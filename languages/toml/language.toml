@@ -1,6 +1,7 @@
 name = "toml"
 files = ["**/*.toml"]
-ignore = []
+# Installed packages, if a repository commits them.
+ignore = ["node_modules"]
 normalization_version = 1
 # A bare key is a name; a quoted key is a string to this grammar.
 identifiers = ["bare_key"]

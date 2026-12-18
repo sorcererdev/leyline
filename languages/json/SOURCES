@@ -12,6 +12,8 @@ quotes (`orders`). The comma after a value is the object's: a part's range ends 
 value. Nested keys are in the part's hash and are not parts. Normalisation is layout
 only (whitespace between tokens); a string is written with its exact contents.
 
+`package-lock.json` and anything under `node_modules` are not read (`ignore`).
+
 Known limits:
 - A file whose top level is not an object (an array, a number) has no parts.
 - An empty key, `""`, names nothing and is not a part: its text is the module's. A key
