@@ -71,15 +71,16 @@ fn toml_tables_and_top_keys() {
         rows(&f),
         owned(&[
             ("name", "key", 1, 1),
-            ("server", "table", 3, 5),
-            ("server.limits", "table", 6, 8),
-            ("restock", "table", 9, 12),
+            ("server", "table", 3, 4),
+            ("server.limits", "table", 6, 7),
+            ("restock", "table", 9, 11),
             ("email", "table", 13, 15),
         ])
     );
-    // A table ends where the next header begins: `[server]` holds none of
-    // `[server.limits]`'s lines, and its key `port` is in it, not a part of its own.
-    assert_eq!(text(&f, TOML, "server"), "[server]\nport = 4000\n\n");
+    // A table ends at its last content: `[server]` holds none of `[server.limits]`'s
+    // lines nor the blank line between, and its key `port` is in it, not a part of its
+    // own.
+    assert_eq!(text(&f, TOML, "server"), "[server]\nport = 4000");
     assert_eq!(text(&f, TOML, "name"), "name = \"shop\"");
     assert!(f.defs.iter().skip(1).all(|d| d.parent == Some(0)));
 }

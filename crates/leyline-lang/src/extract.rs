@@ -859,6 +859,12 @@ fn join_following<'t>(
 /// comment before a body's first member outside the body). Only the span moves: the
 /// comments are still comments, in no hash, and the definition's nodes are unchanged.
 /// Each scan stops at the first sibling that is not such a comment.
+///
+/// When that sibling is the last node of another definition, the comments are looked
+/// for among its trailing named children too, by the same test: a grammar may make a
+/// comment above a header the last child of the section before (TOML's tables). Those
+/// lead this definition, and the one before ends at the end of its last content above
+/// them, so trailing whitespace is in neither span. Its nodes and hash are unchanged.
 fn lead_with_comments<'t>(
     scan: &Scan<'_, 't>,
     source: &[u8],
@@ -868,6 +874,18 @@ fn lead_with_comments<'t>(
 ) -> Result<(), OverBudget> {
     let (config, ancestry) = (scan.config, scan.ancestry);
     let blank = |b: &u8| b.is_ascii_whitespace();
+    // Whether `comment` leads the node starting at `below`: a lead kind, beginning its
+    // own line, with only whitespace and at most one line break between them.
+    let leads = |comment: Node<'t>, below: usize| {
+        let gap = source.get(comment.end_byte()..below).unwrap_or_default();
+        // What is before the comment on its line: scanned back only while blank.
+        let line = &source[..comment.start_byte().min(source.len())];
+        let mut before = line.iter().rev().take_while(|&&b| b != b'\n');
+        config.lead_comments.iter().any(|k| k == comment.kind())
+            && gap.iter().all(blank)
+            && gap.iter().filter(|&&b| b == b'\n').count() <= 1
+            && before.all(blank)
+    };
     for i in 1..defs.len() {
         let Some(&first) = nodes[i].nodes.first() else {
             continue;
@@ -875,7 +893,8 @@ fn lead_with_comments<'t>(
         // `top` is the highest node of the span so far; `at`, the node whose sibling
         // before is looked at: `top`, or a transparent node `top` begins.
         let (mut top, mut at) = (first, first);
-        loop {
+        // The sibling the scan stopped at, if it stopped at one.
+        let stop = loop {
             scan.meter.tick()?;
             let Some(comment) = ancestry.prev_named(at) else {
                 match ancestry.parent(at) {
@@ -886,23 +905,52 @@ fn lead_with_comments<'t>(
                         at = p;
                         continue;
                     }
-                    _ => break,
+                    _ => break None,
                 }
             };
-            let gap = source
-                .get(comment.end_byte()..top.start_byte())
-                .unwrap_or_default();
-            // What is before the comment on its line: scanned back only while blank.
-            let line = &source[..comment.start_byte().min(source.len())];
-            let mut before = line.iter().rev().take_while(|&&b| b != b'\n');
-            if !config.lead_comments.iter().any(|k| k == comment.kind())
-                || !gap.iter().all(blank)
-                || gap.iter().filter(|&&b| b == b'\n').count() > 1
-                || !before.all(blank)
-            {
-                break;
+            if !leads(comment, top.start_byte()) {
+                break Some(comment);
             }
             (top, at) = (comment, comment);
+        };
+        // The definition the stopping sibling ends, if any: its trailing comments are
+        // handed over.
+        if let Some(sib) = stop
+            && let Some(&j) = owner.get(&sib.id())
+            && let j = j as usize
+            && j != i
+            && nodes[j].nodes.last().is_some_and(|n| n.id() == sib.id())
+            && defs[j].end_byte as usize == sib.end_byte()
+            && source
+                .get(sib.end_byte()..top.start_byte())
+                .is_some_and(|gap| gap.iter().all(blank))
+        {
+            // `content` is where the definition before ends: the start of the run of
+            // trailing comments handed over, or its own end.
+            let mut content = sib.end_byte();
+            let mut k = sib.named_child_count();
+            while k > 0 {
+                scan.meter.tick()?;
+                k -= 1;
+                let Some(comment) = sib.named_child(k as u32) else {
+                    break;
+                };
+                if !leads(comment, top.start_byte()) {
+                    break;
+                }
+                top = comment;
+                content = comment.start_byte();
+            }
+            let content = source[..content.min(source.len())]
+                .iter()
+                .rposition(|b| !blank(b))
+                .map_or(0, |p| p + 1);
+            if content > defs[j].start_byte as usize && content < sib.end_byte() {
+                let def = &mut defs[j];
+                def.end_byte = to_u32(content);
+                def.end_line =
+                    to_u32(source[..content].iter().filter(|&&b| b == b'\n').count() + 1);
+            }
         }
         if top.id() != first.id() {
             let def = &mut defs[i];

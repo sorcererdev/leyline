@@ -6,6 +6,10 @@ normalization_version = 1
 # A bare key is a name; a quoted key is a string to this grammar.
 identifiers = ["bare_key"]
 comments = ["comment"]
+# A comment directly above a table header is in that table's span, though the grammar
+# makes it the last child of the table before (see SOURCES): the editor takes Leyline's
+# ranges as they are. Only the span: the comment is in no hash.
+lead_comments = ["comment"]
 # A string's text is its contents: whitespace no child covers stays.
 verbatim = ["string"]
 # A part is a table (`[a]`, `[a.b]`, `[[a]]`) or a key at the top of the file; the keys

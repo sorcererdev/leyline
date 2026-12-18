@@ -20,8 +20,12 @@ Known limits:
 - A name is the key's text as written: `[ a . b ]` is named `a . b`, `["a"]` is `a`,
   and `"a.b"` (one quoted key holding a dot) and `a.b` (a dotted key) are both `a.b`.
 - An inline table (`a = { b = 1 }`) is one part, the key `a`.
-- The blank lines after a table, up to the next header, are in its span, and so is a
-  comment written above the next header: the grammar makes it the last child of the
-  table before. So a comment above `[restock]` is in the previous table's span and
-  hash, not in `restock`'s; a comment above the first table is the module's.
-  `lead_comments` cannot move it, since it is not a sibling of the table it documents.
+
+Comments above a table: a comment that begins its own line directly above a table
+header (or above another such comment), with no blank line between, is in that
+table's span. The grammar makes it the last child of the table before; the lead scan
+hands it over (`lead_comments`), and the table before ends at the end of its last
+content above it. Blank lines after a table, up to the next header, are in neither
+span (after the last table they are in its span, which the grammar ends at the end of
+the file); a comment with a blank line below it stays in the table above. A comment above
+the first table is a sibling of it and leads it too. Comments are in no hash.
