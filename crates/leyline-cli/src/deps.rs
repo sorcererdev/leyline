@@ -659,70 +659,7 @@ mod tests {
     /// The second line of each reason's failure, for `diff` and for `show` and `index`.
     #[test]
     fn each_reason_has_its_advice() {
-        let not_found = |helper, recipe| Unavailable::NotFound {
-            program: if helper { "node" } else { "scip-x" }.to_string(),
-            program_env: if helper {
-                "LEYLINE_NODE"
-            } else {
-                "LEYLINE_SCIP_X"
-            }
-            .to_string(),
-            helper,
-            recipe,
-        };
-        let cases = [
-            (not_found(false, true), "Run `leyline setup`, or "),
-            (
-                Unavailable::Unusable {
-                    program: "scip-x".to_string(),
-                    program_env: "LEYLINE_SCIP_X".to_string(),
-                },
-                "Correct or unset LEYLINE_SCIP_X, or ",
-            ),
-            (
-                not_found(true, false),
-                "Install node or set LEYLINE_NODE, or ",
-            ),
-            (
-                not_found(false, false),
-                "Install scip-x or set LEYLINE_SCIP_X, or ",
-            ),
-            (
-                Unavailable::OverBudget {
-                    indexer: "scip-x".to_string(),
-                    seconds: 1,
-                },
-                "Raise --indexer-budget, or ",
-            ),
-            (cannot_analyse(1), "Add it to .leyline/ignore, or "),
-            (cannot_analyse(6), "Add them to .leyline/ignore, or "),
-            (
-                Unavailable::Remembered {
-                    indexer: "scip-x".to_string(),
-                    detail: "took longer".to_string(),
-                    over_budget: Some(1),
-                    files: Vec::new(),
-                },
-                "Raise --indexer-budget, or ",
-            ),
-            (
-                Unavailable::Remembered {
-                    indexer: "scip-x".to_string(),
-                    detail: "no".to_string(),
-                    over_budget: None,
-                    files: Vec::new(),
-                },
-                "Run `leyline index --deps --retry v1~2` to run it again, or ",
-            ),
-            (
-                remembered(&cannot_analyse(1)),
-                "Add it to .leyline/ignore, or ",
-            ),
-            (
-                remembered(&cannot_analyse(6)),
-                "Add them to .leyline/ignore, or ",
-            ),
-        ];
+        let cases = reasons_and_their_advice();
         for (why, start) in &cases {
             assert_eq!(
                 advice(why, "v1~2", Without::NoDeps),
@@ -781,6 +718,74 @@ mod tests {
             assert!(!fails(&why), "{why:?}");
             assert!(needed::<TreeDeps>("lang", "HEAD", Without::NoDeps, Err(why)).is_ok());
         }
+    }
+
+    /// Each reason that can be given a way out, with the start of its advice.
+    fn reasons_and_their_advice() -> [(Unavailable, &'static str); 11] {
+        let not_found = |helper, recipe| Unavailable::NotFound {
+            program: if helper { "node" } else { "scip-x" }.to_string(),
+            program_env: if helper {
+                "LEYLINE_NODE"
+            } else {
+                "LEYLINE_SCIP_X"
+            }
+            .to_string(),
+            helper,
+            recipe,
+        };
+        [
+            (not_found(false, true), "Run `leyline setup`, or "),
+            (
+                Unavailable::Unusable {
+                    program: "scip-x".to_string(),
+                    program_env: "LEYLINE_SCIP_X".to_string(),
+                },
+                "Correct or unset LEYLINE_SCIP_X, or ",
+            ),
+            (
+                not_found(true, false),
+                "Install node or set LEYLINE_NODE, or ",
+            ),
+            (
+                not_found(false, false),
+                "Install scip-x or set LEYLINE_SCIP_X, or ",
+            ),
+            (
+                Unavailable::OverBudget {
+                    indexer: "scip-x".to_string(),
+                    seconds: 1,
+                },
+                "Raise --indexer-budget, or ",
+            ),
+            (cannot_analyse(1), "Add it to .leyline/ignore, or "),
+            (cannot_analyse(6), "Add them to .leyline/ignore, or "),
+            (
+                Unavailable::Remembered {
+                    indexer: "scip-x".to_string(),
+                    detail: "took longer".to_string(),
+                    over_budget: Some(1),
+                    files: Vec::new(),
+                },
+                "Raise --indexer-budget, or ",
+            ),
+            (
+                Unavailable::Remembered {
+                    indexer: "scip-x".to_string(),
+                    detail: "no".to_string(),
+                    over_budget: None,
+                    files: Vec::new(),
+                },
+                "Run `leyline index --deps --retry v1~2` to run it again, or ",
+            ),
+            (
+                remembered(&cannot_analyse(1)),
+                "Add it to .leyline/ignore, or ",
+            ),
+            (
+                remembered(&cannot_analyse(6)),
+                "Add them to .leyline/ignore, or ",
+            ),
+        ]
     }
 
     #[test]
