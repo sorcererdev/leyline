@@ -47,8 +47,11 @@ and a reload loses the place.
 - How a change is made visible as it arrives: colour, motion, highlight. The look is the
   owner's and is not designed here. This design gives the page what it needs to know
   which things are new in an answer, and stops there.
-- The page that is written to a file. `leyline city` without the new option is unchanged,
-  byte for byte. The description's format is unchanged too (decision 4).
+- Another page written to a file. What `leyline city` without the new option writes
+  and returns is unchanged, byte for byte, but for the script inside `city.html`: that
+  script is made able to draw a second description, and what the written page shows
+  and does stays as it is (the plan's call 1, approved by the owner on 18 December).
+  The description's format is unchanged too (decision 4).
 - Windows and macOS in CI. They come with part 2 of meeting the monorepo's rules
   (decision 5).
 
@@ -156,7 +159,7 @@ and a reload loses the place.
    holds and has, for the look to use, the addresses that are new, gone, or of another
    kind or `shape` than before. This step draws nothing with them.
 8. **The page says whether it is current.** Five states, each a fixed label:
-   - working out the first answer, with the engine's own line of progress (decision 6);
+   - working out the first answer (decision 6);
    - following the folder;
    - a newer answer is being worked out;
    - the last answer could not be made: the engine's message, and the answer shown is
@@ -298,7 +301,9 @@ were put to the owner the same way, and the owner accepted all four.
    printed at once, and the page opens saying it is working out the first answer, with
    the engine's line of progress. With `--deps` the indexer runs beside the answers. If
    HEAD moves during a run, the run finishes and at most one more waits; nothing is
-   cancelled in this part.
+   cancelled in this part. The engine has no line of progress while it indexes the
+   history, and none is added in this part: the page says only that the first answer
+   is being worked out (the plan's call 2, approved by the owner on 18 December).
 7. **Whether this machine only is enough.** Decided: the printed address carries a
    token made for the run, and the server checks where a request says it comes from.
 

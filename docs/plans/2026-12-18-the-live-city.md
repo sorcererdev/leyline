@@ -21,7 +21,8 @@ new crates from crates.io, `notify`, `ctrlc` and `tiny_http`, and `getrandom`, w
 in `Cargo.lock` already; one HTML page with its script; `node` for the page-script test.
 
 **Spec:** `docs/design/2026-12-18-the-live-city.md`, approved by the owner on 18 December
-2026 with seven decisions. It adds to the city of a change and to reading code in the
+2026 with seven decisions. The owner approved this plan the same day, with its calls 1
+and 2 and the new crates. It adds to the city of a change and to reading code in the
 city, both built.
 
 ## Global Constraints
@@ -43,9 +44,10 @@ city, both built.
   `city.json` as before, byte for byte, and so does every other command. For
   `city.html` see the plan's call 1.
 - The repository gains no code of its own that differs by operating system (decision
-  5): no new `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` under `crates/*/src`. A
-  test may be `#[cfg(unix)]` where it needs the stand-in indexers or sends a signal, as
-  tests are today.
+  5): no new `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` under `crates/*/src`,
+  but for a stand-in indexer in the testkit, which stands beside three that are
+  `#[cfg(unix)]` today. A test may be `#[cfg(unix)]` where it needs the stand-in
+  indexers or sends a signal, as tests are today.
 - The page sets text with `textContent` only, never `innerHTML`. The page that
   `leyline city` writes to a file still names no other origin and uses no network.
 - No language name in any file under `crates/*/src` except the lang crate's
