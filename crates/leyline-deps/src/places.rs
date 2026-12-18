@@ -109,6 +109,9 @@ pub enum Settled {
     FileNotCovered,
 }
 
+/// Each file's names as they are found: start, end, definition and what it is.
+type Found = Vec<Vec<(Range<usize>, DefId, Settled)>>;
+
 /// Each text once, by first use.
 #[derive(Default)]
 struct Texts {
@@ -149,8 +152,40 @@ pub fn places(
         by_path[f] = i as u32;
     }
     let mut texts = Texts::default();
+    let places_files = file_table(files, &order, rules, not_covered, &mut texts)?;
+    let (defs, modules) = def_table(files, graph, rules, &by_path, &mut texts);
+    let mut found = names_of_defs(files, graph);
+    names_on_no_name(files, graph, &modules, &mut found);
+    let names = name_table(
+        files,
+        &order,
+        &by_path,
+        &places_files,
+        found,
+        separator,
+        &mut texts,
+    );
+    let mut unread = unread.to_vec();
+    unread.sort();
+    Ok(Places {
+        texts: texts.list,
+        files: places_files,
+        defs,
+        names,
+        unread,
+    })
+}
+
+/// The table's files, in path order, each with its aliases' texts.
+fn file_table(
+    files: &[TreeFile],
+    order: &[usize],
+    rules: Rules,
+    not_covered: &[NotCovered],
+    texts: &mut Texts,
+) -> Result<Vec<PlacesFile>, OverBudget> {
     let mut places_files = Vec::with_capacity(files.len());
-    for &f in &order {
+    for &f in order {
         let file = files[f];
         let source = file.parsed.source();
         let groups = file.parsed.alias_groups(rules.alias)?;
@@ -173,6 +208,17 @@ pub fn places(
             partial: file.parsed.defs().defs.iter().any(|d| d.partial),
         });
     }
+    Ok(places_files)
+}
+
+/// The table's definitions, and the module of each file by its index among the files given.
+fn def_table(
+    files: &[TreeFile],
+    graph: &Graph,
+    rules: Rules,
+    by_path: &[u32],
+    texts: &mut Texts,
+) -> (Vec<PlacesDef>, Vec<Option<DefId>>) {
     // The module of each file, by its index among the files given.
     let mut modules: Vec<Option<DefId>> = vec![None; files.len()];
     let mut defs = Vec::with_capacity(graph.defs.len());
@@ -192,6 +238,11 @@ pub fn places(
             implied: container.is_some() && rules.implied_members.iter().any(|m| m == own),
         });
     }
+    (defs, modules)
+}
+
+/// The names of the definitions of the graph, by file, in the order the graph lists them.
+fn names_of_defs(files: &[TreeFile], graph: &Graph) -> Found {
     // Each file's names, as they are found: start, end, definition and what it is.
     let mut found: Vec<Vec<(Range<usize>, DefId, Settled)>> = vec![Vec::new(); files.len()];
     for (d, (def, names)) in graph.defs.iter().zip(&graph.names).enumerate() {
@@ -224,6 +275,16 @@ pub fn places(
             found[def.file as usize].push((range.clone(), d as DefId, what));
         }
     }
+    found
+}
+
+/// Adds to `found` the names of the index that are no name of any definition.
+fn names_on_no_name(
+    files: &[TreeFile],
+    graph: &Graph,
+    modules: &[Option<DefId>],
+    found: &mut Found,
+) {
     for (f, range) in &graph.on_no_name {
         let f = *f as usize;
         // Every parsed file has its module, even an empty one; a file with no
@@ -237,8 +298,20 @@ pub fn places(
         let owner = files[f].parsed.owner_of(range.start).unwrap_or(0);
         found[f].push((range.clone(), module + owner as DefId, Settled::OnNoName));
     }
+}
+
+/// The table's names: each file's, in path order, with their lines and what they follow.
+fn name_table(
+    files: &[TreeFile],
+    order: &[usize],
+    by_path: &[u32],
+    places_files: &[PlacesFile],
+    mut found: Found,
+    separator: &[u8],
+    texts: &mut Texts,
+) -> Vec<PlacedName> {
     let mut names = Vec::new();
-    for &f in &order {
+    for &f in order {
         let source = files[f].parsed.source();
         let covered = places_files[by_path[f] as usize].not_covered.is_none();
         let mut of_file = std::mem::take(&mut found[f]);
@@ -274,15 +347,7 @@ pub fn places(
             });
         }
     }
-    let mut unread = unread.to_vec();
-    unread.sort();
-    Ok(Places {
-        texts: texts.list,
-        files: places_files,
-        defs,
-        names,
-        unread,
-    })
+    names
 }
 
 impl Places {
