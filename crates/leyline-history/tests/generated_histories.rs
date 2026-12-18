@@ -467,178 +467,195 @@ impl Generator {
     /// One step on a branch; `None` when the step chosen does not apply to this tree.
     fn step(&mut self, tree: &mut Tree) -> Option<String> {
         match self.rng.below(100) {
-            0..16 => {
-                let (path, i) = self.some_function(tree)?;
-                let f = &mut tree.get_mut(path)?[i];
-                f.body = f.body.edited(&mut self.rng);
-                *self.shape.count("edits") += 1;
-                Some(format!("edit {path}:{}", f.name))
-            }
-            16..30 => {
-                // A function gets another name and another structure, and every
-                // definition that calls it calls the new name: only a name nothing
-                // in the tree has, and a name no other definition has, so that the
-                // old name is gone and the new one is new.
-                let all = || tree.values().flatten();
-                // The functions some other definition calls, whose name is theirs alone.
-                let called: Vec<(&'static str, usize)> = tree
-                    .iter()
-                    .flat_map(|(path, file)| (0..file.len()).map(|i| (*path, i)))
-                    .filter(|(path, i)| {
-                        let f = tree[path][*i];
-                        !matches!(f.body, Body::Calls(..))
-                            && all().filter(|g| g.name == f.name).count() == 1
-                            && all().any(|g| matches!(g.body, Body::Calls(c, _) if c == f.name))
-                    })
-                    .collect();
-                if called.is_empty() {
-                    return None;
+            0..16 => self.step_edit(tree),
+            16..30 => self.step_rewrite_and_rename(tree),
+            30..36 => self.step_rename(tree),
+            36..54 => self.step_move_function(tree),
+            54..64 => self.step_delete_function(tree),
+            64..78 => self.step_add_function(tree),
+            78..86 => self.step_move_file(tree),
+            86..91 => self.step_delete_file(tree),
+            _ => self.step_add_file(tree),
+        }
+    }
+
+    fn step_edit(&mut self, tree: &mut Tree) -> Option<String> {
+        let (path, i) = self.some_function(tree)?;
+        let f = &mut tree.get_mut(path)?[i];
+        f.body = f.body.edited(&mut self.rng);
+        *self.shape.count("edits") += 1;
+        Some(format!("edit {path}:{}", f.name))
+    }
+
+    fn step_rewrite_and_rename(&mut self, tree: &mut Tree) -> Option<String> {
+        // A function gets another name and another structure, and every
+        // definition that calls it calls the new name: only a name nothing
+        // in the tree has, and a name no other definition has, so that the
+        // old name is gone and the new one is new.
+        let all = || tree.values().flatten();
+        // The functions some other definition calls, whose name is theirs alone.
+        let called: Vec<(&'static str, usize)> = tree
+            .iter()
+            .flat_map(|(path, file)| (0..file.len()).map(|i| (*path, i)))
+            .filter(|(path, i)| {
+                let f = tree[path][*i];
+                !matches!(f.body, Body::Calls(..))
+                    && all().filter(|g| g.name == f.name).count() == 1
+                    && all().any(|g| matches!(g.body, Body::Calls(c, _) if c == f.name))
+            })
+            .collect();
+        if called.is_empty() {
+            return None;
+        }
+        // Often one with a long body, which the last pass can score.
+        let long: Vec<(&'static str, usize)> = called
+            .iter()
+            .copied()
+            .filter(|(path, i)| matches!(tree[path][*i].body, Body::Long(..)))
+            .collect();
+        let (path, i) = if !long.is_empty() && self.rng.chance(85) {
+            self.rng.pick(&long)
+        } else {
+            self.rng.pick(&called)
+        };
+        let old = tree[path][i];
+        let free: Vec<&'static str> = NAMES
+            .iter()
+            .copied()
+            .filter(|n| all().all(|f| f.name != *n))
+            .collect();
+        if free.is_empty() {
+            return None;
+        }
+        let name = self.rng.pick(&free);
+        for file in tree.values_mut() {
+            for f in file.iter_mut() {
+                if let Body::Calls(c, v) = f.body
+                    && c == old.name
+                {
+                    f.body = Body::Calls(name, v);
                 }
-                // Often one with a long body, which the last pass can score.
-                let long: Vec<(&'static str, usize)> = called
-                    .iter()
-                    .copied()
-                    .filter(|(path, i)| matches!(tree[path][*i].body, Body::Long(..)))
-                    .collect();
-                let (path, i) = if !long.is_empty() && self.rng.chance(85) {
-                    self.rng.pick(&long)
-                } else {
-                    self.rng.pick(&called)
-                };
-                let old = tree[path][i];
-                let free: Vec<&'static str> = NAMES
-                    .iter()
-                    .copied()
-                    .filter(|n| all().all(|f| f.name != *n))
-                    .collect();
-                if free.is_empty() {
-                    return None;
-                }
-                let name = self.rng.pick(&free);
-                for file in tree.values_mut() {
-                    for f in file.iter_mut() {
-                        if let Body::Calls(c, v) = f.body
-                            && c == old.name
-                        {
-                            f.body = Body::Calls(name, v);
-                        }
-                    }
-                }
-                let f = &mut tree.get_mut(path)?[i];
-                f.name = name;
-                f.body = old.body.rewritten(&mut self.rng);
-                *self.shape.count("renames with users") += 1;
-                Some(format!("rewrite and rename {path}:{} to {name}", old.name))
-            }
-            30..36 => {
-                let (path, i) = self.some_function(tree)?;
-                let name = self.free_name(&tree[path])?;
-                let f = &mut tree.get_mut(path)?[i];
-                let old = std::mem::replace(&mut f.name, name);
-                *self.shape.count("renames") += 1;
-                Some(format!("rename {path}:{old} to {name}"))
-            }
-            36..54 => {
-                let (path, i) = self.some_function(tree)?;
-                let to = self.some_target(tree, Some(path))?;
-                let f = tree[path][i];
-                let taken = tree
-                    .get(to)
-                    .and_then(|t| t.iter().position(|g| g.name == f.name));
-                // When the name is taken there, half the time the function replaces it.
-                if taken.is_some() && self.rng.chance(50) {
-                    return None;
-                }
-                let target = tree.entry(to).or_default();
-                if let Some(j) = taken {
-                    target.remove(j);
-                }
-                let at = self.rng.below(target.len() + 1);
-                target.insert(at, f);
-                self.remove_function(tree, path, i);
-                *self.shape.count("function moves") += 1;
-                Some(format!("move {path}:{} to {to}", f.name))
-            }
-            54..64 => {
-                let (path, i) = self.some_function(tree)?;
-                let name = tree[path][i].name;
-                self.remove_function(tree, path, i);
-                *self.shape.count("function deletions") += 1;
-                Some(format!("delete {path}:{name}"))
-            }
-            64..78 => {
-                let path = self.some_target(tree, None)?;
-                let f = self.new_function(tree.get(path).unwrap_or(&File::new()))?;
-                tree.entry(path).or_default().push(f);
-                *self.shape.count("function additions") += 1;
-                Some(format!("add {path}:{}", f.name))
-            }
-            78..86 => {
-                let paths: Vec<&'static str> = tree.keys().copied().collect();
-                if paths.is_empty() {
-                    return None;
-                }
-                let from = self.rng.pick(&paths);
-                let free: Vec<&'static str> = PATHS
-                    .iter()
-                    .copied()
-                    .filter(|p| !tree.contains_key(p))
-                    .collect();
-                // Mostly to a free path; sometimes over another file.
-                let to = if !free.is_empty() && (paths.len() == 1 || self.rng.chance(85)) {
-                    self.rng.pick(&free)
-                } else {
-                    let others: Vec<&'static str> =
-                        paths.iter().copied().filter(|p| *p != from).collect();
-                    if others.is_empty() {
-                        return None;
-                    }
-                    self.rng.pick(&others)
-                };
-                let file = tree.remove(from)?;
-                tree.insert(to, file);
-                *self.shape.count("file moves") += 1;
-                Some(format!("move {from} to {to}"))
-            }
-            86..91 => {
-                let paths: Vec<&'static str> = tree.keys().copied().collect();
-                if paths.len() < 2 {
-                    return None;
-                }
-                let path = self.rng.pick(&paths);
-                tree.remove(path);
-                *self.shape.count("file deletions") += 1;
-                Some(format!("delete {path}"))
-            }
-            _ => {
-                let free: Vec<&'static str> = PATHS
-                    .iter()
-                    .copied()
-                    .filter(|p| !tree.contains_key(p))
-                    .collect();
-                if free.is_empty() {
-                    return None;
-                }
-                let path = self.rng.pick(&free);
-                // Often what some commit already had there, so that two branches add
-                // the same file, or a deleted file comes back.
-                let before: Vec<File> = self
-                    .files
-                    .iter()
-                    .filter(|(p, _)| *p == path)
-                    .map(|(_, f)| f.clone())
-                    .collect();
-                let file = if !before.is_empty() && self.rng.chance(65) {
-                    *self.shape.count("the same file again") += 1;
-                    before[self.rng.below(before.len())].clone()
-                } else {
-                    self.random_file()
-                };
-                tree.insert(path, file);
-                *self.shape.count("file additions") += 1;
-                Some(format!("add {path}"))
             }
         }
+        let f = &mut tree.get_mut(path)?[i];
+        f.name = name;
+        f.body = old.body.rewritten(&mut self.rng);
+        *self.shape.count("renames with users") += 1;
+        Some(format!("rewrite and rename {path}:{} to {name}", old.name))
+    }
+
+    fn step_rename(&mut self, tree: &mut Tree) -> Option<String> {
+        let (path, i) = self.some_function(tree)?;
+        let name = self.free_name(&tree[path])?;
+        let f = &mut tree.get_mut(path)?[i];
+        let old = std::mem::replace(&mut f.name, name);
+        *self.shape.count("renames") += 1;
+        Some(format!("rename {path}:{old} to {name}"))
+    }
+
+    fn step_move_function(&mut self, tree: &mut Tree) -> Option<String> {
+        let (path, i) = self.some_function(tree)?;
+        let to = self.some_target(tree, Some(path))?;
+        let f = tree[path][i];
+        let taken = tree
+            .get(to)
+            .and_then(|t| t.iter().position(|g| g.name == f.name));
+        // When the name is taken there, half the time the function replaces it.
+        if taken.is_some() && self.rng.chance(50) {
+            return None;
+        }
+        let target = tree.entry(to).or_default();
+        if let Some(j) = taken {
+            target.remove(j);
+        }
+        let at = self.rng.below(target.len() + 1);
+        target.insert(at, f);
+        self.remove_function(tree, path, i);
+        *self.shape.count("function moves") += 1;
+        Some(format!("move {path}:{} to {to}", f.name))
+    }
+
+    fn step_delete_function(&mut self, tree: &mut Tree) -> Option<String> {
+        let (path, i) = self.some_function(tree)?;
+        let name = tree[path][i].name;
+        self.remove_function(tree, path, i);
+        *self.shape.count("function deletions") += 1;
+        Some(format!("delete {path}:{name}"))
+    }
+
+    fn step_add_function(&mut self, tree: &mut Tree) -> Option<String> {
+        let path = self.some_target(tree, None)?;
+        let f = self.new_function(tree.get(path).unwrap_or(&File::new()))?;
+        tree.entry(path).or_default().push(f);
+        *self.shape.count("function additions") += 1;
+        Some(format!("add {path}:{}", f.name))
+    }
+
+    fn step_move_file(&mut self, tree: &mut Tree) -> Option<String> {
+        let paths: Vec<&'static str> = tree.keys().copied().collect();
+        if paths.is_empty() {
+            return None;
+        }
+        let from = self.rng.pick(&paths);
+        let free: Vec<&'static str> = PATHS
+            .iter()
+            .copied()
+            .filter(|p| !tree.contains_key(p))
+            .collect();
+        // Mostly to a free path; sometimes over another file.
+        let to = if !free.is_empty() && (paths.len() == 1 || self.rng.chance(85)) {
+            self.rng.pick(&free)
+        } else {
+            let others: Vec<&'static str> = paths.iter().copied().filter(|p| *p != from).collect();
+            if others.is_empty() {
+                return None;
+            }
+            self.rng.pick(&others)
+        };
+        let file = tree.remove(from)?;
+        tree.insert(to, file);
+        *self.shape.count("file moves") += 1;
+        Some(format!("move {from} to {to}"))
+    }
+
+    fn step_delete_file(&mut self, tree: &mut Tree) -> Option<String> {
+        let paths: Vec<&'static str> = tree.keys().copied().collect();
+        if paths.len() < 2 {
+            return None;
+        }
+        let path = self.rng.pick(&paths);
+        tree.remove(path);
+        *self.shape.count("file deletions") += 1;
+        Some(format!("delete {path}"))
+    }
+
+    fn step_add_file(&mut self, tree: &mut Tree) -> Option<String> {
+        let free: Vec<&'static str> = PATHS
+            .iter()
+            .copied()
+            .filter(|p| !tree.contains_key(p))
+            .collect();
+        if free.is_empty() {
+            return None;
+        }
+        let path = self.rng.pick(&free);
+        // Often what some commit already had there, so that two branches add
+        // the same file, or a deleted file comes back.
+        let before: Vec<File> = self
+            .files
+            .iter()
+            .filter(|(p, _)| *p == path)
+            .map(|(_, f)| f.clone())
+            .collect();
+        let file = if !before.is_empty() && self.rng.chance(65) {
+            *self.shape.count("the same file again") += 1;
+            before[self.rng.below(before.len())].clone()
+        } else {
+            self.random_file()
+        };
+        tree.insert(path, file);
+        *self.shape.count("file additions") += 1;
+        Some(format!("add {path}"))
     }
 
     /// Removes a function; a file left empty goes too, half the time.
@@ -683,109 +700,8 @@ impl Generator {
             tree = trees[k].clone();
             what.push(format!("c{}'s tree", parents[k]));
         } else {
-            let paths: BTreeSet<&'static str> =
-                trees.iter().flat_map(|t| t.keys().copied()).collect();
-            for path in paths {
-                let first = trees[0].get(path);
-                // The other parents whose version of the file is not the first's.
-                let differing: Vec<usize> = (1..trees.len())
-                    .filter(|k| trees[*k].get(path) != first)
-                    .collect();
-                if differing.is_empty() {
-                    tree.extend(first.map(|f| (path, f.clone())));
-                    continue;
-                }
-                // More often at a merge of three parents or more: those are few.
-                if self.rng.chance(if parents.len() > 2 { 70 } else { 12 }) {
-                    let (file, drawn) = self.rearranged(&trees, path);
-                    *self.shape.count("files rearranged") += 1;
-                    *self
-                        .shape
-                        .count("files rearranged from three parents or more") +=
-                        u32::from(drawn > 2);
-                    what.push(format!("{path} rearranged from {drawn} parents"));
-                    if !file.is_empty() {
-                        tree.insert(path, file);
-                    }
-                    continue;
-                }
-                let k = self.rng.pick(&differing);
-                let other = trees[k].get(path);
-                match self.rng.below(100) {
-                    0..33 => {
-                        tree.extend(first.map(|f| (path, f.clone())));
-                        *self.shape.count("files kept as the first parent") += 1;
-                        what.push(format!("{path} as the first parent"));
-                    }
-                    33..70 => match other {
-                        Some(f) => {
-                            tree.insert(path, f.clone());
-                            *self.shape.count("files taken whole from another parent") += 1;
-                            what.push(format!("{path} from c{}", parents[k]));
-                        }
-                        None => {
-                            *self.shape.count("files dropped") += 1;
-                            what.push(format!("{path} dropped as in c{}", parents[k]));
-                        }
-                    },
-                    70..95 => {
-                        let empty = File::new();
-                        let (a, b) = (first.unwrap_or(&empty), other.unwrap_or(&empty));
-                        let mut file = File::new();
-                        for f in a {
-                            let theirs = b.iter().find(|g| g.name == f.name);
-                            match (self.rng.below(10), theirs) {
-                                (0, _) => {}
-                                (1..5, Some(g)) => file.push(*g),
-                                _ => file.push(*f),
-                            }
-                        }
-                        for g in b {
-                            if a.iter().all(|f| f.name != g.name) && !self.rng.chance(30) {
-                                file.push(*g);
-                            }
-                        }
-                        tree.insert(path, file);
-                        *self.shape.count("files mixed") += 1;
-                        what.push(format!("{path} mixed with c{}", parents[k]));
-                    }
-                    _ => {
-                        *self.shape.count("files dropped") += 1;
-                        what.push(format!("{path} dropped"));
-                    }
-                }
-            }
-            if self.rng.chance(25)
-                && let Some((path, i)) = self.some_function(&tree)
-            {
-                let f = &mut tree.get_mut(path).expect("the file is there")[i];
-                f.body = f.body.edited(&mut self.rng);
-                *self.shape.count("definitions rewritten at a merge") += 1;
-                what.push(format!("rewrite {path}:{}", f.name));
-            }
-            if self.rng.chance(20)
-                && let Some(path) = self.some_target(&tree, None)
-                && let Some(f) = self.new_function(tree.get(path).unwrap_or(&File::new()))
-            {
-                tree.entry(path).or_default().push(f);
-                *self.shape.count("definitions added at a merge") += 1;
-                what.push(format!("add {path}:{}", f.name));
-            }
-            if self.rng.chance(8) && tree.len() > 1 {
-                let paths: Vec<&'static str> = tree.keys().copied().collect();
-                let path = self.rng.pick(&paths);
-                tree.remove(path);
-                *self.shape.count("files dropped") += 1;
-                what.push(format!("drop {path}"));
-            }
-            // Sometimes the resolution does what a commit on a branch would: it renames
-            // or moves a definition or a file as well.
-            if self.rng.chance(12)
-                && let Some(step) = self.step(&mut tree)
-            {
-                *self.shape.count("steps taken at a merge") += 1;
-                what.push(step);
-            }
+            self.resolve_files(&parents, &trees, &mut tree, &mut what);
+            self.touch_up_merge(&mut tree, &mut what);
         }
         let merged_merge = parents.iter().any(|p| self.commits[*p].parents.len() > 1);
         let two_bases = parents.len() == 2 && merge_bases(&self.anc, parents[0], parents[1]) > 1;
@@ -800,6 +716,135 @@ impl Generator {
             *self.shape.count(name) += u32::from(counts);
         }
         self.commit(parents, tree, format!("(merge: {})", what.join("; ")))
+    }
+
+    /// The resolution of one file the parents differ on, or the first parent's when
+    /// they agree: written into `tree`, described in `what`.
+    fn resolve_file(
+        &mut self,
+        parents: &[usize],
+        trees: &[Tree],
+        path: &'static str,
+        tree: &mut Tree,
+        what: &mut Vec<String>,
+    ) {
+        let first = trees[0].get(path);
+        // The other parents whose version of the file is not the first's.
+        let differing: Vec<usize> = (1..trees.len())
+            .filter(|k| trees[*k].get(path) != first)
+            .collect();
+        if differing.is_empty() {
+            tree.extend(first.map(|f| (path, f.clone())));
+            return;
+        }
+        // More often at a merge of three parents or more: those are few.
+        if self.rng.chance(if parents.len() > 2 { 70 } else { 12 }) {
+            let (file, drawn) = self.rearranged(trees, path);
+            *self.shape.count("files rearranged") += 1;
+            *self
+                .shape
+                .count("files rearranged from three parents or more") += u32::from(drawn > 2);
+            what.push(format!("{path} rearranged from {drawn} parents"));
+            if !file.is_empty() {
+                tree.insert(path, file);
+            }
+            return;
+        }
+        let k = self.rng.pick(&differing);
+        let other = trees[k].get(path);
+        match self.rng.below(100) {
+            0..33 => {
+                tree.extend(first.map(|f| (path, f.clone())));
+                *self.shape.count("files kept as the first parent") += 1;
+                what.push(format!("{path} as the first parent"));
+            }
+            33..70 => match other {
+                Some(f) => {
+                    tree.insert(path, f.clone());
+                    *self.shape.count("files taken whole from another parent") += 1;
+                    what.push(format!("{path} from c{}", parents[k]));
+                }
+                None => {
+                    *self.shape.count("files dropped") += 1;
+                    what.push(format!("{path} dropped as in c{}", parents[k]));
+                }
+            },
+            70..95 => {
+                let empty = File::new();
+                let (a, b) = (first.unwrap_or(&empty), other.unwrap_or(&empty));
+                let mut file = File::new();
+                for f in a {
+                    let theirs = b.iter().find(|g| g.name == f.name);
+                    match (self.rng.below(10), theirs) {
+                        (0, _) => {}
+                        (1..5, Some(g)) => file.push(*g),
+                        _ => file.push(*f),
+                    }
+                }
+                for g in b {
+                    if a.iter().all(|f| f.name != g.name) && !self.rng.chance(30) {
+                        file.push(*g);
+                    }
+                }
+                tree.insert(path, file);
+                *self.shape.count("files mixed") += 1;
+                what.push(format!("{path} mixed with c{}", parents[k]));
+            }
+            _ => {
+                *self.shape.count("files dropped") += 1;
+                what.push(format!("{path} dropped"));
+            }
+        }
+    }
+
+    /// Every file any parent has, resolved one by one.
+    fn resolve_files(
+        &mut self,
+        parents: &[usize],
+        trees: &[Tree],
+        tree: &mut Tree,
+        what: &mut Vec<String>,
+    ) {
+        let paths: BTreeSet<&'static str> = trees.iter().flat_map(|t| t.keys().copied()).collect();
+        for path in paths {
+            self.resolve_file(parents, trees, path, tree, what);
+        }
+    }
+
+    /// What a resolution sometimes does besides choosing files: rewrites, adds or drops a
+    /// definition or a file, or takes a step as on a branch.
+    fn touch_up_merge(&mut self, tree: &mut Tree, what: &mut Vec<String>) {
+        if self.rng.chance(25)
+            && let Some((path, i)) = self.some_function(tree)
+        {
+            let f = &mut tree.get_mut(path).expect("the file is there")[i];
+            f.body = f.body.edited(&mut self.rng);
+            *self.shape.count("definitions rewritten at a merge") += 1;
+            what.push(format!("rewrite {path}:{}", f.name));
+        }
+        if self.rng.chance(20)
+            && let Some(path) = self.some_target(tree, None)
+            && let Some(f) = self.new_function(tree.get(path).unwrap_or(&File::new()))
+        {
+            tree.entry(path).or_default().push(f);
+            *self.shape.count("definitions added at a merge") += 1;
+            what.push(format!("add {path}:{}", f.name));
+        }
+        if self.rng.chance(8) && tree.len() > 1 {
+            let paths: Vec<&'static str> = tree.keys().copied().collect();
+            let path = self.rng.pick(&paths);
+            tree.remove(path);
+            *self.shape.count("files dropped") += 1;
+            what.push(format!("drop {path}"));
+        }
+        // Sometimes the resolution does what a commit on a branch would: it renames
+        // or moves a definition or a file as well.
+        if self.rng.chance(12)
+            && let Some(step) = self.step(tree)
+        {
+            *self.shape.count("steps taken at a merge") += 1;
+            what.push(step);
+        }
     }
 
     /// A file put together by hand from every parent that has `path`: each name's
@@ -896,6 +941,39 @@ fn generate(seed: u64) -> (History, Shape) {
             }
         }
     }
+    rounds(&mut g, &mut heads);
+    if g.rng.chance(50) {
+        // Everything not yet in the first branch is merged into it.
+        let mut picked: Vec<usize> = Vec::new();
+        for other in heads[1..].iter().copied() {
+            if picked.len() < 3 && g.can_merge(heads[0], &picked, other) {
+                picked.push(other);
+            }
+        }
+        if !picked.is_empty() {
+            picked.insert(0, heads[0]);
+            heads[0] = g.merge(picked);
+        }
+    }
+    let mut tips: Vec<usize> = Vec::new();
+    for h in heads {
+        if !tips.contains(&h) {
+            tips.push(h);
+        }
+    }
+    *g.shape.count("histories") = 1;
+    *g.shape.count("commits") = g.commits.len() as u32;
+    (
+        History {
+            commits: g.commits,
+            tips,
+        },
+        g.shape,
+    )
+}
+
+/// Rounds of steps, merges, criss-cross pairs and new roots on the branches `heads`.
+fn rounds(g: &mut Generator, heads: &mut Vec<usize>) {
     for _ in 0..3 + g.rng.below(5) {
         let t = g.rng.below(heads.len());
         match g.rng.below(100) {
@@ -950,34 +1028,6 @@ fn generate(seed: u64) -> (History, Shape) {
             }
         }
     }
-    if g.rng.chance(50) {
-        // Everything not yet in the first branch is merged into it.
-        let mut picked: Vec<usize> = Vec::new();
-        for other in heads[1..].iter().copied() {
-            if picked.len() < 3 && g.can_merge(heads[0], &picked, other) {
-                picked.push(other);
-            }
-        }
-        if !picked.is_empty() {
-            picked.insert(0, heads[0]);
-            heads[0] = g.merge(picked);
-        }
-    }
-    let mut tips: Vec<usize> = Vec::new();
-    for h in heads {
-        if !tips.contains(&h) {
-            tips.push(h);
-        }
-    }
-    *g.shape.count("histories") = 1;
-    *g.shape.count("commits") = g.commits.len() as u32;
-    (
-        History {
-            commits: g.commits,
-            tips,
-        },
-        g.shape,
-    )
 }
 
 /// The history as a script: each commit's parents, what the generator did, and its

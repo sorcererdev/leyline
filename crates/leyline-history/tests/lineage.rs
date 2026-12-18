@@ -1348,26 +1348,10 @@ fn a_shallow_history_sets_shallow() {
 /// as one that never saw the shallow clone.
 #[test]
 fn a_deepened_shallow_clone_is_rebuilt() {
-    let r = TestRepo::new();
-    r.write("a.py", big("compute"));
-    r.commit("c0");
-    r.write("a.py", big("compute").replace("y * 2", "y * 3"));
-    r.commit("c1 edits compute");
-    r.write("b.py", other("spare"));
-    r.commit("c2");
-    r.write("b.py", other("spare").replace("a * 3", "a * 5"));
-    r.commit("c3");
+    let r = four_commits_the_second_editing_compute();
     let dest = tempfile::tempdir().unwrap();
     let clone = dest.path().join("clone");
-    let url = format!("file://{}", r.path().display());
-    r.git(&[
-        "clone",
-        "--quiet",
-        "--depth",
-        "2",
-        &url,
-        clone.to_str().unwrap(),
-    ]);
+    clone_two_deep(&r, &clone);
     let in_clone = |args: &[&str]| {
         let mut all = vec!["-C", clone.to_str().unwrap()];
         all.extend_from_slice(args);
@@ -1375,19 +1359,7 @@ fn a_deepened_shallow_clone_is_rebuilt() {
     };
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_store(&dir, "store.db");
-    let index = |store: &mut SqliteStore| {
-        let repo = Repo::discover(&clone).unwrap();
-        let head = repo.resolve("HEAD").unwrap();
-        let s = index_history(
-            &repo,
-            store,
-            std::slice::from_ref(&head),
-            &Options::default(),
-        )
-        .unwrap();
-        (repo, head, s)
-    };
-    let (repo, head, s) = index(&mut store);
+    let (repo, head, s) = index_the_clone(&clone, &mut store);
     assert!(s.shallow && !s.rebuilt);
     assert_eq!((s.commits, s.processed), (2, 2));
     let boundary = repo.walk(std::slice::from_ref(&head)).unwrap()[0]
@@ -1398,13 +1370,13 @@ fn a_deepened_shallow_clone_is_rebuilt() {
         LineageId::derive(&boundary.0, "a.py", "compute")
     );
     // Still shallow: nothing is stale, nothing is redone.
-    let (_, _, s) = index(&mut store);
+    let (_, _, s) = index_the_clone(&clone, &mut store);
     assert!(s.shallow && !s.rebuilt);
     assert_eq!((s.processed, s.already_done), (0, 2));
 
     // One commit deeper: the old boundary now has its parent, a new boundary.
     in_clone(&["fetch", "--quiet", "--deepen", "1"]);
-    let (repo, head, s) = index(&mut store);
+    let (repo, head, s) = index_the_clone(&clone, &mut store);
     assert!(s.shallow && s.rebuilt);
     assert_eq!((s.commits, s.processed, s.already_done), (3, 3, 0));
     let boundary = repo.walk(std::slice::from_ref(&head)).unwrap()[0]
@@ -1417,21 +1389,80 @@ fn a_deepened_shallow_clone_is_rebuilt() {
 
     // The whole history: the same answers as a store that never saw the shallow clone.
     in_clone(&["fetch", "--quiet", "--unshallow"]);
-    let (repo, head, s) = index(&mut store);
+    let (repo, head, s) = index_the_clone(&clone, &mut store);
     assert!(!s.shallow && s.rebuilt);
     assert_eq!((s.commits, s.processed, s.already_done), (4, 4, 0));
-    let mut fresh = open_store(&dir, "fresh.db");
-    index_history(
+    answers_as_a_store_that_never_saw_the_shallow_clone(&repo, &store, &head, &dir);
+    // And once more: nothing is stale now.
+    let (_, _, s) = index_the_clone(&clone, &mut store);
+    assert!(!s.rebuilt);
+    assert_eq!((s.processed, s.already_done), (0, 4));
+}
+
+/// Four commits: `compute` made at the first and edited at the second, then two on
+/// another file.
+fn four_commits_the_second_editing_compute() -> TestRepo {
+    let r = TestRepo::new();
+    r.write("a.py", big("compute"));
+    r.commit("c0");
+    r.write("a.py", big("compute").replace("y * 2", "y * 3"));
+    r.commit("c1 edits compute");
+    r.write("b.py", other("spare"));
+    r.commit("c2");
+    r.write("b.py", other("spare").replace("a * 3", "a * 5"));
+    r.commit("c3");
+    r
+}
+
+/// A clone of `r` at `clone`, two commits deep.
+fn clone_two_deep(r: &TestRepo, clone: &std::path::Path) {
+    let url = format!("file://{}", r.path().display());
+    r.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &url,
+        clone.to_str().unwrap(),
+    ]);
+}
+
+/// Indexes the history of the clone's HEAD into `store`; the repository, HEAD and the
+/// summary.
+fn index_the_clone(
+    clone: &std::path::Path,
+    store: &mut SqliteStore,
+) -> (Repo, CommitId, HistorySummary) {
+    let repo = Repo::discover(clone).unwrap();
+    let head = repo.resolve("HEAD").unwrap();
+    let s = index_history(
         &repo,
-        &mut fresh,
+        store,
         std::slice::from_ref(&head),
         &Options::default(),
     )
     .unwrap();
-    let root = repo.walk(std::slice::from_ref(&head)).unwrap()[0]
-        .id
-        .clone();
-    let compute = lineage_in(&repo, &store, &head, "a.py", "compute");
+    (repo, head, s)
+}
+
+/// The whole history indexed into a fresh store answers as `store` does: for `compute`,
+/// for every event, and for the lineages held at every commit.
+fn answers_as_a_store_that_never_saw_the_shallow_clone(
+    repo: &Repo,
+    store: &SqliteStore,
+    head: &CommitId,
+    dir: &tempfile::TempDir,
+) {
+    let mut fresh = open_store(dir, "fresh.db");
+    index_history(
+        repo,
+        &mut fresh,
+        std::slice::from_ref(head),
+        &Options::default(),
+    )
+    .unwrap();
+    let root = repo.walk(std::slice::from_ref(head)).unwrap()[0].id.clone();
+    let compute = lineage_in(repo, store, head, "a.py", "compute");
     assert_eq!(compute, LineageId::derive(&root.0, "a.py", "compute"));
     assert_eq!(
         store
@@ -1443,23 +1474,19 @@ fn a_deepened_shallow_clone_is_rebuilt() {
         [Created, BodyChanged]
     );
     assert_eq!(
-        all_events(&repo, &store, &head),
-        all_events(&repo, &fresh, &head)
+        all_events(repo, store, head),
+        all_events(repo, &fresh, head)
     );
-    for c in repo.walk(std::slice::from_ref(&head)).unwrap() {
+    for c in repo.walk(std::slice::from_ref(head)).unwrap() {
         let held = |s: &SqliteStore| -> Vec<(String, String, LineageId)> {
-            lineages_at(&repo, s, &c.id, &Options::default())
+            lineages_at(repo, s, &c.id, &Options::default())
                 .unwrap()
                 .into_iter()
                 .map(|t| (t.def.path, t.def.def.name, t.lineage))
                 .collect()
         };
-        assert_eq!(held(&store), held(&fresh));
+        assert_eq!(held(store), held(&fresh));
     }
-    // And once more: nothing is stale now.
-    let (_, _, s) = index(&mut store);
-    assert!(!s.rebuilt);
-    assert_eq!((s.processed, s.already_done), (0, 4));
 }
 
 #[test]
