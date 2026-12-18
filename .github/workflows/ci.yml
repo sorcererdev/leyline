@@ -21,6 +21,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/ormolu" --version
       - run: scripts/check-language-neutral.sh
+      - run: scripts/check-mod-rs.sh
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
