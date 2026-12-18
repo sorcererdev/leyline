@@ -1267,6 +1267,58 @@ fn small_definitions_are_not_reported() {
     assert_eq!(run(&r, &["dupes"]).stdout, empty);
 }
 
+/// A JSON object whose one key holds a list of 40 numbers: well over the size of a copy.
+fn data_object() -> String {
+    let items: Vec<String> = (0..40).map(|i| i.to_string()).collect();
+    format!("{{\"rows\": [{}]}}\n", items.join(", "))
+}
+
+#[test]
+fn data_and_prose_parts_are_reported_only_with_data() {
+    let r = copies_repo();
+    r.write("a.json", data_object());
+    r.write("b.json", data_object());
+    let section = "# Rows\n\n".to_string() + &"- one item of the list\n".repeat(30);
+    r.write("a.md", section.clone());
+    r.write("b.md", section);
+    r.commit("data");
+    let code = identical(&r, &[]);
+    assert!(code.contains("src/west.py:parse_row"), "{code}");
+    for level in ["identical", "alike"] {
+        let plain = run(&r, &["dupes", "--level", level]).stdout;
+        assert!(
+            !plain.contains(".json") && !plain.contains(".md"),
+            "{plain}"
+        );
+        let all = run(&r, &["dupes", "--level", level, "--data"]).stdout;
+        assert!(
+            all.contains("a.json:rows") && all.contains("b.json:rows"),
+            "{all}"
+        );
+        assert!(all.contains("a.md") && all.contains("b.md"), "{all}");
+        assert!(all.contains("src/west.py:parse_row"), "{all}");
+    }
+    // The code families are the same with the flag as without it.
+    let json = |args: &[&str]| -> Value {
+        let mut all = vec!["dupes", "--json"];
+        all.extend_from_slice(args);
+        serde_json::from_str(&run(&r, &all).stdout).unwrap()
+    };
+    let (plain, all) = (json(&[]), json(&["--data"]));
+    assert!(!plain.to_string().contains(".json"), "{plain}");
+    assert!(all.to_string().contains("a.json:rows"), "{all}");
+    let kept = |v: &Value| -> usize {
+        v["code"]["families"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f.to_string().contains("src/"))
+            .count()
+    };
+    assert_eq!(kept(&plain), 2);
+    assert_eq!(kept(&all), 2);
+}
+
 #[test]
 fn classes_with_the_same_shell_and_different_methods_are_not_copies() {
     let r = TestRepo::new();

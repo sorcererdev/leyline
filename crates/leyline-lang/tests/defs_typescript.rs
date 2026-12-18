@@ -327,9 +327,24 @@ fn an_ambient_declaration_starts_at_declare_with_its_comment() {
             let d = def(&f, n);
             &src[d.start_byte as usize..d.end_byte as usize]
         };
-        assert_eq!(text("a"), "/** a doc */\ndeclare function a(): void;", "{}", l.name);
-        assert_eq!(text("c"), "/** c doc */\ndeclare const c: number;", "{}", l.name);
-        assert_eq!(text("e"), "export declare function e(): void;", "{}", l.name);
+        assert_eq!(
+            text("a"),
+            "/** a doc */\ndeclare function a(): void;",
+            "{}",
+            l.name
+        );
+        assert_eq!(
+            text("c"),
+            "/** c doc */\ndeclare const c: number;",
+            "{}",
+            l.name
+        );
+        assert_eq!(
+            text("e"),
+            "export declare function e(): void;",
+            "{}",
+            l.name
+        );
     }
 }
 

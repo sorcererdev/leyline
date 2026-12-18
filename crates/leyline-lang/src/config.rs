@@ -175,6 +175,10 @@ pub struct LanguageConfig {
     /// two names are compared as evidence that one definition carries on another.
     #[serde(default)]
     pub name_prefixes: Vec<String>,
+    /// The language is data or prose, not code: `leyline dupes` leaves out its
+    /// definitions unless asked for them (`--data`).
+    #[serde(default)]
+    pub data: bool,
 }
 
 /// How a path becomes a module name; see [`LanguageConfig::module_path`].

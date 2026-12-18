@@ -20,3 +20,5 @@ merge_adjacent = []
 keep_name = []
 top_level_only = []
 name_prefixes = []
+# A prose language: `leyline dupes` leaves out its parts unless given `--data`.
+data = true

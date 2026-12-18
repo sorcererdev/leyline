@@ -22,3 +22,5 @@ top_level_only = []
 name_prefixes = []
 # A key is named without its quotes.
 name_trim = "\""
+# A data language: `leyline dupes` leaves out its parts unless given `--data`.
+data = true

@@ -328,7 +328,7 @@ Formatting, comments and docs only: 1 file
 Dependencies: python: --no-deps was given.
 ```
 
-`leyline dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a
+`leyline dupes [PATH]` (`--at REV`, `--level LEVEL`, `--data`) lists families of copies at a
 revision: two or more definitions of the same kind, not modules, the largest at least 20
 items long counting everything inside it. It indexes the history first, then parses the files
 of the revision under the same ignore file and file budget; a file whose parse does not
@@ -351,6 +351,11 @@ A definition is in one family at most.
 default; it is applied before families are formed, so `--level identical` lists only
 exact copies. In an alike family, the members that are also exact copies of one another
 are listed together under their level, four spaces in; the others follow, two spaces in.
+
+`dupes` leaves out the parts of data and prose languages (JSON, TOML and Markdown: those
+whose `language.toml` says `data = true`) unless `--data` is given. They are left out
+before families are formed, at every `--level`, and in `--json`; code languages are never
+left out.
 
 A family's line gives its copies, their lines (`7 lines`, or `32 to 35 lines` when they
 differ) and its lines repeated. Two copied classes already say that the method in one is
