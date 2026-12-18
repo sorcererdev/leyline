@@ -1,0 +1,26 @@
+name = "json"
+files = ["**/*.json"]
+# Installed packages, if a repository commits them (`package.json` files by the
+# hundred), and npm's lock file, which is written by a tool and changes with every
+# dependency bump. A build directory that is committed belongs in `.leyline/ignore`.
+ignore = ["node_modules", "package-lock.json"]
+normalization_version = 1
+# No names: keys are strings to this grammar.
+identifiers = []
+# JSON has none; the grammar accepts `//` and `/* */` (JSONC).
+comments = ["comment"]
+# A string's text is its contents: whitespace no child covers stays.
+verbatim = ["string_content"]
+# A part is a key of the top-level object, with its value; nested keys are in its hash,
+# not parts of their own. The comma after a value belongs to the object.
+containers = []
+transparent = ["object"]
+widen_to = []
+merge_adjacent = []
+keep_name = []
+top_level_only = []
+name_prefixes = []
+# A key is named without its quotes.
+name_trim = "\""
+# A data language: `leyline dupes` leaves out its parts unless given `--data`.
+data = true

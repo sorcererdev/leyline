@@ -995,14 +995,16 @@ Has no `--json`: it prints what it does, a line at a time, as it does it (see th
 README). It exits 0 when every indexer ended installed, else 1, with the reason on
 stderr.
 
-## `leyline dupes [PATH] [--at REV|WORKTREE] [--level LEVEL] --json`
+## `leyline dupes [PATH] [--at REV|WORKTREE] [--level LEVEL] [--data] --json`
 
 Indexes the history reachable from `REV` (default `HEAD`), parses the files at it, then
 lists the families of copies at it, as the human report does (see the README): two or
 more definitions of the same kind, none of them a module, the largest of a whole size of
 at least 20 items, at the levels `identical`, `names` (the same but for names), `values`
 (the same but for names and values) and `alike`. `--level` is the loosest level
-reported, `alike` by default; it is applied before families are formed. A file whose
+reported, `alike` by default; it is applied before families are formed. Definitions of
+data and prose languages (`data = true` in `language.toml`: JSON, TOML, Markdown) are left
+out, before families are formed, unless `--data` is given. A file whose
 parse does not give the definitions the store has for it, or that runs over the file
 budget, is an error naming it, and nothing is written to stdout. For the README's
 example, with two of its four families shown:

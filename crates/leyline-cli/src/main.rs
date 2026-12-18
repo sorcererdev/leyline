@@ -161,6 +161,10 @@ enum Command {
         /// The loosest level reported.
         #[arg(long, value_enum, default_value = "alike")]
         level: dupes::LevelArg,
+        /// Also report the parts of data and prose languages, which are left out
+        /// otherwise.
+        #[arg(long)]
+        data: bool,
         /// Write JSON.
         #[arg(long)]
         json: bool,
@@ -798,8 +802,16 @@ fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
             path,
             at,
             level,
+            data,
             json,
-        } => dupes::run(&mut Env::new(cli)?, path.as_deref(), at, *level, *json),
+        } => dupes::run(
+            &mut Env::new(cli)?,
+            path.as_deref(),
+            at,
+            *level,
+            *data,
+            *json,
+        ),
         Command::Setup
         | Command::Users { .. }
         | Command::Uses { .. }

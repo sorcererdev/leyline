@@ -988,6 +988,12 @@ fn a_language_at_one_end_only_runs_once_and_is_ok() {
                 "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
                 "distrusted": null, "recovered": null
             },
+            // The README is Markdown, a language with no indexer.
+            {
+                "language": "markdown", "status": "none", "reason": "no indexer for this language",
+                "indexer": null, "version": null, "mode": null, "names": null, "unresolved": null,
+                "distrusted": null, "recovered": null
+            },
             in_diff(python_ok(3, 1))
         ] })
     );
@@ -999,7 +1005,7 @@ fn a_language_at_one_end_only_runs_once_and_is_ok() {
     let v = parsed(&h.run_fake(&["diff", "HEAD", "HEAD~1", "--json"], 0));
     assert_eq!(h.fake_runs(), 1);
     assert_eq!(
-        v["dependency_half"]["languages"][1],
+        v["dependency_half"]["languages"][2],
         in_diff(python_ok(0, 0))
     );
     assert_eq!(v["through_dependency"]["total"], 0);
@@ -1363,11 +1369,17 @@ fn doctor_says_which_way_the_indexer_was_found() {
         doctor_languages(&out),
         format!(
             "haskell: no indexer\n\
+             javascript: no indexer\n\
+             json: no indexer\n\
+             markdown: no indexer\n\
              python: scip-python found at {} (by LEYLINE_SCIP_PYTHON), version fake 1.0 \
              (setup installs 0.6.8)\n\
              \x20 setup's copy: installed in {}\n\
              \x20 node: found at /bin/sh\n\
-             rust: no indexer\n",
+             rust: no indexer\n\
+             toml: no indexer\n\
+             tsx: no indexer\n\
+             typescript: no indexer\n",
             fake.display(),
             folder.display()
         )
@@ -1385,10 +1397,16 @@ fn doctor_says_which_way_the_indexer_was_found() {
         doctor_languages(&out),
         format!(
             "haskell: no indexer\n\
+             javascript: no indexer\n\
+             json: no indexer\n\
+             markdown: no indexer\n\
              python: scip-python found at {} (installed by setup), version 0.6.8\n\
              \x20 setup's copy: installed in {}\n\
              \x20 node: found at /bin/sh\n\
-             rust: no indexer\n",
+             rust: no indexer\n\
+             toml: no indexer\n\
+             tsx: no indexer\n\
+             typescript: no indexer\n",
             copy.display(),
             folder.display()
         )
@@ -1401,10 +1419,16 @@ fn doctor_says_which_way_the_indexer_was_found() {
         doctor_languages(&out),
         format!(
             "haskell: no indexer\n\
+             javascript: no indexer\n\
+             json: no indexer\n\
+             markdown: no indexer\n\
              python: scip-python found at {} (on PATH), version 0.6.8\n\
              \x20 setup's copy: not installed, would be in {}\n\
              \x20 node: found at /bin/sh\n\
-             rust: no indexer\n",
+             rust: no indexer\n\
+             toml: no indexer\n\
+             tsx: no indexer\n\
+             typescript: no indexer\n",
             p.bin.join("scip-python").display(),
             folder.display()
         )
@@ -1433,7 +1457,7 @@ fn doctor_notes_a_version_that_is_not_the_pinned_one() {
     let out = common::run_not_installed(&h.store(), &h.r, &["doctor", "--json"], 0, &env);
     let v: Value = serde_json::from_str(&out.stdout).unwrap();
     assert_eq!(
-        (&v["languages"][1]["version"], &v["languages"][1]["pinned"]),
+        (&v["languages"][4]["version"], &v["languages"][4]["pinned"]),
         (&json!("0.6.7"), &json!("0.6.8"))
     );
     // The pinned one has no note.
@@ -1462,10 +1486,16 @@ fn assert_doctor_with_nothing_installed(h: &History, p: &Places, folder: &Path) 
         doctor_languages(&out.stdout),
         format!(
             "haskell: no indexer\n\
+             javascript: no indexer\n\
+             json: no indexer\n\
+             markdown: no indexer\n\
              python: scip-python unavailable: scip-python is not installed\n\
              \x20 setup's copy: not installed, would be in {}\n\
              \x20 node: not found\n\
-             rust: no indexer\n",
+             rust: no indexer\n\
+             toml: no indexer\n\
+             tsx: no indexer\n\
+             typescript: no indexer\n",
             folder.display()
         )
     );
@@ -1475,7 +1505,7 @@ fn assert_doctor_with_nothing_installed(h: &History, p: &Places, folder: &Path) 
     )
     .unwrap();
     assert_eq!(
-        v["languages"][1],
+        v["languages"][4],
         json!({
             "language": "python", "indexer": "scip-python", "found": null, "found_by": null,
             "version": null, "pinned": "0.6.8",
@@ -1495,10 +1525,16 @@ fn assert_doctor_with_the_copy_and_no_helper(h: &History, p: &Places, folder: &P
         doctor_languages(&out.stdout),
         format!(
             "haskell: no indexer\n\
+             javascript: no indexer\n\
+             json: no indexer\n\
+             markdown: no indexer\n\
              python: scip-python unavailable: node was not found\n\
              \x20 setup's copy: installed in {}\n\
              \x20 node: not found\n\
-             rust: no indexer\n",
+             rust: no indexer\n\
+             toml: no indexer\n\
+             tsx: no indexer\n\
+             typescript: no indexer\n",
             folder.display()
         )
     );
@@ -1513,14 +1549,14 @@ fn assert_doctor_with_a_helper_variable_naming_nothing(h: &History, p: &Places) 
     )
     .unwrap();
     assert_eq!(
-        v["languages"][1]["reason"],
+        v["languages"][4]["reason"],
         json!("unavailable: LEYLINE_NODE names a file that cannot be run")
     );
     assert_eq!(
-        v["languages"][1]["helpers"],
+        v["languages"][4]["helpers"],
         json!([{ "program": "node", "found": null }])
     );
-    assert_eq!(v["languages"][1]["setup"]["installed"], json!(true));
+    assert_eq!(v["languages"][4]["setup"]["installed"], json!(true));
 }
 
 // A copy whose program was made unexecutable is not installed.
@@ -1537,9 +1573,9 @@ fn assert_doctor_with_an_unexecutable_copy(h: &History, p: &Places, copy: &Path)
         .stdout,
     )
     .unwrap();
-    assert_eq!(v["languages"][1]["setup"]["installed"], json!(false));
+    assert_eq!(v["languages"][4]["setup"]["installed"], json!(false));
     assert_eq!(
-        v["languages"][1]["helpers"],
+        v["languages"][4]["helpers"],
         json!([{ "program": "node", "found": "/bin/sh" }])
     );
 }
@@ -1562,18 +1598,24 @@ fn assert_doctor_with_no_folder_to_look_in(h: &History, p: &Places) {
     assert_eq!(
         doctor_languages(&out),
         "haskell: no indexer\n\
+         javascript: no indexer\n\
+         json: no indexer\n\
+         markdown: no indexer\n\
          python: scip-python unavailable: scip-python was not found\n\
          \x20 setup's copy: no folder to look in; set LEYLINE_HOME\n\
          \x20 node: found at /bin/sh\n\
-         rust: no indexer\n"
+         rust: no indexer\n\
+         toml: no indexer\n\
+         tsx: no indexer\n\
+         typescript: no indexer\n"
     );
     cmd.arg("--json");
     let v: Value = serde_json::from_str(
         &String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap(),
     )
     .unwrap();
-    assert_eq!(v["languages"][1]["setup"], json!(null));
-    assert_eq!(v["languages"][1]["pinned"], json!("0.6.8"));
+    assert_eq!(v["languages"][4]["setup"], json!(null));
+    assert_eq!(v["languages"][4]["pinned"], json!("0.6.8"));
 }
 
 #[test]
@@ -1598,12 +1640,30 @@ fn doctor_json_matches_the_contract() {
                 { "language": "haskell", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
                   "helpers": null },
+                { "language": "javascript", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
+                { "language": "json", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
+                { "language": "markdown", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
                 { "language": "python", "indexer": "scip-python",
                   "found": fake.display().to_string(), "found_by": "variable",
                   "version": "fake 1.0", "pinned": "0.6.8", "reason": null,
                   "setup": { "folder": p.folder().display().to_string(), "installed": false },
                   "helpers": [{ "program": "node", "found": "/bin/sh" }] },
                 { "language": "rust", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
+                { "language": "toml", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
+                { "language": "tsx", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
+                { "language": "typescript", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
                   "helpers": null }
             ]
@@ -1645,7 +1705,7 @@ fn doctor_json_matches_the_contract() {
     )
     .unwrap();
     assert_eq!(
-        (&v["languages"][1]["found"], &v["languages"][1]["found_by"]),
+        (&v["languages"][4]["found"], &v["languages"][4]["found_by"]),
         (&json!(copy.display().to_string()), &json!("setup"))
     );
     std::fs::remove_dir_all(p.folder()).unwrap();
@@ -1660,7 +1720,7 @@ fn doctor_json_matches_the_contract() {
     )
     .unwrap();
     assert_eq!(
-        (&v["languages"][1]["found"], &v["languages"][1]["found_by"]),
+        (&v["languages"][4]["found"], &v["languages"][4]["found_by"]),
         (&json!(on_path.display().to_string()), &json!("path"))
     );
     assert_eq!(h.fake_runs(), 2);

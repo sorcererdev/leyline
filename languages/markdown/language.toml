@@ -1,0 +1,24 @@
+name = "markdown"
+files = ["**/*.md", "**/*.markdown"]
+# Installed packages' READMEs, if a repository commits them.
+ignore = ["node_modules"]
+normalization_version = 1
+# No names: a heading is text.
+identifiers = []
+# An HTML comment is an `html_block` to this grammar, and text like any other.
+comments = []
+# A text's spaces are its own (two spaces between words differ from one), and so are
+# a code block's.
+verbatim = ["inline", "code_fence_content"]
+# A part is a section: a heading and everything up to the next heading of the same or
+# a higher level. A section holds the sections below it, so a heading path is the
+# section's name: `Refund rules.Restocking fee`.
+containers = ["section"]
+transparent = []
+widen_to = []
+merge_adjacent = []
+keep_name = []
+top_level_only = []
+name_prefixes = []
+# A prose language: `leyline dupes` leaves out its parts unless given `--data`.
+data = true

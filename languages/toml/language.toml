@@ -1,0 +1,28 @@
+name = "toml"
+files = ["**/*.toml"]
+# Installed packages, if a repository commits them.
+ignore = ["node_modules"]
+normalization_version = 1
+# A bare key is a name; a quoted key is a string to this grammar.
+identifiers = ["bare_key"]
+comments = ["comment"]
+# A comment directly above a table header is in that table's span, though the grammar
+# makes it the last child of the table before (see SOURCES): the editor takes Leyline's
+# ranges as they are. Only the span: the comment is in no hash.
+lead_comments = ["comment"]
+# A string's text is its contents: whitespace no child covers stays.
+verbatim = ["string"]
+# A part is a table (`[a]`, `[a.b]`, `[[a]]`) or a key at the top of the file; the keys
+# of a table are in the table's part, not parts of their own. Tables are siblings to
+# this grammar, so `[a]` ends where `[a.b]` begins.
+containers = []
+transparent = []
+widen_to = []
+merge_adjacent = []
+keep_name = []
+top_level_only = []
+name_prefixes = []
+# `"a b"` and `'a b'` name the key `a b`.
+name_trim = "\"'"
+# A data language: `leyline dupes` leaves out its parts unless given `--data`.
+data = true

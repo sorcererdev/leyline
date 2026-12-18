@@ -1,0 +1,15 @@
+language.toml
+  Leyline's own: languages/typescript/language.toml but for the name, the files and
+  one paragraph.
+
+tags.scm, likeness.toml, tests.toml
+  None in this directory: the registry gives this language TypeScript's own files
+  (languages/typescript/), since the TSX grammar has the same node kinds as the
+  TypeScript grammar, plus JSX's. See languages/typescript/SOURCES for what they
+  capture and their known limits, and why TSX is a language of its own.
+
+Grammar: tree-sitter-typescript 0.23.2, revision f975a621f4e7f532fe322e13c4f79495e0a7b2e7,
+  licence MIT (https://github.com/tree-sitter/tree-sitter-typescript), its TSX grammar
+  (LANGUAGE_TSX). No file of it is copied into this directory.
+Crate used: tree-sitter-typescript 0.23.2 with tree-sitter 0.27 (loads without
+  pinning).

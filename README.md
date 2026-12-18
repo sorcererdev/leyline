@@ -85,7 +85,7 @@ kind and the first 12 hex characters of its shape. The second `top` is `top#2`. 
 function inside a function is part of the definition around it, so the fixture's `inner`
 has no line of its own; `windows_only`, under an `if` at module level, has one.
 
-Three languages are read: Python, Haskell and Rust. Rust has definitions and history;
+Nine languages are read: Python, Haskell, Rust, TypeScript, TSX, JavaScript, TOML, JSON and Markdown. Rust has definitions and history;
 `users`, `uses` and `reach` have no indexer for it yet. A Rust method is addressed through
 its `impl` block, a container named by its header: `src/a.rs:impl Display for Foo.fmt`.
 The header is written without the block's own generic parameter list (`impl<T> Foo<T>` is
@@ -93,6 +93,33 @@ The header is written without the block's own generic parameter list (`impl<T> F
 bare name such as `fmt` lists the candidates. Such an address holds spaces, so quote it in
 a shell; `Foo.fmt` and `Foo::fmt` are not addresses. An item with attributes starts at
 its first attribute, and an inline `mod` is a definition of kind `module`.
+
+TypeScript (`.ts`, `.mts`, `.cts`), TSX (`.tsx`) and JavaScript (`.js`, `.mjs`, `.cjs`,
+`.jsx`) are three more, with definitions and history and no indexer yet. TSX is a
+language of its own because it needs its own grammar; it shares TypeScript's data files.
+A `const` bound to an arrow or a function is a `function`
+(`app/refund.tsx:RefundSummary`); overload signatures are one definition with their
+implementation; an anonymous default export is named `default`, and the methods of
+`export default { ... }` are its members (`default.routes`). A comment on its own lines
+directly above a definition is in its span, not its hash. What each captures, and the
+known limits, are in `languages/typescript/SOURCES`.
+
+TOML (`.toml`) is read as data: its definitions are its parts, each table (kind `table`,
+named by its header's key: `config/default.toml:server.limits`) and each key at the top
+of the file before the first table (kind `key`). `[server]` and `[server.limits]` are
+siblings: one ends where the other begins. A table's keys are in its hash, not parts of
+their own. See `languages/toml/SOURCES`.
+
+JSON (`.json`) is read the same way: each key of the top-level object, with its value,
+is a part of kind `key` named without its quotes (`fixtures/orders.json:orders`). The
+comma after a value is the object's, not the part's. See `languages/json/SOURCES`.
+
+Markdown (`.md`, `.markdown`) too: a section, a heading and everything up to the next
+heading of the same or a higher level, is a part of kind `section`, named by its
+heading's text and holding the sections below it, so its name is its heading path
+(`docs/refunds.md:Refund rules.Restocking fee`). Text before the first heading is the
+module's. A section's hash is its text, with the sections below it as holes. See
+`languages/markdown/SOURCES`.
 
 Show one definition by address, by name (`show top` lists both `top` and `top#2`), or by
 a hex prefix (six or more characters) of its shape or skeleton; anything but exactly one
@@ -301,7 +328,7 @@ Formatting, comments and docs only: 1 file
 Dependencies: python: --no-deps was given.
 ```
 
-`leyline dupes [PATH]` (`--at REV`, `--level LEVEL`) lists families of copies at a
+`leyline dupes [PATH]` (`--at REV`, `--level LEVEL`, `--data`) lists families of copies at a
 revision: two or more definitions of the same kind, not modules, the largest at least 20
 items long counting everything inside it. It indexes the history first, then parses the files
 of the revision under the same ignore file and file budget; a file whose parse does not
@@ -324,6 +351,11 @@ A definition is in one family at most.
 default; it is applied before families are formed, so `--level identical` lists only
 exact copies. In an alike family, the members that are also exact copies of one another
 are listed together under their level, four spaces in; the others follow, two spaces in.
+
+`dupes` leaves out the parts of data and prose languages (JSON, TOML and Markdown: those
+whose `language.toml` says `data = true`) unless `--data` is given. They are left out
+before families are formed, at every `--level`, and in `--json`; code languages are never
+left out.
 
 A family's line gives its copies, their lines (`7 lines`, or `32 to 35 lines` when they
 differ) and its lines repeated. Two copied classes already say that the method in one is
@@ -602,10 +634,16 @@ repository: /home/me/shop/.git
 store: schema 6 (/home/me/shop/.git/leyline/store.db)
 dependency file: absent (/home/me/shop/.git/leyline/store.deps.db)
 haskell: no indexer
+javascript: no indexer
+json: no indexer
+markdown: no indexer
 python: scip-python found at /home/me/.cache/leyline/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python (installed by setup), version 0.6.8
   setup's copy: installed in /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
   node: found at /usr/bin/node
 rust: no indexer
+toml: no indexer
+tsx: no indexer
+typescript: no indexer
 ```
 
 All but `setup` take `--json`, documented in [`docs/json.md`](docs/json.md), and `-C DIR`

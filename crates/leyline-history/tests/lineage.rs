@@ -169,7 +169,7 @@ fn a_root_commit_creates_every_definition() {
     let mut h = H::new();
     h.r.write("a.py", TWO_FNS);
     h.r.write("b.py", "class C:\n    def m(self):\n        return 1\n");
-    h.r.write("notes.md", "# notes\n");
+    h.r.write("notes.txt", "notes\n");
     let c1 = h.r.commit("c1");
     // Modules, f, g; and C, C.m.
     assert_eq!(h.index(&[&c1]), summary(1, 1, 6));
@@ -1178,7 +1178,7 @@ fn commits_that_touch_nothing_readable_produce_no_events_and_no_parsing() {
         history_parses_on_this_thread() > before,
         "the root is parsed"
     );
-    h.r.write("README.md", "# readme\n");
+    h.r.write("README.txt", "readme\n");
     let readme = h.r.commit("readme");
     h.r.write("vendor/x.py", TWO_FNS);
     let ignored = h.r.commit("ignored");

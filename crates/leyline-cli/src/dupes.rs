@@ -6,6 +6,7 @@ use sorcerer_leyline_dupes::{
 };
 use sorcerer_leyline_history::Error;
 use sorcerer_leyline_history::params::DUPES_MIN_SIZE;
+use sorcerer_leyline_lang::for_path;
 
 use crate::defs::{repo_path, within};
 use crate::index::index_revs;
@@ -98,6 +99,7 @@ pub fn run(
     path: Option<&str>,
     at: &str,
     level: LevelArg,
+    with_data: bool,
     as_json: bool,
 ) -> Result<String, Failure> {
     let wanted = path.map(|p| repo_path(env, p)).transpose()?;
@@ -105,19 +107,25 @@ pub fn run(
     let env = &*env;
     let mut store = env.open_store()?;
     index_revs(env, &mut store, std::slice::from_ref(&commit))?;
-    let defs = definitions(&env.repo, &store, &commit, &env.options, ALIKE_RUN)
+    let mut defs = definitions(&env.repo, &store, &commit, &env.options, ALIKE_RUN)
         .map_err(|e| gather_failure(e, env))?;
     // The path of each file is the address of its module, its first definition.
-    let mut paths: Vec<&str> = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
     for d in defs.iter().filter(|d| d.index == 0) {
-        paths.resize(d.file as usize + 1, "");
-        paths[d.file as usize] = &d.address;
+        paths.resize(d.file as usize + 1, String::new());
+        paths[d.file as usize] = d.address.clone();
     }
     let under = |p: &str| wanted.as_deref().is_none_or(|w| within(p, w));
     if let Some(path) = path
         && !paths.iter().any(|p| under(p))
     {
         eprintln!("leyline: no indexed file matches {}", clean(path));
+    }
+    // Files of a data or prose language (`data` in its `language.toml`) are left out
+    // whole, before any family is formed, unless `--data` asks for them.
+    if !with_data {
+        let is_data = |file: u32| for_path(&paths[file as usize]).is_some_and(|l| l.config.data);
+        defs.retain(|d| !is_data(d.file));
     }
     let found = report(&defs, level.into(), &Params::new(u64::from(DUPES_MIN_SIZE)));
     // The families with a member under `PATH`, counted again.
@@ -128,7 +136,7 @@ pub fn run(
                 .filter(|f| {
                     f.members
                         .iter()
-                        .any(|m| under(paths[defs[m.def].file as usize]))
+                        .any(|m| under(&paths[defs[m.def].file as usize]))
                 })
                 .collect(),
         )

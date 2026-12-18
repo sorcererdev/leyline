@@ -1,0 +1,41 @@
+name = "javascript"
+files = ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx"]
+# Installed packages, if a repository commits them. A build directory that is
+# committed belongs in `.leyline/ignore`.
+ignore = ["node_modules"]
+normalization_version = 1
+# Names: what a rename can change and what the skeleton numbers. Values and functions
+# (`identifier`), properties and methods (`property_identifier`,
+# `private_property_identifier` for `#x`), a property written by its own name in an
+# object or a pattern (`shorthand_property_identifier`,
+# `shorthand_property_identifier_pattern`) and a label (`statement_identifier`). `this`
+# and `super` are keywords.
+identifiers = [
+  "identifier",
+  "property_identifier",
+  "private_property_identifier",
+  "shorthand_property_identifier",
+  "shorthand_property_identifier_pattern",
+  "statement_identifier",
+]
+# `//` and `/* */`, JSDoc (`/** */`) included; `<!--` is the legacy HTML form.
+comments = ["comment", "html_comment"]
+# A string's and a template's text is its contents; whitespace no child covers stays.
+verbatim = ["string", "template_string"]
+# A class's members, and the members of `export default { ... }`.
+containers = ["class", "object"]
+transparent = ["program", "class_body", "object"]
+# `export function f` is one definition, `export` included.
+widen_to = ["export_statement"]
+# A getter and setter of one name are one method.
+merge_adjacent = ["method"]
+keep_name = []
+# JSDoc, or any comment on its own lines directly above a definition, is in its span
+# (not in its hash).
+lead_comments = ["comment"]
+top_level_only = []
+name_prefixes = []
+
+# Normalisation is comments and layout only, as for Rust and TypeScript: no rule drops,
+# unwraps or reorders anything. Node kinds are those of tree-sitter-javascript 0.25.0.
+# Each choice is guarded by rows in crates/leyline-lang/tests/rules_typescript.rs.

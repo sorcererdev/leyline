@@ -1,0 +1,31 @@
+language.toml, tags.scm
+  Leyline's own. The grammar ships no tags query.
+
+Grammar: tree-sitter-toml-ng 0.7.0 (https://github.com/tree-sitter-grammars/tree-sitter-toml),
+  licence MIT. No file of it is copied into this directory.
+Crate used: tree-sitter-toml-ng 0.7.0 with tree-sitter 0.27 (loads without pinning).
+
+A TOML file's definitions are its parts (no likeness.toml or tests.toml: a TOML file
+is data, with no literals to compare and no test code):
+- a key at the top of the file, before the first table header: kind `key`, named by
+  the key as written (`name`, `a.b` for a dotted key);
+- a table: kind `table`, named by its header's key (`server`, `server.limits`); the
+  grammar makes every table a sibling of the others, so `[server]` ends where
+  `[server.limits]` begins, and `server.limits` is not a member of `server` (both are
+  members of the module). Each `[[x]]` element is a table `x`, the second `x#2`.
+A table's keys are in its hash and are not parts. Normalisation is comments and layout
+only: a string is written with its exact contents.
+
+Known limits:
+- A name is the key's text as written: `[ a . b ]` is named `a . b`, `["a"]` is `a`,
+  and `"a.b"` (one quoted key holding a dot) and `a.b` (a dotted key) are both `a.b`.
+- An inline table (`a = { b = 1 }`) is one part, the key `a`.
+
+Comments above a table: a comment that begins its own line directly above a table
+header (or above another such comment), with no blank line between, is in that
+table's span. The grammar makes it the last child of the table before; the lead scan
+hands it over (`lead_comments`), and the table before ends at the end of its last
+content above it. Blank lines after a table, up to the next header, are in neither
+span (after the last table they are in its span, which the grammar ends at the end of
+the file); a comment with a blank line below it stays in the table above. A comment above
+the first table is a sibling of it and leads it too. Comments are in no hash.

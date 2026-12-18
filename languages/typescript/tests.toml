@@ -1,0 +1,17 @@
+# Where test code lives, in gitignore syntax: a path one of these matches is test code.
+# Used by the languages `typescript` and `tsx`.
+paths = [
+  "__tests__/",
+  "__mocks__/",
+  "tests/",
+  "test/",
+  "e2e/",
+  "*.test.ts",
+  "*.test.tsx",
+  "*.test.mts",
+  "*.test.cts",
+  "*.spec.ts",
+  "*.spec.tsx",
+  "*.spec.mts",
+  "*.spec.cts",
+]

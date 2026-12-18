@@ -1,0 +1,16 @@
+# Where test code lives, in gitignore syntax: a path one of these matches is test code.
+paths = [
+  "__tests__/",
+  "__mocks__/",
+  "tests/",
+  "test/",
+  "e2e/",
+  "*.test.js",
+  "*.test.jsx",
+  "*.test.mjs",
+  "*.test.cjs",
+  "*.spec.js",
+  "*.spec.jsx",
+  "*.spec.mjs",
+  "*.spec.cjs",
+]
