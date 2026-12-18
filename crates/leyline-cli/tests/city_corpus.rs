@@ -516,7 +516,7 @@ struct Defined {
 /// The definitions of a revision by address, and the addresses each one holds directly.
 /// `defs` gives no parent: in this corpus, whose definitions nest as their text does, a
 /// definition's parent is the smallest other definition of its file whose bytes hold its
-/// bytes.
+/// bytes; of one span, the one outside is the one whose address is a prefix of the other's.
 struct Revision {
     rev: String,
     defs: BTreeMap<String, Defined>,
@@ -547,22 +547,32 @@ fn revision(repo: &Path, store: &Path, rev: &str) -> Revision {
             "{rev}: two definitions at {address}"
         );
     }
+    assert_spans_chain(rev, &defs);
     let mut held: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (address, d) in &defs {
-        let holds = |o: &Defined| {
-            o.path == d.path && o.start_byte <= d.start_byte && d.end_byte <= o.end_byte
-        };
-        let parents: Vec<(&String, &Defined)> = defs
+        let size = |o: &Defined| o.end_byte - o.start_byte;
+        let holders: Vec<(&String, &Defined)> = defs
             .iter()
-            .filter(|(other, o)| *other != address && holds(o))
+            .filter(|(other, o)| {
+                *other != address
+                    && o.path == d.path
+                    && o.start_byte <= d.start_byte
+                    && d.end_byte <= o.end_byte
+                    && (size(o) > size(d) || (size(o) == size(d) && is_outer(other, address)))
+            })
             .collect();
-        let Some(smallest) = parents.iter().map(|(_, o)| o.end_byte - o.start_byte).min() else {
+        let Some(smallest) = holders.iter().map(|(_, o)| size(o)).min() else {
             continue;
         };
-        let at: Vec<&String> = parents
+        let nearest: Vec<&String> = holders
             .iter()
-            .filter(|(_, o)| o.end_byte - o.start_byte == smallest)
+            .filter(|(_, o)| size(o) == smallest)
             .map(|(other, _)| *other)
+            .collect();
+        let at: Vec<&String> = nearest
+            .iter()
+            .copied()
+            .filter(|c| nearest.iter().all(|o| o == c || is_outer(o, c)))
             .collect();
         assert_eq!(at.len(), 1, "{rev}: {address} has no one parent: {at:?}");
         held.entry(at[0].clone()).or_default().push(address.clone());
@@ -571,6 +581,36 @@ fn revision(repo: &Path, store: &Path, rev: &str) -> Revision {
         rev: rev.to_string(),
         defs,
         held,
+    }
+}
+
+/// Whether the address `outer` is outside `inner` when both have one span: a proper prefix
+/// of it, followed in `inner` by `:` or `.`.
+fn is_outer(outer: &str, inner: &str) -> bool {
+    inner.len() > outer.len()
+        && inner.starts_with(outer)
+        && matches!(inner.as_bytes()[outer.len()], b':' | b'.')
+}
+
+/// Definitions of one path and one span must stand in a chain, each outside the next: two
+/// of them with neither outside the other leave no order, and none is guessed.
+fn assert_spans_chain(rev: &str, defs: &BTreeMap<String, Defined>) {
+    let mut spans: BTreeMap<(&str, usize, usize), Vec<&String>> = BTreeMap::new();
+    for (address, d) in defs {
+        spans
+            .entry((&d.path, d.start_byte, d.end_byte))
+            .or_default()
+            .push(address);
+    }
+    for group in spans.values() {
+        for (i, a) in group.iter().enumerate() {
+            for b in &group[i + 1..] {
+                assert!(
+                    is_outer(a, b) || is_outer(b, a),
+                    "{rev}: {a} and {b} have one span and neither is outside the other"
+                );
+            }
+        }
     }
 }
 
