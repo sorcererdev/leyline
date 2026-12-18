@@ -12,6 +12,7 @@ fn python_is_registered() {
             "javascript",
             "python",
             "rust",
+            "toml",
             "tsx",
             "typescript"
         ]
@@ -34,6 +35,7 @@ fn paths_map_to_languages() {
     assert_eq!(lang("app/page.tsx"), Some("tsx"));
     assert_eq!(lang("next.config.mjs"), Some("javascript"));
     assert_eq!(lang("node_modules/next/index.d.ts"), None);
+    assert_eq!(lang("Cargo.toml"), Some("toml"));
 }
 
 #[test]

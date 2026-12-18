@@ -704,6 +704,98 @@ const JAVASCRIPT_PINNED: &[Pinned] = &[
     ),
 ];
 
+const TOML: &str = r#"# The shop's settings.
+name = "shop"
+site.title = 'Shop'
+
+[server]
+port = 4000 # the default
+limits = { body_kb = 64, "per ip" = 10 }
+
+[server.limits]
+max_body_kb = 64
+
+["refund rules"]
+rate = 0.15
+applies_to = ["opened", "unopened"]
+note = """
+  Kept as written.
+"""
+
+[[mirror]]
+url = "https://a.example"
+
+[[mirror]]
+url = "https://b.example"
+"#;
+
+const TOML_PINNED: &[Pinned] = &[
+    (
+        "",
+        "module",
+        "bebea37c14288e145ee309c302debf55a7dec860227c7898ecf290bf3ebbc85b",
+        "8c7a0d568b98b70d5bf8f80b072106f2622ded8d1a67d225f64a1c6e8b8e85a6",
+        "b629e95fa7fbdaecfd734aff9ce4194b02e0acce5e43ac6a61bcec3e18541620",
+        7,
+    ),
+    (
+        "name",
+        "key",
+        "d903a79a6e7d633a9d47877f2eab02f1ca102e41bb190422cf7db6d4ebd02789",
+        "76e07a7dd25f7c2ae66c7936086eadef188f7d4fd290f247a6b35226474e9307",
+        "951b2c82f0c2c531658d21b943df5f917ecee29fd1f2e808e1862aec7488c1e7",
+        5,
+    ),
+    (
+        "site.title",
+        "key",
+        "87fe3a7ac7035e85bfaaebaa7cb6743465aec0dc0c89183dcabe91f418d9392a",
+        "75b4ac444f6a89be566df03af6616801e17926e4afa5bc9b791b0101b16a8cda",
+        "3f7586057bf7beb09f1d56fc1e8ee366b46cf79a5c6e8d2cd919091dd2aeb6c0",
+        5,
+    ),
+    (
+        "server",
+        "table",
+        "cf79c6d5117903d42ad3b5998e91e6ef1888dd2f2f47e5f9136826f14810b44c",
+        "756d310b784ed94376589e9fd5a2c93fc073cb286e47b7f078dee85f59e7f04d",
+        "46f86194bd593a13ce6a53c14fe6b192e846fbe4c1212518e87b627e4767d6f0",
+        19,
+    ),
+    (
+        "server.limits",
+        "table",
+        "f22841ab58fb87696b648586e19815d764532b4f2e60fa711f8b957dfe3572d6",
+        "1f69615877ca89bd04390c72cac1c5d1f44dd921363d9d847633e32ded3924bc",
+        "a7cdd07d2ac5d2b282d87fd9a701d049c6daead915e22e28062189f2c38d021d",
+        6,
+    ),
+    (
+        "refund rules",
+        "table",
+        "bd9d738af3969f146211221fc78a96bbb53e55bed7df6b7e5ee6557c23f6259a",
+        "7a4bcb4b92410bf2e4309bc24ce792004f5048dc1c20d83590b630bca7785bb6",
+        "ac38fd03884d74c4ea17498a14df9456b3703131c1951450d05da38c09080af5",
+        21,
+    ),
+    (
+        "mirror",
+        "table",
+        "18c247edb3f73914b5d67c468cee30b1307205917223fac87c27d7a08fd17f25",
+        "713196fc73d72ba140e7f6c8f29a69c0eac9eab627177d6adf7c6a837b966b9e",
+        "0a7faee847fd2e6ea94b349b786b2df2e96fc1fb3db94fce9975ad9ab16f0eb2",
+        8,
+    ),
+    (
+        "mirror#2",
+        "table",
+        "f16c97ce50c5ba9c2bff491e606322b264005572d6353903c573278fb3576a3e",
+        "6c23b38e85f2735600d7c47f2664f1645598a7149f49af37555c89ea70707f94",
+        "270f8979b5ea99cf722c9fd75679cab89053c205a2b851aa4f25a42e9fd760b2",
+        8,
+    ),
+];
+
 fn check(language: &str, version: u32, source: &str, pinned: &[Pinned]) {
     let lang = sorcerer_leyline_lang::by_name(language).unwrap();
     assert_eq!(
@@ -777,4 +869,9 @@ fn tsx_hashes_are_pinned() {
 #[test]
 fn javascript_hashes_are_pinned() {
     check("javascript", 1, JAVASCRIPT, JAVASCRIPT_PINNED);
+}
+
+#[test]
+fn toml_hashes_are_pinned() {
+    check("toml", 1, TOML, TOML_PINNED);
 }

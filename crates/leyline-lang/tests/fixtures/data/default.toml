@@ -1,0 +1,15 @@
+name = "shop"
+
+[server]
+port = 4000
+
+[server.limits]
+max_body_kb = 64
+
+[restock]
+rate = 0.15
+applies_to = ["opened", "unopened"]
+
+[email]
+from = "refunds@shop.example"
+signature = "L'équipe café"

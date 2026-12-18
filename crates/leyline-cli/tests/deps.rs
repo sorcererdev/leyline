@@ -1369,6 +1369,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
              \x20 setup's copy: installed in {}\n\
              \x20 node: found at /bin/sh\n\
              rust: no indexer\n\
+             toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
             fake.display(),
@@ -1393,6 +1394,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
              \x20 setup's copy: installed in {}\n\
              \x20 node: found at /bin/sh\n\
              rust: no indexer\n\
+             toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
             copy.display(),
@@ -1412,6 +1414,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
              \x20 setup's copy: not installed, would be in {}\n\
              \x20 node: found at /bin/sh\n\
              rust: no indexer\n\
+             toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
             p.bin.join("scip-python").display(),
@@ -1468,6 +1471,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
              \x20 setup's copy: not installed, would be in {}\n\
              \x20 node: not found\n\
              rust: no indexer\n\
+             toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
             folder.display()
@@ -1501,6 +1505,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
              \x20 setup's copy: installed in {}\n\
              \x20 node: not found\n\
              rust: no indexer\n\
+             toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
             folder.display()
@@ -1564,6 +1569,7 @@ fn doctor_reports_the_setup_copy_and_the_helpers() {
          \x20 setup's copy: no folder to look in; set LEYLINE_HOME\n\
          \x20 node: found at /bin/sh\n\
          rust: no indexer\n\
+         toml: no indexer\n\
          tsx: no indexer\n\
          typescript: no indexer\n"
     );
@@ -1607,6 +1613,9 @@ fn doctor_json_matches_the_contract() {
                   "setup": { "folder": p.folder().display().to_string(), "installed": false },
                   "helpers": [{ "program": "node", "found": "/bin/sh" }] },
                 { "language": "rust", "indexer": null, "found": null, "found_by": null,
+                  "version": null, "pinned": null, "reason": "no indexer", "setup": null,
+                  "helpers": null },
+                { "language": "toml", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
                   "helpers": null },
                 { "language": "tsx", "indexer": null, "found": null, "found_by": null,

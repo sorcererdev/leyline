@@ -85,7 +85,7 @@ kind and the first 12 hex characters of its shape. The second `top` is `top#2`. 
 function inside a function is part of the definition around it, so the fixture's `inner`
 has no line of its own; `windows_only`, under an `if` at module level, has one.
 
-Six languages are read: Python, Haskell, Rust, TypeScript, TSX and JavaScript. Rust has definitions and history;
+Seven languages are read: Python, Haskell, Rust, TypeScript, TSX, JavaScript and TOML. Rust has definitions and history;
 `users`, `uses` and `reach` have no indexer for it yet. A Rust method is addressed through
 its `impl` block, a container named by its header: `src/a.rs:impl Display for Foo.fmt`.
 The header is written without the block's own generic parameter list (`impl<T> Foo<T>` is
@@ -103,6 +103,12 @@ implementation; an anonymous default export is named `default`, and the methods 
 `export default { ... }` are its members (`default.routes`). A comment on its own lines
 directly above a definition is in its span, not its hash. What each captures, and the
 known limits, are in `languages/typescript/SOURCES`.
+
+TOML (`.toml`) is read as data: its definitions are its parts, each table (kind `table`,
+named by its header's key: `config/default.toml:server.limits`) and each key at the top
+of the file before the first table (kind `key`). `[server]` and `[server.limits]` are
+siblings: one ends where the other begins. A table's keys are in its hash, not parts of
+their own. See `languages/toml/SOURCES`.
 
 Show one definition by address, by name (`show top` lists both `top` and `top#2`), or by
 a hex prefix (six or more characters) of its shape or skeleton; anything but exactly one
@@ -617,6 +623,7 @@ python: scip-python found at /home/me/.cache/leyline/indexers/python/scip-python
   setup's copy: installed in /home/me/.cache/leyline/indexers/python/scip-python-0.6.8
   node: found at /usr/bin/node
 rust: no indexer
+toml: no indexer
 tsx: no indexer
 typescript: no indexer
 ```

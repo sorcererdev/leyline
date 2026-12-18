@@ -198,6 +198,19 @@ const ENTRIES: &[(&str, Entry)] = &[
             tests_toml: Some(include_str!("../../../languages/rust/tests.toml")),
         },
     ),
+    (
+        "toml",
+        Entry {
+            grammar: || tree_sitter_toml_ng::LANGUAGE.into(),
+            config_toml: include_str!("../../../languages/toml/language.toml"),
+            tags_scm: include_str!("../../../languages/toml/tags.scm"),
+            deps_toml: None,
+            setup_toml: None,
+            setup_files: &[],
+            likeness_toml: None,
+            tests_toml: None,
+        },
+    ),
     // TypeScript with JSX: another grammar, so another language, with TypeScript's tags
     // query, likeness and test paths (the two grammars have the same node kinds).
     (

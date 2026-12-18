@@ -1,0 +1,23 @@
+language.toml, tags.scm
+  Leyline's own. The grammar ships no tags query.
+
+Grammar: tree-sitter-toml-ng 0.7.0 (https://github.com/tree-sitter-grammars/tree-sitter-toml),
+  licence MIT. No file of it is copied into this directory.
+Crate used: tree-sitter-toml-ng 0.7.0 with tree-sitter 0.27 (loads without pinning).
+
+A TOML file's definitions are its parts (no likeness.toml or tests.toml: a TOML file
+is data, with no literals to compare and no test code):
+- a key at the top of the file, before the first table header: kind `key`, named by
+  the key as written (`name`, `a.b` for a dotted key);
+- a table: kind `table`, named by its header's key (`server`, `server.limits`); the
+  grammar makes every table a sibling of the others, so `[server]` ends where
+  `[server.limits]` begins, and `server.limits` is not a member of `server` (both are
+  members of the module). Each `[[x]]` element is a table `x`, the second `x#2`.
+A table's keys are in its hash and are not parts. Normalisation is comments and layout
+only: a string is written with its exact contents.
+
+Known limits:
+- A name is the key's text as written: `[ a . b ]` is named `a . b`, `["a"]` is `a`,
+  and `"a.b"` (one quoted key holding a dot) and `a.b` (a dotted key) are both `a.b`.
+- An inline table (`a = { b = 1 }`) is one part, the key `a`.
+- The blank lines after a table, up to the next header, are in its span.
