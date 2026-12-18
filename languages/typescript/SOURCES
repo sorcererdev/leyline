@@ -33,7 +33,9 @@ What is a definition (tags.scm):
 - interfaces, type aliases, enums, and namespaces (`namespace A.B`, `module M`,
   `declare module "x"`, named `x`), whose members are definitions;
 - `declare` declarations, and those inside `declare global`, as members of the module.
-An `export` is part of the definition it exports (widen_to). A decorator before a
+An `export` is part of the definition it exports, and `declare` part of the definition
+it declares (widen_to): ambient overload signatures are one function, and a comment
+above `declare` leads the definition. A decorator before a
 class member joins that member (join_next). A comment on its own lines directly above
 a definition, with no blank line between, is in its span but not its hash
 (lead_comments).

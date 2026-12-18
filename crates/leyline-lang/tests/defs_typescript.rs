@@ -306,3 +306,48 @@ fn declare_global_holds_members_of_the_module() {
     let src = "declare global {\n  interface Window { shop: string }\n}\n";
     assert_eq!(rows(ts(), src), owned(&[("Window", "interface", "")]));
 }
+
+#[test]
+fn ambient_overloads_are_one_definition() {
+    let src = "declare function a(x: string): void;\ndeclare function a(x: number): void;\n";
+    for l in [ts(), lang("tsx")] {
+        assert_eq!(rows(l, src), owned(&[("a", "function", "")]), "{}", l.name);
+    }
+    let f = analyze(ts(), src.as_bytes());
+    let d = def(&f, "a");
+    assert_eq!((d.start_line, d.end_line), (1, 2));
+}
+
+#[test]
+fn an_ambient_declaration_starts_at_declare_with_its_comment() {
+    let src = "const z = 1;\n\n/** a doc */\ndeclare function a(): void;\n/** c doc */\ndeclare const c: number;\nexport declare function e(): void;\n";
+    for l in [ts(), lang("tsx")] {
+        let f = analyze(l, src.as_bytes());
+        let text = |n: &str| {
+            let d = def(&f, n);
+            &src[d.start_byte as usize..d.end_byte as usize]
+        };
+        assert_eq!(text("a"), "/** a doc */\ndeclare function a(): void;", "{}", l.name);
+        assert_eq!(text("c"), "/** c doc */\ndeclare const c: number;", "{}", l.name);
+        assert_eq!(text("e"), "export declare function e(): void;", "{}", l.name);
+    }
+}
+
+#[test]
+fn declared_modules_namespaces_and_classes_hold_members() {
+    let src = "declare module \"x\" {\n  function y(): void;\n  function y(a: number): void;\n}\ndeclare namespace N { const n: number }\ndeclare class K { m(): void }\ndeclare global {\n  interface Window { shop: string }\n}\n";
+    assert_eq!(
+        rows(ts(), src),
+        owned(&[
+            ("x", "namespace", ""),
+            ("x.y", "function", "x"),
+            ("N", "namespace", ""),
+            ("N.n", "variable", "N"),
+            ("K", "class", ""),
+            ("K.m", "method", "K"),
+            ("Window", "interface", ""),
+        ])
+    );
+    let f = analyze(ts(), src.as_bytes());
+    assert_eq!(def(&f, "x").start_byte, 0);
+}

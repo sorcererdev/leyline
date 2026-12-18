@@ -37,8 +37,11 @@ transparent = [
   "class_body",
   "object",
 ]
-# `export function f` is one definition, `export` included.
-widen_to = ["export_statement"]
+# `export function f` is one definition, `export` included, and so is
+# `declare function f`, `declare` included: ambient overloads merge, and a comment
+# above `declare` leads the definition. `declare global { ... }` captures nothing, so
+# nothing widens to it and it stays transparent for its members.
+widen_to = ["export_statement", "ambient_declaration"]
 # Overload signatures and the implementation are one function; a method's overloads,
 # and a getter and setter of one name, are one method.
 merge_adjacent = ["function", "method"]
