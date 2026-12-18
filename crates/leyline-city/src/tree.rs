@@ -165,18 +165,34 @@ fn keep<'a>(facts: &Facts<'a>, address: &str, present: &mut BTreeSet<&'a str>) {
 /// The things drawn, present ones first (by address) and then the outlines.
 pub(crate) fn tree(input: &Input) -> Vec<Node<'_>> {
     let facts = Facts::new(input);
+    let mut present = present_addresses(input, &facts);
+    let (mut outlines, mut by_address) = outlines_asked(input, &facts);
+    hold_outlines(&facts, &mut outlines, &mut by_address, &mut present);
+    nodes_of(input, &facts, &present, outlines)
+}
+
+/// Rule 2: the addresses drawn present, the definitions of `B` in the file kept and the
+/// items, each with every definition that holds it.
+fn present_addresses<'a>(input: &'a Input, facts: &Facts<'a>) -> BTreeSet<&'a str> {
     let mut present: BTreeSet<&str> = BTreeSet::new();
     // Rule 2.
     for def in &input.b {
         if kept(input.within.as_deref(), &def.path) {
-            keep(&facts, &def.address, &mut present);
+            keep(facts, &def.address, &mut present);
         }
     }
     for item in &input.items {
-        keep(&facts, &item.address, &mut present);
+        keep(facts, &item.address, &mut present);
     }
+    present
+}
 
-    // Rules 3 and 4: the outlines the items ask for.
+/// The outlines, and where each is in the list by the address it stands for.
+type Outlines<'a> = (Vec<Outline<'a>>, HashMap<&'a str, usize>);
+
+/// Rules 3 and 4: the outlines the items ask for, the removed ones first and then those
+/// of the definitions that arrived from another address.
+fn outlines_asked<'a>(input: &'a Input, facts: &Facts<'a>) -> Outlines<'a> {
     let mut outlines: Vec<Outline> = Vec::new();
     let mut by_address: HashMap<&str, usize> = HashMap::new();
     for item in input.items.iter().filter(|item| item.change == "removed") {
@@ -202,7 +218,7 @@ pub(crate) fn tree(input: &Input) -> Vec<Node<'_>> {
         if let Some(def) = facts.a.get(from)
             && chain(&facts.a, from).is_some()
             && !by_address.contains_key(from)
-            && !went_with_container(&facts, def, &item.address)
+            && !went_with_container(facts, def, &item.address)
         {
             by_address.insert(from, outlines.len());
             outlines.push(Outline {
@@ -214,16 +230,24 @@ pub(crate) fn tree(input: &Input) -> Vec<Node<'_>> {
             });
         }
     }
+    (outlines, by_address)
+}
 
-    // Rule 5: what each outline stands in; a holder that is neither continued nor an
-    // outline becomes a `Carried` outline, and is asked in its turn.
+/// Rule 5: what each outline stands in; a holder that is neither continued nor an
+/// outline becomes a `Carried` outline, and is asked in its turn.
+fn hold_outlines<'a>(
+    facts: &Facts<'a>,
+    outlines: &mut Vec<Outline<'a>>,
+    by_address: &mut HashMap<&'a str, usize>,
+    present: &mut BTreeSet<&'a str>,
+) {
     let mut next = 0;
     while next < outlines.len() {
         let def = outlines[next].def;
         let hold = match def.parent.as_deref() {
             None => Hold::Dir(directory(&def.path).to_string()),
             Some(holder) if facts.continued(holder) && chain(&facts.b, holder).is_some() => {
-                keep(&facts, holder, &mut present);
+                keep(facts, holder, present);
                 Hold::Present(holder)
             }
             Some(holder) => match by_address.get(holder) {
@@ -251,8 +275,15 @@ pub(crate) fn tree(input: &Input) -> Vec<Node<'_>> {
         outlines[next].hold = Some(hold);
         next += 1;
     }
+}
 
-    // The nodes: the present ones, then the outlines.
+/// The nodes: the present ones by address, then the outlines in their order.
+fn nodes_of<'a>(
+    input: &'a Input,
+    facts: &Facts<'a>,
+    present: &BTreeSet<&'a str>,
+    outlines: Vec<Outline<'a>>,
+) -> Vec<Node<'a>> {
     let ids: HashMap<&str, usize> = present
         .iter()
         .enumerate()
@@ -266,7 +297,7 @@ pub(crate) fn tree(input: &Input) -> Vec<Node<'_>> {
             .or_insert(item.change.as_str());
     }
     let mut nodes = Vec::new();
-    for address in &present {
+    for address in present {
         let def = facts.b[address];
         let stand = match def.parent.as_deref() {
             None => Stand::Dir(directory(&def.path).to_string()),

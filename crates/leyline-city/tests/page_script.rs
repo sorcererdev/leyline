@@ -523,7 +523,26 @@ fn check(label: &str, input: &Input) {
     let d = serde_json::to_value(&description).unwrap();
     let report = run(label, &text);
 
-    // 1. It ran to the end.
+    check_ran(label, &report);
+    check_boot(label, &report, &d);
+    check_panel_text(label, &report["boot"], &d);
+    check_counts(label, &report, &d);
+    check_levels(label, &report, &d);
+
+    let causes = reach_causes(&d);
+    let present = present_addresses(&d);
+    check_selects(label, &report, &causes, &present);
+    check_code(label, &report, &d);
+    check_users(label, &report, &d);
+    check_select_none(label, &report["select_none"], &d, &causes);
+    check_list(label, &report, &d);
+    check_escape(label, &report["escape"], &present);
+    check_colours(label, &report);
+    check_console(label, &report);
+}
+
+/// 1. It ran to the end.
+fn check_ran(label: &str, report: &Value) {
     if report["ok"] != true {
         let error = &report["error"];
         panic!(
@@ -533,8 +552,10 @@ fn check(label: &str, input: &Input) {
             error["stack"].as_str().unwrap_or("?")
         );
     }
+}
 
-    // 2. The hook and the canvas.
+/// 2. The hook and the canvas.
+fn check_boot(label: &str, report: &Value, d: &Value) {
     let boot = &report["boot"];
     assert_eq!(boot["hook"], true, "{label}");
     assert_eq!(boot["version"], d["version"], "{label}");
@@ -554,8 +575,10 @@ fn check(label: &str, input: &Input) {
         serde_json::json!({"width": 1800, "height": 1200}),
         "{label}"
     );
+}
 
-    // 3. The panel.
+/// 3. The panel.
+fn check_panel_text(label: &str, boot: &Value, d: &Value) {
     assert_eq!(boot["sentences"], d["sentences"], "{label}");
     let changes = d["changes"].as_array().unwrap();
     assert_eq!(
@@ -569,14 +592,18 @@ fn check(label: &str, input: &Input) {
         assert_eq!(entry["entry"], i.to_string(), "{label}");
         assert_eq!(entry["address"], change["address"], "{label}: entry {i}");
     }
-    check_head(label, boot, &d);
-    check_notes(label, boot, &d);
+    check_head(label, boot, d);
+    check_notes(label, boot, d);
+}
 
-    // 4. The counts at fit.
-    check_drawn(label, "at fit", &boot["at_fit"], &d);
-    check_drawn(label, "after fit", &report["levels"]["after_fit"], &d);
+/// 4. The counts at fit.
+fn check_counts(label: &str, report: &Value, d: &Value) {
+    check_drawn(label, "at fit", &report["boot"]["at_fit"], d);
+    check_drawn(label, "after fit", &report["levels"]["after_fit"], d);
+}
 
-    // 5. The levels: down to blocks, then up through every level, never back.
+/// 5. The levels: down to blocks, then up through every level, never back.
+fn check_levels(label: &str, report: &Value, d: &Value) {
     let clicks = report["levels"]["levels"].as_array().unwrap();
     let rank = |v: &Value| {
         let name = v["drawn"]["level"].as_str().unwrap();
@@ -608,11 +635,16 @@ fn check(label: &str, input: &Input) {
     let mut seen = up.clone();
     seen.dedup();
     assert_eq!(seen, [0, 1, 2, 3], "{label}: the levels seen: {up:?}");
-    check_far_names(label, &report["levels"]["levels"], &d);
+    check_far_names(label, &report["levels"]["levels"], d);
+}
 
-    // 6. Selecting each present thing.
+/// The causes of the reach and the definitions each one reaches; none without a reach.
+type Causes = Vec<(String, Vec<String>)>;
+
+/// The causes the description lists, in its order.
+fn reach_causes(d: &Value) -> Causes {
     let reach = &d["reach"];
-    let causes: Vec<(String, Vec<String>)> = if reach.is_null() {
+    if reach.is_null() {
         Vec::new()
     } else {
         reach["causes"]
@@ -626,15 +658,23 @@ fn check(label: &str, input: &Input) {
                 )
             })
             .collect()
-    };
-    let present: Vec<String> = d["blocks"]
+    }
+}
+
+/// The addresses of the things drawn present: blocks, then buildings.
+fn present_addresses(d: &Value) -> Vec<String> {
+    d["blocks"]
         .as_array()
         .unwrap()
         .iter()
         .chain(d["buildings"].as_array().unwrap())
         .filter(|t| t["drawn"] == "present")
         .map(|t| t["address"].as_str().unwrap().to_string())
-        .collect();
+        .collect()
+}
+
+/// 6. Selecting each present thing.
+fn check_selects(label: &str, report: &Value, causes: &Causes, present: &[String]) {
     let selects = report["select"]["selects"].as_array().unwrap();
     assert_eq!(
         selects.len(),
@@ -642,7 +682,7 @@ fn check(label: &str, input: &Input) {
         "{label}: {}",
         report["select"]
     );
-    for (s, address) in selects.iter().zip(&present) {
+    for (s, address) in selects.iter().zip(present) {
         assert_eq!(s["address"], *address, "{label}");
         assert_eq!(s["found"], true, "{label}: {s}");
         assert_eq!(s["selected"], *address, "{label}: {s}");
@@ -659,11 +699,11 @@ fn check(label: &str, input: &Input) {
             "{label}: the selection {selection:?}"
         );
     }
-    check_code(label, &report, &d);
-    check_users(label, &report, &d);
+}
 
-    // 7. Selecting nothing, and what nothing is.
-    let none = &report["select_none"];
+/// 7. Selecting nothing, and what nothing is.
+fn check_select_none(label: &str, none: &Value, d: &Value, causes: &Causes) {
+    let reach = &d["reach"];
     assert!(none["selected"].is_null(), "{label}: {none}");
     assert_eq!(none["selection_hidden"], true, "{label}: {none}");
     let all_lit = if reach.is_null() {
@@ -676,8 +716,11 @@ fn check(label: &str, input: &Input) {
     assert_eq!(strings(&none["lit"]), all_lit, "{label}: {none}");
     assert_eq!(none["made_up"]["found"], false, "{label}: {none}");
     assert!(none["made_up"]["selected"].is_null(), "{label}: {none}");
+}
 
-    // 8. The list, and a click on the map.
+/// 8. The list, and a click on the map.
+fn check_list(label: &str, report: &Value, d: &Value) {
+    let changes = d["changes"].as_array().unwrap();
     let things: Vec<&str> = d["blocks"]
         .as_array()
         .unwrap()
@@ -701,26 +744,31 @@ fn check(label: &str, input: &Input) {
             "{label}: {click}"
         );
     }
-    check_hover(label, list, &d);
-    check_hover_goes(label, &report["drag_and_wheel"], &d);
+    check_hover(label, list, d);
+    check_hover_goes(label, &report["drag_and_wheel"], d);
     check_panel(label, &report["panel"]);
+}
 
-    // 9. Escape clears what was selected.
-    let escape = &report["escape"];
+/// 9. Escape clears what was selected.
+fn check_escape(label: &str, escape: &Value, present: &[String]) {
     match present.first() {
         Some(first) => assert_eq!(escape["before"], *first, "{label}: {escape}"),
         None => assert!(escape["before"].is_null(), "{label}: {escape}"),
     }
     assert!(escape["selected"].is_null(), "{label}: {escape}");
+}
 
-    // 10. Every colour asked for is declared.
+/// 10. Every colour asked for is declared.
+fn check_colours(label: &str, report: &Value) {
     assert_eq!(
         report["undeclared"],
         serde_json::json!([]),
         "{label}: colours the style sheet never declares"
     );
+}
 
-    // 11. The page logs nothing.
+/// 11. The page logs nothing.
+fn check_console(label: &str, report: &Value) {
     assert_eq!(
         report["console"],
         serde_json::json!([]),

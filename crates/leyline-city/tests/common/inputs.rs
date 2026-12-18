@@ -71,6 +71,16 @@ pub fn moved_file_with_a_class(member_at_b: &str, items: Vec<Item>, pair: (&str,
 /// a label. (The one whose items name nothing is left out: nothing is drawn for them.)
 pub fn fixtures() -> Vec<(&'static str, Input)> {
     let mut all = Vec::new();
+    all.extend(changed_and_removed());
+    all.extend(renamed());
+    all.extend(one_address_twice());
+    all.extend(across_the_edge());
+    all
+}
+
+/// The fixtures of a change and of what was removed: a thing, a definition, a file.
+fn changed_and_removed() -> Vec<(&'static str, Input)> {
+    let mut all = Vec::new();
 
     let defs = vec![
         module("a.py", 1),
@@ -96,6 +106,13 @@ pub fn fixtures() -> Vec<(&'static str, Input)> {
         item("old.py:f", "removed", None),
     ];
     all.push(("a removed file", input(a, vec![], items)));
+
+    all
+}
+
+/// The fixtures of what was renamed or moved: a definition, a file, a directory, members.
+fn renamed() -> Vec<(&'static str, Input)> {
+    let mut all = Vec::new();
 
     let a = vec![module("a.py", 1), def("a.py:f", Some("a.py"), 400)];
     let b = vec![module("a.py", 1), def("a.py:g", Some("a.py"), 40)];
@@ -137,6 +154,13 @@ pub fn fixtures() -> Vec<(&'static str, Input)> {
         moved_file_with_a_class("b.py:C.f", items, ("a.py:C.f", "b.py:C.f")),
     ));
 
+    all
+}
+
+/// The fixtures of two things at one address and of a removed member.
+fn one_address_twice() -> Vec<(&'static str, Input)> {
+    let mut all = Vec::new();
+
     let a = vec![
         module("a.py", 1),
         def("a.py:f", Some("a.py"), 100),
@@ -161,6 +185,13 @@ pub fn fixtures() -> Vec<(&'static str, Input)> {
         "a removed member",
         input(a, b, vec![item("a.py:C.old", "removed", None)]),
     ));
+
+    all
+}
+
+/// The fixtures of a move across the edge of `within` and of kind and shape.
+fn across_the_edge() -> Vec<(&'static str, Input)> {
+    let mut all = Vec::new();
 
     let a = vec![
         module("tests/t.py", 1),
