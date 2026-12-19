@@ -398,6 +398,26 @@ pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathB
     stand_in(dir, "fake-indexer", indexes, "copy_index \"$@\"")
 }
 
+/// Writes, beside [`fake_indexer`], a stand-in at `DIR/waiting-indexer` that behaves as
+/// the fake indexer, except that, run in a tree, it first writes its process id to
+/// `DIR/pid` and waits, asking every 50 milliseconds, until `DIR/go` exists: a run that
+/// lasts until the test lets it end.
+#[cfg(unix)]
+pub fn waiting_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
+    let shown = dir.to_str().expect("a UTF-8 directory");
+    stand_in(
+        dir,
+        "waiting-indexer",
+        indexes,
+        &format!(
+            "echo $$ > '{shown}/pid.part'\n\
+             /bin/mv '{shown}/pid.part' '{shown}/pid'\n\
+             while [ ! -e '{shown}/go' ]; do /bin/sleep 0.05; done\n\
+             copy_index \"$@\""
+        ),
+    )
+}
+
 /// The file of a tree that names the index the stand-ins give when run on an edited tree.
 pub const EDITED_INDEX_FILE: &str = ".fake-index-edited.pyi";
 

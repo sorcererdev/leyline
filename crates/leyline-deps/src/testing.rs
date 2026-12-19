@@ -12,6 +12,13 @@ use crate::Positions;
 use crate::entry::Entry;
 use crate::index::{Document, Index, Occurrence, Relation};
 
+/// Lets runs of the indexer go on again after [`crate::stop_runs`], which holds for the
+/// whole process: for a test of stopping, in a test binary of its own.
+#[doc(hidden)]
+pub fn resume_runs() {
+    crate::runner::resume_runs();
+}
+
 /// The positions in what the dependency store holds for a key. That is an entry: a
 /// header of the files not covered, then the positions' bytes. An error is the entry's
 /// not being readable.

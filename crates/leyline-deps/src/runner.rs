@@ -12,6 +12,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{
@@ -175,7 +176,7 @@ pub struct RunFailure {
     /// none.
     pub tail: Vec<u8>,
     /// Whether the program was ended by a signal, other than the runner's own kill when
-    /// the budget has passed.
+    /// the budget has passed: the runner's kill after [`stop_runs`] counts.
     pub signalled: bool,
     /// Whether the failure is the engine's own around the run: the program could not be
     /// started or waited on, or the runner could not make what the run needs. Such a
@@ -233,8 +234,35 @@ pub(crate) const MAX_REASON: usize = 200;
 /// How much of the end of a program's error output is read: for its last line, and
 /// kept with a failed run.
 const ERROR_TAIL: u64 = 64 * 1024;
-/// How often a running child is checked.
-const POLL: Duration = Duration::from_millis(10);
+/// How often a running child is checked, and a tree's lock asked for again.
+pub(crate) const POLL: Duration = Duration::from_millis(10);
+
+/// Whether the runs are to stop: set by [`stop_runs`], for the rest of the process.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// What a program the runner waits for says when [`stop_runs`] ended it.
+const STOPPED_REASON: &str = "it was stopped";
+
+/// Stops the runs of this process, for good: the command is ending. A program the runner
+/// waits for, the indexer above all, is killed and waited, within [`POLL`], and one
+/// started later is killed at once; such a run is not remembered as a failure, as a run
+/// ended by a signal is not, and its directories are removed as after any run. A wait
+/// for a tree's lock ends.
+pub fn stop_runs() {
+    STOPPED.store(true, Ordering::SeqCst);
+}
+
+/// Whether [`stop_runs`] has been called.
+pub(crate) fn runs_stopped() -> bool {
+    STOPPED.load(Ordering::SeqCst)
+}
+
+/// Lets runs go on again after [`stop_runs`]: for a test of stopping, in a test binary of
+/// its own.
+#[cfg(feature = "testing")]
+pub(crate) fn resume_runs() {
+    STOPPED.store(false, Ordering::SeqCst);
+}
 
 /// [`find_in`] with this process's variables and `PATH`, and the setup copy of
 /// [`setup_program`].
@@ -411,6 +439,7 @@ fn version(
             "asked its version, it took longer than {} s",
             VERSION_BUDGET.as_secs()
         ))),
+        Ok(Ended::Stopped) => Err(failed(STOPPED_REASON.to_string())),
         Ok(Ended::Exited(status)) if !status.success() => Err(failed(
             last_line(&err, config.failure.as_ref()).unwrap_or_else(|| ended(status)),
         )),
@@ -546,6 +575,8 @@ fn run_in(
             None,
             false,
         ),
+        // Killed by the runner, as a signal would end it: not a failure to remember.
+        Ok(Ended::Stopped) => (failed(STOPPED_REASON.to_string()), None, true),
         Ok(Ended::Exited(status)) if !status.success() => {
             let text = String::from_utf8_lossy(&tail);
             let named = config.failure.as_ref().and_then(|p| p.find(&text));
@@ -611,10 +642,13 @@ fn link(_target: &Path, _at: &Path) -> io::Result<()> {
 pub(crate) enum Ended {
     Exited(ExitStatus),
     OverBudget,
+    /// Killed after [`stop_runs`].
+    Stopped,
 }
 
-/// Spawns `command` and waits for it, killing it once `budget` has passed. Only the
-/// child itself is killed, not processes it started.
+/// Spawns `command` and waits for it, killing it once `budget` has passed, or once
+/// [`stop_runs`] has been called. Only the child itself is killed, not processes it
+/// started.
 pub(crate) fn wait_within(mut command: Command, budget: Duration) -> io::Result<Ended> {
     let mut child = command.spawn()?;
     let deadline = Instant::now().checked_add(budget);
@@ -627,6 +661,11 @@ pub(crate) fn wait_within(mut command: Command, budget: Duration) -> io::Result<
                 let _ = child.wait();
                 return Err(e);
             }
+        }
+        if runs_stopped() {
+            let _ = child.kill();
+            child.wait()?;
+            return Ok(Ended::Stopped);
         }
         let now = Instant::now();
         match deadline {

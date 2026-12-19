@@ -1,10 +1,13 @@
 //! The thread that makes answers: it says an answer is being worked out, makes it,
-//! publishes it or says why it could not be made, and waits for the next change.
+//! publishes it or says why it could not be made, and waits for the next change, or for
+//! the reach's thread to ask for an answer.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use sorcerer_leyline_history::CommitId;
 
 use super::answer::{self, Answer, Asked, Mark};
 use super::board::Board;
@@ -14,26 +17,63 @@ use crate::Cli;
 /// How long nothing more must be heard after a change before an answer is begun.
 pub(crate) const QUIET: Duration = Duration::from_millis(200);
 
-/// Makes an answer, and one more after each change `source` hears, until `stop` is set.
-/// What is heard while an answer is made is kept by `source`, so that exactly one more
-/// answer follows it. An answer that cannot be made, the engine's panic included, is
+/// What ends the answering thread's wait: the command stopping, or an answer asked for.
+#[derive(Default)]
+pub(crate) struct Bell {
+    /// The command is stopping.
+    stopped: AtomicBool,
+    /// The wait for a change is to end: set with `stopped`, and by [`Bell::ring`].
+    rung: AtomicBool,
+}
+
+impl Bell {
+    /// The command is stopping: the threads end, once what they are doing is done.
+    /// Whether it was stopping already.
+    pub(crate) fn stop(&self) -> bool {
+        let already = self.stopped.swap(true, Ordering::SeqCst);
+        self.rung.store(true, Ordering::SeqCst);
+        already
+    }
+
+    /// Asks the answering thread for an answer, as a change would.
+    pub(crate) fn ring(&self) {
+        self.rung.store(true, Ordering::SeqCst);
+    }
+
+    /// The flag set when the command is stopping.
+    pub(crate) fn stopped(&self) -> &AtomicBool {
+        &self.stopped
+    }
+
+    /// Whether the command is stopping.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+}
+
+/// Makes an answer, and one more after each change `source` hears and each ring of
+/// `bell`, until the bell says the command stops. What is heard while an answer is made
+/// is kept by `source`, and a ring by the bell, so that exactly one more answer follows
+/// it. An answer is made with the reach exactly when the reach is in, on the board, for
+/// the commit HEAD names. An answer that cannot be made, the engine's panic included, is
 /// said on the board and on stderr, and the current answer stays.
 pub(crate) fn follow(
     cli: &Cli,
     asked: &Asked,
     board: &Board,
     source: &mut dyn Source,
-    stop: &AtomicBool,
+    bell: &Bell,
 ) {
-    // The mark of the last answer made; none after a failure, so that the next change is
-    // always tried.
+    // The mark of the last answer made without the reach; none after a failure, or an
+    // answer with the reach, so that the next change is always tried.
     let mut last: Option<Mark> = None;
+    let with_reach = |head: &CommitId| board.reach_in(head);
     loop {
         board.working();
-        match attempt(cli, asked, source, last.as_ref()) {
+        match attempt(cli, asked, &with_reach, source, last.as_ref()) {
             Ok(Some(answer)) => {
-                board.made(answer.text);
-                last = Some(answer.mark);
+                board.made(answer.text, answer.head, answer.with_reach);
+                last = (!answer.with_reach).then_some(answer.mark);
             }
             Ok(None) => board.unchanged(),
             Err(message) => {
@@ -42,21 +82,26 @@ pub(crate) fn follow(
                 board.failed(message);
             }
         }
-        if !source.changed(QUIET, stop) {
+        let heard = source.changed(QUIET, &bell.rung);
+        // Cleared before `stopped` is looked at: a stop after this sets it again.
+        let rung = bell.rung.swap(false, Ordering::SeqCst);
+        if bell.is_stopped() || !(heard || rung) {
             return;
         }
     }
 }
 
-/// One answer, or the message that says why it could not be made.
-fn attempt(
+/// One answer, with the reach when `with_reach` is true of HEAD, or the message that
+/// says why it could not be made.
+pub(crate) fn attempt(
     cli: &Cli,
     asked: &Asked,
+    with_reach: &dyn Fn(&CommitId) -> bool,
     source: &mut dyn Source,
     last: Option<&Mark>,
 ) -> Result<Option<Answer>, String> {
     match catch_unwind(AssertUnwindSafe(|| {
-        answer::make(cli, asked, false, source, last)
+        answer::make(cli, asked, with_reach, source, last)
     })) {
         Ok(Ok(answer)) => Ok(answer),
         Ok(Err(failure)) => Err(failure.message),
@@ -87,7 +132,7 @@ mod tests {
     use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
     use sorcerer_leyline_testkit::TestRepo;
 
-    use super::{Asked, Board, Source, follow, panic_text};
+    use super::{Asked, Bell, Board, Source, follow, panic_text};
     use crate::Cli;
 
     /// A source whose every reading panics, and that hears one change and then is
@@ -129,9 +174,9 @@ mod tests {
             code_limit: None,
             ignore_file: None,
         };
-        let board = Board::new();
+        let board = Board::new(false);
         let mut source = Panicking { reads: 0, waits: 0 };
-        follow(&cli, &asked, &board, &mut source, &AtomicBool::new(false));
+        follow(&cli, &asked, &board, &mut source, &Bell::default());
         assert_eq!((source.reads, source.waits), (2, 2));
         let (_, message) = board.message();
         let said: serde_json::Value = serde_json::from_str(&message).unwrap();

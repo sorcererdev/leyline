@@ -11,6 +11,7 @@ use crate::deps::DepsArgs;
 use crate::{Cli, Env, Failure, WORKTREE, city};
 
 /// What every answer of a run is asked, owned by the thread that makes them.
+#[derive(Clone)]
 pub(crate) struct Asked {
     /// Only definitions whose file is this file or under this directory.
     pub path: Option<String>,
@@ -39,26 +40,25 @@ pub(crate) struct Mark {
     ignore: Option<Vec<u8>>,
 }
 
-/// An answer, the commit the folder stood on when it was made, and its mark.
+/// An answer, the commit the folder stood on when it was made, whether the reach was
+/// asked, and its mark.
 pub(crate) struct Answer {
-    #[expect(
-        dead_code,
-        reason = "read by the reach's thread, which runs the indexer again when HEAD moves"
-    )]
     pub head: CommitId,
     /// The description, as `city --json` prints it.
     pub text: String,
+    pub with_reach: bool,
     pub mark: Mark,
 }
 
 /// The answer for the folder as `source` has it now. Each answer reads the repository
-/// and the folder afresh, and says nothing on stderr; the reach is asked only
-/// `with_reach`. `Ok(None)` when no answer is made: without the reach, the folder's mark
-/// is `last`, that of the last answer made, which is the current one.
+/// and the folder afresh, and says nothing on stderr; the reach is asked only when
+/// `with_reach` is true of the commit HEAD names, which it is given once, as soon as it
+/// is read. `Ok(None)` when no answer is made: without the reach, the folder's mark is
+/// `last`, that of the last answer made, which is the current one.
 pub(crate) fn make(
     cli: &Cli,
     asked: &Asked,
-    with_reach: bool,
+    with_reach: &dyn Fn(&CommitId) -> bool,
     source: &mut dyn Source,
     last: Option<&Mark>,
 ) -> Result<Option<Answer>, Failure> {
@@ -70,6 +70,7 @@ pub(crate) fn make(
     let mut env = Env::new(cli)?;
     env.quiet = true;
     let head = env.repo.resolve("HEAD")?;
+    let with_reach = asked.deps.is_some() && with_reach(&head);
     let folder = source.read(&env.repo, &head, &env.options)?;
     let mark = Mark {
         head: head.clone(),
@@ -96,5 +97,10 @@ pub(crate) fn make(
         code_limit: asked.code_limit,
     };
     let text = city::run(&mut env, "HEAD", WORKTREE, &wanted)?;
-    Ok(Some(Answer { head, text, mark }))
+    Ok(Some(Answer {
+        head,
+        text,
+        with_reach,
+        mark,
+    }))
 }

@@ -331,6 +331,7 @@ fn run_installer(installer: &Path, recipe: &SetupConfig, dir: &Path) -> Result<(
             recipe.installer,
             INSTALL_BUDGET.as_secs()
         ))),
+        Ok(Ended::Stopped) => Err(failed(format!("{} was stopped", recipe.installer))),
         Ok(Ended::Exited(status)) if !status.success() => Err(failed(
             last_line(&err, None)
                 .or_else(|| last_line(&out, None))

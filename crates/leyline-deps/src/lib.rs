@@ -46,6 +46,7 @@ pub use positions::{
 };
 pub use runner::{
     Found, FoundBy, Named, RunFailure, Unavailable, find, find_helper, find_in, run, setup_program,
+    stop_runs,
 };
 pub use setup::{SetupDone, SetupError, installed, setup};
 pub use through::{Affected, Cause, Through, through_dependency};

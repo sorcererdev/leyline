@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn an_idle_stream_is_written_comments_and_ends_when_the_client_is_gone() {
-        let board = Board::new();
+        let board = Board::new(false);
         let (_, message) = board.message();
         let expected = format!("{}data: {message}\n\n:\n\n:\n\n", stream_head());
         // Room for the head, the message and two comments: the third comment fails.

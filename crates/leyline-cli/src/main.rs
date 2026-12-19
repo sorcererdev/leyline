@@ -474,7 +474,8 @@ pub struct Env {
     pub options: Options,
     pub store_path: PathBuf,
     /// Whether the lines that say what is being done are left unwritten: the working
-    /// folder's, the history indexed, the indexer run. `city --watch` sets it.
+    /// folder's, the history indexed, the indexer run; for the indexer, one line says
+    /// when it starts and one when it has ended. `city --watch` sets it.
     pub quiet: bool,
 }
 

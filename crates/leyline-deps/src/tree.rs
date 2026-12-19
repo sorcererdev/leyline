@@ -28,7 +28,7 @@ use sorcerer_leyline_lang::{
 use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, StoreError};
 
 use crate::entry::{Entry, Remembered};
-use crate::runner::MAX_REASON;
+use crate::runner::{MAX_REASON, POLL, runs_stopped};
 use crate::{
     DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, Positions, RunFailure,
     TreeFile, Unavailable, WriteFile, config_of, graph, meanings, places, read_scip, run,
@@ -586,11 +586,14 @@ pub fn places_at<D: DepsStore>(
 }
 
 /// Takes the exclusive lock on the file `dir/lock-<tree>`, made if it is not there; the
-/// system releases it when the file is closed or the process ends.
+/// system releases it when the file is closed or the process ends. While another holds
+/// it, it is asked for again every [`POLL`]; after [`crate::stop_runs`] the wait ends,
+/// and the lock is not taken.
 fn lock_tree(dir: &Path, tree: &Oid) -> Result<std::fs::File, Unavailable> {
     let lock_name = format!("{LOCK}{}", tree.to_hex());
     let lock_path = dir.join(&lock_name);
-    std::fs::create_dir_all(dir)
+    let unusable = |e: io::Error| directory_unusable(format!("cannot lock {lock_name}: {e}"));
+    let file = std::fs::create_dir_all(dir)
         .and_then(|()| {
             OpenOptions::new()
                 .create(true)
@@ -598,8 +601,19 @@ fn lock_tree(dir: &Path, tree: &Oid) -> Result<std::fs::File, Unavailable> {
                 .write(true)
                 .open(&lock_path)
         })
-        .and_then(|file| file.lock().map(|()| file))
-        .map_err(|e| directory_unusable(format!("cannot lock {lock_name}: {e}")))
+        .map_err(unusable)?;
+    loop {
+        if runs_stopped() {
+            return Err(Unavailable::Local {
+                reason: "the indexer's runs were stopped".to_string(),
+            });
+        }
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(POLL),
+            Err(std::fs::TryLockError::Error(e)) => return Err(unusable(e)),
+        }
+    }
 }
 
 /// What one call has of its key: the language's data file, its indexer, the files left

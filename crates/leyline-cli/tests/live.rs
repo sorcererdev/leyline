@@ -906,3 +906,291 @@ fn a_working_directory_named_in_other_letter_case_is_followed() {
     h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
     settled_as_command_at(&other, &store, &w, n, &[]);
 }
+
+/// With `--deps`: the answers without the reach come first, the indexer runs beside
+/// them, and the answers carry the reach once it is in for HEAD's commit.
+#[cfg(unix)]
+mod reach {
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+    use sorcerer_leyline_deps::testing::{At, FakeIndex};
+
+    use super::{city_at, common, json_of};
+    use common::{History, Watching, after_progress, run_in_env, watch_env, watch_with};
+
+    const A: &str = "def f():\n    return 1\n";
+    const A_EDITED: &str = "def f():\n    y = 3\n    return 1 + y\n";
+    const A_AGAIN: &str = "def f():\n    y = 4\n    return 2 + y\n";
+    const B: &str = "from a import f\n\n\ndef g():\n    return f()\n";
+    const B_EDITED: &str = "from a import f\n\n\ndef g():\n    return f() + 1\n";
+    const C: &str = "from b import g\n\n\ndef h():\n    return g()\n";
+
+    /// How long a test asks again before it fails with what it last saw.
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    fn python() -> &'static sorcerer_leyline_lang::Language {
+        sorcerer_leyline_lang::by_name("python").expect("python is registered")
+    }
+
+    /// The index of the package with `a` as `a.py`: `g`'s `f` refers to `a.py:f` and
+    /// `h`'s `g` to `b.py:g`.
+    fn index(a: &str) -> Vec<u8> {
+        FakeIndex::new(python(), &[("a.py", a), ("b.py", B), ("c.py", C)])
+            .refer(At("b.py", "f", 2), "a.py:f")
+            .refer(At("c.py", "g", 2), "b.py:g")
+            .scip()
+    }
+
+    /// Commits the package with `a` as `a.py`, its tree indexed under `key` by the fake
+    /// indexer and the stand-in that waits.
+    fn commit(h: &mut History, key: &str, a: &str) {
+        h.write("a.py", a).write("b.py", B).write("c.py", C);
+        h.fake(key, index(a));
+        sorcerer_leyline_testkit::waiting_indexer(h.tools(), &[(key, index(a))]);
+        h.commit(key);
+    }
+
+    /// The package at one commit, `f`'s body edited in the folder.
+    fn package() -> History {
+        let mut h = History::new();
+        commit(&mut h, "one", A);
+        h.write("a.py", A_EDITED);
+        h
+    }
+
+    /// The stand-in that waits for `go`, written by [`commit`].
+    fn waiting(h: &History) -> PathBuf {
+        h.tools().join("waiting-indexer")
+    }
+
+    /// The variables that make `program` the indexer found.
+    fn indexer(program: &Path) -> Vec<(&'static str, OsString)> {
+        vec![
+            ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
+            ("LEYLINE_NODE", OsString::from("/bin/sh")),
+        ]
+    }
+
+    /// `leyline city --deps --json` with `program` the indexer: stdout.
+    fn city_deps(h: &History, program: &Path) -> String {
+        h.run_with(program, &["city", "--deps", "--json"], 0).stdout
+    }
+
+    /// Lets the stand-in that waits end its run.
+    fn go(h: &History) {
+        std::fs::write(h.tools().join("go"), "").unwrap();
+    }
+
+    /// The id of the stand-in's process, once it has begun a run.
+    fn pid_once_running(h: &History) -> String {
+        let pid = h.tools().join("pid");
+        until("the indexer to begin", || pid.exists());
+        std::fs::read_to_string(pid).unwrap().trim().to_string()
+    }
+
+    /// Asks again until `holds`; fails, saying `what`, after 30 seconds.
+    fn until(what: &str, holds: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !holds() {
+            assert!(start.elapsed() < PATIENCE, "waited 30 s for {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The state once an answer numbered above `after` is current, the reach still
+    /// being worked out.
+    fn following_without(w: &Watching, after: u64) -> Value {
+        let state = w.until(&format!("an answer after {after}"), |s| {
+            s["state"] == "following" && s["number"].as_u64().is_some_and(|n| n > after)
+        });
+        assert_eq!(state["reach"], "working", "{state}");
+        assert_eq!(state["reason"], Value::Null, "{state}");
+        state
+    }
+
+    /// The text of the first answer numbered above `after` that stands on `commit`, once
+    /// it is current and the state is `following`.
+    fn answer_at(w: &Watching, commit: &str, after: u64) -> String {
+        let start = Instant::now();
+        loop {
+            let state = w.state();
+            if state["state"] == "following" && state["number"].as_u64().is_some_and(|n| n > after)
+            {
+                let (_, served) = w.answer();
+                if json_of(&served)["base"] == commit {
+                    return served;
+                }
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "waited 30 s for an answer on {commit}; the last state: {state}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn the_answer_comes_first_and_the_reach_after() {
+        let h = package();
+        let program = waiting(&h);
+        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        let state = following_without(&w, 0);
+        let (n, served) = w.answer();
+        assert_eq!(state["number"], n);
+        assert_eq!(served, city_at(h.r.path(), &h.store(), &[]));
+        pid_once_running(&h);
+        // An edit while the indexer runs is answered, still without the reach.
+        h.write("b.py", B_EDITED);
+        let state = following_without(&w, n);
+        let (n, served) = w.answer();
+        assert_eq!(state["number"], n);
+        assert_eq!(served, city_at(h.r.path(), &h.store(), &[]));
+        go(&h);
+        let state = w.settled(n);
+        assert_eq!(state["reach"], "in", "{state}");
+        let (_, served) = w.answer();
+        assert_eq!(served, city_deps(&h, &program));
+        assert!(!json_of(&served)["reach"].is_null(), "{served}");
+        assert_eq!(h.fake_runs(), 1);
+    }
+
+    #[test]
+    fn a_reach_that_cannot_be_had_is_said_and_tried_at_the_next_commit() {
+        let mut h = package();
+        let failing = h.failing("cannot read the project");
+        // What `city --deps` says, on a dependency file of its own, which remembers
+        // the failure apart.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let said = run_in_env(
+            &elsewhere.path().join("s.db"),
+            &h.r,
+            &["city", "--deps"],
+            1,
+            &indexer(&failing),
+        );
+        let first = after_progress(&said).lines().next().unwrap().to_string();
+        let reason = first
+            .strip_prefix("leyline: ")
+            .unwrap_or(&first)
+            .to_string();
+        let w = watch_env(&h, &["--deps"], &indexer(&failing));
+        let state = w.settled(0);
+        assert_eq!(state["reach"], "failed", "{state}");
+        assert_eq!(state["reason"], reason.as_str(), "{state}");
+        let (n, served) = w.answer();
+        assert_eq!(served, city_at(h.r.path(), &h.store(), &[]));
+        // An edit is answered without the reach, and the indexer is not run again.
+        let runs = h.fake_runs();
+        h.write("b.py", B_EDITED);
+        let state = w.settled(n);
+        assert_eq!(state["reach"], "failed", "{state}");
+        let (n, served) = w.answer();
+        assert_eq!(served, city_at(h.r.path(), &h.store(), &[]));
+        assert_eq!(h.fake_runs(), runs);
+        // After a commit it is run again, for the new one.
+        h.write("a.py", A_AGAIN);
+        let two = h.commit("two");
+        until("the indexer to run again", || h.fake_runs() > runs);
+        let served = answer_at(&w, &h.c[two], n);
+        let state = w.until("the reach failed at the new commit", |s| {
+            s["state"] == "following" && s["reach"] == "failed"
+        });
+        assert!(state["reason"].as_str().is_some(), "{state}");
+        assert_eq!(served, city_at(h.r.path(), &h.store(), &[]));
+        assert_eq!(w.answer().1, served);
+    }
+
+    #[test]
+    fn a_commit_during_a_run_waits_for_it() {
+        let mut h = package();
+        let program = waiting(&h);
+        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        following_without(&w, 0);
+        let (n, _) = w.answer();
+        pid_once_running(&h);
+        // The commit while the indexer waits: answered without the reach.
+        commit(&mut h, "two", A_AGAIN);
+        let served = answer_at(&w, &h.c[1], n);
+        assert_eq!(w.state()["reach"], "working");
+        assert_eq!(served, city_at(h.r.path(), &h.store(), &[]));
+        let (n, _) = w.answer();
+        assert_eq!(h.fake_runs(), 1);
+        go(&h);
+        let state = w.settled(n);
+        assert_eq!(state["reach"], "in", "{state}");
+        assert_eq!(h.fake_runs(), 2);
+        let (_, served) = w.answer();
+        assert_eq!(served, city_deps(&h, &program));
+        assert_eq!(
+            json_of(&served)["base"],
+            h.c[1].as_str(),
+            "the answer is from the new commit"
+        );
+        assert_eq!(h.fake_runs(), 2);
+    }
+
+    #[test]
+    fn an_interrupt_during_a_run_leaves_nothing() {
+        let h = package();
+        let program = waiting(&h);
+        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        following_without(&w, 0);
+        let pid = pid_once_running(&h);
+        let start = Instant::now();
+        let (code, stderr) = w.interrupt();
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+        // One line when the indexer started, one when it ended; nothing else.
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(lines.len(), 2, "{stderr}");
+        assert!(lines[0].starts_with("indexer started: "), "{stderr}");
+        assert!(lines[1].starts_with("indexer ended: "), "{stderr}");
+        let dir = h.store().parent().unwrap().to_path_buf();
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("export-") || n.starts_with("scratch-"))
+            .collect();
+        assert!(left.is_empty(), "left behind: {left:?}");
+        let alive = Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "the indexer {pid} is still running");
+    }
+
+    #[test]
+    fn the_store_in_the_folder_gives_no_loop() {
+        let h = package();
+        let store = h.r.path().join("data").join("s.db");
+        let w = watch_with(h.r.path(), &store, &["--deps"], &h.fake_env());
+        let state = w.settled(0);
+        assert_eq!(state["reach"], "in", "{state}");
+        let (n, _) = w.answer();
+        // A second answer, the store and the dependency file opened and closed again in
+        // their directory.
+        h.write("b.py", B_EDITED);
+        let state = w.settled(n);
+        assert_eq!(state["reach"], "in", "{state}");
+        let (n, served) = w.answer();
+        let printed = run_in_env(
+            &store,
+            &h.r,
+            &["city", "--deps", "--json"],
+            0,
+            &h.fake_env(),
+        )
+        .stdout;
+        assert_eq!(served, printed);
+        w.stays(n);
+    }
+}

@@ -368,7 +368,9 @@ pub fn language_positions(
 }
 
 /// What `call` gives with the dependency file and the [`Ask`] that [`language_half`]
-/// describes, and the lines it says on stderr unless `env.quiet`.
+/// describes, and the lines it says on stderr unless `env.quiet`. With `env.quiet`
+/// (`city --watch`), one line says instead that the indexer starts, and one that it
+/// has ended.
 #[allow(clippy::too_many_arguments)]
 fn asked<T>(
     env: &Env,
@@ -395,20 +397,18 @@ fn asked<T>(
         Err(reason) => return Ok(Err(Unavailable::Store { reason })),
     };
     let hex = commit.0.to_hex();
+    let short = &hex[..12.min(hex.len())];
     let ran = Cell::new(false);
     let left_out = Cell::new(false);
     let on_run = || {
         ran.set(true);
         if env.quiet {
+            eprintln!("indexer started: {} on {short}", clean(&config.indexer));
             return;
         }
         match running {
             Some(line) => eprintln!("{}", clean(line)),
-            None => eprintln!(
-                "running {} on {}…",
-                clean(&config.indexer),
-                &hex[..12.min(hex.len())]
-            ),
+            None => eprintln!("running {} on {short}…", clean(&config.indexer)),
         }
     };
     let on_again = |path: &str| {
@@ -431,7 +431,11 @@ fn asked<T>(
         on_again: &on_again,
         leave_out,
     };
-    let half = call(store, &ask)?;
+    let half = call(store, &ask);
+    if env.quiet && ran.get() {
+        eprintln!("indexer ended: {} on {short}", clean(&config.indexer));
+    }
+    let half = half?;
     let failed = matches!(
         half,
         Err(Unavailable::Failed { .. }

@@ -5,18 +5,20 @@
 mod answer;
 mod board;
 mod follow;
+mod reach;
 mod serve;
 mod source;
 
 use std::io::Write;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 
 use crate::deps::DepsArgs;
 use crate::{Cli, Env, Failure, engine_ignore_file};
 
 use answer::Asked;
 use board::Board;
+use follow::Bell;
 use source::Disk;
 
 /// What the command line asks of `city --watch`.
@@ -36,8 +38,10 @@ const TOKEN_BYTES: usize = 16;
 
 /// `leyline city --watch [PATH] [--port PORT]`: listens on the loopback address, prints
 /// the address with its token, works out the answer and a new one after each change to
-/// the folder or to HEAD, and serves the current one until interrupted. The empty string
-/// when the command is stopped, once the answer in the making is done.
+/// the folder or to HEAD, and serves the current one until interrupted. With `--deps`
+/// the indexer runs on a thread of its own, and the answers carry the reach once it is
+/// in for HEAD's commit. The empty string when the command is stopped, once the answer
+/// in the making is done and a run of the indexer is stopped.
 pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     // What can never be answered fails before anything is printed.
     let env = Env::new(cli)?;
@@ -51,20 +55,39 @@ pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     drop(env);
     let token = token()?;
     let (server, port) = serve::bind(wanted.port)?;
-    let stopped = Arc::new(AtomicBool::new(false));
-    on_interrupt(Arc::clone(&server), Arc::clone(&stopped))?;
+    let bell = Arc::new(Bell::default());
+    on_interrupt(Arc::clone(&server), Arc::clone(&bell))?;
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "http://127.0.0.1:{port}/?t={token}")
         .and_then(|()| stdout.flush())
         .map_err(|e| Failure::error(format!("cannot write output: {e}")))?;
     drop(stdout);
-    let board = Arc::new(Board::new());
-    let following = follow_on_a_thread(cli, asked, source, &board, &stopped);
+    let board = Arc::new(Board::new(asked.deps.is_some()));
+    let reaching = asked
+        .deps
+        .is_some()
+        .then(|| reach_on_a_thread(cli, asked.clone(), &board, &bell));
+    let following = follow_on_a_thread(cli, without_runs(asked), source, &board, &bell);
     let guard = Arc::new(serve::Guard { port, token });
-    serve::serve(&server, &guard, &board, &stopped)?;
-    // A panic of the thread was its own; the command stops all the same.
+    let served = serve::serve(&server, &guard, &board, bell.stopped());
+    // The server failed: the threads are stopped all the same.
+    bell.stop();
+    sorcerer_leyline_deps::stop_runs();
+    // A panic of a thread was its own; the command stops all the same.
     let _ = following.join();
-    Ok(String::new())
+    if let Some(reaching) = reaching {
+        let _ = reaching.join();
+    }
+    served.map(|()| String::new())
+}
+
+/// What the answering thread asks: as `asked`, but it never runs the indexer. It asks
+/// for the reach only when the reach is in for HEAD's commit, which is then stored.
+fn without_runs(mut asked: Asked) -> Asked {
+    if let Some(deps) = &mut asked.deps {
+        deps.run = false;
+    }
+    asked
 }
 
 /// A token made for this run, from the system's randomness.
@@ -74,28 +97,42 @@ fn token() -> Result<String, Failure> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// On the first interrupt the server stops waiting for requests; on a second the process
-/// ends at once.
-fn on_interrupt(server: Arc<tiny_http::Server>, stopped: Arc<AtomicBool>) -> Result<(), Failure> {
+/// On the first interrupt a run of the indexer is stopped, the threads are told to end
+/// and the server stops waiting for requests; on a second the process ends at once.
+fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), Failure> {
     ctrlc::set_handler(move || {
-        if stopped.swap(true, Ordering::SeqCst) {
+        if bell.stop() {
             std::process::exit(130);
         }
+        sorcerer_leyline_deps::stop_runs();
         server.unblock();
     })
     .map_err(|e| Failure::error(format!("cannot catch the interrupt: {e}")))
 }
 
-/// Makes the answers on a thread of its own, which owns what it needs, until `stopped`
-/// is set.
+/// Makes the answers on a thread of its own, which owns what it needs, until the bell
+/// says the command stops.
 fn follow_on_a_thread(
     cli: &Cli,
     asked: Asked,
     mut source: Disk,
     board: &Arc<Board>,
-    stopped: &Arc<AtomicBool>,
-) -> std::thread::JoinHandle<()> {
+    bell: &Arc<Bell>,
+) -> JoinHandle<()> {
     let cli = cli.clone();
-    let (board, stopped) = (Arc::clone(board), Arc::clone(stopped));
-    std::thread::spawn(move || follow::follow(&cli, &asked, &board, &mut source, &stopped))
+    let (board, bell) = (Arc::clone(board), Arc::clone(bell));
+    std::thread::spawn(move || follow::follow(&cli, &asked, &board, &mut source, &bell))
+}
+
+/// Has the indexer run on a thread of its own, which owns what it needs, until the bell
+/// says the command stops.
+fn reach_on_a_thread(
+    cli: &Cli,
+    asked: Asked,
+    board: &Arc<Board>,
+    bell: &Arc<Bell>,
+) -> JoinHandle<()> {
+    let cli = cli.clone();
+    let (board, bell) = (Arc::clone(board), Arc::clone(bell));
+    std::thread::spawn(move || reach::reach(&cli, &asked, &board, &bell))
 }
