@@ -96,10 +96,12 @@ two depart from the design's own words and are put to the owner with the plan.
    the writer it gives; `ctrlc` 3.5 for the interrupt; `notify` 9.0 for watching;
    `getrandom` 0.4 for the token. If one of them cannot do what a task asks, the
    builder stops and reports; it does not swap in another crate.
-5. **What is watched is the directories the engine's walk entered.** After each
-   reading of the folder the command watches exactly those directories, each without
-   its subdirectories, so a build that writes into an ignored directory is never
-   heard. It also watches the engine's ignore file's directory, git's `info`
+5. **What is watched is the directories the reading of the folder looked in.** Those
+   are the directories the engine's walk entered and the directories of the base's
+   files that the reading reads (a file committed under an ignored directory is read
+   though the walk does not go there). After each reading the command watches exactly
+   those directories, each without its subdirectories, so a build that writes into an
+   ignored directory that holds no committed file is never heard. It also watches the engine's ignore file's directory, git's `info`
    directory, and for HEAD: this worktree's `HEAD` file, the shared `packed-refs` and
    everything under the shared `refs`. git's global excludes file, which is outside
    the repository, is not watched.
@@ -110,8 +112,9 @@ two depart from the design's own words and are put to the owner with the plan.
    read from the crate at run time; the repository gains no code of its own for one
    operating system.
 6. **An answer is not made twice, and not sent twice.** After reading the folder, when
-   HEAD, the folder's changes, what is held and broken, and the ignore file's bytes
-   are those of the last answer made, no answer is made. With the reach in, this
+   HEAD, the folder's changes, what is held and broken, its files that were not read
+   (with the reasons) and those cleared, and the ignore file's bytes are those of the
+   last answer made, no answer is made. With the reach in, this
    shortcut is not taken, since files of no language can change what is reached; an
    answer whose bytes equal the current one is then not sent again and keeps its
    number.
