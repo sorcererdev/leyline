@@ -121,13 +121,25 @@ fn the_address_is_on_this_machine_and_carries_a_token() {
         );
     }
     assert_ne!(one.token, two.token);
+    // An answer is made, and the page still carries none: it fetches it.
+    one.settled(0);
     let page = one.get(&format!("/?t={}", one.token), &[]);
     assert_eq!(page.status, 200);
     assert_eq!(
         page.header("Content-Type"),
         Some("text/html; charset=utf-8")
     );
-    assert_eq!(page.text(), "the live city\n");
+    assert_guarded(&page, "the page");
+    // The live page: it follows the stream, and holds no description until it fetches one.
+    let text = page.text();
+    assert_eq!(text, sorcerer_leyline_city::live_page());
+    assert!(text.contains("EventSource("), "the page opens no stream");
+    let open = "<script type=\"application/json\" id=\"city-description\">\nnull\n</script>";
+    assert!(text.contains(open), "the description is null");
+    assert!(
+        !text.contains("\"version\":"),
+        "the page carries a description"
+    );
 }
 
 #[test]

@@ -2228,3 +2228,349 @@ fn give_while_the_handle_is_held_still() {
     assert_eq!(record["given"], 360, "{label}: {record}");
     assert_eq!(record["moved"], 400, "{label}: {record}");
 }
+
+// -------------------------------------------------------------------------------------
+// The live page: it follows the stream, fetches each new answer and says its state.
+
+/// The query of the address the command prints, as the page is given it.
+const SEARCH: &str = "?t=0123456789abcdef0123456789abcdef";
+
+const FIRST: &str = "working out the first answer";
+const FOLLOWING: &str = "following the folder";
+const WORKING: &str = "a newer answer is being worked out";
+const FAILED: &str = "the last answer could not be made: ";
+const STOPPED: &str = "no longer following: the command has stopped";
+const REACH_IN: &str = "what the edits reach is shown";
+const REACH_WORKING: &str = "what the edits reach is being worked out";
+const REACH_FAILED: &str = "what the edits reach could not be had: ";
+
+/// The report of the live page put through `step`, its fetches answered with `give`.
+fn run_live(label: &str, step: &str, give: &[Value], mut args: Value) -> Value {
+    if args.is_null() {
+        args = serde_json::json!({});
+    }
+    args["search"] = SEARCH.into();
+    let report = run_give(label, step, &sorcerer_leyline_city::live_page(), give, args);
+    check_console(label, &report);
+    report
+}
+
+/// The labels the live element shows: the state's, then the reach's.
+fn labels(state: &str, reach: &str) -> Value {
+    serde_json::json!([state, reach])
+}
+
+/// The live page draws what the page made from `d` draws, and shows its panel.
+fn check_live_drew(label: &str, state: &Value, d: &Given) {
+    let panel = &state["panel"];
+    check_given_panel(label, panel, d);
+    let boot = run(label, &d.page)["boot"].clone();
+    assert_eq!(panel["drawn"], boot["at_fit"], "{label}");
+}
+
+/// The live page drew nothing.
+fn check_live_empty(label: &str, state: &Value) {
+    let drawn = &state["panel"]["drawn"];
+    assert_eq!(drawn["blocks"], 0, "{label}: {drawn}");
+    assert_eq!(drawn["buildings"], 0, "{label}: {drawn}");
+}
+
+/// The page opened one stream, of `events` with its own query, and never closed it; and
+/// every fetch it made was of `answer` with its own query, given nothing else.
+fn check_requests(label: &str, state: &Value, urls: &Value) {
+    let events = format!("events{SEARCH}");
+    assert_eq!(
+        state["streams"],
+        serde_json::json!([{"url": events, "closed": false}]),
+        "{label}"
+    );
+    let answer = format!("answer{SEARCH}");
+    for f in urls.as_array().unwrap() {
+        assert_eq!(f["url"], answer.as_str(), "{label}: {urls}");
+        assert_eq!(f["options"], false, "{label}: {urls}");
+    }
+}
+
+#[test]
+fn live_first() {
+    if !node_available() {
+        return;
+    }
+    let label = "live: first";
+    let report = run_live(label, "live_first", &[], Value::Null);
+    let record = &report["live_first"];
+    for when in ["before", "after"] {
+        let live = &record[when];
+        assert_eq!(live["tag"], "div", "{label}: {when}: {live}");
+        assert_eq!(live["id"], "live", "{label}: {when}: {live}");
+        assert_eq!(live["role"], "status", "{label}: {when}: {live}");
+        assert_eq!(live["class"], "", "{label}: {when}: {live}");
+        assert_eq!(live["style"], 0, "{label}: {when}: {live}");
+        let children = live["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2, "{label}: {when}: {live}");
+        for child in children {
+            assert_eq!(child["tag"], "span", "{label}: {when}: {live}");
+            assert_eq!(child["elements"], 0, "{label}: {when}: {live}");
+            assert_eq!(child["class"], "", "{label}: {when}: {live}");
+            assert_eq!(child["style"], 0, "{label}: {when}: {live}");
+        }
+        assert_eq!(children[0]["text"], FIRST, "{label}: {when}");
+        assert_eq!(children[1]["text"], "", "{label}: {when}");
+    }
+    let state = &record["state"];
+    assert_eq!(state["fetches"], 0, "{label}: {state}");
+    check_live_empty(label, state);
+    check_requests(label, state, &record["urls"]);
+}
+
+#[test]
+fn live_takes_an_answer() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let label = "live: takes an answer";
+    let report = run_live(
+        label,
+        "live_takes_an_answer",
+        std::slice::from_ref(&d1.value),
+        Value::Null,
+    );
+    let record = &report["live_takes_an_answer"];
+    let answer = format!("answer{SEARCH}");
+    assert_eq!(
+        record["asked"],
+        serde_json::json!([{"url": answer, "options": false, "answered": false}]),
+        "{label}"
+    );
+    let after = &record["after"];
+    assert_eq!(after["labels"], labels(FOLLOWING, ""), "{label}");
+    check_live_drew(label, after, &d1);
+    // The same number again: nothing is fetched.
+    let again = &record["again"];
+    assert_eq!(again["fetches"], 1, "{label}: {again}");
+    check_requests(label, again, &record["urls"]);
+}
+
+#[test]
+fn live_fetches_once_at_a_time() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "live: fetches once at a time";
+    let report = run_live(
+        label,
+        "live_fetches_once_at_a_time",
+        &[d1.value.clone(), d2.value.clone()],
+        Value::Null,
+    );
+    let record = &report["live_fetches_once_at_a_time"];
+    let during = &record["during"];
+    assert_eq!(during["fetches"], 1, "{label}: {during}");
+    assert_eq!(during["labels"], labels(FOLLOWING, ""), "{label}");
+    check_live_empty(label, during);
+    let between = &record["between"];
+    assert_eq!(between["fetches"], 2, "{label}: {between}");
+    check_live_drew(label, between, &d1);
+    assert_eq!(record["still_one"], 2, "{label}: {record}");
+    let after = &record["after"];
+    assert_eq!(after["fetches"], 2, "{label}: {after}");
+    check_live_drew(label, after, &d2);
+    check_requests(label, after, &record["urls"]);
+}
+
+#[test]
+fn live_a_failed_fetch_keeps_the_page() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "live: a failed fetch keeps the page";
+    let report = run_live(
+        label,
+        "live_a_failed_fetch_keeps_the_page",
+        &[d1.value.clone(), d2.value.clone()],
+        Value::Null,
+    );
+    let record = &report["live_a_failed_fetch_keeps_the_page"];
+    // Each failure keeps what is drawn, and the next message naming 2 asks again.
+    for (n, when) in ["first", "rejected", "missing", "unparsed", "no_description"]
+        .into_iter()
+        .enumerate()
+    {
+        let state = &record[when];
+        assert_eq!(state["fetches"], n + 1, "{label}: {when}: {state}");
+        assert_eq!(state["labels"], labels(FOLLOWING, ""), "{label}: {when}");
+        check_live_drew(&format!("{label}: {when}"), state, &d1);
+    }
+    // Answered with no number in its header: the message's number is held.
+    for when in ["no_header", "held"] {
+        let state = &record[when];
+        assert_eq!(state["fetches"], 6, "{label}: {when}: {state}");
+        check_live_drew(&format!("{label}: {when}"), state, &d2);
+    }
+    // 4 asked while 3 was fetched, and 3 failed: 4 is fetched after it.
+    let waiting = &record["failed_while_waiting"];
+    assert_eq!(waiting["fetches"], 8, "{label}: {waiting}");
+    check_live_drew(label, waiting, &d2);
+    // A header that is not a number: the message's number, 4, is held.
+    let last = &record["not_a_number"];
+    assert_eq!(last["fetches"], 8, "{label}: {last}");
+    check_live_drew(label, last, &d1);
+    check_requests(label, last, &record["urls"]);
+}
+
+/// A message of the stream: the state's keys, in their order.
+fn message(state: &str, number: Option<u64>, reach: Option<&str>, reason: Option<&str>) -> String {
+    message_with(state, number, reach, reason, None)
+}
+
+fn message_with(
+    state: &str,
+    number: Option<u64>,
+    reach: Option<&str>,
+    reason: Option<&str>,
+    error: Option<&str>,
+) -> String {
+    serde_json::json!({
+        "state": state,
+        "number": number,
+        "made": number,
+        "reach": reach,
+        "reason": reason,
+        "error": error,
+    })
+    .to_string()
+}
+
+#[test]
+fn live_says_working_failed_and_reach() {
+    if !node_available() {
+        return;
+    }
+    let label = "live: says working, failed and reach";
+    let failed_error = format!("{FAILED}{REASON}");
+    let reach_failed = format!("{REACH_FAILED}{REASON}");
+    let cases: Vec<(String, Value)> = vec![
+        (message("first", None, None, None), labels(FIRST, "")),
+        (
+            message("following", Some(1), None, None),
+            labels(FOLLOWING, ""),
+        ),
+        (message("working", Some(1), None, None), labels(WORKING, "")),
+        // No answer yet: working is the first answer being worked out.
+        (message("working", None, None, None), labels(FIRST, "")),
+        (
+            message_with("failed", Some(1), None, None, Some(REASON)),
+            labels(&failed_error, ""),
+        ),
+        (
+            message("following", Some(1), Some("in"), None),
+            labels(FOLLOWING, REACH_IN),
+        ),
+        (
+            message("following", Some(1), Some("working"), None),
+            labels(FOLLOWING, REACH_WORKING),
+        ),
+        (
+            message("following", Some(1), Some("failed"), Some(REASON)),
+            labels(FOLLOWING, &reach_failed),
+        ),
+        (
+            message("following", Some(1), None, None),
+            labels(FOLLOWING, ""),
+        ),
+        // What is not a message of the stream is let be.
+        ("not json".to_string(), labels(FOLLOWING, "")),
+        ("[1, 2]".to_string(), labels(FOLLOWING, "")),
+        ("null".to_string(), labels(FOLLOWING, "")),
+        (
+            message("asleep", Some(1), Some("in"), None),
+            labels(FOLLOWING, ""),
+        ),
+        (
+            message("constructor", Some(1), None, None),
+            labels(FOLLOWING, ""),
+        ),
+    ];
+    let messages: Vec<&String> = cases.iter().map(|(m, _)| m).collect();
+    let report = run_live(
+        label,
+        "live_says_working_failed_and_reach",
+        &[],
+        serde_json::json!({"messages": messages}),
+    );
+    let after = report["live_says_working_failed_and_reach"]["after"]
+        .as_array()
+        .unwrap();
+    assert_eq!(after.len(), cases.len(), "{label}");
+    for ((m, expected), live) in cases.iter().zip(after) {
+        let children = live["children"].as_array().unwrap();
+        let shown: Vec<&Value> = children.iter().map(|c| &c["text"]).collect();
+        assert_eq!(
+            Value::from_iter(shown.into_iter().cloned()),
+            *expected,
+            "{label}: {m}"
+        );
+        // Markup in an error or a reason is text: no element is made of it.
+        for child in children {
+            assert_eq!(child["elements"], 0, "{label}: {m}: {live}");
+        }
+    }
+}
+
+#[test]
+fn live_says_stopped() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let label = "live: says stopped";
+    let report = run_live(
+        label,
+        "live_says_stopped",
+        std::slice::from_ref(&d1.value),
+        Value::Null,
+    );
+    let record = &report["live_says_stopped"];
+    assert_eq!(record["following"], labels(FOLLOWING, REACH_IN), "{label}");
+    assert_eq!(record["stopped"], labels(STOPPED, ""), "{label}");
+    // The answer fetched before the stream failed is drawn; the label stands.
+    let answered = &record["answered"];
+    assert_eq!(answered["labels"], labels(STOPPED, ""), "{label}");
+    check_live_drew(label, answered, &d1);
+    assert_eq!(record["again"], labels(STOPPED, ""), "{label}");
+    // The stream comes back by itself: its message's label replaces the stopped one.
+    let back = &record["back"];
+    assert_eq!(back["labels"], labels(FOLLOWING, ""), "{label}");
+    assert_eq!(back["fetches"], 1, "{label}: {back}");
+    let working = &record["working"];
+    assert_eq!(working["labels"], labels(WORKING, REACH_WORKING), "{label}");
+    assert_eq!(working["fetches"], 1, "{label}: {working}");
+    check_requests(label, working, &Value::Array(Vec::new()));
+}
+
+#[test]
+fn live_code_is_text() {
+    if !node_available() {
+        return;
+    }
+    let line = "x = '<b>&\"</script>\u{2028}'";
+    let data = one_file(&format!("{line}\n"));
+    let d = serde_json::to_value(describe(&data)).unwrap();
+    let label = "live: code is text";
+    let report = run_live(
+        label,
+        "live_code_is_text",
+        std::slice::from_ref(&d),
+        serde_json::json!({"choose": "a.txt"}),
+    );
+    let record = &report["live_code_is_text"];
+    assert_eq!(record["selected"], "a.txt", "{label}: {record}");
+    assert_eq!(
+        record["code"],
+        serde_json::json!([["1", "", line]]),
+        "{label}"
+    );
+}

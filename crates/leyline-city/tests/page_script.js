@@ -633,6 +633,65 @@ class ResizeObserver {
 
 function logged() { consoleLines.push(Array.prototype.join.call(arguments, " ")); }
 
+// The stand-ins of the network, driven by the step: a stream the page opens is kept, and
+// the step sends it messages and errors; a fetch is kept unanswered until the step answers
+// it. Nothing waits on a clock.
+
+/** The query of the page's address, as the step gives it (`args.search`). */
+const pageLocation = {
+  search: given.args && typeof given.args.search === "string" ? given.args.search : ""
+};
+/** Every stream the page opened, in order. */
+const streams = [];
+class EventSource {
+  constructor(url) {
+    this.url = String(url);
+    this.readyState = 0;
+    this.onmessage = null;
+    this.onerror = null;
+    this.onopen = null;
+    this.__listeners = listeners();
+    this.__closed = false;
+    streams.push(this);
+  }
+  addEventListener(type, fn) { this.__listeners.add(type, fn); }
+  removeEventListener(type, fn) { this.__listeners.remove(type, fn); }
+  close() { this.__closed = true; this.readyState = 2; }
+  /** Delivers `event` to the stream's listeners and to its `on` handler. */
+  __deliver(event) {
+    dispatch(this, event);
+    const handler = this["on" + event.type];
+    if (typeof handler === "function") { handler.call(this, event); }
+  }
+}
+/** Every fetch the page made, in order: its address, what it was given, and its answer. */
+const fetches = [];
+function fetchStandIn(url, options) {
+  return new Promise(function (resolve, reject) {
+    fetches.push({
+      url: String(url), options: options === undefined ? null : options,
+      resolve: resolve, reject: reject, answered: false
+    });
+  });
+}
+/** A response of `status` whose headers are `headers` and whose body is `body`. */
+function responseOf(status, headers, body) {
+  const named = new Map();
+  Object.keys(headers || {}).forEach(function (k) { named.set(k.toLowerCase(), String(headers[k])); });
+  return {
+    status: status,
+    ok: status >= 200 && status < 300,
+    headers: {
+      get: function (name) {
+        const k = String(name).toLowerCase();
+        return named.has(k) ? named.get(k) : null;
+      }
+    },
+    text: function () { return Promise.resolve(String(body)); },
+    json: function () { return Promise.resolve().then(function () { return JSON.parse(String(body)); }); }
+  };
+}
+
 const windowListeners = listeners();
 const context = vm.createContext({
   document: doc,
@@ -648,6 +707,9 @@ const context = vm.createContext({
   clearTimeout: function (handle) { dequeue(handle); },
   ResizeObserver: ResizeObserver,
   DOMMatrix: DOMMatrix,
+  EventSource: EventSource,
+  fetch: fetchStandIn,
+  location: pageLocation,
   console: { log: logged, info: logged, warn: logged, error: logged, debug: logged }
 });
 /** The page's global object, which is its `window`. */
@@ -1520,27 +1582,239 @@ const GIVE_STEPS = {
   }
 };
 
+// -------------------------------------------------------------------------------------
+// 5. The steps of the live page: the step sends the stream its messages and answers the
+//    page's fetches, then lets the page's promises run (`flush`).
+
+/** The last child of the panel's header, and its children, as the step sees them. */
+function liveNow() {
+  const kids = byIdOrThrow("head").children;
+  const last = kids.length ? kids[kids.length - 1] : null;
+  if (!last) { return null; }
+  return {
+    tag: last.localName,
+    id: last.id,
+    role: last.getAttribute("role"),
+    class: last.className,
+    style: Object.keys(last.style).length,
+    children: last.children.map(function (c) {
+      return {
+        tag: c.localName, text: c.textContent, elements: c.children.length,
+        class: c.className, style: Object.keys(c.style).length
+      };
+    })
+  };
+}
+/** What the live element's spans say: the state's, then the reach's. */
+function labels() {
+  const live = liveNow();
+  if (!live) { throw new Error("the panel's header has no child"); }
+  return live.children.map(function (c) { return c.text; });
+}
+function theStream() {
+  if (streams.length !== 1) { throw new Error("the page opened " + streams.length + " streams"); }
+  return streams[0];
+}
+/** A message of the stream: the state's keys, in their order. */
+function message(state, number, reach, reason, error) {
+  return JSON.stringify({
+    state: state, number: number, made: number === null ? null : 1,
+    reach: reach === undefined ? null : reach,
+    reason: reason === undefined ? null : reason,
+    error: error === undefined ? null : error
+  });
+}
+function send(data) {
+  theStream().__deliver(makeEvent("message", { data: data }));
+  settle();
+}
+function streamFails() {
+  theStream().readyState = 0;
+  theStream().__deliver(makeEvent("error", {}));
+  settle();
+}
+function fetchesNow() {
+  return fetches.map(function (f) { return { url: f.url, options: f.options !== null, answered: f.answered }; });
+}
+/** Lets the page's promises run, and its timers and frames after them. */
+async function flush() {
+  for (let i = 0; i < 4; i++) {
+    await new Promise(function (resolve) { setImmediate(resolve); });
+    settle();
+  }
+}
+function unanswered(i) {
+  const f = fetches[i];
+  if (!f) { throw new Error("there is no fetch " + i + " (" + fetches.length + " made)"); }
+  if (f.answered) { throw new Error("fetch " + i + " is answered already"); }
+  f.answered = true;
+  return f;
+}
+/** Answers the `i`th fetch with `status`, `headers` and `body`. */
+async function answerFetch(i, status, headers, body) {
+  unanswered(i).resolve(responseOf(status, headers, body));
+  await flush();
+}
+/** The `i`th fetch fails. */
+async function rejectFetch(i) {
+  unanswered(i).reject(new TypeError("Failed to fetch"));
+  await flush();
+}
+/** The `k`th description given to the run, as the server's body. */
+function body(k) { return JSON.stringify(given.give[k]); }
+const ANSWER = "Leyline-Answer";
+function header(n) { const h = {}; h[ANSWER] = n; return h; }
+/** What the live page holds and has asked, and what it shows. */
+function liveState() {
+  return {
+    labels: labels(), fetches: fetches.length, panel: panelNow(),
+    streams: streams.map(function (s) { return { url: s.url, closed: s.__closed }; })
+  };
+}
+
+const LIVE_STEPS = {
+  /** Before any message, then after a message of the first answer being worked out. */
+  live_first: async function () {
+    const before = liveNow();
+    send(message("first", null));
+    await flush();
+    report.live_first = { before: before, after: liveNow(), state: liveState(), urls: fetchesNow() };
+  },
+  /** A message naming answer 1: one fetch, answered with the first description given. */
+  live_takes_an_answer: async function () {
+    send(message("following", 1));
+    const asked = fetchesNow();
+    await answerFetch(0, 200, header("1"), body(0));
+    const after = liveState();
+    send(message("following", 1));
+    await flush();
+    report.live_takes_an_answer = { asked: asked, after: after, again: liveState(), urls: fetchesNow() };
+  },
+  /** Messages naming 3 while 2 is fetched: 3 is fetched after 2, once. */
+  live_fetches_once_at_a_time: async function () {
+    send(message("following", 2));
+    send(message("working", 2));
+    send(message("following", 3));
+    send(message("working", 3));
+    send(message("following", 3));
+    const during = liveState();
+    await answerFetch(0, 200, header("2"), body(0));
+    const between = liveState();
+    send(message("following", 3));
+    const stillOne = fetches.length;
+    await answerFetch(1, 200, header("3"), body(1));
+    send(message("following", 3));
+    await flush();
+    report.live_fetches_once_at_a_time = {
+      during: during, between: between, still_one: stillOne, after: liveState(), urls: fetchesNow()
+    };
+  },
+  /** Fetches that fail, each in its way; then one with no number in its header. */
+  live_a_failed_fetch_keeps_the_page: async function () {
+    const seen = {};
+    send(message("following", 1));
+    await answerFetch(0, 200, header("1"), body(0));
+    seen.first = liveState();
+    send(message("following", 2));
+    await rejectFetch(1);
+    seen.rejected = liveState();
+    send(message("following", 2));
+    await answerFetch(2, 404, {}, "");
+    seen.missing = liveState();
+    send(message("following", 2));
+    await answerFetch(3, 200, header("2"), "{\"version\": 1, ");
+    seen.unparsed = liveState();
+    send(message("following", 2));
+    await answerFetch(4, 200, header("2"), "{\"version\": 2}");
+    seen.no_description = liveState();
+    send(message("following", 2));
+    await answerFetch(5, 200, {}, body(1));
+    seen.no_header = liveState();
+    send(message("following", 2));
+    await flush();
+    seen.held = liveState();
+    // A fetch that fails while a later number waits: the later one is fetched after it.
+    send(message("following", 3));
+    send(message("following", 4));
+    await rejectFetch(6);
+    seen.failed_while_waiting = liveState();
+    await answerFetch(7, 200, header("four"), body(0));
+    send(message("following", 4));
+    await flush();
+    seen.not_a_number = liveState();
+    seen.urls = fetchesNow();
+    report.live_a_failed_fetch_keeps_the_page = seen;
+  },
+  /** Each message of `args.messages` in turn: what the live element says after each. */
+  live_says_working_failed_and_reach: async function () {
+    const after = [];
+    given.args.messages.forEach(function (m) {
+      send(m);
+      after.push(liveNow());
+    });
+    await flush();
+    report.live_says_working_failed_and_reach = { after: after, state: liveState() };
+  },
+  /** The stream fails while a fetch is under way, then comes back. */
+  live_says_stopped: async function () {
+    const seen = {};
+    send(message("following", 1, "in"));
+    seen.following = labels();
+    streamFails();
+    seen.stopped = labels();
+    await answerFetch(0, 200, header("1"), body(0));
+    seen.answered = liveState();
+    streamFails();
+    seen.again = labels();
+    send(message("following", 1));
+    seen.back = liveState();
+    send(message("working", 1, "working"));
+    await flush();
+    seen.working = liveState();
+    report.live_says_stopped = seen;
+  },
+  /** The first description given arrives through the fetch; then `args.choose` is chosen. */
+  live_code_is_text: async function () {
+    send(message("following", 1));
+    await answerFetch(0, 200, header("1"), body(0));
+    hook().select(given.args.choose);
+    settle();
+    report.live_code_is_text = { state: liveState(), selected: plain(hook().selected()), code: codeRows() };
+  }
+};
+Object.keys(LIVE_STEPS).forEach(function (name) { GIVE_STEPS[name] = LIVE_STEPS[name]; });
+
 if (giveStep !== null) {
   if (!has(GIVE_STEPS, giveStep)) { cannotReport("no step " + giveStep); }
   steps.splice(1, steps.length - 1, [giveStep, GIVE_STEPS[giveStep]]);
 }
 
-let failed = false;
-for (const [name, run] of steps) {
-  try {
-    run();
-  } catch (e) {
-    const thrown = e !== null && typeof e === "object";
-    report.error = {
-      step: name,
-      message: thrown && "message" in e ? String(e.message) : String(e),
-      stack: thrown && e.stack ? String(e.stack) : null
-    };
-    failed = true;
-    break;
+// A promise of the page rejected with no one to catch it is a throw of the page.
+const unhandled = [];
+process.on("unhandledRejection", function (reason) {
+  unhandled.push(reason && reason.stack ? String(reason.stack) : String(reason));
+});
+
+(async function () {
+  let failed = false;
+  for (const [name, run] of steps) {
+    try {
+      await run();
+      await new Promise(function (resolve) { setImmediate(resolve); });
+      if (unhandled.length > 0) { throw new Error("a promise was rejected unhandled: " + unhandled.join("; ")); }
+    } catch (e) {
+      const thrown = e !== null && typeof e === "object";
+      report.error = {
+        step: name,
+        message: thrown && "message" in e ? String(e.message) : String(e),
+        stack: thrown && e.stack ? String(e.stack) : null
+      };
+      failed = true;
+      break;
+    }
   }
-}
-report.ok = !failed;
-report.undeclared = undeclared;
-report.console = consoleLines;
-process.stdout.write(JSON.stringify(report) + "\n");
+  report.ok = !failed;
+  report.undeclared = undeclared;
+  report.console = consoleLines;
+  process.stdout.write(JSON.stringify(report) + "\n");
+})();

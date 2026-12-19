@@ -49,26 +49,30 @@ fn the_description_is_read_back_whole() {
     assert!(!text.lines().any(|line| line == "/*DESCRIPTION*/"));
 }
 
+/// What the page `leyline city` writes holds none of: it names no other origin and uses
+/// no network.
+const NO_OTHER_ORIGIN: [&str; 14] = [
+    "http:",
+    "https:",
+    "src=",
+    "fetch(",
+    "import",
+    "@import",
+    "url(",
+    "<link",
+    "XMLHttpRequest",
+    "WebSocket",
+    "innerHTML",
+    "outerHTML",
+    "insertAdjacentHTML",
+    "document.write",
+];
+
 #[test]
 fn the_page_names_no_other_origin() {
     let defs = vec![module("a.py", 1)];
     let text = page(&describe(&input(defs.clone(), defs, Vec::new())));
-    for banned in [
-        "http:",
-        "https:",
-        "src=",
-        "fetch(",
-        "import",
-        "@import",
-        "url(",
-        "<link",
-        "XMLHttpRequest",
-        "WebSocket",
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "document.write",
-    ] {
+    for banned in NO_OTHER_ORIGIN {
         assert!(!text.contains(banned), "the page holds {banned}");
     }
     let template =
@@ -471,12 +475,77 @@ fn the_live_line_stands_in_the_script_after_the_hook() {
     );
 }
 
+/// The text of `live.js`, the live page's own script.
+fn live_script() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/live.js")).unwrap()
+}
+
 #[test]
 fn the_live_page_holds_no_description() {
     let text = live_page();
     assert_eq!(read_back(&text), serde_json::Value::Null);
-    assert_eq!(live_lines(&text), 1);
-    assert_eq!(text, template().replace("/*DESCRIPTION*/", "null"));
+    // The line `/*LIVE*/` is replaced by the text of `live.js`, and nothing else differs
+    // from the template but the description's `null`.
+    assert_eq!(live_lines(&text), 0);
+    let script = live_script();
+    assert_eq!(
+        text,
+        template()
+            .replace("/*DESCRIPTION*/", "null")
+            .replace("/*LIVE*/", script.trim_end_matches(['\r', '\n']))
+    );
+}
+
+#[test]
+fn the_live_page_names_no_other_origin() {
+    let text = live_page();
+    for banned in NO_OTHER_ORIGIN.into_iter().filter(|b| *b != "fetch(") {
+        assert!(!text.contains(banned), "the live page holds {banned}");
+    }
+    for banned in [
+        "localStorage",
+        "sessionStorage",
+        "cookie",
+        "console.",
+        "open(",
+    ] {
+        assert!(!text.contains(banned), "the live page holds {banned}");
+    }
+    // Every request goes to the page's own origin, by a relative address.
+    for (call, address) in [
+        ("fetch(", "\"answer\" + location.search)"),
+        ("EventSource(", "\"events\" + location.search)"),
+    ] {
+        let at: Vec<usize> = text.match_indices(call).map(|(i, _)| i).collect();
+        assert_eq!(at.len(), 1, "{call} once in the live page");
+        for i in at {
+            let rest = &text[i + call.len()..];
+            assert!(
+                rest.starts_with(address),
+                "{call}{}",
+                &rest[..rest.len().min(40)]
+            );
+        }
+    }
+    // Its script closes no element and is closed only where the page closes it.
+    let script = live_script();
+    let lower = script.to_lowercase();
+    for banned in ["</script", "<!--", "/*live*/", "/*description*/"] {
+        assert!(!lower.contains(banned), "live.js holds {banned}");
+    }
+    assert_eq!(
+        text.matches("</script>").count(),
+        text.matches("<script").count()
+    );
+}
+
+#[test]
+fn the_written_page_does_not_follow() {
+    let defs = vec![module("a.py", 1)];
+    let text = page(&describe(&input(defs.clone(), defs, Vec::new())));
+    for banned in ["EventSource", "fetch(", "location.search"] {
+        assert!(!text.contains(banned), "the written page holds {banned}");
+    }
 }
 
 #[test]

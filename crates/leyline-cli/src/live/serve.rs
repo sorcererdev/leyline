@@ -22,9 +22,6 @@ const GUARDS: [(&str, &str); 3] = [
 /// client that has gone is found out.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
-/// The page, until the page that redraws is served.
-const PAGE: &str = "the live city\n";
-
 /// What a request must match: the port in its host and origin, and the token.
 pub(crate) struct Guard {
     pub port: u16,
@@ -132,7 +129,11 @@ fn answer(request: Request, guard: &Guard, board: &Board) {
     let response = match refused(&request, guard) {
         Some(status) => reply(status, None, Vec::new()),
         None => match request.url().split('?').next().unwrap_or_default() {
-            "/" => reply(200, Some("text/html; charset=utf-8"), PAGE.into()),
+            "/" => reply(
+                200,
+                Some("text/html; charset=utf-8"),
+                sorcerer_leyline_city::live_page().into_bytes(),
+            ),
             "/answer" => match board.answer() {
                 Some((number, bytes)) => reply(200, Some("application/json"), bytes.to_vec())
                     .with_header(header("Leyline-Answer", &number.to_string())),
