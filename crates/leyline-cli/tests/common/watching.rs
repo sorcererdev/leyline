@@ -305,6 +305,31 @@ impl Watching {
         }
     }
 
+    /// While the command runs: sends the interrupt and waits, up to 30 seconds, for it
+    /// to end, which stops a run of the indexer. Never fails, so that it may run while a
+    /// test unwinds; a command that has ended already is left as it is, at once.
+    #[cfg(unix)]
+    fn interrupt_and_wait(&mut self) {
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        let pid = child.id().to_string();
+        let sent = Command::new("kill")
+            .args(["-INT", &pid])
+            .stderr(Stdio::null())
+            .status();
+        if !sent.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let start = Instant::now();
+        while matches!(child.try_wait(), Ok(None)) && start.elapsed() < PATIENCE {
+            std::thread::sleep(PAUSE);
+        }
+    }
+
     /// A fresh connection with `text` written on it as it is, left open: for requests
     /// that [`Watching::get`] does not write, several on one connection, say.
     pub fn open(&self, text: &str) -> TcpStream {
@@ -403,6 +428,46 @@ impl Events {
 impl Drop for Watching {
     fn drop(&mut self) {
         self.end();
+    }
+}
+
+/// [`Watching`] for a run that may start the real indexer. Dropped while the command
+/// still runs, as when the test fails, it first sends the interrupt and waits up to 30
+/// seconds for the command to end, so that the command stops the indexer it runs; only
+/// then is the command killed. Killed at once, the command would leave the indexer
+/// running with no budget. Dropped after [`Interrupting::interrupt`], or once the
+/// command has ended, it does nothing and does not wait.
+#[cfg(unix)]
+pub struct Interrupting(Option<Watching>);
+
+#[cfg(unix)]
+impl Interrupting {
+    pub fn new(watching: Watching) -> Interrupting {
+        Interrupting(Some(watching))
+    }
+
+    /// As [`Watching::interrupt`]: the exit code and stderr once the command has ended.
+    pub fn interrupt(mut self) -> (i32, String) {
+        self.0.take().expect("the command is watched").interrupt()
+    }
+}
+
+#[cfg(unix)]
+impl std::ops::Deref for Interrupting {
+    type Target = Watching;
+
+    fn deref(&self) -> &Watching {
+        self.0.as_ref().expect("the command is watched")
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Interrupting {
+    fn drop(&mut self) {
+        if let Some(watching) = self.0.as_mut() {
+            watching.interrupt_and_wait();
+        }
+        // The inner `Watching` is dropped next, and kills what is left.
     }
 }
 

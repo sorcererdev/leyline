@@ -366,6 +366,28 @@ fn a_first_answer_that_cannot_be_made_is_said() {
     assert_eq!(w.state()["state"], "failed");
 }
 
+/// A `PATH` that matches no file is not refused at the start: the address is printed,
+/// each answer fails with the message `city` gives for that `PATH`, and an answer is
+/// made once a file under it is read.
+#[test]
+fn a_path_that_matches_nothing_is_answered_once_it_does() {
+    let h = history();
+    let w = watch(&h, &["src/later"]);
+    let state = w.until("a failure", |s| s["state"] == "failed");
+    let printed = run_in(
+        &h.store(),
+        &h.r,
+        &["city", "HEAD", "WORKTREE", "src/later"],
+        2,
+    );
+    let said = after_progress(&printed);
+    assert_eq!(state["error"], said.strip_suffix('\n').unwrap());
+    assert!(state["number"].is_null(), "{state}");
+    h.write("src/later/x.py", "def later(n):\n    return n + 7\n");
+    let (_, text) = settled_as_command(&h, &w, 0, &["HEAD", "WORKTREE", "src/later"]);
+    assert!(changes_of(&json_of(&text), "added").contains(&"src/later/x.py:later"));
+}
+
 #[test]
 fn a_port_in_use_is_refused() {
     let h = edited();
@@ -932,7 +954,9 @@ mod reach {
     use sorcerer_leyline_deps::testing::{At, FakeIndex};
 
     use super::{city_at, common, json_of};
-    use common::{History, Watching, after_progress, run_in_env, watch_env, watch_with};
+    use common::{
+        History, Interrupting, Watching, after_progress, run_in_env, watch_env, watch_with,
+    };
 
     const A: &str = "def f():\n    return 1\n";
     const A_EDITED: &str = "def f():\n    y = 3\n    return 1 + y\n";
@@ -1185,6 +1209,65 @@ mod reach {
             .status()
             .unwrap();
         assert!(!alive.success(), "the indexer {pid} is still running");
+    }
+
+    /// A stand-in that answers as the fake indexer, except that, run in a tree, it writes
+    /// its process id to `TOOLS/pid` and waits until `TOOLS/go` exists, `TOOLS` is gone,
+    /// or 1200 asks (about a minute) have passed. Unlike the testkit's stand-in that
+    /// waits, it does not end when the command that started it is gone: no more does the
+    /// real indexer.
+    fn heedless(h: &History) -> PathBuf {
+        let tools = h.tools().to_str().unwrap();
+        common::executable(
+            &h.tools().join("heedless-indexer"),
+            &format!(
+                "#!/bin/sh\n\
+                 for a in \"$@\"; do\n\
+                 \x20 if [ \"$a\" = --version ]; then exec '{tools}/fake-indexer' \"$@\"; fi\n\
+                 done\n\
+                 echo $$ > '{tools}/pid.part'\n\
+                 /bin/mv '{tools}/pid.part' '{tools}/pid'\n\
+                 asks=0\n\
+                 while [ ! -e '{tools}/go' ] && [ -d '{tools}' ] && [ \"$asks\" -lt 1200 ]; do\n\
+                 \x20 /bin/sleep 0.05\n\
+                 \x20 asks=$((asks + 1))\n\
+                 done\n\
+                 exec '{tools}/fake-indexer' \"$@\"\n"
+            ),
+        )
+    }
+
+    /// Whether the process `pid` is running.
+    fn alive(pid: &str) -> bool {
+        Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    /// A test that fails while the indexer runs, its command watched by [`Interrupting`]:
+    /// the drop that the failure's unwinding makes interrupts the command, which stops
+    /// the indexer, though the indexer would not end by itself; nothing of the run is
+    /// left.
+    #[test]
+    fn a_test_that_fails_during_a_run_leaves_no_indexer() {
+        let h = package();
+        let program = heedless(&h);
+        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&program)));
+        following_without(&w, 0);
+        let pid = pid_once_running(&h);
+        // As the unwinding of a failed assertion would.
+        drop(w);
+        until("the indexer to end", || !alive(&pid));
+        let dir = h.store().parent().unwrap().to_path_buf();
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("export-") || n.starts_with("scratch-"))
+            .collect();
+        assert!(left.is_empty(), "left behind: {left:?}");
     }
 
     /// A stand-in that answers as the fake indexer, except that, asked its version while

@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use common::corpora::corpus;
-use common::{NO_INDEXER, Watching, watch_with};
+use common::{Interrupting, NO_INDEXER, Watching, watch_with};
 
 /// How long the first answer may take with nothing stored: Django's takes on the order
 /// of 90 seconds in a release build.
@@ -64,6 +64,9 @@ struct Work {
     /// The store of `city --json`, which the answers are compared with.
     command: PathBuf,
     home: PathBuf,
+    /// The `HOME` of every command the test runs, git's included, empty, so that no
+    /// configuration or global excludes file of the machine's user applies.
+    user: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -77,7 +80,9 @@ impl Work {
         let root = dir.path().canonicalize().unwrap();
         let repo = root.join("repo");
         let source = corpus(name).canonicalize().unwrap();
-        let out = isolated(&mut Command::new("git"))
+        let user = root.join("user");
+        std::fs::create_dir_all(user.join("xdg")).unwrap();
+        let out = isolated(&mut Command::new("git"), &user)
             .args(["clone", "--quiet"])
             .arg(&source)
             .arg(&repo)
@@ -95,22 +100,24 @@ impl Work {
             live: root.join("live.db"),
             command: root.join("command.db"),
             home,
+            user,
             _dir: dir,
         }
     }
 
-    /// The environment of both commands: git's configuration of the machine out of
-    /// reach, the empty user's folder, and the indexer when one is given.
+    /// The environment of both commands: the machine's git configuration and user's
+    /// folder out of reach ([`isolation`]), the empty `LEYLINE_HOME`, and the indexer
+    /// when one is given.
     fn env(&self, indexer: Option<&OsStr>) -> Vec<(&'static str, OsString)> {
-        vec![
-            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
-            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+        let mut env = isolation(&self.user);
+        env.extend([
             ("LEYLINE_HOME", self.home.clone().into()),
             (
                 "LEYLINE_SCIP_PYTHON",
                 indexer.unwrap_or(NO_INDEXER.as_ref()).into(),
             ),
-        ]
+        ]);
+        env
     }
 
     /// `leyline city --watch <args>` on the clone, with its own store, and when it was
@@ -147,7 +154,7 @@ impl Work {
 
     /// `git <args>` in the clone, which must succeed.
     fn git(&self, args: &[&str]) {
-        let out = isolated(Command::new("git").arg("-C").arg(&self.repo))
+        let out = isolated(Command::new("git").arg("-C").arg(&self.repo), &self.user)
             .args(args)
             .output()
             .expect("run git");
@@ -163,10 +170,26 @@ impl Work {
     }
 }
 
-/// `cmd` with git's configuration of the machine out of reach.
-fn isolated(cmd: &mut Command) -> &mut Command {
-    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+/// The variables that keep the machine's configuration out of reach, as
+/// `folder_reach_corpus.rs` does: `HOME` and `XDG_CONFIG_HOME` in the empty folder `user`
+/// (so no global excludes file, attribute or line-ending setting applies), and git's
+/// global and system configuration.
+fn isolation(user: &Path) -> Vec<(&'static str, OsString)> {
+    vec![
+        ("HOME", user.into()),
+        ("XDG_CONFIG_HOME", user.join("xdg").into()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+        ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
+        ("GIT_CONFIG_NOSYSTEM", "1".into()),
+    ]
+}
+
+/// `cmd` with the machine's configuration out of reach ([`isolation`]).
+fn isolated<'a>(cmd: &'a mut Command, user: &Path) -> &'a mut Command {
+    for (name, value) in isolation(user) {
+        cmd.env(name, value);
+    }
+    cmd
 }
 
 /// The machine's load averages, as `uptime` gives them.
@@ -364,7 +387,7 @@ fn sequence(w: &Watching, work: &Work, mut n: u64, times: &mut Vec<Duration>) ->
         ]);
     });
     let head = {
-        let out = isolated(Command::new("git").arg("-C").arg(&work.repo))
+        let out = isolated(Command::new("git").arg("-C").arg(&work.repo), &work.user)
             .args(["rev-parse", "HEAD"])
             .output()
             .unwrap();
@@ -407,10 +430,13 @@ fn burst(w: &Watching, work: &Work, before: u64) -> u64 {
     // The answers fetched, and how many of the burst's definitions each holds.
     let mut fetched: BTreeMap<u64, usize> = BTreeMap::new();
     let mut last = before;
-    loop {
+    // The time from the last write to the message that says the complete answer is
+    // current, taken when the message arrives, before any fetch.
+    let took = loop {
         let Some(line) = events.message_within(PATIENCE) else {
             panic!("no message within 30 s; fetched {fetched:?}");
         };
+        let arrived = written.elapsed();
         let said = message(&line);
         assert_ne!(said["state"], "failed", "{said}");
         if said["number"].as_u64().is_some_and(|m| m > last) {
@@ -422,10 +448,9 @@ fn burst(w: &Watching, work: &Work, before: u64) -> u64 {
             && said["number"] == last
             && fetched.get(&last) == Some(&BURST)
         {
-            break;
+            break arrived;
         }
-    }
-    let took = written.elapsed();
+    };
     w.number_stays(last);
     let complete = fetched.values().filter(|&&held| held == BURST).count();
     println!(
@@ -566,6 +591,9 @@ fn live_reach_on_httpx() {
     println!("load before: {}", load());
     let work = Work::of("httpx");
     let (w, start) = work.watch(&["--deps"], indexer);
+    // Should the test fail while the indexer runs, the command is interrupted, which
+    // stops the indexer, before it is killed.
+    let w = Interrupting::new(w);
     let (n, took) = first_answer(&w, start);
     println!(
         "first answer: {:.1} s (nothing stored, without the reach)",

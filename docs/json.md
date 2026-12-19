@@ -1823,8 +1823,13 @@ its own, `--out` and `--json` are refused with `--watch`, and `--port` without i
 code 2, as for any arguments that cannot be parsed). `--deps`, `--indexer-budget`,
 `--no-code` and `--code-limit` are as for `city`, and so are the options every command
 takes. A repository that cannot be opened, or an option refused, fails as `city` fails,
-before anything is printed on stdout; so does a port that cannot be listened on: exit code
-1, `leyline: cannot listen on 127.0.0.1:PORT: REASON`.
+before anything is printed on stdout; so does a working folder that cannot be watched,
+exit code 1, `leyline: cannot watch the working folder: REASON`, and a port that cannot be
+listened on, exit code 1, `leyline: cannot listen on 127.0.0.1:PORT: REASON`. A `PATH`
+that matches no file, or that lies outside the repository, is not refused when the command
+starts: the address is printed, each answer fails with the message `city` gives for that
+`PATH` (see below for a failed answer), the page says `the last answer could not be made:
+` with that message, and an answer is made once a file under the `PATH` is read.
 
 - `--port PORT`: the port to listen on; a free one when it is not given. The command
   listens on the loopback address `127.0.0.1` only; there is no option to listen
@@ -1855,40 +1860,43 @@ is read again without waiting for an event, since the directory may have changed
 the walk and its watch.
 
 Not heard: a build that writes into an ignored directory that holds no committed file;
-staging (git's index is not watched); the reading of a file, or its time of access; the
-lock files git writes in its directories; git's global excludes file, which lies outside
-the repository. The engine's own files are not heard: the store and the files SQLite keeps
-beside it, the dependency file and those beside it, and what the dependency half makes for
-a tree in its directory (the export and scratch directories of an indexer run, the tree's
-lock and the file of its errors), so that a store kept in the working folder gives no
-answer of its own. What the dependency half makes for a tree is not read either: a reading
-passes over an entry of that directory with such a name that is not in the base.
+staging (the events of git's index do not count); the reading of a file, or its time of
+access; the lock files git writes in its directories; git's global excludes file, which
+lies outside the repository. The engine's own files are not heard: the store and the files
+SQLite keeps beside it, the dependency file and those beside it, and what the dependency
+half makes for a tree in its directory (the export and scratch directories of an indexer
+run, the tree's lock and the file of its errors), so that a store kept in the working
+folder gives no answer of its own. What the dependency half makes for a tree is not read
+either: a reading passes over an entry of that directory with such a name that is not in
+the base.
 
 Where the system's backend keeps few places apart (FSEvents, on macOS), the working tree
 is watched once with its subdirectories and an event counts only when a watch of the
 places above would have heard it; elsewhere each of those directories is watched on its
 own. A directory that cannot be watched because the system's limit on watches is reached
-is not watched, and neither are the others asked for with it; they are not asked for again
-during the run, and a change in them is not heard, while the command goes on. The first
-watch that cannot be made, for that reason or another, is said on stderr; a directory that
-is gone is passed over without a word. Where directories are watched one by one through
-kqueue (some BSDs; not Linux, macOS or Windows), an edit in place to a file that is
-already there is not heard: a file saved by writing another and renaming it over the first
-is.
+is not watched, and neither are the directories asked for after it in the same request;
+they are not asked for again during the run, and a change in them is not heard, while the
+command goes on. The first watch that cannot be made, for that reason or another, is said
+on stderr; a directory that is gone is passed over without a word. Where directories are
+watched one by one through kqueue (some BSDs; not Linux, macOS or Windows), an edit in
+place to a file that is already there is not heard: a file saved by writing another and
+renaming it over the first is.
 
 The first answer is begun at once. After that, an answer is made only when something that
-counts is heard, never on a timer: the command waits until nothing more that counts has
-been heard for a quiet time of 200 milliseconds, then reads the repository and the folder
-afresh, opens the store afresh, and makes one answer. What is heard while an answer is
-made asks for exactly one more, made when that one is done, of the folder as it then
-stands: answers never pile up behind a burst of saves. When the reading's HEAD, the
-folder's changes, the files held and broken, the files not read (with why), the files
-cleared and the bytes of the engine's ignore file are those of the last answer made
-without the reach, no answer is made, and the current one stays. An answer whose bytes are
-those of the current one is that answer still: it keeps its number and its time. Measured
-on httpx in a release build, with a quiet time of 100, 200 and 400 milliseconds a save was
-answered in about 240, 340 and 550 milliseconds (the middle of ten saves), and fifty new
-files written by one loop, in about 4 milliseconds, gave one answer with each.
+counts is heard, after a reading has looked in a directory that was not watched, or, with
+`--deps`, when the reach comes in or fails for HEAD's commit; never on a timer. After a
+change the command waits until nothing more that counts has been heard for a quiet time of
+200 milliseconds, then reads the repository and the folder afresh, opens the store afresh,
+and makes one answer. What is heard while an answer is made asks for exactly one more,
+made when that one is done, of the folder as it then stands: answers never pile up behind
+a burst of saves. When the reading's HEAD, the folder's changes, the files held and
+broken, the files not read (with why), the files cleared and the bytes of the engine's
+ignore file are those of the last answer made, and that answer was made without the reach
+and no answer has failed since, no answer is made, and the current one stays. An answer
+whose bytes are those of the current one is that answer still: it keeps its number and its
+time. The time from a save to its answer is the quiet time and the time the answer takes
+to make: on httpx, in a release build, about 340 milliseconds on the one machine it was
+measured on. There, fifty new files written at once by one loop gave one answer.
 
 The server answers each request on a thread of its own, so a client that reads slowly
 holds up no other. A request is refused, checked in this order: a `Host` that is not
@@ -1905,10 +1913,11 @@ header that lets another origin read it.
   number. 404 with an empty body while no answer has been made.
 - `GET /state?t=TOKEN`: 200, `application/json`: the message (below) and a newline.
 - `GET /events?t=TOKEN`: 200, `text/event-stream`, `Connection: close`: `data: MESSAGE`
-  and an empty line, at once and again each time the message changes, each flushed. When
-  the message has not changed for 15 seconds a comment is written, a line holding a colon
-  and an empty line, so that the command learns when a client has gone; a client ignores
-  it. The stream ends when the client goes or the command stops.
+  and an empty line, at once and again after the message changes, each flushed: the
+  message as it then stands, so that changes made between two writes reach the client as
+  one. When the message has not changed for 15 seconds a comment is written, a line
+  holding a colon and an empty line, so that the command learns when a client has gone; a
+  client ignores it. The stream ends when the client goes or the command stops.
 
 The message is one line of JSON with these keys, in this order:
 
@@ -1939,10 +1948,11 @@ other. A failure is not said while the command is stopping.
 The page served at `/` is the page `city` writes with no description in it and one more
 piece of script, which only the server adds. It opens the stream (`events`), and fetches
 the answer (`answer`) each time a message names a number it does not hold, one fetch at a
-time, and draws it in place of the one it holds, keeping its zoom (the first answer is
-fitted to the window) and what is chosen, by address. It asks only its own origin, by
-relative address, with its own query. A line at the top of its panel says the state, by
-these fixed labels:
+time, and draws it in place of the one it holds, keeping what is chosen, by address. It
+keeps its zoom once the reader has moved or zoomed the view; until then, and for the first
+answer, each answer is fitted to the window. It asks only its own origin, by relative
+address, with its own query. A line at the top of its panel says the state, by these fixed
+labels:
 
 - `first`: `working out the first answer`;
 - `following`: `following the folder`;
@@ -1973,13 +1983,15 @@ the reach, which runs the indexer when nothing is stored for that commit's tree.
 that is in, the answers come without the reach, as `city` without `--deps` gives them,
 with `reach` `working`; they go on coming for each edit while the indexer runs. Once the
 reach is in for HEAD's commit, the answers carry it. Only that thread runs the indexer,
-and not again for a commit once the reach is in or has failed for it: an edit never runs
-it. A run is not cut short because HEAD moved; the run for the new commit follows it. When
-the reach cannot be had, `reach` is `failed` with the `reason`, the answers stay without
-it, and it is not tried again for that commit: it is tried at the next commit. Each run
-writes two lines on stderr: `indexer started: INDEXER on COMMIT` when it starts and
-`indexer ended: INDEXER on COMMIT` when it has ended, `INDEXER` the indexer's name and
-`COMMIT` the first 12 hexadecimal digits of the commit.
+once for a commit: not again once the reach is in or has failed for it, and an edit does
+not ask for another run, except after an answer that could not be made at all, with the
+reach or without it, when the next reading asks for the reach again. A run is not cut
+short because HEAD moved; the run for the new commit follows it. When the reach cannot be
+had, `reach` is `failed` with the `reason`, the answers stay without it, and it is not
+tried again for that commit: it is tried at the next commit. Each run writes two lines on
+stderr: `indexer started: INDEXER on COMMIT` when it starts and `indexer ended: INDEXER on
+COMMIT` when it has ended, `INDEXER` the indexer's name and `COMMIT` the first 12
+hexadecimal digits of the commit.
 
 On the first interrupt the command stops a run of the indexer, if one runs, lets the
 answer being made finish, and ends with exit code 0, nothing more written on stdout. A
