@@ -18,6 +18,13 @@ const GUARDS: [(&str, &str); 3] = [
     ("X-Content-Type-Options", "nosniff"),
 ];
 
+/// The policy of the page: its own inline script and style, connections to its own
+/// origin only (the stream and the answer), and nothing loaded, framed, submitted or
+/// based elsewhere. Sent with the page alone.
+const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
+                      style-src 'unsafe-inline'; connect-src 'self'; \
+                      frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
 /// How long a stream goes without a message before a comment is written on it, so that a
 /// client that has gone is found out.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -133,7 +140,8 @@ fn answer(request: Request, guard: &Guard, board: &Board) {
                 200,
                 Some("text/html; charset=utf-8"),
                 sorcerer_leyline_city::live_page().into_bytes(),
-            ),
+            )
+            .with_header(header("Content-Security-Policy", POLICY)),
             "/answer" => match board.answer() {
                 Some((number, bytes)) => reply(200, Some("application/json"), bytes.to_vec())
                     .with_header(header("Leyline-Answer", &number.to_string())),

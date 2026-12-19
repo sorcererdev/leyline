@@ -84,6 +84,12 @@ jobs:
       # answers as that commit (changed, defs, lineage); the folder's answers are the
       # same bytes twice and with one thread. No indexer runs.
       - run: cargo test --release -p sorcerer-leyline --test folder_corpus -- --ignored --nocapture
+      # `city --watch` on a local clone of httpx (the corpus is only read): after each
+      # kind of edit of a fixed sequence, after a commit and after a burst of fifty files,
+      # the page's answers are the bytes `city --json` prints then. The times it prints
+      # are a report only. By exact name: the reach's test needs the indexer, and the
+      # others are long. No indexer runs.
+      - run: cargo test --release -p sorcerer-leyline --test live_corpus -- --ignored --exact live_follows_httpx --nocapture
       # The map of a change on httpx between 0.27.0 and 0.28.1 and on this repository's
       # last thirty commits: its changes are what `changed` lists, each carried by the
       # thing at its address and by nothing else; no two things that stand in the same

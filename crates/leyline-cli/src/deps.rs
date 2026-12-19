@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::{
@@ -403,7 +404,12 @@ fn asked<T>(
     let on_run = || {
         ran.set(true);
         if env.quiet {
-            eprintln!("indexer started: {} on {short}", clean(&config.indexer));
+            // Under `city --watch`: a stderr that is closed is no reason to fail.
+            let _ = writeln!(
+                std::io::stderr(),
+                "indexer started: {} on {short}",
+                clean(&config.indexer)
+            );
             return;
         }
         match running {
@@ -433,7 +439,11 @@ fn asked<T>(
     };
     let half = call(store, &ask);
     if env.quiet && ran.get() {
-        eprintln!("indexer ended: {} on {short}", clean(&config.indexer));
+        let _ = writeln!(
+            std::io::stderr(),
+            "indexer ended: {} on {short}",
+            clean(&config.indexer)
+        );
     }
     let half = half?;
     let failed = matches!(

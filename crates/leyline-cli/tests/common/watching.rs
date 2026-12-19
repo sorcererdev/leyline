@@ -75,7 +75,30 @@ pub fn watch_with(dir: &Path, store: &Path, args: &[&str], env: &[(&str, OsStrin
         store,
         args,
         env,
+        Stderr::Read,
     )
+}
+
+/// [`watch`], its stderr a pipe that the test closes once the address is read: every
+/// later write of the command to stderr fails.
+pub fn watch_stderr_closed(h: &History, args: &[&str]) -> Watching {
+    start(
+        Command::new(env!("CARGO_BIN_EXE_leyline")),
+        h.r.path(),
+        &h.store(),
+        args,
+        &[],
+        Stderr::Closed,
+    )
+}
+
+/// What becomes of the command's stderr.
+#[derive(PartialEq, Eq)]
+enum Stderr {
+    /// Read as it comes, and given when the command ends.
+    Read,
+    /// Closed once the address is read.
+    Closed,
 }
 
 /// [`watch`] with the command's soft limit on open files set to `open_files` by the
@@ -86,17 +109,18 @@ pub fn watch_with_open_files(h: &History, args: &[&str], open_files: u32) -> Wat
     cmd.arg("-c")
         .arg(format!("ulimit -S -n {open_files} && exec \"$0\" \"$@\""))
         .arg(env!("CARGO_BIN_EXE_leyline"));
-    start(cmd, h.r.path(), &h.store(), args, &[])
+    start(cmd, h.r.path(), &h.store(), args, &[], Stderr::Read)
 }
 
 /// Starts `cmd` with `-C <dir> --store <store> city --watch <args>` and the environment
-/// [`watch_env`] gives, and reads the address it prints.
+/// [`watch_env`] gives, and reads the address it prints; its stderr as `stderr` says.
 fn start(
     mut cmd: Command,
     dir: &Path,
     store: &Path,
     args: &[&str],
     env: &[(&str, OsString)],
+    stderr: Stderr,
 ) -> Watching {
     let home = tempfile::tempdir().unwrap();
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
@@ -115,23 +139,29 @@ fn start(
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
     let stdout = BufReader::new(child.stdout.take().unwrap());
-    let mut stderr = child.stderr.take().unwrap();
-    let stderr = std::thread::spawn(move || {
-        let mut text = String::new();
-        stderr.read_to_string(&mut text).unwrap();
-        text
-    });
+    let mut pipe = child.stderr.take().unwrap();
+    let (reader, closed) = if stderr == Stderr::Read {
+        let reader = std::thread::spawn(move || {
+            let mut text = String::new();
+            pipe.read_to_string(&mut text).unwrap();
+            text
+        });
+        (Some(reader), None)
+    } else {
+        (None, Some(pipe))
+    };
     let mut watching = Watching {
         address: String::new(),
         port: 0,
         token: String::new(),
         child: Some(child),
         stdout_kept: stdout,
-        stderr: Some(stderr),
+        stderr: reader,
         _home: home,
     };
     let mut line = String::new();
     watching.stdout_kept.read_line(&mut line).unwrap();
+    drop(closed);
     if !line.ends_with('\n') {
         let (code, stderr) = watching.end();
         panic!("no address: stdout {line:?}, exit {code}, stderr {stderr}");
@@ -284,22 +314,43 @@ impl Watching {
     /// Sends the interrupt, and gives the exit code and stderr once the command has
     /// ended; fails after 30 seconds.
     #[cfg(unix)]
-    pub fn interrupt(mut self) -> (i32, String) {
+    pub fn interrupt(self) -> (i32, String) {
+        self.signal("INT")
+    }
+
+    /// Sends `SIGTERM`, and gives the exit code and stderr once the command has ended;
+    /// fails after 30 seconds.
+    #[cfg(unix)]
+    pub fn terminate(self) -> (i32, String) {
+        self.signal("TERM")
+    }
+
+    /// Sends the signal `name` (`INT`, `TERM`), and gives the exit code (-1 when the
+    /// signal killed it) and stderr once the command has ended; fails after 30 seconds.
+    #[cfg(unix)]
+    fn signal(mut self, name: &str) -> (i32, String) {
         let pid = self.child.as_ref().unwrap().id().to_string();
-        let sent = Command::new("kill").args(["-INT", &pid]).status().unwrap();
-        assert!(sent.success(), "kill -INT {pid}");
+        let sent = Command::new("kill")
+            .args([&format!("-{name}"), &pid])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill -{name} {pid}");
         let start = Instant::now();
         let child = self.child.as_mut().unwrap();
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 let code = status.code().unwrap_or(-1);
-                let stderr = self.stderr.take().unwrap().join().unwrap();
+                let stderr = self
+                    .stderr
+                    .take()
+                    .map(|s| s.join().unwrap())
+                    .unwrap_or_default();
                 self.child = None;
                 return (code, stderr);
             }
             assert!(
                 start.elapsed() < PATIENCE,
-                "the command did not end within 30 s of the interrupt"
+                "the command did not end within 30 s of SIG{name}"
             );
             std::thread::sleep(PAUSE);
         }
@@ -336,6 +387,16 @@ impl Watching {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream.write_all(text.as_bytes()).unwrap();
         stream
+    }
+
+    /// `text` written as it is on a fresh connection, and the response read to its end:
+    /// for a request that [`Watching::get`] cannot write, one without `Host`, say.
+    pub fn raw(&self, text: &str) -> Reply {
+        let mut stream = self.open(text);
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).unwrap();
+        parse(&bytes)
     }
 
     /// Kills the process: its exit code (-1 when killed) and stderr.
@@ -449,6 +510,11 @@ impl Interrupting {
     /// As [`Watching::interrupt`]: the exit code and stderr once the command has ended.
     pub fn interrupt(mut self) -> (i32, String) {
         self.0.take().expect("the command is watched").interrupt()
+    }
+
+    /// As [`Watching::terminate`]: the exit code and stderr once the command has ended.
+    pub fn terminate(mut self) -> (i32, String) {
+        self.0.take().expect("the command is watched").terminate()
     }
 }
 

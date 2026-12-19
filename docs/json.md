@@ -1840,11 +1840,14 @@ after it: the address to open, `http://127.0.0.1:PORT/?t=TOKEN`. `TOKEN` is 32 l
 hexadecimal digits from the system's randomness, made for this run. Stderr has the
 engine's message for each answer that could not be made, the line `leyline: cannot watch
 PATH: REASON` once, for the first watch that could not be made, and with `--deps` the
-indexer's two lines (below); nothing else, unless the command itself fails. The lines the
-other commands write as they work (`indexed history: ...`, `working folder: ...`, `running
-... on ...`) are not written. The command writes no page and no description: nothing is
-written in the working folder, unless `--store` puts the store there, and the only files
-written are the store's and, with `--deps`, the dependency half's, as for `city`.
+indexer's two lines (below); nothing else, unless the command itself fails or ends on its
+own (below). A failure inside the engine that is caught, said as `leyline: the engine
+panicked: ...`, also leaves Rust's own panic line there, before that message. The lines
+the other commands write as they work (`indexed history: ...`, `working folder: ...`,
+`running ... on ...`) are not written. The command writes no page and no description:
+nothing is written in the working folder, unless `--store` puts the store there, and the
+only files written are the store's and, with `--deps`, the dependency half's, as for
+`city`.
 
 What counts as a change is what a watch of these places hears: the directories the last
 reading of the folder looked in, each without its subdirectories (those the engine's walk
@@ -1870,27 +1873,35 @@ folder gives no answer of its own. What the dependency half makes for a tree is 
 either: a reading passes over an entry of that directory with such a name that is not in
 the base.
 
-Where the system's backend keeps few places apart (FSEvents, on macOS), the working tree
-is watched once with its subdirectories and an event counts only when a watch of the
-places above would have heard it; elsewhere each of those directories is watched on its
-own. A directory that cannot be watched because the system's limit on watches is reached
-is not watched, and neither are the directories asked for after it in the same request;
-they are not asked for again during the run, and a change in them is not heard, while the
-command goes on. The first watch that cannot be made, for that reason or another, is said
-on stderr; a directory that is gone is passed over without a word. Where directories are
-watched one by one through kqueue (some BSDs; not Linux, macOS or Windows), an edit in
-place to a file that is already there is not heard: a file saved by writing another and
-renaming it over the first is.
+Where the system's backend watches a tree natively (FSEvents, on macOS; and the backend of
+Windows, under which a directory cannot be renamed while a directory under it holds a
+watch of its own), the working tree is watched once with its subdirectories and an event
+counts only when a watch of the places above would have heard it; elsewhere each of those
+directories is watched on its own. When the system's limit on watches refuses a directory
+that a good reading looked in, a change there could not be heard, and the command ends:
+it stops as at an interrupt (below), so that the streams end and the page says `no longer
+following: the command has stopped`, writes `leyline: cannot watch the working folder: the
+system's limit on watches was reached with N directories watched`, `N` the directories it
+then watches, and exits with code 1. A refusal of the watch of the whole working tree
+after a reading that failed does not end it: the state, `failed`, already says the page
+is not current; the next good reading that meets the limit ends it. The first watch that
+cannot be made for another reason, or for the limit when the command starts or after a
+reading that failed, is said on stderr, and the command goes on; a directory that is gone
+is passed over without a word. Where directories are watched one by one through kqueue
+(some BSDs; not Linux, macOS or Windows), an edit in place to a file that is already
+there is not heard: a file saved by writing another and renaming it over the first is.
 
 The first answer is begun at once. After that, an answer is made only when something that
 counts is heard, after a reading has looked in a directory that was not watched, or, with
 `--deps`, when the reach comes in or fails for HEAD's commit; never on a timer. After a
 change the command waits until nothing more that counts has been heard for a quiet time of
-200 milliseconds, then reads the repository and the folder afresh, opens the store afresh,
-and makes one answer. What is heard while an answer is made asks for exactly one more,
-made when that one is done, of the folder as it then stands: answers never pile up behind
-a burst of saves. When the reading's HEAD, the folder's changes, the files held and
-broken, the files not read (with why), the files cleared and the bytes of the engine's
+200 milliseconds, or until 2 seconds have passed since the first thing heard, whichever
+comes first, so that a file written without pause (a log, a database beside the code) does
+not hold an answer back; then it reads the repository and the folder afresh, opens the
+store afresh, and makes one answer. What is heard while an answer is made asks for exactly
+one more, made when that one is done, of the folder as it then stands: answers never pile
+up behind a burst of saves. When the reading's HEAD, the folder's changes, the files held
+and broken, the files not read (with why), the files cleared and the bytes of the engine's
 ignore file are those of the last answer made, and that answer was made without the reach
 and no answer has failed since, no answer is made, and the current one stays. An answer
 whose bytes are those of the current one is that answer still: it keeps its number and its
@@ -1905,7 +1916,11 @@ request without `Origin` passes this check); a method that is not `GET`, 405; a 
 query that is missing or is not the token, 403; a path that is none of the four below,
 404. A refusal has an empty body. Every response carries `Cache-Control: no-store`,
 `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`, and none carries a
-header that lets another origin read it.
+header that lets another origin read it. The page, and no other response, also carries
+`Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src
+'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action
+'none'`: it runs only its own script and style, connects only to its own origin, and may
+not be framed.
 
 - `GET /?t=TOKEN`: 200, `text/html; charset=utf-8`: the live page (below).
 - `GET /answer?t=TOKEN`: 200, `application/json`: the current answer, the bytes that
@@ -1943,7 +1958,10 @@ The message is one line of JSON with these keys, in this order:
 When an answer cannot be made (a file over its budget, the code over `--code-limit`, the
 store busy too long), the command goes on: the current answer, if there is one, stays, the
 message says `failed` with the engine's message, and the next change is tried as any
-other. A failure is not said while the command is stopping.
+other. A failure is not said while the command is stopping. When the folder can no longer
+be followed (the watch of the working folder has ended, or the engine failed outside an
+answer), the command ends as at the system's limit on watches (above), with the line
+`leyline: no longer following: REASON` and exit code 1.
 
 The page served at `/` is the page `city` writes with no description in it and one more
 piece of script, which only the server adds. It opens the stream (`events`), and fetches
@@ -1968,7 +1986,9 @@ could not be had: ` and the `reason`.
 The page never says it is current when it is not: while the last message names an answer
 the page does not hold, a state of `following` or `working` is said as `a newer answer is
 being worked out` (as `working out the first answer` while it holds none), and the reach's
-line is left as it was. After a fetch that fails, the page keeps what it shows, goes on
+line is left as it was. One case remains: a command that is suspended (stopped by the
+shell, not ended) sends nothing, and the page goes on showing its last state until the
+command goes on. After a fetch that fails, the page keeps what it shows, goes on
 saying that a newer answer is being worked out, and fetches again only at a later message.
 A browser opens about six connections to one host at a time, and each open tab holds one
 for its stream: with many tabs open on the same address a tab's fetch can wait, so keep to
@@ -1993,9 +2013,10 @@ stderr: `indexer started: INDEXER on COMMIT` when it starts and `indexer ended: 
 COMMIT` when it has ended, `INDEXER` the indexer's name and `COMMIT` the first 12
 hexadecimal digits of the commit.
 
-On the first interrupt the command stops a run of the indexer, if one runs, lets the
-answer being made finish, and ends with exit code 0, nothing more written on stdout. A
-second interrupt ends it at once with exit code 130.
+On the first interrupt (`SIGINT`), and likewise on `SIGTERM` or `SIGHUP` (a terminal
+closed), the command stops a run of the indexer, if one runs, lets the answer being made
+finish, and ends with exit code 0, nothing more written on stdout. A second of these
+signals ends it at once with exit code 130.
 
 ## `leyline rename TARGET NEW [--dry-run] --json`
 

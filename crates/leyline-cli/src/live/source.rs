@@ -1,7 +1,19 @@
 //! Where the working folder's text comes from, and what says it may have changed: the
 //! disk, watched where the engine looks and nowhere else.
+//!
+//! What [`Disk`] keeps of its watches, and when each changes:
+//!
+//! | Field     | What it holds                                         | When it changes |
+//! |-----------|-------------------------------------------------------|-----------------|
+//! | `whole`   | the root, when the tree is watched once, whole        | never, once made |
+//! | `kept`    | the places watched whatever the walk finds            | never, once made |
+//! | `watched` | the walked directories with a watch of their own      | at each good reading; emptied when a directory goes, events are lost, or the wide watch ends |
+//! | `wide`    | whether the root is watched with its subdirectories   | set by a reading that failed; cleared by the next good one |
+//! | `pending` | whether a directory newly watched may hold a change no event will say | set by a reading that watched one; cleared by the next wait |
+//! | `lost`    | why the disk can no longer follow the folder          | set once, when the system's limit refuses a walked directory |
 
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -13,6 +25,7 @@ use notify::{
 };
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
+use super::bell::LOOK;
 use crate::{Env, Failure, render, resolved};
 
 /// Where the working folder's text comes from, and what says it may have changed.
@@ -24,13 +37,17 @@ pub(crate) trait Source {
         base: &CommitId,
         options: &Options,
     ) -> Result<Folder, sorcerer_leyline_history::Error>;
-    /// Waits until something may have changed and `quiet` has then passed with
-    /// nothing more; false when `stop` was set first.
-    fn changed(&mut self, quiet: Duration, stop: &AtomicBool) -> bool;
+    /// Waits until something may have changed and then `quiet` has passed with nothing
+    /// more, or `ceiling` since the first thing heard, whichever comes first: `Ok(true)`.
+    /// `Ok(false)` when `rung`, the bell's ring, was set first. Why this source can no
+    /// longer follow the folder, as a message without `leyline: `, when it cannot.
+    fn changed(
+        &mut self,
+        quiet: Duration,
+        ceiling: Duration,
+        rung: &AtomicBool,
+    ) -> Result<bool, String>;
 }
-
-/// How often a wait looks whether it was asked to stop.
-const LOOK: Duration = Duration::from_millis(100);
 
 /// The suffixes of the files SQLite keeps beside a database.
 const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
@@ -42,8 +59,8 @@ const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 /// `packed-refs`, the engine's ignore file, and everything under the shared `refs`.
 ///
 /// How it is heard depends on notify's backend, read at run time. Where the backend
-/// keeps few places apart (FSEvents), the working tree is watched once with its
-/// subdirectories, and an event counts only when [`Places`] says such a watch would have
+/// watches a tree natively (FSEvents, Windows'), the working tree is watched once with
+/// its subdirectories, and an event counts only when [`Places`] says such a watch would have
 /// heard it. Elsewhere each of those directories is watched on its own. On both, an event
 /// counts only by [`Places`], and then not when it is the engine's own doing.
 pub(crate) struct Disk {
@@ -58,9 +75,6 @@ pub(crate) struct Disk {
     /// The walked directories that have a watch of their own, when the tree is not
     /// watched whole.
     watched: BTreeSet<PathBuf>,
-    /// The directories that could not be watched for the system's limit on watches:
-    /// not asked for again.
-    refused: BTreeSet<PathBuf>,
     /// Whether the tree, not watched whole, is watched with its subdirectories while no
     /// reading has a walk to watch: after a reading that failed.
     wide: bool,
@@ -71,6 +85,9 @@ pub(crate) struct Disk {
     pending: bool,
     /// Whether a watch that failed has been said, which is said once.
     said: bool,
+    /// Why the disk can no longer follow the folder: the system's limit on watches
+    /// refused a directory a good reading walked.
+    lost: Option<String>,
 }
 
 /// The places whose changes count, and what a watch of them would hear.
@@ -169,10 +186,19 @@ pub(crate) enum Hearing {
 }
 
 impl Hearing {
-    /// The way notify's backend, read at run time, is heard best: whole where it keeps
-    /// few places apart (FSEvents), apart elsewhere.
+    /// The way notify's backend, read at run time, is heard best.
     fn of_backend() -> Hearing {
-        if RecommendedWatcher::kind() == WatcherKind::Fsevent {
+        Hearing::of_kind(RecommendedWatcher::kind())
+    }
+
+    /// The way the backend `kind` is heard best: whole where it watches a tree natively
+    /// (FSEvents, and Windows' backend, under which a watched directory cannot be renamed
+    /// while a directory under it holds a watch of its own); apart elsewhere.
+    fn of_kind(kind: WatcherKind) -> Hearing {
+        if matches!(
+            kind,
+            WatcherKind::Fsevent | WatcherKind::ReadDirectoryChangesWatcher
+        ) {
             Hearing::Whole
         } else {
             Hearing::Apart
@@ -189,10 +215,31 @@ struct Failed {
     limit: BTreeSet<PathBuf>,
 }
 
+impl Failed {
+    /// Takes the watches among `ops` as not made, refused for the limit when `limit`;
+    /// the rest of `ops` stays.
+    fn unmade(&mut self, ops: &mut Vec<PathOp>, limit: bool) {
+        for op in ops.extract_if(.., |op| matches!(op, PathOp::Watch(..))) {
+            if limit {
+                self.limit.insert(op.as_path().to_path_buf());
+            }
+            self.all.insert(op.into_path());
+        }
+    }
+}
+
+/// Whether a refusal for the system's limit on watches is said on stderr as another
+/// failure is, or left for the end of the command to say.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Limit {
+    Said,
+    Ends,
+}
+
 impl Disk {
     /// Watches the places that count whatever the walk finds, for the repository and the
     /// store of `env`, and the engine's ignore file, `ignore_file`: the working tree once
-    /// with its subdirectories where notify's backend is FSEvents.
+    /// with its subdirectories where notify's backend watches a tree natively.
     pub(crate) fn new(env: &Env, ignore_file: Option<&Path>) -> Result<Disk, Failure> {
         Disk::hearing(env, ignore_file, Hearing::of_backend())
     }
@@ -249,21 +296,22 @@ impl Disk {
             places,
             kept: ops.iter().map(|op| op.as_path().to_path_buf()).collect(),
             watched: BTreeSet::new(),
-            refused: BTreeSet::new(),
             wide: false,
             own: Own::of(env),
             pending: false,
             said: false,
+            lost: None,
         };
-        disk.apply(ops);
+        disk.apply(ops, Limit::Said);
         Ok(disk)
     }
 
     /// Applies `ops` in order, going on past one that fails: the paths of the watches
     /// that could not be made. A directory that is gone is passed over; another failure
-    /// is said once on stderr, and after the system's limit on watches is reached no
-    /// more watches are asked for.
-    fn apply(&mut self, mut ops: Vec<PathOp>) -> Failed {
+    /// is said once on stderr, but a refusal for the system's limit on watches only as
+    /// `limit` says; after that limit is reached no more watches are asked for. A failure
+    /// that names no watch leaves the watches not yet applied unmade.
+    fn apply(&mut self, mut ops: Vec<PathOp>, limit_is: Limit) -> Failed {
         let mut failed = Failed::default();
         while !ops.is_empty() {
             let Err(e) = self.watcher.update_paths(std::mem::take(&mut ops)) else {
@@ -271,12 +319,13 @@ impl Disk {
             };
             ops = e.remaining;
             let limit = matches!(e.source.kind, notify::ErrorKind::MaxFilesWatch);
+            let said = !limit || limit_is == Limit::Said;
             match e.origin {
                 // A watch that is gone needs no unwatching.
                 Some(op) if !matches!(op, PathOp::Watch(..)) => {}
                 Some(op) => {
                     let path = op.into_path();
-                    if path.exists() {
+                    if path.exists() && said {
                         self.say(&path, &e.source);
                     }
                     if limit {
@@ -285,26 +334,28 @@ impl Disk {
                     failed.all.insert(path);
                 }
                 None => {
-                    self.say(Path::new("the working folder"), &e.source);
+                    if said {
+                        self.say(Path::new("the working folder"), &e.source);
+                    }
+                    failed.unmade(&mut ops, limit);
                     break;
                 }
             }
             if limit {
-                for op in ops.extract_if(.., |op| matches!(op, PathOp::Watch(..))) {
-                    failed.limit.insert(op.as_path().to_path_buf());
-                    failed.all.insert(op.into_path());
-                }
+                failed.unmade(&mut ops, true);
             }
         }
         failed
     }
 
-    /// Says, once in a run, that a watch could not be made.
+    /// Says, once in a run, that a watch could not be made. A stderr that is closed is
+    /// no reason to stop following.
     fn say(&mut self, path: &Path, error: &notify::Error) {
         if !self.said {
             self.said = true;
             let shown = render::clean(&path.display().to_string());
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr(),
                 "leyline: cannot watch {shown}: {}",
                 render::clean(&error.to_string())
             );
@@ -332,7 +383,7 @@ impl Disk {
                 // Back to the root alone: what its wide watch covered is watched anew.
                 self.wide = false;
                 self.watched.clear();
-                self.apply(vec![PathOp::watch_non_recursive(root)]);
+                self.apply(vec![PathOp::watch_non_recursive(root)], Limit::Said);
             }
             self.watch_apart(&wanted);
         }
@@ -347,22 +398,16 @@ impl Disk {
         self.places.open = Some(root.to_path_buf());
         if self.whole.is_none() && !self.wide {
             self.wide = true;
-            self.apply(vec![PathOp::watch_recursive(root)]);
+            self.apply(vec![PathOp::watch_recursive(root)], Limit::Said);
         }
     }
 
     /// Watches each of `wanted` without its subdirectories, and no longer the directories
-    /// watched so that are not among them. A directory refused for the system's limit is
-    /// not asked for again. Something may have changed unheard in a directory newly
-    /// watched, between the walk and the watch: the next wait does not wait for an event.
+    /// watched so that are not among them.
     fn watch_apart(&mut self, wanted: &BTreeSet<PathBuf>) {
         let wanted: BTreeSet<PathBuf> = wanted.difference(&self.kept).cloned().collect();
         let gone: Vec<PathBuf> = self.watched.difference(&wanted).cloned().collect();
-        let new: Vec<PathBuf> = wanted
-            .difference(&self.watched)
-            .filter(|dir| !self.refused.contains(*dir))
-            .cloned()
-            .collect();
+        let new: Vec<PathBuf> = wanted.difference(&self.watched).cloned().collect();
         if gone.is_empty() && new.is_empty() {
             return;
         }
@@ -371,14 +416,25 @@ impl Disk {
             .map(PathOp::unwatch)
             .chain(new.iter().map(PathOp::watch_non_recursive))
             .collect();
-        let failed = self.apply(ops);
+        let failed = self.apply(ops, Limit::Ends);
+        self.took(wanted, &new, &failed);
+    }
+
+    /// Takes what came of watching `new`, among `wanted`, apart: those whose watch was
+    /// made are watched. Something may have changed unheard in a directory newly
+    /// watched, between the walk and the watch: the next wait does not wait for an
+    /// event. A directory refused for the system's limit on watches cannot be followed:
+    /// the disk can no longer follow the folder.
+    fn took(&mut self, wanted: BTreeSet<PathBuf>, new: &[PathBuf], failed: &Failed) {
         self.pending |= new.iter().any(|dir| !failed.all.contains(dir));
-        self.refused.extend(failed.limit);
-        self.watched = wanted
-            .difference(&failed.all)
-            .filter(|dir| !self.refused.contains(*dir))
-            .cloned()
-            .collect();
+        self.watched = wanted.difference(&failed.all).cloned().collect();
+        if !failed.limit.is_empty() && self.lost.is_none() {
+            let watching = self.kept.len() + self.watched.len();
+            self.lost = Some(format!(
+                "cannot watch the working folder: the system's limit on watches was \
+                 reached with {watching} directories watched"
+            ));
+        }
     }
 
     /// Forgets the watches notify no longer has: those of directories removed, whose
@@ -410,7 +466,7 @@ impl Disk {
             self.watched.remove(dir);
         }
         if moved && !ended.is_empty() {
-            self.apply(ended.iter().map(PathOp::unwatch).collect());
+            self.apply(ended.iter().map(PathOp::unwatch).collect(), Limit::Said);
         }
     }
 
@@ -466,31 +522,38 @@ impl Source for Disk {
         read
     }
 
-    fn changed(&mut self, quiet: Duration, stop: &AtomicBool) -> bool {
+    fn changed(
+        &mut self,
+        quiet: Duration,
+        ceiling: Duration,
+        rung: &AtomicBool,
+    ) -> Result<bool, String> {
+        if let Some(lost) = &self.lost {
+            return Err(lost.clone());
+        }
+        let ended = || "no longer following: the watch of the working folder ended".to_string();
         // What was heard while the last answer was made is still in the channel.
         let mut heard = std::mem::take(&mut self.pending);
         while !heard {
-            if stop.load(Ordering::SeqCst) {
-                return false;
+            if rung.load(Ordering::SeqCst) {
+                return Ok(false);
             }
-            match self.hear(LOOK) {
-                Some(counts) => heard = counts,
-                None => return false,
-            }
+            heard = self.hear(LOOK).ok_or_else(ended)?;
         }
-        let mut last = Instant::now();
+        let first = Instant::now();
+        let mut last = first;
         loop {
-            if stop.load(Ordering::SeqCst) {
-                return false;
+            if rung.load(Ordering::SeqCst) {
+                return Ok(false);
             }
-            let left = quiet.saturating_sub(last.elapsed());
+            let left = quiet
+                .saturating_sub(last.elapsed())
+                .min(ceiling.saturating_sub(first.elapsed()));
             if left.is_zero() {
-                return true;
+                return Ok(true);
             }
-            match self.hear(left.min(LOOK)) {
-                Some(true) => last = Instant::now(),
-                Some(false) => {}
-                None => return false,
+            if self.hear(left.min(LOOK)).ok_or_else(ended)? {
+                last = Instant::now();
             }
         }
     }
@@ -498,7 +561,10 @@ impl Source for Disk {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use clap::Parser;
@@ -506,7 +572,7 @@ mod tests {
 
     use notify::Watcher;
 
-    use super::{Disk, Hearing, LOOK, Own, Places, Source};
+    use super::{Disk, Failed, Hearing, LOOK, Own, Places, Source};
     use crate::{Cli, Env};
 
     /// A repository whose files are `files`, committed, and its environment, with a
@@ -650,21 +716,103 @@ mod tests {
     }
 
     #[test]
-    fn apart_a_directory_refused_for_the_limit_is_not_asked_for_again() {
+    fn apart_a_directory_refused_for_the_limit_ends_the_following() {
         let (_r, _store, env) = repository(&[("src/a.py", SOURCE), ("lib/b.py", SOURCE)]);
         let mut disk = disk(&env, Hearing::Apart);
         read(&mut disk, &env);
         settle(&mut disk);
-        // As if the system's limit had refused `lib`.
-        let lib = env.repo.work_dir().unwrap().join("lib");
-        disk.watched.remove(&lib);
-        disk.refused.insert(lib.clone());
-        read(&mut disk, &env);
         assert!(
-            !disk.pending,
-            "a reading that watched nothing new asks for another"
+            disk.changed(Duration::ZERO, Duration::ZERO, &AtomicBool::new(true))
+                .is_ok()
         );
+        // As if the system's limit had refused `lib` when a reading asked for it.
+        let lib = env.repo.work_dir().unwrap().join("lib");
+        let wanted = disk.watched.clone();
+        let refused: BTreeSet<PathBuf> = [lib.clone()].into();
+        let failed = Failed {
+            all: refused.clone(),
+            limit: refused,
+        };
+        disk.took(wanted, std::slice::from_ref(&lib), &failed);
         assert!(!disk.watched.contains(&lib));
+        let watched = disk.kept.len() + disk.watched.len();
+        let lost = disk
+            .changed(Duration::ZERO, Duration::ZERO, &AtomicBool::new(true))
+            .expect_err("the following ends");
+        assert_eq!(
+            lost,
+            format!(
+                "cannot watch the working folder: the system's limit on watches was reached \
+                 with {watched} directories watched"
+            )
+        );
+    }
+
+    /// A directory refused for another reason than the limit, or one that is gone, does
+    /// not end the following.
+    #[test]
+    fn apart_a_directory_refused_for_another_reason_does_not_end_the_following() {
+        let (_r, _store, env) = repository(&[("src/a.py", SOURCE), ("lib/b.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::Apart);
+        read(&mut disk, &env);
+        let lib = env.repo.work_dir().unwrap().join("lib");
+        let wanted = disk.watched.clone();
+        let failed = Failed {
+            all: [lib.clone()].into(),
+            limit: BTreeSet::new(),
+        };
+        disk.took(wanted, &[lib], &failed);
+        let stop = AtomicBool::new(true);
+        assert_eq!(
+            disk.changed(Duration::ZERO, Duration::ZERO, &stop),
+            Ok(false)
+        );
+    }
+
+    /// A change heard without pause: the wait ends at the ceiling, not after the quiet
+    /// time. Fed by the test, no watch of the disk; with a quiet time of an hour the wait
+    /// could end no other way. Should it not end, the test stops it after 30 seconds and
+    /// fails.
+    #[test]
+    fn the_wait_ends_at_the_ceiling_whatever_the_quiet_time() {
+        let (_r, _store, env) = repository(&[("src/a.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::of_backend());
+        let (tx, heard) = std::sync::mpsc::channel();
+        disk.heard = heard;
+        let root = env.repo.work_dir().unwrap();
+        let change = notify::Event::new(notify::EventKind::Any).add_path(root.join("noise.log"));
+        tx.send(Ok(change)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (done, ended) = std::sync::mpsc::channel::<()>();
+        let watchdog = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                if ended.recv_timeout(Duration::from_secs(30)).is_err() {
+                    stop.store(true, Ordering::SeqCst);
+                }
+            })
+        };
+        let changed = disk.changed(Duration::from_secs(3600), Duration::ZERO, &stop);
+        drop(done);
+        watchdog.join().unwrap();
+        assert_eq!(changed, Ok(true), "the wait did not end at the ceiling");
+        drop(tx);
+    }
+
+    /// The backends that watch a tree natively are heard whole; every other apart.
+    #[test]
+    fn each_backend_is_heard_as_it_watches() {
+        use notify::WatcherKind;
+        for (kind, hearing) in [
+            (WatcherKind::Fsevent, Hearing::Whole),
+            (WatcherKind::ReadDirectoryChangesWatcher, Hearing::Whole),
+            (WatcherKind::Inotify, Hearing::Apart),
+            (WatcherKind::Kqueue, Hearing::Apart),
+            (WatcherKind::PollWatcher, Hearing::Apart),
+            (WatcherKind::NullWatcher, Hearing::Apart),
+        ] {
+            assert_eq!(Hearing::of_kind(kind), hearing, "{kind:?}");
+        }
     }
 
     #[test]

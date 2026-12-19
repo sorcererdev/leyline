@@ -3,6 +3,7 @@
 //! between HEAD and the working folder.
 
 mod answer;
+mod bell;
 mod board;
 mod follow;
 mod reach;
@@ -10,6 +11,7 @@ mod serve;
 mod source;
 
 use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -17,9 +19,9 @@ use crate::deps::DepsArgs;
 use crate::{Cli, Env, Failure, engine_ignore_file};
 
 use answer::Asked;
+use bell::Bell;
 use board::Board;
-use follow::Bell;
-use source::Disk;
+use source::Source;
 
 /// What the command line asks of `city --watch`.
 pub struct Wanted<'a> {
@@ -41,7 +43,8 @@ const TOKEN_BYTES: usize = 16;
 /// the folder or to HEAD, and serves the current one until interrupted. With `--deps`
 /// the indexer runs on a thread of its own, and the answers carry the reach once it is
 /// in for HEAD's commit. The empty string when the command is stopped, once the answer
-/// in the making is done and a run of the indexer is stopped.
+/// in the making is done and a run of the indexer is stopped. When the folder can no
+/// longer be followed, the command stops as it does then, and fails saying why.
 pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     // What can never be answered fails before anything is printed.
     let env = Env::new(cli)?;
@@ -51,7 +54,7 @@ pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
         code_limit: wanted.code_limit,
         ignore_file: engine_ignore_file(&env.repo, cli.ignore_file.as_deref()),
     };
-    let source = Disk::new(&env, asked.ignore_file.as_deref())?;
+    let source = source::Disk::new(&env, asked.ignore_file.as_deref())?;
     drop(env);
     let token = token()?;
     let (server, port) = serve::bind(wanted.port)?;
@@ -67,18 +70,28 @@ pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
         .deps
         .is_some()
         .then(|| reach_on_a_thread(cli, asked.clone(), &board, &bell));
-    let following = follow_on_a_thread(cli, without_runs(asked), source, &board, &bell);
+    let following = follow_on_a_thread(
+        cli,
+        without_runs(asked),
+        source,
+        (&board, &bell),
+        Arc::clone(&server),
+    );
     let guard = Arc::new(serve::Guard { port, token });
     let served = serve::serve(&server, &guard, &board, bell.stopped());
     // The server failed: the threads are stopped all the same.
     bell.stop();
     sorcerer_leyline_deps::stop_runs();
-    // A panic of a thread was its own; the command stops all the same.
-    let _ = following.join();
+    // A panic outside an answer was the thread's own; the command stops all the same.
+    let ended = following.join().ok().flatten();
     if let Some(reaching) = reaching {
         let _ = reaching.join();
     }
-    served.map(|()| String::new())
+    served?;
+    match ended {
+        Some(why) => Err(Failure::error(why)),
+        None => Ok(String::new()),
+    }
 }
 
 /// What the answering thread asks: as `asked`, but it never runs the indexer. It asks
@@ -97,8 +110,9 @@ fn token() -> Result<String, Failure> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// On the first interrupt a run of the indexer is stopped, the threads are told to end
-/// and the server stops waiting for requests; on a second the process ends at once.
+/// On the first interrupt, `SIGTERM` or `SIGHUP`, a run of the indexer is stopped, the
+/// threads are told to end and the server stops waiting for requests; on a second the
+/// process ends at once.
 fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), Failure> {
     ctrlc::set_handler(move || {
         if bell.stop() {
@@ -111,17 +125,44 @@ fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), F
 }
 
 /// Makes the answers on a thread of its own, which owns what it needs, until the bell
-/// says the command stops.
+/// says the command stops. When the thread ends otherwise, because `source` can no
+/// longer follow the folder or by a panic outside an answer, it stops the command as an
+/// interrupt does: the bell, a run of the indexer, the server's wait for requests; and
+/// gives why, as a message without `leyline: `.
 fn follow_on_a_thread(
     cli: &Cli,
     asked: Asked,
-    mut source: Disk,
-    board: &Arc<Board>,
-    bell: &Arc<Bell>,
-) -> JoinHandle<()> {
+    mut source: impl Source + Send + 'static,
+    (board, bell): (&Arc<Board>, &Arc<Bell>),
+    server: Arc<tiny_http::Server>,
+) -> JoinHandle<Option<String>> {
     let cli = cli.clone();
     let (board, bell) = (Arc::clone(board), Arc::clone(bell));
-    std::thread::spawn(move || follow::follow(&cli, &asked, &board, &mut source, &bell))
+    std::thread::spawn(move || {
+        let followed = catch_unwind(AssertUnwindSafe(|| {
+            follow::follow(&cli, &asked, &board, &mut source, &bell)
+        }));
+        // Stopping already: the end is the stop's.
+        if bell.stop() {
+            return None;
+        }
+        sorcerer_leyline_deps::stop_runs();
+        server.unblock();
+        Some(why_ended(followed))
+    })
+}
+
+/// Why the answering thread ended while the command was not stopping, from what `follow`
+/// gave or the panic it raised: a message without `leyline: `.
+fn why_ended(followed: std::thread::Result<Result<(), String>>) -> String {
+    match followed {
+        Ok(Err(why)) => why,
+        Ok(Ok(())) => "no longer following: the answers ended".to_string(),
+        Err(payload) => format!(
+            "no longer following: the engine panicked: {}",
+            follow::panic_text(payload.as_ref())
+        ),
+    }
 }
 
 /// Has the indexer run on a thread of its own, which owns what it needs, until the bell
@@ -135,4 +176,27 @@ fn reach_on_a_thread(
     let cli = cli.clone();
     let (board, bell) = (Arc::clone(board), Arc::clone(bell));
     std::thread::spawn(move || reach::reach(&cli, &asked, &board, &bell))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::why_ended;
+
+    /// The ending's own effects (the bell, a run of the indexer stopped, the server's
+    /// wait) are not run here: stopping the runs holds for the whole process, and other
+    /// tests of this binary run stand-in indexers.
+    #[test]
+    fn why_the_answers_ended_is_said() {
+        let lost = "cannot watch the working folder: the limit".to_string();
+        assert_eq!(why_ended(Ok(Err(lost.clone()))), lost);
+        let panicked = std::panic::catch_unwind(|| -> Result<(), String> { panic!("in a wait") });
+        assert_eq!(
+            why_ended(panicked),
+            "no longer following: the engine panicked: in a wait"
+        );
+        assert_eq!(
+            why_ended(Ok(Ok(()))),
+            "no longer following: the answers ended"
+        );
+    }
 }

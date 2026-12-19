@@ -30,7 +30,7 @@ serde_json = "1"
 unicode-ident = "1"
 # `city --watch`: the server on the loopback address, the interrupt, the token.
 tiny_http = "0.12"
-ctrlc = "3.5"
+ctrlc = { version = "3.5", features = ["termination"] }
 getrandom = "0.4"
 # `city --watch`: what says the folder or HEAD may have changed.
 notify = "9.0"

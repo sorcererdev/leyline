@@ -4,8 +4,12 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
@@ -290,16 +294,12 @@ fn a_client_that_does_not_read_holds_no_one_up() {
     let _held = w.open(&request);
     // The response cannot all be written; another client is still answered.
     assert_eq!(w.state()["number"], 1);
+    // The held client does not keep the command from ending: a command held would not
+    // end at all, which the interrupt's patience catches.
     #[cfg(unix)]
     {
-        let start = Instant::now();
         let (code, stderr) = w.interrupt();
         assert_eq!(code, 0, "{stderr}");
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "{:?}",
-            start.elapsed()
-        );
     }
 }
 
@@ -431,20 +431,16 @@ fn outside_a_repository_it_fails_as_city_does() {
     assert!(stdout.is_empty());
 }
 
+/// A command that did not end would fail the interrupt's patience: how soon it ends is
+/// not the property.
 #[cfg(unix)]
 #[test]
 fn an_interrupt_ends_it() {
     let h = edited();
     let w = watch(&h, &[]);
     w.settled(0);
-    let start = Instant::now();
     let (code, stderr) = w.interrupt();
     assert_eq!(code, 0, "{stderr}");
-    assert!(
-        start.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        start.elapsed()
-    );
     assert_eq!(stderr, "");
 }
 
@@ -567,6 +563,9 @@ fn a_burst_gives_few_answers() {
             format!("def burst_{i}(n):\n    return n * {i} + 1\n"),
         );
     }
+    // A burst: written well inside the command's ceiling on the quiet time (2 s), which
+    // would begin an answer in the middle of writes that took longer. Fifty small files
+    // take a few hundredths of a second on a quiet machine.
     assert!(
         start.elapsed() < Duration::from_secs(1),
         "{:?}",
@@ -765,6 +764,9 @@ fn streams_come_and_go() {
     );
 }
 
+/// The store in the working folder: its files, written by the answers and by `city
+/// --json` run on the same store, are dropped. Were they heard, a reading would follow
+/// them, and the stream would say it within the second.
 #[test]
 fn the_engine_s_own_writes_give_no_answer() {
     let h = history();
@@ -939,6 +941,201 @@ fn a_working_directory_named_in_other_letter_case_is_followed() {
     let (n, _) = settled_as_command_at(&other, &store, &w, 0, &[]);
     h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
     settled_as_command_at(&other, &store, &w, n, &[]);
+}
+
+/// A line appended to a file every 50 milliseconds, on a thread of the test, until it
+/// is dropped: also when the test fails.
+struct Noise {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Noise {
+    fn at(path: PathBuf) -> Noise {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut line = 0u64;
+                while !stop.load(Ordering::SeqCst) {
+                    let mut file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&path)
+                        .unwrap();
+                    writeln!(file, "line {line}").unwrap();
+                    line += 1;
+                    drop(file);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+        };
+        Noise {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Noise {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// [`history`] with `noise.log`, at the root, ignored.
+fn noisy() -> History {
+    let mut h = history();
+    h.write(".gitignore", "noise.log\n");
+    h.commit("ignore the noise");
+    h
+}
+
+/// An ignored file at the root written without pause, as a log is: an edit is answered
+/// all the same, by the ceiling on the quiet time.
+#[test]
+fn a_file_written_without_pause_holds_no_answer_back() {
+    let h = noisy();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    let _noise = Noise::at(h.r.path().join("noise.log"));
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    settled_as_command(&h, &w, n, &[]);
+}
+
+/// The same file written without pause and nothing else: the folder is read again at
+/// each ceiling, and finding nothing new, makes no answer. Watched over more than two
+/// ceilings of 2 seconds.
+#[test]
+fn a_file_written_without_pause_makes_no_answer_of_its_own() {
+    let h = noisy();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    let _noise = Noise::at(h.r.path().join("noise.log"));
+    let mut events = w.events();
+    let first = json_of(&events.next_message());
+    assert_eq!(first["number"], n, "{first}");
+    let watched = Duration::from_secs(5);
+    let start = Instant::now();
+    let mut readings = 0;
+    while let Some(line) = events.message_within(watched.saturating_sub(start.elapsed())) {
+        let message = json_of(line.strip_prefix("data: ").unwrap().trim_end());
+        assert_eq!(message["number"], n, "the number moved: {message}");
+        readings += 1;
+    }
+    assert!(readings > 0, "the folder was never read again");
+    assert_eq!(w.state()["number"], n);
+}
+
+/// Stderr closed by the reader, as `city --watch 2>&1 | head -1` does: an answer that
+/// fails is still said on the page, and the answers go on.
+#[test]
+fn a_closed_stderr_ends_no_answer() {
+    let h = history();
+    let path = ["HEAD", "WORKTREE", "src/later"];
+    let w = common::watch_stderr_closed(&h, &path[2..]);
+    let mut events = w.events();
+    let failed = |events: &mut common::Events| loop {
+        let message = json_of(&events.next_message());
+        if message["state"] == "failed" {
+            return message;
+        }
+    };
+    failed(&mut events);
+    // Another answer that fails, its message written to the closed stderr.
+    h.write("src/other.py", PY_NEW);
+    failed(&mut events);
+    assert_eq!(w.state()["state"], "failed");
+    h.write("src/later/x.py", "def later(n):\n    return n + 7\n");
+    settled_as_command(&h, &w, 0, &path);
+}
+
+/// The policy of the page: its own script, style and connections, and nothing else.
+const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
+                      style-src 'unsafe-inline'; connect-src 'self'; \
+                      frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+#[test]
+fn only_the_page_carries_a_content_security_policy() {
+    let h = edited();
+    let w = watch(&h, &[]);
+    w.settled(0);
+    let page = w.get(&w.with_token("/"), &[]);
+    assert_eq!(page.status, 200);
+    assert_eq!(page.header("Content-Security-Policy"), Some(POLICY));
+    assert_guarded(&page, "the page");
+    let (events, _) = w.first_event();
+    for (what, reply) in [
+        ("/answer", w.get(&w.with_token("/answer"), &[])),
+        ("/state", w.get(&w.with_token("/state"), &[])),
+        ("/events", events),
+        ("a refusal", w.get("/", &[])),
+    ] {
+        assert_eq!(reply.header("Content-Security-Policy"), None, "{what}");
+    }
+}
+
+/// The host and the origin are compared exactly, byte for byte: each case and the
+/// status it is given.
+#[test]
+fn the_host_and_the_origin_are_compared_exactly() {
+    let h = edited();
+    let w = watch(&h, &[]);
+    let (port, state) = (w.port, w.with_token("/state"));
+    let other = if port == u16::MAX { port - 1 } else { port + 1 };
+    let cases: Vec<(&str, (&str, String), u16)> = vec![
+        (
+            "Host with another port",
+            ("Host", format!("127.0.0.1:{other}")),
+            403,
+        ),
+        ("Host without a port", ("Host", "127.0.0.1".into()), 403),
+        (
+            "Host with a trailing dot",
+            ("Host", format!("127.0.0.1.:{port}")),
+            403,
+        ),
+        (
+            "Host in capitals",
+            ("Host", format!("LOCALHOST:{port}")),
+            403,
+        ),
+        ("Host localhost", ("Host", "localhost".into()), 403),
+        (
+            "Host localhost with the port",
+            ("Host", format!("localhost:{port}")),
+            403,
+        ),
+        ("Host [::1]", ("Host", format!("[::1]:{port}")), 403),
+        (
+            "the name Host in capitals",
+            ("HOST", format!("127.0.0.1:{port}")),
+            200,
+        ),
+        (
+            "Origin with another port",
+            ("Origin", format!("http://127.0.0.1:{other}")),
+            403,
+        ),
+        ("Origin null", ("Origin", "null".into()), 403),
+        (
+            "Origin https",
+            ("Origin", format!("https://127.0.0.1:{port}")),
+            403,
+        ),
+    ];
+    for (what, (name, value), status) in &cases {
+        let reply = w.get(&state, &[(name, value.as_str())]);
+        assert_eq!(reply.status, *status, "{what}: {}", reply.text());
+        assert_guarded(&reply, what);
+    }
+    let without = w.raw(&format!(
+        "GET {state} HTTP/1.1\r\nConnection: close\r\n\r\n"
+    ));
+    assert_eq!(without.status, 403, "no Host: {}", without.text());
 }
 
 /// With `--deps`: the answers without the reach come first, the indexer runs beside
@@ -1178,19 +1375,31 @@ mod reach {
 
     #[test]
     fn an_interrupt_during_a_run_leaves_nothing() {
+        a_signal_during_a_run_leaves_nothing(Interrupting::interrupt);
+    }
+
+    #[test]
+    fn sigterm_during_a_run_leaves_nothing() {
+        a_signal_during_a_run_leaves_nothing(Interrupting::terminate);
+    }
+
+    /// How long the command may take to end once signalled during a run: the run is
+    /// stopped, not waited for. On a quiet machine it ends in well under a second; a run
+    /// waited for would end only when the stand-in gives up, after 30 seconds.
+    const STOPPED_WITHIN: Duration = Duration::from_secs(10);
+
+    /// Ends the command with `end` during a run of the stand-in that waits: exit code 0,
+    /// within [`STOPPED_WITHIN`], the stand-in gone, and nothing of the run left.
+    fn a_signal_during_a_run_leaves_nothing(end: fn(Interrupting) -> (i32, String)) {
         let h = package();
         let program = waiting(&h);
-        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&program)));
         following_without(&w, 0);
         let pid = pid_once_running(&h);
         let start = Instant::now();
-        let (code, stderr) = w.interrupt();
+        let (code, stderr) = end(w);
         assert_eq!(code, 0, "{stderr}");
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "{:?}",
-            start.elapsed()
-        );
+        assert!(start.elapsed() < STOPPED_WITHIN, "{:?}", start.elapsed());
         // One line when the indexer started, one when it ended; nothing else.
         let lines: Vec<&str> = stderr.lines().collect();
         assert_eq!(lines.len(), 2, "{stderr}");

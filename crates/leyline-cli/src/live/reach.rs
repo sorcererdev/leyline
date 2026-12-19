@@ -11,13 +11,11 @@ use std::time::Duration;
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
 use super::answer::Asked;
+use super::bell::{Bell, LOOK};
 use super::board::Board;
-use super::follow::{self, Bell};
+use super::follow;
 use super::source::Source;
 use crate::Cli;
-
-/// How often the wait for an answer to follow looks whether the command stops.
-const LOOK: Duration = Duration::from_millis(100);
 
 /// The folder read from the disk, unwatched: the answering thread watches.
 struct Unwatched;
@@ -32,8 +30,8 @@ impl Source for Unwatched {
         Folder::read(repo, base, options)
     }
 
-    fn changed(&mut self, _: Duration, _: &AtomicBool) -> bool {
-        false
+    fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, String> {
+        Ok(false)
     }
 }
 

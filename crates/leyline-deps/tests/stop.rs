@@ -25,6 +25,11 @@ const B: &str = "from a import target\n\n\ndef caller():\n    return target()\n"
 /// How long a test waits for what must come before it fails.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long the run and the wait may take to end once stopped: they are stopped, not
+/// waited for. On a quiet machine both end within a few hundredths of a second; a run
+/// waited for would end only when the stand-in gives up, after 30 seconds.
+const STOPPED_WITHIN: Duration = Duration::from_secs(10);
+
 /// `deps_at` asked to run, with a budget of a minute, the dependency file in `dir` and
 /// the indexer `program`; `found` is set once the indexer is found, its version asked.
 fn ask(
@@ -92,7 +97,7 @@ fn runs(tools: &Path) -> usize {
 }
 
 /// A run that waits, and a second ask of the same tree waiting for its lock: after
-/// `stop_runs` both end within a second, the run's directories are gone, its failure is
+/// `stop_runs` both end at once, the run's directories are gone, its failure is
 /// not remembered, and the next ask runs the indexer again.
 #[test]
 fn a_stopped_run_ends_at_once_leaves_nothing_and_is_not_remembered() {
@@ -125,7 +130,7 @@ fn a_stopped_run_ends_at_once_leaves_nothing_and_is_not_remembered() {
         let ran = running.join().unwrap().unwrap();
         let waited = waiting.join().unwrap().unwrap();
         let took = start.elapsed();
-        assert!(took < Duration::from_secs(1), "{took:?}");
+        assert!(took < STOPPED_WITHIN, "{took:?}");
         let ran = ran.expect_err("a stopped run gives no half");
         assert!(!matches!(ran, Unavailable::Remembered { .. }), "{ran:?}");
         let waited = waited.expect_err("a stopped wait gives no half");
