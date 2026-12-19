@@ -146,6 +146,41 @@ two depart from the design's own words and are put to the owner with the plan.
     base, is not read; and the file of an indexer's errors there is not heard as a
     change.
 
+After the whole-branch review (19 December 2026) the controller ruled these, and the
+fix wave built them:
+
+15. **The wait for quiet has a ceiling.** The wait of call 9 ends when 200 milliseconds
+    have passed with nothing more heard, or 2 seconds have passed since the first thing
+    heard since the last reading, whichever is first. A file written without pause in a
+    watched directory would otherwise hold every answer back while the page says it
+    follows the folder. Cost: while such writing goes on the folder is read every 2
+    seconds, and a burst longer than that gives more than one answer.
+16. **The system's limit of watches ends the command.** This replaces what call 5 said
+    of a refused watch. When the limit refuses a directory that a good reading looked
+    in, the command ends with one line on stderr and exit code 1, and the page says the
+    command has stopped: going on half-blind breaks the first and third lines of the
+    design's "must not happen". The wide watch after a failed reading does not end it
+    (the state `failed` already says the page is not current). Cost: near its limit a
+    machine cannot run the command on a large repository until the limit is raised.
+17. **The answering thread cannot end unnoticed.** When it ends or unwinds and the
+    command was not asked to stop, the command stops with one line on stderr and exit
+    code 1. No write to stderr on the answering or the reach thread may fail the thread:
+    their errors are ignored (a closed pipe).
+18. **`SIGTERM` and `SIGHUP` end the command as the interrupt does** (`ctrlc`'s
+    `termination` feature; no new package). This adds to call 8. A hangup therefore
+    ends it under `nohup` too.
+19. **The backend of Windows takes the whole-tree path of call 5,** like FSEvents: one
+    watch per directory there keeps a directory from being renamed. Nothing on Windows
+    is tested either way until part 2.
+20. **`GET /` carries a Content-Security-Policy:** `default-src 'none'; script-src
+    'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors
+    'none'; base-uri 'none'; form-action 'none'`. The three headers of Task 1 are on
+    every response as before; the written `city.html` carries no policy.
+
+Task 1's and Task 3's text below give `answer::make` a `with_reach: bool`. As built it
+takes the source of the reading, the last mark and a check of HEAD's commit (calls 6 and
+14 and Task 3's review changed it); the code and `docs/json.md` are the record.
+
 ## Review Focus
 
 1. A save made the way editors make it, by writing a temporary file and renaming it

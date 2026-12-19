@@ -1842,7 +1842,9 @@ engine's message for each answer that could not be made, the line `leyline: cann
 PATH: REASON` once, for the first watch that could not be made, and with `--deps` the
 indexer's two lines (below); nothing else, unless the command itself fails or ends on its
 own (below). A failure inside the engine that is caught, said as `leyline: the engine
-panicked: ...`, also leaves Rust's own panic line there, before that message. The lines
+panicked: ...` when it happens while an answer is made (the command goes on) and as
+`leyline: no longer following: the engine panicked: ...` when it happens outside one (the
+command ends), also leaves Rust's own panic line there, before that message. The lines
 the other commands write as they work (`indexed history: ...`, `working folder: ...`,
 `running ... on ...`) are not written. The command writes no page and no description:
 nothing is written in the working folder, unless `--store` puts the store there, and the
@@ -1881,8 +1883,9 @@ directories is watched on its own. When the system's limit on watches refuses a 
 that a good reading looked in, a change there could not be heard, and the command ends:
 it stops as at an interrupt (below), so that the streams end and the page says `no longer
 following: the command has stopped`, writes `leyline: cannot watch the working folder: the
-system's limit on watches was reached with N directories watched`, `N` the directories it
-then watches, and exits with code 1. A refusal of the watch of the whole working tree
+system's limit on watches was reached with N directories watched`, `N` about the number of
+places it then watches, and exits with code 1. (Through kqueue the limit met is the
+system's limit on open files.) A refusal of the watch of the whole working tree
 after a reading that failed does not end it: the state, `failed`, already says the page
 is not current; the next good reading that meets the limit ends it. The first watch that
 cannot be made for another reason, or for the limit when the command starts or after a
@@ -1897,8 +1900,10 @@ counts is heard, after a reading has looked in a directory that was not watched,
 change the command waits until nothing more that counts has been heard for a quiet time of
 200 milliseconds, or until 2 seconds have passed since the first thing heard, whichever
 comes first, so that a file written without pause (a log, a database beside the code) does
-not hold an answer back; then it reads the repository and the folder afresh, opens the
-store afresh, and makes one answer. What is heard while an answer is made asks for exactly
+not hold an answer back: while such writing goes on the folder is read every 2 seconds or
+so, and the state is `working` for the length of each reading, though no answer is made
+when nothing that counts has changed. Then it reads the repository and the folder
+afresh, opens the store afresh, and makes one answer. What is heard while an answer is made asks for exactly
 one more, made when that one is done, of the folder as it then stands: answers never pile
 up behind a burst of saves. When the reading's HEAD, the folder's changes, the files held
 and broken, the files not read (with why), the files cleared and the bytes of the engine's
@@ -2016,7 +2021,8 @@ hexadecimal digits of the commit.
 On the first interrupt (`SIGINT`), and likewise on `SIGTERM` or `SIGHUP` (a terminal
 closed), the command stops a run of the indexer, if one runs, lets the answer being made
 finish, and ends with exit code 0, nothing more written on stdout. A second of these
-signals ends it at once with exit code 130.
+signals ends it at once with exit code 130, and so does the first when the command is
+already ending on its own. A hangup ends it also when it was started under `nohup`.
 
 ## `leyline rename TARGET NEW [--dry-run] --json`
 

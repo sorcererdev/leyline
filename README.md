@@ -547,7 +547,8 @@ city --json` would print then, and draws it in place, keeping what is chosen, an
 once the reader has moved or zoomed the view (until then each answer is fitted to the
 window). A line at its top says whether it is following the folder, working out a newer
 answer, or could not make the last one, and so never shows an answer as current when it is
-not. The command listens on the loopback address only, serves nothing without the token in
+not (a command that is suspended, not ended, says nothing: `docs/json.md` has that case).
+The command listens on the loopback address only, serves nothing without the token in
 the address, and writes no page and no description. With `--deps` the answers come without
 what the edits reach until the reach is in for HEAD's commit. `--port PORT` names the
 port. The page that `leyline city` writes to a file shows and does what it did: it still
