@@ -8,7 +8,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use notify::event::{AccessKind, MetadataKind, ModifyKind};
-use notify::{Config, Event, EventKind, EventKindMask, PathOp, RecommendedWatcher, Watcher};
+use notify::{
+    Config, Event, EventKind, EventKindMask, PathOp, RecommendedWatcher, Watcher, WatcherKind,
+};
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
 use crate::{Env, Failure, render};
@@ -33,18 +35,29 @@ const LOOK: Duration = Duration::from_millis(100);
 /// The suffixes of the files SQLite keeps beside a database.
 const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 
-/// The disk: the only source. It watches the directories the engine's last walk
-/// entered, each without its subdirectories, and, whatever the walk found: the root of
-/// the working tree, the engine's ignore file's directory, this worktree's git directory
-/// (its `HEAD`), the shared git directory (`packed-refs`), its `info` directory and
-/// everything under its `refs`.
+/// The disk: the only source. What counts is what a watch of these places would hear:
+/// the directories the engine's last walk entered, each without its subdirectories; and,
+/// whatever the walk found, the root of the working tree and the shared `info`
+/// directory, each without its subdirectories, this worktree's `HEAD`, the shared
+/// `packed-refs`, the engine's ignore file, and everything under the shared `refs`.
+///
+/// How it is heard depends on notify's backend, read at run time. Where the backend
+/// keeps few places apart (FSEvents), the working tree is watched once with its
+/// subdirectories, and an event counts only when [`Places`] says such a watch would have
+/// heard it. Elsewhere each of those directories is watched on its own. On both, an event
+/// counts only by [`Places`], and then not when it is the engine's own doing.
 pub(crate) struct Disk {
     watcher: RecommendedWatcher,
     heard: Receiver<notify::Result<Event>>,
-    /// The places watched whatever the walk found.
-    fixed: BTreeSet<PathBuf>,
-    /// The directories of the walk that are watched, the fixed places aside.
-    walked: BTreeSet<PathBuf>,
+    /// The root of the working tree when it is watched once with its subdirectories.
+    whole: Option<PathBuf>,
+    /// What a watch of the places would hear: the filter.
+    places: Places,
+    /// The places watched whatever the walk finds, which the walk's watches leave alone.
+    kept: BTreeSet<PathBuf>,
+    /// The walked directories that have a watch of their own, when the tree is not
+    /// watched whole.
+    watched: BTreeSet<PathBuf>,
     /// What is heard and dropped: the engine's own files and git's locks.
     own: Own,
     /// Something may have changed that no event will say: a directory newly watched may
@@ -52,6 +65,32 @@ pub(crate) struct Disk {
     pending: bool,
     /// Whether a watch that failed has been said, which is said once.
     said: bool,
+}
+
+/// The places whose changes count, and what a watch of them would hear.
+#[derive(Default)]
+struct Places {
+    /// Directories watched without their subdirectories whatever the walk found.
+    fixed: BTreeSet<PathBuf>,
+    /// The directories the last walk entered, watched without their subdirectories.
+    walked: BTreeSet<PathBuf>,
+    /// Single files.
+    files: BTreeSet<PathBuf>,
+    /// Places watched with everything under them.
+    trees: Vec<PathBuf>,
+}
+
+impl Places {
+    /// Whether a watch of these places would hear a change at `path`: a watched
+    /// directory itself or what is directly in it, a watched file, or anything under a
+    /// place watched with its subdirectories.
+    fn hears(&self, path: &Path) -> bool {
+        let dir = |p: &Path| self.fixed.contains(p) || self.walked.contains(p);
+        dir(path)
+            || path.parent().is_some_and(dir)
+            || self.files.contains(path)
+            || self.trees.iter().any(|tree| path.starts_with(tree))
+    }
 }
 
 /// The files the engine writes, and the git directories, whose locks are dropped.
@@ -123,38 +162,64 @@ fn idle(kind: &EventKind) -> bool {
 }
 
 impl Disk {
-    /// Watches the places watched whatever the walk finds, for the repository and the
-    /// store of `env`, and the directory of the engine's ignore file, `ignore_file`.
+    /// Watches the places that count whatever the walk finds, for the repository and the
+    /// store of `env`, and the engine's ignore file, `ignore_file`: the working tree once
+    /// with its subdirectories where notify's backend is FSEvents.
     pub(crate) fn new(env: &Env, ignore_file: Option<&Path>) -> Result<Disk, Failure> {
         let (tx, heard) = channel();
         let config = Config::default().with_event_kinds(EventKindMask::CORE);
         let watcher = RecommendedWatcher::new(tx, config)
             .map_err(|e| Failure::error(format!("cannot watch the working folder: {e}")))?;
+        let whole = RecommendedWatcher::kind() == WatcherKind::Fsevent;
         let repo = &env.repo;
         let (git_dir, common) = (repo.git_dir(), repo.common_dir());
+        let root = repo.work_dir();
+        let ignore_file = ignore_file.map(resolved);
+        let places = Places {
+            fixed: root.iter().cloned().chain([common.join("info")]).collect(),
+            walked: BTreeSet::new(),
+            files: [git_dir.join("HEAD"), common.join("packed-refs")]
+                .into_iter()
+                .chain(ignore_file.clone())
+                .collect(),
+            trees: vec![common.join("refs")],
+        };
+        // The directories of the single files are watched, so that a file replaced by
+        // another is still heard.
         let mut ops = vec![
             PathOp::watch_non_recursive(&git_dir),
             PathOp::watch_non_recursive(&common),
             PathOp::watch_recursive(common.join("refs")),
             PathOp::watch_non_recursive(common.join("info")),
         ];
-        ops.extend(repo.work_dir().map(PathOp::watch_non_recursive));
-        let ignore_dir = ignore_file
-            .and_then(Path::parent)
-            .and_then(|dir| dir.canonicalize().ok());
-        ops.extend(ignore_dir.map(PathOp::watch_non_recursive));
+        ops.extend(
+            ignore_file
+                .as_deref()
+                .and_then(Path::parent)
+                .filter(|dir| dir.is_dir())
+                .map(PathOp::watch_non_recursive),
+        );
+        let whole = root.filter(|_| whole);
+        match &whole {
+            // A place in the tree is heard through the tree's watch.
+            Some(root) => {
+                ops.retain(|op| !op.as_path().starts_with(root));
+                ops.insert(0, PathOp::watch_recursive(root));
+            }
+            None => ops.extend(repo.work_dir().map(PathOp::watch_non_recursive)),
+        }
         let mut disk = Disk {
             watcher,
             heard,
-            fixed: BTreeSet::new(),
-            walked: BTreeSet::new(),
+            whole,
+            places,
+            kept: ops.iter().map(|op| op.as_path().to_path_buf()).collect(),
+            watched: BTreeSet::new(),
             own: Own::of(env),
             pending: false,
             said: false,
         };
-        let asked: BTreeSet<PathBuf> = ops.iter().map(|op| op.as_path().to_path_buf()).collect();
-        let failed = disk.apply(ops);
-        disk.fixed = asked.difference(&failed).cloned().collect();
+        disk.apply(ops);
         Ok(disk)
     }
 
@@ -206,10 +271,11 @@ impl Disk {
         }
     }
 
-    /// Watches the directories of a walk of the working tree at `root`, `walked` as
-    /// [`Folder::walked`] gives them, and no longer those of the walk before that it did
-    /// not enter.
-    fn watch_walked(&mut self, root: &Path, walked: &[String]) {
+    /// Takes the directories of a walk of the working tree at `root`, `walked` as
+    /// [`Folder::walked`] gives them, as those whose changes count. Unless the tree is
+    /// watched whole, watches them, and no longer those of the walk before that this walk
+    /// did not enter.
+    fn walked(&mut self, root: &Path, walked: &[String]) {
         let wanted: BTreeSet<PathBuf> = walked
             .iter()
             .map(|rel| {
@@ -219,10 +285,21 @@ impl Disk {
                     root.join(rel)
                 }
             })
-            .filter(|dir| !self.fixed.contains(dir))
+            .filter(|dir| !self.places.fixed.contains(dir))
             .collect();
-        let gone: Vec<PathBuf> = self.walked.difference(&wanted).cloned().collect();
-        let new: Vec<PathBuf> = wanted.difference(&self.walked).cloned().collect();
+        if self.whole.is_none() {
+            self.watch_apart(&wanted);
+        }
+        self.places.walked = wanted;
+    }
+
+    /// Watches each of `wanted` without its subdirectories, and no longer the directories
+    /// watched so that are not among them.
+    fn watch_apart(&mut self, wanted: &BTreeSet<PathBuf>) {
+        let wanted: BTreeSet<PathBuf> = wanted.difference(&self.kept).cloned().collect();
+        let wanted = &wanted;
+        let gone: Vec<PathBuf> = self.watched.difference(wanted).cloned().collect();
+        let new: Vec<PathBuf> = wanted.difference(&self.watched).cloned().collect();
         if gone.is_empty() && new.is_empty() {
             return;
         }
@@ -233,16 +310,23 @@ impl Disk {
             .collect();
         let failed = self.apply(ops);
         self.pending |= !new.is_empty();
-        self.walked = wanted.difference(&failed).cloned().collect();
+        self.watched = wanted.difference(&failed).cloned().collect();
     }
 
     /// Whether what was heard may be a change: an error of the watch, an event without
-    /// paths, or one with a path that is not the engine's own or a lock of git's.
+    /// paths, or one with a path that a watch of the places would hear and that is not
+    /// the engine's own or a lock of git's.
     fn counts(&self, heard: &notify::Result<Event>) -> bool {
         match heard {
             Err(_) => true,
             Ok(event) if idle(&event.kind) => false,
-            Ok(event) => event.paths.is_empty() || event.paths.iter().any(|p| !self.own.drops(p)),
+            Ok(event) => {
+                event.paths.is_empty()
+                    || event
+                        .paths
+                        .iter()
+                        .any(|p| self.places.hears(p) && !self.own.drops(p))
+            }
         }
     }
 
@@ -266,7 +350,7 @@ impl Source for Disk {
     ) -> Result<Folder, sorcerer_leyline_history::Error> {
         let folder = Folder::read(repo, base, options)?;
         if let Some(root) = repo.work_dir() {
-            self.watch_walked(&root, folder.walked());
+            self.walked(&root, folder.walked());
         }
         Ok(folder)
     }
@@ -303,9 +387,69 @@ impl Source for Disk {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
-    use super::Own;
+    use super::{Own, Places};
+
+    /// The places of a working tree at `/w` whose walk entered the root, `src` and
+    /// `src/deep`, and not `build`.
+    fn places() -> Places {
+        let set = |paths: &[&str]| paths.iter().map(PathBuf::from).collect();
+        Places {
+            fixed: set(&["/w", "/w/.git/info"]),
+            walked: set(&["/w/src", "/w/src/deep"]),
+            files: set(&["/w/.git/HEAD", "/w/.git/packed-refs"]),
+            trees: vec![PathBuf::from("/w/.git/refs")],
+        }
+    }
+
+    #[test]
+    fn a_file_directly_in_a_walked_directory_is_heard() {
+        let places = places();
+        for path in [
+            "/w/src/a.src",
+            "/w/src/deep/b.src",
+            "/w/top.src",
+            "/w/.git/info/exclude",
+        ] {
+            assert!(places.hears(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_new_directory_directly_in_a_walked_directory_is_heard() {
+        assert!(places().hears(Path::new("/w/src/fresh")));
+    }
+
+    #[test]
+    fn head_packed_refs_and_what_is_under_refs_are_heard() {
+        let places = places();
+        for path in [
+            "/w/.git/HEAD",
+            "/w/.git/packed-refs",
+            "/w/.git/refs/heads/main",
+            "/w/.git/refs/heads/topic/one",
+        ] {
+            assert!(places.hears(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn what_no_watch_of_the_places_would_hear_is_not() {
+        let places = places();
+        for path in [
+            // Two levels down in a directory the walk did not enter.
+            "/w/build/out/gen.src",
+            "/w/src/fresh/inner/c.src",
+            "/w/.git/objects/ab/cdef",
+            "/w/.git/index",
+            "/w/.git/ORIG_HEAD",
+            "/elsewhere/a.src",
+            "/",
+        ] {
+            assert!(!places.hears(Path::new(path)), "{path}");
+        }
+    }
 
     fn own() -> Own {
         Own {

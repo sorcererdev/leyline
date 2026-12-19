@@ -69,8 +69,36 @@ pub fn watch_env(h: &History, args: &[&str], env: &[(&str, OsString)]) -> Watchi
 /// [`watch_env`] gives, once it has printed its address: for a run in another worktree
 /// of the repository, or with the store elsewhere.
 pub fn watch_with(dir: &Path, store: &Path, args: &[&str], env: &[(&str, OsString)]) -> Watching {
+    start(
+        Command::new(env!("CARGO_BIN_EXE_leyline")),
+        dir,
+        store,
+        args,
+        env,
+    )
+}
+
+/// [`watch`] with the command's soft limit on open files set to `open_files` by the
+/// shell, which then becomes the command: the test's own limit is left as it is.
+#[cfg(unix)]
+pub fn watch_with_open_files(h: &History, args: &[&str], open_files: u32) -> Watching {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c")
+        .arg(format!("ulimit -S -n {open_files} && exec \"$0\" \"$@\""))
+        .arg(env!("CARGO_BIN_EXE_leyline"));
+    start(cmd, h.r.path(), &h.store(), args, &[])
+}
+
+/// Starts `cmd` with `-C <dir> --store <store> city --watch <args>` and the environment
+/// [`watch_env`] gives, and reads the address it prints.
+fn start(
+    mut cmd: Command,
+    dir: &Path,
+    store: &Path,
+    args: &[&str],
+    env: &[(&str, OsString)],
+) -> Watching {
     let home = tempfile::tempdir().unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", home.path());
     for (name, value) in env {

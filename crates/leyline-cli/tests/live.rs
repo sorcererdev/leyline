@@ -739,3 +739,27 @@ fn the_engine_s_own_writes_give_no_answer() {
     let (n, _) = settled_as_command_at(h.r.path(), &store, &w, 0, &[]);
     w.stays(n);
 }
+
+/// A soft limit of 256 open files, the usual one in a terminal, with sixty directories:
+/// more than the few places some backends can watch apart. Every directory is followed,
+/// and no watch fails.
+#[cfg(unix)]
+#[test]
+fn many_directories_are_followed_with_few_open_files() {
+    let mut h = History::new();
+    let body = |i: usize, k: usize| format!("def f{i}(a):\n    return a * {k} + {i}\n");
+    for i in 0..60 {
+        h.write(&format!("d{i:02}/m.py"), body(i, 2));
+    }
+    h.commit("sixty");
+    let w = common::watch_with_open_files(&h, &[], 256);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    // The last directory in the walk's order, then the first.
+    h.write("d59/m.py", body(59, 3));
+    let (n, _) = settled_as_command(&h, &w, n, &[]);
+    h.write("d00/m.py", body(0, 3));
+    settled_as_command(&h, &w, n, &[]);
+    let (code, stderr) = w.interrupt();
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stderr.contains("cannot watch"), "{stderr}");
+}
