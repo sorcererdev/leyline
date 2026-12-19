@@ -164,6 +164,11 @@ impl Watching {
         parse(&bytes)
     }
 
+    /// The process id of the command, while it runs.
+    pub fn pid(&self) -> u32 {
+        self.child.as_ref().expect("the command is running").id()
+    }
+
     /// The path with this run's token: `/answer` gives `/answer?t=TOKEN`.
     pub fn with_token(&self, path: &str) -> String {
         format!("{path}?t={}", self.token)

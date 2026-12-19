@@ -540,6 +540,19 @@ wrote /home/me/billing/.git/leyline/city/city.html
 wrote /home/me/billing/.git/leyline/city/city.json
 ```
 
+`leyline city --watch [PATH]` keeps running instead. It prints an address on this
+machine, `http://127.0.0.1:PORT/?t=TOKEN`, and the page opened there follows the working
+folder against HEAD: after each save, commit or checkout it is given the description
+`leyline city --json` would print then, and draws it in place, keeping its zoom and what
+is chosen. A line at its top says whether it is following the folder, working out a newer
+answer, or could not make the last one, and so never shows an answer as current when it
+is not. The command listens on the loopback address only, serves nothing without the
+token in the address, and writes no page and no description. With `--deps` the answers
+come without what the edits reach until the indexer has run for HEAD's commit. `--port
+PORT` names the port. The page that `leyline city` writes to a file shows and does what
+it did: it still needs no server and no network. `docs/json.md` says under "Watching"
+what is watched, when an answer is made, and what the server and the page say.
+
 `leyline rename TARGET NEW` renames a definition and every reference to it that
 `HEAD`'s index settled, or that the engine itself settled on it (a name brought by a
 star import, which the index says nothing of). **It writes in the working folder**, the

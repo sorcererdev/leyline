@@ -1385,7 +1385,7 @@ guesses` (`1 step is a guess`); then, each after `; ` when it applies, `K files 
 read` (`1 file not read`) and `the history is shallow`. An answer not complete with no
 step guessed starts with the first of these.
 
-## `leyline city [A B|WORKTREE [PATH]] [--deps] [--indexer-budget SECONDS] [--no-code | --code-limit BYTES] [--out DIR] [--json]`
+## `leyline city [A B|WORKTREE [PATH]] [--deps] [--indexer-budget SECONDS] [--no-code | --code-limit BYTES] [--out DIR] [--json] [--watch [PATH]] [--port PORT]`
 
 `city` draws what `changed` lists as a map, and writes two files: the page `city.html`,
 which opens in a browser, and its description `city.json`. It computes no change of its
@@ -1413,6 +1413,9 @@ either revision exits with code 2 and `leyline: no file read at A or B matches P
   anything is written, with `--json` too: exit code 1, `leyline: the code of this change
   is N bytes, over the limit of LIMIT: --code-limit BYTES allows more, --no-code leaves
   the code out`, `N` the bytes of the code and `LIMIT` the limit.
+- `--watch [PATH]`: the command keeps running, follows the working folder against HEAD
+  and serves the page on this machine, at the address it prints; `--port PORT` names the
+  port. See "Watching" below.
 
 Without `--json`, the command writes `city.html` and `city.json` in the directory `city`
 beside the store file (in an ordinary repository, `.git/leyline/city/`), or in `DIR` when
@@ -1809,6 +1812,178 @@ order, each one only when it applies. A count of 1 uses the wording in brackets.
    code was left out (--no-code).`
 
 A reason is written as it is. No note is written by the page.
+
+### Watching
+
+`leyline city --watch [PATH]` keeps running: it follows the working folder against HEAD
+and serves, on this machine, a page and the description that `leyline city --json` would
+print for the folder as it stands (`HEAD WORKTREE`, with `PATH` when one is given). It
+takes no revision: a lone argument after `--watch` is the `PATH`. Revisions, a `PATH` of
+its own, `--out` and `--json` are refused with `--watch`, and `--port` without it (exit
+code 2, as for any arguments that cannot be parsed). `--deps`, `--indexer-budget`,
+`--no-code` and `--code-limit` are as for `city`, and so are the options every command
+takes. A repository that cannot be opened, or an option refused, fails as `city` fails,
+before anything is printed on stdout; so does a port that cannot be listened on: exit code
+1, `leyline: cannot listen on 127.0.0.1:PORT: REASON`.
+
+- `--port PORT`: the port to listen on; a free one when it is not given. The command
+  listens on the loopback address `127.0.0.1` only; there is no option to listen
+  elsewhere.
+
+Stdout is one line, written and flushed before the first answer is begun, and nothing
+after it: the address to open, `http://127.0.0.1:PORT/?t=TOKEN`. `TOKEN` is 32 lowercase
+hexadecimal digits from the system's randomness, made for this run. Stderr has the
+engine's message for each answer that could not be made, the line `leyline: cannot watch
+PATH: REASON` once, for the first watch that could not be made, and with `--deps` the
+indexer's two lines (below); nothing else, unless the command itself fails. The lines the
+other commands write as they work (`indexed history: ...`, `working folder: ...`, `running
+... on ...`) are not written. The command writes no page and no description: nothing is
+written in the working folder, unless `--store` puts the store there, and the only files
+written are the store's and, with `--deps`, the dependency half's, as for `city`.
+
+What counts as a change is what a watch of these places hears: the directories the last
+reading of the folder looked in, each without its subdirectories (those the engine's walk
+entered, and those on the way to a file of HEAD that the reading read where the walk does
+not go, such as a file committed under an ignored directory); and, whatever the walk
+found, the root of the working tree and git's `info` directory, each without its
+subdirectories, this worktree's `HEAD`, the shared `packed-refs`, everything under the
+shared `refs`, and the engine's ignore file. So an edit to a file the engine reads, a file
+added or removed beside one, an edit to an ignore file, a commit and a checkout are each a
+change. Before the first reading, and after a reading that failed, every change under the
+working tree counts. When a reading looks in a directory that was not watched, the folder
+is read again without waiting for an event, since the directory may have changed between
+the walk and its watch.
+
+Not heard: a build that writes into an ignored directory that holds no committed file;
+staging (git's index is not watched); the reading of a file, or its time of access; the
+lock files git writes in its directories; git's global excludes file, which lies outside
+the repository. The engine's own files are not heard: the store and the files SQLite keeps
+beside it, the dependency file and those beside it, and what the dependency half makes for
+a tree in its directory (the export and scratch directories of an indexer run, the tree's
+lock and the file of its errors), so that a store kept in the working folder gives no
+answer of its own. What the dependency half makes for a tree is not read either: a reading
+passes over an entry of that directory with such a name that is not in the base.
+
+Where the system's backend keeps few places apart (FSEvents, on macOS), the working tree
+is watched once with its subdirectories and an event counts only when a watch of the
+places above would have heard it; elsewhere each of those directories is watched on its
+own. A directory that cannot be watched because the system's limit on watches is reached
+is not watched, and neither are the others asked for with it; they are not asked for again
+during the run, and a change in them is not heard, while the command goes on. The first
+watch that cannot be made, for that reason or another, is said on stderr; a directory that
+is gone is passed over without a word. Where directories are watched one by one through
+kqueue (some BSDs; not Linux, macOS or Windows), an edit in place to a file that is
+already there is not heard: a file saved by writing another and renaming it over the first
+is.
+
+The first answer is begun at once. After that, an answer is made only when something that
+counts is heard, never on a timer: the command waits until nothing more that counts has
+been heard for a quiet time of 200 milliseconds, then reads the repository and the folder
+afresh, opens the store afresh, and makes one answer. What is heard while an answer is
+made asks for exactly one more, made when that one is done, of the folder as it then
+stands: answers never pile up behind a burst of saves. When the reading's HEAD, the
+folder's changes, the files held and broken, the files not read (with why), the files
+cleared and the bytes of the engine's ignore file are those of the last answer made
+without the reach, no answer is made, and the current one stays. An answer whose bytes are
+those of the current one is that answer still: it keeps its number and its time. Measured
+on httpx in a release build, with a quiet time of 100, 200 and 400 milliseconds a save was
+answered in about 240, 340 and 550 milliseconds (the middle of ten saves), and fifty new
+files written by one loop, in about 4 milliseconds, gave one answer with each.
+
+The server answers each request on a thread of its own, so a client that reads slowly
+holds up no other. A request is refused, checked in this order: a `Host` that is not
+exactly `127.0.0.1:PORT`, 403; an `Origin` that is not `http://127.0.0.1:PORT`, 403 (a
+request without `Origin` passes this check); a method that is not `GET`, 405; a `t` in the
+query that is missing or is not the token, 403; a path that is none of the four below,
+404. A refusal has an empty body. Every response carries `Cache-Control: no-store`,
+`Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`, and none carries a
+header that lets another origin read it.
+
+- `GET /?t=TOKEN`: 200, `text/html; charset=utf-8`: the live page (below).
+- `GET /answer?t=TOKEN`: 200, `application/json`: the current answer, the bytes that
+  `leyline city --json` writes on stdout, with the header `Leyline-Answer: N`, `N` its
+  number. 404 with an empty body while no answer has been made.
+- `GET /state?t=TOKEN`: 200, `application/json`: the message (below) and a newline.
+- `GET /events?t=TOKEN`: 200, `text/event-stream`, `Connection: close`: `data: MESSAGE`
+  and an empty line, at once and again each time the message changes, each flushed. When
+  the message has not changed for 15 seconds a comment is written, a line holding a colon
+  and an empty line, so that the command learns when a client has gone; a client ignores
+  it. The stream ends when the client goes or the command stops.
+
+The message is one line of JSON with these keys, in this order:
+
+```json
+{"state":"first","number":null,"made":null,"reach":null,"reason":null,"error":null}
+```
+
+- `state`: `first` while the first answer is being worked out; `following` when the
+  current answer is the folder's; `working` while a newer answer is being worked out and
+  the current one is shown; `failed` when the last answer could not be made.
+- `number`: the current answer's, counted from 1; `null` while none has been made. It
+  stays that of the answer before when one fails.
+- `made`: when the current answer was made, in whole seconds since 1970; `null` while none
+  has been made.
+- `reach`: `null` without `--deps`. With it: `in` when the current answer was made with
+  the reach; `failed` when the reach could not be had for the commit the current answer
+  stands on; else `working`.
+- `reason`: for a reach that `failed`, the first line of the engine's message, without
+  `leyline: `; else `null`.
+- `error`: for a `state` of `failed`, the engine's message, as the command would print it;
+  else `null`.
+
+When an answer cannot be made (a file over its budget, the code over `--code-limit`, the
+store busy too long), the command goes on: the current answer, if there is one, stays, the
+message says `failed` with the engine's message, and the next change is tried as any
+other. A failure is not said while the command is stopping.
+
+The page served at `/` is the page `city` writes with no description in it and one more
+piece of script, which only the server adds. It opens the stream (`events`), and fetches
+the answer (`answer`) each time a message names a number it does not hold, one fetch at a
+time, and draws it in place of the one it holds, keeping its zoom (the first answer is
+fitted to the window) and what is chosen, by address. It asks only its own origin, by
+relative address, with its own query. A line at the top of its panel says the state, by
+these fixed labels:
+
+- `first`: `working out the first answer`;
+- `following`: `following the folder`;
+- `working`: `a newer answer is being worked out`;
+- `failed`: `the last answer could not be made: ` and the `error`;
+- when the stream fails: `no longer following: the command has stopped`. The browser opens
+  the stream again by itself, and its next message is said.
+
+With `--deps` a second line says the reach: `in`, `what the edits reach is shown`;
+`working`, `what the edits reach is being worked out`; `failed`, `what the edits reach
+could not be had: ` and the `reason`.
+
+The page never says it is current when it is not: while the last message names an answer
+the page does not hold, a state of `following` or `working` is said as `a newer answer is
+being worked out` (as `working out the first answer` while it holds none), and the reach's
+line is left as it was. After a fetch that fails, the page keeps what it shows, goes on
+saying that a newer answer is being worked out, and fetches again only at a later message.
+A browser opens about six connections to one host at a time, and each open tab holds one
+for its stream: with many tabs open on the same address a tab's fetch can wait, so keep to
+a few.
+
+The page `city` writes to a file still needs no server and no network: the live part is
+only in the page the server gives.
+
+With `--deps`, the thread that makes the answers never runs the indexer. After the first
+answer, another thread makes, for the commit the current answer stands on, an answer with
+the reach, which runs the indexer when nothing is stored for that commit's tree. Until
+that is in, the answers come without the reach, as `city` without `--deps` gives them,
+with `reach` `working`; they go on coming for each edit while the indexer runs. Once the
+reach is in for HEAD's commit, the answers carry it. Only that thread runs the indexer,
+and not again for a commit once the reach is in or has failed for it: an edit never runs
+it. A run is not cut short because HEAD moved; the run for the new commit follows it. When
+the reach cannot be had, `reach` is `failed` with the `reason`, the answers stay without
+it, and it is not tried again for that commit: it is tried at the next commit. Each run
+writes two lines on stderr: `indexer started: INDEXER on COMMIT` when it starts and
+`indexer ended: INDEXER on COMMIT` when it has ended, `INDEXER` the indexer's name and
+`COMMIT` the first 12 hexadecimal digits of the commit.
+
+On the first interrupt the command stops a run of the indexer, if one runs, lets the
+answer being made finish, and ends with exit code 0, nothing more written on stdout. A
+second interrupt ends it at once with exit code 130.
 
 ## `leyline rename TARGET NEW [--dry-run] --json`
 
