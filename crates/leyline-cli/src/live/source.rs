@@ -13,7 +13,7 @@ use notify::{
 };
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
-use crate::{Env, Failure, render};
+use crate::{Env, Failure, render, resolved};
 
 /// Where the working folder's text comes from, and what says it may have changed.
 pub(crate) trait Source {
@@ -111,22 +111,6 @@ struct Own {
     deps: PathBuf,
     deps_dir: PathBuf,
     git_dirs: Vec<PathBuf>,
-}
-
-/// `path` made absolute, with the links of the nearest of it and its ancestors that is
-/// there resolved, the rest as given: the path events will name it by, once what is
-/// missing is made.
-fn resolved(path: &Path) -> PathBuf {
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    for ancestor in absolute.ancestors() {
-        if let Ok(real) = ancestor.canonicalize() {
-            let rest = absolute
-                .strip_prefix(ancestor)
-                .expect("an ancestor of the path");
-            return real.join(rest);
-        }
-    }
-    absolute
 }
 
 impl Own {
@@ -834,6 +818,20 @@ mod tests {
             "/w/.git/HEAD",
             "/w/.git/index",
             "/w/.git/refs/heads/main",
+        ] {
+            assert!(!own.drops(&PathBuf::from(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_errors_file_of_a_tree_is_dropped_and_a_user_s_is_not() {
+        let own = own();
+        assert!(own.drops(&PathBuf::from(concat!("/w/data/errors-", tree!(), ".txt"))));
+        for path in [
+            "/w/data/errors-notes.txt",
+            concat!("/w/data/errors-", tree!()),
+            concat!("/w/data/errors-", tree!(), ".txt.old"),
+            concat!("/w/src/errors-", tree!(), ".txt"),
         ] {
             assert!(!own.drops(&PathBuf::from(path)), "{path}");
         }

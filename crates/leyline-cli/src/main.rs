@@ -462,6 +462,7 @@ fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<
     Ok(Options {
         ignore,
         file_budget_seconds,
+        engine_made: None,
     })
 }
 
@@ -515,12 +516,41 @@ fn store_path(cli: &Cli, repo: &Repo) -> PathBuf {
         .unwrap_or_else(|| repo.default_store_path())
 }
 
+/// `path` made absolute, with the links of the nearest of it and its ancestors that is
+/// there resolved, the rest as given: the path events will name it by, once what is
+/// missing is made.
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    for ancestor in absolute.ancestors() {
+        if let Ok(real) = ancestor.canonicalize() {
+            let rest = absolute
+                .strip_prefix(ancestor)
+                .expect("an ancestor of the path");
+            return real.join(rest);
+        }
+    }
+    absolute
+}
+
+/// What the dependency half makes for a tree in the directory of the dependency file
+/// beside `store_path`, for a reading of the working folder of `repo` to pass over
+/// (the plan's call 14): `None` when that directory is not inside the working tree.
+fn engine_made(repo: &Repo, store_path: &Path) -> Option<sorcerer_leyline_history::EngineMade> {
+    let dir = resolved(&deps_dir_of(store_path));
+    let root = repo.work_dir()?.canonicalize().ok()?;
+    dir.starts_with(&root).then_some((
+        dir,
+        sorcerer_leyline_deps::made_for_a_tree as fn(&str) -> bool,
+    ))
+}
+
 impl Env {
     fn new(cli: &Cli) -> Result<Env, Failure> {
         let start = start_dir(cli);
         let repo = Repo::discover(&start)?;
-        let options = options(&repo, cli.ignore_file.as_deref(), cli.file_budget)?;
+        let mut options = options(&repo, cli.ignore_file.as_deref(), cli.file_budget)?;
         let store_path = store_path(cli, &repo);
+        options.engine_made = engine_made(&repo, &store_path);
         Ok(Env {
             start,
             repo,
@@ -531,8 +561,15 @@ impl Env {
     }
 
     /// The commit a revision names. `WORKTREE` reads the folder on HEAD, once, and
-    /// attaches it to `self.repo`; the id returned is the folder's.
+    /// attaches it to `self.repo`; the id returned is the folder's. Once a folder is
+    /// attached, `HEAD` names the commit it was read on: one reading of HEAD decides
+    /// both, though HEAD moves meanwhile.
     pub fn resolve(&mut self, rev: &str) -> Result<CommitId, Failure> {
+        if rev == "HEAD"
+            && let Some(folder) = self.repo.folder()
+        {
+            return Ok(folder.base.clone());
+        }
         if rev != WORKTREE {
             return Ok(self.repo.resolve(rev)?);
         }
@@ -639,10 +676,15 @@ impl Env {
     /// The directory that holds the dependency file, where trees are exported for the
     /// indexer.
     pub fn deps_dir(&self) -> PathBuf {
-        match self.deps_path().parent() {
-            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-            _ => PathBuf::from("."),
-        }
+        deps_dir_of(&self.store_path)
+    }
+}
+
+/// The directory that holds the dependency file beside the store at `store_path`.
+fn deps_dir_of(store_path: &Path) -> PathBuf {
+    match SqliteDepsStore::path_beside(store_path).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
     }
 }
 

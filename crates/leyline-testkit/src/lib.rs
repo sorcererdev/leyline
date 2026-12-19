@@ -401,7 +401,9 @@ pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathB
 /// Writes, beside [`fake_indexer`], a stand-in at `DIR/waiting-indexer` that behaves as
 /// the fake indexer, except that, run in a tree, it first writes its process id to
 /// `DIR/pid` and waits, asking every 50 milliseconds, until `DIR/go` exists: a run that
-/// lasts until the test lets it end.
+/// lasts until the test lets it end. So that a test that fails leaves nothing running,
+/// it gives up and fails instead when `DIR` is gone, when the process that started it
+/// is gone, or after 600 asks (30 seconds).
 #[cfg(unix)]
 pub fn waiting_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
     let shown = dir.to_str().expect("a UTF-8 directory");
@@ -412,7 +414,12 @@ pub fn waiting_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::Pa
         &format!(
             "echo $$ > '{shown}/pid.part'\n\
              /bin/mv '{shown}/pid.part' '{shown}/pid'\n\
-             while [ ! -e '{shown}/go' ]; do /bin/sleep 0.05; done\n\
+             asks=0\n\
+             while [ ! -e '{shown}/go' ]; do\n\
+             \x20 if [ ! -d '{shown}' ] || ! kill -0 \"$PPID\" 2>/dev/null || [ \"$asks\" -ge 600 ]; then exit 1; fi\n\
+             \x20 /bin/sleep 0.05\n\
+             \x20 asks=$((asks + 1))\n\
+             done\n\
              copy_index \"$@\""
         ),
     )

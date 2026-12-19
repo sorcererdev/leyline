@@ -257,6 +257,18 @@ pub(crate) fn runs_stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
 }
 
+/// What a run gives that [`stop_runs`] ended, or kept from starting: a failure that is
+/// not remembered, as one a signal ended.
+pub(crate) fn stopped(config: &DepsConfig) -> RunFailure {
+    RunFailure {
+        signalled: true,
+        ..RunFailure::from(Unavailable::Failed {
+            indexer: config.indexer.clone(),
+            reason: STOPPED_REASON.to_string(),
+        })
+    }
+}
+
 /// Lets runs go on again after [`stop_runs`]: for a test of stopping, in a test binary of
 /// its own.
 #[cfg(feature = "testing")]

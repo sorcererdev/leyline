@@ -52,5 +52,6 @@ pub use setup::{SetupDone, SetupError, installed, setup};
 pub use through::{Affected, Cause, Through, through_dependency};
 pub use tree::{
     Ask, Edited, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, TreeDeps, TreePlaces, TreePositions,
-    deps_at, edited_tree, key_config, key_config_without, made_for_a_tree, places_at, positions_at,
+    deps_at, edited_tree, errors_file_name, key_config, key_config_without, made_for_a_tree,
+    places_at, positions_at,
 };

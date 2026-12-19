@@ -56,7 +56,8 @@ impl Bell {
 /// is kept by `source`, and a ring by the bell, so that exactly one more answer follows
 /// it. An answer is made with the reach exactly when the reach is in, on the board, for
 /// the commit HEAD names. An answer that cannot be made, the engine's panic included, is
-/// said on the board and on stderr, and the current answer stays.
+/// said on the board and on stderr, and the current answer stays; but not while the
+/// command is stopping.
 pub(crate) fn follow(
     cli: &Cli,
     asked: &Asked,
@@ -76,6 +77,9 @@ pub(crate) fn follow(
                 last = (!answer.with_reach).then_some(answer.mark);
             }
             Ok(None) => board.unchanged(),
+            // Stopping, a run of the indexer the answer needed was stopped: that is no
+            // failure to say.
+            Err(_) if bell.is_stopped() => {}
             Err(message) => {
                 last = None;
                 eprintln!("{message}");

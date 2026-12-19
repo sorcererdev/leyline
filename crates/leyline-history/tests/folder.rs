@@ -156,6 +156,37 @@ fn the_engine_ignore_set_applies() {
     assert!(read_with(&r, &head, &options).changes().is_empty());
 }
 
+/// The names the engine gives what it makes for a tree, in this test.
+fn made_by_the_engine(name: &str) -> bool {
+    name.starts_with("export-0")
+}
+
+#[test]
+fn what_the_engine_made_is_passed_over_unless_committed() {
+    isolate();
+    let r = TestRepo::new();
+    r.write("a.py", A);
+    r.write("data/export-0kept/k.py", "def k():\n    return 1\n");
+    let id = r.commit("one");
+    let head = Repo::discover(r.path()).unwrap().resolve(&id).unwrap();
+    r.write("data/export-0kept/k.py", "def k():\n    return 10\n");
+    r.write("data/export-0new/n.py", "def n():\n    return 2\n");
+    r.write("data/export-other/o.py", "def o():\n    return 3\n");
+    let data = r.path().join("data").canonicalize().unwrap();
+    let options = Options {
+        engine_made: Some((data, made_by_the_engine)),
+        ..Options::default()
+    };
+    let folder = read_with(&r, &head, &options);
+    let mut paths: Vec<String> = folder.changes().iter().map(|c| c.path.clone()).collect();
+    paths.sort();
+    assert_eq!(paths, ["data/export-0kept/k.py", "data/export-other/o.py"]);
+    assert!(!folder.walked().iter().any(|d| d.contains("export-0new")));
+    // Without it, everything is read.
+    let all = read_with(&r, &head, &Options::default());
+    assert_eq!(all.changes().len(), 3);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_is_not_followed() {

@@ -443,7 +443,7 @@ fn asked<T>(
             | Unavailable::CannotAnalyse { .. })
     );
     if args.errors_file && ran.get() && (left_out.get() || failed) {
-        let name = format!("errors-{}.txt", env.repo.tree_id(commit)?.to_hex());
+        let name = sorcerer_leyline_deps::errors_file_name(&env.repo.tree_id(commit)?);
         if env.deps_dir().join(&name).is_file() {
             eprintln!("The indexer's error output is in {name} beside the dependency file.");
         }

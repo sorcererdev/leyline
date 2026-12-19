@@ -1,13 +1,15 @@
 //! The working folder, read once: the language files that differ from a base commit.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sorcerer_leyline_lang::{Budget, for_path, parse_file};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::repo::{Skipped, from_gix, path_component};
-use crate::{BlobId, Change, CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo, git_err};
+use crate::{
+    BlobId, Change, CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo, TreeFile, git_err,
+};
 
 /// Why the folder did not read a language path, in the kinds a commit's listing has.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -68,6 +70,8 @@ impl Folder {
         // What the base has, by path: language files within the limit, not ignored, and
         // the language paths its listing skips, with why.
         let (listing, kinds) = repo.listing(base, &options.ignore)?;
+        let made = Unmade::of(&root, options, &listing.files);
+        let found = walk(&root, repo, &claimed, made)?;
         let mut old: BTreeMap<String, Option<BlobId>> = BTreeMap::new();
         for file in listing.files {
             if for_path(&file.path).is_some() {
@@ -82,8 +86,6 @@ impl Folder {
             .filter(|(path, _)| for_path(path).is_some())
             .collect();
 
-        let claimed = |path: &str| for_path(path).is_some();
-        let found = walk(&root, repo, &claimed)?;
         let mut candidates: BTreeSet<String> = old.keys().cloned().collect();
         // A path that is not UTF-8 is known by its lossy form, which cannot be looked
         // up: the walk finds it again if it is there.
@@ -320,6 +322,7 @@ pub fn inputs_changed(
     let hash_kind = repo.object_hash();
     let other = |path: &str| shown(path) && for_path(path).is_none();
     let (listing, kinds) = repo.listing(base, &options.ignore)?;
+    let unmade = Unmade::of(&root, options, &listing.files);
     let old: BTreeMap<String, BlobId> = listing
         .files
         .into_iter()
@@ -333,7 +336,7 @@ pub fn inputs_changed(
         .filter(|(path, kind)| *kind != Skipped::NonUtf8 && other(path))
         .map(|(path, _)| path)
         .collect();
-    let found = walk(&root, repo, &other)?;
+    let found = walk(&root, repo, &other, unmade)?;
     let on_disk = as_git_names(repo, found.paths, old.keys().chain(&skipped), &other);
     let candidates: BTreeSet<&String> = old.keys().chain(&skipped).chain(on_disk.keys()).collect();
     let mut out = Vec::new();
@@ -353,6 +356,11 @@ pub fn inputs_changed(
         }
     }
     Ok(out)
+}
+
+/// Whether a language claims `path`: a file a reading of the folder reads.
+fn claimed(path: &str) -> bool {
+    for_path(path).is_some()
 }
 
 /// The first bytes of BLAKE3 over a tag and `base`'s id, as many as an object id has.
@@ -488,13 +496,66 @@ struct Found {
     walked: Vec<String>,
 }
 
+/// What the engine made for a tree in its directory inside the working tree, which a
+/// walk passes over ([`Options::engine_made`]).
+struct Unmade {
+    /// The directory, as the walk names it: under the root it was given.
+    dir: PathBuf,
+    /// Which names of its entries the engine gives.
+    name: fn(&str) -> bool,
+    /// The names of its entries under which the base has a path: those are read.
+    committed: BTreeSet<String>,
+}
+
+impl Unmade {
+    /// What `options` says the engine makes, when its directory is in the working tree at
+    /// `root`; `base` are the base's files. `None` otherwise: nothing is
+    /// passed over.
+    fn of(root: &Path, options: &Options, base: &[TreeFile]) -> Option<Unmade> {
+        let (dir, name) = options.engine_made.as_ref()?;
+        let real_root = root.canonicalize().ok()?;
+        let rel = dir.strip_prefix(&real_root).ok()?;
+        let rel = rel.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+        let prefix = if rel.is_empty() {
+            String::new()
+        } else {
+            format!("{rel}/")
+        };
+        // The first part under the directory of each path of the base under it.
+        let committed = base
+            .iter()
+            .filter_map(|file| file.path.strip_prefix(&prefix))
+            .map(|rest| rest.split_once('/').map_or(rest, |(first, _)| first))
+            .map(str::to_string)
+            .collect();
+        Some(Unmade {
+            dir: root.join(rel),
+            name: *name,
+            committed,
+        })
+    }
+
+    /// Whether the walk passes over the entry at `path` named `name`.
+    fn skips(&self, path: &Path, name: &str) -> bool {
+        path.parent() == Some(self.dir.as_path())
+            && (self.name)(name)
+            && !self.committed.contains(name)
+    }
+}
+
 /// The files a walk of the folder of `repo` finds that git's ignore rules allow and
 /// whose names `keep` accepts, as they are or composed: the `.gitignore` files, the
 /// repository's `info/exclude`, and the excludes file of its configuration. Under
 /// `core.ignoreCase` a path the excludes file matches by letter case alone is left out
 /// too, even where a `.gitignore` would take it back. Links are not followed, `.git` and any
-/// directory holding a `.git` entry are skipped.
-fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, Error> {
+/// directory holding a `.git` entry are skipped, and so is what the engine made for a
+/// tree, `unmade`.
+fn walk(
+    root: &Path,
+    repo: &Repo,
+    keep: &dyn Fn(&str) -> bool,
+    unmade: Option<Unmade>,
+) -> Result<Found, Error> {
     let ignore_case = repo.config_flag("core.ignoreCase");
     let excludes = repo.excludes_file()?;
     let mut builder = ignore::WalkBuilder::new(root);
@@ -529,6 +590,14 @@ fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, 
     }
     let top = root.to_path_buf();
     builder.filter_entry(move |entry| {
+        if unmade.as_ref().is_some_and(|u| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| u.skips(entry.path(), name))
+        }) {
+            return false;
+        }
         let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
         if !is_dir {
             return true;

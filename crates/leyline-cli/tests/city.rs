@@ -116,6 +116,44 @@ fn the_description_says_what_was_given() {
     assert_eq!(at_folder["to"], "WORKTREE");
 }
 
+/// With the store in the working folder, what the engine makes there for a tree (an
+/// export, a scratch directory) is not read: not added, not among the files not read;
+/// a directory of the same look that the engine never names so is read.
+#[test]
+fn what_the_engine_made_for_a_tree_is_not_read() {
+    let h = history();
+    let store = h.r.path().join("data").join("s.db");
+    let tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    h.write(
+        &format!("data/export-{tree}/m.py"),
+        "def exported_copy():\n    return 1\n",
+    )
+    .write(
+        &format!("data/scratch-edited-{tree}/m.py"),
+        "def scratch_copy():\n    return 2\n",
+    )
+    .write("data/export-notes/m.py", "def kept_note():\n    return 3\n");
+    let out = run_in(&store, &h.r, &["city", "--json"], 0);
+    let city = json_of(&out.stdout);
+    let added: Vec<&str> = city["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["change"] == "added")
+        .map(|i| i["address"].as_str().unwrap())
+        .collect();
+    assert!(
+        added.contains(&"data/export-notes/m.py:kept_note"),
+        "{added:?}"
+    );
+    for said in [&out.stdout, &out.stderr] {
+        assert!(!said.contains(&format!("export-{tree}")), "{said}");
+        assert!(!said.contains("scratch-edited-"), "{said}");
+        assert!(!said.contains("exported_copy"), "{said}");
+        assert!(!said.contains("scratch_copy"), "{said}");
+    }
+}
+
 #[test]
 fn the_same_bytes_twice_and_with_one_thread() {
     let h = history();

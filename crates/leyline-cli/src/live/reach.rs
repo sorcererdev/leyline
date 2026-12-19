@@ -39,7 +39,8 @@ impl Source for Unwatched {
 
 /// Has the reach worked out, for each commit an answer stands on that the reach is
 /// neither in nor failed for, until `bell` says the command stops. A reach that failed
-/// is not tried again for the same commit: the engine remembers the failure. An answer
+/// is not tried again for the same commit: the board's `Failed` for that commit keeps
+/// [`Board::reach_wanted`] from giving it again. An answer
 /// with the reach that fails where one without it fails too says nothing of the reach
 /// (the code over its limit, say): the reach is then tried again after the next answer.
 pub(crate) fn reach(cli: &Cli, asked: &Asked, board: &Board, bell: &Bell) {

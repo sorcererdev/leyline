@@ -104,3 +104,36 @@ pub(crate) fn make(
         mark,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use sorcerer_leyline_history::Folder;
+    use sorcerer_leyline_testkit::TestRepo;
+
+    use crate::{Cli, Env};
+
+    /// One reading of HEAD decides the answer: once the folder read on it is attached,
+    /// `HEAD` names that commit, though a commit is made meanwhile.
+    #[test]
+    fn head_is_the_commit_the_attached_folder_was_read_on() {
+        let r = TestRepo::new();
+        r.write("a.txt", "a\n");
+        r.commit("one");
+        let store = tempfile::tempdir().unwrap();
+        let store = store.path().join("s.db");
+        let (dir, store) = (r.path().to_str().unwrap(), store.to_str().unwrap());
+        let cli = Cli::try_parse_from(["leyline", "-C", dir, "--store", store, "city"]).unwrap();
+        let Ok(mut env) = Env::new(&cli) else {
+            panic!("no environment")
+        };
+        env.quiet = true;
+        let head = env.repo.resolve("HEAD").unwrap();
+        let folder = Folder::read(&env.repo, &head, &env.options).unwrap();
+        env.attach(folder);
+        r.write("a.txt", "b\n");
+        r.commit("two");
+        assert_ne!(env.repo.resolve("HEAD").unwrap(), head);
+        assert!(env.resolve("HEAD").is_ok_and(|id| id == head));
+    }
+}

@@ -945,18 +945,25 @@ mod reach {
             .scip()
     }
 
-    /// Commits the package with `a` as `a.py`, its tree indexed under `key` by the fake
-    /// indexer and the stand-in that waits.
+    /// Commits the package with `a` as `a.py`, its tree indexed under `key`, one of
+    /// those [`package`] gives the stand-ins.
     fn commit(h: &mut History, key: &str, a: &str) {
-        h.write("a.py", a).write("b.py", B).write("c.py", C);
-        h.fake(key, index(a));
-        sorcerer_leyline_testkit::waiting_indexer(h.tools(), &[(key, index(a))]);
+        h.write("a.py", a)
+            .write("b.py", B)
+            .write("c.py", C)
+            .write(".fake-index.pyi", format!("{key}\n"));
         h.commit(key);
     }
 
-    /// The package at one commit, `f`'s body edited in the folder.
+    /// The package at one commit, `f`'s body edited in the folder. The fake indexer and
+    /// the stand-in that waits are written once, here, with the index under `one` and,
+    /// with `f` as in `A_AGAIN`, under `two`: a stand-in is never written again while
+    /// it may run.
     fn package() -> History {
         let mut h = History::new();
+        let indexes = [("one", index(A)), ("two", index(A_AGAIN))];
+        sorcerer_leyline_testkit::fake_indexer(h.tools(), &indexes);
+        sorcerer_leyline_testkit::waiting_indexer(h.tools(), &indexes);
         commit(&mut h, "one", A);
         h.write("a.py", A_EDITED);
         h
@@ -1166,6 +1173,85 @@ mod reach {
             .status()
             .unwrap();
         assert!(!alive.success(), "the indexer {pid} is still running");
+    }
+
+    /// A stand-in that answers as the fake indexer, except that, asked its version while
+    /// `TOOLS/hold` exists, it writes its process id to `TOOLS/vpid` and waits until its
+    /// parent is gone (30 seconds at most), then fails.
+    fn holding(h: &History) -> PathBuf {
+        let tools = h.tools().to_str().unwrap();
+        common::executable(
+            &h.tools().join("holding-indexer"),
+            &format!(
+                "#!/bin/sh\n\
+                 for a in \"$@\"; do\n\
+                 \x20 if [ \"$a\" = --version ] && [ -e '{tools}/hold' ]; then\n\
+                 \x20   echo $$ > '{tools}/vpid.part'\n\
+                 \x20   /bin/mv '{tools}/vpid.part' '{tools}/vpid'\n\
+                 \x20   asks=0\n\
+                 \x20   while [ \"$asks\" -lt 600 ] && kill -0 \"$PPID\" 2>/dev/null; do\n\
+                 \x20     /bin/sleep 0.05\n\
+                 \x20     asks=$((asks + 1))\n\
+                 \x20   done\n\
+                 \x20   exit 1\n\
+                 \x20 fi\n\
+                 done\n\
+                 exec '{tools}/fake-indexer' \"$@\"\n"
+            ),
+        )
+    }
+
+    /// Interrupted while an answer with the reach waits on the indexer's version: the
+    /// answer that the stop ends is no failure to say. Stderr holds the two lines of
+    /// the first run and nothing else.
+    #[test]
+    fn an_interrupt_during_an_answer_with_the_reach_says_no_failure() {
+        let h = package();
+        let program = holding(&h);
+        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        let state = w.settled(0);
+        assert_eq!(state["reach"], "in", "{state}");
+        std::fs::write(h.tools().join("hold"), "").unwrap();
+        h.write("b.py", B_EDITED);
+        let vpid = h.tools().join("vpid");
+        until("the answer to ask the indexer's version", || vpid.exists());
+        let (code, stderr) = w.interrupt();
+        assert_eq!(code, 0, "{stderr}");
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(lines.len(), 2, "{stderr}");
+        assert!(lines[0].starts_with("indexer started: "), "{stderr}");
+        assert!(lines[1].starts_with("indexer ended: "), "{stderr}");
+    }
+
+    /// The store in the working folder: while the indexer runs, its export of the tree
+    /// stands in the folder. An answer made meanwhile holds the edit and nothing of the
+    /// export, as `city --json` run then on the same store says.
+    #[test]
+    fn an_answer_during_a_run_takes_in_nothing_of_the_export() {
+        let h = package();
+        let store = h.r.path().join("data").join("s.db");
+        let program = waiting(&h);
+        let w = watch_with(h.r.path(), &store, &["--deps"], &indexer(&program));
+        following_without(&w, 0);
+        let (n, _) = w.answer();
+        pid_once_running(&h);
+        let data = store.parent().unwrap();
+        let exported = std::fs::read_dir(data).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("export-")
+        });
+        assert!(exported, "no export in the folder while the indexer runs");
+        h.write("b.py", B_EDITED);
+        following_without(&w, n);
+        let (_, served) = w.answer();
+        assert!(!served.contains("export-"), "{served}");
+        assert!(served.contains("b.py:g"), "{served}");
+        assert_eq!(served, city_at(h.r.path(), &store, &[]));
+        go(&h);
+        let state = w.settled(n);
+        assert_eq!(state["reach"], "in", "{state}");
     }
 
     #[test]

@@ -28,7 +28,7 @@ use sorcerer_leyline_lang::{
 use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, StoreError};
 
 use crate::entry::{Entry, Remembered};
-use crate::runner::{MAX_REASON, POLL, runs_stopped};
+use crate::runner::{MAX_REASON, POLL, runs_stopped, stopped};
 use crate::{
     DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, Positions, RunFailure,
     TreeFile, Unavailable, WriteFile, config_of, graph, meanings, places, read_scip, run,
@@ -801,16 +801,32 @@ const SCRATCH: &str = "scratch-";
 const LOCK: &str = "lock-";
 /// The kind word, after the first, of the directories of a run on an edited tree.
 const EDITED: &str = "edited-";
+/// The first word of the name of the file that keeps a tree's last run's error output.
+const ERRORS: &str = "errors-";
+/// The end of the name of that file, after the tree's id.
+const ERRORS_END: &str = ".txt";
+
+/// The name of the file, in the dependency directory, that keeps the error output of the
+/// last run on `tree` that failed or left a file out: `errors-<tree>.txt`.
+pub fn errors_file_name(tree: &Oid) -> String {
+    format!("{ERRORS}{}{ERRORS_END}", tree.to_hex())
+}
 
 /// Whether `name` is one this crate gives, in its directory, to what it makes for one
 /// tree: the export or scratch directory of a run (`export-` or `scratch-`, then
-/// `edited-` or nothing, then the tree's id in hex), or the tree's lock (`lock-` and
-/// the id).
+/// `edited-` or nothing, then the tree's id in hex), the tree's lock (`lock-` and the
+/// id), or the file of its errors ([`errors_file_name`]).
 pub fn made_for_a_tree(name: &str) -> bool {
     let tree_id = |hex: &str| {
         matches!(hex.len(), 40 | 64) && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     };
     if let Some(hex) = name.strip_prefix(LOCK) {
+        return tree_id(hex);
+    }
+    if let Some(hex) = name
+        .strip_prefix(ERRORS)
+        .and_then(|rest| rest.strip_suffix(ERRORS_END))
+    {
         return tree_id(hex);
     }
     [EXPORT, SCRATCH]
@@ -895,7 +911,7 @@ fn indexed(
         Ok(made) => made,
         Err(why) => return Ok(Err(why.into())),
     };
-    let errors = dir.join(format!("errors-{}.txt", tree.to_hex()));
+    let errors = dir.join(errors_file_name(tree));
     let mut not_covered: Vec<NotCovered> = Vec::new();
     let bytes = loop {
         let Ran {
@@ -1054,6 +1070,15 @@ fn run_once(
     if let Err(why) = dirs.remove() {
         return Ran {
             result: Err(why.into()),
+            exported: BTreeSet::new(),
+            unexported: None,
+            removed: Ok(()),
+        };
+    }
+    // After `stop_runs` no tree is exported: the export may take long.
+    if runs_stopped() {
+        return Ran {
+            result: Err(stopped(config)),
             exported: BTreeSet::new(),
             unexported: None,
             removed: Ok(()),
