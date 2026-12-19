@@ -137,6 +137,14 @@ two depart from the design's own words and are put to the owner with the plan.
     does for every command today, since the stored lineages depend on it. The page
     says a newer answer is being worked out meanwhile.
 13. **The fixed labels** are those of Task 4 and Task 5.
+14. **A reading of the folder never takes in what the engine made for a tree.** While
+    the indexer runs, its export of the tree and its scratch directory stand in the
+    dependency directory, which is inside the working folder when the store is put
+    there. A reading that walked into them would show the export's files as added
+    definitions for as long as the run lasts. So an entry of the dependency directory
+    that has exactly the name the engine gives such a directory, and is not in the
+    base, is not read; and the file of an indexer's errors there is not heard as a
+    change.
 
 ## Review Focus
 
