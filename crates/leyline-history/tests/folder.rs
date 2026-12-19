@@ -688,3 +688,19 @@ fn walked_names_the_directories_the_walk_entered() {
     let f = read(&r, &head);
     assert_eq!(f.walked(), ["", "pkg", "pkg/deep", "vendor"]);
 }
+
+#[test]
+fn walked_names_an_ignored_directory_that_holds_a_committed_file() {
+    isolate();
+    let r = TestRepo::new();
+    r.write(".gitignore", "build/\nscratch/\n");
+    r.write("a.py", A);
+    r.write("build/gen/kept.py", "k = 1\n");
+    r.git(&["add", "-A"]);
+    r.git(&["add", "-f", "build/gen/kept.py"]);
+    let id = r.commit_index("one");
+    let head = Repo::discover(r.path()).unwrap().resolve(&id).unwrap();
+    r.write("scratch/loose.py", "s = 1\n");
+    let f = read(&r, &head);
+    assert_eq!(f.walked(), ["", "build", "build/gen"]);
+}

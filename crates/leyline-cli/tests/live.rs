@@ -737,6 +737,9 @@ fn the_engine_s_own_writes_give_no_answer() {
     let store = h.r.path().join("data").join("s.db");
     let w = watch_with(h.r.path(), &store, &[], &[]);
     let (n, _) = settled_as_command_at(h.r.path(), &store, &w, 0, &[]);
+    // A second answer, the store open and closed again in its directory.
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    let (n, _) = settled_as_command_at(h.r.path(), &store, &w, n, &[]);
     w.stays(n);
 }
 
@@ -762,4 +765,123 @@ fn many_directories_are_followed_with_few_open_files() {
     let (code, stderr) = w.interrupt();
     assert_eq!(code, 0, "{stderr}");
     assert!(!stderr.contains("cannot watch"), "{stderr}");
+}
+
+#[test]
+fn a_directory_made_again_is_followed() {
+    let mut h = history();
+    h.write("src/pkg/p.py", PY_KEEP);
+    h.commit("a package");
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    // Removed and made again before the next reading.
+    std::fs::remove_dir_all(h.r.path().join("src/pkg")).unwrap();
+    h.write("src/pkg/p.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    let (n, _) = settled_as_command(&h, &w, n, &[]);
+    // An edit in the directory made again.
+    h.write("src/pkg/p.py", format!("{PY_KEEP}\n\n{PY_NEW}"));
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(addresses(&json_of(&text)).contains(&"src/pkg/p.py:brand_new"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_link_is_a_change() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    std::os::unix::fs::symlink("a.py", h.r.path().join("src/link.py")).unwrap();
+    settled_as_command(&h, &w, n, &[]);
+}
+
+#[test]
+fn a_committed_file_under_an_ignored_directory_is_followed() {
+    let mut h = history();
+    h.write(".gitignore", "build/\n");
+    h.write("build/kept.py", PY_KEEP);
+    h.r.git(&["add", "-A"]);
+    h.r.git(&["add", "-f", "build/kept.py"]);
+    let at = h.r.commit_index("a file kept under build");
+    h.record(at);
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    h.write("build/kept.py", format!("{PY_KEEP}\n\n{PY_NEW}"));
+    let (n, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(addresses(&json_of(&text)).contains(&"build/kept.py:brand_new"));
+    // Beside it, a file git ignores: the directory is watched, so the write is heard,
+    // and the answer it would make is the current one.
+    h.write("build/loose.py", PY_GONE);
+    w.number_stays(n);
+}
+
+#[test]
+fn the_engine_s_own_ignore_file_is_a_change() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    h.write("src/extra.py", PY_NEW);
+    let (n, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(addresses(&json_of(&text)).contains(&"src/extra.py:brand_new"));
+    // Its directory made after the start.
+    h.write(".leyline/ignore", "src/extra.py\n");
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(
+        !addresses(&json_of(&text))
+            .iter()
+            .any(|a| a.starts_with("src/extra.py")),
+        "{text}"
+    );
+}
+
+/// A file that cannot be read fails the reading, whatever the machine's speed. It is
+/// made, unreadable from the first, in a new directory that no reading has walked; once
+/// it is gone, the answer follows again.
+#[cfg(unix)]
+#[test]
+fn a_reading_that_failed_leaves_it_listening() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let h = history();
+    let w = watch(&h, &[]);
+    assert_eq!(w.settled(0)["number"], 1);
+    let deep = h.r.path().join("src/deep");
+    std::fs::create_dir(&deep).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o000)
+        .open(deep.join("locked.py"))
+        .unwrap()
+        .write_all(b"def locked():\n    return 1\n")
+        .unwrap();
+    let failed = w.until("a failure", |s| s["state"] == "failed");
+    assert!(
+        failed["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot read src/deep/locked.py"),
+        "{failed}"
+    );
+    h.remove("src/deep/locked.py");
+    let state = w.until("following again", |s| s["state"] == "following");
+    assert_eq!(state["number"], 1, "{state}");
+    let (_, served) = w.answer();
+    assert_eq!(served, city_at(h.r.path(), &h.store(), &[]));
+}
+
+#[test]
+fn a_working_directory_named_in_other_letter_case_is_followed() {
+    let h = history();
+    let path = h.r.path();
+    let last = path.file_name().unwrap().to_str().unwrap();
+    let other = path.with_file_name(last.to_uppercase());
+    if last == last.to_uppercase() || !other.exists() {
+        eprintln!("skipped: {} is not there on this volume", other.display());
+        return;
+    }
+    let store = h.store();
+    let w = watch_with(&other, &store, &[], &[]);
+    let (n, _) = settled_as_command_at(&other, &store, &w, 0, &[]);
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    settled_as_command_at(&other, &store, &w, n, &[]);
 }

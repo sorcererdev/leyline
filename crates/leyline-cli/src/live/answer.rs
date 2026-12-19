@@ -1,9 +1,10 @@
 //! One answer: what `leyline city HEAD WORKTREE --json` prints for the folder as it
 //! stands, worked out on a fresh reading of it.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use sorcerer_leyline_history::{Change, CommitId};
+use sorcerer_leyline_history::{Change, CommitId, Unread};
 
 use super::source::Source;
 use crate::deps::DepsArgs;
@@ -22,8 +23,9 @@ pub(crate) struct Asked {
 }
 
 /// What an answer without the reach is a function of, the path asked aside, which does
-/// not change during a run: HEAD, the folder's changes, what is held and broken, and the
-/// bytes of the engine's ignore file. Two readings with the same mark give the same
+/// not change during a run: HEAD, the folder's changes, what is held and broken, the
+/// files it did not read with why and those it cleared, and the bytes of the engine's
+/// ignore file. Two readings with the same mark give the same
 /// answer.
 #[derive(PartialEq, Eq)]
 pub(crate) struct Mark {
@@ -31,6 +33,8 @@ pub(crate) struct Mark {
     changes: Vec<Change>,
     held: Vec<String>,
     broken: Vec<String>,
+    unread: BTreeMap<String, Unread>,
+    cleared: BTreeSet<String>,
     /// `None` when there is no such file, or it cannot be read.
     ignore: Option<Vec<u8>>,
 }
@@ -72,6 +76,8 @@ pub(crate) fn make(
         changes: folder.changes(),
         held: folder.held.clone(),
         broken: folder.broken.clone(),
+        unread: folder.unread().clone(),
+        cleared: folder.cleared().clone(),
         ignore,
     };
     if !with_reach && last == Some(&mark) {

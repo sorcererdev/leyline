@@ -58,6 +58,12 @@ pub(crate) struct Disk {
     /// The walked directories that have a watch of their own, when the tree is not
     /// watched whole.
     watched: BTreeSet<PathBuf>,
+    /// The directories that could not be watched for the system's limit on watches:
+    /// not asked for again.
+    refused: BTreeSet<PathBuf>,
+    /// Whether the tree, not watched whole, is watched with its subdirectories while no
+    /// reading has a walk to watch: after a reading that failed.
+    wide: bool,
     /// What is heard and dropped: the engine's own files and git's locks.
     own: Own,
     /// Something may have changed that no event will say: a directory newly watched may
@@ -78,6 +84,9 @@ struct Places {
     files: BTreeSet<PathBuf>,
     /// Places watched with everything under them.
     trees: Vec<PathBuf>,
+    /// The root of the working tree while no reading has a walk to judge by, before the
+    /// first and after one that failed: everything under it counts.
+    open: Option<PathBuf>,
 }
 
 impl Places {
@@ -86,7 +95,10 @@ impl Places {
     /// place watched with its subdirectories.
     fn hears(&self, path: &Path) -> bool {
         let dir = |p: &Path| self.fixed.contains(p) || self.walked.contains(p);
-        dir(path)
+        self.open
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+            || dir(path)
             || path.parent().is_some_and(dir)
             || self.files.contains(path)
             || self.trees.iter().any(|tree| path.starts_with(tree))
@@ -101,16 +113,20 @@ struct Own {
     git_dirs: Vec<PathBuf>,
 }
 
-/// `path` with its directory's links resolved, when that directory is there; as given
-/// otherwise, made absolute.
+/// `path` made absolute, with the links of the nearest of it and its ancestors that is
+/// there resolved, the rest as given: the path events will name it by, once what is
+/// missing is made.
 fn resolved(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    match (absolute.parent(), absolute.file_name()) {
-        (Some(dir), Some(name)) => dir
-            .canonicalize()
-            .map_or_else(|_| absolute.clone(), |dir| dir.join(name)),
-        _ => absolute,
+    for ancestor in absolute.ancestors() {
+        if let Ok(real) = ancestor.canonicalize() {
+            let rest = absolute
+                .strip_prefix(ancestor)
+                .expect("an ancestor of the path");
+            return real.join(rest);
+        }
     }
+    absolute
 }
 
 impl Own {
@@ -119,10 +135,7 @@ impl Own {
         Own {
             store: resolved(&env.store_path),
             deps: resolved(&env.deps_path()),
-            deps_dir: env
-                .deps_dir()
-                .canonicalize()
-                .unwrap_or_else(|_| env.deps_dir()),
+            deps_dir: resolved(&env.deps_dir()),
             git_dirs: vec![repo.git_dir(), repo.common_dir()],
         }
     }
@@ -161,16 +174,51 @@ fn idle(kind: &EventKind) -> bool {
     )
 }
 
+/// How the places are heard.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Hearing {
+    /// The working tree watched once with its subdirectories, what counts filtered.
+    Whole,
+    /// Each directory watched on its own, without its subdirectories.
+    Apart,
+}
+
+impl Hearing {
+    /// The way notify's backend, read at run time, is heard best: whole where it keeps
+    /// few places apart (FSEvents), apart elsewhere.
+    fn of_backend() -> Hearing {
+        if RecommendedWatcher::kind() == WatcherKind::Fsevent {
+            Hearing::Whole
+        } else {
+            Hearing::Apart
+        }
+    }
+}
+
+/// What could not be watched.
+#[derive(Default)]
+struct Failed {
+    /// Every path whose watch could not be made.
+    all: BTreeSet<PathBuf>,
+    /// Those of them refused for the system's limit on watches.
+    limit: BTreeSet<PathBuf>,
+}
+
 impl Disk {
     /// Watches the places that count whatever the walk finds, for the repository and the
     /// store of `env`, and the engine's ignore file, `ignore_file`: the working tree once
     /// with its subdirectories where notify's backend is FSEvents.
     pub(crate) fn new(env: &Env, ignore_file: Option<&Path>) -> Result<Disk, Failure> {
+        Disk::hearing(env, ignore_file, Hearing::of_backend())
+    }
+
+    /// [`Disk::new`], heard as `hearing` says: tests choose.
+    fn hearing(env: &Env, ignore_file: Option<&Path>, hearing: Hearing) -> Result<Disk, Failure> {
         let (tx, heard) = channel();
         let config = Config::default().with_event_kinds(EventKindMask::CORE);
         let watcher = RecommendedWatcher::new(tx, config)
             .map_err(|e| Failure::error(format!("cannot watch the working folder: {e}")))?;
-        let whole = RecommendedWatcher::kind() == WatcherKind::Fsevent;
+        let whole = hearing == Hearing::Whole;
         let repo = &env.repo;
         let (git_dir, common) = (repo.git_dir(), repo.common_dir());
         let root = repo.work_dir();
@@ -183,6 +231,7 @@ impl Disk {
                 .chain(ignore_file.clone())
                 .collect(),
             trees: vec![common.join("refs")],
+            open: root.clone(),
         };
         // The directories of the single files are watched, so that a file replaced by
         // another is still heard.
@@ -215,6 +264,8 @@ impl Disk {
             places,
             kept: ops.iter().map(|op| op.as_path().to_path_buf()).collect(),
             watched: BTreeSet::new(),
+            refused: BTreeSet::new(),
+            wide: false,
             own: Own::of(env),
             pending: false,
             said: false,
@@ -227,8 +278,8 @@ impl Disk {
     /// that could not be made. A directory that is gone is passed over; another failure
     /// is said once on stderr, and after the system's limit on watches is reached no
     /// more watches are asked for.
-    fn apply(&mut self, mut ops: Vec<PathOp>) -> BTreeSet<PathBuf> {
-        let mut failed = BTreeSet::new();
+    fn apply(&mut self, mut ops: Vec<PathOp>) -> Failed {
+        let mut failed = Failed::default();
         while !ops.is_empty() {
             let Err(e) = self.watcher.update_paths(std::mem::take(&mut ops)) else {
                 break;
@@ -243,7 +294,10 @@ impl Disk {
                     if path.exists() {
                         self.say(&path, &e.source);
                     }
-                    failed.insert(path);
+                    if limit {
+                        failed.limit.insert(path.clone());
+                    }
+                    failed.all.insert(path);
                 }
                 None => {
                     self.say(Path::new("the working folder"), &e.source);
@@ -252,7 +306,8 @@ impl Disk {
             }
             if limit {
                 for op in ops.extract_if(.., |op| matches!(op, PathOp::Watch(..))) {
-                    failed.insert(op.into_path());
+                    failed.limit.insert(op.as_path().to_path_buf());
+                    failed.all.insert(op.into_path());
                 }
             }
         }
@@ -271,10 +326,10 @@ impl Disk {
         }
     }
 
-    /// Takes the directories of a walk of the working tree at `root`, `walked` as
-    /// [`Folder::walked`] gives them, as those whose changes count. Unless the tree is
-    /// watched whole, watches them, and no longer those of the walk before that this walk
-    /// did not enter.
+    /// Takes the directories a reading of the working tree at `root` looked in,
+    /// `walked` as [`Folder::walked`] gives them, as those whose changes count. Unless the
+    /// tree is watched whole, watches them, and no longer those of the reading before
+    /// that this one did not look in.
     fn walked(&mut self, root: &Path, walked: &[String]) {
         let wanted: BTreeSet<PathBuf> = walked
             .iter()
@@ -288,18 +343,41 @@ impl Disk {
             .filter(|dir| !self.places.fixed.contains(dir))
             .collect();
         if self.whole.is_none() {
+            if self.wide {
+                // Back to the root alone: what its wide watch covered is watched anew.
+                self.wide = false;
+                self.watched.clear();
+                self.apply(vec![PathOp::watch_non_recursive(root)]);
+            }
             self.watch_apart(&wanted);
         }
         self.places.walked = wanted;
+        self.places.open = None;
+    }
+
+    /// After a reading that failed: everything under the working tree at `root` counts,
+    /// and unless the tree is watched whole, it is watched with its subdirectories until
+    /// a reading has a walk again.
+    fn unwalked(&mut self, root: &Path) {
+        self.places.open = Some(root.to_path_buf());
+        if self.whole.is_none() && !self.wide {
+            self.wide = true;
+            self.apply(vec![PathOp::watch_recursive(root)]);
+        }
     }
 
     /// Watches each of `wanted` without its subdirectories, and no longer the directories
-    /// watched so that are not among them.
+    /// watched so that are not among them. A directory refused for the system's limit is
+    /// not asked for again. Something may have changed unheard in a directory newly
+    /// watched, between the walk and the watch: the next wait does not wait for an event.
     fn watch_apart(&mut self, wanted: &BTreeSet<PathBuf>) {
         let wanted: BTreeSet<PathBuf> = wanted.difference(&self.kept).cloned().collect();
-        let wanted = &wanted;
-        let gone: Vec<PathBuf> = self.watched.difference(wanted).cloned().collect();
-        let new: Vec<PathBuf> = wanted.difference(&self.watched).cloned().collect();
+        let gone: Vec<PathBuf> = self.watched.difference(&wanted).cloned().collect();
+        let new: Vec<PathBuf> = wanted
+            .difference(&self.watched)
+            .filter(|dir| !self.refused.contains(*dir))
+            .cloned()
+            .collect();
         if gone.is_empty() && new.is_empty() {
             return;
         }
@@ -309,16 +387,36 @@ impl Disk {
             .chain(new.iter().map(PathOp::watch_non_recursive))
             .collect();
         let failed = self.apply(ops);
-        self.pending |= !new.is_empty();
-        self.watched = wanted.difference(&failed).cloned().collect();
+        self.pending |= new.iter().any(|dir| !failed.all.contains(dir));
+        self.refused.extend(failed.limit);
+        self.watched = wanted
+            .difference(&failed.all)
+            .filter(|dir| !self.refused.contains(*dir))
+            .cloned()
+            .collect();
+    }
+
+    /// Forgets the watches notify no longer has: those of directories removed, whose
+    /// watch ends with them where each directory is watched on its own; and all of them
+    /// when events were lost, so that the next reading watches them anew.
+    fn forget(&mut self, event: &Event) {
+        if event.need_rescan() {
+            self.watched.clear();
+        } else if matches!(event.kind, EventKind::Remove(_)) {
+            for path in &event.paths {
+                self.watched.retain(|dir| !dir.starts_with(path));
+            }
+        }
     }
 
     /// Whether what was heard may be a change: an error of the watch, an event without
-    /// paths, or one with a path that a watch of the places would hear and that is not
-    /// the engine's own or a lock of git's.
+    /// paths, one that says events were lost, or one with a path that a watch of the
+    /// places would hear and that is not the engine's own or a lock of git's.
     fn counts(&self, heard: &notify::Result<Event>) -> bool {
         match heard {
             Err(_) => true,
+            // Events were lost: whatever its path, it may stand for a change.
+            Ok(event) if event.need_rescan() => true,
             Ok(event) if idle(&event.kind) => false,
             Ok(event) => {
                 event.paths.is_empty()
@@ -332,9 +430,14 @@ impl Disk {
 
     /// The next thing heard that counts, within `within`: `Some(true)` for one,
     /// `Some(false)` for none, `None` when nothing more can be heard.
-    fn hear(&self, within: Duration) -> Option<bool> {
+    fn hear(&mut self, within: Duration) -> Option<bool> {
         match self.heard.recv_timeout(within) {
-            Ok(heard) => Some(self.counts(&heard)),
+            Ok(heard) => {
+                if let Ok(event) = &heard {
+                    self.forget(event);
+                }
+                Some(self.counts(&heard))
+            }
             Err(RecvTimeoutError::Timeout) => Some(false),
             Err(RecvTimeoutError::Disconnected) => None,
         }
@@ -348,11 +451,14 @@ impl Source for Disk {
         base: &CommitId,
         options: &Options,
     ) -> Result<Folder, sorcerer_leyline_history::Error> {
-        let folder = Folder::read(repo, base, options)?;
+        let read = Folder::read(repo, base, options);
         if let Some(root) = repo.work_dir() {
-            self.walked(&root, folder.walked());
+            match &read {
+                Ok(folder) => self.walked(&root, folder.walked()),
+                Err(_) => self.unwalked(&root),
+            }
         }
-        Ok(folder)
+        read
     }
 
     fn changed(&mut self, quiet: Duration, stop: &AtomicBool) -> bool {
@@ -388,8 +494,160 @@ impl Source for Disk {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
 
-    use super::{Own, Places};
+    use clap::Parser;
+    use sorcerer_leyline_testkit::TestRepo;
+
+    use notify::Watcher;
+
+    use super::{Disk, Hearing, LOOK, Own, Places, Source};
+    use crate::{Cli, Env};
+
+    /// A repository whose files are `files`, committed, and its environment, with a
+    /// store of its own.
+    fn repository(files: &[(&str, &str)]) -> (TestRepo, tempfile::TempDir, Env) {
+        let r = TestRepo::new();
+        for (path, text) in files {
+            r.write(path, text);
+        }
+        r.commit("one");
+        let store = tempfile::tempdir().unwrap();
+        let at = store.path().join("s.db");
+        let args = ["leyline", "-C", r.path().to_str().unwrap()];
+        let cli =
+            Cli::try_parse_from(
+                args.into_iter()
+                    .chain(["--store", at.to_str().unwrap(), "city"]),
+            )
+            .unwrap();
+        let env = Env::new(&cli).unwrap_or_else(|f| panic!("{}", f.message));
+        (r, store, env)
+    }
+
+    /// The disk for `env`, heard as `hearing` says.
+    fn disk(env: &Env, hearing: Hearing) -> Disk {
+        Disk::hearing(env, None, hearing).unwrap_or_else(|f| panic!("{}", f.message))
+    }
+
+    /// Reads the folder through `disk`, which must succeed.
+    fn read(disk: &mut Disk, env: &Env) {
+        let head = env.repo.resolve("HEAD").unwrap();
+        disk.read(&env.repo, &head, &env.options).unwrap();
+    }
+
+    /// Whether something that counts is heard within `within`.
+    fn hears_within(disk: &mut Disk, within: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < within {
+            if disk.hear(LOOK) == Some(true) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Passes over what was heard so far: until nothing counts for 300 ms.
+    fn settle(disk: &mut Disk) {
+        disk.pending = false;
+        while hears_within(disk, Duration::from_millis(300)) {}
+    }
+
+    const SOURCE: &str = "def f(a):\n    return a\n";
+    const EDITED: &str = "def f(a):\n    return a + 1\n";
+
+    #[test]
+    fn apart_an_edit_in_a_walked_directory_is_heard() {
+        let (r, _store, env) = repository(&[("src/a.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::Apart);
+        read(&mut disk, &env);
+        assert!(
+            disk.watched
+                .contains(&env.repo.work_dir().unwrap().join("src"))
+        );
+        settle(&mut disk);
+        r.write("src/a.py", EDITED);
+        assert!(hears_within(&mut disk, Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn apart_a_write_deep_in_a_directory_not_walked_is_not_heard() {
+        let (r, _store, env) = repository(&[("src/a.py", SOURCE), (".gitignore", "build/\n")]);
+        std::fs::create_dir_all(r.path().join("build/out")).unwrap();
+        let mut disk = disk(&env, Hearing::Apart);
+        read(&mut disk, &env);
+        settle(&mut disk);
+        r.write("build/out/gen.py", SOURCE);
+        assert!(!hears_within(&mut disk, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn apart_a_directory_made_again_is_heard_after_the_next_reading() {
+        let (r, _store, env) = repository(&[("src/pkg/p.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::Apart);
+        read(&mut disk, &env);
+        settle(&mut disk);
+        std::fs::remove_dir_all(r.path().join("src/pkg")).unwrap();
+        r.write("src/pkg/p.py", SOURCE);
+        assert!(hears_within(&mut disk, Duration::from_secs(30)));
+        settle(&mut disk);
+        read(&mut disk, &env);
+        settle(&mut disk);
+        r.write("src/pkg/p.py", EDITED);
+        assert!(hears_within(&mut disk, Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn apart_a_directory_refused_for_the_limit_is_not_asked_for_again() {
+        let (_r, _store, env) = repository(&[("src/a.py", SOURCE), ("lib/b.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::Apart);
+        read(&mut disk, &env);
+        settle(&mut disk);
+        // As if the system's limit had refused `lib`.
+        let lib = env.repo.work_dir().unwrap().join("lib");
+        disk.watched.remove(&lib);
+        disk.refused.insert(lib.clone());
+        read(&mut disk, &env);
+        assert!(
+            !disk.pending,
+            "a reading that watched nothing new asks for another"
+        );
+        assert!(!disk.watched.contains(&lib));
+    }
+
+    #[test]
+    fn a_notice_that_events_were_lost_counts_whatever_its_path() {
+        let (_r, _store, env) = repository(&[("src/a.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::of_backend());
+        read(&mut disk, &env);
+        let at_top = || notify::Event::new(notify::EventKind::Other).add_path(PathBuf::from("/"));
+        assert!(!disk.counts(&Ok(at_top())));
+        let lost = at_top().set_flag(notify::event::Flag::Rescan);
+        assert!(disk.counts(&Ok(lost)));
+    }
+
+    #[test]
+    fn whole_an_ordinary_repository_has_one_watch() {
+        if Hearing::of_backend() != Hearing::Whole {
+            eprintln!("skipped: notify's backend here watches each directory apart");
+            return;
+        }
+        let files: Vec<(String, &str)> =
+            (0..30).map(|i| (format!("d{i:02}/m.py"), SOURCE)).collect();
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+        let (_r, _store, env) = repository(&files);
+        let mut disk = disk(&env, Hearing::of_backend());
+        read(&mut disk, &env);
+        assert_eq!(disk.places.walked.len(), 30);
+        let watched: Vec<PathBuf> = disk
+            .watcher
+            .watched_paths()
+            .unwrap()
+            .into_iter()
+            .map(|w| w.path)
+            .collect();
+        assert_eq!(watched, [env.repo.work_dir().unwrap()]);
+    }
 
     /// The places of a working tree at `/w` whose walk entered the root, `src` and
     /// `src/deep`, and not `build`.
@@ -400,6 +658,7 @@ mod tests {
             walked: set(&["/w/src", "/w/src/deep"]),
             files: set(&["/w/.git/HEAD", "/w/.git/packed-refs"]),
             trees: vec![PathBuf::from("/w/.git/refs")],
+            open: None,
         }
     }
 

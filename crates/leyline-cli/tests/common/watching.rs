@@ -1,7 +1,7 @@
 //! `leyline city --watch` running beside a test: its address, what it serves, its end.
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -204,9 +204,27 @@ impl Watching {
         })
     }
 
-    /// Watches the state for one second: the number is `number` all along. Then waits
-    /// until the state is `following`, and gives it.
+    /// Watches for one second: the state is `following` with the number `number`, and
+    /// the stream of events sends no message all along (comments do not count): no
+    /// answer is made, and none is worked out. Gives the state.
     pub fn stays(&self, number: u64) -> Value {
+        let mut events = self.events();
+        let first: Value = serde_json::from_str(&events.next_message()).unwrap();
+        assert_eq!(first["state"], "following", "not following: {first}");
+        assert_eq!(first["number"], number, "the number moved: {first}");
+        if let Some(message) = events.message_within(Duration::from_secs(1)) {
+            panic!("a message within the second: {message}");
+        }
+        let state = self.state();
+        assert_eq!(state["number"], number, "the number moved: {state}");
+        assert_eq!(state["state"], "following", "not following: {state}");
+        state
+    }
+
+    /// Watches the state for one second: the number is `number` all along. Then waits
+    /// until the state is `following`, and gives it. Messages may come meanwhile: for a
+    /// change that is heard and leaves the answer as it is.
+    pub fn number_stays(&self, number: u64) -> Value {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(1) {
             let state = self.state();
@@ -330,6 +348,29 @@ pub struct Events {
 }
 
 impl Events {
+    /// The first message that comes within `within`, if one does; comments are passed
+    /// over.
+    pub fn message_within(&mut self, within: Duration) -> Option<String> {
+        let start = Instant::now();
+        loop {
+            let left = within.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return None;
+            }
+            self.reader.get_ref().set_read_timeout(Some(left)).unwrap();
+            let mut line = String::new();
+            match self.reader.read_line(&mut line) {
+                Ok(0) => panic!("the stream ended"),
+                Ok(_) if line.starts_with("data:") => return Some(line),
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return None;
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+
     /// The next message: the text after `data: `, which an empty line follows. Comments
     /// are passed over; fails when none comes within 30 seconds.
     pub fn next_message(&mut self) -> String {

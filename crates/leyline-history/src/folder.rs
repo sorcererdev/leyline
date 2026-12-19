@@ -11,7 +11,7 @@ use crate::{BlobId, Change, CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options,
 
 /// Why the folder did not read a language path, in the kinds a commit's listing has.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) enum Unread {
+pub enum Unread {
     /// Over the size limit: a file of the listing all the same, with its id and size,
     /// that counts as absent.
     Large { blob: BlobId, size: u64 },
@@ -52,7 +52,7 @@ pub struct Folder {
     unread: BTreeMap<String, Unread>,
     /// The language paths the base's listing skips that the folder no longer skips.
     cleared: BTreeSet<String>,
-    /// The directories the walk entered, relative to the root, sorted.
+    /// The directories the reading looked in, relative to the root, sorted.
     walked: Vec<String>,
 }
 
@@ -111,7 +111,7 @@ impl Folder {
             held_contents: BTreeMap::new(),
             unread: BTreeMap::new(),
             cleared: BTreeSet::new(),
-            walked: found.walked,
+            walked: looked_in(found.walked, &candidates),
         };
         let seconds = options.file_budget_seconds;
         for path in candidates {
@@ -169,6 +169,12 @@ impl Folder {
         Ok(folder)
     }
 
+    /// The language paths the base's listing skips that the folder no longer skips,
+    /// sorted.
+    pub fn cleared(&self) -> &BTreeSet<String> {
+        &self.cleared
+    }
+
     /// Whether the folder looked again at `path`, a path of the base's listing, and
     /// found something else there: its listing has what the folder found in its place.
     pub(crate) fn touches(&self, path: &str) -> bool {
@@ -177,15 +183,17 @@ impl Folder {
             || self.cleared.contains(path)
     }
 
-    /// The directories the walk of the folder entered, relative to the work directory
-    /// with `/` between parts, `""` for the root: sorted, each once. A directory whose
-    /// name is not UTF-8 is not named.
+    /// The directories the reading looked in: those the walk of the folder entered, and
+    /// every directory on the way to a path the reading read, which may lie where the
+    /// walk does not go (a file committed under a directory git ignores). Relative to the
+    /// work directory with `/` between parts, `""` for the root: sorted, each once. A
+    /// directory the walk entered whose name is not UTF-8 is not named.
     pub fn walked(&self) -> &[String] {
         &self.walked
     }
 
     /// Each language path the folder did not read, and why, sorted.
-    pub(crate) fn unread(&self) -> &BTreeMap<String, Unread> {
+    pub fn unread(&self) -> &BTreeMap<String, Unread> {
         &self.unread
     }
 
@@ -217,6 +225,22 @@ impl Folder {
     pub fn held_bytes(&self, path: &str) -> Option<&[u8]> {
         self.held_contents.get(path).map(Vec::as_slice)
     }
+}
+
+/// The directories a reading looks in: those the walk entered, `walked`, and every
+/// directory on the way to one of `paths`, which may lie where the walk does not go (a
+/// file committed under a directory git ignores). Sorted, each once, `""` for the root.
+fn looked_in(walked: Vec<String>, paths: &BTreeSet<String>) -> Vec<String> {
+    let mut looked: BTreeSet<String> = walked.into_iter().collect();
+    looked.insert(String::new());
+    for path in paths {
+        let mut at = path.as_str();
+        while let Some((dir, _)) = at.rsplit_once('/') {
+            looked.insert(dir.to_string());
+            at = dir;
+        }
+    }
+    looked.into_iter().collect()
 }
 
 /// Each of `names`, names from the disk, as the path git has for it, with the name it
