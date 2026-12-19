@@ -490,8 +490,8 @@ watch.
 - Create: `crates/leyline-city/src/live.js`
 - Modify: `crates/leyline-city/src/page.rs`, `crates/leyline-city/src/lib.rs`. The
   template `page.html` does not change: the element for the live state is made by
-  `live.js` (call 1: the written page may change only in its script), as the last
-  child of the panel's header, holding one `span` for the state's label and one for
+  `live.js` (call 1: the written page may change only in its script), as the first
+  child of the panel's header, holding one line for the state's label and one for
   the reach's, with no new rule of style.
 - Modify: `crates/leyline-cli/src/live/serve.rs`
 - Test: `crates/leyline-city/tests/page_script.js`, `page_script.rs`, `page.rs`;
@@ -510,6 +510,11 @@ watch.
   When the stream fails, it writes the last label below; a later message replaces it.
   A fetch that fails changes nothing on the page and is tried again at the next
   message that names a number the page does not hold.
+- The page never says it is current when it is not. While the last message names a
+  number the page does not hold, a state of `following` or `working` is said as
+  `a newer answer is being worked out` (as `working out the first answer` while the
+  page holds none), and the reach's label stays as it was; the labels are written
+  again when a fetch ends, well or not.
 - The fixed labels:
   - `working out the first answer`
   - `following the folder`
