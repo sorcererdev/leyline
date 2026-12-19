@@ -103,6 +103,12 @@ two depart from the design's own words and are put to the owner with the plan.
    directory, and for HEAD: this worktree's `HEAD` file, the shared `packed-refs` and
    everything under the shared `refs`. git's global excludes file, which is outside
    the repository, is not watched.
+   On macOS the crate's backend allows few separate places to be watched (a twelfth of
+   the process's limit on open files: 21 at the usual 256), so there the working
+   directory is watched once with its subdirectories, and an event counts only when a
+   watch of the walked directories would have heard it. Which backend is in use is
+   read from the crate at run time; the repository gains no code of its own for one
+   operating system.
 6. **An answer is not made twice, and not sent twice.** After reading the folder, when
    HEAD, the folder's changes, what is held and broken, and the ignore file's bytes
    are those of the last answer made, no answer is made. With the reach in, this
