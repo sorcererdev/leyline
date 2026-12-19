@@ -1,40 +1,94 @@
 //! One answer: what `leyline city HEAD WORKTREE --json` prints for the folder as it
 //! stands, worked out on a fresh reading of it.
 
-use sorcerer_leyline_history::CommitId;
+use std::path::PathBuf;
 
-use super::Wanted;
+use sorcerer_leyline_history::{Change, CommitId};
+
+use super::source::Source;
+use crate::deps::DepsArgs;
 use crate::{Cli, Env, Failure, WORKTREE, city};
 
-/// An answer, and the commit the folder stood on when it was made.
+/// What every answer of a run is asked, owned by the thread that makes them.
+pub(crate) struct Asked {
+    /// Only definitions whose file is this file or under this directory.
+    pub path: Option<String>,
+    /// What uses what changed: `--deps`.
+    pub deps: Option<DepsArgs>,
+    /// The most bytes of line text the code may hold; `None`: the code is left out.
+    pub code_limit: Option<u64>,
+    /// The engine's ignore file, whose bytes each answer's mark holds; `None` for none.
+    pub ignore_file: Option<PathBuf>,
+}
+
+/// What an answer without the reach is a function of, the path asked aside, which does
+/// not change during a run: HEAD, the folder's changes, what is held and broken, and the
+/// bytes of the engine's ignore file. Two readings with the same mark give the same
+/// answer.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Mark {
+    head: CommitId,
+    changes: Vec<Change>,
+    held: Vec<String>,
+    broken: Vec<String>,
+    /// `None` when there is no such file, or it cannot be read.
+    ignore: Option<Vec<u8>>,
+}
+
+/// An answer, the commit the folder stood on when it was made, and its mark.
 pub(crate) struct Answer {
-    #[expect(dead_code, reason = "read once the folder is watched against HEAD")]
+    #[expect(
+        dead_code,
+        reason = "read by the reach's thread, which runs the indexer again when HEAD moves"
+    )]
     pub head: CommitId,
     /// The description, as `city --json` prints it.
     pub text: String,
+    pub mark: Mark,
 }
 
-/// The answer for the folder as it stands now. Each answer reads the repository and the
-/// folder afresh, and says nothing on stderr; the reach is asked only `with_reach`.
-pub(crate) fn make(cli: &Cli, wanted: &Wanted, with_reach: bool) -> Result<Answer, Failure> {
+/// The answer for the folder as `source` has it now. Each answer reads the repository
+/// and the folder afresh, and says nothing on stderr; the reach is asked only
+/// `with_reach`. `Ok(None)` when no answer is made: without the reach, the folder's mark
+/// is `last`, that of the last answer made, which is the current one.
+pub(crate) fn make(
+    cli: &Cli,
+    asked: &Asked,
+    with_reach: bool,
+    source: &mut dyn Source,
+    last: Option<&Mark>,
+) -> Result<Option<Answer>, Failure> {
+    // Read before the options are: an edit in between is heard, and asks again.
+    let ignore = asked
+        .ignore_file
+        .as_ref()
+        .and_then(|path| std::fs::read(path).ok());
     let mut env = Env::new(cli)?;
     env.quiet = true;
-    let asked = city::Wanted {
-        path: wanted.path,
+    let head = env.repo.resolve("HEAD")?;
+    let folder = source.read(&env.repo, &head, &env.options)?;
+    let mark = Mark {
+        head: head.clone(),
+        changes: folder.changes(),
+        held: folder.held.clone(),
+        broken: folder.broken.clone(),
+        ignore,
+    };
+    if !with_reach && last == Some(&mark) {
+        return Ok(None);
+    }
+    env.attach(folder);
+    let wanted = city::Wanted {
+        path: asked.path.as_deref(),
         out: None,
         as_json: true,
         deps: if with_reach {
-            wanted.deps.as_ref()
+            asked.deps.as_ref()
         } else {
             None
         },
-        code_limit: wanted.code_limit,
+        code_limit: asked.code_limit,
     };
-    let text = city::run(&mut env, "HEAD", WORKTREE, &asked)?;
-    let head = env
-        .repo
-        .folder()
-        .map(|folder| folder.base.clone())
-        .expect("the answer read the working folder");
-    Ok(Answer { head, text })
+    let text = city::run(&mut env, "HEAD", WORKTREE, &wanted)?;
+    Ok(Some(Answer { head, text, mark }))
 }

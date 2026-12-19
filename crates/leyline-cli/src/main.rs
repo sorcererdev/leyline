@@ -434,12 +434,21 @@ fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, Error> {
     })
 }
 
+/// The engine's ignore file: `ignore_file` (`--ignore-file`), else `.leyline/ignore` at
+/// the root of the working tree; `None` for a bare repository without the option.
+pub fn engine_ignore_file(repo: &Repo, ignore_file: Option<&Path>) -> Option<PathBuf> {
+    match ignore_file {
+        Some(path) => Some(path.to_path_buf()),
+        None => repo.work_dir().map(|w| w.join(".leyline").join("ignore")),
+    }
+}
+
 /// The indexing options: `--ignore-file`, else `.leyline/ignore` at the root of the
 /// working tree when there is one; and `--file-budget`, where 0 is no limit.
 fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<Options, Error> {
     let ignore = match ignore_file {
         Some(path) => read_ignore(path, false)?,
-        None => match repo.work_dir().map(|w| w.join(".leyline").join("ignore")) {
+        None => match engine_ignore_file(repo, None) {
             Some(path) => read_ignore(&path, true)?,
             None => None,
         },
@@ -532,6 +541,13 @@ impl Env {
         let head = self.repo.resolve("HEAD")?;
         let folder = Folder::read(&self.repo, &head, &self.options)?;
         let id = folder.id.clone();
+        self.attach(folder);
+        Ok(id)
+    }
+
+    /// Gives the environment the folder that `resolve(WORKTREE)` would otherwise read,
+    /// read on HEAD with `self.options`, and says what `resolve` says of it.
+    pub fn attach(&mut self, folder: Folder) {
         // What text output would not say: one line for each list that is not empty.
         let named = |paths: &[String]| {
             paths
@@ -553,7 +569,6 @@ impl Env {
             );
         }
         self.repo.set_folder(folder);
-        Ok(id)
     }
 
     /// Fails, as every place that does not read the folder does, when `rev` is the word

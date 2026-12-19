@@ -676,3 +676,15 @@ fn changes_from_a_commit_before_the_base_are_those_of_the_commit_the_folder_beco
     assert_eq!(from_folder, committed);
     assert!(from_folder.iter().any(|c| c.path == "big.py"));
 }
+
+#[test]
+fn walked_names_the_directories_the_walk_entered() {
+    let (r, head) = setup();
+    r.write("pkg/deep/c.py", "def c():\n    return 4\n");
+    r.write(".gitignore", "build/\n");
+    r.write("build/out/gen.py", "g = 1\n");
+    r.write("vendor/lib/.git", "gitdir: elsewhere\n");
+    r.write("vendor/lib/v.py", "v = 1\n");
+    let f = read(&r, &head);
+    assert_eq!(f.walked(), ["", "pkg", "pkg/deep", "vendor"]);
+}

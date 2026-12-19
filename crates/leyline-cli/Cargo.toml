@@ -32,6 +32,8 @@ unicode-ident = "1"
 tiny_http = "0.12"
 ctrlc = "3.5"
 getrandom = "0.4"
+# `city --watch`: what says the folder or HEAD may have changed.
+notify = "9.0"
 
 [dev-dependencies]
 sorcerer-leyline-deps = { path = "../leyline-deps", features = ["testing"] }

@@ -192,6 +192,13 @@ impl Repo {
         dir.canonicalize().unwrap_or(dir)
     }
 
+    /// This worktree's own git directory, where its `HEAD` is, as a canonical path: the
+    /// shared one in the main worktree, its own under the shared one in a linked worktree.
+    pub fn git_dir(&self) -> PathBuf {
+        let dir = self.local().git_dir().to_path_buf();
+        dir.canonicalize().unwrap_or(dir)
+    }
+
     /// The root of the working tree, as a canonical path; `None` for a bare repository.
     pub fn work_dir(&self) -> Option<PathBuf> {
         let dir = self.local().workdir()?.to_path_buf();

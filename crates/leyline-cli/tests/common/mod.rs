@@ -5,6 +5,7 @@
 
 pub mod corpora;
 
+mod city_history;
 mod diff_json;
 mod guessed_class;
 mod history;
@@ -15,6 +16,8 @@ mod watching;
 
 // A test binary that uses nothing of one of these files would otherwise be warned about
 // its `pub use`.
+#[allow(unused_imports)]
+pub use city_history::*;
 #[allow(unused_imports)]
 pub use diff_json::*;
 #[allow(unused_imports)]

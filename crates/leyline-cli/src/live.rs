@@ -4,16 +4,20 @@
 
 mod answer;
 mod board;
+mod follow;
 mod serve;
+mod source;
 
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::deps::DepsArgs;
-use crate::{Cli, Env, Failure};
+use crate::{Cli, Env, Failure, engine_ignore_file};
 
+use answer::Asked;
 use board::Board;
+use source::Disk;
 
 /// What the command line asks of `city --watch`.
 pub struct Wanted<'a> {
@@ -31,11 +35,20 @@ pub struct Wanted<'a> {
 const TOKEN_BYTES: usize = 16;
 
 /// `leyline city --watch [PATH] [--port PORT]`: listens on the loopback address, prints
-/// the address with its token, works out the answer, and serves it until interrupted.
-/// The empty string when the command is stopped.
+/// the address with its token, works out the answer and a new one after each change to
+/// the folder or to HEAD, and serves the current one until interrupted. The empty string
+/// when the command is stopped, once the answer in the making is done.
 pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     // What can never be answered fails before anything is printed.
-    Env::new(cli)?;
+    let env = Env::new(cli)?;
+    let asked = Asked {
+        path: wanted.path.map(str::to_string),
+        deps: wanted.deps.clone(),
+        code_limit: wanted.code_limit,
+        ignore_file: engine_ignore_file(&env.repo, cli.ignore_file.as_deref()),
+    };
+    let source = Disk::new(&env, asked.ignore_file.as_deref())?;
+    drop(env);
     let token = token()?;
     let (server, port) = serve::bind(wanted.port)?;
     let stopped = Arc::new(AtomicBool::new(false));
@@ -46,9 +59,11 @@ pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
         .map_err(|e| Failure::error(format!("cannot write output: {e}")))?;
     drop(stdout);
     let board = Arc::new(Board::new());
-    answer_once(cli, wanted, Arc::clone(&board));
+    let following = follow_on_a_thread(cli, asked, source, &board, &stopped);
     let guard = Arc::new(serve::Guard { port, token });
     serve::serve(&server, &guard, &board, &stopped)?;
+    // A panic of the thread was its own; the command stops all the same.
+    let _ = following.join();
     Ok(String::new())
 }
 
@@ -71,22 +86,16 @@ fn on_interrupt(server: Arc<tiny_http::Server>, stopped: Arc<AtomicBool>) -> Res
     .map_err(|e| Failure::error(format!("cannot catch the interrupt: {e}")))
 }
 
-/// Works out the answer on a thread of its own, and puts it, or why it could not be made,
-/// on the board.
-fn answer_once(cli: &Cli, wanted: &Wanted, board: Arc<Board>) {
+/// Makes the answers on a thread of its own, which owns what it needs, until `stopped`
+/// is set.
+fn follow_on_a_thread(
+    cli: &Cli,
+    asked: Asked,
+    mut source: Disk,
+    board: &Arc<Board>,
+    stopped: &Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
     let cli = cli.clone();
-    let path = wanted.path.map(str::to_string);
-    let (port, deps, code_limit) = (wanted.port, wanted.deps.clone(), wanted.code_limit);
-    std::thread::spawn(move || {
-        let wanted = Wanted {
-            path: path.as_deref(),
-            port,
-            deps,
-            code_limit,
-        };
-        match answer::make(&cli, &wanted, false) {
-            Ok(answer) => board.made(answer.text),
-            Err(f) => board.failed(f.message),
-        }
-    });
+    let (board, stopped) = (Arc::clone(board), Arc::clone(stopped));
+    std::thread::spawn(move || follow::follow(&cli, &asked, &board, &mut source, &stopped))
 }

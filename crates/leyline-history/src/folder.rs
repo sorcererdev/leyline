@@ -52,6 +52,8 @@ pub struct Folder {
     unread: BTreeMap<String, Unread>,
     /// The language paths the base's listing skips that the folder no longer skips.
     cleared: BTreeSet<String>,
+    /// The directories the walk entered, relative to the root, sorted.
+    walked: Vec<String>,
 }
 
 impl Folder {
@@ -109,6 +111,7 @@ impl Folder {
             held_contents: BTreeMap::new(),
             unread: BTreeMap::new(),
             cleared: BTreeSet::new(),
+            walked: found.walked,
         };
         let seconds = options.file_budget_seconds;
         for path in candidates {
@@ -172,6 +175,13 @@ impl Folder {
         self.files.contains_key(path)
             || self.unread.contains_key(path)
             || self.cleared.contains(path)
+    }
+
+    /// The directories the walk of the folder entered, relative to the work directory
+    /// with `/` between parts, `""` for the root: sorted, each once. A directory whose
+    /// name is not UTF-8 is not named.
+    pub fn walked(&self) -> &[String] {
+        &self.walked
     }
 
     /// Each language path the folder did not read, and why, sorted.
@@ -450,6 +460,8 @@ struct Found {
     /// The same, for paths that are not UTF-8, in their lossy form, each with whether
     /// it is a link.
     non_utf8: Vec<(String, bool)>,
+    /// The directories the walk entered, as [`Folder::walked`] gives them.
+    walked: Vec<String>,
 }
 
 /// The files a walk of the folder of `repo` finds that git's ignore rules allow and
@@ -505,10 +517,18 @@ fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, 
     let mut found = Found {
         paths: Vec::new(),
         non_utf8: Vec::new(),
+        walked: Vec::new(),
     };
+    let mut walked = BTreeSet::new();
     for entry in builder.build() {
         let entry = entry.map_err(git_err)?;
         let Some(t) = entry.file_type() else { continue };
+        if t.is_dir() {
+            if let Some(rel) = entry.path().strip_prefix(root).ok().and_then(Path::to_str) {
+                walked.insert(rel.replace(std::path::MAIN_SEPARATOR, "/"));
+            }
+            continue;
+        }
         if !t.is_file() && !t.is_symlink() {
             continue;
         }
@@ -545,6 +565,7 @@ fn walk(root: &Path, repo: &Repo, keep: &dyn Fn(&str) -> bool) -> Result<Found, 
             }
         }
     }
+    found.walked = walked.into_iter().collect();
     Ok(found)
 }
 

@@ -13,6 +13,8 @@ enum State {
     First,
     /// The current answer is the folder's.
     Following,
+    /// An answer is being worked out while the current one is shown.
+    Working,
     /// The last answer could not be made.
     Failed,
 }
@@ -22,6 +24,7 @@ impl State {
         match self {
             State::First => "first",
             State::Following => "following",
+            State::Working => "working",
             State::Failed => "failed",
         }
     }
@@ -112,19 +115,50 @@ impl Board {
         self.changed.notify_all();
     }
 
-    /// An answer was made: it is the current one.
+    /// An answer is being worked out: `working` while one is shown, else `first`.
+    pub(crate) fn working(&self) {
+        self.change(|inner| {
+            inner.state = if inner.current.is_some() {
+                State::Working
+            } else {
+                State::First
+            };
+            inner.error = None;
+        });
+    }
+
+    /// An answer was made: it is the current one. One whose bytes are the current one's
+    /// is that answer still, and keeps its number and time.
     pub(crate) fn made(&self, text: String) {
         let made = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         self.change(|inner| {
-            let number = inner.current.as_ref().map_or(1, |c| c.number + 1);
-            inner.current = Some(Current {
-                number,
-                made,
-                bytes: Arc::from(text.into_bytes()),
-            });
+            let same = inner
+                .current
+                .as_ref()
+                .is_some_and(|c| *c.bytes == *text.as_bytes());
+            if !same {
+                let number = inner.current.as_ref().map_or(1, |c| c.number + 1);
+                inner.current = Some(Current {
+                    number,
+                    made,
+                    bytes: Arc::from(text.into_bytes()),
+                });
+            }
             inner.state = State::Following;
+            inner.error = None;
+        });
+    }
+
+    /// The answer that would be made is the current one: it stays, and is the folder's.
+    pub(crate) fn unchanged(&self) {
+        self.change(|inner| {
+            inner.state = if inner.current.is_some() {
+                State::Following
+            } else {
+                State::First
+            };
             inner.error = None;
         });
     }
@@ -178,6 +212,40 @@ mod tests {
         let start = Instant::now();
         assert_eq!(board.next(seen, Duration::from_millis(20)), None);
         assert!(start.elapsed() >= Duration::from_millis(20));
+    }
+
+    /// The state's name and number in the message.
+    fn said(board: &Board) -> (String, serde_json::Value) {
+        let (_, message) = board.message();
+        let parsed: serde_json::Value = serde_json::from_str(&message).unwrap();
+        (
+            parsed["state"].as_str().unwrap().to_string(),
+            parsed["number"].clone(),
+        )
+    }
+
+    #[test]
+    fn working_is_said_while_an_answer_is_shown() {
+        let board = Board::new();
+        board.working();
+        assert_eq!(said(&board), ("first".to_string(), serde_json::Value::Null));
+        board.made("one".to_string());
+        board.working();
+        assert_eq!(said(&board), ("working".to_string(), 1.into()));
+        board.unchanged();
+        assert_eq!(said(&board), ("following".to_string(), 1.into()));
+    }
+
+    #[test]
+    fn the_same_bytes_keep_their_number() {
+        let board = Board::new();
+        board.made("one".to_string());
+        board.working();
+        board.made("one".to_string());
+        assert_eq!(said(&board), ("following".to_string(), 1.into()));
+        assert_eq!(board.answer().unwrap().0, 1);
+        board.made("two".to_string());
+        assert_eq!(board.answer().unwrap().0, 2);
     }
 
     #[test]

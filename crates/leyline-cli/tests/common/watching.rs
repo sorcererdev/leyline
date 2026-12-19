@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -61,6 +62,13 @@ pub fn watch(h: &History, args: &[&str]) -> Watching {
 /// [`watch`] with these variables set after `LEYLINE_SCIP_PYTHON` set to `NO_INDEXER`
 /// and `LEYLINE_HOME` to an empty folder of this run's own, which they may replace.
 pub fn watch_env(h: &History, args: &[&str], env: &[(&str, OsString)]) -> Watching {
+    watch_with(h.r.path(), &h.store(), args, env)
+}
+
+/// `leyline -C <dir> --store <store> city --watch <args>`, with the environment
+/// [`watch_env`] gives, once it has printed its address: for a run in another worktree
+/// of the repository, or with the store elsewhere.
+pub fn watch_with(dir: &Path, store: &Path, args: &[&str], env: &[(&str, OsString)]) -> Watching {
     let home = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
@@ -69,9 +77,9 @@ pub fn watch_env(h: &History, args: &[&str], env: &[(&str, OsString)]) -> Watchi
         cmd.env(name, value);
     }
     cmd.arg("-C")
-        .arg(h.r.path())
+        .arg(dir)
         .arg("--store")
-        .arg(h.store())
+        .arg(store)
         .args(["city", "--watch"])
         .args(args)
         .stdin(Stdio::null())
@@ -168,6 +176,20 @@ impl Watching {
         })
     }
 
+    /// Watches the state for one second: the number is `number` all along. Then waits
+    /// until the state is `following`, and gives it.
+    pub fn stays(&self, number: u64) -> Value {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            let state = self.state();
+            assert_eq!(state["number"], number, "the number moved: {state}");
+            std::thread::sleep(PAUSE);
+        }
+        let state = self.until("following", |s| s["state"] == "following");
+        assert_eq!(state["number"], number, "the number moved: {state}");
+        state
+    }
+
     /// The current answer's number and text.
     pub fn answer(&self) -> (u64, String) {
         let reply = self.get(&self.with_token("/answer"), &[]);
@@ -183,6 +205,13 @@ impl Watching {
 
     /// The headers of `/events` and the first message it sends: the text after `data: `.
     pub fn first_event(&self) -> (Reply, String) {
+        let mut events = self.events();
+        let message = events.next_message();
+        (events.head, message)
+    }
+
+    /// A stream of `/events`, its headers read.
+    pub fn events(&self) -> Events {
         let stream = self.send("GET", &self.with_token("/events"), &[]);
         let mut reader = BufReader::new(stream);
         let mut head = Vec::new();
@@ -195,17 +224,10 @@ impl Watching {
                 break;
             }
         }
-        let mut data = String::new();
-        reader.read_line(&mut data).unwrap();
-        let mut empty = String::new();
-        reader.read_line(&mut empty).unwrap();
-        assert_eq!(empty, "\n", "an empty line after {data:?}");
-        let message = data
-            .strip_prefix("data: ")
-            .and_then(|d| d.strip_suffix('\n'))
-            .unwrap_or_else(|| panic!("not a message: {data:?}"))
-            .to_string();
-        (parse(&head), message)
+        Events {
+            head: parse(&head),
+            reader,
+        }
     }
 
     /// Sends the interrupt, and gives the exit code and stderr once the command has
@@ -269,6 +291,38 @@ impl Watching {
         head.push_str("Connection: close\r\n\r\n");
         stream.write_all(head.as_bytes()).unwrap();
         stream
+    }
+}
+
+/// An open stream of `/events`.
+pub struct Events {
+    /// Its status line and headers.
+    pub head: Reply,
+    reader: BufReader<TcpStream>,
+}
+
+impl Events {
+    /// The next message: the text after `data: `, which an empty line follows. Comments
+    /// are passed over; fails when none comes within 30 seconds.
+    pub fn next_message(&mut self) -> String {
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < PATIENCE, "no message within 30 s");
+            let mut data = String::new();
+            self.reader.read_line(&mut data).unwrap();
+            assert!(!data.is_empty(), "the stream ended");
+            let mut empty = String::new();
+            self.reader.read_line(&mut empty).unwrap();
+            assert_eq!(empty, "\n", "an empty line after {data:?}");
+            if data == ":\n" {
+                continue;
+            }
+            return data
+                .strip_prefix("data: ")
+                .and_then(|d| d.strip_suffix('\n'))
+                .unwrap_or_else(|| panic!("not a message: {data:?}"))
+                .to_string();
+        }
     }
 }
 

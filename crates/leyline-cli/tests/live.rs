@@ -5,51 +5,18 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::net::TcpListener;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
-use common::{History, Reply, after_progress, run_in, run_in_within, watch};
+use common::{
+    History, NO_INDEXER, PY_FIRST, PY_GONE, PY_KEEP, PY_NEW, PY_SECOND, RS_ONE, RS_THREE, RS_TWO,
+    Reply, Watching, after_progress, history, run_in, run_in_within, watch, watch_with,
+};
+use serde_json::Value;
 
 /// The most a run that is expected to end at once may take before it fails.
 const QUICK: Duration = Duration::from_secs(30);
-
-const PY_KEEP: &str = "def keep(x):\n    y = x + 1\n    return y * 2\n";
-const PY_EDIT: &str = "def edit_me(a, b):\n    return a + b\n";
-const PY_EDIT_2: &str = "def edit_me(a, b):\n    total = a + b\n    return total * 3\n";
-const PY_GONE: &str = "def gone(rows):\n    out = {}\n    for key, val in rows:\n        out.setdefault(key, []).append(val)\n    return {k: sorted(v) for k, v in out.items()}\n";
-const PY_NEW: &str = "def brand_new(path):\n    with open(path) as handle:\n        lines = handle.read().splitlines()\n    return [line.strip() for line in lines if line]\n";
-const PY_RENAME_ME: &str = "def rename_me(items):\n    total = 0\n    for item in items:\n        total += item * 2\n    return total + len(items)\n";
-const PY_FIRST: &str = "def first(a):\n    return a * 11 + 3\n";
-const PY_SECOND: &str = "def second(b):\n    return b - 7 * b\n";
-const RS_ONE: &str = "pub fn one(x: u32) -> u32 {\n    let y = x + 1;\n    y * 2\n}\n";
-const RS_TWO: &str = "pub fn two(x: u32) -> u32 {\n    let y = x + 2;\n    y * 3\n}\n";
-const RS_THREE: &str = "pub fn three(x: u32) -> u32 {\n    x * x + 5\n}\n";
-
-/// The history `tests/city.rs` makes: two commits in two languages, a function added,
-/// one removed, one edited, one renamed, two reordered.
-fn history() -> History {
-    let mut h = History::new();
-    h.write(
-        "src/a.py",
-        format!("{PY_KEEP}\n\n{PY_EDIT}\n\n{PY_GONE}\n\n{PY_RENAME_ME}"),
-    )
-    .write("src/order.py", format!("{PY_FIRST}\n\n{PY_SECOND}"))
-    .write("src/lib.rs", format!("{RS_ONE}\n{RS_TWO}"))
-    .write("tests/t.py", PY_KEEP);
-    h.commit("one");
-    h.write(
-        "src/a.py",
-        format!(
-            "{PY_KEEP}\n\n{PY_EDIT_2}\n\n{}\n\n{PY_NEW}",
-            PY_RENAME_ME.replace("rename_me", "renamed")
-        ),
-    )
-    .write("src/order.py", format!("{PY_SECOND}\n\n{PY_FIRST}"))
-    .write("src/lib.rs", format!("{RS_TWO}\n{RS_ONE}\n{RS_THREE}"))
-    .write("tests/t.py", format!("{PY_KEEP}\n\n{PY_EDIT_2}"));
-    h.commit("two");
-    h
-}
 
 /// [`history`] with the working folder edited under `src` and under `tests`.
 fn edited() -> History {
@@ -445,4 +412,330 @@ fn an_interrupt_ends_it() {
         start.elapsed()
     );
     assert_eq!(stderr, "");
+}
+
+/// `leyline -C <dir> --store <store> city --json <args>` as [`watch_with`] runs it,
+/// expecting success: stdout.
+fn city_at(dir: &Path, store: &Path, args: &[&str]) -> String {
+    let home = common::empty_home();
+    let out = Command::cargo_bin("leyline")
+        .unwrap()
+        .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
+        .env("LEYLINE_HOME", home.path())
+        .timeout(QUICK)
+        .arg("-C")
+        .arg(dir)
+        .arg("--store")
+        .arg(store)
+        .args(["city", "--json"])
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Once an answer numbered above `after` is current: its number and text, the text
+/// checked to be what `city --json <args>` prints then.
+fn settled_as_command(h: &History, w: &Watching, after: u64, args: &[&str]) -> (u64, String) {
+    settled_as_command_at(h.r.path(), &h.store(), w, after, args)
+}
+
+/// [`settled_as_command`] for the command run in `dir` on `store`.
+fn settled_as_command_at(
+    dir: &Path,
+    store: &Path,
+    w: &Watching,
+    after: u64,
+    args: &[&str],
+) -> (u64, String) {
+    w.settled(after);
+    let (number, served) = w.answer();
+    assert!(number > after, "{number} after {after}");
+    let printed = city_at(dir, store, args);
+    assert_eq!(served, printed, "answer {number}");
+    (number, served)
+}
+
+fn json_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+/// The changes of a description of this kind.
+fn changes_of<'a>(description: &'a Value, change: &str) -> Vec<&'a str> {
+    description["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["change"] == change)
+        .map(|i| i["address"].as_str().unwrap())
+        .collect()
+}
+
+/// Every address the description names among its changes.
+fn addresses(description: &Value) -> Vec<&str> {
+    description["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["address"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn each_settled_answer_is_the_command_s() {
+    let mut h = history();
+    let w = watch(&h, &[]);
+    let (mut n, _) = settled_as_command(&h, &w, 0, &[]);
+    // A body edited.
+    let three = RS_THREE.replace("x * x + 5", "x * x + 6");
+    h.write("src/lib.rs", format!("{RS_TWO}\n{RS_ONE}\n{three}"));
+    (n, _) = settled_as_command(&h, &w, n, &[]);
+    // A definition added.
+    let added = "def added_now(n):\n    return n * 41 + 2\n";
+    h.write(
+        "src/order.py",
+        format!("{PY_SECOND}\n\n{PY_FIRST}\n\n{added}"),
+    );
+    let (next, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(changes_of(&json_of(&text), "added").contains(&"src/order.py:added_now"));
+    n = next;
+    // One removed.
+    h.write("src/order.py", format!("{PY_SECOND}\n\n{added}"));
+    let (next, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(changes_of(&json_of(&text), "removed").contains(&"src/order.py:first"));
+    n = next;
+    // A file renamed.
+    std::fs::rename(h.r.path().join("tests/t.py"), h.r.path().join("tests/u.py")).unwrap();
+    let (next, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(
+        addresses(&json_of(&text))
+            .iter()
+            .any(|a| a.starts_with("tests/u.py"))
+    );
+    n = next;
+    // A commit made: the answer is from it.
+    let at = h.commit("three");
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    assert_eq!(json_of(&text)["from"], h.c[at].as_str());
+}
+
+#[test]
+fn a_burst_gives_few_answers() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (before, _) = settled_as_command(&h, &w, 0, &[]);
+    let start = Instant::now();
+    for i in 0..50 {
+        h.write(
+            &format!("src/burst{i}.py"),
+            format!("def burst_{i}(n):\n    return n * {i} + 1\n"),
+        );
+    }
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    let (after, _) = settled_as_command(&h, &w, before, &[]);
+    assert!(after - before <= 2, "{before} then {after}");
+}
+
+#[test]
+fn a_broken_file_removes_nothing() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    h.write(
+        "src/a.py",
+        format!("{PY_KEEP}\n\ndef edit_me(a, b):\n    return (a + b\n"),
+    );
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    let description = json_of(&text);
+    assert_eq!(
+        description["held"],
+        serde_json::json!(["src/a.py"]),
+        "{text}"
+    );
+    assert_eq!(changes_of(&description, "removed"), Vec::<&str>::new());
+}
+
+#[test]
+fn a_save_by_rename_is_one_edit() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    let at_head = std::fs::read_to_string(h.r.path().join("src/a.py")).unwrap();
+    let saved = at_head.replace("y = x + 1", "y = x + 100");
+    assert_ne!(saved, at_head);
+    let temporary = h.r.path().join("src/.a.py.swp");
+    std::fs::write(&temporary, saved).unwrap();
+    std::fs::rename(&temporary, h.r.path().join("src/a.py")).unwrap();
+    let (number, text) = settled_as_command(&h, &w, n, &[]);
+    assert_eq!(number, n + 1);
+    let description = json_of(&text);
+    assert_eq!(changes_of(&description, "removed"), Vec::<&str>::new());
+    assert_eq!(changes_of(&description, "body_changed"), ["src/a.py:keep"]);
+}
+
+#[test]
+fn a_new_directory_is_seen() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    h.write("fresh/deeper/made.py", PY_NEW);
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(changes_of(&json_of(&text), "added").contains(&"fresh/deeper/made.py:brand_new"));
+}
+
+#[test]
+fn writes_where_the_engine_does_not_look_give_no_answer() {
+    let mut h = history();
+    h.write(".gitignore", "build/\n");
+    h.commit("ignore the build");
+    h.write("build/first.py", PY_KEEP);
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    for i in 0..200 {
+        h.write(&format!("build/out{i}.py"), format!("x = {i}\n"));
+        if i == 100 {
+            h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+        }
+    }
+    let (n, _) = settled_as_command(&h, &w, n, &[]);
+    for i in 0..200 {
+        h.write(&format!("build/more{i}.py"), format!("y = {i}\n"));
+    }
+    w.stays(n);
+}
+
+#[test]
+fn an_edit_to_an_ignore_file_is_a_change() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    h.write("src/extra.py", PY_NEW);
+    let (n, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(addresses(&json_of(&text)).contains(&"src/extra.py:brand_new"));
+    h.write(".gitignore", "src/extra.py\n");
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    let description = json_of(&text);
+    assert!(
+        !addresses(&description)
+            .iter()
+            .any(|a| a.starts_with("src/extra.py")),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_failed_answer_keeps_the_last() {
+    let h = history();
+    let limit = ["--code-limit", "5000"];
+    let w = watch(&h, &limit);
+    let (n, _) = settled_as_command(&h, &w, 0, &limit);
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    let (small, small_text) = settled_as_command(&h, &w, n, &limit);
+    let lines: String = (0..400).map(|i| format!("    x{i} = a + {i}\n")).collect();
+    h.write("src/big.py", format!("def big(a):\n{lines}    return x0\n"));
+    let state = w.until("a failure", |s| s["state"] == "failed");
+    let printed = run_in(&h.store(), &h.r, &["city", "--code-limit", "5000"], 1);
+    let said = after_progress(&printed);
+    assert_eq!(state["error"], said.strip_suffix('\n').unwrap());
+    assert_eq!(state["number"], small, "{state}");
+    assert_eq!(w.answer(), (small, small_text));
+    let lines: String = (0..4).map(|i| format!("    x{i} = a + {i}\n")).collect();
+    h.write("src/big.py", format!("def big(a):\n{lines}    return x0\n"));
+    let (_, _) = settled_as_command(&h, &w, small, &limit);
+    assert_eq!(w.state()["state"], "following");
+    assert!(w.state()["error"].is_null());
+}
+
+#[test]
+fn a_checkout_and_a_commit_in_a_linked_worktree_are_seen() {
+    let h = history();
+    let place = tempfile::tempdir().unwrap();
+    let wt = place.path().join("wt");
+    let wt_arg = wt.to_str().unwrap();
+    h.r.git(&["worktree", "add", "--quiet", "-b", "side", wt_arg]);
+    let store = h.store();
+    let w = watch_with(&wt, &store, &[], &[]);
+    let (n, _) = settled_as_command_at(&wt, &store, &w, 0, &[]);
+    let head = || h.r.git(&["-C", wt_arg, "rev-parse", "HEAD"]);
+    let commit = |message: &str| {
+        h.r.git(&["-C", wt_arg, "commit", "--quiet", "-am", message]);
+        head()
+    };
+    // A commit there.
+    std::fs::write(wt.join("tests/t.py"), format!("{PY_KEEP}\n\n{PY_GONE}")).unwrap();
+    let made = commit("three");
+    let (n, text) = settled_as_command_at(&wt, &store, &w, n, &[]);
+    assert_eq!(json_of(&text)["from"], made.as_str());
+    // One after the refs are packed.
+    h.r.git(&["pack-refs", "--all"]);
+    std::fs::write(wt.join("tests/t.py"), PY_KEEP).unwrap();
+    let made = commit("four");
+    let (n, text) = settled_as_command_at(&wt, &store, &w, n, &[]);
+    assert_eq!(json_of(&text)["from"], made.as_str());
+    // A checkout.
+    h.r.git(&["-C", wt_arg, "checkout", "--quiet", "--detach", &h.c[0]]);
+    let (_, text) = settled_as_command_at(&wt, &store, &w, n, &[]);
+    assert_eq!(json_of(&text)["from"], h.c[0].as_str());
+}
+
+#[test]
+fn staging_is_not_a_change() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    let (n, _) = settled_as_command(&h, &w, n, &[]);
+    h.r.git(&["add", "tests/t.py"]);
+    w.stays(n);
+}
+
+#[test]
+fn an_empty_repository_is_answered_once_it_has_a_commit() {
+    let mut h = History::new();
+    let w = watch(&h, &[]);
+    w.until("a failure", |s| s["state"] == "failed");
+    h.write("a.py", PY_KEEP);
+    h.commit("one");
+    settled_as_command(&h, &w, 0, &[]);
+}
+
+#[test]
+fn streams_come_and_go() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    for _ in 0..20 {
+        drop(w.events());
+    }
+    let mut kept = w.events();
+    kept.next_message();
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    let message = loop {
+        let message = kept.next_message();
+        let state = json_of(&message);
+        if state["state"] == "following" && state["number"].as_u64().is_some_and(|m| m > n) {
+            break message;
+        }
+    };
+    let (m, _) = settled_as_command(&h, &w, n, &[]);
+    assert_eq!(json_of(&message)["number"], m);
+    assert_eq!(
+        format!("{message}\n"),
+        w.get(&w.with_token("/state"), &[]).text()
+    );
+}
+
+#[test]
+fn the_engine_s_own_writes_give_no_answer() {
+    let h = history();
+    let store = h.r.path().join("data").join("s.db");
+    let w = watch_with(h.r.path(), &store, &[], &[]);
+    let (n, _) = settled_as_command_at(h.r.path(), &store, &w, 0, &[]);
+    w.stays(n);
 }
