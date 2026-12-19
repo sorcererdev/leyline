@@ -1025,8 +1025,13 @@ ul.plain li { margin: 0 0 4px; }
   var marked = -1;
   /** The cause a user was chosen from, to go back to; null after any other choice. */
   var backTo = null;
-  /** The address chosen before a description that does not draw it was given; or null. */
-  var goneAddress = null;
+  /**
+   * The choice a description given no longer drew, `{ address, drawn }`, or null. While it
+   * stands the panel says so, and it is still what the reader chose: a later `give` that
+   * draws its address chooses it again; one that does not keeps it. Any other choice, or
+   * clearing the choice, forgets it.
+   */
+  var gone = null;
 
   /**
    * Selects `t`, or nothing for null; `from` is where the choice was made. A user chosen
@@ -1035,7 +1040,7 @@ ul.plain li { margin: 0 0 4px; }
    */
   function choose(t, from, back) {
     backTo = (from === "user" || from === "give") && back ? back : null;
-    goneAddress = null;
+    gone = null;
     selected = t ? t.i : null;
     litNow = computeLit();
     litBlocks = blocksHolding(litNow);
@@ -1189,9 +1194,9 @@ ul.plain li { margin: 0 0 4px; }
     while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
     backEl = null;
     firstUserEl = null;
-    if (selected === null && goneAddress !== null) {
+    if (selected === null && gone !== null) {
       selectionEl.hidden = false;
-      el("span", "address", goneAddress, selectionEl);
+      el("span", "address", gone.address, selectionEl);
       el("span", "line second", GONE, selectionEl).id = "no-longer";
       return;
     }
@@ -1528,7 +1533,11 @@ ul.plain li { margin: 0 0 4px; }
   //     anew. The view (unless the page was never moved since it was last fitted), the
   //     panel's width, the list's scroll and the choice, by address, are kept.
 
-  /** What arrived with the last description given: three sorted lists of addresses. */
+  /**
+   * What arrived with the last description given: three sorted lists of addresses. Only
+   * things drawn present are compared, by address: a definition removed is `gone` though
+   * its outline is drawn, and a removal undone is `added`.
+   */
   var arrivedNow = { added: [], gone: [], changed: [] };
 
   /** The kind and the shape of each thing drawn present, by its address. */
@@ -1574,9 +1583,11 @@ ul.plain li { margin: 0 0 4px; }
     if (!next || typeof next !== "object" || Array.isArray(next) || next.version !== 1) { return; }
     var before = presentKinds();
     var chosen = selected === null ? null : things[selected];
-    var keep = chosen ? { address: chosen.address, drawn: chosen.drawn } : null;
+    // What the reader chose: the thing chosen, else the choice a give left undrawn.
+    var keep = chosen ? { address: chosen.address, drawn: chosen.drawn } : gone;
     var back = backTo ? backTo.address : null;
-    var gone = goneAddress;
+    // A page that held no description is fitted to the first, however it was moved.
+    var wasEmpty = description === null;
     var scrollEl = document.getElementById("scroll");
     var scrollTop = scrollEl.scrollTop;
     var wasBuilt = built;
@@ -1593,14 +1604,13 @@ ul.plain li { margin: 0 0 4px; }
     var t = keep ? thingAgain(keep.address, keep.drawn) : null;
     var cause = t && back !== null ? presentAt.get(back) : null;
     choose(t, "give", cause && causeAt.has(cause.address) ? cause : null);
-    // The label stays while the address it speaks of is not drawn.
-    if (keep && !t) { gone = keep.address; }
-    if (!t && gone !== null && thingAgain(gone, null) === null) {
-      goneAddress = gone;
+    // Nothing drawn at the address chosen: the label stands, and the choice is kept.
+    if (keep && !t) {
+      gone = keep;
       showSelection();
     }
 
-    if (fitted) {
+    if (fitted || wasEmpty) {
       fit();
       if (drag) { drag.ox = view.ox; drag.oy = view.oy; }
     }

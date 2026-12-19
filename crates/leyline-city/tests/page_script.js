@@ -87,7 +87,9 @@ function scan(html) {
       else if (c === ">") { break; }
     }
     const tag = name[1].toLowerCase();
-    const element = { tag: tag, attrs: attributes(html.slice(open + name[0].length, i)), text: null };
+    const element = {
+      tag: tag, attrs: attributes(html.slice(open + name[0].length, i)), text: null, at: open
+    };
     elements.push(element);
     at = i + 1;
     if (RAW_TEXT.has(tag)) {
@@ -408,7 +410,9 @@ class Element {
   get textContent() { return this.childNodes.map(function (n) { return n.textContent; }).join(""); }
   set textContent(value) {
     this.childNodes.forEach(function (n) { n.parentNode = null; });
+    const emptied = this.childNodes.length > 0;
     this.childNodes = [];
+    if (emptied) { clampScrolls(); }
     const text = value === null || value === undefined ? "" : String(value);
     if (text !== "") {
       const t = textNode(text);
@@ -437,6 +441,7 @@ class Element {
     if (i < 0) { throw new Error("NotFoundError: the node to be removed is not a child of this node"); }
     this.childNodes.splice(i, 1);
     node.parentNode = null;
+    clampScrolls();
     return node;
   }
   setAttribute(name, value) {
@@ -514,6 +519,56 @@ markup.forEach(function (m) {
     titleElement.textContent = m.text;
   }
 });
+
+// The scrolling of the list's box, `#scroll`, as a browser keeps it: its content is every
+// element the markup puts inside it, and what was built in them, each 20 pixels high, in a
+// box 300 pixels high. `scrollTop` is held within what the content leaves to scroll, and
+// held there again whenever something is taken out of the page, as a browser does when
+// the content shrinks under the scroll (to 0 when it is emptied).
+const SCROLL_BOX = 300;
+const ROW = 20;
+/** The elements with an id that the markup puts inside the element whose id is `id`. */
+function inside(id) {
+  const start = markup.findIndex(function (m) { return m.attrs.get("id") === id; });
+  if (start < 0) { return []; }
+  const tag = markup[start].tag;
+  const from = markup[start].at;
+  // Its end: the close tag that brings the count of its own tag back to none.
+  const re = new RegExp("<(/?)" + tag + "(?=[\\s>])", "gi");
+  re.lastIndex = from;
+  let depth = 0, end = html.length, m;
+  while ((m = re.exec(html)) !== null) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) { end = m.index; break; }
+  }
+  return markup
+    .filter(function (e) { return e.at > from && e.at < end && e.attrs.has("id"); })
+    .map(function (e) { return byId.get(e.attrs.get("id")); })
+    .filter(function (e, i, all) { return e && all.indexOf(e) === i; });
+}
+function descendants(e) {
+  let n = 0;
+  e.children.forEach(function (c) { n += 1 + descendants(c); });
+  return n;
+}
+const scrollers = [];
+function makeScroller(e) {
+  if (!e) { return; }
+  const content = inside(e.id);
+  let top = 0;
+  function room() {
+    let rows = 0;
+    content.forEach(function (c) { rows += 1 + descendants(c); });
+    return Math.max(0, rows * ROW - SCROLL_BOX);
+  }
+  Object.defineProperty(e, "scrollTop", {
+    get: function () { return top; },
+    set: function (value) { top = Math.max(0, Math.min(Number(value) || 0, room())); }
+  });
+  scrollers.push({ clamp: function () { if (top > 0) { top = Math.min(top, room()); } } });
+}
+function clampScrolls() { scrollers.forEach(function (s) { s.clamp(); }); }
+makeScroller(byId.get("scroll"));
 
 const documentListeners = listeners();
 const doc = {
@@ -1340,6 +1395,90 @@ const GIVE_STEPS = {
     const before = panelNow();
     const after = given.give.map(function (d, i) { give(i); return panelNow(); });
     report.give_of_no_description_keeps_what_is_drawn = { before: before, after: after };
+  },
+  /** A page with no description moved by a wheel step, a drag and the zoom button, then given one. */
+  an_empty_page_moved_is_fitted_to_its_first: function () {
+    const m = middle();
+    dispatch(canvas, makeEvent("wheel", {
+      clientX: m.x, clientY: m.y, deltaX: 0, deltaY: 120, deltaZ: 0, deltaMode: 0
+    }));
+    settle();
+    const wheeled = viewNow();
+    dispatch(canvas, pointer("pointerdown", m.x, m.y, 1));
+    dispatch(canvas, pointer("pointermove", m.x + 60, m.y + 30, 1));
+    dispatch(canvas, pointer("pointerup", m.x + 60, m.y + 30, 0));
+    settle();
+    click("zoom-out");
+    const moved = viewNow();
+    give(0);
+    report.an_empty_page_moved_is_fitted_to_its_first = {
+      wheeled: wheeled, moved: moved, after: panelNow()
+    };
+  },
+  /** A choice gone, the same description given again, then one that holds it once more. */
+  give_brings_back_a_choice: function () {
+    hook().select(given.args.choose);
+    settle();
+    give(0);
+    const gone = panelNow();
+    give(0);
+    const again = panelNow();
+    give(1);
+    report.give_brings_back_a_choice = {
+      gone: gone, again: again, back: panelNow(), code: codeRows(), label: selectionPart("no-longer")
+    };
+  },
+  /** A choice gone, then another thing chosen, then a description that holds the first. */
+  another_choice_forgets_the_gone: function () {
+    hook().select(given.args.choose);
+    settle();
+    give(0);
+    hook().select(given.args.other);
+    settle();
+    give(1);
+    report.another_choice_forgets_the_gone = { after: panelNow(), label: selectionPart("no-longer") };
+  },
+  /** A zoom, the fit button, then a description of another size. */
+  the_fit_button_keeps_the_page_fitted: function () {
+    click("zoom-in");
+    const zoomed = viewNow();
+    click("fit");
+    give(0);
+    report.the_fit_button_keeps_the_page_fitted = { zoomed: zoomed, after: panelNow() };
+  },
+  /** A description given while the map is held but not yet dragged past its threshold. */
+  give_while_a_drag_is_held_still: function () {
+    const m = middle();
+    dispatch(canvas, pointer("pointerdown", m.x, m.y, 1));
+    dispatch(canvas, pointer("pointermove", m.x + 1, m.y + 1, 1));
+    settle();
+    const before = viewNow();
+    give(0);
+    const afterGive = viewNow();
+    dispatch(canvas, pointer("pointermove", m.x + 40, m.y, 1));
+    settle();
+    const moved = viewNow();
+    dispatch(canvas, pointer("pointerup", m.x + 40, m.y, 0));
+    settle();
+    report.give_while_a_drag_is_held_still = {
+      before: before, given: afterGive, moved: moved, selected: plain(hook().selected())
+    };
+  },
+  /** A description given while the handle is held but not yet moved. */
+  give_while_the_handle_is_held_still: function () {
+    const handle = byIdOrThrow("panel-handle");
+    const width = page.innerWidth;
+    dispatch(handle, pointer("pointerdown", width - 360, 300, 1));
+    settle();
+    const before = plain(hook().panelWidth());
+    give(0);
+    const afterGive = plain(hook().panelWidth());
+    dispatch(handle, pointer("pointermove", width - 400, 300, 1));
+    settle();
+    const moved = plain(hook().panelWidth());
+    dispatch(handle, pointer("pointerup", width - 400, 300, 0));
+    settle();
+    report.give_while_the_handle_is_held_still = { before: before, given: afterGive, moved: moved };
   },
   /** A user chosen from the list of a cause, then a description given. */
   give_keeps_the_way_back: function () {

@@ -241,7 +241,7 @@ fn the_code_scrolls_by_itself() {
 }
 
 #[test]
-fn the_label_of_no_code_is_the_page_s_only_new_sentence() {
+fn the_label_of_no_code_is_written_once() {
     let text = template();
     let label = "Code is on this page only for definitions that changed.";
     assert_eq!(text.matches(label).count(), 1, "the label of call 7");

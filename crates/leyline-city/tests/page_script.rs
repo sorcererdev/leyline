@@ -2073,3 +2073,158 @@ fn give_keeps_the_way_back() {
     );
     assert_eq!(record["after"]["ids"][0], "back", "{label}: {record}");
 }
+
+/// `view` is the view that fits a map of `size`, and says it is fitted.
+fn check_fitted(label: &str, view: &Value, size: &Value) {
+    assert_eq!(view["fitted"], true, "{label}: {view}");
+    let (k, ox, oy) = fitted_view(size);
+    assert!(close(&view["k"], k), "{label}: {view}, not {k}");
+    assert!(close(&view["ox"], ox), "{label}: {view}, not {ox}");
+    assert!(close(&view["oy"], oy), "{label}: {view}, not {oy}");
+}
+
+#[test]
+fn an_empty_page_moved_is_fitted_to_its_first() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let label = "an empty page moved is fitted to its first";
+    let report = run_give(
+        label,
+        "an_empty_page_moved_is_fitted_to_its_first",
+        &sorcerer_leyline_city::live_page(),
+        std::slice::from_ref(&d1.value),
+        Value::Null,
+    );
+    let record = &report["an_empty_page_moved_is_fitted_to_its_first"];
+    assert_eq!(record["wheeled"]["fitted"], false, "{label}: {record}");
+    assert_eq!(record["moved"]["fitted"], false, "{label}: {record}");
+    check_fitted(label, &record["after"]["view"], &d1.value["size"]);
+    check_given_panel(label, &record["after"], &d1);
+}
+
+#[test]
+fn give_brings_back_a_choice() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "give brings back a choice";
+    // `k` is in the second description only.
+    let report = run_give(
+        label,
+        "give_brings_back_a_choice",
+        &d2.page,
+        &[d1.value.clone(), d2.value.clone()],
+        serde_json::json!({"choose": "x.py:k"}),
+    );
+    let record = &report["give_brings_back_a_choice"];
+    let shown = serde_json::json!(["x.py:k", "no longer on the map"]);
+    for state in ["gone", "again"] {
+        assert!(
+            record[state]["selected"].is_null(),
+            "{label}: {state}: {record}"
+        );
+        assert_eq!(record[state]["selection"], shown, "{label}: {state}");
+        check_given_panel(label, &record[state], &d1);
+    }
+    let back = &record["back"];
+    assert_eq!(back["selected"], "x.py:k", "{label}: {record}");
+    assert!(record["label"].is_null(), "{label}: {record}");
+    let entry = &d2.value["code"][item_of("x.py:k", &d2.value).unwrap()];
+    assert_eq!(
+        record["code"],
+        Value::from(rows_of(entry, false).0),
+        "{label}"
+    );
+    assert_ne!(record["code"], Value::Null, "{label}");
+    check_given_panel(label, back, &d2);
+}
+
+#[test]
+fn another_choice_forgets_the_gone() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "another choice forgets the address gone";
+    let report = run_give(
+        label,
+        "another_choice_forgets_the_gone",
+        &d2.page,
+        &[d1.value.clone(), d2.value.clone()],
+        serde_json::json!({"choose": "x.py:k", "other": "x.py:h"}),
+    );
+    let record = &report["another_choice_forgets_the_gone"];
+    assert_eq!(record["after"]["selected"], "x.py:h", "{label}: {record}");
+    assert!(record["label"].is_null(), "{label}: {record}");
+}
+
+#[test]
+fn the_fit_button_keeps_the_page_fitted() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let big = given(&describe(&one_large_file("big.py")));
+    let label = "the fit button keeps the page fitted";
+    let report = run_give(
+        label,
+        "the_fit_button_keeps_the_page_fitted",
+        &d1.page,
+        std::slice::from_ref(&big.value),
+        Value::Null,
+    );
+    let record = &report["the_fit_button_keeps_the_page_fitted"];
+    assert_eq!(record["zoomed"]["fitted"], false, "{label}: {record}");
+    check_fitted(label, &record["after"]["view"], &big.value["size"]);
+}
+
+#[test]
+fn give_while_a_drag_is_held_still() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let big = given(&describe(&one_large_file("big.py")));
+    let label = "give while a drag is held still";
+    let report = run_give(
+        label,
+        "give_while_a_drag_is_held_still",
+        &d1.page,
+        std::slice::from_ref(&big.value),
+        Value::Null,
+    );
+    let record = &report["give_while_a_drag_is_held_still"];
+    // Under its threshold the drag has not moved the page: the give fits the new map,
+    // and the drag goes on from that fit.
+    check_fitted(label, &record["before"], &d1.value["size"]);
+    check_fitted(label, &record["given"], &big.value["size"]);
+    let (_, ox, oy) = fitted_view(&big.value["size"]);
+    let moved = &record["moved"];
+    assert!(close(&moved["ox"], ox + 40.0), "{label}: {moved}");
+    assert!(close(&moved["oy"], oy), "{label}: {moved}");
+    assert_eq!(moved["fitted"], false, "{label}: {moved}");
+    assert!(record["selected"].is_null(), "{label}: {record}");
+}
+
+#[test]
+fn give_while_the_handle_is_held_still() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "give while the handle is held still";
+    let report = run_give(
+        label,
+        "give_while_the_handle_is_held_still",
+        &d1.page,
+        std::slice::from_ref(&d2.value),
+        Value::Null,
+    );
+    let record = &report["give_while_the_handle_is_held_still"];
+    assert_eq!(record["before"], 360, "{label}: {record}");
+    assert_eq!(record["given"], 360, "{label}: {record}");
+    assert_eq!(record["moved"], 400, "{label}: {record}");
+}
