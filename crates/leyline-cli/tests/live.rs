@@ -784,6 +784,23 @@ fn a_directory_made_again_is_followed() {
     assert!(addresses(&json_of(&text)).contains(&"src/pkg/p.py:brand_new"));
 }
 
+#[test]
+fn a_directory_moved_away_and_made_again_is_followed() {
+    let mut h = history();
+    h.write("src/pkg/p.py", PY_KEEP);
+    h.commit("a package");
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    // Moved away and made again before the next reading.
+    std::fs::rename(h.r.path().join("src/pkg"), h.r.path().join("src/old")).unwrap();
+    h.write("src/pkg/p.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    let (n, _) = settled_as_command(&h, &w, n, &[]);
+    // An edit in the directory made again.
+    h.write("src/pkg/p.py", format!("{PY_KEEP}\n\n{PY_NEW}"));
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(addresses(&json_of(&text)).contains(&"src/pkg/p.py:brand_new"));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_new_link_is_a_change() {
@@ -854,6 +871,10 @@ fn a_reading_that_failed_leaves_it_listening() {
         .unwrap()
         .write_all(b"def locked():\n    return 1\n")
         .unwrap();
+    if std::fs::File::open(deep.join("locked.py")).is_ok() {
+        println!("skipped: a file of mode 000 can be read here (run as root), so no reading fails");
+        return;
+    }
     let failed = w.until("a failure", |s| s["state"] == "failed");
     assert!(
         failed["error"]

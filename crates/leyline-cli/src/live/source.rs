@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use notify::event::{AccessKind, MetadataKind, ModifyKind};
+use notify::event::{AccessKind, MetadataKind, ModifyKind, RenameMode};
 use notify::{
     Config, Event, EventKind, EventKindMask, PathOp, RecommendedWatcher, Watcher, WatcherKind,
 };
@@ -156,12 +156,13 @@ impl Own {
         if beside(&self.store) || beside(&self.deps) {
             return true;
         }
-        // The trees the dependency half exports for the indexer, and their scratch.
+        // What the dependency half makes for a tree: the trees it exports for the
+        // indexer, their scratch, and the tree's lock; and whatever lies under them.
         path.strip_prefix(&self.deps_dir)
             .ok()
             .and_then(|rest| rest.components().next())
             .and_then(|first| first.as_os_str().to_str())
-            .is_some_and(|first| first.starts_with("export-") || first.starts_with("scratch-"))
+            .is_some_and(sorcerer_leyline_deps::made_for_a_tree)
     }
 }
 
@@ -398,14 +399,34 @@ impl Disk {
 
     /// Forgets the watches notify no longer has: those of directories removed, whose
     /// watch ends with them where each directory is watched on its own; and all of them
-    /// when events were lost, so that the next reading watches them anew.
+    /// when events were lost, so that the next reading watches them anew. A directory
+    /// moved away keeps its watch, which follows it under the old name: its watches are
+    /// ended here, so that a directory made again at that name is watched by the next
+    /// reading. A directory moved in is not forgotten: it is heard through its parent.
     fn forget(&mut self, event: &Event) {
         if event.need_rescan() {
             self.watched.clear();
-        } else if matches!(event.kind, EventKind::Remove(_)) {
-            for path in &event.paths {
-                self.watched.retain(|dir| !dir.starts_with(path));
+            return;
+        }
+        let (gone, moved) = match event.kind {
+            EventKind::Remove(_) => (&event.paths[..], false),
+            // The first path of a rename that names both is where it came from.
+            EventKind::Modify(ModifyKind::Name(RenameMode::From | RenameMode::Both)) => {
+                (&event.paths[..event.paths.len().min(1)], true)
             }
+            _ => return,
+        };
+        let ended: Vec<PathBuf> = self
+            .watched
+            .iter()
+            .filter(|dir| gone.iter().any(|path| dir.starts_with(path)))
+            .cloned()
+            .collect();
+        for dir in &ended {
+            self.watched.remove(dir);
+        }
+        if moved && !ended.is_empty() {
+            self.apply(ended.iter().map(PathOp::unwatch).collect());
         }
     }
 
@@ -598,6 +619,53 @@ mod tests {
     }
 
     #[test]
+    fn apart_a_directory_moved_away_and_made_again_is_heard_after_the_next_reading() {
+        let (r, _store, env) = repository(&[("src/pkg/p.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::Apart);
+        read(&mut disk, &env);
+        settle(&mut disk);
+        std::fs::rename(r.path().join("src/pkg"), r.path().join("src/old")).unwrap();
+        r.write("src/pkg/p.py", SOURCE);
+        assert!(hears_within(&mut disk, Duration::from_secs(30)));
+        settle(&mut disk);
+        read(&mut disk, &env);
+        settle(&mut disk);
+        r.write("src/pkg/p.py", EDITED);
+        assert!(hears_within(&mut disk, Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_directory_moved_away_is_forgotten_and_one_moved_in_is_not() {
+        use notify::event::{EventKind, ModifyKind, RenameMode};
+        let (_r, _store, env) = repository(&[("src/pkg/sub/p.py", SOURCE), ("lib/l.py", SOURCE)]);
+        let mut disk = disk(&env, Hearing::Apart);
+        read(&mut disk, &env);
+        let root = env.repo.work_dir().unwrap();
+        let (pkg, sub, lib) = (
+            root.join("src/pkg"),
+            root.join("src/pkg/sub"),
+            root.join("lib"),
+        );
+        assert!([&pkg, &sub, &lib].iter().all(|d| disk.watched.contains(*d)));
+        let renamed = |mode, paths: &[&Path]| {
+            paths.iter().fold(
+                notify::Event::new(EventKind::Modify(ModifyKind::Name(mode))),
+                |event, path| event.add_path(path.to_path_buf()),
+            )
+        };
+        // Moved in, or moved without saying which way: nothing is forgotten.
+        disk.forget(&renamed(RenameMode::To, &[&lib]));
+        disk.forget(&renamed(RenameMode::Any, &[&lib]));
+        disk.forget(&renamed(RenameMode::Both, &[&root.join("elsewhere"), &lib]));
+        assert!(disk.watched.contains(&lib));
+        // Moved away: the directory and those under it.
+        disk.forget(&renamed(RenameMode::From, &[&pkg]));
+        assert!(!disk.watched.contains(&pkg) && !disk.watched.contains(&sub));
+        disk.forget(&renamed(RenameMode::Both, &[&lib, &root.join("lib2")]));
+        assert!(!disk.watched.contains(&lib));
+    }
+
+    #[test]
     fn apart_a_directory_refused_for_the_limit_is_not_asked_for_again() {
         let (_r, _store, env) = repository(&[("src/a.py", SOURCE), ("lib/b.py", SOURCE)]);
         let mut disk = disk(&env, Hearing::Apart);
@@ -710,6 +778,13 @@ mod tests {
         }
     }
 
+    /// A tree's id as the dependency half names its directories by it.
+    macro_rules! tree {
+        () => {
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+        };
+    }
+
     fn own() -> Own {
         Own {
             store: PathBuf::from("/w/data/s.db"),
@@ -729,9 +804,12 @@ mod tests {
             "/w/data/s.db-journal",
             "/w/data/s.deps.db",
             "/w/data/s.deps.db-wal",
-            "/w/data/export-abc",
-            "/w/data/export-edited-abc/m.src",
-            "/w/data/scratch-abc/x",
+            concat!("/w/data/export-", tree!()),
+            concat!("/w/data/export-edited-", tree!(), "/m.src"),
+            concat!("/w/data/scratch-", tree!(), "/x"),
+            concat!("/w/data/scratch-edited-", tree!(), "/deep/x"),
+            concat!("/w/data/lock-", tree!()),
+            concat!("/w/data/export-", tree!(), "000000000000000000000000/m.src"),
             "/w/.git/index.lock",
             "/w/.git/refs/heads/main.lock",
         ] {
@@ -746,6 +824,12 @@ mod tests {
             "/w/data/s.db.old",
             "/w/data/notes.src",
             "/w/data/exported",
+            "/w/data/scratch-notes.py",
+            "/w/data/export-data/x.py",
+            "/w/data/lock-file",
+            concat!("/w/data/export-other-", tree!(), "/x"),
+            "/w/data/export-b825dc642cb6eb9a060e54bf8d69288fbee4904/x",
+            "/w/data/scratch-4B825DC642CB6EB9A060E54BF8D69288FBEE4904/x",
             "/w/src/a.lock",
             "/w/.git/HEAD",
             "/w/.git/index",

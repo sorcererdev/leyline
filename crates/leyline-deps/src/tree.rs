@@ -384,7 +384,7 @@ pub fn edited_tree(
         Ok(file) => file,
         Err(why) => return Ok(Err(why)),
     };
-    let (dirs, spellings) = match RunDirs::at(dir, &key.tree, "edited-") {
+    let (dirs, spellings) = match RunDirs::at(dir, &key.tree, EDITED) {
         Ok(made) => made,
         Err(why) => return Ok(Err(why)),
     };
@@ -588,7 +588,7 @@ pub fn places_at<D: DepsStore>(
 /// Takes the exclusive lock on the file `dir/lock-<tree>`, made if it is not there; the
 /// system releases it when the file is closed or the process ends.
 fn lock_tree(dir: &Path, tree: &Oid) -> Result<std::fs::File, Unavailable> {
-    let lock_name = format!("lock-{}", tree.to_hex());
+    let lock_name = format!("{LOCK}{}", tree.to_hex());
     let lock_path = dir.join(&lock_name);
     std::fs::create_dir_all(dir)
         .and_then(|()| {
@@ -779,6 +779,32 @@ impl From<Unavailable> for Failure {
     }
 }
 
+/// The first word of the name of a run's export directory.
+const EXPORT: &str = "export-";
+/// The first word of the name of a run's scratch directory.
+const SCRATCH: &str = "scratch-";
+/// The first word of the name of a tree's lock file.
+const LOCK: &str = "lock-";
+/// The kind word, after the first, of the directories of a run on an edited tree.
+const EDITED: &str = "edited-";
+
+/// Whether `name` is one this crate gives, in its directory, to what it makes for one
+/// tree: the export or scratch directory of a run (`export-` or `scratch-`, then
+/// `edited-` or nothing, then the tree's id in hex), or the tree's lock (`lock-` and
+/// the id).
+pub fn made_for_a_tree(name: &str) -> bool {
+    let tree_id = |hex: &str| {
+        matches!(hex.len(), 40 | 64) && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if let Some(hex) = name.strip_prefix(LOCK) {
+        return tree_id(hex);
+    }
+    [EXPORT, SCRATCH]
+        .iter()
+        .filter_map(|word| name.strip_prefix(word))
+        .any(|rest| tree_id(rest.strip_prefix(EDITED).unwrap_or(rest)))
+}
+
 /// The export and the scratch directory of one tree, side by side, and their names.
 struct RunDirs {
     export: PathBuf,
@@ -798,8 +824,8 @@ impl RunDirs {
             .map_err(|e| directory_unusable(format!("cannot resolve it: {e}")))?;
         let hex = tree.to_hex();
         let (export_name, scratch_name) = (
-            format!("export-{kind}{hex}"),
-            format!("scratch-{kind}{hex}"),
+            format!("{EXPORT}{kind}{hex}"),
+            format!("{SCRATCH}{kind}{hex}"),
         );
         let dirs = RunDirs {
             export: real.join(&export_name),
