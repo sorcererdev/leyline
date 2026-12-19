@@ -432,18 +432,24 @@ watch.
 - Produces, on `window.leylineCity`:
   - `give(description)`: draws `description` in place of the one the page holds.
   - `arrived()`: `{ added: [..], gone: [..], changed: [..] }`, each a sorted list of
-    addresses, comparing the blocks and buildings of the description before the last
-    `give` with those after it: `added` are addresses only after, `gone` only before,
-    `changed` in both with another `kind` or `shape`. All empty before any `give`.
+    addresses, comparing the blocks and buildings drawn present (not the outlines of
+    what was removed, moved or carried) in the description before the last `give` with
+    those after it: `added` are addresses only after, `gone` only before, `changed` in
+    both with another `kind` or `shape`. So a definition removed is `gone` though its
+    outline is drawn, and a removal undone is `added`. All empty before any `give`.
   - `view()`: `{ k, ox, oy, fitted }`, the view in force.
 - The script's text of the page, the template in `page.html`, holds one new line that
   is exactly `/*LIVE*/`, inside the script's function and after everything `give`
   needs. `page(description)` removes that line. The embedded description may be
   `null`: the page then draws an empty map and an empty panel until `give`.
-- What `give` keeps: the view, unless the page was never moved, in which case it
-  stays fitted to the whole map; the panel's width; the list's scroll; and what is
-  chosen, by address. When the chosen address is no longer on the map, nothing is
-  chosen and the panel shows the fixed label `no longer on the map` after the address.
+- What `give` keeps: the view, unless the page is fitted (it was never moved, or the
+  reader last asked for the whole map), in which case it stays fitted to the whole
+  map; the panel's width; the list's scroll; and what is chosen, by address. A page
+  that held no description is fitted to the first one it is given, whatever was done
+  to the empty page. When the chosen address is no longer on the map, nothing is
+  chosen and the panel shows the fixed label `no longer on the map` after the address;
+  while the label stands the address is still what the reader chose, and a later
+  `give` that holds it chooses it again.
 - `give` leaves nothing of the description before it: no thing, list entry, sentence
   or note, and no listener twice.
 
