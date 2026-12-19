@@ -367,6 +367,8 @@ class Element {
     this.__listeners = listeners();
     this.hidden = false;
     this.type = "";
+    // How many times its text was set through `textContent`.
+    this.__writes = 0;
     // The inline style: what the script sets on it, kept and read back.
     this.style = inlineStyle();
     const self = this;
@@ -409,6 +411,7 @@ class Element {
   get firstChild() { return this.childNodes.length ? this.childNodes[0] : null; }
   get textContent() { return this.childNodes.map(function (n) { return n.textContent; }).join(""); }
   set textContent(value) {
+    this.__writes++;
     this.childNodes.forEach(function (n) { n.parentNode = null; });
     const emptied = this.childNodes.length > 0;
     this.childNodes = [];
@@ -434,6 +437,18 @@ class Element {
     if (node.parentNode) { node.parentNode.removeChild(node); }
     node.parentNode = this;
     this.childNodes.push(node);
+    return node;
+  }
+  insertBefore(node, before) {
+    if (before === null || before === undefined) { return this.appendChild(node); }
+    const at = this.childNodes.indexOf(before);
+    if (at < 0) { throw new Error("NotFoundError: the node before which to insert is not a child of this node"); }
+    if (!node || (node.nodeType !== 1 && node.nodeType !== 3)) {
+      throw new TypeError("insertBefore: the argument is not a node");
+    }
+    if (node.parentNode) { node.parentNode.removeChild(node); }
+    node.parentNode = this;
+    this.childNodes.splice(this.childNodes.indexOf(before), 0, node);
     return node;
   }
   removeChild(node) {
@@ -569,6 +584,11 @@ function makeScroller(e) {
 }
 function clampScrolls() { scrollers.forEach(function (s) { s.clamp(); }); }
 makeScroller(byId.get("scroll"));
+// The panel's header holds, as in the page, the elements the markup puts inside it, so
+// that where an element is put among them is seen.
+if (byId.has("head")) {
+  inside("head").forEach(function (e) { byId.get("head").appendChild(e); });
+}
 
 const documentListeners = listeners();
 const doc = {
@@ -1586,26 +1606,27 @@ const GIVE_STEPS = {
 // 5. The steps of the live page: the step sends the stream its messages and answers the
 //    page's fetches, then lets the page's promises run (`flush`).
 
-/** The last child of the panel's header, and its children, as the step sees them. */
+/** The first child of the panel's header, and its children, as the step sees them. */
 function liveNow() {
   const kids = byIdOrThrow("head").children;
-  const last = kids.length ? kids[kids.length - 1] : null;
-  if (!last) { return null; }
+  const first = kids.length ? kids[0] : null;
+  if (!first) { return null; }
   return {
-    tag: last.localName,
-    id: last.id,
-    role: last.getAttribute("role"),
-    class: last.className,
-    style: Object.keys(last.style).length,
-    children: last.children.map(function (c) {
+    tag: first.localName,
+    id: first.id,
+    role: first.getAttribute("role"),
+    class: first.className,
+    style: Object.keys(first.style).length,
+    head: kids.map(function (k) { return k.id; }),
+    children: first.children.map(function (c) {
       return {
         tag: c.localName, text: c.textContent, elements: c.children.length,
-        class: c.className, style: Object.keys(c.style).length
+        class: c.className, style: Object.keys(c.style).length, writes: c.__writes
       };
     })
   };
 }
-/** What the live element's spans say: the state's, then the reach's. */
+/** What the live element's lines say: the state's, then the reach's. */
 function labels() {
   const live = liveNow();
   if (!live) { throw new Error("the panel's header has no child"); }
@@ -1673,6 +1694,62 @@ function liveState() {
 }
 
 const LIVE_STEPS = {
+  /** What is said while the answer a message names is not held, and after it is. */
+  live_is_not_current_until_drawn: async function () {
+    const seen = {};
+    // Nothing held, and the first fetch fails: the first answer is still being worked out.
+    send(message("following", 1));
+    seen.first_asked = labels();
+    await rejectFetch(0);
+    seen.first_failed = labels();
+    await flush();
+    seen.first_failed_later = labels();
+    send(message("following", 1));
+    await answerFetch(1, 200, header("1"), body(0));
+    seen.first_drawn = labels();
+    send(message("following", 1, "working"));
+    seen.held_reach_working = labels();
+    // Answer 2, with its reach shown: the reach's line stays until 2 is drawn.
+    send(message("following", 2, "in"));
+    seen.second_asked = labels();
+    await answerFetch(2, 200, header("2"), body(1));
+    seen.second_drawn = labels();
+    // Answer 3's fetch fails: the page goes on saying it is not current.
+    send(message("following", 3));
+    seen.third_asked = labels();
+    await rejectFetch(3);
+    seen.third_failed = labels();
+    await flush();
+    seen.third_failed_later = labels();
+    send(message("following", 4));
+    seen.fourth_asked = labels();
+    await answerFetch(4, 200, header("4"), body(0));
+    seen.fourth_drawn = liveState();
+    report.live_is_not_current_until_drawn = seen;
+  },
+  /** Answer 2 asked, the server answers with its answer 3; then a message naming 3. */
+  live_holds_the_header_s_number: async function () {
+    send(message("following", 2));
+    await answerFetch(0, 200, header("3"), body(0));
+    send(message("following", 3));
+    await flush();
+    report.live_holds_the_header_s_number = liveState();
+  },
+  /** Answer 1 drawn, then each message of `args.messages` twice: the writes of each line. */
+  live_writes_only_what_changes: async function () {
+    send(message("following", 1));
+    await answerFetch(0, 200, header("1"), body(0));
+    const writes = function () { return liveNow().children.map(function (c) { return c.writes; }); };
+    const after = [];
+    given.args.messages.forEach(function (m) {
+      const before = writes();
+      send(m);
+      send(m);
+      const now = writes();
+      after.push({ labels: labels(), writes: [now[0] - before[0], now[1] - before[1]] });
+    });
+    report.live_writes_only_what_changes = after;
+  },
   /** Before any message, then after a message of the first answer being worked out. */
   live_first: async function () {
     const before = liveNow();
@@ -1684,11 +1761,15 @@ const LIVE_STEPS = {
   live_takes_an_answer: async function () {
     send(message("following", 1));
     const asked = fetchesNow();
+    const waiting = labels();
     await answerFetch(0, 200, header("1"), body(0));
     const after = liveState();
+    after.live = liveNow();
     send(message("following", 1));
     await flush();
-    report.live_takes_an_answer = { asked: asked, after: after, again: liveState(), urls: fetchesNow() };
+    report.live_takes_an_answer = {
+      asked: asked, waiting: waiting, after: after, again: liveState(), urls: fetchesNow()
+    };
   },
   /** Messages naming 3 while 2 is fetched: 3 is fetched after 2, once. */
   live_fetches_once_at_a_time: async function () {
@@ -1745,8 +1826,10 @@ const LIVE_STEPS = {
     seen.urls = fetchesNow();
     report.live_a_failed_fetch_keeps_the_page = seen;
   },
-  /** Each message of `args.messages` in turn: what the live element says after each. */
+  /** Answer 1 drawn, then each message of `args.messages` in turn: what is said after each. */
   live_says_working_failed_and_reach: async function () {
+    send(message("following", 1));
+    await answerFetch(0, 200, header("1"), body(0));
     const after = [];
     given.args.messages.forEach(function (m) {
       send(m);
@@ -1771,6 +1854,12 @@ const LIVE_STEPS = {
     send(message("working", 1, "working"));
     await flush();
     seen.working = liveState();
+    // The stream fails again, and comes back naming an answer the page does not hold.
+    streamFails();
+    send(message("following", 2, "in"));
+    seen.unheld = liveState();
+    await answerFetch(1, 200, header("2"), body(0));
+    seen.drawn = liveState();
     report.live_says_stopped = seen;
   },
   /** The first description given arrives through the fetch; then `args.choose` is chosen. */

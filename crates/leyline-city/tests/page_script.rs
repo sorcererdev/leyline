@@ -2291,6 +2291,29 @@ fn check_requests(label: &str, state: &Value, urls: &Value) {
     }
 }
 
+/// The live element: `#head`'s first element child, before the header's own title and
+/// sentences, with no class and no style, holding two lines that are `div`s.
+fn check_live_element(label: &str, live: &Value) {
+    assert_eq!(live["tag"], "div", "{label}: {live}");
+    assert_eq!(live["id"], "live", "{label}: {live}");
+    assert_eq!(live["role"], "status", "{label}: {live}");
+    assert_eq!(live["class"], "", "{label}: {live}");
+    assert_eq!(live["style"], 0, "{label}: {live}");
+    assert_eq!(
+        live["head"],
+        serde_json::json!(["live", "title", "sentences"]),
+        "{label}: {live}"
+    );
+    let children = live["children"].as_array().unwrap();
+    assert_eq!(children.len(), 2, "{label}: {live}");
+    for child in children {
+        assert_eq!(child["tag"], "div", "{label}: {live}");
+        assert_eq!(child["elements"], 0, "{label}: {live}");
+        assert_eq!(child["class"], "", "{label}: {live}");
+        assert_eq!(child["style"], 0, "{label}: {live}");
+    }
+}
+
 #[test]
 fn live_first() {
     if !node_available() {
@@ -2301,19 +2324,8 @@ fn live_first() {
     let record = &report["live_first"];
     for when in ["before", "after"] {
         let live = &record[when];
-        assert_eq!(live["tag"], "div", "{label}: {when}: {live}");
-        assert_eq!(live["id"], "live", "{label}: {when}: {live}");
-        assert_eq!(live["role"], "status", "{label}: {when}: {live}");
-        assert_eq!(live["class"], "", "{label}: {when}: {live}");
-        assert_eq!(live["style"], 0, "{label}: {when}: {live}");
+        check_live_element(&format!("{label}: {when}"), live);
         let children = live["children"].as_array().unwrap();
-        assert_eq!(children.len(), 2, "{label}: {when}: {live}");
-        for child in children {
-            assert_eq!(child["tag"], "span", "{label}: {when}: {live}");
-            assert_eq!(child["elements"], 0, "{label}: {when}: {live}");
-            assert_eq!(child["class"], "", "{label}: {when}: {live}");
-            assert_eq!(child["style"], 0, "{label}: {when}: {live}");
-        }
         assert_eq!(children[0]["text"], FIRST, "{label}: {when}");
         assert_eq!(children[1]["text"], "", "{label}: {when}");
     }
@@ -2343,9 +2355,13 @@ fn live_takes_an_answer() {
         serde_json::json!([{"url": answer, "options": false, "answered": false}]),
         "{label}"
     );
+    // Until the answer is drawn, the page does not say it is following.
+    assert_eq!(record["waiting"], labels(FIRST, ""), "{label}");
     let after = &record["after"];
     assert_eq!(after["labels"], labels(FOLLOWING, ""), "{label}");
     check_live_drew(label, after, &d1);
+    // After a give, the live element is still the header's first.
+    check_live_element(label, &after["live"]);
     // The same number again: nothing is fetched.
     let again = &record["again"];
     assert_eq!(again["fetches"], 1, "{label}: {again}");
@@ -2368,7 +2384,7 @@ fn live_fetches_once_at_a_time() {
     let record = &report["live_fetches_once_at_a_time"];
     let during = &record["during"];
     assert_eq!(during["fetches"], 1, "{label}: {during}");
-    assert_eq!(during["labels"], labels(FOLLOWING, ""), "{label}");
+    assert_eq!(during["labels"], labels(FIRST, ""), "{label}");
     check_live_empty(label, during);
     let between = &record["between"];
     assert_eq!(between["fetches"], 2, "{label}: {between}");
@@ -2394,14 +2410,16 @@ fn live_a_failed_fetch_keeps_the_page() {
         Value::Null,
     );
     let record = &report["live_a_failed_fetch_keeps_the_page"];
-    // Each failure keeps what is drawn, and the next message naming 2 asks again.
+    // Each failure keeps what is drawn, and the next message naming 2 asks again; while 2
+    // is not drawn, the page says a newer answer is being worked out.
     for (n, when) in ["first", "rejected", "missing", "unparsed", "no_description"]
         .into_iter()
         .enumerate()
     {
         let state = &record[when];
+        let said = if n == 0 { FOLLOWING } else { WORKING };
         assert_eq!(state["fetches"], n + 1, "{label}: {when}: {state}");
-        assert_eq!(state["labels"], labels(FOLLOWING, ""), "{label}: {when}");
+        assert_eq!(state["labels"], labels(said, ""), "{label}: {when}");
         check_live_drew(&format!("{label}: {when}"), state, &d1);
     }
     // Answered with no number in its header: the message's number is held.
@@ -2453,6 +2471,11 @@ fn live_says_working_failed_and_reach() {
     let failed_error = format!("{FAILED}{REASON}");
     let reach_failed = format!("{REACH_FAILED}{REASON}");
     let cases: Vec<(String, Value)> = vec![
+        // The first answer could not be made: said as it is, and nothing is fetched.
+        (
+            message_with("failed", None, None, None, Some(REASON)),
+            labels(&failed_error, ""),
+        ),
         (message("first", None, None, None), labels(FIRST, "")),
         (
             message("following", Some(1), None, None),
@@ -2495,15 +2518,16 @@ fn live_says_working_failed_and_reach() {
         ),
     ];
     let messages: Vec<&String> = cases.iter().map(|(m, _)| m).collect();
+    // Answer 1 is drawn first: the messages naming it speak of the answer held.
     let report = run_live(
         label,
         "live_says_working_failed_and_reach",
-        &[],
+        std::slice::from_ref(&first_description().value),
         serde_json::json!({"messages": messages}),
     );
-    let after = report["live_says_working_failed_and_reach"]["after"]
-        .as_array()
-        .unwrap();
+    let record = &report["live_says_working_failed_and_reach"];
+    assert_eq!(record["state"]["fetches"], 1, "{label}: {record}");
+    let after = record["after"].as_array().unwrap();
     assert_eq!(after.len(), cases.len(), "{label}");
     for ((m, expected), live) in cases.iter().zip(after) {
         let children = live["children"].as_array().unwrap();
@@ -2534,7 +2558,8 @@ fn live_says_stopped() {
         Value::Null,
     );
     let record = &report["live_says_stopped"];
-    assert_eq!(record["following"], labels(FOLLOWING, REACH_IN), "{label}");
+    // Nothing held yet: the first answer is being worked out.
+    assert_eq!(record["following"], labels(FIRST, ""), "{label}");
     assert_eq!(record["stopped"], labels(STOPPED, ""), "{label}");
     // The answer fetched before the stream failed is drawn; the label stands.
     let answered = &record["answered"];
@@ -2548,7 +2573,99 @@ fn live_says_stopped() {
     let working = &record["working"];
     assert_eq!(working["labels"], labels(WORKING, REACH_WORKING), "{label}");
     assert_eq!(working["fetches"], 1, "{label}: {working}");
-    check_requests(label, working, &Value::Array(Vec::new()));
+    // Back after another failure, naming an answer not held: it is fetched, and the page
+    // is said current only once it is drawn.
+    let unheld = &record["unheld"];
+    assert_eq!(unheld["fetches"], 2, "{label}: {unheld}");
+    assert_eq!(unheld["labels"], labels(WORKING, ""), "{label}");
+    let drawn = &record["drawn"];
+    assert_eq!(drawn["labels"], labels(FOLLOWING, REACH_IN), "{label}");
+    check_requests(label, drawn, &Value::Array(Vec::new()));
+}
+
+#[test]
+fn live_is_not_current_until_drawn() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "live: not current until drawn";
+    let report = run_live(
+        label,
+        "live_is_not_current_until_drawn",
+        &[d1.value.clone(), d2.value.clone()],
+        Value::Null,
+    );
+    let r = &report["live_is_not_current_until_drawn"];
+    let expected = [
+        ("first_asked", labels(FIRST, "")),
+        ("first_failed", labels(FIRST, "")),
+        ("first_failed_later", labels(FIRST, "")),
+        ("first_drawn", labels(FOLLOWING, "")),
+        ("held_reach_working", labels(FOLLOWING, REACH_WORKING)),
+        ("second_asked", labels(WORKING, REACH_WORKING)),
+        ("second_drawn", labels(FOLLOWING, REACH_IN)),
+        // The reach's line speaks of answer 2, held, until another is drawn.
+        ("third_asked", labels(WORKING, REACH_IN)),
+        ("third_failed", labels(WORKING, REACH_IN)),
+        ("third_failed_later", labels(WORKING, REACH_IN)),
+        ("fourth_asked", labels(WORKING, REACH_IN)),
+    ];
+    for (when, said) in expected {
+        assert_eq!(r[when], said, "{label}: {when}: {r}");
+    }
+    let last = &r["fourth_drawn"];
+    assert_eq!(last["labels"], labels(FOLLOWING, ""), "{label}: {last}");
+    assert_eq!(last["fetches"], 5, "{label}: {last}");
+    check_live_drew(label, last, &d1);
+}
+
+#[test]
+fn live_holds_the_header_s_number() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let label = "live: holds the header's number";
+    let report = run_live(
+        label,
+        "live_holds_the_header_s_number",
+        std::slice::from_ref(&d1.value),
+        Value::Null,
+    );
+    let state = &report["live_holds_the_header_s_number"];
+    // Asked for 2, given 3: a message naming 3 fetches nothing, and 3 is current.
+    assert_eq!(state["fetches"], 1, "{label}: {state}");
+    assert_eq!(state["labels"], labels(FOLLOWING, ""), "{label}: {state}");
+    check_live_drew(label, state, &d1);
+}
+
+#[test]
+fn live_writes_only_what_changes() {
+    if !node_available() {
+        return;
+    }
+    let label = "live: writes only what changes";
+    let messages = [
+        message("following", Some(1), Some("in"), None),
+        message("working", Some(1), None, None),
+    ];
+    let report = run_live(
+        label,
+        "live_writes_only_what_changes",
+        std::slice::from_ref(&first_description().value),
+        serde_json::json!({"messages": messages}),
+    );
+    let after = &report["live_writes_only_what_changes"];
+    // Each message sent twice: a line is written once when its text changes, else never.
+    assert_eq!(
+        *after,
+        serde_json::json!([
+            {"labels": [FOLLOWING, REACH_IN], "writes": [0, 1]},
+            {"labels": [WORKING, ""], "writes": [1, 1]},
+        ]),
+        "{label}"
+    );
 }
 
 #[test]
