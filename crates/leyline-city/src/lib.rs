@@ -183,7 +183,7 @@ pub use describe::{
     Block, BlockReach, Building, Counts, DescribedReach, Description, District, ReachCause,
     describe,
 };
-pub use page::page;
+pub use page::{live_page, page};
 
 /// Decides which things are drawn and where every rectangle goes. A function of its
 /// input: it never fails, and the same input gives the same result.

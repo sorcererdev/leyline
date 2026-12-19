@@ -3,7 +3,7 @@
 mod common;
 
 use common::{def, input, item, module};
-use sorcerer_leyline_city::{describe, page};
+use sorcerer_leyline_city::{describe, live_page, page};
 
 const OPEN: &str = "<script type=\"application/json\" id=\"city-description\">";
 
@@ -428,4 +428,68 @@ fn the_handle_is_between_the_map_and_the_panel() {
     for part in ["width: 6px", "cursor: col-resize"] {
         assert!(handle.contains(part), "the rule of the handle: {handle}");
     }
+}
+
+/// The lines of `text` that are exactly `/*LIVE*/`.
+fn live_lines(text: &str) -> usize {
+    text.lines().filter(|l| *l == "/*LIVE*/").count()
+}
+
+#[test]
+fn the_written_page_holds_no_line_of_the_live_page() {
+    let defs = vec![module("a.py", 1)];
+    let description = describe(&input(defs.clone(), defs, Vec::new()));
+    let text = page(&description);
+    assert_eq!(live_lines(&text), 0);
+    assert!(!text.contains("/*LIVE*/"));
+    // Only the marker and the line `/*LIVE*/` with its line feed differ from the template.
+    let json = serde_json::to_string(&description)
+        .unwrap()
+        .replace('<', "\\u003c");
+    let template = template();
+    assert_eq!(
+        text.len(),
+        template.len() - "/*LIVE*/\n".len() - "/*DESCRIPTION*/".len() + json.len()
+    );
+    assert_eq!(
+        text.replace(&json, "/*DESCRIPTION*/"),
+        template.replace("/*LIVE*/\n", "")
+    );
+}
+
+#[test]
+fn the_live_line_stands_in_the_script_after_the_hook() {
+    let text = template();
+    assert_eq!(live_lines(&text), 1);
+    let script = text.rfind("<script>").expect("the page has its script");
+    let live = text.find("\n/*LIVE*/\n").expect("the line stands alone") + 1;
+    let hook = text.find("window.leylineCity = api").expect("the hook");
+    let end = text.rfind("})();").expect("the script's function ends");
+    assert!(
+        script < hook && hook < live && live < end,
+        "the line /*LIVE*/"
+    );
+}
+
+#[test]
+fn the_live_page_holds_no_description() {
+    let text = live_page();
+    assert_eq!(read_back(&text), serde_json::Value::Null);
+    assert_eq!(live_lines(&text), 1);
+    assert_eq!(text, template().replace("/*DESCRIPTION*/", "null"));
+}
+
+#[test]
+fn the_page_can_be_given_a_description() {
+    let text = template();
+    for name in ["give:", "arrived:", "view:"] {
+        assert!(text.contains(name), "the hook lacks {name}");
+    }
+}
+
+#[test]
+fn the_label_of_a_choice_gone_is_the_page_s_own() {
+    let text = template();
+    let label = "no longer on the map";
+    assert_eq!(text.matches(label).count(), 1, "the label of a choice gone");
 }

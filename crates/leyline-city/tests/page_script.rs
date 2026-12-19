@@ -35,8 +35,15 @@ fn node_available() -> bool {
 
 /// The harness's report on `page`, given on standard input.
 fn run(label: &str, page: &str) -> Value {
+    harness(label, None, page)
+}
+
+/// The harness's report on `input`, given on standard input, with `step` as its argument
+/// when there is one.
+fn harness(label: &str, step: Option<&str>, input: &str) -> Value {
     let mut child = Command::new("node")
         .arg(HARNESS)
+        .args(step)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -46,7 +53,7 @@ fn run(label: &str, page: &str) -> Value {
         .stdin
         .take()
         .unwrap()
-        .write_all(page.as_bytes())
+        .write_all(input.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(
@@ -1530,4 +1537,539 @@ fn the_numbers_take_the_width_of_the_largest() {
     );
     assert_eq!(f["code_digits"], "5", "{f}");
     check("numbers of three and five digits", &data);
+}
+
+// -------------------------------------------------------------------------------------
+// A second description given to the page in place of the one it holds.
+
+/// The harness's report on `page` booted and then put through the step `step`, which
+/// gives it the descriptions `give`; `args` is what else the step reads. It ran to the end.
+fn run_give(label: &str, step: &str, page: &str, give: &[Value], args: Value) -> Value {
+    let input = serde_json::json!({"page": page, "give": give, "args": args});
+    let report = harness(label, Some(step), &input.to_string());
+    check_ran(label, &report);
+    report
+}
+
+/// A description as the page `leyline city` writes for it and as JSON.
+struct Given {
+    page: String,
+    value: Value,
+}
+
+fn given(description: &sorcerer_leyline_city::Description) -> Given {
+    Given {
+        page: page(description),
+        value: serde_json::to_value(description).unwrap(),
+    }
+}
+
+/// `d` with the shape of its text in `source`, as an index would give it a shape of its
+/// own text: two texts give two shapes.
+fn own_shape(mut d: sorcerer_leyline_city::Def, source: &str) -> sorcerer_leyline_city::Def {
+    let text = &source[d.start_byte as usize..d.end_byte as usize];
+    d.shape = format!(
+        "{:064x}",
+        text.bytes()
+            .fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
+    );
+    d
+}
+
+/// The file `x.py` whose functions are `(name, value)`: each `def name():` returning its
+/// value. Its text and its definitions, the module first.
+fn x_file(functions: &[(&str, u32)]) -> (String, Vec<sorcerer_leyline_city::Def>) {
+    let text: String = functions
+        .iter()
+        .map(|(name, n)| format!("def {name}():\n    return {n}\n\n"))
+        .collect();
+    let mut defs = vec![own_shape(whole("x.py", &text), &text)];
+    for (name, n) in functions {
+        let first = format!("def {name}():");
+        let last = format!("return {n}\n");
+        let address = format!("x.py:{name}");
+        defs.push(own_shape(
+            placed(&address, Some("x.py"), &text, &first, &last),
+            &text,
+        ));
+    }
+    (text, defs)
+}
+
+/// `A`: `f`, `g` and `h`.
+fn at_a() -> (String, Vec<sorcerer_leyline_city::Def>) {
+    x_file(&[("f", 1), ("g", 2), ("h", 3)])
+}
+
+/// The first description: `f` changed.
+fn first_description() -> Given {
+    let (a, a_defs) = at_a();
+    let (b, b_defs) = x_file(&[("f", 10), ("g", 2), ("h", 3)]);
+    let data = input(a_defs, b_defs, vec![item("x.py:f", "body_changed", None)]);
+    given(&describe(&with_sources(
+        data,
+        sources(&[("x.py", &a)], &[("x.py", &b)]),
+    )))
+}
+
+/// The second: `f` changed again, `g` removed, `k` added.
+fn second_description() -> Given {
+    let (a, a_defs) = at_a();
+    let (b, b_defs) = x_file(&[("f", 20), ("h", 3), ("k", 4)]);
+    let data = input(
+        a_defs,
+        b_defs,
+        vec![
+            item("x.py:f", "body_changed", None),
+            item("x.py:g", "removed", None),
+            item("x.py:k", "added", None),
+        ],
+    );
+    given(&describe(&with_sources(
+        data,
+        sources(&[("x.py", &a)], &[("x.py", &b)]),
+    )))
+}
+
+/// What the panel of a page given `d` shows agrees with what the page made with `d`
+/// showed when it was opened (`boot`).
+fn check_given_panel(label: &str, panel: &Value, d: &Given) {
+    let boot = run(label, &d.page)["boot"].clone();
+    for key in [
+        "title",
+        "document_title",
+        "sentences",
+        "revisions",
+        "legend",
+        "notes",
+        "notes_title_hidden",
+        "changes_title",
+        "entries",
+    ] {
+        assert_eq!(panel[key], boot[key], "{label}: {key}");
+    }
+    assert_eq!(
+        panel["entries"].as_array().unwrap().len(),
+        d.value["changes"].as_array().unwrap().len(),
+        "{label}"
+    );
+}
+
+/// The kind and the shape of each thing drawn present, by its address. A block has no
+/// kind.
+fn present_kinds(d: &Value) -> std::collections::BTreeMap<String, (Value, Value)> {
+    d["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(d["buildings"].as_array().unwrap())
+        .filter(|t| t["drawn"] == "present")
+        .map(|t| {
+            let kind = t.get("kind").cloned().unwrap_or(Value::Null);
+            (
+                t["address"].as_str().unwrap().to_string(),
+                (kind, t["shape"].clone()),
+            )
+        })
+        .collect()
+}
+
+/// What arrived from `before` to `after`: the addresses drawn present only after, only
+/// before, and in both with another kind or shape; each sorted.
+fn arrived(before: &Value, after: &Value) -> Value {
+    let (b, a) = (present_kinds(before), present_kinds(after));
+    let added: Vec<&String> = a.keys().filter(|k| !b.contains_key(*k)).collect();
+    let gone: Vec<&String> = b.keys().filter(|k| !a.contains_key(*k)).collect();
+    let changed: Vec<&String> = a
+        .iter()
+        .filter(|(k, v)| b.get(*k).is_some_and(|w| w != *v))
+        .map(|(k, _)| k)
+        .collect();
+    serde_json::json!({"added": added, "gone": gone, "changed": changed})
+}
+
+const NOTHING_ARRIVED: &str = r#"{"added": [], "gone": [], "changed": []}"#;
+
+#[test]
+fn give_keeps_the_place() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "give keeps the place";
+    let report = run_give(
+        label,
+        "give_keeps_the_place",
+        &d1.page,
+        std::slice::from_ref(&d2.value),
+        serde_json::json!({"choose": "x.py:f"}),
+    );
+    let record = &report["give_keeps_the_place"];
+    let (before, after) = (&record["before"], &record["after"]);
+    assert_eq!(before["view"]["fitted"], false, "{label}: {record}");
+    assert_eq!(before["selected"], "x.py:f", "{label}: {record}");
+    assert!(before["panel"].as_i64().unwrap() > 360, "{label}: {record}");
+    assert_eq!(after["view"], before["view"], "{label}");
+    assert_eq!(after["selected"], "x.py:f", "{label}");
+    assert_eq!(after["panel"], before["panel"], "{label}");
+    assert_eq!(after["scroll"], before["scroll"], "{label}");
+    let entry = &d2.value["code"][item_of("x.py:f", &d2.value).unwrap()];
+    let (rows, classes) = rows_of(entry, false);
+    assert_eq!(record["code"], Value::from(rows), "{label}");
+    assert_eq!(record["code_classes"], Value::from(classes), "{label}");
+    assert_ne!(record["code"], Value::Null, "{label}");
+    assert_eq!(
+        strings(&record["panel"]["selection"])
+            .first()
+            .map(String::as_str),
+        Some("x.py:f"),
+        "{label}"
+    );
+    // The entry of the list that speaks of it is marked, and only that one.
+    let at = item_of("x.py:f", &d2.value).unwrap().to_string();
+    assert_eq!(
+        record["panel"]["current"],
+        serde_json::json!([at]),
+        "{label}"
+    );
+    check_given_panel(label, &record["panel"], &d2);
+}
+
+#[test]
+fn a_removed_choice_keeps_its_outline() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "a removed choice keeps its outline";
+    let report = run_give(
+        label,
+        "give_keeps_the_place",
+        &d1.page,
+        std::slice::from_ref(&d2.value),
+        serde_json::json!({"choose": "x.py:g"}),
+    );
+    let record = &report["give_keeps_the_place"];
+    assert_eq!(record["after"]["selected"], "x.py:g", "{label}: {record}");
+    let removal = d2.value["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["address"] == "x.py:g" && c["change"] == "removed")
+        .unwrap();
+    let (rows, _) = rows_of(&d2.value["code"][removal], false);
+    assert_eq!(record["code"], Value::from(rows), "{label}");
+}
+
+#[test]
+fn give_says_what_arrived() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let expected = arrived(&d1.value, &d2.value);
+    // The fixture adds a definition, removes one and edits one.
+    for list in ["added", "gone", "changed"] {
+        assert!(
+            strings(&expected[list]).iter().any(|a| a.contains(':')),
+            "the fixture is as meant: {expected}"
+        );
+    }
+    let label = "give says what arrived";
+    let report = run_give(
+        label,
+        "give_says_what_arrived",
+        &d1.page,
+        std::slice::from_ref(&d2.value),
+        Value::Null,
+    );
+    let record = &report["give_says_what_arrived"];
+    let nothing: Value = serde_json::from_str(NOTHING_ARRIVED).unwrap();
+    assert_eq!(record["before"], nothing, "{label}");
+    assert_eq!(record["after"], expected, "{label}");
+    check_given_panel(label, &record["panel"], &d2);
+}
+
+#[test]
+fn give_clears_a_choice_that_is_gone() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "give clears a choice that is gone";
+    // `k` is in the second description only: chosen there, then the first is given.
+    let report = run_give(
+        label,
+        "give_clears_a_choice_that_is_gone",
+        &d2.page,
+        std::slice::from_ref(&d1.value),
+        serde_json::json!({"choose": "x.py:k"}),
+    );
+    let record = &report["give_clears_a_choice_that_is_gone"];
+    assert_eq!(record["before"], "x.py:k", "{label}: {record}");
+    let after = &record["after"];
+    assert!(after["selected"].is_null(), "{label}: {record}");
+    assert_eq!(after["selection_hidden"], false, "{label}: {record}");
+    assert_eq!(
+        after["selection"],
+        serde_json::json!(["x.py:k", "no longer on the map"]),
+        "{label}"
+    );
+    assert_eq!(record["label"], "no longer on the map", "{label}");
+    assert_eq!(after["current"], serde_json::json!([]), "{label}");
+    check_given_panel(label, after, &d1);
+    let escaped = &record["after_escape"];
+    assert_eq!(escaped["selection_hidden"], true, "{label}: {record}");
+    assert_eq!(escaped["selection"], serde_json::json!([]), "{label}");
+}
+
+#[test]
+fn give_twice_adds_nothing_twice() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "give twice adds nothing twice";
+    let report = run_give(
+        label,
+        "give_twice_adds_nothing_twice",
+        &d1.page,
+        &[d2.value.clone(), d2.value.clone()],
+        Value::Null,
+    );
+    let record = &report["give_twice_adds_nothing_twice"];
+    let after = &record["after"];
+    assert_eq!(
+        after["entries"].as_array().unwrap().len(),
+        d2.value["changes"].as_array().unwrap().len(),
+        "{label}: {after}"
+    );
+    assert_eq!(
+        after["notes"].as_array().unwrap().len(),
+        d2.value["notes"].as_array().unwrap().len(),
+        "{label}: {after}"
+    );
+    check_given_panel(label, after, &d2);
+    assert_eq!(
+        record["listeners_after"], record["listeners_before"],
+        "{label}"
+    );
+    // One wheel step of 120 pixels, as the page counts it.
+    let step = (-120.0f64 * 0.0015).exp();
+    let wheel = &record["wheel"];
+    let ratio = wheel["after"].as_f64().unwrap() / wheel["before"].as_f64().unwrap();
+    assert!((ratio - step).abs() < 1e-9, "{label}: {wheel}, not {step}");
+}
+
+#[test]
+fn give_of_the_same_changes_nothing() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let label = "give of the same changes nothing";
+    let report = run_give(
+        label,
+        "give_of_the_same_changes_nothing",
+        &d1.page,
+        std::slice::from_ref(&d1.value),
+        Value::Null,
+    );
+    let record = &report["give_of_the_same_changes_nothing"];
+    let nothing: Value = serde_json::from_str(NOTHING_ARRIVED).unwrap();
+    assert_eq!(record["fitted"]["fitted"], true, "{label}: {record}");
+    assert_eq!(record["fitted_after"]["view"], record["fitted"], "{label}");
+    assert_eq!(record["fitted_after"]["arrived"], nothing, "{label}");
+    assert_eq!(record["zoomed"]["fitted"], false, "{label}: {record}");
+    assert_eq!(record["zoomed_after"]["view"], record["zoomed"], "{label}");
+    assert_eq!(record["zoomed_after"]["arrived"], nothing, "{label}");
+}
+
+/// The page made with no description draws nothing and takes `d` as the page made with
+/// it shows it.
+fn check_no_description_takes(label: &str, d: &Given) {
+    let report = run_give(
+        label,
+        "a_page_with_no_description_takes_one",
+        &sorcerer_leyline_city::live_page(),
+        std::slice::from_ref(&d.value),
+        Value::Null,
+    );
+    assert!(report["boot"]["version"].is_null(), "{label}");
+    let record = &report["a_page_with_no_description_takes_one"];
+    let before = &record["before"];
+    assert_eq!(before["drawn"]["blocks"], 0, "{label}: {before}");
+    assert_eq!(before["drawn"]["buildings"], 0, "{label}: {before}");
+    for key in ["sentences", "revisions", "notes", "entries", "selection"] {
+        assert_eq!(before[key], serde_json::json!([]), "{label}: {key}");
+    }
+    for key in ["title", "changes_title"] {
+        assert_eq!(before[key], "", "{label}: {key}");
+    }
+    assert_eq!(before["selection_hidden"], true, "{label}");
+    let nothing: Value = serde_json::from_str(NOTHING_ARRIVED).unwrap();
+    assert_eq!(record["arrived_before"], nothing, "{label}");
+    let after = &record["after"];
+    check_given_panel(label, after, d);
+    let boot = run(label, &d.page)["boot"].clone();
+    assert_eq!(after["drawn"], boot["at_fit"], "{label}");
+    assert_eq!(after["view"]["fitted"], true, "{label}");
+    let added: Vec<String> = present_kinds(&d.value).into_keys().collect();
+    assert_eq!(
+        record["arrived"],
+        serde_json::json!({"added": added, "gone": [], "changed": []}),
+        "{label}"
+    );
+}
+
+#[test]
+fn a_page_with_no_description_takes_one() {
+    if !node_available() {
+        return;
+    }
+    check_no_description_takes("no description, then the first", &first_description());
+    for (name, data) in common::fixtures() {
+        check_no_description_takes(name, &given(&describe(&data)));
+    }
+}
+
+/// The view that fits a map of `size` in the harness's map of 1200 by 800 pixels, as
+/// the page fits it: a margin of 16 pixels, the vertical axis at 0.8.
+fn fitted_view(size: &Value) -> (f64, f64, f64) {
+    let w = size[0].as_f64().unwrap().max(1.0);
+    let h = size[1].as_f64().unwrap().max(1.0);
+    let k = ((1200.0 - 32.0) / w)
+        .min((800.0 - 32.0) / (h * 0.8))
+        .clamp(0.01, 96.0);
+    (k, (1200.0 - w * k) / 2.0, (800.0 - h * k * 0.8) / 2.0)
+}
+
+fn close(a: &Value, b: f64) -> bool {
+    a.as_f64().is_some_and(|a| (a - b).abs() < 1e-6)
+}
+
+#[test]
+fn a_never_moved_page_stays_fitted() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let big = given(&describe(&one_large_file("big.py")));
+    assert_ne!(
+        big.value["size"], d1.value["size"],
+        "the fixture is as meant"
+    );
+    let label = "a never moved page stays fitted";
+    let report = run_give(
+        label,
+        "a_never_moved_page_stays_fitted",
+        &d1.page,
+        std::slice::from_ref(&big.value),
+        Value::Null,
+    );
+    let record = &report["a_never_moved_page_stays_fitted"];
+    assert_eq!(record["before"]["fitted"], true, "{label}: {record}");
+    let view = &record["after"]["view"];
+    assert_eq!(view["fitted"], true, "{label}: {view}");
+    let (k, ox, oy) = fitted_view(&big.value["size"]);
+    assert!(close(&view["k"], k), "{label}: {view}, not {k}");
+    assert!(close(&view["ox"], ox), "{label}: {view}, not {ox}");
+    assert!(close(&view["oy"], oy), "{label}: {view}, not {oy}");
+    // The whole map is in view.
+    let (w, h) = (
+        big.value["size"][0].as_f64().unwrap(),
+        big.value["size"][1].as_f64().unwrap(),
+    );
+    assert!(ox >= 0.0 && oy >= 0.0, "{label}: {view}");
+    assert!(
+        ox + w * k <= 1200.0 && oy + h * k * 0.8 <= 800.0,
+        "{label}: {view}"
+    );
+    check_drawn(label, "after give", &record["after"]["drawn"], &big.value);
+    check_given_panel(label, &record["after"], &big);
+}
+
+#[test]
+fn give_of_no_description_keeps_what_is_drawn() {
+    if !node_available() {
+        return;
+    }
+    let d1 = first_description();
+    let mut other_version = second_description().value;
+    other_version["version"] = Value::from(2);
+    let label = "give of no description keeps what is drawn";
+    let report = run_give(
+        label,
+        "give_of_no_description_keeps_what_is_drawn",
+        &d1.page,
+        &[
+            other_version,
+            Value::Null,
+            Value::from("a description"),
+            serde_json::json!([]),
+            Value::from(1),
+            serde_json::json!({}),
+        ],
+        serde_json::json!({"choose": "x.py:f"}),
+    );
+    let record = &report["give_of_no_description_keeps_what_is_drawn"];
+    assert_eq!(record["before"]["selected"], "x.py:f", "{label}: {record}");
+    for after in record["after"].as_array().unwrap() {
+        assert_eq!(*after, record["before"], "{label}");
+    }
+}
+
+#[test]
+fn give_while_held_breaks_neither() {
+    if !node_available() {
+        return;
+    }
+    let (d1, d2) = (first_description(), second_description());
+    let label = "give while the map is dragged and the handle held";
+    let report = run_give(
+        label,
+        "give_while_held",
+        &d1.page,
+        &[d2.value, d1.value.clone()],
+        Value::Null,
+    );
+    let record = &report["give_while_held"];
+    // The drag goes on from where it began, over the second description.
+    let (_, ox, oy) = fitted_view(&d1.value["size"]);
+    let dragged = &record["dragged"];
+    assert!(close(&dragged["ox"], ox + 80.0), "{label}: {dragged}");
+    assert!(close(&dragged["oy"], oy + 20.0), "{label}: {dragged}");
+    assert_eq!(dragged["fitted"], false, "{label}: {dragged}");
+    assert_eq!(record["after_drag"], *dragged, "{label}");
+    // The handle, held through a give, takes the width of the last move.
+    assert_eq!(record["panel"], 440, "{label}: {record}");
+    check_given_panel(label, &record["after"], &d1);
+}
+
+#[test]
+fn give_keeps_the_way_back() {
+    if !node_available() {
+        return;
+    }
+    let d = given(&describe(&direct_users()));
+    let label = "give keeps the way back";
+    let report = run_give(
+        label,
+        "give_keeps_the_way_back",
+        &d.page,
+        std::slice::from_ref(&d.value),
+        serde_json::json!({"cause": "src/a.py:f0"}),
+    );
+    let record = &report["give_keeps_the_way_back"];
+    let expected = serde_json::json!({"selected": "src/c.py:f1", "back": "back to src/a.py:f0"});
+    assert_eq!(record["before"], expected, "{label}: {record}");
+    assert_eq!(
+        record["after"]["selected"], "src/c.py:f1",
+        "{label}: {record}"
+    );
+    assert_eq!(
+        record["after"]["back"], "back to src/a.py:f0",
+        "{label}: {record}"
+    );
+    assert_eq!(record["after"]["ids"][0], "back", "{label}: {record}");
 }

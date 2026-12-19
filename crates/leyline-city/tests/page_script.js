@@ -9,6 +9,13 @@
 // description element or no script). It decides nothing about what is right: the test
 // (`page_script.rs`) compares the report with the description.
 //
+//     node page_script.js STEP < given.json
+//
+// With the name of one of the steps that give the page a description (`GIVE_STEPS`),
+// standard input is instead one JSON object: `page`, the whole page; `give`, the list of
+// descriptions the step gives it; and `args`, what else the step reads. The page is then
+// booted and that one step run.
+//
 // Only what node ships is used (`fs`, `vm`), nothing newer than node 18.
 
 "use strict";
@@ -142,8 +149,16 @@ function colours(sheets) {
   return { light: light, dark: dark };
 }
 
-const html = fs.readFileSync(0, "utf8");
-if (html.length === 0) { cannotReport("no input"); }
+const input = fs.readFileSync(0, "utf8");
+if (input.length === 0) { cannotReport("no input"); }
+/** The step that gives, when one is named; null for the whole run of the steps. */
+const giveStep = process.argv.length > 2 ? process.argv[2] : null;
+let given = { page: input, give: [], args: {} };
+if (giveStep !== null) {
+  try { given = JSON.parse(input); } catch (e) { cannotReport("the input of " + giveStep + " is not JSON"); }
+}
+const html = given.page;
+if (typeof html !== "string" || html.length === 0) { cannotReport("no page"); }
 const markup = scan(html);
 const descriptionElement = markup.find(function (e) { return e.attrs.get("id") === "city-description"; });
 if (!descriptionElement) { cannotReport("the page has no element with id city-description"); }
@@ -1165,6 +1180,210 @@ function panelStep() {
     windowWidth(w);
     return { window: w, state: panelState() };
   });
+}
+
+// -------------------------------------------------------------------------------------
+// 4. The steps that give the page a description, one to a run.
+
+/** The view in force, as the hook gives it. */
+function viewNow() { return plain(hook().view()); }
+/** Gives the page the `i`th description given to the run. */
+function give(i) {
+  hook().give(given.give[i]);
+  settle();
+}
+/** What the panel shows that is computed from the description, and what is drawn. */
+function panelNow() {
+  return {
+    title: text("title"),
+    document_title: titleElement ? titleElement.textContent : null,
+    sentences: texts("sentences"),
+    revisions: texts("revisions"),
+    legend: texts("legend"),
+    notes: texts("notes"),
+    notes_title_hidden: byIdOrThrow("notes-title").hidden,
+    changes_title: text("changes-title"),
+    entries: entryButtons().map(function (b) {
+      const address = b.children.find(function (c) { return c.classList.contains("address"); });
+      return { entry: b.getAttribute("data-entry"), address: address ? address.textContent : null };
+    }),
+    current: entryButtons()
+      .filter(function (e) { return e.getAttribute("aria-current") !== null; })
+      .map(function (e) { return e.getAttribute("data-entry"); }),
+    selection_hidden: byIdOrThrow("selection").hidden,
+    selection: texts("selection"),
+    hover: shown("hover"),
+    drawn: plain(hook().drawn()),
+    selected: plain(hook().selected()),
+    view: viewNow()
+  };
+}
+/** How many listeners each target the page listens on holds, by type. */
+function listenerCounts() {
+  const counts = {};
+  function count(name, target) {
+    ["click", "pointerdown", "pointermove", "pointerup", "pointerleave", "pointercancel",
+      "lostpointercapture", "wheel", "keydown", "dblclick", "resize", "change"].forEach(function (type) {
+      const n = target.__listeners.of(type).length;
+      if (n > 0) { counts[name + " " + type] = n; }
+    });
+  }
+  ["canvas", "panel-handle", "changes", "zoom-in", "zoom-out", "fit", "selection", "scroll"]
+    .forEach(function (id) { count("#" + id, byIdOrThrow(id)); });
+  count("document", doc);
+  count("window", { __listeners: windowListeners });
+  mediaLists.forEach(function (list, i) { count("media " + i, list); });
+  counts.observers = observers.filter(function (o) { return o.__targets.length > 0; }).length;
+  return counts;
+}
+
+const GIVE_STEPS = {
+  /** After a zoom, a choice, a wider panel and a scroll of the list, a second description. */
+  give_keeps_the_place: function () {
+    click("zoom-in");
+    hook().select(given.args.choose);
+    settle();
+    keyOnHandle("ArrowLeft");
+    keyOnHandle("ArrowLeft");
+    byIdOrThrow("scroll").scrollTop = 120;
+    const before = {
+      view: viewNow(), selected: plain(hook().selected()), panel: plain(hook().panelWidth()),
+      scroll: byIdOrThrow("scroll").scrollTop
+    };
+    give(0);
+    report.give_keeps_the_place = {
+      before: before,
+      after: {
+        view: viewNow(), selected: plain(hook().selected()), panel: plain(hook().panelWidth()),
+        scroll: byIdOrThrow("scroll").scrollTop
+      },
+      code: codeRows(),
+      code_classes: codeClasses(),
+      panel: panelNow()
+    };
+  },
+  /** What arrived, before any give and after one. */
+  give_says_what_arrived: function () {
+    const first = plain(hook().arrived());
+    give(0);
+    report.give_says_what_arrived = { before: first, after: plain(hook().arrived()), panel: panelNow() };
+  },
+  /** A choice whose address the second description does not draw. */
+  give_clears_a_choice_that_is_gone: function () {
+    hook().select(given.args.choose);
+    settle();
+    const before = plain(hook().selected());
+    give(0);
+    const after = panelNow();
+    const label = selectionPart("no-longer");
+    // Escape clears the label too.
+    dispatch(doc, makeEvent("keydown", { key: "Escape", code: "Escape" }));
+    settle();
+    report.give_clears_a_choice_that_is_gone = {
+      before: before, after: after, label: label, after_escape: panelNow()
+    };
+  },
+  /** Every description given in turn, then one wheel step. */
+  give_twice_adds_nothing_twice: function () {
+    const listeners = listenerCounts();
+    given.give.forEach(function (d, i) { give(i); });
+    const after = panelNow();
+    click("fit");
+    const m = middle();
+    const k = hook().view().k;
+    dispatch(canvas, makeEvent("wheel", {
+      clientX: m.x, clientY: m.y, deltaX: 0, deltaY: 120, deltaZ: 0, deltaMode: 0
+    }));
+    settle();
+    report.give_twice_adds_nothing_twice = {
+      listeners_before: listeners,
+      listeners_after: listenerCounts(),
+      after: after,
+      wheel: { before: k, after: plain(hook().view().k) }
+    };
+  },
+  /** The description the page holds, given again: unmoved, then after a zoom. */
+  give_of_the_same_changes_nothing: function () {
+    const fitted = viewNow();
+    give(0);
+    const fittedAfter = { view: viewNow(), arrived: plain(hook().arrived()) };
+    click("zoom-in");
+    const zoomed = viewNow();
+    give(0);
+    report.give_of_the_same_changes_nothing = {
+      fitted: fitted, fitted_after: fittedAfter,
+      zoomed: zoomed, zoomed_after: { view: viewNow(), arrived: plain(hook().arrived()) }
+    };
+  },
+  /** A page with no description, then one given. */
+  a_page_with_no_description_takes_one: function () {
+    const before = panelNow();
+    const arrivedBefore = plain(hook().arrived());
+    give(0);
+    report.a_page_with_no_description_takes_one = {
+      before: before, arrived_before: arrivedBefore, after: panelNow(), arrived: plain(hook().arrived())
+    };
+  },
+  /** A page never moved, given a description of another size. */
+  a_never_moved_page_stays_fitted: function () {
+    const before = viewNow();
+    give(0);
+    report.a_never_moved_page_stays_fitted = {
+      box: { width: box.width, height: box.height }, before: before, after: panelNow()
+    };
+  },
+  /** Things that are no description of version 1, each given in turn, after a choice. */
+  give_of_no_description_keeps_what_is_drawn: function () {
+    click("zoom-in");
+    hook().select(given.args.choose);
+    settle();
+    const before = panelNow();
+    const after = given.give.map(function (d, i) { give(i); return panelNow(); });
+    report.give_of_no_description_keeps_what_is_drawn = { before: before, after: after };
+  },
+  /** A user chosen from the list of a cause, then a description given. */
+  give_keeps_the_way_back: function () {
+    hook().select(given.args.cause);
+    settle();
+    dispatch(userButtons()[0], makeEvent("click", { button: 0 }));
+    settle();
+    const before = { selected: plain(hook().selected()), back: selectionPart("back") };
+    give(0);
+    report.give_keeps_the_way_back = {
+      before: before,
+      after: { selected: plain(hook().selected()), back: selectionPart("back"), ids: selectionIds() }
+    };
+  },
+  /** A second description given while the map is dragged, then while the handle is held. */
+  give_while_held: function () {
+    const handle = byIdOrThrow("panel-handle");
+    const m = middle();
+    dispatch(canvas, pointer("pointerdown", m.x, m.y, 1));
+    dispatch(canvas, pointer("pointermove", m.x + 40, m.y, 1));
+    settle();
+    give(0);
+    dispatch(canvas, pointer("pointermove", m.x + 80, m.y + 20, 1));
+    settle();
+    const dragged = viewNow();
+    dispatch(canvas, pointer("pointerup", m.x + 80, m.y + 20, 0));
+    settle();
+    const width = page.innerWidth;
+    dispatch(handle, pointer("pointerdown", width - 360, 300, 1));
+    dispatch(handle, pointer("pointermove", width - 400, 300, 1));
+    settle();
+    give(1);
+    dispatch(handle, pointer("pointermove", width - 440, 300, 1));
+    dispatch(handle, pointer("pointerup", width - 440, 300, 0));
+    settle();
+    report.give_while_held = {
+      dragged: dragged, after_drag: viewNow(), panel: plain(hook().panelWidth()), after: panelNow()
+    };
+  }
+};
+
+if (giveStep !== null) {
+  if (!has(GIVE_STEPS, giveStep)) { cannotReport("no step " + giveStep); }
+  steps.splice(1, steps.length - 1, [giveStep, GIVE_STEPS[giveStep]]);
 }
 
 let failed = false;

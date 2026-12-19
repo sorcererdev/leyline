@@ -309,19 +309,40 @@ ul.plain li { margin: 0 0 4px; }
   }
 
   // ---------------------------------------------------------------------------------
-  // 2. The things of the description, indexed once.
+  // 2. The things of the description, indexed once for each description the page is
+  //    given (`index`). Everything computed from the description is in these variables,
+  //    in the panel's elements and in the list; `index`, `buildPanel` and `resetList`
+  //    set them all anew.
 
-  var size = description.size || [0, 0];
-  var W = Math.max(1, size[0]);
-  var H = Math.max(1, size[1]);
-  var districts = description.districts || [];
-  var changes = description.changes || [];
-  var reach = description.reach || null;
-  var held = new Set(description.held || []);
-  var cannot = new Set(reach ? reach.cannot_speak_for : []);
-  var notKnown = new Set(reach ? reach.not_known : []);
+  var size, W, H, districts, changes, reach, held, cannot, notKnown;
+  var things, order, rank, CELL, COLS, ROWS, cells, stamps, stamp;
+  var presentAt, removedAt, thingOfItem, joins, causes, causeAt, allLit;
+  /** The code of each item, or null when the description carries none. */
+  var code = null;
 
-  var things = [];
+  /** Indexes `given`, a description, or nothing for null. */
+  function index(given) {
+    var d = given || {};
+    size = d.size || [0, 0];
+    W = Math.max(1, size[0]);
+    H = Math.max(1, size[1]);
+    districts = d.districts || [];
+    changes = d.changes || [];
+    reach = d.reach || null;
+    held = new Set(d.held || []);
+    cannot = new Set(reach ? reach.cannot_speak_for : []);
+    notKnown = new Set(reach ? reach.not_known : []);
+    code = Array.isArray(d.code) ? d.code : null;
+
+    things = [];
+    (d.blocks || []).forEach(function (block) { addThing(block, true); });
+    (d.buildings || []).forEach(function (building) { addThing(building, false); });
+    indexPlaces();
+    indexNames();
+    indexItems();
+    indexReach();
+  }
+
   function addThing(source, isBlock) {
     var at = source.at;
     var t = {
@@ -352,38 +373,39 @@ ul.plain li { margin: 0 0 4px; }
     things.push(t);
     return t;
   }
-  (description.blocks || []).forEach(function (block) { addThing(block, true); });
-  (description.buildings || []).forEach(function (building) { addThing(building, false); });
 
-  // The order things are drawn in: blocks as the description gives them, then buildings
-  // from the largest down, so that a lot is drawn before what stands in it.
-  var order = things.map(function (t) { return t.i; });
-  order.sort(function (a, b) {
-    var ta = things[a], tb = things[b];
-    if (ta.block !== tb.block) { return ta.block ? -1 : 1; }
-    if (ta.block) { return a - b; }
-    return (tb.area - ta.area) || (a - b);
-  });
-  var rank = new Int32Array(things.length);
-  order.forEach(function (i, r) { rank[i] = r; });
+  /** The order things are drawn in, and the grid that finds them. */
+  function indexPlaces() {
+    // The order things are drawn in: blocks as the description gives them, then buildings
+    // from the largest down, so that a lot is drawn before what stands in it.
+    order = things.map(function (t) { return t.i; });
+    order.sort(function (a, b) {
+      var ta = things[a], tb = things[b];
+      if (ta.block !== tb.block) { return ta.block ? -1 : 1; }
+      if (ta.block) { return a - b; }
+      return (tb.area - ta.area) || (a - b);
+    });
+    rank = new Int32Array(things.length);
+    order.forEach(function (i, r) { rank[i] = r; });
 
-  // The grid: every thing, in each cell its drawn box touches.
-  var CELL = Math.max(4, Math.ceil(Math.max(W, H) / 128));
-  var COLS = Math.floor(W / CELL) + 1;
-  var ROWS = Math.floor(H / CELL) + 1;
-  var cells = new Array(COLS * ROWS);
+    // The grid: every thing, in each cell its drawn box touches.
+    CELL = Math.max(4, Math.ceil(Math.max(W, H) / 128));
+    COLS = Math.floor(W / CELL) + 1;
+    ROWS = Math.floor(H / CELL) + 1;
+    cells = new Array(COLS * ROWS);
+    things.forEach(function (t) {
+      for (var cy = cellY(t.by); cy <= cellY(t.by + t.bh); cy++) {
+        for (var cx = cellX(t.bx); cx <= cellX(t.bx + t.bw); cx++) {
+          var k = cy * COLS + cx;
+          (cells[k] || (cells[k] = [])).push(t.i);
+        }
+      }
+    });
+    stamps = new Int32Array(things.length);
+    stamp = 0;
+  }
   function cellX(x) { return Math.min(COLS - 1, Math.max(0, Math.floor(x / CELL))); }
   function cellY(y) { return Math.min(ROWS - 1, Math.max(0, Math.floor(y / CELL))); }
-  things.forEach(function (t) {
-    for (var cy = cellY(t.by); cy <= cellY(t.by + t.bh); cy++) {
-      for (var cx = cellX(t.bx); cx <= cellX(t.bx + t.bw); cx++) {
-        var k = cy * COLS + cx;
-        (cells[k] || (cells[k] = [])).push(t.i);
-      }
-    }
-  });
-  var stamps = new Int32Array(things.length);
-  var stamp = 0;
   /** The things whose drawn box meets the rectangle `x0..x1, y0..y1`, in drawing order. */
   function within(x0, y0, x1, y1) {
     stamp++;
@@ -411,51 +433,66 @@ ul.plain li { margin: 0 0 4px; }
   }
   function lastPart(path) { var i = path.lastIndexOf("/"); return i < 0 ? path : path.slice(i + 1); }
 
-  // Each building's container (the smallest block or lot around its footprint), then its
-  // file and the name it is drawn with.
-  things.forEach(function (t) {
-    if (t.block) { t.file = t; t.name = lastPart(t.address); return; }
-    var best = null;
-    var around = within(t.x, t.y, t.x + t.w, t.y + t.h);
-    for (var j = 0; j < around.length; j++) {
-      var c = things[around[j]];
-      if (c === t || !(c.block || c.lot) || c.area <= t.area || !contains(c, t)) { continue; }
-      if (!best || c.area < best.area) { best = c; }
-    }
-    t.container = best;
-  });
-  things.forEach(function (t) {
-    if (t.block) { return; }
-    var c = t.container;
-    while (c && !c.block) { c = c.container; }
-    t.file = c;
-    var base = t.container ? t.container.address : null;
-    if (base && t.address.length > base.length + 1 && t.address.slice(0, base.length) === base) {
-      t.name = t.address.slice(base.length + 1);
-    } else {
-      var colon = t.address.indexOf(":");
-      t.name = colon < 0 ? t.address : t.address.slice(colon + 1);
-    }
-  });
+  /**
+   * Each building's container (the smallest block or lot around its footprint), then its
+   * file and the name it is drawn with.
+   */
+  function indexNames() {
+    things.forEach(function (t) {
+      if (t.block) { t.file = t; t.name = lastPart(t.address); return; }
+      var best = null;
+      var around = within(t.x, t.y, t.x + t.w, t.y + t.h);
+      for (var j = 0; j < around.length; j++) {
+        var c = things[around[j]];
+        if (c === t || !(c.block || c.lot) || c.area <= t.area || !contains(c, t)) { continue; }
+        if (!best || c.area < best.area) { best = c; }
+      }
+      t.container = best;
+    });
+    things.forEach(function (t) {
+      if (t.block) { return; }
+      var c = t.container;
+      while (c && !c.block) { c = c.container; }
+      t.file = c;
+      var base = t.container ? t.container.address : null;
+      if (base && t.address.length > base.length + 1 && t.address.slice(0, base.length) === base) {
+        t.name = t.address.slice(base.length + 1);
+      } else {
+        var colon = t.address.indexOf(":");
+        t.name = colon < 0 ? t.address : t.address.slice(colon + 1);
+      }
+    });
+  }
 
-  var presentAt = new Map();
-  var removedAt = new Map();
-  things.forEach(function (t) {
-    if (t.drawn === "present" && !presentAt.has(t.address)) { presentAt.set(t.address, t); }
-    if (t.drawn === "removed" && !removedAt.has(t.address)) { removedAt.set(t.address, t); }
-    if (t.drawn === "present") {
-      t.hatch = cannot.has(t.address) ||
-        (t.block && (t.source.reach === "not_known" || held.has(t.source.path)));
-    }
-  });
+  /** The things by address, the thing each entry of the list is drawn as, and the joins. */
+  function indexItems() {
+    presentAt = new Map();
+    removedAt = new Map();
+    things.forEach(function (t) {
+      if (t.drawn === "present" && !presentAt.has(t.address)) { presentAt.set(t.address, t); }
+      if (t.drawn === "removed" && !removedAt.has(t.address)) { removedAt.set(t.address, t); }
+      if (t.drawn === "present") {
+        t.hatch = cannot.has(t.address) ||
+          (t.block && (t.source.reach === "not_known" || held.has(t.source.path)));
+      }
+    });
 
-  // The thing each entry of the list is drawn as.
-  var thingOfItem = changes.map(function (item, i) {
-    var t = item.change === "removed" ? removedAt.get(item.address) : presentAt.get(item.address);
-    if (!t) { t = presentAt.get(item.address) || removedAt.get(item.address) || null; }
-    if (t && t.item < 0) { t.item = i; }
-    return t;
-  });
+    // The thing each entry of the list is drawn as.
+    thingOfItem = changes.map(function (item, i) {
+      var t = item.change === "removed" ? removedAt.get(item.address) : presentAt.get(item.address);
+      if (!t) { t = presentAt.get(item.address) || removedAt.get(item.address) || null; }
+      if (t && t.item < 0) { t.item = i; }
+      return t;
+    });
+
+    // The joins: from the middle of each `was` thing to the middle of the thing at its `now`.
+    joins = [];
+    things.forEach(function (t) {
+      if (t.drawn === "was" && present(t.now) && presentAt.has(t.now)) {
+        joins.push({ from: t, to: presentAt.get(t.now) });
+      }
+    });
+  }
 
   /** The entry of the list that speaks of `t`: its own, or that of the thing it now is. */
   function entryOf(t) {
@@ -476,31 +513,31 @@ ul.plain li { margin: 0 0 4px; }
     return notKnown.has(colon < 0 ? address : address.slice(0, colon));
   }
 
-  // The joins: from the middle of each `was` thing to the middle of the thing at its `now`.
-  var joins = [];
-  things.forEach(function (t) {
-    if (t.drawn === "was" && present(t.now) && presentAt.has(t.now)) {
-      joins.push({ from: t, to: presentAt.get(t.now) });
+  /**
+   * What is lit: with nothing selected, all of it; with a cause selected, what it reaches.
+   * `causes` holds what each cause reaches and `causeAt` each cause of the reach, whole,
+   * by its address.
+   */
+  function indexReach() {
+    causes = new Map();
+    causeAt = new Map();
+    allLit = new Set();
+    if (reach) {
+      (reach.causes || []).forEach(function (cause) {
+        causes.set(cause.cause, cause.definitions);
+        causeAt.set(cause.cause, cause);
+        cause.definitions.forEach(function (a) { allLit.add(a); });
+      });
+      (reach.unattributed || []).forEach(function (a) { allLit.add(a); });
     }
-  });
-
-  // What is lit: with nothing selected, all of it; with a cause selected, what it reaches.
-  var causes = new Map();
-  /** Each cause of the reach, whole, by its address. */
-  var causeAt = new Map();
-  var allLit = new Set();
-  if (reach) {
-    (reach.causes || []).forEach(function (cause) {
-      causes.set(cause.cause, cause.definitions);
-      causeAt.set(cause.cause, cause);
-      cause.definitions.forEach(function (a) { allLit.add(a); });
-    });
-    (reach.unattributed || []).forEach(function (a) { allLit.add(a); });
+    selected = null;
+    litNow = allLit;
+    litBlocks = blocksHolding(litNow);
   }
   var selected = null;
-  var litNow = allLit;
+  var litNow = null;
   /** The present blocks that hold a definition lit now, by index; with `litNow`. */
-  var litBlocks = blocksHolding(litNow);
+  var litBlocks = null;
   function blocksHolding(lit) {
     var found = new Set();
     lit.forEach(function (address) {
@@ -983,18 +1020,22 @@ ul.plain li { margin: 0 0 4px; }
     return best;
   }
 
-  var entries = new Array(changes.length);
+  var entries = [];
   var built = 0;
   var marked = -1;
   /** The cause a user was chosen from, to go back to; null after any other choice. */
   var backTo = null;
+  /** The address chosen before a description that does not draw it was given; or null. */
+  var goneAddress = null;
 
   /**
    * Selects `t`, or nothing for null; `from` is where the choice was made. A user chosen
-   * from the list of a cause is given the cause, `back`, to go back to.
+   * from the list of a cause is given the cause, `back`, to go back to; a choice kept
+   * through a `give` keeps it.
    */
   function choose(t, from, back) {
-    backTo = from === "user" && back ? back : null;
+    backTo = (from === "user" || from === "give") && back ? back : null;
+    goneAddress = null;
     selected = t ? t.i : null;
     litNow = computeLit();
     litBlocks = blocksHolding(litNow);
@@ -1005,7 +1046,7 @@ ul.plain li { margin: 0 0 4px; }
     if (entry >= 0) {
       build(entry + 1);
       entries[entry].setAttribute("aria-current", "true");
-      if (from !== "list") { entries[entry].scrollIntoView({ block: "nearest" }); }
+      if (from !== "list" && from !== "give") { entries[entry].scrollIntoView({ block: "nearest" }); }
     }
     invalidate();
   }
@@ -1015,8 +1056,8 @@ ul.plain li { margin: 0 0 4px; }
 
   /** Call 7: what the panel says of a thing chosen that has no code. */
   var NO_CODE = "Code is on this page only for definitions that changed.";
-  /** The code of each item, or null when the description carries none. */
-  var code = Array.isArray(description.code) ? description.code : null;
+  /** What the panel says after the address chosen when a description given no longer draws it. */
+  var GONE = "no longer on the map";
   var SIGNS = { "added": "+", "removed": "-" };
 
   /** One line of code: its number (at `B`, else at `A`), its sign and its text. */
@@ -1148,6 +1189,12 @@ ul.plain li { margin: 0 0 4px; }
     while (selectionEl.firstChild) { selectionEl.removeChild(selectionEl.firstChild); }
     backEl = null;
     firstUserEl = null;
+    if (selected === null && goneAddress !== null) {
+      selectionEl.hidden = false;
+      el("span", "address", goneAddress, selectionEl);
+      el("span", "line second", GONE, selectionEl).id = "no-longer";
+      return;
+    }
     if (selected === null) { selectionEl.hidden = true; return; }
     selectionEl.hidden = false;
     showBack();
@@ -1178,27 +1225,36 @@ ul.plain li { margin: 0 0 4px; }
     return /^[0-9a-f]{40}$/i.test(name) ? name.slice(0, 12) : name;
   }
 
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+
+  /** The panel's head and the parts above the list, emptied and filled from the description. */
   function buildPanel() {
-    var from = present(description.from_given) ? description.from_given : description.from;
-    var to = present(description.to_given) ? description.to_given : description.to;
+    var sentences = document.getElementById("sentences");
+    var dl = document.getElementById("revisions");
+    var notesEl = document.getElementById("notes");
+    [sentences, dl, notesEl].forEach(clear);
+    var d = description || {};
+    var notes = d.notes || [];
+    document.getElementById("notes-title").hidden = notes.length === 0;
+    buildLegend();
+    if (!description) {
+      document.getElementById("title").textContent = "";
+      document.getElementById("changes-title").textContent = "";
+      return;
+    }
+    var from = present(d.from_given) ? d.from_given : d.from;
+    var to = present(d.to_given) ? d.to_given : d.to;
     var revisions = short(from) + " .. " + short(to);
     document.querySelector("title").textContent = revisions;
     document.getElementById("title").textContent = revisions;
 
-    var sentences = document.getElementById("sentences");
-    (description.sentences || []).forEach(function (s) { el("li", null, s, sentences); });
+    (d.sentences || []).forEach(function (s) { el("li", null, s, sentences); });
 
-    var dl = document.getElementById("revisions");
-    el("dt", null, "from", dl); el("dd", "mono", description.from, dl);
-    el("dt", null, "to", dl); el("dd", "mono", description.to, dl);
-    if (present(description.within)) { el("dt", null, "path", dl); el("dd", "mono", description.within, dl); }
+    el("dt", null, "from", dl); el("dd", "mono", d.from, dl);
+    el("dt", null, "to", dl); el("dd", "mono", d.to, dl);
+    if (present(d.within)) { el("dt", null, "path", dl); el("dd", "mono", d.within, dl); }
 
-    buildLegend();
-
-    var notes = description.notes || [];
-    var notesEl = document.getElementById("notes");
     notes.forEach(function (note) { el("li", null, note, notesEl); });
-    document.getElementById("notes-title").hidden = notes.length === 0;
 
     document.getElementById("changes-title").textContent = "changes: " + changes.length;
   }
@@ -1207,7 +1263,9 @@ ul.plain li { margin: 0 0 4px; }
   var swatches = [];
   function buildLegend() {
     var legend = document.getElementById("legend");
-    var counts = description.counts || {};
+    clear(legend);
+    swatches = [];
+    var counts = (description && description.counts) || {};
     var rows = [
       ["added"], ["body_changed"], ["identifiers_changed"], ["removed"], ["moved"],
       ["reordered"], ["references_updated"],
@@ -1276,9 +1334,20 @@ ul.plain li { margin: 0 0 4px; }
     for (; built < until && built < changes.length; built++) { part.appendChild(makeEntry(built)); }
     listEl.appendChild(part);
   }
+  /** The timer that builds the next part of the list, or null. */
+  var listTimer = null;
   function buildSome() {
+    listTimer = null;
     build(built + 400);
-    if (built < changes.length) { setTimeout(buildSome, 0); }
+    if (built < changes.length) { listTimer = setTimeout(buildSome, 0); }
+  }
+  /** The list emptied, for the entries of the description indexed last. */
+  function resetList() {
+    if (listTimer !== null) { clearTimeout(listTimer); listTimer = null; }
+    clear(listEl);
+    entries = new Array(changes.length);
+    built = 0;
+    marked = -1;
   }
   listEl.addEventListener("click", function (event) {
     var b = event.target.closest ? event.target.closest("button.entry") : null;
@@ -1454,11 +1523,99 @@ ul.plain li { margin: 0 0 4px; }
   window.addEventListener("resize", showPanel);
 
   // ---------------------------------------------------------------------------------
-  // 10. The hook, set once the first frame is drawn.
+  // 10. A description given in place of the one the page holds. What the page listens
+  //     to was set up once, above; only what is computed from the description is made
+  //     anew. The view (unless the page was never moved since it was last fitted), the
+  //     panel's width, the list's scroll and the choice, by address, are kept.
+
+  /** What arrived with the last description given: three sorted lists of addresses. */
+  var arrivedNow = { added: [], gone: [], changed: [] };
+
+  /** The kind and the shape of each thing drawn present, by its address. */
+  function presentKinds() {
+    var found = new Map();
+    presentAt.forEach(function (t, address) { found.set(address, [t.kind, t.source.shape]); });
+    return found;
+  }
+  function compareKinds(before, after) {
+    var added = [], gone = [], changed = [];
+    after.forEach(function (now, address) {
+      var was = before.get(address);
+      if (!was) { added.push(address); } else if (was[0] !== now[0] || was[1] !== now[1]) { changed.push(address); }
+    });
+    before.forEach(function (was, address) { if (!after.has(address)) { gone.push(address); } });
+    return { added: added.sort(), gone: gone.sort(), changed: changed.sort() };
+  }
+
+  /**
+   * The thing at `address` drawn as `drawn`, else the one drawn present there, else the
+   * first drawn there; null when nothing is drawn at `address`.
+   */
+  function thingAgain(address, drawn) {
+    var first = null;
+    for (var j = 0; j < things.length; j++) {
+      var t = things[j];
+      if (t.address !== address) { continue; }
+      if (t.drawn === drawn) { return t; }
+      if (!first) { first = t; }
+    }
+    return presentAt.get(address) || first;
+  }
+
+  /** Indexes `given` and draws it, the panel and the list made anew. */
+  function take(given) {
+    description = given;
+    index(given);
+    buildPanel();
+    resetList();
+  }
+
+  function give(next) {
+    if (!next || typeof next !== "object" || Array.isArray(next) || next.version !== 1) { return; }
+    var before = presentKinds();
+    var chosen = selected === null ? null : things[selected];
+    var keep = chosen ? { address: chosen.address, drawn: chosen.drawn } : null;
+    var back = backTo ? backTo.address : null;
+    var gone = goneAddress;
+    var scrollEl = document.getElementById("scroll");
+    var scrollTop = scrollEl.scrollTop;
+    var wasBuilt = built;
+
+    take(next);
+    arrivedNow = compareKinds(before, presentKinds());
+    hoverOf = null;
+    hoverEl.textContent = "";
+    hideHover();
+    canvas.classList.remove("over");
+    // As many entries as there were, so that the list keeps its scroll.
+    build(wasBuilt);
+
+    var t = keep ? thingAgain(keep.address, keep.drawn) : null;
+    var cause = t && back !== null ? presentAt.get(back) : null;
+    choose(t, "give", cause && causeAt.has(cause.address) ? cause : null);
+    // The label stays while the address it speaks of is not drawn.
+    if (keep && !t) { gone = keep.address; }
+    if (!t && gone !== null && thingAgain(gone, null) === null) {
+      goneAddress = gone;
+      showSelection();
+    }
+
+    if (fitted) {
+      fit();
+      if (drag) { drag.ox = view.ox; drag.oy = view.oy; }
+    }
+    scrollEl.scrollTop = scrollTop;
+    if (built < changes.length) { listTimer = setTimeout(buildSome, 0); }
+    api.version = description.version;
+    invalidate();
+  }
+
+  // ---------------------------------------------------------------------------------
+  // 11. The hook, set once the first frame is drawn.
 
   function publish() {
     api = {
-      version: description.version,
+      version: description ? description.version : null,
       /** Selects the present thing at `address`, or nothing for null; whether one was found. */
       select: function (address) {
         if (!present(address)) { choose(null, "api"); return true; }
@@ -1471,6 +1628,14 @@ ul.plain li { margin: 0 0 4px; }
       drawn: function () { return { level: stats.level, blocks: stats.blocks, buildings: stats.buildings }; },
       /** The panel's width in force, in pixels. */
       panelWidth: function () { return panelNow; },
+      /** Draws `description` in place of the one the page holds; anything else is let be. */
+      give: give,
+      /** What arrived with the last description given, by address; all empty before one. */
+      arrived: function () {
+        return { added: arrivedNow.added.slice(), gone: arrivedNow.gone.slice(), changed: arrivedNow.changed.slice() };
+      },
+      /** The view in force: its scale, its offset, and whether it is fitted to the map. */
+      view: function () { return { k: view.k, ox: view.ox, oy: view.oy, fitted: fitted }; },
       firstDrawMs: performance.now() - started
     };
     window.leylineCity = api;
@@ -1478,11 +1643,12 @@ ul.plain li { margin: 0 0 4px; }
 
   showPanel();
   readColours();
-  buildPanel();
+  take(description);
   resize();
   fit();
   frame();
-  setTimeout(buildSome, 0);
+  listTimer = setTimeout(buildSome, 0);
+/*LIVE*/
 })();
 </script>
 </body>
