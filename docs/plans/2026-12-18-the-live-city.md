@@ -488,8 +488,11 @@ watch.
 
 **Files:**
 - Create: `crates/leyline-city/src/live.js`
-- Modify: `crates/leyline-city/src/page.html` (one element for the live state),
-  `crates/leyline-city/src/page.rs`, `crates/leyline-city/src/lib.rs`
+- Modify: `crates/leyline-city/src/page.rs`, `crates/leyline-city/src/lib.rs`. The
+  template `page.html` does not change: the element for the live state is made by
+  `live.js` (call 1: the written page may change only in its script), as the last
+  child of the panel's header, holding one `span` for the state's label and one for
+  the reach's, with no new rule of style.
 - Modify: `crates/leyline-cli/src/live/serve.rs`
 - Test: `crates/leyline-city/tests/page_script.js`, `page_script.rs`, `page.rs`;
   `crates/leyline-cli/tests/live.rs`
@@ -505,6 +508,8 @@ watch.
   calls `give`, and holds the number of the `Leyline-Answer` header. One fetch at a
   time; a message that names a later number while one is under way is fetched after.
   When the stream fails, it writes the last label below; a later message replaces it.
+  A fetch that fails changes nothing on the page and is tried again at the next
+  message that names a number the page does not hold.
 - The fixed labels:
   - `working out the first answer`
   - `following the folder`
