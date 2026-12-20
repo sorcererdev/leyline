@@ -454,27 +454,38 @@ fn owned(v: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
     v.iter().map(|&(n, a, b)| (n.to_string(), a, b)).collect()
 }
 
+/// The two conditions the samples are gated by, as the text of a `cfg` attribute: two
+/// definitions of one name, gated differently.
+const SLASH: &str = "feature = \"slash\"";
+const BACKSLASH: &str = "feature = \"backslash\"";
+
 #[test]
 fn an_attribute_is_in_its_item_s_hash() {
     assert_eq!(
-        moved("#[cfg(unix)]\nfn f() {}\n", "#[cfg(windows)]\nfn f() {}\n"),
+        moved(
+            "#[cfg(feature = \"slash\")]\nfn f() {}\n",
+            "#[cfg(feature = \"backslash\")]\nfn f() {}\n"
+        ),
         ["f"]
     );
     assert_eq!(
-        moved("#[cfg(unix)] fn f() {}\n", "#[cfg(windows)] fn f() {}\n"),
+        moved(
+            "#[cfg(feature = \"slash\")] fn f() {}\n",
+            "#[cfg(feature = \"backslash\")] fn f() {}\n"
+        ),
         ["f"]
     );
 }
 
 #[test]
 fn an_attribute_starts_its_item() {
-    let src = "fn a() {}\n#[cfg(unix)]\n/// Doc.\n#[inline]\nfn f() {}\n";
+    let src = "fn a() {}\n#[cfg(feature = \"slash\")]\n/// Doc.\n#[inline]\nfn f() {}\n";
     assert_eq!(spans(src), owned(&[("", 1, 5), ("a", 1, 1), ("f", 2, 5)]));
     // Both attributes join, the one past the doc comment and the one before it.
-    let cold = "fn a() {}\n#[cfg(unix)]\n/// Doc.\n#[cold]\nfn f() {}\n";
+    let cold = "fn a() {}\n#[cfg(feature = \"slash\")]\n/// Doc.\n#[cold]\nfn f() {}\n";
     assert_eq!(moved(src, cold), ["f"]);
-    let windows = "fn a() {}\n#[cfg(windows)]\n/// Doc.\n#[inline]\nfn f() {}\n";
-    assert_eq!(moved(src, windows), ["f"]);
+    let backslash = "fn a() {}\n#[cfg(feature = \"backslash\")]\n/// Doc.\n#[inline]\nfn f() {}\n";
+    assert_eq!(moved(src, backslash), ["f"]);
 }
 
 #[test]
@@ -492,13 +503,13 @@ fn a_derive_is_in_the_type_s_hash() {
 #[test]
 fn an_attribute_on_an_impl_an_inline_module_or_a_method_is_in_its_hash() {
     let block = |a: &str| format!("#[cfg({a})]\nimpl S {{\n    fn m() {{}}\n}}\n");
-    assert_eq!(moved(&block("unix"), &block("windows")), ["impl S"]);
+    assert_eq!(moved(&block(SLASH), &block(BACKSLASH)), ["impl S"]);
     assert_eq!(
-        spans(&block("unix")),
+        spans(&block(SLASH)),
         owned(&[("", 1, 4), ("impl S", 1, 4), ("impl S.m", 3, 3)])
     );
     let module = |a: &str| format!("#[cfg({a})]\nmod t {{\n    fn x() {{}}\n}}\n");
-    assert_eq!(moved(&module("test"), &module("unix")), ["t"]);
+    assert_eq!(moved(&module("test"), &module(SLASH)), ["t"]);
     assert_eq!(spans(&module("test"))[1], ("t".to_string(), 1, 4));
     let method = |a: &str| format!("impl S {{\n    fn n() {{}}\n    #[{a}]\n    fn m() {{}}\n}}\n");
     assert_eq!(moved(&method("inline"), &method("cold")), ["impl S.m"]);
@@ -525,17 +536,17 @@ fn an_attribute_on_an_impl_an_inline_module_or_a_method_is_in_its_hash() {
 
 #[test]
 fn cfg_variants_are_two_definitions() {
-    let unix = "#[cfg(unix)]\nfn f() {}\n";
-    let windows = "#[cfg(windows)]\nfn f() {}\n";
-    let src = format!("{unix}{windows}");
+    let slash = "#[cfg(feature = \"slash\")]\nfn f() {}\n";
+    let backslash = "#[cfg(feature = \"backslash\")]\nfn f() {}\n";
+    let src = format!("{slash}{backslash}");
     assert_eq!(
         spans(&src),
         owned(&[("", 1, 4), ("f", 1, 2), ("f#2", 3, 4)])
     );
     let defs = analyze(rs(), src.as_bytes()).defs;
     let alone = |s: &str| analyze(rs(), s.as_bytes()).defs[1].shape;
-    assert_eq!(defs[1].shape, alone(unix));
-    assert_eq!(defs[2].shape, alone(windows));
+    assert_eq!(defs[1].shape, alone(slash));
+    assert_eq!(defs[2].shape, alone(backslash));
     assert_ne!(defs[1].shape, defs[2].shape);
 }
 
@@ -562,25 +573,25 @@ fn an_attribute_before_a_use_does_not_join_the_function_after() {
     let before_use =
         |a: &str, b: &str| format!("#[cfg({a})]\nuse a::b;\n#[{b}]\npub fn after_use() {{}}\n");
     assert_eq!(
-        spans(&before_use("unix", "inline")),
+        spans(&before_use(SLASH, "inline")),
         owned(&[("", 1, 4), ("after_use", 3, 4)])
     );
     assert_eq!(
         moved(
-            &before_use("unix", "inline"),
-            &before_use("windows", "inline")
+            &before_use(SLASH, "inline"),
+            &before_use(BACKSLASH, "inline")
         ),
         [""]
     );
     assert_eq!(
-        moved(&before_use("unix", "inline"), &before_use("unix", "cold")),
+        moved(&before_use(SLASH, "inline"), &before_use(SLASH, "cold")),
         ["after_use"]
     );
     let before_mod =
         |a: &str| format!("#[cfg({a})]\nmod foo;\n#[inline]\npub fn after_mod() {{}}\n");
     assert_eq!(
-        spans(&before_mod("unix")),
+        spans(&before_mod(SLASH)),
         owned(&[("", 1, 4), ("after_mod", 3, 4)])
     );
-    assert_eq!(moved(&before_mod("unix"), &before_mod("windows")), [""]);
+    assert_eq!(moved(&before_mod(SLASH), &before_mod(BACKSLASH)), [""]);
 }

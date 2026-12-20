@@ -119,7 +119,6 @@ fn changed_paths_skips_unchanged_subtrees() {
     assert_eq!(reads, 4, "tree reads for 2,000 files");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_mode_change_or_submodule_bump_is_not_a_change() {
     let r = TestRepo::new();
@@ -320,7 +319,6 @@ fn commits_ready_together_come_in_raw_id_order() {
     assert_eq!(got, expected);
 }
 
-#[cfg(unix)]
 #[test]
 fn one_missing_and_one_present_parent() {
     let r = TestRepo::new();

@@ -9,6 +9,7 @@ use sorcerer_leyline_history::{
     CommitId, Error, Folder, IgnoreSet, Options, Repo, events_at, index_folder_step, index_history,
     lineages_at, semantic_diff,
 };
+use sorcerer_leyline_platform::testing;
 use sorcerer_leyline_store::{Event, EventKind, LineageId, LineageStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -20,7 +21,9 @@ fn isolate() {
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: runs once, before any test reads the environment.
         unsafe {
-            std::env::set_var("HOME", &home);
+            for (name, value) in testing::user_home_vars(&home) {
+                std::env::set_var(name, value);
+            }
             std::env::set_var("XDG_CONFIG_HOME", home.join("xdg"));
             std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
             std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");

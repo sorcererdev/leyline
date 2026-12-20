@@ -1,7 +1,22 @@
+use std::path::Path;
+
 use sorcerer_leyline_history::{
     Error, ExportLimits, IgnoreSet, MAX_FILE_BYTES, Options, Repo, language_files,
 };
+use sorcerer_leyline_platform::{paths, testing};
 use sorcerer_leyline_testkit::TestRepo;
+
+/// Makes `link` a link to `target`. Where this machine cannot make one, says so (and fails
+/// when tools are required) and answers false.
+fn linked(test: &str, target: &Path, link: &Path) -> bool {
+    match testing::link_to(target, link) {
+        Ok(()) => true,
+        Err(e) => {
+            testing::not_run(test, &format!("this machine cannot make a link: {e}"));
+            false
+        }
+    }
+}
 
 #[test]
 fn commit_ids_are_reproducible() {
@@ -15,14 +30,18 @@ fn commit_ids_are_reproducible() {
     assert_eq!(make(), make());
 }
 
-#[cfg(unix)]
 #[test]
 fn files_at_lists_regular_files_sorted() {
     let r = TestRepo::new();
     r.write("b.py", "def b(): pass\n");
     r.write("a/z.py", "z = 1\n");
     r.write("a/y.txt", "hello");
-    std::os::unix::fs::symlink("b.py", r.path().join("link.py")).unwrap();
+    // Without a link the rest still holds; the count of skipped links does not.
+    let made_link = linked(
+        "files_at_lists_regular_files_sorted",
+        Path::new("b.py"),
+        &r.path().join("link.py"),
+    );
     let id = r.commit("c");
     let repo = Repo::discover(r.path()).unwrap();
     let listing = repo
@@ -33,7 +52,7 @@ fn files_at_lists_regular_files_sorted() {
     let sizes: Vec<u64> = listing.files.iter().map(|f| f.size).collect();
     assert_eq!(sizes, [5, 6, 14]);
     assert_eq!(listing.skipped_non_utf8, 0);
-    assert_eq!(listing.skipped_symlinks, 1);
+    assert_eq!(listing.skipped_symlinks, u32::from(made_link));
     assert_eq!(listing.skipped_submodules, 0);
 }
 
@@ -186,7 +205,7 @@ fn a_bare_repository_can_be_read() {
     assert_eq!(listing.files.len(), 1);
     assert!(
         repo.default_store_path()
-            .starts_with(bare.canonicalize().unwrap())
+            .starts_with(paths::canonical(&bare).unwrap())
     );
 }
 
@@ -256,20 +275,19 @@ fn all(_: &str) -> bool {
     true
 }
 
-#[cfg(unix)]
 #[test]
 fn export_writes_regular_files_only() {
-    use std::os::unix::fs::PermissionsExt;
     let r = TestRepo::new();
     r.write("a.py", "x = 1\n");
     r.write("pkg/sub/b.py", "y = 2\n");
     r.write("run.sh", "#!/bin/sh\necho hi\n");
-    std::fs::set_permissions(
-        r.path().join("run.sh"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
-    std::os::unix::fs::symlink("a.py", r.path().join("link.py")).unwrap();
+    testing::set_mode(&r.path().join("run.sh"), 0o755).unwrap();
+    // Without a link the export still writes the three files; the link is skipped anyway.
+    linked(
+        "export_writes_regular_files_only",
+        Path::new("a.py"),
+        &r.path().join("link.py"),
+    );
     r.git(&["add", "-A"]);
     r.git(&[
         "update-index",
@@ -291,11 +309,12 @@ fn export_writes_regular_files_only() {
         std::fs::read(out.join("run.sh")).unwrap(),
         b"#!/bin/sh\necho hi\n"
     );
+    let mut modeless = false;
     for file in ["a.py", "pkg/sub/b.py", "run.sh"] {
-        let mode = std::fs::metadata(out.join(file))
-            .unwrap()
-            .permissions()
-            .mode();
+        let Some(mode) = testing::mode_of(&out.join(file)).unwrap() else {
+            modeless = true;
+            break;
+        };
         assert_eq!(mode & 0o111, 0, "{file} is executable: {mode:o}");
     }
     assert!(std::fs::symlink_metadata(out.join("link.py")).is_err());
@@ -306,6 +325,12 @@ fn export_writes_regular_files_only() {
         .collect();
     top.sort();
     assert_eq!(top, ["a.py", "pkg", "run.sh"]);
+    if modeless {
+        testing::cannot_here(
+            "export_writes_regular_files_only",
+            "files have no mode, so none can be checked for an executable bit",
+        );
+    }
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! Helpers for the tests of any crate, so that no test holds code for one system only.
 
+use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Makes `link` a symbolic link to `target`.
 ///
@@ -31,12 +32,295 @@ fn make_link(target: &Path, link: &Path) -> io::Result<()> {
 }
 
 /// Says why `test` does not run on this machine, or fails when `LEYLINE_REQUIRE_TOOLS`
-/// is set: what a machine merely lacks must not pass unseen where it is required.
-#[cfg(test)]
-pub(crate) fn not_run(test: &str, why: &str) {
+/// is set: what a machine merely lacks (the right to make a link, a tool) must not pass
+/// unseen where it is required. The caller returns after it.
+///
+/// It is the same on every system. Prints `<test>: not run on this system: <why>`.
+pub fn not_run(test: &str, why: &str) {
     assert!(
         std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none(),
         "{test} cannot run and LEYLINE_REQUIRE_TOOLS is set: {why}"
     );
-    eprintln!("{test}: not run on this machine: {why}");
+    eprintln!("{test}: not run on this system: {why}");
+}
+
+/// Says that `test`, or a part of it, does not run here because the system can never do
+/// what it needs (files have no mode on Windows; a folder name that is not UTF-8 cannot
+/// exist on macOS or Windows). The caller returns after it. Unlike [`not_run`] it never
+/// fails: the plan lists each such test by system.
+///
+/// It is the same on every system. Prints `<test>: not run on this system: <why>`.
+pub fn cannot_here(test: &str, why: &str) {
+    eprintln!("{test}: not run on this system: {why}");
+}
+
+/// Sets the permission bits of a file or folder, such as `0o755`.
+///
+/// On Unix it sets exactly these bits. On Windows files have no mode: it succeeds and does
+/// nothing.
+///
+/// Example: `set_mode(&dir.join("run.sh"), 0o600)` makes the file readable and writable by
+/// its owner alone on Unix.
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    set_mode_here(path, mode)
+}
+
+#[cfg(unix)]
+fn set_mode_here(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
+#[cfg(windows)]
+fn set_mode_here(_path: &Path, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// The mode of a file or folder as the system keeps it, the file type bits included (mask
+/// with `0o7777` for the permission bits); an error when the path cannot be read.
+///
+/// On Unix it is `Some(mode)`. On Windows files have no mode: it is `Ok(None)` for a path
+/// that exists.
+///
+/// Example: after `set_mode(&file, 0o600)`, `mode_of(&file)?.map(|m| m & 0o7777)` is
+/// `Some(0o600)` on Unix and `None` on Windows.
+pub fn mode_of(path: &Path) -> io::Result<Option<u32>> {
+    mode_here(path)
+}
+
+#[cfg(unix)]
+fn mode_here(path: &Path) -> io::Result<Option<u32>> {
+    use std::os::unix::fs::PermissionsExt;
+    Ok(Some(std::fs::metadata(path)?.permissions().mode()))
+}
+
+#[cfg(windows)]
+fn mode_here(path: &Path) -> io::Result<Option<u32>> {
+    std::fs::metadata(path).map(|_| None)
+}
+
+/// Takes away everyone's right to list a directory, for tests; `allow_listing` gives it back.
+///
+/// On Unix it sets the mode to `0o000`. Windows keeps listing rights in access lists, which
+/// this does not touch, so there it does nothing and a test that needs an unlistable
+/// directory checks that `read_dir` fails first.
+pub fn forbid_listing(dir: &Path) -> io::Result<()> {
+    set_listing(dir, false)
+}
+
+/// Gives back what [`forbid_listing`] took away: on Unix the mode `0o755`; on Windows it
+/// does nothing.
+pub fn allow_listing(dir: &Path) -> io::Result<()> {
+    set_listing(dir, true)
+}
+
+#[cfg(unix)]
+fn set_listing(dir: &Path, allowed: bool) -> io::Result<()> {
+    set_mode(dir, if allowed { 0o755 } else { 0o000 })
+}
+
+#[cfg(windows)]
+fn set_listing(_dir: &Path, _allowed: bool) -> io::Result<()> {
+    Ok(())
+}
+
+/// Takes away everyone's right to make or remove files in a directory, for tests;
+/// `allow_writing` gives it back.
+///
+/// On Unix it sets the mode to `0o555`. Windows has no honest way (a read-only attribute on
+/// a folder does not stop files being made in it, and access lists are not touched here), so
+/// there it answers an `Unsupported` error and the test says it cannot run.
+pub fn forbid_writing(dir: &Path) -> io::Result<()> {
+    set_writing(dir, false)
+}
+
+/// Gives back what [`forbid_writing`] took away: on Unix the mode `0o755`; on Windows
+/// nothing was taken, so it does nothing.
+pub fn allow_writing(dir: &Path) -> io::Result<()> {
+    set_writing(dir, true)
+}
+
+#[cfg(unix)]
+fn set_writing(dir: &Path, allowed: bool) -> io::Result<()> {
+    set_mode(dir, if allowed { 0o755 } else { 0o555 })
+}
+
+#[cfg(windows)]
+fn set_writing(_dir: &Path, allowed: bool) -> io::Result<()> {
+    if allowed {
+        Ok(())
+    } else {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// Whether the file system holding `dir` takes a file called `name`. It makes the file and
+/// removes it again; `false` when it cannot be made. The same on every system.
+///
+/// Example: `can_hold_name(&dir, "a:b")` is `true` on Linux and `false` on Windows.
+pub fn can_hold_name(dir: &Path, name: &str) -> bool {
+    let path = dir.join(name);
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .is_ok();
+    if made {
+        let _ = std::fs::remove_file(&path);
+    }
+    made
+}
+
+/// Makes a folder under `parent` whose name is not UTF-8 and answers its path, for tests of
+/// readers that must not skip one; `None` where the file system refuses such a name.
+///
+/// On Linux it makes `parent/\xff`. On macOS and Windows it is `None`: both keep names as
+/// valid text.
+pub fn folder_named_not_utf8(parent: &Path) -> Option<PathBuf> {
+    not_utf8_folder(parent)
+}
+
+#[cfg(target_os = "linux")]
+fn not_utf8_folder(parent: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let folder = parent.join(std::ffi::OsStr::from_bytes(b"\xff"));
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn not_utf8_folder(_parent: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// The variables that make `home` the user's home folder for a child process, to pass to
+/// `Command::env`; see [`crate::dirs::user_home`].
+///
+/// On Unix it is `HOME` alone. On Windows it is `HOME` and `USERPROFILE`, the two the home
+/// is read from there.
+///
+/// Example: `Command::new("leyline").envs(user_home_vars(&home))`.
+pub fn user_home_vars(home: &Path) -> Vec<(&'static str, OsString)> {
+    home_names()
+        .iter()
+        .map(|name| (*name, home.as_os_str().to_owned()))
+        .collect()
+}
+
+#[cfg(unix)]
+fn home_names() -> &'static [&'static str] {
+    &["HOME"]
+}
+
+#[cfg(windows)]
+fn home_names() -> &'static [&'static str] {
+    &["HOME", "USERPROFILE"]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn cannot_here_only_prints() {
+        // It never fails, even when tools are required: a system's limit is not a lack.
+        cannot_here("a_test", "files have no mode here");
+    }
+
+    #[test]
+    fn not_run_prints_unless_tools_are_required() {
+        if std::env::var_os("LEYLINE_REQUIRE_TOOLS").is_none() {
+            not_run("a_test", "no tool");
+        } else {
+            let failed = std::panic::catch_unwind(|| not_run("a_test", "no tool"));
+            assert!(failed.is_err(), "it must fail when tools are required");
+        }
+    }
+
+    #[test]
+    fn a_mode_is_set_and_read_where_files_have_one() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("f");
+        fs::write(&file, "x").unwrap();
+        set_mode(&file, 0o640).unwrap();
+        match mode_of(&file).unwrap() {
+            Some(mode) => assert_eq!(mode & 0o7777, 0o640),
+            None => cannot_here("a_mode_is_set_and_read_where_files_have_one", "no mode"),
+        }
+        assert!(mode_of(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn a_folder_cannot_be_listed_after_forbid_listing_and_can_after_allow_listing() {
+        let dir = TempDir::new().unwrap();
+        let inner = dir.path().join("d");
+        fs::create_dir(&inner).unwrap();
+        forbid_listing(&inner).unwrap();
+        let listed_while_forbidden = fs::read_dir(&inner).is_ok();
+        allow_listing(&inner).unwrap();
+        assert!(fs::read_dir(&inner).is_ok());
+        if listed_while_forbidden {
+            cannot_here(
+                "a_folder_cannot_be_listed",
+                "listing rights cannot be taken",
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_cannot_be_written_in_after_forbid_writing() {
+        let dir = TempDir::new().unwrap();
+        let inner = dir.path().join("d");
+        fs::create_dir(&inner).unwrap();
+        if forbid_writing(&inner).is_err() {
+            cannot_here("a_folder_cannot_be_written_in", "writing cannot be taken");
+            return;
+        }
+        let refused = fs::write(inner.join("f"), "x").is_err();
+        allow_writing(&inner).unwrap();
+        fs::write(inner.join("f"), "x").unwrap();
+        assert!(refused, "a file was made in a folder closed to writing");
+    }
+
+    #[test]
+    fn a_name_is_held_when_the_file_system_takes_it_and_nothing_is_left() {
+        let dir = TempDir::new().unwrap();
+        assert!(can_hold_name(dir.path(), "plain.txt"));
+        assert!(!can_hold_name(&dir.path().join("missing"), "plain.txt"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_folder_named_not_utf8_is_made_or_not_offered() {
+        let dir = TempDir::new().unwrap();
+        match folder_named_not_utf8(dir.path()) {
+            Some(folder) => {
+                assert!(folder.is_dir());
+                assert!(folder.parent() == Some(dir.path()));
+                assert!(folder.file_name().unwrap().to_str().is_none());
+            }
+            None => cannot_here("a_folder_named_not_utf8", "no such name"),
+        }
+    }
+
+    #[test]
+    fn the_home_variables_make_the_folder_the_users_home() {
+        let home = Path::new("some-home");
+        let vars = user_home_vars(home);
+        assert!(vars.iter().any(|(name, _)| *name == "HOME"));
+        let env = |name: &str| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            crate::dirs::user_home(&env),
+            Some(home.to_path_buf()),
+            "{vars:?}"
+        );
+        // Every variable carries the folder itself.
+        assert!(vars.iter().all(|(_, v)| v == home.as_os_str()));
+    }
 }

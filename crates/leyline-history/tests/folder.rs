@@ -1,8 +1,10 @@
+use std::path::Path;
 use std::sync::Once;
 
 use sorcerer_leyline_history::{
     BlobId, Change, CommitId, Error, Folder, IgnoreSet, MAX_FILE_BYTES, Options, Repo,
 };
+use sorcerer_leyline_platform::{files, paths, testing};
 use sorcerer_leyline_testkit::TestRepo;
 
 /// Keeps the machine's git configuration and excludes files out of every read.
@@ -13,7 +15,9 @@ fn isolate() {
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: runs once, before any test reads the environment.
         unsafe {
-            std::env::set_var("HOME", &home);
+            for (name, value) in testing::user_home_vars(&home) {
+                std::env::set_var(name, value);
+            }
             std::env::set_var("XDG_CONFIG_HOME", home.join("xdg"));
             std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
             std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
@@ -22,6 +26,17 @@ fn isolate() {
     });
 }
 
+/// Makes `link` a link to `target`. Where this machine cannot make one, says so (and fails
+/// when tools are required) and answers false.
+fn linked(test: &str, target: &Path, link: &Path) -> bool {
+    match testing::link_to(target, link) {
+        Ok(()) => true,
+        Err(e) => {
+            testing::not_run(test, &format!("this machine cannot make a link: {e}"));
+            false
+        }
+    }
+}
 const A: &str = "def one():\n    return 1\n\n\ndef two():\n    return 2\n";
 
 fn setup() -> (TestRepo, CommitId) {
@@ -172,7 +187,7 @@ fn what_the_engine_made_is_passed_over_unless_committed() {
     r.write("data/export-0kept/k.py", "def k():\n    return 10\n");
     r.write("data/export-0new/n.py", "def n():\n    return 2\n");
     r.write("data/export-other/o.py", "def o():\n    return 3\n");
-    let data = r.path().join("data").canonicalize().unwrap();
+    let data = paths::canonical(&r.path().join("data")).unwrap();
     let options = Options {
         engine_made: Some((data, made_by_the_engine)),
         ..Options::default()
@@ -187,7 +202,6 @@ fn what_the_engine_made_is_passed_over_unless_committed() {
     assert_eq!(all.changes().len(), 3);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_link_is_not_followed() {
     let (r, head) = setup();
@@ -196,8 +210,12 @@ fn a_link_is_not_followed() {
     std::fs::create_dir(outside.path().join("d")).unwrap();
     std::fs::write(outside.path().join("d/x.py"), "x = 1\n").unwrap();
     r.remove("a.py");
-    std::os::unix::fs::symlink(outside.path().join("t.py"), r.path().join("a.py")).unwrap();
-    std::os::unix::fs::symlink(outside.path().join("d"), r.path().join("linked")).unwrap();
+    let test = "a_link_is_not_followed";
+    if !linked(test, &outside.path().join("t.py"), &r.path().join("a.py"))
+        || !linked(test, &outside.path().join("d"), &r.path().join("linked"))
+    {
+        return;
+    }
     let f = read(&r, &head);
     let changes = f.changes();
     assert_eq!(changes.len(), 1);
@@ -344,14 +362,19 @@ fn a_linked_working_tree_reads_its_own_folder() {
     assert!(read(&r, &head).changes().is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_linked_directory_is_not_read_through() {
     let (r, head) = setup();
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("b.py"), "def other():\n    return 99\n").unwrap();
     std::fs::remove_dir_all(r.path().join("pkg")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), r.path().join("pkg")).unwrap();
+    if !linked(
+        "a_linked_directory_is_not_read_through",
+        outside.path(),
+        &r.path().join("pkg"),
+    ) {
+        return;
+    }
     let f = read(&r, &head);
     let changes = f.changes();
     assert_eq!(changes.len(), 1);
@@ -475,8 +498,8 @@ fn a_tree_entry_named_dotdot_is_not_read() {
     std::fs::write(beside.path().join("x.py"), secret).unwrap();
     let (r, head) = crafted_head(b"..", name, "def x():\n    return 0\n");
     assert_eq!(
-        r.path().parent().unwrap().canonicalize().unwrap(),
-        beside.path().parent().unwrap().canonicalize().unwrap()
+        paths::canonical(r.path().parent().unwrap()).unwrap(),
+        paths::canonical(beside.path().parent().unwrap()).unwrap()
     );
     let f = read(&r, &head);
     let path = format!("../{name}/x.py");
@@ -587,14 +610,16 @@ fn a_file_the_engine_ignores_is_counted_as_ignored() {
     assert!(unread.is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_path_that_is_not_utf8_is_counted() {
-    use std::os::unix::ffi::OsStrExt;
+    let test = "a_path_that_is_not_utf8_is_counted";
     let (r, head) = setup();
-    let name = std::ffi::OsStr::from_bytes(b"bad\xff.py");
+    let Some(name) = files::os_str_of(b"bad\xff.py") else {
+        testing::cannot_here(test, "a file name must be UTF-8");
+        return;
+    };
     if let Err(e) = std::fs::write(r.path().join(name), "x = 1\n") {
-        println!("skipped: this file system refuses a name that is not UTF-8 ({e})");
+        testing::cannot_here(test, &format!("this file system refuses the name ({e})"));
         return;
     }
     let (files, counts, unread) = folder_listing(&r, &head, &Options::default());

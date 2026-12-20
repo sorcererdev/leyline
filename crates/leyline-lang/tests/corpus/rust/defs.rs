@@ -22,7 +22,7 @@ fn prefix(env: &Env) -> String {
     };
     let start = env
         .start
-        .canonicalize()
+        .to_path_buf()
         .unwrap_or_else(|_| env.start.clone());
     let Ok(rel) = start.strip_prefix(&work) else {
         return String::new();
@@ -60,7 +60,7 @@ fn canonical(path: &Path) -> std::path::PathBuf {
     let mut rest = Vec::new();
     let mut at = path;
     loop {
-        if let Ok(done) = at.canonicalize() {
+        if let Ok(done) = at.to_path_buf() {
             return rest.iter().rev().fold(done, |p, c| p.join(c));
         }
         match (at.parent(), at.file_name()) {

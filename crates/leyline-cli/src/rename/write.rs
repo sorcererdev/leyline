@@ -345,6 +345,7 @@ fn fill(file: &mut File, bytes: &[u8], permissions: Permissions) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sorcerer_leyline_platform::testing;
 
     /// A folder holding `files`, each path from the root with its text.
     fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -487,14 +488,17 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_is_refused_at_the_file_and_on_the_way() {
-        use std::os::unix::fs::symlink;
         let root = folder(&[("a.py", "f\n")]);
         let outside = folder(&[("b.py", "f\n"), ("pkg/c.py", "f\n")]);
-        symlink(outside.path().join("b.py"), root.path().join("b.py")).unwrap();
-        symlink(outside.path().join("pkg"), root.path().join("pkg")).unwrap();
+        let test = "a_link_is_refused_at_the_file_and_on_the_way";
+        for name in ["b.py", "pkg"] {
+            if let Err(e) = testing::link_to(&outside.path().join(name), &root.path().join(name)) {
+                testing::not_run(test, &format!("this machine cannot make a link: {e}"));
+                return;
+            }
+        }
         let expected = map(&[("a.py", "f\n"), ("b.py", "f\n")]);
         let contents = map(&[("a.py", "g\n"), ("b.py", "g\n")]);
         assert_eq!(
@@ -519,13 +523,11 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_temporary_file_takes_the_files_mode_and_never_an_existing_name() {
-        use std::os::unix::fs::PermissionsExt;
         let root = folder(&[("a.py", "f\n")]);
         let full = root.path().join("a.py");
-        fs::set_permissions(&full, Permissions::from_mode(0o600)).unwrap();
+        testing::set_mode(&full, 0o600).unwrap();
         // The first name a temporary file would take, already taken.
         let taken = root
             .path()
@@ -539,17 +541,18 @@ mod tests {
         .unwrap();
         assert_eq!(fs::read_to_string(&taken).unwrap(), "mine\n");
         assert_eq!(fs::read_to_string(&full).unwrap(), "g\n");
-        assert_eq!(
-            fs::metadata(&full).unwrap().permissions().mode() & 0o7777,
-            0o600
-        );
         assert_eq!(listing(root.path()).len(), 2);
+        match testing::mode_of(&full).unwrap() {
+            Some(mode) => assert_eq!(mode & 0o7777, 0o600),
+            None => testing::cannot_here(
+                "a_temporary_file_takes_the_files_mode_and_never_an_existing_name",
+                "files have no mode, so the mode taken cannot be checked",
+            ),
+        }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_put_in_a_files_place_after_it_was_read_is_refused() {
-        use std::os::unix::fs::symlink;
         let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
         let outside = folder(&[("b.py", "f()\n")]);
         let expected = map(&[("a.py", "f\n"), ("b.py", "f()\n")]);
@@ -557,7 +560,13 @@ mod tests {
         let prepared = prepare(root.path(), &expected, &contents).unwrap();
         // The second file replaced by a link to a file of the same bytes.
         fs::remove_file(root.path().join("b.py")).unwrap();
-        symlink(outside.path().join("b.py"), root.path().join("b.py")).unwrap();
+        if let Err(e) = testing::link_to(&outside.path().join("b.py"), &root.path().join("b.py")) {
+            testing::not_run(
+                "a_link_put_in_a_files_place_after_it_was_read_is_refused",
+                &format!("this machine cannot make a link: {e}"),
+            );
+            return;
+        }
         let failure = prepared.verify(&expected).err().expect("the write stops");
         assert_eq!(
             failure,
@@ -580,18 +589,17 @@ mod tests {
     /// The temporary file is readable and writable by its owner alone from the moment it
     /// is made: a file's new content is never readable by others before it has the
     /// file's mode.
-    #[cfg(unix)]
     #[test]
     fn a_temporary_file_is_made_for_its_owner_alone() {
-        use std::os::unix::fs::PermissionsExt;
         let root = folder(&[("a.py", "f\n")]);
         let full = root.path().join("a.py");
-        fs::set_permissions(&full, Permissions::from_mode(0o644)).unwrap();
+        testing::set_mode(&full, 0o644).unwrap();
         let (temporary, file) = created(&full).unwrap();
-        assert_eq!(
-            file.metadata().unwrap().permissions().mode() & 0o7777,
-            0o600
-        );
+        // Read through the file as it is open, whatever name it has.
+        let modeless = testing::mode_of(&temporary).unwrap().is_none();
+        if let Some(mode) = testing::mode_of(&temporary).unwrap() {
+            assert_eq!(mode & 0o7777, 0o600);
+        }
         drop(file);
         fs::remove_file(temporary).unwrap();
         // Then it is given the file's own mode before it is moved into place.
@@ -601,10 +609,15 @@ mod tests {
             &map(&[("a.py", "g\n")]),
         )
         .unwrap();
-        assert_eq!(
-            fs::metadata(&full).unwrap().permissions().mode() & 0o7777,
-            0o644
-        );
+        if let Some(mode) = testing::mode_of(&full).unwrap() {
+            assert_eq!(mode & 0o7777, 0o644);
+        }
+        if modeless {
+            testing::cannot_here(
+                "a_temporary_file_is_made_for_its_owner_alone",
+                "files have no mode, so the owner's rights cannot be checked",
+            );
+        }
     }
 
     #[test]
@@ -629,17 +642,21 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_temporary_file_that_cannot_be_written_leaves_none() {
-        use std::os::unix::fs::PermissionsExt;
         let root = folder(&[("a.py", "f\n"), ("locked/b.py", "f\n"), ("z.py", "f\n")]);
         let locked = root.path().join("locked");
-        fs::set_permissions(&locked, Permissions::from_mode(0o555)).unwrap();
+        if let Err(e) = testing::forbid_writing(&locked) {
+            testing::cannot_here(
+                "a_temporary_file_that_cannot_be_written_leaves_none",
+                &format!("a folder cannot be closed to writing ({e})"),
+            );
+            return;
+        }
         let expected = map(&[("a.py", "f\n"), ("locked/b.py", "f\n"), ("z.py", "f\n")]);
         let contents = map(&[("a.py", "g\n"), ("locked/b.py", "g\n"), ("z.py", "g\n")]);
         let failure = write_all(root.path(), &expected, &contents);
-        fs::set_permissions(&locked, Permissions::from_mode(0o755)).unwrap();
+        testing::allow_writing(&locked).unwrap();
         let Err(WriteFailure::NotWritten { path, .. }) = &failure else {
             panic!("{failure:?}");
         };

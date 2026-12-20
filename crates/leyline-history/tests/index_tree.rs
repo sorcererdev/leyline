@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use sorcerer_leyline_history::{
     Error, IndexSummary, MAX_FILE_BYTES, Options, Repo, defs_at, index_tree,
 };
 use sorcerer_leyline_lang::address;
+use sorcerer_leyline_platform::{files, testing};
 use sorcerer_leyline_store::SqliteStore;
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -193,13 +196,19 @@ fn a_tree_with_a_submodule_can_be_indexed() {
     assert_eq!((s.skipped_submodules, s.skipped_symlinks), (1, 0));
 }
 
-#[cfg(unix)]
 #[test]
 fn symlinks_are_skipped_and_counted() {
     let (r, repo, dir) = setup();
     r.write("a.py", TWO_FNS);
-    std::os::unix::fs::symlink("a.py", r.path().join("link.py")).unwrap();
-    std::os::unix::fs::symlink("nowhere", r.path().join("dangling.py")).unwrap();
+    for (target, link) in [("a.py", "link.py"), ("nowhere", "dangling.py")] {
+        if let Err(e) = testing::link_to(Path::new(target), &r.path().join(link)) {
+            testing::not_run(
+                "symlinks_are_skipped_and_counted",
+                &format!("this machine cannot make a link: {e}"),
+            );
+            return;
+        }
+    }
     let c = repo.resolve(&r.commit("c")).unwrap();
     let mut store = open_store(&dir);
     let s = index_tree(&repo, &mut store, &c, &Options::default()).unwrap();
@@ -213,25 +222,27 @@ fn symlinks_are_skipped_and_counted() {
     assert!(paths.iter().all(|p| p == "a.py"), "{paths:?}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_non_utf8_path_is_skipped_and_counted() {
-    use std::ffi::{OsStr, OsString};
-    use std::os::unix::ffi::OsStringExt;
+    use std::ffi::OsStr;
+    let test = "a_non_utf8_path_is_skipped_and_counted";
     let (r, repo, dir) = setup();
     r.write("a.py", TWO_FNS);
     let blob = r.git(&["hash-object", "-w", "a.py"]);
     let mut entry = format!("100644,{blob},").into_bytes();
     entry.extend_from_slice(b"caf\xe9.py");
-    let entry = OsString::from_vec(entry);
+    let Some(entry) = files::os_str_of(&entry) else {
+        testing::cannot_here(test, "a path must be UTF-8");
+        return;
+    };
     let args: [&OsStr; 4] = [
         "update-index".as_ref(),
         "--add".as_ref(),
         "--cacheinfo".as_ref(),
-        &entry,
+        entry,
     ];
     if let Err(e) = r.try_git(&args) {
-        println!("skipped: git refuses a non-UTF-8 path here: {e}");
+        testing::cannot_here(test, &format!("git refuses a path that is not UTF-8 ({e})"));
         return;
     }
     r.git(&["add", "a.py"]);

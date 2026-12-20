@@ -559,4 +559,26 @@ The one who runs the build does these; no builder does.
 Filled in by the tasks. Each line: the test, the system, and what the system can never
 do.
 
-(none yet)
+- `export_writes_regular_files_only` (history, `tests/repo.rs`): Windows; files have no
+  mode, so the check that no exported file is executable does not run. Every other
+  assertion runs.
+- `a_path_that_is_not_utf8_is_counted` (history, `tests/folder.rs`): Windows and macOS;
+  the file system keeps no file name that is not UTF-8.
+- `a_non_utf8_path_is_skipped_and_counted` (history, `tests/index_tree.rs`): Windows (a
+  path must be UTF-8); macOS if git refuses the path.
+- `a_temporary_file_takes_the_files_mode_and_never_an_existing_name` (CLI,
+  `rename/write.rs`): Windows; files have no mode, so the mode taken is not checked. The
+  rest runs.
+- `a_temporary_file_is_made_for_its_owner_alone` (CLI, `rename/write.rs`): Windows; files
+  have no mode, so the owner's rights are not checked. The rest runs.
+- `a_temporary_file_that_cannot_be_written_leaves_none` (CLI, `rename/write.rs`): Windows;
+  a folder cannot be closed to writing there.
+- `a_mode_is_set_and_read_where_files_have_one` (platform, `testing.rs`): Windows; files
+  have no mode, so the mode read back is not checked.
+- `a_folder_cannot_be_listed_after_forbid_listing_and_can_after_allow_listing`
+  (platform, `testing.rs`): Windows; listing rights are in access lists, which
+  `forbid_listing` does not touch.
+- `a_folder_cannot_be_written_in_after_forbid_writing` (platform, `testing.rs`): Windows;
+  a folder cannot be closed to writing there.
+- `a_folder_named_not_utf8_is_made_or_not_offered` (platform, `testing.rs`): macOS and
+  Windows; the file system keeps no folder name that is not UTF-8.

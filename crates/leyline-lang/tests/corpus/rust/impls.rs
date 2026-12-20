@@ -69,12 +69,12 @@ impl<K: Ord + Clone + fmt::Debug, V: Clone + fmt::Debug> Describe for Map<K, V> 
     }
 }
 
-#[cfg(unix)]
+#[cfg(feature = "slash")]
 pub fn separator() -> char {
     '/'
 }
 
-#[cfg(windows)]
+#[cfg(feature = "backslash")]
 pub fn separator() -> char {
     '\\'
 }
