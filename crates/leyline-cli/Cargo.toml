@@ -18,6 +18,7 @@ tuning = ["sorcerer-leyline-history/tuning"]
 
 [dependencies]
 sorcerer-leyline-lang = { path = "../leyline-lang" }
+sorcerer-leyline-platform = { path = "../leyline-platform" }
 sorcerer-leyline-store = { path = "../leyline-store" }
 sorcerer-leyline-history = { path = "../leyline-history" }
 sorcerer-leyline-deps = { path = "../leyline-deps" }

@@ -522,7 +522,7 @@ fn store_path(cli: &Cli, repo: &Repo) -> PathBuf {
 pub(crate) fn resolved(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     for ancestor in absolute.ancestors() {
-        if let Ok(real) = ancestor.canonicalize() {
+        if let Ok(real) = sorcerer_leyline_platform::paths::canonical(ancestor) {
             let rest = absolute
                 .strip_prefix(ancestor)
                 .expect("an ancestor of the path");
@@ -537,7 +537,7 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
 /// (the plan's call 14): `None` when that directory is not inside the working tree.
 fn engine_made(repo: &Repo, store_path: &Path) -> Option<sorcerer_leyline_history::EngineMade> {
     let dir = resolved(&deps_dir_of(store_path));
-    let root = repo.work_dir()?.canonicalize().ok()?;
+    let root = sorcerer_leyline_platform::paths::canonical(&repo.work_dir()?).ok()?;
     dir.starts_with(&root).then_some((
         dir,
         sorcerer_leyline_deps::made_for_a_tree as fn(&str) -> bool,

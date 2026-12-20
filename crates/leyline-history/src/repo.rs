@@ -189,20 +189,20 @@ impl Repo {
     pub fn common_dir(&self) -> PathBuf {
         let dir = self.local().common_dir().to_path_buf();
         // A linked worktree reports the shared directory through `..` segments.
-        dir.canonicalize().unwrap_or(dir)
+        sorcerer_leyline_platform::paths::canonical(&dir).unwrap_or(dir)
     }
 
     /// This worktree's own git directory, where its `HEAD` is, as a canonical path: the
     /// shared one in the main worktree, its own under the shared one in a linked worktree.
     pub fn git_dir(&self) -> PathBuf {
         let dir = self.local().git_dir().to_path_buf();
-        dir.canonicalize().unwrap_or(dir)
+        sorcerer_leyline_platform::paths::canonical(&dir).unwrap_or(dir)
     }
 
     /// The root of the working tree, as a canonical path; `None` for a bare repository.
     pub fn work_dir(&self) -> Option<PathBuf> {
         let dir = self.local().workdir()?.to_path_buf();
-        Some(dir.canonicalize().unwrap_or(dir))
+        Some(sorcerer_leyline_platform::paths::canonical(&dir).unwrap_or(dir))
     }
 
     /// Whether the repository's configuration has `core.sparseCheckout` on.
@@ -220,7 +220,7 @@ impl Repo {
 
     /// The excludes file git reads for this repository: `core.excludesFile` of its
     /// resolved configuration, else git's default place, `git/ignore` under
-    /// `$XDG_CONFIG_HOME` or else under `$HOME/.config`. None when neither can be had.
+    /// the platform's `git_config_home`. None when neither can be had.
     pub(crate) fn excludes_file(&self) -> Result<Option<PathBuf>, Error> {
         let configured = self
             .local()
@@ -230,12 +230,9 @@ impl Repo {
         if configured.is_some() {
             return Ok(configured);
         }
-        let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-        Ok(match (set("XDG_CONFIG_HOME"), set("HOME")) {
-            (Some(xdg), _) => Some(PathBuf::from(xdg).join("git").join("ignore")),
-            (None, Some(home)) => Some(PathBuf::from(home).join(".config/git/ignore")),
-            (None, None) => None,
-        })
+        let env = |name: &str| std::env::var_os(name);
+        Ok(sorcerer_leyline_platform::dirs::git_config_home(&env)
+            .map(|dir| dir.join("git").join("ignore")))
     }
 
     pub fn default_store_path(&self) -> PathBuf {

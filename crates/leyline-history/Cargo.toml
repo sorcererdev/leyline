@@ -14,6 +14,7 @@ tuning = []
 
 [dependencies]
 sorcerer-leyline-lang = { path = "../leyline-lang" }
+sorcerer-leyline-platform = { path = "../leyline-platform" }
 sorcerer-leyline-store = { path = "../leyline-store" }
 blake3 = "1.8"
 gix = { version = "0.90", default-features = false, features = ["sha1", "revision", "parallel"] }

@@ -20,9 +20,7 @@ fn prefix(env: &Env) -> String {
     let Some(work) = env.repo.work_dir() else {
         return String::new();
     };
-    let start = env
-        .start
-        .canonicalize()
+    let start = sorcerer_leyline_platform::paths::canonical(&env.start)
         .unwrap_or_else(|_| env.start.clone());
     let Ok(rel) = start.strip_prefix(&work) else {
         return String::new();
@@ -60,7 +58,7 @@ fn canonical(path: &Path) -> std::path::PathBuf {
     let mut rest = Vec::new();
     let mut at = path;
     loop {
-        if let Ok(done) = at.canonicalize() {
+        if let Ok(done) = sorcerer_leyline_platform::paths::canonical(at) {
             return rest.iter().rev().fold(done, |p, c| p.join(c));
         }
         match (at.parent(), at.file_name()) {

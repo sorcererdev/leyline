@@ -513,7 +513,7 @@ impl Unmade {
     /// passed over.
     fn of(root: &Path, options: &Options, base: &[TreeFile]) -> Option<Unmade> {
         let (dir, name) = options.engine_made.as_ref()?;
-        let real_root = root.canonicalize().ok()?;
+        let real_root = sorcerer_leyline_platform::paths::canonical(root).ok()?;
         let rel = dir.strip_prefix(&real_root).ok()?;
         let rel = rel.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
         let prefix = if rel.is_empty() {

@@ -15,16 +15,7 @@ pub fn home(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     if let Some(given) = set("LEYLINE_HOME") {
         return std::path::absolute(given).ok();
     }
-    let user = set("HOME").filter(|h| h.is_absolute());
-    let caches = if cfg!(target_os = "macos") {
-        user?.join("Library").join("Caches")
-    } else {
-        match set("XDG_CACHE_HOME").filter(|x| x.is_absolute()) {
-            Some(xdg) => xdg,
-            None => user?.join(".cache"),
-        }
-    };
-    Some(caches.join("leyline"))
+    Some(sorcerer_leyline_platform::dirs::user_cache_dir(env)?.join("leyline"))
 }
 
 /// `<home>/indexers/<language>/<indexer>-<version>`.

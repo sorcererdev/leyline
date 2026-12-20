@@ -15,6 +15,7 @@ testing = []
 [dependencies]
 sorcerer-leyline-history = { path = "../leyline-history" }
 sorcerer-leyline-lang = { path = "../leyline-lang" }
+sorcerer-leyline-platform = { path = "../leyline-platform" }
 sorcerer-leyline-store = { path = "../leyline-store" }
 blake3 = "1.8"
 # The data file's `export` globs, as `sorcerer-leyline-lang` matches a language's files.

@@ -850,7 +850,7 @@ impl RunDirs {
     /// front of a path it names; and the spellings of the export a path may be named
     /// under.
     fn at(dir: &Path, tree: &Oid, kind: &str) -> Result<(RunDirs, Vec<String>), Unavailable> {
-        let real = std::fs::canonicalize(dir)
+        let real = sorcerer_leyline_platform::paths::canonical(dir)
             .map_err(|e| directory_unusable(format!("cannot resolve it: {e}")))?;
         let hex = tree.to_hex();
         let (export_name, scratch_name) = (

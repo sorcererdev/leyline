@@ -1944,6 +1944,7 @@ dependencies = [
  "sorcerer-leyline-dupes",
  "sorcerer-leyline-history",
  "sorcerer-leyline-lang",
+ "sorcerer-leyline-platform",
  "sorcerer-leyline-store",
  "sorcerer-leyline-testkit",
  "tempfile",
@@ -1977,6 +1978,7 @@ dependencies = [
  "sorcerer-leyline-deps",
  "sorcerer-leyline-history",
  "sorcerer-leyline-lang",
+ "sorcerer-leyline-platform",
  "sorcerer-leyline-store",
  "sorcerer-leyline-testkit",
  "tempfile",
@@ -2006,6 +2008,7 @@ dependencies = [
  "libc",
  "rayon",
  "sorcerer-leyline-lang",
+ "sorcerer-leyline-platform",
  "sorcerer-leyline-store",
  "sorcerer-leyline-testkit",
  "tempfile",
@@ -2032,6 +2035,14 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "sorcerer-leyline-platform"
+version = "0.0.0"
+dependencies = [
+ "dunce",
+ "tempfile",
 ]
 
 [[package]]
