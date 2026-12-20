@@ -610,9 +610,15 @@ fn the_excludes_file_of_the_repository_configuration_applies() {
     std::fs::write(&excludes, "local_only.py\n").unwrap();
     // Set in the repository's own configuration, then through an include.
     let included = holder.path().join("included.config");
+    // Git reads the value inside double quotes, where `\` and `"` are escapes.
+    let quoted = excludes
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
     std::fs::write(
         &included,
-        format!("[core]\n\texcludesFile = {}\n", excludes.display()),
+        format!("[core]\n\texcludesFile = \"{quoted}\"\n"),
     )
     .unwrap();
     let ways: [&[&str]; 2] = [

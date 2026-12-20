@@ -380,8 +380,14 @@ mod tests {
                 if meta.is_dir() {
                     stack.push(path);
                 } else if meta.is_file() {
-                    let rel = path.strip_prefix(root).unwrap().to_string_lossy();
-                    out.insert(rel.to_string(), fs::read_to_string(&path).unwrap());
+                    // The parts are joined with `/` whatever the system.
+                    let rel: Vec<_> = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                        .collect();
+                    out.insert(rel.join("/"), fs::read_to_string(&path).unwrap());
                 }
             }
         }
