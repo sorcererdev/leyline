@@ -21,7 +21,8 @@ mod tests {
     #[test]
     fn a_path_with_dotdot_is_resolved() {
         let dir = tempfile::TempDir::new().unwrap();
-        let real = dir.path().canonicalize().unwrap();
+        // Through `canonical`, not std's: on Windows std's answer has the `\\?\` prefix.
+        let real = canonical(dir.path()).unwrap();
         std::fs::create_dir_all(real.join("a").join("b")).unwrap();
         let odd = real.join("a").join("b").join("..").join("b");
         assert_eq!(canonical(&odd).unwrap(), real.join("a").join("b"));
