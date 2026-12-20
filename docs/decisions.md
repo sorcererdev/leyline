@@ -595,6 +595,25 @@ the engine's code did not change.
   - **Visual effects,** so that one can see things happening: highlighting files,
     for one.
   - **Keys to navigate the city,** in the manner of vim's key combinations.
+- **What an editor built on Leyline would need beyond the plans,** noted on 20 December
+  2026 from comparing a mock-up of such an editor with `main`. Directions only: none is
+  designed or approved, and their order is not set.
+  - **Who uses what for more languages.** Only Python has a dependency half. Rust and
+    TypeScript have definitions and history, but no `users`, `uses`, `reach` or reach of
+    a change. The largest gap.
+  - **A permanent handle for a definition,** which records kept outside the engine
+    attach to and which follows it through renames and moves. The lineage id is such an
+    id inside the engine; no command takes one and says where the definition is now,
+    and whether it holds as a permanent handle has not been examined.
+  - **History finer than commits:** each save, who or what made it, and the session and
+    request behind it.
+  - **More edits than rename:** add an argument and pass it down, write one definition
+    back to its file, place a new function, manage imports (the hard one, specific to
+    each language).
+  - **Links across languages, each with its source** (derived, or said by a person):
+    for one, a request in TypeScript that reaches a route's handler in Rust.
+  - **Calls in order.** `uses` lists what a definition uses, sorted, each once, and
+    `reach`'s chain is a shortest one; neither gives the order in which calls are made.
 
 ## Open
 
