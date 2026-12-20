@@ -1911,8 +1911,9 @@ ignore file are those of the last answer made, and that answer was made without 
 and no answer has failed since, no answer is made, and the current one stays. An answer
 whose bytes are those of the current one is that answer still: it keeps its number and its
 time. The time from a save to its answer is the quiet time and the time the answer takes
-to make: on httpx, in a release build, about 340 milliseconds on the one machine it was
-measured on. There, fifty new files written at once by one loop gave one answer.
+to make: on httpx, in a release build, about 350 milliseconds on the one machine it was
+measured on, and about 3 seconds on Django. On httpx, fifty new files written at once by
+one loop gave one answer.
 
 The server answers each request on a thread of its own, so a client that reads slowly
 holds up no other. A request is refused, checked in this order: a `Host` that is not

@@ -532,6 +532,48 @@ the engine's code did not change.
   whether the one test of the rename that could not run here is run before the move.
 - The result: `docs/plans/2026-12-17-monorepo-rules-part1-small-rules-outcome.md`.
 
+## After the live city, 19 December 2026
+
+- **`leyline city --watch` keeps running and a page follows the working folder.** It
+  serves on the loopback address, with a token in the printed address and checks of
+  where a request says it comes from. It writes no file, and nothing in the working
+  tree.
+- **The page is given whole descriptions, the ones `leyline city --json` prints.** The
+  test of the live city is equality with the command, byte for byte, after each edit.
+  Nothing smaller than a description is sent.
+- **What travels beside a description is not in it:** the state, the answer's number,
+  and whether what the edits reach is in. The description's format did not change.
+- **An answer is made when a change is heard, never on a timer:** after 200 milliseconds
+  of quiet, or 2 seconds after the first thing heard. What is heard while one is made
+  asks for exactly one more.
+- **The page never says it is current when it is not.** Its labels come from the last
+  state and from what the page holds. So the command ends, with a line and exit code 1,
+  when it can no longer hear the folder; it does not go on half-blind.
+- **The repository gained no code of its own that differs by operating system.** The
+  watcher, the server, the signals and the randomness come from four crates; which way
+  the folder is watched is chosen from the watcher's backend when the command runs.
+- **The written page changed only inside its script,** and every other command gives
+  the same bytes as before the branch.
+- **Measured:** a save reaches the page in about 350 milliseconds on httpx and about 3
+  seconds on Django; with what the edits reach, about 0.7 and 3.4 seconds. A first
+  answer with nothing stored takes 19 and 86 seconds. Over an hour of edits every 3
+  seconds on httpx (1,197 of them) the command's memory went from 72,304 to 73,440 KiB.
+- **Lesson: a wait that every new event restarts needs a ceiling.** The wait for quiet
+  was restarted by each write, so a log written without pause beside the code held
+  every answer back while the page said it was following. No task's review saw it; the
+  review of the whole branch did.
+- **Lesson: a thread that can end must be watched by something.** The thread that makes
+  the answers could end, on a closed stderr for one, and the server went on serving the
+  last answer. A writer to stderr on such a thread ignores its own errors, and the
+  command ends when the thread does.
+- **Lesson: what runs only on the developer's system has not run.** Every check of the
+  branch was on macOS, and the path Linux takes was fed by hand in unit tests. The
+  branch was pushed for CI before it was merged, not after.
+- **For the owner to confirm:** the build's rulings, listed in the outcome; the look,
+  with the page open while an agent works; whether Django's three seconds call for the
+  larger step of sending only what changed.
+- The result: `docs/plans/2026-12-18-the-live-city-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
@@ -546,7 +588,8 @@ the engine's code did not change.
   work is not set. The first is the one the owner said to work on; the rest are for
   later.
   - **A live city:** the code changing is read by the city and updates in real time,
-    both for edits in an IDE and for edits done by an agent.
+    both for edits in an IDE and for edits done by an agent. Built on 19 December 2026:
+    see "After the live city" above.
   - **A proposed view:** an agent's proposal of edits, with an ADR or the like, shows
     up as a proposed view on the city.
   - **Visual effects,** so that one can see things happening: highlighting files,
