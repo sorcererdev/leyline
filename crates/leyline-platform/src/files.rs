@@ -48,11 +48,17 @@ fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
 /// `path` open for reading, refused when its last component is a link: a link is never
 /// read through. [`refused_link`] says whether an error is that refusal.
 ///
-/// On Unix the open is made with `O_NOFOLLOW`, and the system refuses a link. On
-/// Windows the last component is opened itself, never what it leads to, and refused when
-/// it is a link: a reparse point that stands for another name, that is a symbolic link
-/// or a junction. Other reparse points, such as a cloud-storage placeholder or a
-/// deduplicated file, are read as the files they are.
+/// On Unix the open is made with `O_NOFOLLOW`, and the system refuses a link.
+///
+/// On Windows the last component is first opened itself, never what it leads to. It is
+/// refused when it is a link: a reparse point that stands for another name, that is a
+/// symbolic link or a junction. When it is no reparse point at all, that handle is the
+/// answer. Another reparse point (a cloud-storage placeholder, a deduplicated file)
+/// cannot be read through that first handle, so the path is opened again in the ordinary
+/// way, and the second handle is the answer only when it is the same file as the first
+/// (same volume, same file index); if it is another file, a link was put there in
+/// between, and it is refused. No test can make such a file on the machines at hand, so
+/// this last step rests on reading.
 ///
 /// Example: with `link.txt` a link to `real.txt`, `open_no_link(&dir.join("link.txt"))`
 /// is an error for which `refused_link` is true.
@@ -87,20 +93,33 @@ fn refused_link_here(e: &io::Error) -> bool {
 
 #[cfg(windows)]
 fn open_no_link_here(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     // `FILE_FLAG_OPEN_REPARSE_POINT` of the Windows header `WinBase.h`: open a link
     // itself, not what it leads to.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let file = OpenOptions::new()
+    // `FILE_ATTRIBUTE_REPARSE_POINT` of the Windows header `winnt.h`.
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    let itself = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
+    let meta = itself.metadata()?;
     // On Windows std answers `is_symlink` for a reparse point that stands for another
     // name (a symbolic link, a junction), and not for other kinds.
-    if file.metadata()?.file_type().is_symlink() {
+    if meta.file_type().is_symlink() {
         return Err(io::Error::other(RefusedLink));
     }
-    Ok(file)
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return Ok(itself);
+    }
+    // A reparse point that is no link: its content is read through an ordinary open.
+    let again = OpenOptions::new().read(true).open(path)?;
+    let first = same_file::Handle::from_file(itself)?;
+    let second = same_file::Handle::from_file(again.try_clone()?)?;
+    if first != second {
+        return Err(io::Error::other(RefusedLink));
+    }
+    Ok(again)
 }
 
 #[cfg(windows)]
@@ -109,7 +128,7 @@ fn refused_link_here(e: &io::Error) -> bool {
 }
 
 /// The error [`open_no_link`] makes on Windows when the file is a symbolic link or a
-/// junction.
+/// junction, or became another file between its two opens.
 #[cfg(windows)]
 #[derive(Debug)]
 struct RefusedLink;

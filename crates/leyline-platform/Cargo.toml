@@ -16,5 +16,9 @@ dunce = "1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Whether two open handles are one file (volume and file index), for the no-link open.
+[target.'cfg(windows)'.dependencies]
+same-file = "1"
+
 [dev-dependencies]
 tempfile = "3"
