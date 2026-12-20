@@ -25,10 +25,6 @@ thiserror = "2"
 # `core.precomposeUnicode`.
 unicode-normalization = "0.1"
 
-# The flag that refuses to open a link, for reading the working folder.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
 sorcerer-leyline-testkit = { path = "../leyline-testkit" }
 tempfile = "3"

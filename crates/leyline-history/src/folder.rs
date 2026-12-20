@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use sorcerer_leyline_lang::{Budget, for_path, parse_file};
+use sorcerer_leyline_platform::files::{open_no_link, refused_link};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::repo::{Skipped, from_gix, path_component};
@@ -461,28 +462,6 @@ fn look(
         }));
     }
     Ok(Look::Bytes(bytes))
-}
-
-/// Opens `path` to read, refusing a link at its last component where the system can.
-fn open_no_link(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    options.open(path)
-}
-
-/// Whether opening a file failed because it is a link the open refused.
-fn refused_link(e: &std::io::Error) -> bool {
-    #[cfg(unix)]
-    if e.raw_os_error() == Some(libc::ELOOP) {
-        return true;
-    }
-    let _ = e;
-    false
 }
 
 /// The paths a walk of the folder finds.

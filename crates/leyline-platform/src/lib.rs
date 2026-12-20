@@ -5,4 +5,7 @@
 //! functions and reads the same on every system.
 
 pub mod dirs;
+pub mod files;
 pub mod paths;
+#[doc(hidden)]
+pub mod testing;

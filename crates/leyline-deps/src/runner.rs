@@ -15,6 +15,9 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+pub(crate) use sorcerer_leyline_platform::files::is_executable;
+use sorcerer_leyline_platform::files::{link_helper, program_on};
+
 use crate::{
     DepsConfig, FailurePattern, Helper, MAX_NOT_COVERED, config_of, copy_dir, home, setup_of,
 };
@@ -395,19 +398,7 @@ pub(crate) fn on_path(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     // An empty or relative entry would be looked up from wherever this process runs.
     std::env::split_paths(path?)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(program))
-        .find(|candidate| is_executable(candidate))
-}
-
-#[cfg(unix)]
-pub(crate) fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn is_executable(path: &Path) -> bool {
-    path.is_file()
+        .find_map(|dir| program_on(&dir, program))
 }
 
 fn version(
@@ -638,17 +629,19 @@ fn substitute(arg: &str, values: &[(&str, &Path)]) -> OsString {
     out
 }
 
-#[cfg(unix)]
+/// Links the helper `target` at `at`. Where linking a helper is not done, the error is
+/// the one the runner has always given for it; an error of the system's own is as it is.
 fn link(target: &Path, at: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, at)
-}
-
-#[cfg(not(unix))]
-fn link(_target: &Path, _at: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "symbolic links need a unix system",
-    ))
+    match link_helper(target, at) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::Unsupported && e.raw_os_error().is_none() => {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "symbolic links need a unix system",
+            ))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 pub(crate) enum Ended {

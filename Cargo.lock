@@ -2005,7 +2005,6 @@ dependencies = [
  "blake3",
  "gix",
  "ignore",
- "libc",
  "rayon",
  "sorcerer-leyline-lang",
  "sorcerer-leyline-platform",
@@ -2042,6 +2041,7 @@ name = "sorcerer-leyline-platform"
 version = "0.0.0"
 dependencies = [
  "dunce",
+ "libc",
  "tempfile",
 ]
 

@@ -12,5 +12,9 @@ workspace = true
 # `canonicalize` without the `\\?\` prefix on Windows.
 dunce = "1"
 
+# The flags that refuse to open a link, and the error that says so.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"

@@ -34,24 +34,25 @@ mod tests {
         assert!(canonical(&dir.path().join("nope")).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_path_through_a_link_is_the_standard_answer() {
+    fn a_path_through_a_link_is_the_targets_path() {
         let dir = tempfile::TempDir::new().unwrap();
         let target = dir.path().join("target");
         std::fs::create_dir(&target).unwrap();
         std::fs::write(target.join("f"), "x").unwrap();
         let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        if let Err(e) = crate::testing::link_to(&target, &link) {
+            crate::testing::not_run(
+                "a_path_through_a_link_is_the_targets_path",
+                &format!("cannot make a link: {e}"),
+            );
+            return;
+        }
+        // Through `canonical`, not std's: on Windows std's answer has the `\\?\` prefix.
+        let real = canonical(&target).unwrap();
         let through = link.join("f");
-        assert_eq!(
-            canonical(&through).unwrap(),
-            std::fs::canonicalize(&through).unwrap()
-        );
-        assert_eq!(
-            canonical(&link).unwrap(),
-            std::fs::canonicalize(&target).unwrap()
-        );
+        assert_eq!(canonical(&through).unwrap(), real.join("f"));
+        assert_eq!(canonical(&link).unwrap(), real);
     }
 
     #[cfg(windows)]

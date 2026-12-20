@@ -683,31 +683,15 @@ fn exported_name(name: &gix::bstr::BStr) -> Result<&std::ffi::OsStr, Error> {
             String::from_utf8_lossy(bytes)
         )));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        Ok(std::ffi::OsStr::from_bytes(bytes))
-    }
-    #[cfg(not(unix))]
-    {
-        std::str::from_utf8(bytes)
-            .map(std::ffi::OsStr::new)
-            .map_err(|_| git_err("the tree has an entry whose name is not UTF-8"))
-    }
+    sorcerer_leyline_platform::files::os_str_of(bytes)
+        .ok_or_else(|| git_err("the tree has an entry whose name is not UTF-8"))
 }
 
 /// Writes a new file, never one that exists or a link's target, without the
 /// executable bit.
 fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o644);
-    }
-    options.open(path)?.write_all(data)
+    sorcerer_leyline_platform::files::create_new_plain(path)?.write_all(data)
 }
 
 /// An error and its causes on one line, joined by `: `.

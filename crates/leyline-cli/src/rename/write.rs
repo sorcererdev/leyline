@@ -7,7 +7,7 @@
 //! path is written through a symbolic link.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -310,11 +310,7 @@ fn created(full: &Path) -> io::Result<(PathBuf, File)> {
     let mut tried = 0;
     loop {
         let temporary = dir.join(format!("{name}.{TEMPORARY}-{}-{tried}", std::process::id()));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        match options.open(&temporary) {
+        match sorcerer_leyline_platform::files::create_new_private(&temporary) {
             Ok(file) => return Ok((temporary, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tried + 1 < TRIES => {
                 tried += 1;
