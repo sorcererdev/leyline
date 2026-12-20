@@ -48,13 +48,17 @@ jobs:
             echo "$bin_dir" >> "$GITHUB_PATH"
           fi
           "$bin_dir/$bin" --version
-      - run: scripts/check-language-neutral.sh
-        if: runner.os == 'Linux'
-      - run: scripts/check-mod-rs.sh
-        if: runner.os == 'Linux'
+      - if: runner.os == 'Linux'
+        run: scripts/check-language-neutral.sh
+      - if: runner.os == 'Linux'
+        run: scripts/check-mod-rs.sh
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      # On Windows the tests run even after a failed lint step, so each run shows every
+      # Windows result; on Linux and macOS this is the same as running after success.
+      # Task 14 removes this `if` together with `continue-on-error`.
+      - if: ${{ !cancelled() && (success() || matrix.os == 'windows-latest') }}
+        run: cargo test --no-fail-fast
         env:
           LEYLINE_REQUIRE_TOOLS: "1"
   corpus:
