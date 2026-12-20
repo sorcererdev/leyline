@@ -1,6 +1,8 @@
 # Meeting the monorepo's rules, part 2: three operating systems
 
-Status: proposed, 20 December 2026. Not approved.
+Status: approved by the owner, 20 December 2026, with leave to push the work branch
+(`three-systems`) and read its CI runs. The plan is
+`docs/plans/2026-12-20-monorepo-rules-part2-three-systems.md`.
 
 ## Why
 
@@ -293,7 +295,7 @@ made elsewhere can carry one, and the engine on Windows must still escape it. So
 
 Windows is seen only in CI, so the work branch is pushed and its runs are read as the
 build goes: about 15 minutes a round. That needs the owner's leave for that branch, as
-the spike had; it is asked for with this design. The builders do not push: the one who
+the spike had; the owner gave it with the approval. The builders do not push: the one who
 runs the build pushes and reads the runs. The rule "before a change is said to fix CI,
 every step of the failing job is run locally" holds for Linux and macOS steps; for a
 Windows step the proof is the run itself, and the outcome says so.
