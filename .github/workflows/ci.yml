@@ -28,18 +28,26 @@ jobs:
             Windows-X64) file=ormolu-x86_64-windows.zip ;;
             *) echo "no ormolu release for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
           esac
-          curl -fsSL -o "$RUNNER_TEMP/ormolu.zip" "$base/$file"
-          unzip -o "$RUNNER_TEMP/ormolu.zip" -d "$RUNNER_TEMP/ormolu"
-          mkdir -p "$HOME/.local/bin"
+          zip="$RUNNER_TEMP/ormolu.zip"
+          dir="$RUNNER_TEMP/ormolu-0.9.0.0"
+          curl -fsSL -o "$zip" "$base/$file"
+          mkdir -p "$dir"
+          # The binary loads its libraries from its own folder: it stays where it unpacks.
           if [ "$RUNNER_OS" = Windows ]; then
-            cp "$(find "$RUNNER_TEMP/ormolu" -type f -name ormolu.exe | head -n 1)" \
-              "$HOME/.local/bin/ormolu.exe"
+            7z x "$zip" -o"$dir" -y
+            bin=ormolu.exe
           else
-            install -m 755 "$(find "$RUNNER_TEMP/ormolu" -type f -name ormolu | head -n 1)" \
-              "$HOME/.local/bin/ormolu"
+            unzip -o "$zip" -d "$dir"
+            bin=ormolu
           fi
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/ormolu" --version
+          bin_dir="$(dirname "$(find "$dir" -type f -name "$bin" | head -n 1)")"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cygpath -w "$bin_dir" >> "$GITHUB_PATH"
+          else
+            chmod +x "$bin_dir/$bin"
+            echo "$bin_dir" >> "$GITHUB_PATH"
+          fi
+          "$bin_dir/$bin" --version
       - run: scripts/check-language-neutral.sh
         if: runner.os == 'Linux'
       - run: scripts/check-mod-rs.sh
