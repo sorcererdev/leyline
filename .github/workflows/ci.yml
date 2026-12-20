@@ -1,107 +1,34 @@
 name: ci
+# A spike, not for main: what builds and what fails on each operating system today.
+# Every step goes on after a failure, so one run shows as much as it can. The tools
+# (ruff, ormolu, the indexer) are not installed, so the tests that need them skip.
 on:
   push:
-  pull_request:
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
+      - name: What git does with line endings here
+        shell: bash
+        run: git config --get core.autocrlf || echo "core.autocrlf is not set"
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
+        shell: bash
         run: rustup show active-toolchain || rustup toolchain install
-      - run: pipx install ruff==0.15.4
-      - name: Install ormolu 0.9.0.0
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/ormolu.zip" \
-            https://github.com/tweag/ormolu/releases/download/0.9.0.0/ormolu-x86_64-linux.zip
-          unzip -o "$RUNNER_TEMP/ormolu.zip" -d "$RUNNER_TEMP/ormolu"
-          mkdir -p "$HOME/.local/bin"
-          install -m 755 "$(find "$RUNNER_TEMP/ormolu" -type f -name ormolu | head -n 1)" \
-            "$HOME/.local/bin/ormolu"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/ormolu" --version
-      - run: scripts/check-language-neutral.sh
-      - run: scripts/check-mod-rs.sh
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-        env:
-          LEYLINE_REQUIRE_TOOLS: "1"
-  corpus:
-    runs-on: ubuntu-latest
-    # An estimate, not a measurement on a hosted runner: the tests of this job take
-    # about 11.5 minutes on a 12-core machine (corpus 4, the invariants on the real
-    # histories 3, the dependency half with the indexer 4.5), so about 35 minutes on 2
-    # to 4 cores with the release build. A run that takes three times that is stuck.
-    timeout-minutes: 105
-    steps:
-      # The full history: the third corpus is this repository, cloned from this checkout.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Install pinned toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - run: pipx install ruff==0.15.4
-      - name: Install ormolu 0.9.0.0
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/ormolu.zip" \
-            https://github.com/tweag/ormolu/releases/download/0.9.0.0/ormolu-x86_64-linux.zip
-          unzip -o "$RUNNER_TEMP/ormolu.zip" -d "$RUNNER_TEMP/ormolu"
-          mkdir -p "$HOME/.local/bin"
-          install -m 755 "$(find "$RUNNER_TEMP/ormolu" -type f -name ormolu | head -n 1)" \
-            "$HOME/.local/bin/ormolu"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/ormolu" --version
-      - uses: actions/cache@v4
-        with:
-          path: target/corpora
-          key: corpora-ea15e113f825e8219918bd155ea30e1372ee0e2f-26d48e0634e6ee9cdc0533996db289ce4b430177-5b83f47183284a5484ad04221995c214d8865607
-      - run: scripts/fetch-corpora.sh
-      - name: Install scip-python 0.6.8
-        run: |
-          npm install --prefix "$RUNNER_TEMP/scip" @sourcegraph/scip-python@0.6.8
-          echo "LEYLINE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
-      # The dependency half on httpx with the real indexer: the properties, the
-      # demonstration's pinned counts, and the timings (a report only). The fact files and
-      # the second project are read only when their variables are set, never here.
-      - run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
-        env:
-          LEYLINE_REQUIRE_TOOLS: "1"
-      # Includes the formatter tests of all three corpora (rustfmt for this repository's)
-      # and the full-history tests: determinism on httpx and Olifant, the labelled lineage
-      # facts (both halves of httpx and Olifant, the held-out facts of this repository,
-      # which has no tuning half), the named Olifant facts, and the history timings (a
-      # report only). The job is green while the design's 0.90 bar on the held-out facts
-      # is not met: the test pins the facts answered wrongly, prints each ratio with
-      # `bar 0.90: NOT MET` and fails only when that list changes or a wrong link carries
-      # no guess mark. See section 11 of docs/design/2026-11-14-engine-m1-lineage-and-diff.md.
-      - run: cargo test --release -p sorcerer-leyline --test corpus -- --ignored --nocapture
-        env:
-          LEYLINE_REQUIRE_TOOLS: "1"
-      # The working folder (`WORKTREE`) on httpx and on this repository's history, in
-      # clones made under target/ (the corpora are never written): a clean folder answers
-      # as HEAD; for fifty commits in a row, the folder holding a commit on its parent
-      # answers as that commit (changed, defs, lineage); the folder's answers are the
-      # same bytes twice and with one thread. No indexer runs.
-      - run: cargo test --release -p sorcerer-leyline --test folder_corpus -- --ignored --nocapture
-      # `city --watch` on a local clone of httpx (the corpus is only read): after each
-      # kind of edit of a fixed sequence, after a commit and after a burst of fifty files,
-      # the page's answers are the bytes `city --json` prints then. The times it prints
-      # are a report only. By exact name: the reach's test needs the indexer, and the
-      # others are long. No indexer runs.
-      - run: cargo test --release -p sorcerer-leyline --test live_corpus -- --ignored --exact live_follows_httpx --nocapture
-      # The map of a change on httpx between 0.27.0 and 0.28.1 and on this repository's
-      # last thirty commits: its changes are what `changed` lists, each carried by the
-      # thing at its address and by nothing else; no two things that stand in the same
-      # thing overlap; the bytes are the same twice and with one thread; every number in
-      # its sentences is counted again from `changed`'s answer. By exact name: the test
-      # that lights what uses a change needs the indexer, and the report of time and size
-      # is for a person. No indexer runs.
-      - run: cargo test --release -p sorcerer-leyline --test city_corpus -- --ignored --exact the_map_holds_what_changed_lists
-      # The one corpus-dependent property test, by exact name: the other ignored tests in
-      # that file are not swept in.
-      - run: cargo test --release -p sorcerer-leyline --test properties -- --ignored --exact mechanical_rename_property
-      # The invariants on the real histories: every commit of httpx and Olifant (not of
-      # this repository), no lineage on two definitions, none lost without a `deleted`;
-      # and the release-to-release diffs of those two, each address in one list.
-      - run: cargo test --release -p sorcerer-leyline-history --test history_corpora --test diff_corpora -- --ignored --nocapture
+      - name: Every target, going on past the first that does not compile
+        shell: bash
+        continue-on-error: true
+        run: cargo check --workspace --all-targets --keep-going
+      - name: Clippy, going on
+        shell: bash
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+      - name: The tests
+        shell: bash
+        continue-on-error: true
+        run: cargo test --workspace --no-fail-fast
