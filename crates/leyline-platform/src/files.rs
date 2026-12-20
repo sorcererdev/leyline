@@ -49,8 +49,10 @@ fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
 /// read through. [`refused_link`] says whether an error is that refusal.
 ///
 /// On Unix the open is made with `O_NOFOLLOW`, and the system refuses a link. On
-/// Windows the link itself is opened, not what it leads to, and refused when it is one
-/// (any reparse point).
+/// Windows the last component is opened itself, never what it leads to, and refused when
+/// it is a link: a reparse point that stands for another name, that is a symbolic link
+/// or a junction. Other reparse points, such as a cloud-storage placeholder or a
+/// deduplicated file, are read as the files they are.
 ///
 /// Example: with `link.txt` a link to `real.txt`, `open_no_link(&dir.join("link.txt"))`
 /// is an error for which `refused_link` is true.
@@ -61,7 +63,7 @@ pub fn open_no_link(path: &Path) -> io::Result<File> {
 /// Whether `e`, from [`open_no_link`], is its refusal of a link.
 ///
 /// On Unix that is the system's `ELOOP`. On Windows it is the error `open_no_link`
-/// makes when what it opened is a reparse point.
+/// makes when what it opened is a symbolic link or a junction.
 ///
 /// Example: `refused_link(&open_no_link(&link).unwrap_err())` is true; for a missing
 /// file it is false.
@@ -85,17 +87,17 @@ fn refused_link_here(e: &io::Error) -> bool {
 
 #[cfg(windows)]
 fn open_no_link_here(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::fs::OpenOptionsExt;
     // `FILE_FLAG_OPEN_REPARSE_POINT` of the Windows header `WinBase.h`: open a link
     // itself, not what it leads to.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    // `FILE_ATTRIBUTE_REPARSE_POINT` of the Windows header `winnt.h`.
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    // On Windows std answers `is_symlink` for a reparse point that stands for another
+    // name (a symbolic link, a junction), and not for other kinds.
+    if file.metadata()?.file_type().is_symlink() {
         return Err(io::Error::other(RefusedLink));
     }
     Ok(file)
@@ -106,7 +108,8 @@ fn refused_link_here(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|inner| inner.is::<RefusedLink>())
 }
 
-/// The error [`open_no_link`] makes on Windows when the file is a link.
+/// The error [`open_no_link`] makes on Windows when the file is a symbolic link or a
+/// junction.
 #[cfg(windows)]
 #[derive(Debug)]
 struct RefusedLink;
