@@ -217,11 +217,56 @@ fn home_names() -> &'static [&'static str] {
     &["HOME", "USERPROFILE"]
 }
 
+/// Whether a process with this id is running, for tests that check a stop reached a
+/// program and what it started. A process that cannot be seen counts as not running.
+///
+/// On Unix it asks `ps` for the process's state: no line means no process, and a process
+/// that has ended but has not been waited for (a zombie) is not running. On Windows it asks
+/// `tasklist`, which lists only processes that have not ended, so one that has ended but
+/// whose handle is still open is not running either. Where the tool cannot be run, it is
+/// `false`.
+///
+/// Example: `is_running(std::process::id())` is `true`; after `running.stop_group()`,
+/// `is_running(running.id())` is `false`.
+pub fn is_running(pid: u32) -> bool {
+    process_listed(pid)
+}
+
+#[cfg(unix)]
+fn process_listed(pid: u32) -> bool {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    let state = String::from_utf8_lossy(&out.stdout);
+    let state = state.trim();
+    !state.is_empty() && !state.starts_with('Z')
+}
+
+#[cfg(windows)]
+fn process_listed(pid: u32) -> bool {
+    std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn this_process_is_running_and_an_id_no_process_has_is_not() {
+        assert!(is_running(std::process::id()));
+        // Above every id a system gives out (Linux at most 2^22, Windows a multiple of 4).
+        assert!(!is_running(u32::MAX - 2));
+    }
 
     #[test]
     fn cannot_here_only_prints() {

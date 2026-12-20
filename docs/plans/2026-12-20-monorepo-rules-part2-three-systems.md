@@ -582,3 +582,6 @@ do.
   a folder cannot be closed to writing there.
 - `a_folder_named_not_utf8_is_made_or_not_offered` (platform, `testing.rs`): macOS and
   Windows; the file system keeps no folder name that is not UTF-8.
+- `a_program_ended_by_a_signal_says_so_where_the_system_has_signals` (platform,
+  `process.rs`): Windows; the system has no signals, so a stopped program ends with an
+  exit code and `ended_by_signal` is checked only to be `false`.

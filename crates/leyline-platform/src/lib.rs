@@ -7,5 +7,6 @@
 pub mod dirs;
 pub mod files;
 pub mod paths;
+pub mod process;
 #[doc(hidden)]
 pub mod testing;

@@ -1,0 +1,493 @@
+//! Starting a program so that stopping it stops everything it started.
+//!
+//! An indexer starts programs of its own: a node program starts others. Killing only the
+//! first process would leave the rest running. So each program is started in a group of its
+//! own (a process group on Unix, a job object on Windows), and stopping it ends the whole
+//! group.
+
+use std::ffi::OsString;
+use std::io;
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
+
+/// A program started by [`start`], with everything it starts in turn.
+#[derive(Debug)]
+pub struct Running {
+    child: Child,
+    /// The group the program and all it starts are in.
+    group: group::Group,
+    /// How the program ended, once [`Running::try_wait`] or a stop has seen it end.
+    ended: Option<ExitStatus>,
+}
+
+/// Starts the command in a group of its own. The command's arguments, pipes, folder and
+/// environment are kept as set.
+///
+/// On Unix the program is the leader of a new process group, so an interrupt typed at the
+/// terminal no longer reaches it: the caller's own stop must end it. On Windows it is put in
+/// a new job object before it runs any of its code (it is started suspended, put in the job,
+/// then let go), so nothing it starts can escape the job.
+///
+/// Example: `start(Command::new("indexer"))` runs `indexer`, and a later
+/// [`Running::stop_group`] ends `indexer` and every program it started.
+pub fn start(command: Command) -> io::Result<Running> {
+    let (child, group) = group::start(command)?;
+    Ok(Running {
+        child,
+        group,
+        ended: None,
+    })
+}
+
+impl Running {
+    /// The program's input, when it was piped and not taken yet. The same on Unix and on
+    /// Windows.
+    ///
+    /// Example: with `command.stdin(Stdio::piped())`, the first call is `Some`, the next `None`.
+    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.child.stdin.take()
+    }
+
+    /// The program's output, when it was piped and not taken yet. The same on Unix and on
+    /// Windows.
+    ///
+    /// Example: with `command.stdout(Stdio::piped())`, the first call is `Some`, the next `None`.
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    /// The program's error output, when it was piped and not taken yet. The same on Unix
+    /// and on Windows.
+    ///
+    /// Example: with `command.stderr(Stdio::piped())`, the first call is `Some`, the next `None`.
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
+    }
+
+    /// How the program exited, or `None` while it is still running. It does not wait. Once
+    /// it has answered with the exit, it answers the same again without asking the system.
+    /// The same on Unix and on Windows.
+    ///
+    /// Example: for a program that ran `exit 3`, it is `Some` of a status whose code is 3.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        if self.ended.is_none() {
+            self.ended = self.child.try_wait()?;
+        }
+        Ok(self.ended)
+    }
+
+    /// The system's id for the program: the first process, not those it started. The same
+    /// on Unix and on Windows.
+    ///
+    /// Example: the program itself reads the same number as `std::process::id()`.
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Ends the program and everything it started, and waits for the program. A program
+    /// already seen to end is left alone.
+    ///
+    /// On Unix its process group is sent `SIGKILL`; once the program has been seen to end,
+    /// its group id may belong to another program, so nothing is sent. On Windows its job
+    /// is ended, which ends every process in it.
+    ///
+    /// Example: `running.stop()` and then `running.try_wait()` is `Ok(Some(_))`.
+    pub fn stop(&mut self) {
+        if self.ended.is_none() {
+            self.stop_group();
+        }
+    }
+
+    /// Ends everything the program started that is still running, also when the program
+    /// has already exited, and waits for the program when it was still running.
+    ///
+    /// On Unix its process group is sent `SIGKILL`. A group's id is not given to another
+    /// group while one of its processes is left, so after the program has exited this
+    /// reaches only what it left behind, or no one. On Windows its job is ended, which ends
+    /// every process in it.
+    ///
+    /// Example: after `running.stop_group()`, neither the program nor a child it started is
+    /// running.
+    pub fn stop_group(&mut self) {
+        self.group.end();
+        if self.ended.is_none()
+            && let Ok(status) = self.child.wait()
+        {
+            self.ended = Some(status);
+        }
+    }
+}
+
+/// Whether a signal ended the program.
+///
+/// On Unix it is `true` when the status carries a signal, such as after
+/// [`Running::stop_group`]. Windows has no signals: it is always `false`.
+///
+/// Example: for a program that exited with code 1 it is `false`; for one killed with
+/// `SIGKILL` on Unix it is `true`.
+pub fn ended_by_signal(status: ExitStatus) -> bool {
+    group::by_signal(status)
+}
+
+/// What a program needs in its environment to start at all, taken from `env`, for a
+/// program started with an emptied environment.
+///
+/// On Unix it is nothing. On Windows it is `SystemRoot` when `env` sets it: without it a
+/// program cannot load the system's libraries.
+///
+/// Example: `command.env_clear().env("PATH", path).envs(base_environment(&|n|
+/// std::env::var_os(n)))`.
+pub fn base_environment(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<(OsString, OsString)> {
+    group::base_environment(env)
+}
+
+#[cfg(unix)]
+mod group {
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::{Child, Command, ExitStatus};
+
+    /// The program's process group, whose id is the program's own.
+    #[derive(Debug)]
+    pub(super) struct Group {
+        id: u32,
+    }
+
+    pub(super) fn start(mut command: Command) -> io::Result<(Child, Group)> {
+        command.process_group(0);
+        let child = command.spawn()?;
+        let id = child.id();
+        Ok((child, Group { id }))
+    }
+
+    impl Group {
+        /// Sends `SIGKILL` to every process in the group. A group with no process left is
+        /// no error.
+        pub(super) fn end(&self) {
+            // A child's id is always a positive `pid_t`; anything else is never signalled.
+            let Some(id) = libc::pid_t::try_from(self.id).ok().filter(|id| *id > 0) else {
+                return;
+            };
+            // SAFETY: `kill` takes two plain numbers and touches no memory of ours. The id
+            // is positive, so its negation names the group, never "every process".
+            let _ = unsafe { libc::kill(-id, libc::SIGKILL) };
+        }
+    }
+
+    pub(super) fn by_signal(status: ExitStatus) -> bool {
+        status.signal().is_some()
+    }
+
+    pub(super) fn base_environment(
+        _env: &dyn Fn(&str) -> Option<OsString>,
+    ) -> Vec<(OsString, OsString)> {
+        Vec::new()
+    }
+}
+
+#[cfg(windows)]
+mod group {
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command, ExitStatus};
+
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    };
+
+    /// The job object the program is in. The handle is closed when the `Running` is
+    /// dropped; closing it does not end the processes in the job.
+    #[derive(Debug)]
+    pub(super) struct Group {
+        job: OwnedHandle,
+    }
+
+    /// Makes a job, starts the program suspended, puts it in the job, then lets its thread
+    /// run. The program runs none of its code before it is in the job, so every process it
+    /// starts is in the job too. When it cannot be put in the job, it is ended and the error
+    /// is answered.
+    pub(super) fn start(mut command: Command) -> io::Result<(Child, Group)> {
+        let job = new_job()?;
+        command.creation_flags(CREATE_SUSPENDED);
+        let mut child = command.spawn()?;
+        if let Err(e) = assign(&job, &child).and_then(|()| resume(child.id())) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+        Ok((child, Group { job }))
+    }
+
+    fn new_job() -> io::Result<OwnedHandle> {
+        // SAFETY: both pointers may be null: the default security, and no name.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is a handle just made, open, and owned by nothing else.
+        Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+
+    fn assign(job: &OwnedHandle, child: &Child) -> io::Result<()> {
+        // SAFETY: both handles are open for the call: `job` owns the one, `child` the other.
+        let done = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+        if done == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Lets every thread of the process `pid` run. A process started suspended has one.
+    fn resume(pid: u32) -> io::Result<()> {
+        // SAFETY: two plain numbers; the answer is checked below.
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if std::ptr::eq(raw, INVALID_HANDLE_VALUE) {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is a handle just made, open, and owned by nothing else.
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut entry = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..THREADENTRY32::default()
+        };
+        let mut resumed = false;
+        // SAFETY: the snapshot is open, and `entry` is a writable THREADENTRY32 whose
+        // `dwSize` is set, as the call asks, for the length of the call.
+        let mut more = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                resume_thread(entry.th32ThreadID)?;
+                resumed = true;
+            }
+            // SAFETY: as for `Thread32First` above.
+            more = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } != 0;
+        }
+        if !resumed {
+            return Err(io::Error::other(
+                "the started program has no thread to let run",
+            ));
+        }
+        Ok(())
+    }
+
+    fn resume_thread(id: u32) -> io::Result<()> {
+        // SAFETY: plain numbers; the answer is checked below.
+        let raw = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, id) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is a handle just opened, and owned by nothing else.
+        let thread = unsafe { OwnedHandle::from_raw_handle(raw) };
+        // SAFETY: the handle is open, with the right to resume, for the call.
+        if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    impl Group {
+        /// Ends every process in the job, with the exit code 1, as `Child::kill` does for
+        /// one process.
+        pub(super) fn end(&self) {
+            // SAFETY: the job handle is open while `self` lives; the call takes no pointer.
+            let _ = unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+        }
+    }
+
+    pub(super) fn by_signal(_status: ExitStatus) -> bool {
+        false
+    }
+
+    pub(super) fn base_environment(
+        env: &dyn Fn(&str) -> Option<OsString>,
+    ) -> Vec<(OsString, OsString)> {
+        env("SystemRoot")
+            .map(|root| (OsString::from("SystemRoot"), root))
+            .into_iter()
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{cannot_here, is_running};
+    use std::path::Path;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    /// The variable that tells [`a_part_played_by_a_started_program`] which part it plays.
+    /// Unset, as in an ordinary run of the tests, that test returns at once.
+    const PART: &str = "LEYLINE_PLATFORM_TEST_PART";
+    /// The variable that names the file where the part that starts a child writes both ids.
+    const PIDS: &str = "LEYLINE_PLATFORM_TEST_PIDS";
+    /// The helper test's full name, for the harness to run it alone.
+    const HELPER: &str = "process::tests::a_part_played_by_a_started_program";
+    /// How long a part waits before it ends by itself, so that a failed test leaves nothing
+    /// running for long.
+    const PART_WAITS: Duration = Duration::from_secs(60);
+    /// How long the test waits for the started program to write the ids: the test binary
+    /// can be slow to start on a busy machine.
+    const START_PATIENCE: Duration = Duration::from_secs(120);
+    /// How long the system may take to finish ending a process after a stop.
+    const END_PATIENCE: Duration = Duration::from_secs(10);
+    const PAUSE: Duration = Duration::from_millis(20);
+
+    /// This test binary, run again to play `part`, with no shell and nothing printed.
+    fn this_binary_playing(part: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([HELPER, "--exact", "--test-threads=1"])
+            .env(PART, part)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    /// Not a test of its own: the part a started program plays, by [`PART`].
+    /// `starts a child` starts this binary again playing `waits`, writes its own id and the
+    /// child's to the file [`PIDS`] names, then waits for the child; `waits` waits for
+    /// [`PART_WAITS`]; `exits with 3` exits with the code 3.
+    #[test]
+    fn a_part_played_by_a_started_program() {
+        let Some(part) = std::env::var_os(PART) else {
+            return;
+        };
+        match part.to_str() {
+            Some("starts a child") => {
+                let file = Path::new(&std::env::var_os(PIDS).unwrap()).to_path_buf();
+                let mut child = this_binary_playing("waits").spawn().unwrap();
+                // Written whole under another name, then renamed: the test never reads half.
+                let part_file = file.with_extension("part");
+                let ids = format!("{} {}\n", std::process::id(), child.id());
+                std::fs::write(&part_file, ids).unwrap();
+                std::fs::rename(&part_file, &file).unwrap();
+                child.wait().unwrap();
+            }
+            Some("waits") => std::thread::sleep(PART_WAITS),
+            Some("exits with 3") => std::process::exit(3),
+            other => panic!("no such part: {other:?}"),
+        }
+    }
+
+    /// The program's id and its child's, once the program has written them.
+    fn ids_written_to(file: &Path, program: &mut Running) -> (u32, u32) {
+        let deadline = Instant::now() + START_PATIENCE;
+        while Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                let ids: Vec<u32> = text
+                    .split_whitespace()
+                    .map(|w| w.parse().unwrap())
+                    .collect();
+                return (ids[0], ids[1]);
+            }
+            if let Some(status) = program.try_wait().unwrap() {
+                panic!("the program ended ({status}) without writing the ids");
+            }
+            std::thread::sleep(PAUSE);
+        }
+        panic!("the program wrote no ids within {START_PATIENCE:?}");
+    }
+
+    /// Whether the process `pid` is gone within [`END_PATIENCE`].
+    fn gone_soon(pid: u32) -> bool {
+        let deadline = Instant::now() + END_PATIENCE;
+        loop {
+            if !is_running(pid) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(PAUSE);
+        }
+    }
+
+    /// How the program ended, waited for up to [`START_PATIENCE`].
+    fn ended(program: &mut Running) -> ExitStatus {
+        let deadline = Instant::now() + START_PATIENCE;
+        while Instant::now() < deadline {
+            if let Some(status) = program.try_wait().unwrap() {
+                return status;
+            }
+            std::thread::sleep(PAUSE);
+        }
+        panic!("the program did not end within {START_PATIENCE:?}");
+    }
+
+    #[test]
+    fn stopping_the_group_stops_the_program_and_the_child_it_started() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("ids");
+        let mut command = this_binary_playing("starts a child");
+        command.env(PIDS, &file);
+        let mut running = start(command).unwrap();
+        let (program, child) = ids_written_to(&file, &mut running);
+        assert_eq!(program, running.id());
+        assert!(is_running(program), "the program {program} does not run");
+        assert!(is_running(child), "the child {child} does not run");
+        running.stop_group();
+        assert!(
+            running.try_wait().unwrap().is_some(),
+            "the program was not waited for"
+        );
+        assert!(
+            gone_soon(program),
+            "the program {program} outlived the stop"
+        );
+        assert!(gone_soon(child), "the child {child} outlived the stop");
+    }
+
+    #[test]
+    fn a_program_that_ends_by_itself_is_waited_for_with_its_exit_code() {
+        let mut running = start(this_binary_playing("exits with 3")).unwrap();
+        let status = ended(&mut running);
+        assert_eq!(status.code(), Some(3), "{status}");
+        assert!(!ended_by_signal(status));
+        // Stopping after the end returns at once and keeps the status.
+        running.stop_group();
+        running.stop();
+        assert_eq!(running.try_wait().unwrap(), Some(status));
+    }
+
+    #[test]
+    fn a_program_ended_by_a_signal_says_so_where_the_system_has_signals() {
+        let mut running = start(this_binary_playing("waits")).unwrap();
+        let pid = running.id();
+        running.stop();
+        let status = running
+            .try_wait()
+            .unwrap()
+            .expect("stop waits for the program");
+        assert!(gone_soon(pid), "the program {pid} outlived the stop");
+        if status.code().is_none() {
+            // It ended with no exit code: a signal ended it.
+            assert!(ended_by_signal(status), "{status}");
+        } else {
+            assert!(!ended_by_signal(status), "{status}");
+            cannot_here(
+                "a_program_ended_by_a_signal_says_so_where_the_system_has_signals",
+                "the system has no signals; a stopped program ends with an exit code",
+            );
+        }
+    }
+
+    #[test]
+    fn the_base_environment_is_taken_from_the_one_given() {
+        assert_eq!(base_environment(&|_| None), Vec::new());
+        let given = |name: &str| (name == "SystemRoot").then(|| OsString::from(r"C:\Windows"));
+        for (name, value) in base_environment(&given) {
+            assert_eq!(given(name.to_str().unwrap()), Some(value), "{name:?}");
+        }
+    }
+}

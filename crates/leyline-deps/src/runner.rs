@@ -3,7 +3,8 @@
 //!
 //! The child gets an empty environment plus `PATH`, set to a directory that holds only
 //! links to the helpers the data file names, so it can run nothing else by name: not
-//! an interpreter elsewhere on the machine, and not a program the tree holds. It runs
+//! an interpreter elsewhere on the machine, and not a program the tree holds; and plus
+//! what the system needs for a program to start at all ([`base_environment`]). It runs
 //! in the tree, with arguments from the data file, and writes its index to a path
 //! outside the tree.
 
@@ -17,6 +18,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) use sorcerer_leyline_platform::files::is_executable;
 use sorcerer_leyline_platform::files::{link_helper, program_on};
+use sorcerer_leyline_platform::process::{self, base_environment, ended_by_signal};
 
 use crate::{
     DepsConfig, FailurePattern, Helper, MAX_NOT_COVERED, config_of, copy_dir, home, setup_of,
@@ -317,7 +319,7 @@ pub fn setup_program(
 ///
 /// The version is the trimmed first line the version command prints. The command runs
 /// in a new empty directory with an empty environment plus `PATH` set to the helpers'
-/// directories; failing, or printing nothing, is `Failed`.
+/// directories and the [`base_environment`]; failing, or printing nothing, is `Failed`.
 pub fn find_in(
     config: &DepsConfig,
     setup_program: Option<&Path>,
@@ -432,6 +434,7 @@ fn version(
         .args(&config.version_args)
         .env_clear()
         .env("PATH", search)
+        .envs(base_environment(&|name| std::env::var_os(name)))
         .current_dir(&cwd)
         .stdin(Stdio::null())
         .stdout(File::create(&out).map_err(|e| failed(e.to_string()))?)
@@ -555,6 +558,7 @@ fn run_in(
         .args(config.run_args.iter().map(|a| substitute(a, &values)))
         .env_clear()
         .env("PATH", search)
+        .envs(base_environment(&|name| std::env::var_os(name)))
         .current_dir(&tree)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -583,7 +587,11 @@ fn run_in(
         Ok(Ended::Exited(status)) if !status.success() => {
             let text = String::from_utf8_lossy(&tail);
             let named = config.failure.as_ref().and_then(|p| p.find(&text));
-            (failed(reason(ended(status))), named, by_signal(status))
+            (
+                failed(reason(ended(status))),
+                named,
+                ended_by_signal(status),
+            )
         }
         Ok(Ended::Exited(_)) => match std::fs::read(&output) {
             Ok(bytes) if !bytes.is_empty() => return Ok(bytes),
@@ -597,18 +605,6 @@ fn run_in(
         signalled,
         engine: false,
     })
-}
-
-/// Whether a signal ended the program.
-#[cfg(unix)]
-fn by_signal(status: ExitStatus) -> bool {
-    use std::os::unix::process::ExitStatusExt;
-    status.signal().is_some()
-}
-
-#[cfg(not(unix))]
-fn by_signal(_status: ExitStatus) -> bool {
-    false
 }
 
 /// `arg` with each placeholder of `values` replaced by its path.
@@ -651,32 +647,30 @@ pub(crate) enum Ended {
     Stopped,
 }
 
-/// Spawns `command` and waits for it, killing it once `budget` has passed, or once
-/// [`stop_runs`] has been called. Only the child itself is killed, not processes it
-/// started.
-pub(crate) fn wait_within(mut command: Command, budget: Duration) -> io::Result<Ended> {
-    let mut child = command.spawn()?;
+/// Starts `command` in a group of its own ([`process::start`]) and waits for it,
+/// stopping it once `budget` has passed, or once [`stop_runs`] has been called. A stop
+/// ends the child and every process it started, and waits for the child. The child does
+/// not get an interrupt typed at the terminal: [`stop_runs`] is what ends it then.
+pub(crate) fn wait_within(command: Command, budget: Duration) -> io::Result<Ended> {
+    let mut child = process::start(command)?;
     let deadline = Instant::now().checked_add(budget);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(Ended::Exited(status)),
             Ok(None) => {}
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.stop_group();
                 return Err(e);
             }
         }
         if runs_stopped() {
-            let _ = child.kill();
-            child.wait()?;
+            child.stop_group();
             return Ok(Ended::Stopped);
         }
         let now = Instant::now();
         match deadline {
             Some(deadline) if now >= deadline => {
-                let _ = child.kill();
-                child.wait()?;
+                child.stop_group();
                 return Ok(Ended::OverBudget);
             }
             Some(deadline) => std::thread::sleep(POLL.min(deadline - now)),

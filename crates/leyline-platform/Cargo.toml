@@ -12,13 +12,22 @@ workspace = true
 # `canonicalize` without the `\\?\` prefix on Windows.
 dunce = "1"
 
-# The flags that refuse to open a link, and the error that says so.
+# The flags that refuse to open a link, and the error that says so; ending a process group.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Whether two open handles are one file (volume and file index), for the no-link open.
 [target.'cfg(windows)'.dependencies]
+# Whether two open handles are one file (volume and file index), for the no-link open.
 same-file = "1"
+# A job object for a started program, which it is put in before it runs: making, filling
+# and ending the job, and letting the program's suspended thread run.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile = "3"

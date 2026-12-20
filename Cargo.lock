@@ -2044,6 +2044,7 @@ dependencies = [
  "libc",
  "same-file",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]
