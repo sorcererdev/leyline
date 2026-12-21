@@ -282,7 +282,10 @@ fn process_listed(pid: u32) -> bool {
 
 /// A standard output for a child that cannot be written, for tests of a program that must
 /// say so: every write to it fails, and not as a closed pipe does (a closed pipe is a
-/// quiet end for many programs). `None` where the system offers no such output.
+/// quiet end for many programs). `None` is kept for a system that offers no such output;
+/// neither Unix nor Windows answers it. Where the system offers one, a failure to make it
+/// is a panic that says what failed, never `None`: a test must not take a failure for a
+/// system's limit.
 ///
 /// On Unix it is a datagram socket with no peer: a write fails with "destination address
 /// required" or "not connected". (A file opened for reading would fail with `EBADF`,
@@ -298,7 +301,8 @@ pub fn unwritable_stdout() -> Option<std::process::Stdio> {
 
 #[cfg(unix)]
 fn unwritable_here() -> Option<std::process::Stdio> {
-    let socket = std::os::unix::net::UnixDatagram::unbound().ok()?;
+    let socket = std::os::unix::net::UnixDatagram::unbound()
+        .unwrap_or_else(|e| panic!("make a datagram socket with no peer: {e}"));
     Some(std::process::Stdio::from(std::os::fd::OwnedFd::from(
         socket,
     )))
@@ -306,7 +310,10 @@ fn unwritable_here() -> Option<std::process::Stdio> {
 
 #[cfg(windows)]
 fn unwritable_here() -> Option<std::process::Stdio> {
-    let file = std::fs::File::open(std::env::current_exe().ok()?).ok()?;
+    let program =
+        std::env::current_exe().unwrap_or_else(|e| panic!("find this program's own file: {e}"));
+    let file = std::fs::File::open(&program)
+        .unwrap_or_else(|e| panic!("open {} for reading: {e}", program.display()));
     Some(std::process::Stdio::from(file))
 }
 
