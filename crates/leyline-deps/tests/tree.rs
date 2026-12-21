@@ -2,13 +2,11 @@
 //! dependency file, and what is derived from it is derived on every call. The indexer
 //! is `fake_indexer`, which logs each run and copies the index its tree's `.fake-index.pyi`
 //! names.
-#![cfg(unix)]
 
 mod common;
 
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::Duration;
 
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
@@ -20,10 +18,11 @@ use sorcerer_leyline_deps::{
 };
 use sorcerer_leyline_history::{CommitId, Error, IgnoreSet, MAX_FILE_BYTES, Options, Repo};
 use sorcerer_leyline_lang::Renames;
+use sorcerer_leyline_platform::{paths, testing};
 use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, SqliteDepsStore, StoreError};
-use sorcerer_leyline_testkit::{TestRepo, fake_indexer};
+use sorcerer_leyline_testkit::{StandIn, TestRepo, fake_indexer, helper_program};
 
-use common::python;
+use common::{a_signal_can_end_a_program, python};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -37,11 +36,13 @@ fn index_ab() -> Vec<u8> {
         .scip()
 }
 
-/// A repository, the fake indexer, and the directory of the dependency file.
+/// A repository, the fake indexer and the helper beside it, and the directory of the
+/// dependency file.
 struct Setup {
     repo: TestRepo,
     tools: tempfile::TempDir,
     program: PathBuf,
+    node: PathBuf,
     store: tempfile::TempDir,
 }
 
@@ -49,10 +50,12 @@ impl Setup {
     fn new(indexes: &[(&str, Vec<u8>)]) -> Setup {
         let tools = tempfile::tempdir().unwrap();
         let program = fake_indexer(tools.path(), indexes);
+        let node = helper_program(tools.path());
         Setup {
             repo: TestRepo::new(),
             tools,
             program,
+            node,
             store: tempfile::tempdir().unwrap(),
         }
     }
@@ -104,7 +107,7 @@ impl Setup {
         deps_with(
             self.repo.path(),
             self.dir(),
-            &self.program,
+            (&self.program, &self.node),
             commit,
             options,
             run,
@@ -149,10 +152,7 @@ impl Setup {
     fn dir_spellings(&self) -> [String; 2] {
         [
             self.dir().display().to_string(),
-            std::fs::canonicalize(self.dir())
-                .unwrap()
-                .display()
-                .to_string(),
+            paths::canonical(self.dir()).unwrap().display().to_string(),
         ]
     }
 
@@ -189,7 +189,7 @@ impl Setup {
         leave_out: &[(String, String)],
         again: &std::cell::RefCell<Vec<String>>,
     ) -> Result<TreeDeps, Unavailable> {
-        let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+        let find = |config: &DepsConfig| find_in(config, None, &env_for(program, &self.node), None);
         let on_again = |path: &str| again.borrow_mut().push(path.to_string());
         let ask = Ask {
             run,
@@ -249,19 +249,19 @@ impl Setup {
     }
 }
 
-/// `deps_at` for the repository at `repo`, with the dependency file in `dir` and the
-/// indexer `program`.
+/// `deps_at` for the repository at `repo`, with the dependency file in `dir`, the indexer
+/// `program` and the helper `node`.
 fn deps_with(
     repo: &Path,
     dir: &Path,
-    program: &Path,
+    (program, node): (&Path, &Path),
     commit: &CommitId,
     options: &Options,
     run: bool,
     renames: Option<&Renames>,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
     let find = |config: &DepsConfig| -> Result<Found, Unavailable> {
-        find_in(config, None, &env_for(program), None)
+        find_in(config, None, &env_for(program, node), None)
     };
     let ask = Ask {
         run,
@@ -285,19 +285,13 @@ fn deps_with(
     )
 }
 
-/// An executable script at `path` with the given body after `#!/bin/sh`.
-fn script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// The variables a test hands `find_in`: the program's override, and the helper's,
-/// which points at any executable (the fake does not run it).
-fn env_for(program: &Path) -> impl Fn(&str) -> Option<OsString> {
-    let program = program.as_os_str().to_owned();
+/// The variables a test hands `find_in`: the program's override, and the helper's, `node`,
+/// which may be any program (the stand-ins do not run it).
+fn env_for(program: &Path, node: &Path) -> impl Fn(&str) -> Option<OsString> + use<> {
+    let (program, node) = (program.as_os_str().to_owned(), node.as_os_str().to_owned());
     move |name: &str| match name {
         "LEYLINE_SCIP_PYTHON" => Some(program.clone()),
-        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_NODE" => Some(node.clone()),
         _ => None,
     }
 }
@@ -432,34 +426,20 @@ fn a_stale_export_is_removed_first() {
 
 #[test]
 fn the_export_and_scratch_are_siblings_and_are_removed() {
-    // A wrapper around the fake writes where it ran and where it was told to write the
-    // index, so that the test sees both paths after they are gone.
+    // A wrapper around the fake writes where it ran and the arguments it was given, among
+    // them where to write the index, so that the test sees both paths after they are gone.
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
     let tree = s.git_repo().tree_id(&commit).unwrap().to_hex();
-    let wrapper = s.tools.path().join("wrapper");
     let seen = s.tools.path().join("seen");
-    std::fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\n\
-             for a in \"$@\"; do\n\
-             \x20 if [ \"$a\" = --version ]; then exec '{fake}' \"$@\"; fi\n\
-             done\n\
-             /bin/pwd > '{seen}'\n\
-             prev=\n\
-             for a in \"$@\"; do\n\
-             \x20 if [ \"$prev\" = --output ]; then echo \"$a\" >> '{seen}'; fi\n\
-             \x20 prev=$a\n\
-             done\n\
-             exec '{fake}' \"$@\"\n",
-            fake = s.program.display(),
-            seen = seen.display(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let find = |config: &DepsConfig| find_in(config, None, &env_for(&wrapper), None);
+    let args = s.tools.path().join("args");
+    let wrapper = StandIn::new(s.tools.path(), "wrapper")
+        .version("fake 1.0")
+        .record_cwd(&seen)
+        .record_arguments(&args)
+        .run_other(&s.program)
+        .write();
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&wrapper, &s.node), None);
     let ask = Ask {
         run: true,
         budget: Duration::from_secs(60),
@@ -480,9 +460,15 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
     );
     assert!(matches!(result, Ok(Ok(_))), "{result:?}");
     let seen = std::fs::read_to_string(&seen).unwrap();
-    let lines: Vec<&str> = seen.lines().collect();
+    let args = std::fs::read_to_string(&args).unwrap();
+    let after_output = args
+        .lines()
+        .skip_while(|a| *a != "--output")
+        .nth(1)
+        .map(str::to_string);
+    let lines: Vec<&str> = seen.lines().chain(after_output.as_deref()).collect();
     let [ran_in, output] = lines[..] else {
-        panic!("seen: {seen:?}")
+        panic!("seen: {seen:?}, arguments: {args:?}")
     };
     let export = Path::new(ran_in);
     let scratch = Path::new(output).parent().unwrap();
@@ -496,10 +482,10 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
     );
     // Both are directly in the directory of the dependency file (seen, perhaps, through
     // another spelling of it).
-    let dir = std::fs::canonicalize(s.dir()).unwrap();
+    let dir = paths::canonical(s.dir()).unwrap();
     for path in [export, scratch] {
         assert_eq!(
-            std::fs::canonicalize(path.parent().unwrap()).unwrap(),
+            paths::canonical(path.parent().unwrap()).unwrap(),
             dir,
             "{}",
             path.display()
@@ -550,25 +536,11 @@ fn a_failed_export_is_unavailable_and_leaves_nothing() {
 fn copier(s: &Setup, tree: &[(&str, &str)], seen: &Path) -> PathBuf {
     let index = s.tools.path().join("copied.scip");
     std::fs::write(&index, FakeIndex::new(python(), tree).scip()).unwrap();
-    let program = s.tools.path().join("copier");
-    script(
-        &program,
-        &format!(
-            "for a in \"$@\"; do\n\
-             \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
-             done\n\
-             /bin/cp -R . '{seen}'\n\
-             prev=\n\
-             for a in \"$@\"; do\n\
-             \x20 if [ \"$prev\" = --output ]; then out=$a; fi\n\
-             \x20 prev=$a\n\
-             done\n\
-             exec /bin/cp '{index}' \"$out\"\n",
-            seen = seen.display(),
-            index = index.display(),
-        ),
-    );
-    program
+    StandIn::new(s.tools.path(), "copier")
+        .version("fake 1.0")
+        .copy_tree(seen)
+        .copy_file(&index)
+        .write()
 }
 
 /// The files under `dir`, by their paths from it, with their text.
@@ -605,7 +577,7 @@ fn seen_by_the_indexer(
     let result = deps_with(
         s.repo.path(),
         s.dir(),
-        copier,
+        (copier, &s.node),
         commit,
         &Options::default(),
         true,
@@ -895,26 +867,28 @@ fn two_processes_on_one_tree_run_the_indexer_once() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
     // The fake, a second slower when indexing, so that the two calls overlap.
-    let slow = s.tools.path().join("slow");
-    script(
-        &slow,
-        &format!(
-            "for a in \"$@\"; do\n\
-             \x20 if [ \"$a\" = --version ]; then exec '{fake}' \"$@\"; fi\n\
-             done\n\
-             /bin/sleep 1\n\
-             exec '{fake}' \"$@\"\n",
-            fake = s.program.display(),
-        ),
-    );
+    let slow = StandIn::new(s.tools.path(), "slow")
+        .version("fake 1.0")
+        .sleep_ms(1000)
+        .run_other(&s.program)
+        .write();
     // Both open the dependency file before either runs.
     drop(s.open());
-    let (repo, dir) = (s.repo.path(), s.dir());
+    let (repo, dir, node) = (s.repo.path(), s.dir(), s.node.as_path());
     let results: Vec<TreeDeps> = std::thread::scope(|scope| {
         let calls: Vec<_> = (0..2)
             .map(|_| {
-                scope
-                    .spawn(|| deps_with(repo, dir, &slow, &commit, &Options::default(), true, None))
+                scope.spawn(|| {
+                    deps_with(
+                        repo,
+                        dir,
+                        (&slow, node),
+                        &commit,
+                        &Options::default(),
+                        true,
+                        None,
+                    )
+                })
             })
             .collect();
         calls
@@ -993,7 +967,7 @@ impl DepsStore for Unwritable {
 fn a_dependency_file_that_cannot_be_written_is_unavailable_not_an_error() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
-    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program, &s.node), None);
     let ask = Ask {
         run: true,
         budget: Duration::from_secs(60),
@@ -1038,7 +1012,7 @@ fn on_run_is_called_once_just_before_a_run_and_never_for_a_hit() {
     // The runs the indexer had made each time `on_run` was called.
     let calls = std::cell::RefCell::new(Vec::new());
     let on_run = || calls.borrow_mut().push(s.runs());
-    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program, &s.node), None);
     let ask = |run: bool| Ask {
         run,
         budget: Duration::from_secs(60),
@@ -1133,62 +1107,55 @@ fn the_positions_version_is_in_the_key() {
 }
 
 /// A stand-in indexer named `name`: it answers its version as the fake does, logs each
-/// run in the fake's log, and then runs `body`, in which `copy_index "$@"` writes the
-/// index the tree's `.fake-index.pyi` names, as the fake does.
-fn stand_in(s: &Setup, name: &str, body: &str) -> PathBuf {
-    let tools = s.tools.path().display().to_string();
-    assert!(!tools.contains('\''), "{tools} holds a quote");
-    let program = s.tools.path().join(name);
-    script(
-        &program,
-        &format!(
-            "for a in \"$@\"; do\n\
-             \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
-             done\n\
-             copy_index() {{\n\
-             \x20 out=\n\
-             \x20 prev=\n\
-             \x20 for a in \"$@\"; do\n\
-             \x20   if [ \"$prev\" = --output ]; then out=$a; fi\n\
-             \x20   prev=$a\n\
-             \x20 done\n\
-             \x20 read -r key < .fake-index.pyi\n\
-             \x20 exec /bin/cp \"{tools}/$key.scip\" \"$out\"\n\
-             }}\n\
-             echo run >> '{tools}/runs.log'\n\
-             {body}\n"
-        ),
-    );
-    program
+/// run in the fake's log, and then does the steps `body` adds, in which
+/// [`copy_index`] writes the index the tree's `.fake-index.pyi` names, as the fake does.
+fn stand_in(s: &Setup, name: &str, body: impl FnOnce(&mut StandIn)) -> PathBuf {
+    let mut stand_in = StandIn::new(s.tools.path(), name);
+    stand_in
+        .version("fake 1.0")
+        .log(&s.tools.path().join("runs.log"));
+    body(&mut stand_in);
+    stand_in.write()
 }
 
-/// The two lines of error output by which the indexer names `what` (shell text, inside
-/// double quotes) as a file it could not analyse, and its failure.
-fn naming(what: &str) -> String {
-    format!(
-        "echo \"currentFilepath: '{what}',\" >&2\n\
-         echo '  error: Error: boom' >&2\n\
-         exit 1"
-    )
+/// The step that writes the index the first line of the tree's `.fake-index.pyi` names
+/// to the path after `--output`.
+fn copy_index<'a>(s: &Setup, stand_in: &'a mut StandIn) -> &'a mut StandIn {
+    stand_in.copy_index_plain(s.tools.path())
+}
+
+/// The path of `name` in the directory the stand-in runs in, as a script's `$PWD/name`.
+fn in_cwd(name: &str) -> String {
+    format!("{{cwd}}{MAIN_SEPARATOR}{name}")
+}
+
+/// The two lines of error output by which the indexer names `what` (a stand-in's text, in
+/// which `{cwd}` is the directory it runs in) as a file it could not analyse, and its
+/// failure.
+fn naming(stand_in: &mut StandIn, what: &str) {
+    stand_in
+        .stderr(&format!("currentFilepath: '{what}',\n"))
+        .stderr("  error: Error: boom\n")
+        .exit(1);
 }
 
 /// A stand-in that, while a file `name` is in its working directory, names it as a file
 /// it could not analyse and fails, and otherwise copies its index.
 fn fails_on(s: &Setup, name: &str) -> PathBuf {
-    stand_in(
-        s,
-        "fails-on",
-        &format!(
-            "if [ -e '{name}' ]; then\n{}\nfi\ncopy_index \"$@\"",
-            naming(&format!("$PWD/{name}"))
-        ),
-    )
+    stand_in(s, "fails-on", |b| {
+        b.if_exists(Path::new(name), |b| naming(b, &in_cwd(name)));
+        copy_index(s, b);
+    })
 }
 
 /// A stand-in that always fails, its error output being `lines`.
 fn always_fails(s: &Setup, lines: &[&str]) -> PathBuf {
-    let echoes: Vec<String> = lines.iter().map(|l| format!("echo '{l}' >&2")).collect();
-    stand_in(s, "always-fails", &format!("{}\nexit 1", echoes.join("\n")))
+    stand_in(s, "always-fails", |b| {
+        for line in lines {
+            b.stderr(&format!("{line}\n"));
+        }
+        b.exit(1);
+    })
 }
 
 /// `a.py`, `b.py` and `.fake-index.pyi` naming `k`, with `extra` files of the text `x = 1`.
@@ -1241,15 +1208,11 @@ fn the_second_export_does_not_hold_the_file() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = commit_with(&s, &["bad.py"]);
     let seen = s.tools.path().join("seen");
-    let program = stand_in(
-        &s,
-        "fails-or-copies",
-        &format!(
-            "if [ -e bad.py ]; then\n{}\nfi\n/bin/cp -R . '{}'\ncopy_index \"$@\"",
-            naming("$PWD/bad.py"),
-            seen.display()
-        ),
-    );
+    let program = stand_in(&s, "fails-or-copies", |b| {
+        b.if_exists(Path::new("bad.py"), |b| naming(b, &in_cwd("bad.py")))
+            .copy_tree(&seen);
+        copy_index(&s, b);
+    });
     let deps = s.run(&program, &commit).unwrap();
     assert_eq!(deps.not_covered, [not_covered("bad.py")]);
     assert_eq!(s.runs(), 2);
@@ -1265,18 +1228,12 @@ fn six_named_files_are_a_failure_that_is_remembered() {
     let s = Setup::new(&[("k", index_ab())]);
     let six = ["c1.py", "c2.py", "c3.py", "c4.py", "c5.py", "c6.py"];
     let commit = commit_with(&s, &six);
-    let program = stand_in(
-        &s,
-        "names-six",
-        &format!(
-            "for f in {}; do\n\
-             \x20 if [ -e \"$f\" ]; then\n{}\n  fi\n\
-             done\n\
-             copy_index \"$@\"",
-            six.join(" "),
-            naming("$PWD/$f")
-        ),
-    );
+    let program = stand_in(&s, "names-six", |b| {
+        for f in six {
+            b.if_exists(Path::new(f), |b| naming(b, &in_cwd(f)));
+        }
+        copy_index(&s, b);
+    });
     let again = std::cell::RefCell::new(Vec::new());
     let result = s.call(&program, &commit, true, MINUTE, &again);
     let expected = Unavailable::CannotAnalyse {
@@ -1317,30 +1274,32 @@ fn six_named_files_are_a_failure_that_is_remembered() {
 
 #[test]
 fn a_name_outside_the_export_is_a_failure() {
-    // What the stand-in names (shell text, `{scratch}` the absolute path of the scratch
-    // directory beside the export), what it is taken for, and how many runs. An absolute
-    // name outside the export is given by its last part only. None: the pattern stops at
-    // a single quote, so a name that holds one names nothing, and the run is a plain
-    // failure.
-    let cases: [(&str, Option<&str>, usize); 7] = [
-        ("/etc/passwd", Some("passwd"), 1),
-        ("{scratch}/x.py", Some("x.py"), 1),
-        ("$PWD/../x.py", Some("../x.py"), 1),
+    // What the stand-in names (its text: `{cwd}` the directory it runs in, `{scratch}` the
+    // absolute path of the scratch directory beside the export), what it is taken for,
+    // and how many runs. An absolute name outside the export is given by its last part
+    // only. None: the pattern stops at a single quote, so a name that holds one names
+    // nothing, and the run is a plain failure.
+    let cases: [(String, Option<&str>, usize); 7] = [
+        ("/etc/passwd".to_string(), Some("passwd"), 1),
+        (format!("{{scratch}}{MAIN_SEPARATOR}x.py"), Some("x.py"), 1),
+        (in_cwd("../x.py"), Some("../x.py"), 1),
         (
-            "$PWD/scip-pyrightconfig.json",
+            in_cwd("scip-pyrightconfig.json"),
             Some("scip-pyrightconfig.json"),
             1,
         ),
-        ("$PWD/a\\\"b.py", Some("a\"b.py"), 1),
-        ("$PWD/a'b.py", None, 1),
+        (in_cwd("a\"b.py"), Some("a\"b.py"), 1),
+        (in_cwd("a'b.py"), None, 1),
         // Named again once left out: no longer a file of the export.
-        ("$PWD/bad.py", Some("bad.py"), 2),
+        (in_cwd("bad.py"), Some("bad.py"), 2),
     ];
     for (named, name, runs) in cases {
         let s = Setup::new(&[("k", index_ab())]);
         let commit = commit_with(&s, &["bad.py", "a'b.py"]);
-        let scratch = format!("${{PWD%/*}}/scratch-{}", s.tree(&commit));
-        let program = stand_in(&s, "names", &naming(&named.replace("{scratch}", &scratch)));
+        let scratch = format!("{{cwd_parent}}{MAIN_SEPARATOR}scratch-{}", s.tree(&commit));
+        let program = stand_in(&s, "names", |b| {
+            naming(b, &named.replace("{scratch}", &scratch));
+        });
         let result = s.run(&program, &commit);
         let (expected, detail, files) = match name {
             Some(name) => {
@@ -1433,7 +1392,16 @@ fn a_plain_failure_is_remembered_and_not_run_again() {
 fn a_signalled_run_is_not_remembered() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
-    let program = stand_in(&s, "killed", "kill -9 $$");
+    if !a_signal_can_end_a_program(s.tools.path()) {
+        testing::cannot_here(
+            "a_signalled_run_is_not_remembered",
+            "the system has no signals, so no run is ended by one",
+        );
+        return;
+    }
+    let program = stand_in(&s, "killed", |b| {
+        b.end_as_by_a_signal();
+    });
     let first = s.run(&program, &commit);
     assert!(
         matches!(&first, Err(Unavailable::Failed { .. })),
@@ -1449,7 +1417,9 @@ fn a_signalled_run_is_not_remembered() {
 fn a_remembered_run_over_budget_runs_again_only_with_a_larger_budget() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
-    let program = stand_in(&s, "slow", "/bin/sleep 2\ncopy_index \"$@\"");
+    let program = stand_in(&s, "slow", |b| {
+        copy_index(&s, b.sleep_ms(2000));
+    });
     let none = Default::default();
     let second = Duration::from_secs(1);
     assert_eq!(
@@ -1491,19 +1461,26 @@ fn two_processes_on_one_failing_tree_run_the_indexer_once() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
     // A second to fail, so that the two calls overlap.
-    let slow = stand_in(
-        &s,
-        "slow-fail",
-        "/bin/sleep 1\necho 'it went wrong' >&2\nexit 1",
-    );
+    let slow = stand_in(&s, "slow-fail", |b| {
+        b.sleep_ms(1000).stderr("it went wrong\n").exit(1);
+    });
     // Both open the dependency file before either runs.
     drop(s.open());
-    let (repo, dir) = (s.repo.path(), s.dir());
+    let (repo, dir, node) = (s.repo.path(), s.dir(), s.node.as_path());
     let mut results: Vec<Unavailable> = std::thread::scope(|scope| {
         let calls: Vec<_> = (0..2)
             .map(|_| {
-                scope
-                    .spawn(|| deps_with(repo, dir, &slow, &commit, &Options::default(), true, None))
+                scope.spawn(|| {
+                    deps_with(
+                        repo,
+                        dir,
+                        (&slow, node),
+                        &commit,
+                        &Options::default(),
+                        true,
+                        None,
+                    )
+                })
             })
             .collect();
         calls
@@ -1563,11 +1540,22 @@ fn a_failing_run_with_no_error_output_removes_the_file() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
     let errors = s.dir().join(format!("errors-{}.txt", s.tree(&commit)));
+    if !a_signal_can_end_a_program(s.tools.path()) {
+        testing::cannot_here(
+            "a_failing_run_with_no_error_output_removes_the_file",
+            "the system has no signals, so no run is ended by one",
+        );
+        return;
+    }
     // Neither is remembered: a signal ends both.
-    let noisy = stand_in(&s, "noisy-killed", "echo 'it went wrong' >&2\nkill -9 $$");
+    let noisy = stand_in(&s, "noisy-killed", |b| {
+        b.stderr("it went wrong\n").end_as_by_a_signal();
+    });
     let _ = s.run(&noisy, &commit);
     assert_eq!(std::fs::read_to_string(&errors).unwrap(), "it went wrong\n");
-    let quiet = stand_in(&s, "quiet-killed", "kill -9 $$");
+    let quiet = stand_in(&s, "quiet-killed", |b| {
+        b.end_as_by_a_signal();
+    });
     let _ = s.run(&quiet, &commit);
     assert_eq!(s.runs(), 2);
     assert!(!errors.exists());
@@ -1612,7 +1600,7 @@ fn a_failure_that_cannot_be_remembered_is_unavailable_for_the_store() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
     let program = always_fails(&s, &["it went wrong"]);
-    let find = |config: &DepsConfig| find_in(config, None, &env_for(&program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&program, &s.node), None);
     let ask = Ask {
         run: true,
         budget: MINUTE,
@@ -1644,21 +1632,26 @@ fn a_failure_that_cannot_be_remembered_is_unavailable_for_the_store() {
 }
 
 /// A program that could not be started is the engine's failure around the run, not the
-/// indexer's: not remembered. The stand-in answers its version and then takes away its
-/// own execute bit, so that the run cannot start it.
+/// indexer's: not remembered. The stand-in takes away its own right to run and then
+/// answers its version, so that the run cannot start it.
 #[test]
 fn a_run_that_could_not_be_started_is_not_remembered() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = s.commit_ab("k");
-    let program = s.tools.path().join("unstartable");
-    script(
-        &program,
-        "for a in \"$@\"; do\n\
-         \x20 if [ \"$a\" = --version ]; then /bin/chmod 644 \"$0\"; echo 'fake 1.0'; exit 0; fi\n\
-         done\n\
-         exit 1\n",
-    );
+    // Asked anything else it fails; but once asked its version, it cannot be started.
+    let program = StandIn::new(s.tools.path(), "unstartable")
+        .drop_own_right_to_run()
+        .version("fake 1.0")
+        .exit(1)
+        .write();
     let result = s.run(&program, &commit);
+    if testing::mode_of(&program).unwrap().is_none() {
+        testing::cannot_here(
+            "a_run_that_could_not_be_started_is_not_remembered",
+            "files have no mode, so a program cannot take away its own right to run",
+        );
+        return;
+    }
     let Err(Unavailable::Failed { reason, .. }) = &result else {
         panic!("{result:?}")
     };
@@ -1667,7 +1660,7 @@ fn a_run_that_could_not_be_started_is_not_remembered() {
     s.assert_no_directory();
     // Executable again and asked again, it is run again: the same failure, not a
     // remembered one.
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    testing::set_mode(&program, 0o755).unwrap();
     let again = s.run(&program, &commit);
     assert!(
         matches!(&again, Err(Unavailable::Failed { .. })),
@@ -1678,11 +1671,9 @@ fn a_run_that_could_not_be_started_is_not_remembered() {
 
 /// A stand-in that copies the directory it runs in to `seen` and then copies its index.
 fn copies_to(s: &Setup, seen: &Path) -> PathBuf {
-    stand_in(
-        s,
-        "copies-to",
-        &format!("/bin/cp -R . '{}'\ncopy_index \"$@\"", seen.display()),
-    )
+    stand_in(s, "copies-to", |b| {
+        copy_index(s, b.copy_tree(seen));
+    })
 }
 
 /// The names of the files under `dir`, by their paths from it.
@@ -1857,18 +1848,12 @@ fn left_out_by_request_does_not_count_towards_five() {
     let requested = ["d1.py", "d2.py", "d3.py", "d4.py", "d5.py"];
     let all: Vec<&str> = named.iter().chain(&requested).copied().collect();
     let commit = commit_with(&s, &all);
-    let program = stand_in(
-        &s,
-        "names-five",
-        &format!(
-            "for f in {}; do\n\
-             \x20 if [ -e \"$f\" ]; then\n{}\n  fi\n\
-             done\n\
-             copy_index \"$@\"",
-            all.join(" "),
-            naming("$PWD/$f")
-        ),
-    );
+    let program = stand_in(&s, "names-five", |b| {
+        for f in &all {
+            b.if_exists(Path::new(f), |b| naming(b, &in_cwd(f)));
+        }
+        copy_index(&s, b);
+    });
     let deps = s
         .leaving_out(
             &program,
@@ -2040,7 +2025,7 @@ fn places_in<D: DepsStore>(
     run: bool,
     fresh: bool,
 ) -> Result<TreePlaces, Unavailable> {
-    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(&s.program, &s.node), None);
     let ask = Ask {
         run,
         budget: MINUTE,
@@ -2241,7 +2226,7 @@ fn positions_with(
     commit: &CommitId,
     run: bool,
 ) -> Result<TreePositions, Unavailable> {
-    let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(program, &s.node), None);
     let ask = Ask {
         run,
         budget: MINUTE,
@@ -2335,7 +2320,7 @@ fn edited_tree_with(
     edits: &std::collections::BTreeMap<String, Vec<u8>>,
     left_out: &[NotCovered],
 ) -> Result<Result<Edited, Unavailable>, Error> {
-    let find = |config: &DepsConfig| find_in(config, None, &env_for(program), None);
+    let find = |config: &DepsConfig| find_in(config, None, &env_for(program, &s.node), None);
     let ask = Ask {
         run: true,
         budget: MINUTE,
@@ -2397,24 +2382,21 @@ fn a_file_left_out_is_not_exported() {
     let s = Setup::new(&[("k", index_ab())]);
     let commit = commit_with(&s, &["x.py"]);
     let seen = s.tools.path().join("seen");
-    let program = stand_in(
-        &s,
-        "looks",
-        &format!(
-            "if [ -e x.py ]; then echo present > '{0}'; else echo absent > '{0}'; fi\n\
-             copy_index \"$@\"",
-            seen.display()
-        ),
-    );
+    // Each run adds a line to `seen`: `no` when the export it runs in does not hold `x.py`
+    // (it was left out), `yes` when it does.
+    let program = stand_in(&s, "looks", |b| {
+        copy_index(&s, b.record_exists(Path::new("x.py"), &seen));
+    });
     edited_with(&s, &program, &commit, &edit_a(), &[not_covered("x.py")])
         .unwrap()
         .unwrap();
-    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "absent\n");
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "no\n");
+    std::fs::remove_file(&seen).unwrap();
     // Without being left out it is there.
     edited_with(&s, &program, &commit, &edit_a(), &[])
         .unwrap()
         .unwrap();
-    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "present\n");
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "yes\n");
     // A path to edit that the export does not hold is an error.
     let missing = edited_with(&s, &program, &commit, &edit_a(), &[not_covered("a.py")]);
     assert!(matches!(missing, Err(Error::Export(_))), "{missing:?}");
@@ -2473,15 +2455,9 @@ fn the_directories_are_removed() {
     let commit = s.commit_ab("k");
     // While it runs, the directories are there, beside the commit's names.
     let during = s.tools.path().join("during");
-    let program = stand_in(
-        &s,
-        "lists",
-        &format!(
-            "/bin/ls '{}' > '{}'\ncopy_index \"$@\"",
-            s.dir().display(),
-            during.display()
-        ),
-    );
+    let program = stand_in(&s, "lists", |b| {
+        copy_index(&s, b.record_listing(s.dir(), &during));
+    });
     edited_with(&s, &program, &commit, &edit_a(), &[])
         .unwrap()
         .unwrap();

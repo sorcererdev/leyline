@@ -604,3 +604,15 @@ do.
   a program cannot start with a signal ignored there. Its file is Unix-only until its
   stand-ins move; the test already asks `ignored_at_start` and says so through
   `cannot_here`.
+- `a_run_ended_by_a_signal_says_so` (deps, `tests/runner.rs`): Windows; the system has
+  no signals, so no run is ended by one. A probe stand-in decides it
+  (`common::a_signal_can_end_a_program`); a probe that ends any other way fails the test.
+- `a_signalled_run_is_not_remembered` and
+  `a_failing_run_with_no_error_output_removes_the_file` (deps, `tests/tree.rs`): Windows;
+  the system has no signals, so no run is ended by one. Decided by the same probe.
+- `a_run_that_could_not_be_started_is_not_remembered` (deps, `tests/tree.rs`): Windows;
+  files have no mode, so a program cannot take away its own right to run. It returns
+  after the first run, before its assertions.
+- `a_damaged_setup_copy_is_skipped` (deps, `tests/runner.rs`): Windows; files have no
+  mode, so a copy cannot lose its right to run and that part does not run. The part with
+  a directory where the program should be runs first, on every system.
