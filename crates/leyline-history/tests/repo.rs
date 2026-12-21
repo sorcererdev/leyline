@@ -4,7 +4,7 @@ use sorcerer_leyline_history::{
     Error, ExportLimits, IgnoreSet, MAX_FILE_BYTES, Options, Repo, language_files,
 };
 use sorcerer_leyline_platform::{paths, testing};
-use sorcerer_leyline_testkit::TestRepo;
+use sorcerer_leyline_testkit::{Made, TestRepo};
 
 /// Makes `link` a link to `target`. Where this machine cannot make one, says so (and fails
 /// when tools are required) and answers false.
@@ -493,6 +493,35 @@ fn an_export_names_a_file_this_system_cannot_hold() {
         let commit = repo.resolve(&holding(&r, name)).unwrap();
         repo.export_tree(&commit, &holder.path().join(out), &all, NO_LIMIT)
     };
+    // A name longer than any file system here takes, in a commit made in the index.
+    let long = format!("{}.py", "n".repeat(1000));
+    if testing::can_hold_name(holder.path(), &long) {
+        testing::cannot_here(test, "the file system holds a name of 1,003 bytes");
+    } else {
+        r.put(Made::InIndex, "ok.py", "x = 1\n").put(
+            Made::InIndex,
+            &format!("src/{long}"),
+            "y = 2\n",
+        );
+        let commit = repo.resolve(&r.commit_index("long")).unwrap();
+        let out = holder.path().join("long");
+        match repo.export_tree(&commit, &out, &all, NO_LIMIT) {
+            Err(Error::Export(why)) => {
+                let named =
+                    format!("the file \"long/src/{long}\" has a name this system cannot hold (");
+                assert!(why.starts_with(&named), "{why:?}");
+                assert!(!why.chars().any(char::is_control), "{why:?}");
+            }
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        // The file is not written, and nothing is written beside the export's directory.
+        assert!(!files_under(&out).iter().any(|f| f.starts_with("src/")));
+        let around: Vec<_> = std::fs::read_dir(holder.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(around, ["long"], "written outside the directory");
+    }
     if testing::can_hold_name(holder.path(), "we\nird.py") {
         testing::cannot_here(test, "the file system holds a name with a line break");
     } else {

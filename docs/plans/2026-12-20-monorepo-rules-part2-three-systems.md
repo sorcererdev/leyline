@@ -632,7 +632,7 @@ do.
   and `>`, a tab), so the half that makes the commit from files on disk does not run.
   The half that makes the same commit in git's index, and asserts all the same, runs on
   every system.
-- `an_export_names_a_file_this_system_cannot_hold` (history, `tests/repo.rs`): Linux and
-  macOS; the file system holds a name with a line break, and a name that is not UTF-8 is
-  a path there, so no export stops at such a name. The message itself is checked on every
-  system (`repo::tests::a_name_not_held_is_named_escaped_and_lossily`).
+- `an_export_names_a_file_this_system_cannot_hold` (history, `tests/repo.rs`): the half
+  with a name of a line break, Linux and macOS, where the file system holds that name;
+  the half with a name that is not UTF-8, Linux and macOS, where such a name is a path.
+  The half with a name too long for the file system (1,003 bytes) runs on every system.
