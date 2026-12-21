@@ -193,6 +193,31 @@ fn not_utf8_folder(_parent: &Path) -> Option<PathBuf> {
     None
 }
 
+/// A file name that is not valid UTF-8, made in memory and never written to disk, for
+/// tests of code that must take such a name as it is.
+///
+/// On Unix it is the bytes `odd-` and `0xff`. On Windows it is `odd-` and an unpaired
+/// surrogate (`0xD800`), which a Windows name may hold. Either way `to_str()` is `None`.
+///
+/// Example: `Path::new("/h").join(name_not_utf8())` is a path that is not UTF-8.
+pub fn name_not_utf8() -> OsString {
+    not_utf8_name()
+}
+
+#[cfg(unix)]
+fn not_utf8_name() -> OsString {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(b"odd-\xff".to_vec())
+}
+
+#[cfg(windows)]
+fn not_utf8_name() -> OsString {
+    use std::os::windows::ffi::OsStringExt;
+    let mut wide: Vec<u16> = "odd-".encode_utf16().collect();
+    wide.push(0xD800);
+    OsString::from_wide(&wide)
+}
+
 /// The variables that make `home` the user's home folder for a child process, to pass to
 /// `Command::env`; see [`crate::dirs::user_home`].
 ///
@@ -479,6 +504,13 @@ mod tests {
                 "the file system keeps no folder name that is not UTF-8",
             ),
         }
+    }
+
+    #[test]
+    fn a_name_not_utf8_is_not_text_and_not_empty() {
+        let name = name_not_utf8();
+        assert!(name.to_str().is_none(), "{name:?}");
+        assert!(!name.is_empty());
     }
 
     #[test]
