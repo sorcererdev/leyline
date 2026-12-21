@@ -1,11 +1,9 @@
 //! Changed through a dependency (design 8.7): two commits of a `TestRepo`, each with its
 //! index named by `.fake-index.pyi`, the dependency half of each from `deps_at` with the
 //! fake indexer, and the semantic diff between them.
-#![cfg(unix)]
 
 mod common;
 
-use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,7 +15,7 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::{CommitId, Options, Repo, SemanticDiff, semantic_diff};
 use sorcerer_leyline_lang::{Budget, Renames, parse_file};
 use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore};
-use sorcerer_leyline_testkit::{TestRepo, fake_indexer};
+use sorcerer_leyline_testkit::{TestRepo, fake_indexer, helper_program};
 
 use common::python;
 
@@ -119,6 +117,7 @@ fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
         indexes.push(("b", index(b)));
     }
     let program = fake_indexer(tools.path(), &indexes);
+    let node = helper_program(tools.path());
     let r = TestRepo::new();
     for (path, text) in a.files {
         r.write(path, text);
@@ -150,8 +149,8 @@ fn run_with(a: &Tree, b: Option<&Tree>, renamed: Renamed) -> Run {
         Renamed::FirstOnly => (Some(&diff.renames), None),
         Renamed::Neither => (None, None),
     };
-    let deps_a = deps(&repo, store_dir.path(), &program, &c1, at_a);
-    let deps_b = deps(&repo, store_dir.path(), &program, &c2, at_b);
+    let deps_a = deps(&repo, store_dir.path(), &program, &node, &c1, at_a);
+    let deps_b = deps(&repo, store_dir.path(), &program, &node, &c2, at_b);
     // `through_dependency` takes ends asked alike: to show what asking only the first
     // with the renames would give, the second's plain hashes stand in for its renamed.
     let mut asked_b = deps_b.clone();
@@ -174,18 +173,20 @@ fn open_store(dir: &Path) -> SqliteStore {
     SqliteStore::open(&dir.join("store.db"), &langs).unwrap()
 }
 
-/// The dependency half of `commit`, the indexer asked to run.
+/// The dependency half of `commit`, the indexer `program` asked to run with the helper
+/// `node`.
 fn deps(
     repo: &Repo,
     dir: &Path,
     program: &Path,
+    node: &Path,
     commit: &CommitId,
     renames: Option<&Renames>,
 ) -> TreeDeps {
-    let program = program.as_os_str().to_owned();
+    let (program, node) = (program.as_os_str().to_owned(), node.as_os_str().to_owned());
     let env = move |name: &str| match name {
         "LEYLINE_SCIP_PYTHON" => Some(program.clone()),
-        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_NODE" => Some(node.clone()),
         _ => None,
     };
     let find =

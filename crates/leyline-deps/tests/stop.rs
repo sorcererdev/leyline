@@ -1,10 +1,8 @@
 //! Stopping the runs of the indexer: `stop_runs` holds for the whole process, so this
 //! file has its own test binary, and one test.
-#![cfg(unix)]
 
 mod common;
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -15,7 +13,7 @@ use sorcerer_leyline_deps::{
 };
 use sorcerer_leyline_history::{CommitId, Error, Options, Repo};
 use sorcerer_leyline_store::SqliteDepsStore;
-use sorcerer_leyline_testkit::{TestRepo, waiting_indexer};
+use sorcerer_leyline_testkit::{TestRepo, helper_program, waiting_indexer};
 
 use common::python;
 
@@ -30,19 +28,21 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// waited for would end only when the stand-in gives up, after 30 seconds.
 const STOPPED_WITHIN: Duration = Duration::from_secs(10);
 
-/// `deps_at` asked to run, with a budget of a minute, the dependency file in `dir` and
-/// the indexer `program`; `found` is set once the indexer is found, its version asked.
+/// `deps_at` asked to run, with a budget of a minute, the dependency file in `dir`, the
+/// indexer `program` and the helper `node`; `found` is set once the indexer is found, its
+/// version asked.
 fn ask(
     repo: &Path,
     dir: &Path,
     program: &Path,
+    node: &Path,
     commit: &CommitId,
     found: &AtomicBool,
 ) -> Result<Result<TreeDeps, Unavailable>, Error> {
-    let program = program.as_os_str().to_owned();
+    let (program, node) = (program.as_os_str().to_owned(), node.as_os_str().to_owned());
     let env = move |name: &str| match name {
         "LEYLINE_SCIP_PYTHON" => Some(program.clone()),
-        "LEYLINE_NODE" => Some(OsString::from("/bin/sh")),
+        "LEYLINE_NODE" => Some(node.clone()),
         _ => None,
     };
     let find = |config: &DepsConfig| -> Result<Found, Unavailable> {
@@ -112,16 +112,18 @@ fn a_stopped_run_ends_at_once_leaves_nothing_and_is_not_remembered() {
         .refer(At("b.py", "target", 2), "a.py:target")
         .scip();
     let program: PathBuf = waiting_indexer(tools.path(), &[("k", index)]);
+    let node = helper_program(tools.path());
     let store = tempfile::tempdir().unwrap();
     let (repo, dir) = (r.path(), store.path());
     let found = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| ask(repo, dir, &program, &commit, &AtomicBool::new(false)));
+        let running =
+            scope.spawn(|| ask(repo, dir, &program, &node, &commit, &AtomicBool::new(false)));
         let pid = tools.path().join("pid");
         until("the run to begin", || pid.exists());
         // The second ask, its indexer found, goes on to wait for the tree's lock, which
         // the run holds.
-        let waiting = scope.spawn(|| ask(repo, dir, &program, &commit, &found));
+        let waiting = scope.spawn(|| ask(repo, dir, &program, &node, &commit, &found));
         until("the second ask to find its indexer", || {
             found.load(Ordering::SeqCst)
         });
@@ -141,7 +143,7 @@ fn a_stopped_run_ends_at_once_leaves_nothing_and_is_not_remembered() {
     // Not remembered: the next ask runs the indexer again, and this time it ends.
     resume_runs();
     std::fs::write(tools.path().join("go"), "").unwrap();
-    let deps = ask(repo, dir, &program, &commit, &AtomicBool::new(false))
+    let deps = ask(repo, dir, &program, &node, &commit, &AtomicBool::new(false))
         .unwrap()
         .unwrap();
     assert_eq!(runs(tools.path()), 2);
