@@ -773,6 +773,142 @@ fn an_argument_a_command_file_cannot_take_is_a_failed_run_that_says_so() {
     assert_empty(&scratch);
 }
 
+// A helper started by its bare name: the indexer as npm installs a script, whose front
+// starts `node` from `PATH` (`testing::front_as_npm_writes_for_a_script`).
+
+/// The recipe's arguments with one that holds a space, a `%` and a `&`.
+fn odd_argument_config() -> DepsConfig {
+    let toml = python_deps_toml().replace(r#""repo""#, r#""a b%PATH%&c""#);
+    let config = DepsConfig::parse(&toml).unwrap();
+    assert!(config.run_args.iter().any(|a| a == "a b%PATH%&c"), "{toml}");
+    config
+}
+
+/// The set-up of a run whose indexer is npm's front for a script, which starts `node` by
+/// its bare name. `node` is a stand-in in a folder of its own, found on `PATH`, that
+/// answers its version `node 1` (the version is asked of it too), records its arguments
+/// in `tools/args`, then does what `helper` adds. The tree holds, beside the index's key
+/// `k`, a program a bare `node` would name in the tree itself, which leaves `tools/marker`
+/// when run.
+struct BareNode {
+    _dir: tempfile::TempDir,
+    tools: PathBuf,
+    tree: PathBuf,
+    scratch: PathBuf,
+    found: Found,
+}
+
+impl BareNode {
+    fn new(helper: impl FnOnce(&mut StandIn)) -> BareNode {
+        let dir = tempfile::tempdir().unwrap();
+        let (tools, bin) = tools_and_bin(dir.path());
+        let helpers = dir.path().join("helpers");
+        std::fs::create_dir(&helpers).unwrap();
+        // The script the front leads to: on a system that starts it, it starts `node` by
+        // its bare name from `PATH`, as `#!/usr/bin/env node` would.
+        let script = StandIn::new(&tools, "script")
+            .run_other(Path::new("node"))
+            .write();
+        testing::front_as_npm_writes_for_a_script(&script, &bin, "scip-python").unwrap();
+        let mut node = StandIn::new(&helpers, "node");
+        node.version("node 1").record_arguments(&tools.join("args"));
+        helper(&mut node);
+        node.write();
+        let (tree, scratch) = tree_and_scratch(dir.path(), "k");
+        StandIn::new(&tree, "node")
+            .touch(&tools.join("marker"))
+            .copy_file(&tools.join("k.scip"))
+            .write();
+        std::fs::write(tools.join("k.scip"), "the tree's").unwrap();
+        let path = std::env::join_paths([&bin, &helpers]).unwrap();
+        let found = find_in(python_config(), None, &|_| None, Some(&path)).unwrap();
+        BareNode {
+            _dir: dir,
+            tools,
+            tree,
+            scratch,
+            found,
+        }
+    }
+
+    /// `run` on this set-up, whose failure it answers as it is.
+    #[allow(clippy::result_large_err)]
+    fn run(&self, config: &DepsConfig) -> Result<Vec<u8>, sorcerer_leyline_deps::RunFailure> {
+        run(
+            config,
+            &self.found,
+            &self.tree,
+            &self.scratch,
+            Duration::from_secs(30),
+        )
+    }
+
+    /// The arguments `node` was given, a line each.
+    fn arguments(&self) -> Vec<String> {
+        std::fs::read_to_string(self.tools.join("args"))
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+}
+
+#[test]
+fn a_helper_started_by_its_bare_name_is_the_helpers_and_gets_every_argument_whole() {
+    let index = tempfile::tempdir().unwrap();
+    std::fs::write(index.path().join("k.scip"), "the helper's").unwrap();
+    let places = BareNode::new(|node| {
+        node.copy_index(index.path());
+    });
+    assert_eq!(places.found.version, "node 1");
+    let config = odd_argument_config();
+    assert_eq!(places.run(&config).unwrap(), b"the helper's");
+    // The recipe's arguments end what `node` was given (before them, on a system that
+    // runs the script through `node`, comes the script's path), each whole.
+    let args = places.arguments();
+    assert!(args.len() >= config.run_args.len(), "{args:?}");
+    let tail = &args[args.len() - config.run_args.len()..];
+    for (got, recipe) in tail.iter().zip(&config.run_args) {
+        if !recipe.starts_with('{') {
+            assert_eq!(got, recipe, "{args:?}");
+        }
+    }
+    assert!(!places.tools.join("marker").exists());
+    assert_empty(&places.scratch);
+}
+
+#[test]
+fn a_helper_started_by_its_bare_name_that_fails_makes_a_failed_run() {
+    let places = BareNode::new(|node| {
+        node.stderr("the helper failed here\n").exit(3);
+    });
+    let failure = places.run(&odd_argument_config()).unwrap_err();
+    assert!(!failure.engine, "{failure:?}");
+    assert_eq!(
+        failure.why,
+        Unavailable::Failed {
+            indexer: "scip-python".to_string(),
+            reason: "the helper failed here".to_string(),
+        }
+    );
+    assert!(!places.arguments().is_empty());
+    assert_empty(&places.scratch);
+}
+
+/// The tree is not a trusted folder: a program it holds under a helper's name is never run
+/// in the helper's place, though the indexer runs in the tree and names `node` bare.
+#[test]
+fn a_program_the_tree_holds_is_never_run_for_a_helper() {
+    let index = tempfile::tempdir().unwrap();
+    std::fs::write(index.path().join("k.scip"), "the helper's").unwrap();
+    let places = BareNode::new(|node| {
+        node.copy_index(index.path());
+    });
+    assert_eq!(places.run(python_config()).unwrap(), b"the helper's");
+    assert!(!places.tools.join("marker").exists(), "the tree's node ran");
+    assert!(!places.arguments().is_empty(), "the helper did not run");
+}
+
 /// The indexer's real error output on a tree it could not analyse whole, with `{export}`
 /// where the export's directory was.
 fn fatal_error_output() -> PathBuf {
@@ -1105,6 +1241,13 @@ fn the_child_sees_only_the_recipes_environment() {
     std::fs::create_dir(&side).unwrap();
     let made = files::link_helper(&found.helpers[0].1, &side.join("node")).unwrap();
     assert_eq!(listing, [made.file_name().unwrap().to_str().unwrap()]);
+    // And what is made there is what a search for the bare name finds.
+    assert_eq!(files::program_on(&side, "node"), Some(made.clone()));
+    // Each variable of the base environment has the value it gives, not another.
+    for (name, value) in &base {
+        let line = format!("{}={}", name.to_str().unwrap(), value.to_str().unwrap());
+        assert!(vars.contains(&line.as_str()), "{line}");
+    }
 }
 
 #[test]

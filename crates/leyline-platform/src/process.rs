@@ -135,12 +135,17 @@ pub fn ended_by_signal(status: ExitStatus) -> bool {
 /// What a program needs in its environment to start at all, taken from `env`, for a
 /// program started with an emptied environment.
 ///
-/// On Unix it is nothing. On Windows it is each of `SystemRoot`, `ComSpec`, `PATHEXT`,
-/// `TEMP` and `TMP` that `env` sets, in that order, under that name: without the system
-/// root a program cannot load the system's libraries; a command file is run by `cmd.exe`,
-/// which looks for a program's bare name with the extensions `PATHEXT` lists and which a
-/// program asks for through `ComSpec`; and a program puts its temporary files in `TEMP` or
-/// `TMP`.
+/// On Unix it is nothing. On Windows it is each of `SystemRoot`, `ComSpec`, `TEMP` and
+/// `TMP` that `env` sets, in that order, under that name, then two that are always the
+/// same, whatever `env` says: `PATHEXT` set to `.COM;.EXE;.BAT;.CMD`, and
+/// `NoDefaultCurrentDirectoryInExePath` set to `1`. Without the system root a program
+/// cannot load the system's libraries; a command file is run by `cmd.exe`, which a program
+/// asks for through `ComSpec`; a program puts its temporary files in `TEMP` or `TMP`.
+/// `cmd.exe` looks for a program's bare name with the extensions `PATHEXT` lists, first in
+/// the folder it runs in unless `NoDefaultCurrentDirectoryInExePath` is set. The folder a
+/// program runs in may be a tree it reads, which is not a trusted folder: nothing in it may
+/// be run in place of a helper, so the folder is not searched, and the parent's `PATHEXT`
+/// (which may name `.PY` or `.JS`, run through a file association) is not passed on.
 ///
 /// Example: `command.env_clear().env("PATH", path).envs(base_environment(&|n|
 /// std::env::var_os(n)))`.
@@ -361,9 +366,18 @@ mod group {
     pub(super) fn base_environment(
         env: &dyn Fn(&str) -> Option<OsString>,
     ) -> Vec<(OsString, OsString)> {
-        ["SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP"]
+        let fixed = [
+            ("PATHEXT", ".COM;.EXE;.BAT;.CMD"),
+            ("NoDefaultCurrentDirectoryInExePath", "1"),
+        ];
+        ["SystemRoot", "ComSpec", "TEMP", "TMP"]
             .into_iter()
             .filter_map(|name| env(name).map(|value| (OsString::from(name), value)))
+            .chain(
+                fixed
+                    .into_iter()
+                    .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+            )
             .collect()
     }
 }
@@ -565,18 +579,27 @@ mod tests {
 
     #[test]
     fn the_base_environment_is_taken_from_the_one_given() {
-        assert_eq!(base_environment(&|_| None), Vec::new());
         let given = |name: &str| (name == "SystemRoot").then(|| OsString::from(r"C:\Windows"));
+        let fixed = base_environment(&|_| None);
         for (name, value) in base_environment(&given) {
-            assert_eq!(given(name.to_str().unwrap()), Some(value), "{name:?}");
+            assert!(
+                given(name.to_str().unwrap()) == Some(value.clone())
+                    || fixed.contains(&(name.clone(), value)),
+                "{name:?}"
+            );
         }
         // Given every variable, it takes each name once, never the search path nor the
-        // user's home: those are the caller's to give or to hold back.
+        // user's home: those are the caller's to give or to hold back. Each value is the
+        // one given, or one that is the same whatever is given.
         let every = |name: &str| Some(OsString::from(format!("value of {name}")));
         let taken = base_environment(&every);
         let mut names: Vec<&str> = taken.iter().map(|(n, _)| n.to_str().unwrap()).collect();
         for (name, value) in &taken {
-            assert_eq!(every(name.to_str().unwrap()).as_ref(), Some(value));
+            assert!(
+                every(name.to_str().unwrap()).as_ref() == Some(value)
+                    || fixed.contains(&(name.clone(), value.clone())),
+                "{name:?}"
+            );
         }
         names.sort_unstable();
         let count = names.len();
@@ -585,5 +608,47 @@ mod tests {
         for held_back in ["PATH", "Path", "HOME", "USERPROFILE"] {
             assert!(!names.contains(&held_back), "{held_back}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_base_environment_is_nothing_on_unix() {
+        let every = |name: &str| Some(OsString::from(format!("value of {name}")));
+        assert_eq!(base_environment(&|_| None), Vec::new());
+        assert_eq!(base_environment(&every), Vec::new());
+    }
+
+    /// The tree a program runs in is not searched for a bare name, and only programs and
+    /// command files are found: never the parent's `PATHEXT`.
+    #[cfg(windows)]
+    #[test]
+    fn the_base_environment_searches_no_current_folder_and_only_programs_on_windows() {
+        fn pairs(given: &dyn Fn(&str) -> Option<OsString>) -> Vec<(String, String)> {
+            base_environment(given)
+                .into_iter()
+                .map(|(n, v)| (n.into_string().unwrap(), v.into_string().unwrap()))
+                .collect()
+        }
+        let pathext = || ("PATHEXT".to_string(), ".COM;.EXE;.BAT;.CMD".to_string());
+        let no_current = || {
+            (
+                "NoDefaultCurrentDirectoryInExePath".to_string(),
+                "1".to_string(),
+            )
+        };
+        assert_eq!(pairs(&|_| None), [pathext(), no_current()]);
+        let given = |name: &str| match name {
+            "PATHEXT" => Some(OsString::from(".COM;.EXE;.BAT;.CMD;.PY;.JS")),
+            "SystemRoot" => Some(OsString::from(r"C:\Windows")),
+            _ => None,
+        };
+        assert_eq!(
+            pairs(&given),
+            [
+                ("SystemRoot".to_string(), r"C:\Windows".to_string()),
+                pathext(),
+                no_current()
+            ]
+        );
     }
 }

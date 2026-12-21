@@ -65,25 +65,94 @@ fn npm_front(target: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(at)
 }
 
+/// Puts in `dir`, under the name `name`, the small file npm puts in front of a script it
+/// installs, `script`, whose first line is `#!/usr/bin/env node`, and answers that file's
+/// path. Either way the script is run by `node`, found by its bare name on `PATH`: a test
+/// that gives `PATH` only a helper's folder sees whether the helper is the `node` found.
+///
+/// On Unix it is a symbolic link `dir/name` to `script`, as npm writes it; there the system
+/// starts the script through its `#!` line, which finds `node` on `PATH`. A test's `script`
+/// is a stand-in that starts `node` by its bare name from `PATH` itself, which meets the
+/// same need with no shell. On Windows it is a command file `dir/name.cmd` with the lines
+/// `cmd-shim` writes for such a script, as far as they are known without its source at
+/// hand: it runs `dir\node.exe` when there is one, else `node` by its bare name through
+/// `cmd.exe`, with the script's path and then every argument it was given, and ends with
+/// that program's exit code. Simplified: the script is named by its full path, where npm
+/// names it from the shim's own folder. There `script` is never run, only named.
+///
+/// Example: `front_as_npm_writes_for_a_script(&tools.join("program"), &bin, "indexer")`
+/// makes `bin/indexer` on Unix and `bin\indexer.cmd` on Windows.
+pub fn front_as_npm_writes_for_a_script(
+    script: &Path,
+    dir: &Path,
+    name: &str,
+) -> io::Result<PathBuf> {
+    npm_script_front(script, dir, name)
+}
+
+#[cfg(unix)]
+fn npm_script_front(script: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
+    npm_front(script, dir, name)
+}
+
+#[cfg(windows)]
+fn npm_script_front(script: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
+    let at = dir.join(format!("{name}.cmd"));
+    std::fs::write(&at, npm_script_command_file(script))?;
+    Ok(at)
+}
+
+/// The lines `cmd-shim` begins every command file with: they set `dp0` to its folder.
+#[cfg(any(windows, test))]
+const NPM_HEAD: [&str; 8] = [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+];
+
+/// `lines`, each ended with `\r\n`.
+#[cfg(any(windows, test))]
+fn command_file_text<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
+    lines
+        .into_iter()
+        .map(|line| format!("{line}\r\n"))
+        .collect()
+}
+
 /// The text of the command file npm's `cmd-shim` writes in front of the program `target`,
 /// as [`front_as_npm_writes`] says.
 #[cfg(any(windows, test))]
 fn npm_command_file(target: &Path) -> String {
     let target = target.display().to_string().replace('%', "%%");
-    [
-        "@ECHO off",
-        "GOTO start",
-        ":find_dp0",
-        "SET dp0=%~dp0",
-        "EXIT /b",
-        ":start",
-        "SETLOCAL",
-        "CALL :find_dp0",
-        &format!("\"{target}\"   %*"),
-    ]
-    .iter()
-    .map(|line| format!("{line}\r\n"))
-    .collect()
+    let last = format!("\"{target}\"   %*");
+    command_file_text(NPM_HEAD.into_iter().chain([last.as_str()]))
+}
+
+/// The text of the command file npm's `cmd-shim` writes in front of the script `script`,
+/// as [`front_as_npm_writes_for_a_script`] says.
+#[cfg(any(windows, test))]
+fn npm_script_command_file(script: &Path) -> String {
+    let script = script.display().to_string().replace('%', "%%");
+    let last = format!(
+        "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"{script}\" %*"
+    );
+    let body = [
+        "",
+        "IF EXIST \"%dp0%\\node.exe\" (",
+        "  SET \"_prog=%dp0%\\node.exe\"",
+        ") ELSE (",
+        "  SET \"_prog=node\"",
+        "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+        ")",
+        "",
+        last.as_str(),
+    ];
+    command_file_text(NPM_HEAD.into_iter().chain(body))
 }
 
 /// Says why `test` does not run on this machine, or fails when `LEYLINE_REQUIRE_TOOLS`
@@ -514,6 +583,52 @@ mod tests {
         );
         // Every line ends with `\r\n`, and no `\n` stands alone.
         assert!(text.ends_with("\r\n"));
+        assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
+    }
+
+    #[test]
+    fn npms_front_for_a_script_is_put_in_the_folder_and_leads_to_the_script() {
+        let dir = TempDir::new().unwrap();
+        let script = dir.path().join("script");
+        fs::write(&script, "x").unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let front = front_as_npm_writes_for_a_script(&script, &bin, "indexer").unwrap();
+        assert_eq!(front.parent(), Some(bin.as_path()));
+        assert_eq!(front.file_stem(), Some(std::ffi::OsStr::new("indexer")));
+        if fs::symlink_metadata(&front)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+        {
+            assert_eq!(fs::read_link(&front).unwrap(), script);
+        } else {
+            assert_eq!(
+                fs::read_to_string(&front).unwrap(),
+                npm_script_command_file(&script)
+            );
+        }
+    }
+
+    #[test]
+    fn npms_command_file_for_a_script_runs_node_by_its_bare_name() {
+        let text = npm_script_command_file(Path::new(r"C:\a%b\lib\index.js"));
+        let lines: Vec<&str> = text.split_terminator("\r\n").collect();
+        assert_eq!(lines[..8], NPM_HEAD);
+        assert_eq!(
+            lines[8..],
+            [
+                "",
+                r#"IF EXIST "%dp0%\node.exe" ("#,
+                r#"  SET "_prog=%dp0%\node.exe""#,
+                ") ELSE (",
+                r#"  SET "_prog=node""#,
+                "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+                ")",
+                "",
+                r#"endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "C:\a%%b\lib\index.js" %*"#,
+            ]
+        );
         assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
     }
 
