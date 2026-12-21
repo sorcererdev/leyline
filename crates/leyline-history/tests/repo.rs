@@ -472,6 +472,59 @@ fn export_refuses_a_crafted_name_only_when_it_would_write_it() {
     assert!(files_under(&holder.path().join("tree2")).is_empty());
 }
 
+/// A commit whose tree holds `src/<name>` and `ok.py`, made in git's index or as given.
+fn holding(r: &TestRepo, name: &[u8]) -> String {
+    r.write("blob.txt", "x = 1\n");
+    let blob = r.git(&["hash-object", "-w", "blob.txt"]);
+    let src = literal_tree(r, &[(b"100644", name, &blob)]);
+    let top = literal_tree(r, &[(b"100644", b"ok.py", &blob), (b"40000", b"src", &src)]);
+    r.git(&["commit-tree", &top, "-m", "hostile"])
+}
+
+/// An export that reaches a file whose name this system cannot hold, or whose name is
+/// not UTF-8 where names must be, fails naming it, escaped, and does not panic.
+#[test]
+fn an_export_names_a_file_this_system_cannot_hold() {
+    let test = "an_export_names_a_file_this_system_cannot_hold";
+    let holder = tempfile::tempdir().unwrap();
+    let r = TestRepo::new();
+    let repo = Repo::discover(r.path()).unwrap();
+    let export = |name: &[u8], out: &str| {
+        let commit = repo.resolve(&holding(&r, name)).unwrap();
+        repo.export_tree(&commit, &holder.path().join(out), &all, NO_LIMIT)
+    };
+    if testing::can_hold_name(holder.path(), "we\nird.py") {
+        testing::cannot_here(test, "the file system holds a name with a line break");
+    } else {
+        match export(b"we\nird.py", "tree") {
+            Err(Error::Export(why)) => {
+                let named =
+                    "the file \"tree/src/we\\nird.py\" has a name this system cannot hold (";
+                assert!(why.starts_with(named), "{why:?}");
+                assert!(!why.chars().any(char::is_control), "{why:?}");
+            }
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+    }
+    if paths_of_any_bytes() {
+        testing::cannot_here(test, "a name that is not UTF-8 is a path here");
+    } else {
+        match export(b"caf\xe9.py", "tree2") {
+            Err(Error::Export(why)) => assert_eq!(
+                why,
+                "the file \"tree2/src/caf\u{fffd}.py\" has a name this system cannot hold \
+                 (it is not UTF-8)"
+            ),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+    }
+}
+
+/// Whether a name that is not UTF-8 is a path on this system.
+fn paths_of_any_bytes() -> bool {
+    sorcerer_leyline_platform::files::os_str_of(b"caf\xe9.py").is_some()
+}
+
 /// Three files of 4, 6 and 1 bytes, `a.py`, `b.py` and `c.py`, exported under `limits`:
 /// the result and the files written.
 fn export_within(limits: ExportLimits) -> (Result<u64, Error>, Vec<String>) {

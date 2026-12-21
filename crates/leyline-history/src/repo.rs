@@ -470,7 +470,10 @@ impl Repo {
     /// Every directory under `dir` is created here, when a file under it is written, so
     /// nothing is written through a link. A file written, or a directory above it, whose
     /// name is empty, `.`, `..` or `.git` (in any case), or contains `/`, `\` or a zero
-    /// byte, fails with `Error::Git`; an entry that is not written is not looked at.
+    /// byte, fails with `Error::Git`; an entry that is not written is not looked at. One
+    /// whose name this system cannot hold (a control character on Windows, or a name
+    /// that is not UTF-8 there), and so cannot be written, fails with `Error::Export`
+    /// naming the file, escaped.
     ///
     /// Before a file is written its size is taken from its header: the file that would
     /// take the export past `limits` is not written, and the export fails with
@@ -486,31 +489,8 @@ impl Repo {
         if self.folder_of(commit).is_some() {
             return Err(no_tree());
         }
-        let base = dir.parent().unwrap_or(Path::new(""));
-        let shown = |path: &Path| {
-            path.strip_prefix(base)
-                .unwrap_or(path)
-                .display()
-                .to_string()
-        };
-        let export = |what: &str, path: &Path, e: std::io::Error| {
-            Error::Export(format!("{what} {}: {e}", shown(path)))
-        };
-        match std::fs::symlink_metadata(dir) {
-            Ok(meta) if meta.is_dir() => {
-                let mut entries = std::fs::read_dir(dir).map_err(|e| export("read", dir, e))?;
-                if entries.next().is_some() {
-                    return Err(Error::Export(format!("{} is not empty", shown(dir))));
-                }
-            }
-            Ok(_) => {
-                return Err(Error::Export(format!("{} is not a directory", shown(dir))));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(dir).map_err(|e| export("create", dir, e))?;
-            }
-            Err(e) => return Err(export("read", dir, e)),
-        }
+        let to = ExportDir(dir);
+        to.prepare()?;
         let repo = self.local();
         let mut written = 0u64;
         let mut bytes = 0u64;
@@ -537,10 +517,14 @@ impl Repo {
                         if !include(&tree_path) {
                             continue;
                         }
-                        let mut path = dir.to_path_buf();
+                        let mut names = Vec::with_capacity(entry_parts.len());
                         for part in &entry_parts {
-                            path.push(exported_name(part.as_slice().into())?);
+                            match exported_name(part.as_slice().into())? {
+                                Some(name) => names.push(name),
+                                None => return Err(to.not_held(&entry_parts, "it is not UTF-8")),
+                            }
                         }
+                        let path = names.iter().fold(dir.to_path_buf(), |p, n| p.join(n));
                         if written + 1 > limits.files {
                             return Err(Error::Export(format!(
                                 "it holds more than {} files",
@@ -555,14 +539,16 @@ impl Repo {
                             )));
                         }
                         let mut at = dir.to_path_buf();
-                        for i in 0..entry_parts.len() - 1 {
-                            at.push(exported_name(entry_parts[i].as_slice().into())?);
+                        for (i, name) in names[..names.len() - 1].iter().enumerate() {
+                            at.push(name);
                             if made.insert(entry_parts[..=i].to_vec()) {
-                                std::fs::create_dir(&at).map_err(|e| export("create", &at, e))?;
+                                std::fs::create_dir(&at)
+                                    .map_err(|e| to.unwritten("create", &at, &entry_parts, e))?;
                             }
                         }
                         let data = repo.find_object(entry.oid).map_err(git_err)?.detach().data;
-                        write_new(&path, &data).map_err(|e| export("write", &path, e))?;
+                        write_new(&path, &data)
+                            .map_err(|e| to.unwritten("write", &path, &entry_parts, e))?;
                         written += 1;
                         bytes += size;
                     }
@@ -606,6 +592,70 @@ impl Repo {
         Local {
             git: self.inner.to_thread_local(),
             folder: self.folder.as_ref(),
+        }
+    }
+}
+
+/// The directory an export writes into, and how its messages name what is under it:
+/// from the directory's parent, so that a path starts with the directory's own name.
+struct ExportDir<'a>(&'a Path);
+
+impl ExportDir<'_> {
+    fn shown(&self, path: &Path) -> String {
+        let base = self.0.parent().unwrap_or(Path::new(""));
+        path.strip_prefix(base)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
+    /// The export failed to `what` (read, create, write) `path`.
+    fn failed(&self, what: &str, path: &Path, e: std::io::Error) -> Error {
+        Error::Export(format!("{what} {}: {e}", self.shown(path)))
+    }
+
+    /// The file whose names from the tree's root are `parts` has a name the system
+    /// cannot hold.
+    fn not_held(&self, parts: &[Vec<u8>], why: &str) -> Error {
+        let mut file = self.shown(self.0).into_bytes();
+        for part in parts {
+            file.push(b'/');
+            file.extend_from_slice(part);
+        }
+        Error::Export(name_not_held(&file, why))
+    }
+
+    /// The export failed to `what` `path`, on the way to the file named by `parts`: a
+    /// name the system refuses is [`ExportDir::not_held`], any other failure
+    /// [`ExportDir::failed`].
+    fn unwritten(&self, what: &str, path: &Path, parts: &[Vec<u8>], e: std::io::Error) -> Error {
+        if e.kind() == std::io::ErrorKind::InvalidFilename {
+            self.not_held(parts, &e.to_string())
+        } else {
+            self.failed(what, path, e)
+        }
+    }
+
+    /// Makes the directory, or takes it when it is an empty directory already.
+    fn prepare(&self) -> Result<(), Error> {
+        let dir = self.0;
+        match std::fs::symlink_metadata(dir) {
+            Ok(meta) if meta.is_dir() => {
+                let mut entries =
+                    std::fs::read_dir(dir).map_err(|e| self.failed("read", dir, e))?;
+                if entries.next().is_some() {
+                    return Err(Error::Export(format!("{} is not empty", self.shown(dir))));
+                }
+                Ok(())
+            }
+            Ok(_) => Err(Error::Export(format!(
+                "{} is not a directory",
+                self.shown(dir)
+            ))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(dir).map_err(|e| self.failed("create", dir, e))
+            }
+            Err(e) => Err(self.failed("read", dir, e)),
         }
     }
 }
@@ -674,8 +724,9 @@ pub(crate) fn path_component(name: &[u8]) -> bool {
 }
 
 /// A tree entry's name as one path component, refusing any that could leave the
-/// directory or reach a repository's own files.
-fn exported_name(name: &gix::bstr::BStr) -> Result<&std::ffi::OsStr, Error> {
+/// directory or reach a repository's own files. `None` when this system cannot make a
+/// path of it (a name that is not UTF-8, on Windows).
+fn exported_name(name: &gix::bstr::BStr) -> Result<Option<&std::ffi::OsStr>, Error> {
     let bytes: &[u8] = name.as_ref();
     if !path_component(bytes) {
         return Err(git_err(format!(
@@ -683,8 +734,19 @@ fn exported_name(name: &gix::bstr::BStr) -> Result<&std::ffi::OsStr, Error> {
             String::from_utf8_lossy(bytes)
         )));
     }
-    sorcerer_leyline_platform::files::os_str_of(bytes)
-        .ok_or_else(|| git_err("the tree has an entry whose name is not UTF-8"))
+    Ok(sorcerer_leyline_platform::files::os_str_of(bytes))
+}
+
+/// The message of an export that stops at a file whose name this system cannot hold:
+/// `path` is the file's path in the tree, after the export directory's own name, and
+/// `why` what the system said. The path is shown lossily where it is not UTF-8, and in
+/// the debug form `{:?}` gives, as the export's other messages show a name, so that no
+/// control character in it reaches a terminal.
+fn name_not_held(path: &[u8], why: &str) -> String {
+    format!(
+        "the file {:?} has a name this system cannot hold ({why})",
+        String::from_utf8_lossy(path)
+    )
 }
 
 /// Writes a new file, never one that exists or a link's target, without the
@@ -774,4 +836,28 @@ fn walk(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::name_not_held;
+
+    #[test]
+    fn a_name_not_held_is_named_escaped_and_lossily() {
+        assert_eq!(
+            name_not_held(b"tree/src/we\nird.py", "the system's reason"),
+            "the file \"tree/src/we\\nird.py\" has a name this system cannot hold \
+             (the system's reason)"
+        );
+        // An escape sequence, a tab, a C1 control and a mark of direction are escaped; a
+        // byte that is not UTF-8 is replaced.
+        assert_eq!(
+            name_not_held(
+                b"tree/a\x1b[31m\t\xc2\x85\xe2\x80\xae\xff.py",
+                "it is not UTF-8"
+            ),
+            "the file \"tree/a\\u{1b}[31m\\t\\u{85}\\u{202e}\u{fffd}.py\" has a name this \
+             system cannot hold (it is not UTF-8)"
+        );
+    }
 }

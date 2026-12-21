@@ -625,3 +625,14 @@ do.
 - `doctor_reports_the_setup_copy_and_the_helpers` (CLI, `tests/deps.rs`): Windows; files
   have no mode, so the setup copy cannot lose its right to run and the part that checks
   `doctor` on such a copy does not run. The parts before and after it run.
+- `a_hostile_file_name_is_escaped_in_human_output_and_exact_in_json` and
+  `diff_escapes_a_hostile_file_name` (CLI, `tests/history.rs`),
+  `a_name_that_could_break_the_page` (CLI, `tests/city.rs`) and `awkward_paths` (CLI,
+  `tests/rules.rs`): Windows; the file system cannot hold the names (a line break, `<`
+  and `>`, a tab), so the half that makes the commit from files on disk does not run.
+  The half that makes the same commit in git's index, and asserts all the same, runs on
+  every system.
+- `an_export_names_a_file_this_system_cannot_hold` (history, `tests/repo.rs`): Linux and
+  macOS; the file system holds a name with a line break, and a name that is not UTF-8 is
+  a path there, so no export stops at such a name. The message itself is checked on every
+  system (`repo::tests::a_name_not_held_is_named_escaped_and_lossily`).
