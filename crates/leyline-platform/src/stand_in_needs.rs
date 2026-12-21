@@ -10,8 +10,38 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The process that started this one, noted when the program starts, so that the program
-/// can ask later whether it still runs.
+/// What the program notes of the process that started it as its very first act, before
+/// anything slow, so that a parent that ends early is not missed.
+pub struct Start {
+    /// The parent's id at start.
+    #[cfg(unix)]
+    id: u32,
+}
+
+impl Start {
+    /// Notes what is cheap to note of the parent, at once.
+    ///
+    /// On Unix it keeps the parent's id (one call that cannot fail). On Windows it notes
+    /// nothing: finding the parent there takes a snapshot of every process, which only
+    /// [`Parent::watch`] takes, and only when a step needs it.
+    pub fn note() -> Start {
+        Start::here()
+    }
+
+    #[cfg(unix)]
+    fn here() -> Start {
+        Start {
+            id: std::os::unix::process::parent_id(),
+        }
+    }
+
+    #[cfg(windows)]
+    fn here() -> Start {
+        Start {}
+    }
+}
+
+/// The process that started this one, made ready to ask whether it still runs.
 pub struct Parent {
     #[cfg(unix)]
     id: u32,
@@ -21,36 +51,34 @@ pub struct Parent {
 }
 
 impl Parent {
-    /// Notes the process that started this one.
+    /// Makes ready to ask whether the process that started this one still runs.
     ///
-    /// On Unix it keeps the parent's id. On Windows it finds the parent's id in a snapshot
-    /// of the system's processes and opens that process with the right to wait on it. A
-    /// process that is not running cannot be opened, so the parent is opened while it runs
-    /// (it has just started this one).
-    pub fn at_start() -> Parent {
-        Parent::here()
+    /// On Unix it keeps the parent's id that `start` noted at the very start. On Windows it
+    /// finds the parent's id in a snapshot of the system's processes and opens that process
+    /// with the right to wait on it; a process that is not running cannot be opened, so this
+    /// is called before the program's first step, while a parent that waits on it runs.
+    pub fn watch(start: Start) -> Parent {
+        Parent::here(start)
     }
 
     #[cfg(unix)]
-    fn here() -> Parent {
-        Parent {
-            id: std::os::unix::process::parent_id(),
-        }
+    fn here(start: Start) -> Parent {
+        Parent { id: start.id }
     }
 
     #[cfg(windows)]
-    fn here() -> Parent {
+    fn here(_start: Start) -> Parent {
         Parent {
             handle: windows::open_parent(),
         }
     }
 
-    /// Whether the process noted by [`Parent::at_start`] still runs.
+    /// Whether the process that started this one still runs.
     ///
-    /// On Unix it compares the parent's id now with the one at start: when a parent ends,
-    /// the system hands its children to another process, so the id changes. On Windows it
-    /// asks, without waiting, whether the opened parent has ended. When the parent could not
-    /// be found or opened at start, the answer there is always that it runs.
+    /// On Unix it compares the parent's id now with the one noted at start: when a parent
+    /// ends, the system hands its children to another process, so the id changes. On Windows
+    /// it asks, without waiting, whether the opened parent has ended. When the parent could
+    /// not be found or opened, the answer there is always that it runs.
     pub fn still_running(&self) -> bool {
         self.runs()
     }
@@ -216,7 +244,7 @@ mod windows {
         let parent = parent_id()?;
         // SAFETY: plain values in, a handle or 0 out.
         let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, parent) };
-        (handle != 0).then_some(Handle(handle))
+        (handle != 0).then(|| Handle(handle))
     }
 
     /// The id of the process that started this one, read from a snapshot of all processes.

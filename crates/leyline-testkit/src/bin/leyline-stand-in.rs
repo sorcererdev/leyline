@@ -73,32 +73,44 @@ enum Flow {
 /// A step's outcome; the error says why the program cannot do it.
 type Done = Result<Flow, String>;
 
-/// What every step may read: the program's arguments, its folder, its parent.
+/// What every step may read: the program's arguments, its folder, its parent (made ready
+/// only when a step watches it).
 struct Ctx {
     args: Vec<OsString>,
     cwd: Option<PathBuf>,
-    parent: needs::Parent,
+    parent: Option<needs::Parent>,
 }
 
 fn main() {
-    let parent = needs::Parent::at_start();
+    // First, before anything slow: what is cheap to note of the parent (its id, on Unix).
+    let start = needs::Start::note();
     let code = match load() {
         Err(why) => broken(&why),
-        Ok(steps) => {
+        Ok((file, steps)) => {
             let ctx = Ctx {
                 args: std::env::args_os().skip(1).collect(),
                 cwd: std::env::current_dir().ok(),
-                parent,
+                parent: watches_parent(&steps).then(|| needs::Parent::watch(start)),
             };
             match run(&steps, &ctx) {
                 Ok(Flow::Next) => 0,
                 Ok(Flow::End(code)) => code,
-                Err(why) => broken(&why),
+                Err(why) => broken(&format!("{}: {why}", file.display())),
             }
         }
     };
     let _ = io::stdout().flush();
     std::process::exit(code);
+}
+
+/// Whether a `wait_for` among `steps`, or among the steps they hold, watches the parent.
+/// The steps of another stand-in that `write_stand_in` writes are that one's, not these.
+fn watches_parent(steps: &[Line]) -> bool {
+    steps.iter().any(|line| match line.name.as_str() {
+        "wait_for" => line.args.get(2).is_some_and(|watch| watch == b"1"),
+        "write_stand_in" => false,
+        _ => watches_parent(&line.body),
+    })
 }
 
 /// Says why on the error output and answers [`BROKEN`].
@@ -107,11 +119,12 @@ fn broken(why: &str) -> i32 {
     BROKEN
 }
 
-/// The steps of the file beside this program.
-fn load() -> Result<Vec<Line>, String> {
+/// The file beside this program and its steps.
+fn load() -> Result<(PathBuf, Vec<Line>), String> {
     let file = steps_file()?;
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    parse(&text).map_err(|why| format!("{}: {why}", file.display()))
+    let steps = parse(&text).map_err(|why| format!("{}: {why}", file.display()))?;
+    Ok((file, steps))
 }
 
 /// The file that says what this program does: beside the path it was started by; else
@@ -729,7 +742,10 @@ fn wait_for(ctx: &Ctx, file: &Path, asks: usize, watch_parent: bool) -> Done {
     };
     let mut asked = 0;
     while !file.exists() {
-        if !folder.is_dir() || (watch_parent && !ctx.parent.still_running()) || asked >= asks {
+        if !folder.is_dir()
+            || (watch_parent && !ctx.parent.as_ref().is_none_or(needs::Parent::still_running))
+            || asked >= asks
+        {
             return Ok(Flow::End(1));
         }
         std::thread::sleep(ASK_EVERY);

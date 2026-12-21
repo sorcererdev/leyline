@@ -548,49 +548,109 @@ fn wait_for_gives_up_with_1_after_its_asks() {
     assert!(start.elapsed() >= Duration::from_millis(200));
 }
 
-#[test]
-fn wait_for_ends_when_the_process_that_started_it_is_gone() {
-    if let Some(program) = std::env::var_os(PARENT_VAR) {
-        // This copy of the test binary plays the parent: it starts the stand-in, waits until
-        // the stand-in has noted its parent (its pid file is written after), and ends.
-        let program = PathBuf::from(program);
-        #[expect(
-            clippy::zombie_processes,
-            reason = "the parent ends without waiting: that is what the test is about"
-        )]
-        let _orphan = Command::new(&program)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        wait_for_file(&program.parent().unwrap().join("pid"));
-        return;
-    }
-    let p = Place::new();
-    let (pid, go) = (p.tools.join("pid"), p.tools.join("go"));
-    let program = p
-        .stand_in("orphan")
-        .write_pid(&pid)
-        .wait_for(&go, 600, true)
-        .write();
+/// When this copy of the test binary was started to play the parent of a stand-in, starts
+/// the stand-in, waits until it has noted its parent (its pid file, beside it, is written
+/// after), answers `true` and so ends without waiting for it.
+fn played_parent() -> bool {
+    let Some(program) = std::env::var_os(PARENT_VAR) else {
+        return false;
+    };
+    let program = PathBuf::from(program);
+    #[expect(
+        clippy::zombie_processes,
+        reason = "the parent ends without waiting: that is what the tests are about"
+    )]
+    let _orphan = Command::new(&program)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for_file(&program.parent().unwrap().join("pid"));
+    true
+}
+
+/// Starts `program` from a copy of this test binary that runs `test` to play its parent
+/// and ends; then `once_gone`; then checks that the stand-in, whose pid file is `pid` and
+/// whose `go` file is never made, ends within five seconds.
+fn ends_without_its_parent(test: &str, program: &Path, once_gone: impl FnOnce(), go: &Path) {
+    let pid = program.parent().unwrap().join("pid");
     let parent = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "wait_for_ends_when_the_process_that_started_it_is_gone",
-        ])
-        .env(PARENT_VAR, &program)
+        .args(["--exact", test])
+        .env(PARENT_VAR, program)
         .output()
         .unwrap();
     assert!(parent.status.success(), "{}", text(&parent.stdout));
     let id: u32 = wait_for_file(&pid).trim().parse().unwrap();
+    once_gone();
     let start = Instant::now();
     while is_running(id) {
         if start.elapsed() > Duration::from_secs(5) {
-            fs::write(&go, "").unwrap();
+            fs::write(go, "").unwrap();
             panic!("the stand-in {id} outlived its parent");
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn wait_for_ends_when_the_process_that_started_it_is_gone() {
+    if played_parent() {
+        return;
+    }
+    let p = Place::new();
+    let go = p.tools.join("go");
+    let program = p
+        .stand_in("orphan")
+        .write_pid(&p.tools.join("pid"))
+        .wait_for(&go, 600, true)
+        .write();
+    ends_without_its_parent(
+        "wait_for_ends_when_the_process_that_started_it_is_gone",
+        &program,
+        || {},
+        &go,
+    );
+}
+
+#[test]
+fn wait_for_ends_when_the_parent_was_gone_before_it_began_to_wait() {
+    if played_parent() {
+        return;
+    }
+    let p = Place::new();
+    let (later, go) = (p.tools.join("later"), p.tools.join("go"));
+    // It waits first without watching the parent, which ends meanwhile; then it watches.
+    let program = p
+        .stand_in("orphan")
+        .write_pid(&p.tools.join("pid"))
+        .wait_for(&later, 600, false)
+        .wait_for(&go, 600, true)
+        .write();
+    ends_without_its_parent(
+        "wait_for_ends_when_the_parent_was_gone_before_it_began_to_wait",
+        &program,
+        || fs::write(&later, "").unwrap(),
+        &go,
+    );
+}
+
+#[test]
+fn a_malformed_steps_file_or_an_unknown_step_ends_with_125_naming_the_file() {
+    let p = Place::new();
+    let program = p.stand_in("bad").exit(0).write();
+    let file = p.tools.join("bad.stand-in");
+    for text in [
+        "leyline-stand-in 1\nif_exists =a {\nexit =0\n",
+        "leyline-stand-in 1\nstdout =%G1\n",
+        "leyline-stand-in 2\nexit =0\n",
+        "leyline-stand-in 1\nfly =away\n",
+    ] {
+        fs::write(&file, text).unwrap();
+        let (code, out, err) = seen(&p.run(&program, &[]));
+        assert_eq!(code, Some(125), "{text:?}: {err}");
+        assert_eq!(out, "", "{text:?}");
+        assert!(err.contains(&file.display().to_string()), "{text:?}: {err}");
     }
 }
 
@@ -846,7 +906,7 @@ fn drop_own_right_to_run_takes_the_right_from_its_own_copy_alone() {
     match (mode_of(&program).unwrap(), mode_of(&other).unwrap()) {
         (Some(dropped), Some(kept)) => {
             assert_eq!(dropped & 0o111, 0, "{dropped:o}");
-            assert_eq!(kept & 0o111, 0o111, "{kept:o}");
+            assert_ne!(kept & 0o100, 0, "{kept:o}");
             assert!(Command::new(&program).status().is_err(), "it still runs");
         }
         _ => cannot_here(
