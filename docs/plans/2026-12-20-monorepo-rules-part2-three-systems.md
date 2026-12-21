@@ -585,3 +585,9 @@ do.
 - `a_program_ended_by_a_signal_says_so_where_the_system_has_signals` (platform,
   `process.rs`): Windows; the system has no signals, so a stopped program ends with an
   exit code and `ended_by_signal` is checked only to be `false`.
+- `end_as_by_a_signal_ends_the_program_as_a_signal_would` (testkit, `tests/stand_in.rs`):
+  Windows; the system has no signals, so the stand-in ends with 1 and that is checked
+  instead.
+- `drop_own_right_to_run_takes_the_right_from_its_own_copy_alone` (testkit,
+  `tests/stand_in.rs`): Windows; files have no mode, so the modes are not checked. The
+  step runs and the stand-in's output is checked.

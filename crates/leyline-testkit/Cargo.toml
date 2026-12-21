@@ -8,5 +8,15 @@ license.workspace = true
 [lints]
 workspace = true
 
+# The stand-in program. `build.rs` compiles it with bare `rustc` for `src/stand_in.rs` to
+# copy; it is declared here too, so that fmt and clippy read it.
+[[bin]]
+name = "leyline-stand-in"
+path = "src/bin/leyline-stand-in.rs"
+test = false
+
 [dependencies]
 tempfile = "3"
+
+[dev-dependencies]
+sorcerer-leyline-platform = { path = "../leyline-platform" }

@@ -1,4 +1,9 @@
-//! Builds small git repositories for tests, isolated from the machine's git configuration.
+//! Builds small git repositories for tests, isolated from the machine's git configuration,
+//! and stand-ins for the programs the engine runs ([`stand_in`]).
+
+pub mod stand_in;
+
+pub use stand_in::{StandIn, helper_program};
 
 use std::cell::Cell;
 use std::io::Write;

@@ -2063,6 +2063,7 @@ dependencies = [
 name = "sorcerer-leyline-testkit"
 version = "0.0.0"
 dependencies = [
+ "sorcerer-leyline-platform",
  "tempfile",
 ]
 
