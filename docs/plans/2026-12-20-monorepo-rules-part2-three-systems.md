@@ -600,3 +600,7 @@ do.
   signal cannot be sent to one process there. Their files are Unix-only until their
   shell stand-ins move; the tests already ask `send_signal` and say so through
   `cannot_here`.
+- `a_hangup_ignored_at_start_stays_ignored_during_a_run` (CLI, `tests/deps.rs`): Windows;
+  a program cannot start with a signal ignored there. Its file is Unix-only until its
+  stand-ins move; the test already asks `ignored_at_start` and says so through
+  `cannot_here`.

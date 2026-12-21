@@ -2775,7 +2775,9 @@ mod a_signal_during_a_run {
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
-    use sorcerer_leyline_platform::testing::{Signal, cannot_here, is_running, send_signal};
+    use sorcerer_leyline_platform::testing::{
+        Signal, cannot_here, ignored_at_start, is_running, send_signal,
+    };
 
     use super::{History, deps_file, edit_with_callers, indexer_env, script};
 
@@ -2809,20 +2811,27 @@ mod a_signal_during_a_run {
     /// The ids the program wrote to `dir/pids`, once it has written them; leyline, `child`,
     /// must still be running then.
     fn ids_once_running(dir: &Path, child: &mut Child) -> Vec<u32> {
-        let file = dir.join("pids");
+        ids_in(dir, "pids", child)
+    }
+
+    /// The ids the program wrote to `dir/<name>`, once it has written them; leyline,
+    /// `child`, must still be running then.
+    fn ids_in(dir: &Path, name: &str, child: &mut Child) -> Vec<u32> {
+        let file = dir.join(name);
         let start = Instant::now();
-        while !file.exists() {
+        loop {
+            // Read again until whole: a file read while it is written may hold no id yet.
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let ids: Option<Vec<u32>> = text.split_whitespace().map(|id| id.parse().ok()).collect();
+            if let Some(ids) = ids.filter(|ids| !ids.is_empty() && text.ends_with('\n')) {
+                return ids;
+            }
             if let Some(status) = child.try_wait().unwrap() {
                 panic!("leyline ended ({status}) before the program began");
             }
             assert!(start.elapsed() < PATIENCE, "the program did not begin");
             std::thread::sleep(PAUSE);
         }
-        std::fs::read_to_string(file)
-            .unwrap()
-            .split_whitespace()
-            .map(|id| id.parse().unwrap())
-            .collect()
     }
 
     /// Whether the process `pid` is gone within [`PATIENCE`].
@@ -2837,11 +2846,15 @@ mod a_signal_during_a_run {
         true
     }
 
-    /// Ends what a failed test leaves running: leyline, then the program and its child,
-    /// which `go` lets end and a terminate signal ends at once.
+    /// Leyline, started, and what a failed test leaves running: when dropped, leyline is
+    /// killed, `dir/go` lets the program end, and, while `armed`, each id the program
+    /// wrote to `dir/<ids>` is sent a terminate signal. A test disarms it once it has seen
+    /// those processes gone: an id may since name another process.
     struct Leftovers<'a> {
-        leyline: &'a mut Child,
+        leyline: Child,
         dir: &'a Path,
+        ids: &'a str,
+        armed: bool,
     }
 
     impl Drop for Leftovers<'_> {
@@ -2849,12 +2862,46 @@ mod a_signal_during_a_run {
             let _ = self.leyline.kill();
             let _ = self.leyline.wait();
             let _ = std::fs::write(self.dir.join("go"), "");
-            let ids = std::fs::read_to_string(self.dir.join("pids")).unwrap_or_default();
+            if !self.armed {
+                return;
+            }
+            let ids = std::fs::read_to_string(self.dir.join(self.ids)).unwrap_or_default();
             for id in ids.split_whitespace().filter_map(|id| id.parse().ok()) {
                 if is_running(id) {
                     let _ = send_signal(id, Signal::Terminate);
                 }
             }
+        }
+    }
+
+    /// Leyline's stdout and stderr, once it has ended.
+    fn output(leyline: &mut Child) -> (String, String) {
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        leyline
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut stdout)
+            .unwrap();
+        leyline
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut stderr)
+            .unwrap();
+        (stdout, stderr)
+    }
+
+    /// How leyline ended, waited for up to [`PATIENCE`].
+    fn ended(leyline: &mut Child) -> std::process::ExitStatus {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = leyline.try_wait().unwrap() {
+                return status;
+            }
+            assert!(start.elapsed() < PATIENCE, "leyline did not end");
+            std::thread::sleep(PAUSE);
         }
     }
 
@@ -2872,12 +2919,13 @@ mod a_signal_during_a_run {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut leyline = command.spawn().unwrap();
-        let ids = ids_once_running(dir, &mut leyline);
-        let leftovers = Leftovers {
-            leyline: &mut leyline,
+        let mut leftovers = Leftovers {
+            leyline: command.spawn().unwrap(),
             dir,
+            ids: "pids",
+            armed: true,
         };
+        let ids = ids_once_running(dir, &mut leftovers.leyline);
         assert_eq!(ids.len(), 2, "{ids:?}");
         assert!(ids.iter().all(|id| is_running(*id)), "{ids:?}");
         if let Err(e) = send_signal(leftovers.leyline.id(), signal) {
@@ -2885,35 +2933,15 @@ mod a_signal_during_a_run {
             cannot_here(test, "a signal cannot be sent to one process");
             return None;
         }
-        let start = Instant::now();
-        let status = loop {
-            if let Some(status) = leftovers.leyline.try_wait().unwrap() {
-                break status;
-            }
-            assert!(start.elapsed() < PATIENCE, "leyline did not end");
-            std::thread::sleep(PAUSE);
-        };
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        let leyline = &mut *leftovers.leyline;
-        leyline
-            .stdout
-            .take()
-            .unwrap()
-            .read_to_string(&mut stdout)
-            .unwrap();
-        leyline
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut stderr)
-            .unwrap();
+        let status = ended(&mut leftovers.leyline);
+        let (stdout, stderr) = output(&mut leftovers.leyline);
         for id in &ids {
             assert!(
                 gone_soon(*id),
                 "{id} still runs after leyline ended ({status}): {stderr}"
             );
         }
+        leftovers.armed = false;
         assert_eq!(status.code(), Some(130), "{status}: {stderr}");
         Some((stdout, stderr))
     }
@@ -2974,6 +3002,56 @@ mod a_signal_during_a_run {
             "a_hangup_during_a_run_stops_the_indexer_and_its_child",
             Signal::Hangup,
         );
+    }
+
+    /// Started with the hangup ignored, as under `nohup`, a command leaves it so: a hangup
+    /// during the run neither ends the command nor stops the indexer, and once the indexer
+    /// is let go the command gives its ordinary answer with the exit code 0.
+    #[test]
+    fn a_hangup_ignored_at_start_stays_ignored_during_a_run() {
+        let test = "a_hangup_ignored_at_start_stays_ignored_during_a_run";
+        let h = edit_with_callers();
+        let program = sorcerer_leyline_testkit::waiting_indexer(h.tools(), &[]);
+        let home = tempfile::tempdir().unwrap();
+        let mut command = diff(&h, &program, home.path());
+        if let Err(e) = ignored_at_start(&mut command, Signal::Hangup) {
+            assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
+            cannot_here(test, "a program cannot start with a signal ignored");
+            return;
+        }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut leftovers = Leftovers {
+            leyline: command.spawn().unwrap(),
+            dir: h.tools(),
+            ids: "pid",
+            armed: true,
+        };
+        let ids = ids_in(h.tools(), "pid", &mut leftovers.leyline);
+        let indexer = ids[0];
+        send_signal(leftovers.leyline.id(), Signal::Hangup).unwrap();
+        // A caught hangup would end the command, and the indexer, within milliseconds.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            assert_eq!(
+                leftovers.leyline.try_wait().unwrap(),
+                None,
+                "leyline ended on the hangup"
+            );
+            std::thread::sleep(PAUSE);
+        }
+        assert!(is_running(indexer), "the indexer was stopped on the hangup");
+        std::fs::write(h.tools().join("go"), "").unwrap();
+        let status = ended(&mut leftovers.leyline);
+        let (stdout, stderr) = output(&mut leftovers.leyline);
+        assert!(gone_soon(indexer), "{stderr}");
+        leftovers.armed = false;
+        assert_eq!(status.code(), Some(0), "{status}: {stderr}");
+        let today = edit_with_callers().run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
+        let out = super::Out { stdout, stderr };
+        assert_eq!(super::parsed(&out), super::parsed(&today), "{}", out.stderr);
     }
 
     /// `setup` interrupted while its installer, a stand-in that starts a child and waits,

@@ -1480,9 +1480,11 @@ mod reach {
     }
 
     /// Two stop signals at once during a run of a stand-in that does not end when the
-    /// command is gone: the second ends the command with 130, and only once the stand-in
-    /// is stopped. The second is a terminate signal, which the command takes as it takes
-    /// an interrupt: two interrupts sent at once may reach it as one.
+    /// command is gone: the stand-in is stopped. The second ends the command with 130,
+    /// once the stand-in is stopped; or, when the first's ordinary shutdown is done before
+    /// the second is handled, the command ends with 0. The second is a terminate signal,
+    /// which the command takes as it takes an interrupt: two interrupts sent at once may
+    /// reach it as one.
     #[test]
     fn a_second_interrupt_at_once_leaves_no_indexer() {
         use sorcerer_leyline_platform::testing::{Signal, cannot_here, is_running, send_signal};
@@ -1501,7 +1503,7 @@ mod reach {
         // The command may have ended before the test sends it: that is no failure.
         let _ = send_signal(w.pid(), Signal::Terminate);
         let (code, stderr) = w.ended("an interrupt and a terminate signal");
-        assert_eq!(code, 130, "{stderr}");
+        assert!(code == 130 || code == 0, "{code}: {stderr}");
         until("the indexer to end", || !is_running(pid));
     }
 

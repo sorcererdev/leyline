@@ -278,17 +278,23 @@ pub fn send_signal(pid: u32, signal: Signal) -> io::Result<()> {
     signal_here(pid, signal)
 }
 
+/// The system's number for `signal`.
+#[cfg(unix)]
+fn signal_number(signal: Signal) -> libc::c_int {
+    match signal {
+        Signal::Interrupt => libc::SIGINT,
+        Signal::Terminate => libc::SIGTERM,
+        Signal::Hangup => libc::SIGHUP,
+    }
+}
+
 #[cfg(unix)]
 fn signal_here(pid: u32, signal: Signal) -> io::Result<()> {
     let pid = libc::pid_t::try_from(pid)
         .ok()
         .filter(|pid| *pid > 0)
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let number = match signal {
-        Signal::Interrupt => libc::SIGINT,
-        Signal::Terminate => libc::SIGTERM,
-        Signal::Hangup => libc::SIGHUP,
-    };
+    let number = signal_number(signal);
     // SAFETY: `kill` takes two plain numbers and touches no memory of ours. The id is
     // positive, so it names one process, never a group or "every process".
     if unsafe { libc::kill(pid, number) } == 0 {
@@ -300,6 +306,44 @@ fn signal_here(pid: u32, signal: Signal) -> io::Result<()> {
 
 #[cfg(windows)]
 fn signal_here(_pid: u32, _signal: Signal) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// Sets `command` up so that the program starts with `signal` ignored, as under `nohup`
+/// (for the hangup) or in the background of a shell script (for the interrupt), for tests
+/// of a program that must leave such a signal as it found it.
+///
+/// On Unix the child sets the signal to "ignore" between its start and the program's own
+/// start, which keeps it so. Windows has no signals to ignore: it answers an `Unsupported`
+/// error and leaves `command` as it was, and the test says it cannot run.
+///
+/// Example: `ignored_at_start(&mut command, Signal::Hangup)` then `command.spawn()` starts
+/// the program as `nohup` would.
+pub fn ignored_at_start(command: &mut std::process::Command, signal: Signal) -> io::Result<()> {
+    ignore_here(command, signal)
+}
+
+#[cfg(unix)]
+fn ignore_here(command: &mut std::process::Command, signal: Signal) -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let number = signal_number(signal);
+    // SAFETY: the hook runs in the child between fork and exec, where only functions safe
+    // in a signal handler may be called. It calls `signal` alone, which is one of them,
+    // takes a plain number and touches no memory of the parent's; a failure is answered
+    // as the system's error and the start fails.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::signal(number, libc::SIG_IGN) == libc::SIG_ERR {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn ignore_here(_command: &mut std::process::Command, _signal: Signal) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 

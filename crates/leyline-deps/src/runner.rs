@@ -250,9 +250,10 @@ const STOPPED_REASON: &str = "it was stopped";
 
 /// Stops the runs of this process, for good: the command is ending. A program the runner
 /// waits for, the indexer above all, is killed with all it started and waited, within
-/// [`POLL`], and one asked for later is not started; such a run is not remembered as a failure, as a run
-/// ended by a signal is not, and its directories are removed as after any run. A wait
-/// for a tree's lock ends.
+/// [`POLL`], and one asked for later is not started. Such a run is not remembered as a
+/// failure, as a run ended by a signal is not, and its directories are removed as after
+/// any run; after [`end_runs`] they are not, as the run's thread waits for the exit
+/// before it removes them. A wait for a tree's lock ends.
 pub fn stop_runs() {
     STOPPED.store(true, Ordering::SeqCst);
 }

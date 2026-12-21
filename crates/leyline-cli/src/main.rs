@@ -988,13 +988,19 @@ pub(crate) const SIGNALLED: i32 = 130;
 /// is stopped with all it started, and the command exits with [`SIGNALLED`] at once,
 /// printing nothing more and doing nothing more of its work. Installed here, once, for all
 /// of them: any of them may run the indexer, its version question or the installer, and
-/// a process takes one handler only. Where it cannot be installed, the signal ends the
-/// command as it always did.
+/// a process takes one handler only.
+///
+/// A signal the command was started with ignored (a hangup under `nohup`, an interrupt in
+/// the background of a script) stays ignored: then no handler is installed at all, and
+/// the signals end the command as they always did. Nor is one installed when the system
+/// refuses it.
 fn on_signal_stop_and_exit(cli: &Cli) {
     if matches!(cli.command, Command::City { watch: Some(_), .. }) {
         return;
     }
-    let _ = ctrlc::set_handler(|| {
+    // `try_set_handler` refuses, and puts back what it changed, when any of the three
+    // signals is not at its default; it is not installed then, nor on any other error.
+    let _ = ctrlc::try_set_handler(|| {
         sorcerer_leyline_deps::end_runs(STOP_PATIENCE);
         std::process::exit(SIGNALLED);
     });
