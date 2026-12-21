@@ -1005,3 +1005,57 @@ fn writing_a_stand_in_again_replaces_what_it_does() {
         .collect();
     assert_eq!(left.len(), 2, "{left:?}");
 }
+
+/// Linux refuses to start a program that any process holds open for writing. A test
+/// process has many threads: while one writes a stand-in, another may be starting a program,
+/// and that child holds a copy of every open file until it replaces itself. Here more
+/// threads than the machine has cores write stand-ins and run them at once, round after
+/// round, while others start programs without pause; every run must answer what its steps
+/// say. It passes or fails by what each run answers, not by how long anything takes.
+#[test]
+fn stand_ins_written_while_other_threads_start_programs_all_run() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const ROUNDS: usize = 12;
+    let p = Place::new();
+    let busy = helper_program(&p.tools);
+    let cores = std::thread::available_parallelism().map_or(4, usize::from);
+    let writers = cores + 2;
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..writers {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let status = Command::new(&busy).stdin(Stdio::null()).status();
+                    assert!(status.unwrap().success());
+                }
+            });
+        }
+        let runs: Vec<_> = (0..writers)
+            .map(|w| {
+                let p = &p;
+                scope.spawn(move || {
+                    for round in 0..ROUNDS {
+                        let said = format!("writer {w} round {round}\n");
+                        let program = p
+                            .stand_in(&format!("w{w}-{round}"))
+                            .stdout(&said)
+                            .exit(3)
+                            .write();
+                        let out = p.run(&program, &[]);
+                        assert_eq!(seen(&out), (Some(3), said, String::new()));
+                    }
+                })
+            })
+            .collect();
+        let mut failed = None;
+        for run in runs {
+            if let Err(e) = run.join() {
+                failed.get_or_insert(e);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        if let Some(e) = failed {
+            std::panic::resume_unwind(e);
+        }
+    });
+}
