@@ -15,7 +15,7 @@ use sorcerer_leyline_deps::{
     config_of, copy_dir, find_in, home, run, setup_of, setup_program,
 };
 use sorcerer_leyline_platform::process::base_environment;
-use sorcerer_leyline_platform::{paths, testing};
+use sorcerer_leyline_platform::{files, paths, testing};
 use sorcerer_leyline_testkit::{StandIn, copy_stand_in, fake_indexer, helper_program};
 
 use common::a_signal_can_end_a_program;
@@ -636,6 +636,143 @@ fn a_slow_program_is_over_budget_and_is_killed() {
     assert_empty(&scratch);
 }
 
+// The indexer as npm installs it: behind the small file npm puts in front of a program on
+// this system (`testing::front_as_npm_writes`), found on `PATH` by its bare name.
+
+/// A folder for the stand-ins and a folder `bin` for `PATH`, made under `holder`.
+fn tools_and_bin(holder: &Path) -> (PathBuf, PathBuf) {
+    let (tools, bin) = (holder.join("tools"), holder.join("bin"));
+    std::fs::create_dir(&tools).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    (tools, bin)
+}
+
+/// Puts npm's front for `target` in `bin` as `scip-python`, and the helper `node` beside it;
+/// the front's path.
+fn behind_npms_front(target: &Path, bin: &Path) -> PathBuf {
+    let front = testing::front_as_npm_writes(target, bin, "scip-python").unwrap();
+    StandIn::new(bin, "node").write();
+    front
+}
+
+/// `find_in` with no variable and `bin` alone on `PATH`.
+fn found_on(bin: &Path) -> Found {
+    let path = std::env::join_paths([bin]).unwrap();
+    find_in(python_config(), None, &|_| None, Some(&path)).expect("the program is found")
+}
+
+#[test]
+fn an_indexer_behind_npms_front_is_found_on_path_asked_its_version_and_gives_an_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tools, bin) = tools_and_bin(dir.path());
+    let target = fake_indexer(&tools, &[("k", b"the index".to_vec())]);
+    let front = behind_npms_front(&target, &bin);
+    let found = found_on(&bin);
+    assert_eq!(found.by, FoundBy::Path);
+    assert_eq!(found.program, front);
+    assert_eq!(found.version, "fake 1.0");
+    let (tree, scratch) = tree_and_scratch(dir.path(), "k");
+    let bytes = run(
+        python_config(),
+        &found,
+        &tree,
+        &scratch,
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert_eq!(bytes, b"the index");
+    assert_eq!(
+        std::fs::read_to_string(tools.join("runs.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    assert_empty(&scratch);
+}
+
+/// Stopped while it waits, the run ends, and nothing it started runs after: not the
+/// front, which is the runner's own child and is waited for before `run` answers, and not
+/// the indexer the front started, whose id it wrote.
+#[test]
+fn a_run_behind_npms_front_stopped_while_it_waits_leaves_nothing_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tools, bin) = tools_and_bin(dir.path());
+    let pid_file = tools.join("pid");
+    // It does not watch the process that started it: only the stop may end it.
+    let target = indexer(&tools, "waits")
+        .write_pid(&pid_file)
+        .wait_for(&tools.join("go"), 600, false)
+        .write();
+    behind_npms_front(&target, &bin);
+    let found = found_on(&bin);
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    let start = Instant::now();
+    let failure = run(
+        python_config(),
+        &found,
+        &tree,
+        &scratch,
+        Duration::from_secs(5),
+    )
+    .unwrap_err();
+    assert!(
+        start.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(
+        matches!(failure.why, Unavailable::OverBudget { .. }),
+        "{:?}",
+        failure.why
+    );
+    let pid = std::fs::read_to_string(&pid_file).expect("the indexer ran and wrote its id");
+    let pid: u32 = pid.trim().parse().unwrap();
+    assert!(!testing::is_running(pid), "the indexer {pid} still runs");
+    assert_empty(&scratch);
+}
+
+/// An argument that cannot be given safely to a command file (a line break would end the
+/// line `cmd.exe` reads) is a failed run that says so, and the program does not start.
+/// Where the front is not a command file, the argument reaches the program as it is.
+#[test]
+fn an_argument_a_command_file_cannot_take_is_a_failed_run_that_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tools, bin) = tools_and_bin(dir.path());
+    let args = tools.join("args.txt");
+    let target = indexer(&tools, "records")
+        .record_arguments(&args)
+        .copy_argument(8, 10)
+        .write();
+    let front = behind_npms_front(&target, &bin);
+    let found = found_on(&bin);
+    let toml = python_deps_toml().replace(r#""repo""#, r#""re\npo""#);
+    let config = DepsConfig::parse(&toml).unwrap();
+    assert!(config.run_args.iter().any(|a| a == "re\npo"), "{toml}");
+    let (tree, scratch) = tree_and_scratch(dir.path(), "unused");
+    let ran = run(&config, &found, &tree, &scratch, Duration::from_secs(30));
+    let command_file = front
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if command_file {
+        let failure = ran.unwrap_err();
+        assert!(failure.engine, "{failure:?}");
+        let Unavailable::Failed { reason, .. } = &failure.why else {
+            panic!("{:?}", failure.why)
+        };
+        assert!(
+            reason.contains("batch file arguments are invalid"),
+            "{reason}"
+        );
+        assert!(!args.exists(), "the program started");
+    } else {
+        assert_eq!(ran.unwrap(), b"[]");
+        let recorded = std::fs::read_to_string(&args).unwrap();
+        assert!(recorded.contains("\nre\npo\n"), "{recorded}");
+    }
+    assert_empty(&scratch);
+}
+
 /// The indexer's real error output on a tree it could not analyse whole, with `{export}`
 /// where the export's directory was.
 fn fatal_error_output() -> PathBuf {
@@ -963,7 +1100,11 @@ fn the_child_sees_only_the_recipes_environment() {
         "{path}"
     );
     assert_eq!(Path::new(path), helpers);
-    assert_eq!(listing, ["node"]);
+    // It holds what the system's way of putting a helper there makes for `node`, alone.
+    let side = dir.path().join("side");
+    std::fs::create_dir(&side).unwrap();
+    let made = files::link_helper(&found.helpers[0].1, &side.join("node")).unwrap();
+    assert_eq!(listing, [made.file_name().unwrap().to_str().unwrap()]);
 }
 
 #[test]

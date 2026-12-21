@@ -31,6 +31,61 @@ fn make_link(target: &Path, link: &Path) -> io::Result<()> {
     }
 }
 
+/// Puts in `dir`, under the name `name`, the small file npm puts in front of a program it
+/// installs, here in front of `target`, and answers that file's path: what a test finds on
+/// `PATH` by the bare name `name`, as a user's indexer installed by npm is found.
+///
+/// On Unix it is a symbolic link `dir/name` to `target`, which is what npm writes into
+/// `node_modules/.bin` there. On Windows it is a command file `dir/name.cmd` that runs
+/// `target` with every argument it was given and ends with the target's exit code. Its
+/// lines are those npm's shim writer (`cmd-shim`) writes for a target that is a program
+/// itself (one with no `#!` line), with the same line ends (`\r\n`), as far as they are
+/// known without its source at hand (none was read for this). Simplified: the target
+/// is named by its full path, where npm names it from the shim's own folder (`%dp0%`), and
+/// the lines npm adds to start a script through `node` are left out. A `%` in the path is
+/// written `%%`, so that `cmd.exe` reads it as itself.
+///
+/// Example: `front_as_npm_writes(&tools.join("program"), &bin, "indexer")` makes
+/// `bin/indexer` on Unix and `bin\indexer.cmd` on Windows.
+pub fn front_as_npm_writes(target: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
+    npm_front(target, dir, name)
+}
+
+#[cfg(unix)]
+fn npm_front(target: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
+    let at = dir.join(name);
+    std::os::unix::fs::symlink(target, &at)?;
+    Ok(at)
+}
+
+#[cfg(windows)]
+fn npm_front(target: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
+    let at = dir.join(format!("{name}.cmd"));
+    std::fs::write(&at, npm_command_file(target))?;
+    Ok(at)
+}
+
+/// The text of the command file npm's `cmd-shim` writes in front of the program `target`,
+/// as [`front_as_npm_writes`] says.
+#[cfg(any(windows, test))]
+fn npm_command_file(target: &Path) -> String {
+    let target = target.display().to_string().replace('%', "%%");
+    [
+        "@ECHO off",
+        "GOTO start",
+        ":find_dp0",
+        "SET dp0=%~dp0",
+        "EXIT /b",
+        ":start",
+        "SETLOCAL",
+        "CALL :find_dp0",
+        &format!("\"{target}\"   %*"),
+    ]
+    .iter()
+    .map(|line| format!("{line}\r\n"))
+    .collect()
+}
+
 /// Says why `test` does not run on this machine, or fails when `LEYLINE_REQUIRE_TOOLS`
 /// is set: what a machine merely lacks (the right to make a link, a tool) must not pass
 /// unseen where it is required. The caller returns after it.
@@ -414,6 +469,53 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn npms_front_is_put_in_the_folder_and_leads_to_the_target() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("target");
+        fs::write(&target, "x").unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let front = front_as_npm_writes(&target, &bin, "indexer").unwrap();
+        assert_eq!(front.parent(), Some(bin.as_path()));
+        assert_eq!(front.file_stem(), Some(std::ffi::OsStr::new("indexer")));
+        if fs::symlink_metadata(&front)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+        {
+            assert_eq!(fs::read_link(&front).unwrap(), target);
+        } else {
+            assert_eq!(
+                fs::read_to_string(&front).unwrap(),
+                npm_command_file(&target)
+            );
+        }
+    }
+
+    #[test]
+    fn npms_command_file_runs_the_target_with_every_argument() {
+        let text = npm_command_file(Path::new(r"C:\a%b\tools\indexer.exe"));
+        let lines: Vec<&str> = text.split_terminator("\r\n").collect();
+        assert_eq!(
+            lines,
+            [
+                "@ECHO off",
+                "GOTO start",
+                ":find_dp0",
+                "SET dp0=%~dp0",
+                "EXIT /b",
+                ":start",
+                "SETLOCAL",
+                "CALL :find_dp0",
+                r#""C:\a%%b\tools\indexer.exe"   %*"#,
+            ]
+        );
+        // Every line ends with `\r\n`, and no `\n` stands alone.
+        assert!(text.ends_with("\r\n"));
+        assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
+    }
 
     #[test]
     fn this_process_is_running_and_an_id_no_process_has_is_not() {

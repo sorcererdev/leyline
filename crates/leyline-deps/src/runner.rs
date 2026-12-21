@@ -2,8 +2,9 @@
 //! (design 8.2).
 //!
 //! The child gets an empty environment plus `PATH`, set to a directory that holds only
-//! links to the helpers the data file names, so it can run nothing else by name: not
-//! an interpreter elsewhere on the machine, and not a program the tree holds; and plus
+//! the helpers the data file names, each put there by [`link_helper`] (a link on Unix, a
+//! command file naming it on Windows), so it can run nothing else by name: not an
+//! interpreter elsewhere on the machine, and not a program the tree holds; and plus
 //! what the system needs for a program to start at all ([`base_environment`]). It runs
 //! in the tree, with arguments from the data file, and writes its index to a path
 //! outside the tree.
@@ -517,9 +518,11 @@ fn version(
 /// language's `skip` expression does not match, its paths from the root given by their
 /// last part ([`reason_line`]), when it has one. After `budget` the program is killed and the result is `OverBudget`. A scratch
 /// directory that is not empty, or cannot be emptied, is `Local`, naming it by its own
-/// name. A failure carries the end of the error output, whether a signal ended the
-/// program, and, when it ended with a failure status, the file the language's pattern
-/// finds in that end ([`RunFailure`]).
+/// name. The program is started as the system starts it: a command file through the
+/// system's command interpreter, which refuses an argument it cannot be given safely (one
+/// that holds a line break), and that refusal is a spawn error. A failure carries the end
+/// of the error output, whether a signal ended the program, and, when it ended with a
+/// failure status, the file the language's pattern finds in that end ([`RunFailure`]).
 // A failure is rare and follows a whole run of the indexer: its size does not matter.
 #[allow(clippy::result_large_err)]
 pub fn run(
@@ -533,11 +536,6 @@ pub fn run(
         indexer: config.indexer.clone(),
         reason,
     };
-    if !cfg!(unix) {
-        return Err(RunFailure::engine(failed(
-            "running an indexer isolated needs a unix system".to_string(),
-        )));
-    }
     let io = |e: io::Error| RunFailure::engine(failed(e.to_string()));
     std::fs::create_dir_all(scratch).map_err(io)?;
     let is_empty = std::fs::read_dir(scratch).map_err(io)?.next().is_none();
@@ -586,7 +584,7 @@ fn run_in(
     let bin = scratch.join("bin");
     std::fs::create_dir(&bin).map_err(io)?;
     for (name, target) in &found.helpers {
-        link(target, &bin.join(name)).map_err(io)?;
+        link_helper(target, &bin.join(name)).map_err(io)?;
     }
     let empty_list = scratch.join("empty-list.json");
     std::fs::write(&empty_list, "[]").map_err(io)?;
@@ -668,21 +666,6 @@ fn substitute(arg: &str, values: &[(&str, &Path)]) -> OsString {
         rest = &rest[c.len_utf8()..];
     }
     out
-}
-
-/// Links the helper `target` at `at`. Where linking a helper is not done, the error is
-/// the one the runner has always given for it; an error of the system's own is as it is.
-fn link(target: &Path, at: &Path) -> io::Result<()> {
-    match link_helper(target, at) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::Unsupported && e.raw_os_error().is_none() => {
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "symbolic links need a unix system",
-            ))
-        }
-        Err(e) => Err(e),
-    }
 }
 
 pub(crate) enum Ended {

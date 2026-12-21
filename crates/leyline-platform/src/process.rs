@@ -135,8 +135,12 @@ pub fn ended_by_signal(status: ExitStatus) -> bool {
 /// What a program needs in its environment to start at all, taken from `env`, for a
 /// program started with an emptied environment.
 ///
-/// On Unix it is nothing. On Windows it is `SystemRoot` when `env` sets it: without it a
-/// program cannot load the system's libraries.
+/// On Unix it is nothing. On Windows it is each of `SystemRoot`, `ComSpec`, `PATHEXT`,
+/// `TEMP` and `TMP` that `env` sets, in that order, under that name: without the system
+/// root a program cannot load the system's libraries; a command file is run by `cmd.exe`,
+/// which looks for a program's bare name with the extensions `PATHEXT` lists and which a
+/// program asks for through `ComSpec`; and a program puts its temporary files in `TEMP` or
+/// `TMP`.
 ///
 /// Example: `command.env_clear().env("PATH", path).envs(base_environment(&|n|
 /// std::env::var_os(n)))`.
@@ -199,13 +203,15 @@ mod group {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, ExitStatus};
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JobObjectBasicAccountingInformation, QueryInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
@@ -301,16 +307,50 @@ mod group {
         Ok(())
     }
 
+    /// How long [`Group::end`] waits for the processes of an ended job to be gone.
+    const GONE_PATIENCE: Duration = Duration::from_secs(5);
+    /// How often it asks.
+    const GONE_POLL: Duration = Duration::from_millis(5);
+
     impl Group {
         /// Ends every process in the job, with the exit code 1, as `Child::kill` does for
-        /// one process. When the job cannot be ended and the program has not been waited
-        /// for, the program alone is killed, so that a wait for it cannot hang.
+        /// one process, then waits until the job holds no process, for [`GONE_PATIENCE`]
+        /// at most: the system ends them after the call returns. When the job cannot be
+        /// ended and the program has not been waited for, the program alone is killed, so
+        /// that a wait for it cannot hang.
         pub(super) fn end(&self, child: &mut Child, waited_for: bool) {
             // SAFETY: the job handle is open while `self` lives; the call takes no pointer.
             let ended = unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) } != 0;
-            if !ended && !waited_for {
-                let _ = child.kill();
+            if !ended {
+                if !waited_for {
+                    let _ = child.kill();
+                }
+                return;
             }
+            let deadline = Instant::now() + GONE_PATIENCE;
+            while self.processes_left().is_some_and(|n| n > 0) && Instant::now() < deadline {
+                std::thread::sleep(GONE_POLL);
+            }
+        }
+
+        /// How many processes of the job have not ended; `None` when the system does not
+        /// say.
+        fn processes_left(&self) -> Option<u32> {
+            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: the job handle is open while `self` lives, with the right to query it
+            // (a job is made with every right); `info` is a writable
+            // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION of the size given, for the call; the
+            // length returned may be null.
+            let asked = unsafe {
+                QueryInformationJobObject(
+                    self.job.as_raw_handle(),
+                    JobObjectBasicAccountingInformation,
+                    std::ptr::from_mut(&mut info).cast(),
+                    size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                )
+            } != 0;
+            asked.then_some(info.ActiveProcesses)
         }
     }
 
@@ -321,9 +361,9 @@ mod group {
     pub(super) fn base_environment(
         env: &dyn Fn(&str) -> Option<OsString>,
     ) -> Vec<(OsString, OsString)> {
-        env("SystemRoot")
-            .map(|root| (OsString::from("SystemRoot"), root))
+        ["SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP"]
             .into_iter()
+            .filter_map(|name| env(name).map(|value| (OsString::from(name), value)))
             .collect()
     }
 }
@@ -529,6 +569,21 @@ mod tests {
         let given = |name: &str| (name == "SystemRoot").then(|| OsString::from(r"C:\Windows"));
         for (name, value) in base_environment(&given) {
             assert_eq!(given(name.to_str().unwrap()), Some(value), "{name:?}");
+        }
+        // Given every variable, it takes each name once, never the search path nor the
+        // user's home: those are the caller's to give or to hold back.
+        let every = |name: &str| Some(OsString::from(format!("value of {name}")));
+        let taken = base_environment(&every);
+        let mut names: Vec<&str> = taken.iter().map(|(n, _)| n.to_str().unwrap()).collect();
+        for (name, value) in &taken {
+            assert_eq!(every(name.to_str().unwrap()).as_ref(), Some(value));
+        }
+        names.sort_unstable();
+        let count = names.len();
+        names.dedup();
+        assert_eq!(names.len(), count, "{names:?}");
+        for held_back in ["PATH", "Path", "HOME", "USERPROFILE"] {
+            assert!(!names.contains(&held_back), "{held_back}");
         }
     }
 }

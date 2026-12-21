@@ -159,12 +159,15 @@ pub fn is_executable(path: &Path) -> bool {
 /// run; `None` otherwise.
 ///
 /// On Unix that is `dir/name`. On Windows a `name` that already ends in one of the
-/// extensions of `PATHEXT` (in any case) and exists is answered as it is; otherwise
-/// `name` with each extension of `PATHEXT` added, in its order, and the first that is a
-/// regular file wins (`.COM;.EXE;.BAT;.CMD` when `PATHEXT` is unset or empty).
+/// extensions of `PATHEXT` (in any case) and exists is the file; otherwise `name` with
+/// each extension of `PATHEXT` added, in its order, and the first that is a regular file
+/// wins (`.COM;.EXE;.BAT;.CMD` when `PATHEXT` is unset or empty). The answer is `dir` as
+/// given, joined with the file's name as the folder holds it (`x.exe` for a file written
+/// so, whatever the case of `PATHEXT` or of `name`); when the folder cannot be listed, or
+/// holds no such name, it is the name as built.
 ///
 /// Example: for a folder holding `x.exe` and `x.cmd`, `program_on(dir, "x")` on Windows
-/// is `dir\x.EXE` under the default `PATHEXT`; on Unix, with an executable `x`, it is
+/// is `dir\x.exe` under the default `PATHEXT`; on Unix, with an executable `x`, it is
 /// `dir/x`.
 pub fn program_on(dir: &Path, name: &str) -> Option<PathBuf> {
     program_on_here(dir, name)
@@ -245,16 +248,32 @@ fn is_program_under(path: &Path, extensions: &[String]) -> bool {
 /// [`program_on`] says.
 #[cfg(any(windows, test))]
 fn program_in(dir: &Path, name: &str, extensions: &[String]) -> Option<PathBuf> {
-    if ends_in_one_of(OsStr::new(name), extensions) {
-        let as_given = dir.join(name);
-        if as_given.is_file() {
-            return Some(as_given);
+    let as_given = ends_in_one_of(OsStr::new(name), extensions).then(|| name.to_string());
+    let file = as_given
+        .into_iter()
+        .chain(extensions.iter().map(|e| format!("{name}{e}")))
+        .find(|file| dir.join(file).is_file())?;
+    Some(as_the_folder_spells(dir, &file))
+}
+
+/// `dir` joined with the entry of `dir` whose name is `file` without regard to case, as
+/// the folder spells it: `file` itself when the folder holds it so, else the first entry
+/// equal to it in any case; `dir` joined with `file` when there is none, or the folder
+/// cannot be listed.
+#[cfg(any(windows, test))]
+fn as_the_folder_spells(dir: &Path, file: &str) -> PathBuf {
+    let folded = file.to_lowercase();
+    let mut other_case = None;
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let held = entry.file_name();
+        if held == OsStr::new(file) {
+            return dir.join(file);
+        }
+        if other_case.is_none() && held.to_str().is_some_and(|h| h.to_lowercase() == folded) {
+            other_case = Some(held);
         }
     }
-    extensions
-        .iter()
-        .map(|e| dir.join(format!("{name}{e}")))
-        .find(|candidate| candidate.is_file())
+    dir.join(other_case.as_deref().unwrap_or(OsStr::new(file)))
 }
 
 /// `bytes` as a name the system can give a file, or `None` when it cannot.
@@ -278,14 +297,22 @@ fn os_str_of_here(bytes: &[u8]) -> Option<&OsStr> {
     std::str::from_utf8(bytes).ok().map(OsStr::new)
 }
 
-/// Puts at `at` a way to run the helper program `target` by the name `at` gives; the
-/// path made.
+/// Puts at `at` a way to run the helper program `target` by the name `at` gives, and
+/// answers the path of what it made. `target` is named as given: give an absolute path.
+/// It fails when anything is at that path already.
 ///
-/// On Unix `at` is made a symbolic link to `target`, and `at` is answered. On Windows
-/// this is not done yet: it answers an error of kind `Unsupported`.
+/// On Unix `at` is made a symbolic link to `target`, and `at` is answered. On Windows an
+/// ordinary user may not make a symbolic link, and a hard link cannot reach another drive,
+/// so it always writes a command file `at.cmd` (the name `at` with `.cmd` added), which
+/// runs `target` by its full path with every argument it was given and ends with its exit
+/// code; `at.cmd` is answered. A program that looks for the helper's bare name with the
+/// extensions of `PATHEXT`, as `cmd.exe` and [`program_on`] do, finds it there. The file
+/// is read by `cmd.exe` in the console's code page, so a `target` whose path is not ASCII
+/// is refused with an error of kind `InvalidInput` that says so.
 ///
 /// Example: `link_helper(Path::new("/usr/bin/node"), &bin.join("node"))` is
-/// `Ok(bin/node)` on Unix.
+/// `Ok(bin/node)` on Unix; `link_helper(Path::new(r"C:\node\node.exe"), &bin.join("node"))`
+/// is `Ok(bin\node.cmd)` on Windows.
 pub fn link_helper(target: &Path, at: &Path) -> io::Result<PathBuf> {
     link_helper_here(target, at)
 }
@@ -297,11 +324,39 @@ fn link_helper_here(target: &Path, at: &Path) -> io::Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn link_helper_here(_target: &Path, _at: &Path) -> io::Result<PathBuf> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "linking a helper is not done on this system yet",
-    ))
+fn link_helper_here(target: &Path, at: &Path) -> io::Result<PathBuf> {
+    use std::io::Write;
+    let text = helper_command_file(target)?;
+    let mut name = at.as_os_str().to_owned();
+    name.push(".cmd");
+    let made = PathBuf::from(name);
+    create_new_plain(&made)?.write_all(text.as_bytes())?;
+    Ok(made)
+}
+
+/// The text of the command file [`link_helper`] writes on Windows for `target`: one line,
+/// `@"<target>" %*`, ended by `\r\n`, each `%` of the path written `%%` so that `cmd.exe`
+/// reads it as itself. An error of kind `InvalidInput` when the path is not ASCII, or holds
+/// what no path of Windows holds and the line could not keep (`"`, a line break).
+#[cfg(any(windows, test))]
+fn helper_command_file(target: &Path) -> io::Result<String> {
+    let refused = |why: &str| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "a command file cannot name the helper {}: {why}",
+                target.display()
+            ),
+        )
+    };
+    let path = target
+        .to_str()
+        .filter(|p| p.is_ascii())
+        .ok_or_else(|| refused("its path is not ASCII"))?;
+    if path.contains(['"', '\r', '\n']) {
+        return Err(refused("its path holds a quote or a line break"));
+    }
+    Ok(format!("@\"{}\" %*\r\n", path.replace('%', "%%")))
 }
 
 #[cfg(test)]
@@ -405,7 +460,16 @@ mod tests {
         assert!(!is_executable(&dir.path().join("x")));
         let found = program_on(dir.path(), "x").expect("x.exe or x.cmd");
         assert!(is_executable(&found), "{}", found.display());
-        assert_eq!(found.file_stem(), Some(OsStr::new("x")));
+        // Named as the folder holds it, whatever the case of `PATHEXT`.
+        assert!(
+            found == dir.path().join("x.exe") || found == dir.path().join("x.cmd"),
+            "{}",
+            found.display()
+        );
+        assert_eq!(
+            program_on(dir.path(), "X.CMD"),
+            Some(dir.path().join("x.cmd"))
+        );
         assert_eq!(program_on(dir.path(), "z"), None);
     }
 
@@ -455,17 +519,78 @@ mod tests {
     }
 
     #[test]
-    fn a_helper_is_linked_where_links_can_be_made() {
+    fn a_helper_is_put_where_its_bare_name_finds_it() {
         let dir = tempfile::TempDir::new().unwrap();
-        let real = dir.path().join("helper");
+        let real = dir
+            .path()
+            .join(format!("helper{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&real, "x").unwrap();
-        let at = dir.path().join("bin-helper");
-        match link_helper(&real, &at) {
-            Ok(made) => {
-                assert_eq!(made, at);
-                assert_eq!(std::fs::read_to_string(&made).unwrap(), "x");
-            }
-            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}"),
+        crate::testing::set_mode(&real, 0o755).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let made = link_helper(&real, &bin.join("node")).unwrap();
+        assert_eq!(made.parent(), Some(bin.as_path()));
+        assert_eq!(program_on(&bin, "node"), Some(made.clone()));
+        if std::fs::symlink_metadata(&made)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+        {
+            assert_eq!(std::fs::read_link(&made).unwrap(), real);
+        } else {
+            assert_eq!(
+                std::fs::read_to_string(&made).unwrap(),
+                helper_command_file(&real).unwrap()
+            );
         }
+        // Nothing already there is replaced.
+        assert!(link_helper(&real, &bin.join("node")).is_err());
+    }
+
+    #[test]
+    fn a_helpers_command_file_runs_it_by_its_full_path_with_every_argument() {
+        assert_eq!(
+            helper_command_file(Path::new(r"C:\Program Files\nodejs\node.exe")).unwrap(),
+            "@\"C:\\Program Files\\nodejs\\node.exe\" %*\r\n"
+        );
+        // `cmd.exe` reads `%%` as `%`.
+        assert_eq!(
+            helper_command_file(Path::new(r"D:\a%b%\node.exe")).unwrap(),
+            "@\"D:\\a%%b%%\\node.exe\" %*\r\n"
+        );
+        for refused in [r"C:\données\node.exe", "C:\\a\"b\\node.exe", "C:\\a\nb"] {
+            let e = helper_command_file(Path::new(refused)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{refused}: {e}");
+            assert!(
+                e.to_string()
+                    .starts_with("a command file cannot name the helper"),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_found_is_named_as_its_folder_spells_it() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("indexer.exe"), "").unwrap();
+        // The folder's spelling, with the folder as given; the name as built when the
+        // folder holds no such name or cannot be listed.
+        assert_eq!(
+            as_the_folder_spells(dir.path(), "indexer.EXE"),
+            dir.path().join("indexer.exe")
+        );
+        assert_eq!(
+            as_the_folder_spells(dir.path(), "indexer.exe"),
+            dir.path().join("indexer.exe")
+        );
+        assert_eq!(
+            as_the_folder_spells(dir.path(), "node.EXE"),
+            dir.path().join("node.EXE")
+        );
+        let missing = dir.path().join("missing");
+        assert_eq!(
+            as_the_folder_spells(&missing, "x.EXE"),
+            missing.join("x.EXE")
+        );
     }
 }
