@@ -3,7 +3,7 @@
 
 pub mod stand_in;
 
-pub use stand_in::{StandIn, helper_program};
+pub use stand_in::{StandIn, copy_stand_in, helper_program};
 
 use std::cell::Cell;
 use std::io::Write;

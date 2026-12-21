@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use sorcerer_leyline_platform::paths::canonical;
 use sorcerer_leyline_platform::process::ended_by_signal;
 use sorcerer_leyline_platform::testing::{cannot_here, is_running, link_to, mode_of, not_run};
-use sorcerer_leyline_testkit::{StandIn, helper_program};
+use sorcerer_leyline_testkit::stand_in::PLACE_A_COPY;
+use sorcerer_leyline_testkit::{StandIn, copy_stand_in, helper_program};
 use tempfile::TempDir;
 
 /// The variable that makes a copy of this test binary play the parent of a stand-in.
@@ -970,7 +971,7 @@ fn a_copy_of_a_stand_in_in_another_folder_does_what_the_one_copied_does() {
     let bin = p.tools.join("bin");
     fs::create_dir(&bin).unwrap();
     let copy = bin.join(format!("scip-python{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(&program, &copy).unwrap();
+    copy_stand_in(&program, &copy);
     assert_eq!(
         seen(&p.run(&copy, &["--version"])),
         (Some(0), "fake 1.0\n".to_string(), String::new())
@@ -1004,6 +1005,31 @@ fn writing_a_stand_in_again_replaces_what_it_does() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(left.len(), 2, "{left:?}");
+}
+
+#[test]
+fn a_stand_in_given_the_word_that_places_a_copy_later_still_runs_its_steps() {
+    let p = Place::new();
+    let file = p.tools.join("args");
+    let program = p.stand_in("r").record_arguments(&file).exit(4).write();
+    let out = p.run(&program, &["x", PLACE_A_COPY, "y", "z"]);
+    assert_eq!(seen(&out), (Some(4), String::new(), String::new()));
+    let recorded = fs::read_to_string(&file).unwrap();
+    assert_eq!(recorded, format!("x\n{PLACE_A_COPY}\ny\nz\n"));
+}
+
+#[test]
+fn a_copy_that_cannot_be_placed_fails_with_the_programs_message() {
+    let p = Place::new();
+    let program = p.stand_in("first").write();
+    let nowhere = p.tools.join("missing").join("copy");
+    let failed = std::panic::catch_unwind(|| copy_stand_in(&program, &nowhere)).unwrap_err();
+    let said = failed.downcast_ref::<String>().unwrap();
+    assert!(
+        said.contains("leyline-stand-in: cannot place a copy at"),
+        "{said}"
+    );
+    assert!(!nowhere.exists());
 }
 
 /// Linux refuses to start a program that any process holds open for writing. A test

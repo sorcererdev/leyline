@@ -81,9 +81,17 @@ struct Ctx {
     parent: Option<needs::Parent>,
 }
 
+/// The first argument that makes the program place a copy of itself instead of running
+/// steps (see [`place_mode`]). No engine or test passes it by chance: it begins with a
+/// control character.
+const PLACE_A_COPY: &str = "\u{1}leyline-stand-in: place a copy";
+
 fn main() {
     // First, before anything slow: what is cheap to note of the parent (its id, on Unix).
     let start = needs::Start::note();
+    if let Some(code) = place_mode() {
+        std::process::exit(code);
+    }
     let code = match load() {
         Err(why) => broken(&why),
         Ok((file, steps)) => {
@@ -103,6 +111,35 @@ fn main() {
     std::process::exit(code);
 }
 
+/// Started as `program PLACE_A_COPY <to> <steps>`, the program puts at `to` a copy of
+/// itself whose trailer names `steps`, and answers the code to end with: 0, or 2 with a
+/// message when it cannot. Any other start answers `None` and runs its steps.
+///
+/// The testkit makes every runnable copy this way, never in its own process: a process
+/// with many threads that holds a new program open for writing hands that open file to any
+/// child another thread starts meanwhile, and Linux refuses to start a program that any
+/// process holds open for writing. This program has one thread and starts nothing while it
+/// writes, so once it has ended no one holds the copy open.
+fn place_mode() -> Option<i32> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let [word, to, steps] = args.as_slice() else {
+        return (args.first().is_some_and(|w| w == PLACE_A_COPY)).then(|| {
+            broken_with(
+                2,
+                "a copy is placed with two paths: where, and its steps file",
+            )
+        });
+    };
+    if word != PLACE_A_COPY {
+        return None;
+    }
+    let to = Path::new(to);
+    Some(match place_copy(to, Path::new(steps)) {
+        Ok(()) => 0,
+        Err(e) => broken_with(2, &format!("cannot place a copy at {}: {e}", to.display())),
+    })
+}
+
 /// Whether a `wait_for` among `steps`, or among the steps they hold, watches the parent.
 /// The steps of another stand-in that `write_stand_in` writes are that one's, not these.
 fn watches_parent(steps: &[Line]) -> bool {
@@ -115,8 +152,13 @@ fn watches_parent(steps: &[Line]) -> bool {
 
 /// Says why on the error output and answers [`BROKEN`].
 fn broken(why: &str) -> i32 {
+    broken_with(BROKEN, why)
+}
+
+/// Says why on the error output and answers `code`.
+fn broken_with(code: i32, why: &str) -> i32 {
     let _ = io::stderr().write_all(format!("leyline-stand-in: {why}\n").as_bytes());
-    BROKEN
+    code
 }
 
 /// The file beside this program and its steps.

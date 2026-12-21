@@ -4,7 +4,8 @@
 //! A [`StandIn`] is a list of steps. [`StandIn::write`] puts a copy of the stand-in program
 //! (`src/bin/leyline-stand-in.rs`, which the build script compiles) at `dir/name`, with the
 //! system's extension for a program, and beside it the file that says what that copy does.
-//! A copy that a test puts elsewhere still reads that file: each copy ends with its path.
+//! A copy that a test puts elsewhere with [`copy_stand_in`] still reads that file: each copy
+//! ends with its path.
 //! The copy runs its steps in order: a step lets the next one run or ends the program with
 //! a code, and when every step has run it ends with 0. When it cannot do what its file says
 //! (no file beside it, a step that cannot be done), it says so on its error output and ends
@@ -14,7 +15,6 @@
 //! folder it runs in and that folder's parent. Relative paths are read from that folder.
 //! Paths are text.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -24,10 +24,11 @@ const PROGRAM: &str = env!("LEYLINE_STAND_IN");
 const HEADER: &str = "leyline-stand-in 1";
 /// What follows a stand-in's name in the name of its file.
 const STEPS_SUFFIX: &str = ".stand-in";
-/// The mark that ends the trailer of a copy; the program reads the same.
-const MARK: &[u8] = b"LEYLINE-STAND-IN-FILE";
-/// How many digits give the length of the path in a trailer.
-const DIGITS: usize = 8;
+/// The first argument with which the stand-in program places a copy of itself instead of
+/// running steps; the program reads the same. A test passes it only to check that a stand-in
+/// started with it in a later place still runs its steps.
+#[doc(hidden)]
+pub const PLACE_A_COPY: &str = "\u{1}leyline-stand-in: place a copy";
 
 /// A stand-in program being described, step by step; see the module's comment.
 pub struct StandIn {
@@ -61,15 +62,7 @@ impl StandIn {
             .join(format!("{}{}", self.name, std::env::consts::EXE_SUFFIX));
         let steps = self.dir.join(format!("{}{STEPS_SUFFIX}", self.name));
         place(&steps, |part| std::fs::write(part, self.text()));
-        let trailer = trailer(&steps);
-        place(&program, |part| {
-            // A copy keeps the program's rights, the right to run included.
-            std::fs::copy(PROGRAM, part)?;
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(part)?
-                .write_all(&trailer)
-        });
+        place_program(&program, &steps);
         program
     }
 
@@ -347,13 +340,48 @@ fn line(name: &str, args: &[&[u8]]) -> String {
     text
 }
 
-/// What a copy carries after the program's own bytes, so that a copy a test puts elsewhere
-/// still finds its file: the absolute path of `steps`, that path's length in [`DIGITS`]
-/// digits, and [`MARK`].
-fn trailer(steps: &Path) -> Vec<u8> {
+/// Puts at `to` a copy of the stand-in at `from`, which does what that one does (it reads
+/// the file beside `from`, also when that file is written again), and answers `to`. A test
+/// that needs a stand-in under another name or in another folder copies it with this, never
+/// with `std::fs::copy`: see [`place_program`].
+pub fn copy_stand_in(from: &Path, to: &Path) -> PathBuf {
+    let name = from
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_else(|| panic!("a stand-in's name is text: {}", from.display()));
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let stem = match name.len().checked_sub(suffix.len()) {
+        Some(at) if !suffix.is_empty() && name[at..].eq_ignore_ascii_case(suffix) => &name[..at],
+        _ => name,
+    };
+    place_program(to, &from.with_file_name(format!("{stem}{STEPS_SUFFIX}")));
+    to.to_path_buf()
+}
+
+/// Has the built stand-in program put at `at` a copy of itself whose file is `steps`.
+///
+/// The test process never opens a program file for writing. It has many threads: a child
+/// that another thread starts while a file is open for writing holds that file open until
+/// it replaces itself, and Linux refuses to start a program that any process holds open for
+/// writing ("Text file busy"). The program does the copy in a process of its own, with one
+/// thread that starts nothing, and has ended before the copy is run. It is started from
+/// the path the build gave it, which no one writes, and it writes only `at` (through a new
+/// file renamed into place), so nothing that runs is written into.
+fn place_program(at: &Path, steps: &Path) {
     let steps = std::path::absolute(steps).expect("an absolute path for a stand-in's file");
-    let text = path(&steps);
-    [text, format!("{:0DIGITS$}", text.len()).as_bytes(), MARK].concat()
+    let placed = std::process::Command::new(PROGRAM)
+        .arg(PLACE_A_COPY)
+        .arg(at)
+        .arg(&steps)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("start the stand-in program {PROGRAM}: {e}"));
+    assert!(
+        placed.status.success(),
+        "put a stand-in at {}: {}",
+        at.display(),
+        String::from_utf8_lossy(&placed.stderr).trim_end()
+    );
 }
 
 /// Writes `path` through `write` into a new file beside it, then renames that over `path`.
