@@ -554,11 +554,14 @@ fn files_under(dir: &Path) -> Vec<(String, String)> {
             if path.is_dir() {
                 pending.push(path);
             } else {
+                // A relative name is written with `/`, on every system.
                 let name = path
                     .strip_prefix(dir)
                     .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
                 out.push((name, std::fs::read_to_string(&path).unwrap()));
             }
         }

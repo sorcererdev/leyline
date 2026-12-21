@@ -505,8 +505,13 @@ fn the_arguments_and_working_directory_are_the_recipes() {
         assert!(path.starts_with(&scratch), "{path:?}");
     }
     assert_ne!(lines[7], lines[9]);
-    // The working directory is the tree's root.
-    assert_eq!(Path::new(&lines[10]), paths::canonical(&tree).unwrap());
+    // The working directory is the tree's root: the child reports it as it was given, which
+    // may spell a folder by another name of it (a short name), so both are read through
+    // `paths::canonical`.
+    assert_eq!(
+        paths::canonical(Path::new(&lines[10])).unwrap(),
+        paths::canonical(&tree).unwrap()
+    );
 }
 
 #[test]

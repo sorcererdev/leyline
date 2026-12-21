@@ -11,11 +11,12 @@
 //! never stored. The table of names ([`places_at`]) is kept beside what the index says,
 //! under the same key and a hash of what else it was derived from.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::time::Duration;
 
 use rayon::prelude::*;
@@ -471,10 +472,10 @@ fn why_run_failed(
         return why;
     };
     let path = within(&named.path, spellings);
-    let (files, outside) = if exported.contains(path) {
-        (vec![path.to_string()], false)
+    let (files, outside) = if exported.contains(&*path) {
+        (vec![path.into_owned()], false)
     } else {
-        (vec![outside_name(path)], true)
+        (vec![outside_name(&path)], true)
     };
     Unavailable::CannotAnalyse {
         indexer: config.indexer.clone(),
@@ -957,6 +958,7 @@ fn indexed(
             return Ok(Err(Failure { why, remember }));
         };
         let path = within(&named.path, &spellings);
+        let path = &*path;
         // The files the data file writes are never among those exported: `check_write`
         // refuses a path the export globs could produce.
         let why = if !exported.contains(path) {
@@ -1038,11 +1040,19 @@ fn positions_read(
 }
 
 /// How a name outside the export is shown: an absolute one by its last part only, as it
-/// may be a path of this machine, without control characters.
+/// may be a path of this machine, without control characters. A name is read as a path of
+/// the system the engine runs on: it is absolute when it starts with a separator or the
+/// system takes it for absolute, and its parts are split at each separator
+/// ([`is_separator`]: `/` alone on Unix, `/` and `\` on Windows).
 fn outside_name(path: &str) -> String {
-    let shown = match path.strip_prefix('/') {
-        Some(rest) => rest.trim_end_matches('/').rsplit('/').next().unwrap_or(""),
-        None => path,
+    let absolute = path.starts_with(is_separator) || Path::new(path).is_absolute();
+    let shown = if absolute {
+        path.trim_end_matches(is_separator)
+            .rsplit(is_separator)
+            .next()
+            .unwrap_or("")
+    } else {
+        path
     };
     shown
         .chars()
@@ -1168,19 +1178,36 @@ fn edit_export(
 }
 
 /// `name` from the root of the export when it starts with one of `spellings` of the
-/// export's directory and a `/`; `.` when it is that directory; else `name` itself.
-fn within<'n>(name: &'n str, spellings: &[String]) -> &'n str {
+/// export's directory and a separator, with each separator written `/`, as a name in the
+/// export is; `.` when it is that directory; else `name` itself. A name is read as a path
+/// of the system the engine runs on: a separator is what [`is_separator`] says (`/` alone
+/// on Unix, `/` and `\` on Windows).
+fn within<'n>(name: &'n str, spellings: &[String]) -> Cow<'n, str> {
     for spelling in spellings {
         if let Some(rest) = name.strip_prefix(spelling.as_str()) {
             if rest.is_empty() {
-                return ".";
+                return Cow::Borrowed(".");
             }
-            if let Some(rest) = rest.strip_prefix('/') {
-                return rest;
+            if let Some(rest) = rest.strip_prefix(is_separator) {
+                return with_slashes(rest);
             }
         }
     }
-    name
+    Cow::Borrowed(name)
+}
+
+/// `name` with each separator that is not `/` written `/`; `name` itself when it has none,
+/// which is always so on Unix.
+fn with_slashes(name: &str) -> Cow<'_, str> {
+    if name.contains(|c| c != '/' && is_separator(c)) {
+        Cow::Owned(
+            name.chars()
+                .map(|c| if is_separator(c) { '/' } else { c })
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(name)
+    }
 }
 
 /// Writes the files the data file lists into the export, each with exactly its text: the
@@ -1449,6 +1476,45 @@ mod tests {
             path: path.to_string(),
             why: why.to_string(),
         }
+    }
+
+    /// An absolute path of this system, for a test of how a named path is read.
+    fn export_dir() -> PathBuf {
+        std::env::temp_dir().join("deps").join("export-ab")
+    }
+
+    /// A name spelled with this system's separator, under the export, is that file of the
+    /// export, written with `/`; one under no spelling is itself.
+    #[test]
+    fn a_name_under_the_export_spelled_with_the_systems_separator_is_its_file() {
+        let export = export_dir();
+        let spellings = [export.to_str().unwrap().to_string()];
+        let named = export.join("sub").join("c.py");
+        assert_eq!(within(named.to_str().unwrap(), &spellings), "sub/c.py");
+        let sep = std::path::MAIN_SEPARATOR;
+        let named = format!("{}{sep}sub{sep}c.py", export.display());
+        assert_eq!(within(&named, &spellings), "sub/c.py");
+        assert_eq!(within(export.to_str().unwrap(), &spellings), ".");
+        // `/` is a separator on every system.
+        let named = format!("{}/a.py", export.display());
+        assert_eq!(within(&named, &spellings), "a.py");
+        // Not under it: a name that only begins with its spelling, or another path.
+        let named = format!("{}x{sep}a.py", export.display());
+        assert_eq!(within(&named, &spellings), named);
+        assert_eq!(within("a.py", &spellings), "a.py");
+    }
+
+    /// A name outside the export is shown by its last part when it is absolute, spelled
+    /// with this system's separator or with `/`; a relative one is shown as it is.
+    #[test]
+    fn an_absolute_name_outside_the_export_is_shown_by_its_last_part() {
+        let named = export_dir().join("scratch").join("x.py");
+        assert_eq!(outside_name(named.to_str().unwrap()), "x.py");
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(outside_name(&format!("{sep}etc{sep}passwd{sep}")), "passwd");
+        assert_eq!(outside_name("/etc/passwd"), "passwd");
+        assert_eq!(outside_name("/"), "");
+        assert_eq!(outside_name("sub/x.py"), "sub/x.py");
     }
 
     /// A file recorded by request and given again among those HEAD's run left out is

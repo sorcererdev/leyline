@@ -12,7 +12,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -785,9 +785,10 @@ pub(crate) fn reason_line(line: &str) -> String {
 
 /// `text` with each path that starts at the root replaced by its last part, so that no
 /// reason holds a path of the machine (indexer-failures design, 6.8). Such a path is a run
-/// of characters other than white space that starts with `/`, possibly after one opening
-/// quote or bracket, and holds a second `/`: all up to its last `/` is taken out, so
-/// `(/opt/x/a.ts:1:2)` gives `(a.ts:1:2)` and `'/a/b/x.py'` gives `'x.py'`.
+/// of characters other than white space that starts at the root ([`after_root`]), possibly
+/// after one opening quote or bracket, and holds a separator after its root: all up to its
+/// last separator is taken out, so `(/opt/x/a.ts:1:2)` gives `(a.ts:1:2)` and
+/// `'/a/b/x.py'` gives `'x.py'` (and on Windows `'C:\a\x.py'` gives `'x.py'`).
 fn without_root_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -806,15 +807,30 @@ fn without_root_paths(text: &str) -> String {
             .filter(|c| matches!(c, '\'' | '"' | '`' | '(' | '[' | '{' | '<'))
             .map_or(0, char::len_utf8);
         let (opening, path) = word.split_at(open);
-        match path.strip_prefix('/').and_then(|p| p.rfind('/')) {
-            Some(last) => {
+        match after_root(path).and_then(|rest| Some(&rest[rest.rfind(is_separator)? + 1..])) {
+            Some(last_part) => {
                 out.push_str(opening);
-                out.push_str(&path[1 + last + 1..]);
+                out.push_str(last_part);
             }
             None => out.push_str(word),
         }
     }
     out
+}
+
+/// What follows the root of `path` when it starts at the root, read as a path of the
+/// system the engine runs on: after its first character when that is a separator
+/// ([`is_separator`]: `/` alone on Unix, `/` and `\` on Windows); after its first separator
+/// when the system takes it for absolute otherwise (on Windows, a drive's `C:\`); else
+/// none. On Unix only the first case can hold.
+fn after_root(path: &str) -> Option<&str> {
+    if let Some(rest) = path.strip_prefix(is_separator) {
+        return Some(rest);
+    }
+    if Path::new(path).is_absolute() {
+        return path.find(is_separator).map(|at| &path[at + 1..]);
+    }
+    None
 }
 
 /// Removes everything in `dir`, following no link.
@@ -854,5 +870,35 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A path of this system that starts at the root, spelled with its own separator, is
+    /// given by its last part; a relative one, or one with no part after its root, is
+    /// left.
+    #[test]
+    fn a_path_from_the_root_spelled_with_the_systems_separator_is_given_by_its_last_part() {
+        let root = std::env::temp_dir().join("opt").join("x");
+        let path = root.join("a.ts").display().to_string();
+        assert_eq!(
+            without_root_paths(&format!("at ({path}:1:2)")),
+            "at (a.ts:1:2)"
+        );
+        assert_eq!(without_root_paths(&format!("'{path}' gone")), "'a.ts' gone");
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(
+            without_root_paths(&format!("see {sep}usr{sep}lib{sep}y.so now")),
+            "see y.so now"
+        );
+        assert_eq!(
+            without_root_paths(&format!("one {sep}root")),
+            format!("one {sep}root")
+        );
+        let relative = format!("a{sep}b{sep}c is relative");
+        assert_eq!(without_root_paths(&relative), relative);
     }
 }
