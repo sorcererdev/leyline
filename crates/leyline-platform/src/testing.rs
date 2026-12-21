@@ -280,6 +280,36 @@ fn process_listed(pid: u32) -> bool {
         .is_some_and(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
 }
 
+/// A standard output for a child that cannot be written, for tests of a program that must
+/// say so: every write to it fails, and not as a closed pipe does (a closed pipe is a
+/// quiet end for many programs). `None` where the system offers no such output.
+///
+/// On Unix it is a datagram socket with no peer: a write fails with "destination address
+/// required" or "not connected". (A file opened for reading would fail with `EBADF`,
+/// which the standard library's output takes for no output at all and ignores.) On
+/// Windows it is this program's own file opened for reading only: a write fails with
+/// "access is denied".
+///
+/// Example: `Command::new(program).stdout(unwritable_stdout().unwrap())` runs `program`
+/// with an output it cannot write.
+pub fn unwritable_stdout() -> Option<std::process::Stdio> {
+    unwritable_here()
+}
+
+#[cfg(unix)]
+fn unwritable_here() -> Option<std::process::Stdio> {
+    let socket = std::os::unix::net::UnixDatagram::unbound().ok()?;
+    Some(std::process::Stdio::from(std::os::fd::OwnedFd::from(
+        socket,
+    )))
+}
+
+#[cfg(windows)]
+fn unwritable_here() -> Option<std::process::Stdio> {
+    let file = std::fs::File::open(std::env::current_exe().ok()?).ok()?;
+    Some(std::process::Stdio::from(file))
+}
+
 /// A signal a test sends to a program, as a terminal or the system would.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
@@ -504,6 +534,45 @@ mod tests {
                 "the file system keeps no folder name that is not UTF-8",
             ),
         }
+    }
+
+    /// This test binary run again to run one quiet test alone, its output `stdout`.
+    fn this_binary_printing_to(stdout: std::process::Stdio) -> std::process::Output {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "testing::tests::cannot_here_only_prints",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(stdout)
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_program_cannot_write_to_the_unwritable_stdout() {
+        let Some(stdout) = unwritable_stdout() else {
+            cannot_here(
+                "a_program_cannot_write_to_the_unwritable_stdout",
+                "the system offers no output that cannot be written",
+            );
+            return;
+        };
+        // The harness prints that it runs one test: with an output it can write, it ends
+        // with 0.
+        let fine = this_binary_printing_to(std::process::Stdio::null());
+        assert!(
+            fine.status.success(),
+            "{}",
+            String::from_utf8_lossy(&fine.stderr)
+        );
+        // With this one its first write fails, and it ends with an error that is not a
+        // closed pipe's.
+        let failed = this_binary_printing_to(stdout);
+        let err = String::from_utf8_lossy(&failed.stderr);
+        assert!(!failed.status.success(), "{err}");
+        assert!(!err.contains("BrokenPipe"), "{err}");
     }
 
     #[test]
