@@ -21,6 +21,16 @@ pub struct TestRepo {
     commits: Cell<u32>,
 }
 
+/// Where a test's file is made before it is committed ([`TestRepo::put`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    /// A file in the working tree, committed with `git add -A`, as a user's file is.
+    OnDisk,
+    /// A blob put in git's index alone, with no file on disk: so a commit may carry a
+    /// name this file system cannot hold, as one made on another system may.
+    InIndex,
+}
+
 /// One commit of a history written by [`TestRepo::import`]: its parents, as positions
 /// of earlier commits in the same call, and every file of its tree as (path, contents).
 /// No parent makes a root commit; two or more make a merge, the first being the first
@@ -100,6 +110,78 @@ impl TestRepo {
         }
         self.git(&["mv", from, to]);
         self
+    }
+
+    /// Puts `contents` at `rel` for the next [`TestRepo::commit_made`]: `OnDisk` writes
+    /// the file as [`TestRepo::write`] does; `InIndex` writes a blob and adds it to the
+    /// index at `rel`, as an ordinary file, with nothing on disk.
+    pub fn put(&self, made: Made, rel: &str, contents: impl AsRef<[u8]>) -> &Self {
+        match made {
+            Made::OnDisk => self.write(rel, contents),
+            Made::InIndex => {
+                let blob = self.blob(contents.as_ref());
+                self.git(&[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("100644,{blob},{rel}"),
+                ]);
+                self
+            }
+        }
+    }
+
+    /// Moves `from` to `to` for the next [`TestRepo::commit_made`]: `OnDisk` as
+    /// [`TestRepo::mv`] does; `InIndex` in the index alone, the blob at `from` taken to
+    /// `to` as an ordinary file.
+    pub fn put_moved(&self, made: Made, from: &str, to: &str) -> &Self {
+        match made {
+            Made::OnDisk => self.mv(from, to),
+            Made::InIndex => {
+                let blob = self.git(&["rev-parse", &format!(":{from}")]);
+                self.git(&[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("100644,{blob},{to}"),
+                ]);
+                self.git(&["update-index", "--force-remove", "--", from]);
+                self
+            }
+        }
+    }
+
+    /// Commits what [`TestRepo::put`] put: `OnDisk` with [`TestRepo::commit`], `InIndex`
+    /// with [`TestRepo::commit_index`]. The same files give the same commit either way.
+    pub fn commit_made(&self, made: Made, message: &str) -> String {
+        match made {
+            Made::OnDisk => self.commit(message),
+            Made::InIndex => self.commit_index(message),
+        }
+    }
+
+    /// Writes `contents` as a blob of the repository, with no file on disk; returns its id.
+    fn blob(&self, contents: &[u8]) -> String {
+        let mut child = self
+            .command(&["hash-object", "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run git hash-object");
+        child
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(contents)
+            .expect("write the blob to git");
+        let out = child.wait_with_output().expect("wait for git hash-object");
+        assert!(
+            out.status.success(),
+            "git hash-object failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
     /// Creates a branch at HEAD and switches to it.
@@ -378,6 +460,14 @@ impl TestRepo {
                 "core.symlinks=true",
                 "-c",
                 "protocol.file.allow=always",
+            ])
+            // A commit built in the index may carry a name this file system cannot
+            // hold, as one made on another system may: git must not refuse it.
+            .args([
+                "-c",
+                "core.protectNTFS=false",
+                "-c",
+                "core.protectHFS=false",
             ])
             .args(args);
         cmd

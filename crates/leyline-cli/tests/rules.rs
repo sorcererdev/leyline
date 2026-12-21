@@ -736,35 +736,38 @@ fn file_becomes_directory() {
 fn awkward_paths() {
     let first = "my dir/café.py";
     let second = "my dir/caf\té.py";
-    let mut h = History::new();
-    h.write(first, func("f", 1));
-    h.write("other.py", func("g", 2));
-    h.commit("create");
-    h.r.mv(first, second);
-    h.commit("rename to a name with a tab");
-    assert_eq!(
-        h.events(second, "HEAD"),
-        vec![
-            format!("c0 created {first}"),
-            format!("c1 moved {second} from {first}")
-        ]
-    );
-    let f = format!("{second}:f");
-    assert_eq!(
-        h.events(&f, "HEAD"),
-        vec![
-            format!("c0 created {first}:f"),
-            format!("c1 moved_with_parent {f} from {first}:f"),
-        ]
-    );
-    let id = lineage_id(&h.c[0], first, "f").short();
-    let (c0, c1) = (&h.c[0][..7], &h.c[1][..7]);
-    assert_eq!(
-        h.run(&["lineage", &f, "--all"]).stdout,
-        format!(
-            "lineage {id}  my dir/caf\\té.py:f\n\
-             2026-01-01  {c0}  created as my dir/café.py:f\n\
-             2026-01-01  {c1}  moved with its container to my dir/caf\\té.py:f\n"
-        )
-    );
+    for made in common::ways_to_make("awkward_paths", &[first, second, "other.py"]) {
+        eprintln!("the commits made {made:?}");
+        let mut h = History::new();
+        h.r.put(made, first, func("f", 1));
+        h.r.put(made, "other.py", func("g", 2));
+        h.record(h.r.commit_made(made, "create"));
+        h.r.put_moved(made, first, second);
+        h.record(h.r.commit_made(made, "rename to a name with a tab"));
+        assert_eq!(
+            h.events(second, "HEAD"),
+            vec![
+                format!("c0 created {first}"),
+                format!("c1 moved {second} from {first}")
+            ]
+        );
+        let f = format!("{second}:f");
+        assert_eq!(
+            h.events(&f, "HEAD"),
+            vec![
+                format!("c0 created {first}:f"),
+                format!("c1 moved_with_parent {f} from {first}:f"),
+            ]
+        );
+        let id = lineage_id(&h.c[0], first, "f").short();
+        let (c0, c1) = (&h.c[0][..7], &h.c[1][..7]);
+        assert_eq!(
+            h.run(&["lineage", &f, "--all"]).stdout,
+            format!(
+                "lineage {id}  my dir/caf\\té.py:f\n\
+                 2026-01-01  {c0}  created as my dir/café.py:f\n\
+                 2026-01-01  {c1}  moved with its container to my dir/caf\\té.py:f\n"
+            )
+        );
+    }
 }

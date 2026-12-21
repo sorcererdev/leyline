@@ -6,11 +6,34 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use sorcerer_leyline_platform::testing;
 use sorcerer_leyline_store::{LineageId, LineageStore, Oid, SqliteStore};
-use sorcerer_leyline_testkit::{TestRepo, helper_program};
+use sorcerer_leyline_testkit::{Made, TestRepo, helper_program};
 
 use super::diff_json::{checked_guess, mark_guesses};
 use super::run::{Out, run_in, run_in_env};
+
+/// The ways `test` makes a commit that holds `paths`: in git's index, on every system;
+/// then from files on disk, where the file system holds every name of every path. Where
+/// it does not, says so through `cannot_here`: the on-disk half of `test` does not run.
+pub fn ways_to_make(test: &str, paths: &[&str]) -> Vec<Made> {
+    let dir = tempfile::tempdir().unwrap();
+    let held = paths.iter().all(|path| {
+        path.split('/')
+            .all(|name| testing::can_hold_name(dir.path(), name))
+    });
+    if held {
+        vec![Made::InIndex, Made::OnDisk]
+    } else {
+        testing::cannot_here(
+            test,
+            &format!(
+                "the file system cannot hold a name of {paths:?}, so the commit is made in git's index alone"
+            ),
+        );
+        vec![Made::InIndex]
+    }
+}
 
 pub fn lineage_id(commit: &str, path: &str, name: &str) -> LineageId {
     LineageId::derive(&Oid::from_hex(commit).unwrap(), path, name)

@@ -344,42 +344,46 @@ fn a_path_that_matches_nothing() {
 
 #[test]
 fn a_name_that_could_break_the_page() {
-    let mut h = History::new();
-    let generic = |n: u32| {
-        format!(
-            "pub struct Holder<T> {{\n    pub inner: T,\n}}\n\nimpl<T: Clone> Holder<T> {{\n    pub fn get(&self) -> T {{\n        let copy = self.inner.clone();\n        let _ = {n};\n        copy\n    }}\n}}\n"
-        )
-    };
-    h.write("src/g.rs", generic(1))
-        .write("a</script>.py", PY_EDIT);
-    h.commit("one");
-    h.write("src/g.rs", generic(2))
-        .write("a</script>.py", PY_EDIT_2);
-    h.commit("two");
-    let (a, b) = (&h.c[0], &h.c[1]);
-    let city = city_json(&h, &[a, b]);
-    let addresses: Vec<&str> = city["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["address"].as_str().unwrap())
-        .collect();
-    assert!(
-        addresses.iter().any(|a| a.contains('<') && a.contains('>')),
-        "{addresses:?}"
-    );
-    assert!(
-        addresses.iter().any(|a| a.contains("</script>")),
-        "{addresses:?}"
-    );
-    h.run(&["city", a, b]);
-    let dir = h.store().parent().unwrap().join("city");
-    let page = std::fs::read_to_string(dir.join("city.html")).unwrap();
-    assert_eq!(read_back(&page), city);
-    assert_eq!(
-        page.matches("</script>").count(),
-        page.matches("<script").count()
-    );
+    let paths = ["src/g.rs", "a</script>.py"];
+    for made in common::ways_to_make("a_name_that_could_break_the_page", &paths) {
+        eprintln!("the commits made {made:?}");
+        let mut h = History::new();
+        let generic = |n: u32| {
+            format!(
+                "pub struct Holder<T> {{\n    pub inner: T,\n}}\n\nimpl<T: Clone> Holder<T> {{\n    pub fn get(&self) -> T {{\n        let copy = self.inner.clone();\n        let _ = {n};\n        copy\n    }}\n}}\n"
+            )
+        };
+        h.r.put(made, "src/g.rs", generic(1))
+            .put(made, "a</script>.py", PY_EDIT);
+        h.record(h.r.commit_made(made, "one"));
+        h.r.put(made, "src/g.rs", generic(2))
+            .put(made, "a</script>.py", PY_EDIT_2);
+        h.record(h.r.commit_made(made, "two"));
+        let (a, b) = (&h.c[0], &h.c[1]);
+        let city = city_json(&h, &[a, b]);
+        let addresses: Vec<&str> = city["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["address"].as_str().unwrap())
+            .collect();
+        assert!(
+            addresses.iter().any(|a| a.contains('<') && a.contains('>')),
+            "{addresses:?}"
+        );
+        assert!(
+            addresses.iter().any(|a| a.contains("</script>")),
+            "{addresses:?}"
+        );
+        h.run(&["city", a, b]);
+        let dir = h.store().parent().unwrap().join("city");
+        let page = std::fs::read_to_string(dir.join("city.html")).unwrap();
+        assert_eq!(read_back(&page), city);
+        assert_eq!(
+            page.matches("</script>").count(),
+            page.matches("<script").count()
+        );
+    }
 }
 
 #[test]

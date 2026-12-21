@@ -839,16 +839,20 @@ fn a_commit_with_a_malformed_author_line_is_indexed_and_dated() {
 
 #[test]
 fn a_hostile_file_name_is_escaped_in_human_output_and_exact_in_json() {
-    let r = TestRepo::new();
-    r.write("we\nird.py", "def f():\n    return 1\n");
-    r.commit("odd name");
-    let out = run(&r, &["lineage", "f"]).stdout;
-    assert_eq!(out.lines().count(), 2, "{out}");
-    assert!(out.contains("  we\\nird.py:f\n"), "{out}");
-    assert!(out.contains("created as we\\nird.py:f\n"), "{out}");
-    let v: Value = serde_json::from_str(&run(&r, &["lineage", "f", "--json"]).stdout).unwrap();
-    assert_eq!(v["address"], "we\nird.py:f");
-    assert_eq!(v["events"][0]["address"], "we\nird.py:f");
+    let test = "a_hostile_file_name_is_escaped_in_human_output_and_exact_in_json";
+    for made in common::ways_to_make(test, &["we\nird.py"]) {
+        eprintln!("the commit made {made:?}");
+        let r = TestRepo::new();
+        r.put(made, "we\nird.py", "def f():\n    return 1\n");
+        r.commit_made(made, "odd name");
+        let out = run(&r, &["lineage", "f"]).stdout;
+        assert_eq!(out.lines().count(), 2, "{out}");
+        assert!(out.contains("  we\\nird.py:f\n"), "{out}");
+        assert!(out.contains("created as we\\nird.py:f\n"), "{out}");
+        let v: Value = serde_json::from_str(&run(&r, &["lineage", "f", "--json"]).stdout).unwrap();
+        assert_eq!(v["address"], "we\nird.py:f");
+        assert_eq!(v["events"][0]["address"], "we\nird.py:f");
+    }
 }
 
 #[test]
@@ -1159,13 +1163,16 @@ fn diff_with_an_unknown_revision_exits_1() {
 
 #[test]
 fn diff_escapes_a_hostile_file_name() {
-    let r = TestRepo::new();
-    r.write("we\nird.py", "def f():\n    return 1\n");
-    let c1 = r.commit("odd name");
-    r.write("we\nird.py", "def f():\n    return 2\n");
-    r.commit("edit");
-    let out = run(&r, &["diff", &c1, "--no-deps"]).stdout;
-    assert!(out.contains("\n  we\\nird.py:f  body changed\n"), "{out}");
+    for made in common::ways_to_make("diff_escapes_a_hostile_file_name", &["we\nird.py"]) {
+        eprintln!("the commits made {made:?}");
+        let r = TestRepo::new();
+        r.put(made, "we\nird.py", "def f():\n    return 1\n");
+        let c1 = r.commit_made(made, "odd name");
+        r.put(made, "we\nird.py", "def f():\n    return 2\n");
+        r.commit_made(made, "edit");
+        let out = run(&r, &["diff", &c1, "--no-deps"]).stdout;
+        assert!(out.contains("\n  we\\nird.py:f  body changed\n"), "{out}");
+    }
 }
 
 #[test]
