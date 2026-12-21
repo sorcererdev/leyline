@@ -471,9 +471,9 @@ impl Repo {
     /// nothing is written through a link. A file written, or a directory above it, whose
     /// name is empty, `.`, `..` or `.git` (in any case), or contains `/`, `\` or a zero
     /// byte, fails with `Error::Git`; an entry that is not written is not looked at. One
-    /// whose name this system cannot hold (a control character on Windows, or a name
-    /// that is not UTF-8 there), and so cannot be written, fails with `Error::Export`
-    /// naming the file, escaped.
+    /// whose name this system cannot hold (a name too long for the file system, on any
+    /// system; a control character on Windows, or a name that is not UTF-8 there), and
+    /// so cannot be written, fails with `Error::Export` naming the file, escaped.
     ///
     /// Before a file is written its size is taken from its header: the file that would
     /// take the export past `limits` is not written, and the export fails with

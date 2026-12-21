@@ -18,6 +18,13 @@ use super::run::{Out, run_in, run_in_env};
 /// it does not, says so through `cannot_here`: the on-disk half of `test` does not run.
 pub fn ways_to_make(test: &str, paths: &[&str]) -> Vec<Made> {
     let dir = tempfile::tempdir().unwrap();
+    // So that only a refusal of these names, and not a folder that takes no file at all,
+    // makes the on-disk half return early.
+    assert!(
+        testing::can_hold_name(dir.path(), "plain.py"),
+        "the temporary folder {} takes no file at all, not even plain.py",
+        dir.path().display()
+    );
     let held = paths.iter().all(|path| {
         path.split('/')
             .all(|name| testing::can_hold_name(dir.path(), name))
