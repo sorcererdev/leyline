@@ -1203,9 +1203,19 @@ fn home_from_the_variable() {
         home(&vars(&[("LEYLINE_HOME", odd.as_os_str())])),
         Some(odd.clone())
     );
-    // Empty is unset: the user's cache folder is taken instead.
-    let env = with_home(&root.join("h"), &[("LEYLINE_HOME", OsStr::new(""))]);
+    // Empty is unset.
+    let env = vars(&[("LEYLINE_HOME", OsStr::new(""))]);
+    assert_eq!(home(&env), None);
+    // With the user's home given: what the home gives, as if the variable were unset.
+    let h = root.join("h");
+    let env = with_home(&h, &[("LEYLINE_HOME", OsStr::new(""))]);
     assert_eq!(home(&env), cache_home(&env));
+    assert_eq!(home(&env), home(&with_home(&h, &[])));
+    // Where the home variables alone give a cache folder (not on a system that reads it
+    // from another variable), that answer is not `None`.
+    if sorcerer_leyline_platform::dirs::user_cache_dir(&env).is_some() {
+        assert_ne!(home(&env), None);
+    }
 }
 
 /// Variables holding `pairs` and those that make `home` the user's home folder.

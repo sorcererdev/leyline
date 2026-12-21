@@ -461,12 +461,13 @@ fn the_export_and_scratch_are_siblings_and_are_removed() {
     assert!(matches!(result, Ok(Ok(_))), "{result:?}");
     let seen = std::fs::read_to_string(&seen).unwrap();
     let args = std::fs::read_to_string(&args).unwrap();
-    let after_output = args
-        .lines()
-        .skip_while(|a| *a != "--output")
-        .nth(1)
-        .map(str::to_string);
-    let lines: Vec<&str> = seen.lines().chain(after_output.as_deref()).collect();
+    // Every value that follows an `--output`, as the script it stands for wrote them.
+    let given: Vec<&str> = args.lines().collect();
+    let outputs = given
+        .windows(2)
+        .filter(|pair| pair[0] == "--output")
+        .map(|pair| pair[1]);
+    let lines: Vec<&str> = seen.lines().chain(outputs).collect();
     let [ran_in, output] = lines[..] else {
         panic!("seen: {seen:?}, arguments: {args:?}")
     };
@@ -922,7 +923,10 @@ fn a_cached_entry_that_does_not_decode_names_the_dependency_file() {
     assert!(message.ends_with(reason.as_str()), "{message}");
     assert!(message.contains("store.deps.db"), "{message}");
     // By its name: no path reaches the reason.
-    assert!(!message.contains('/'), "{message}");
+    assert!(
+        !message.contains('/') && !message.contains(MAIN_SEPARATOR),
+        "{message}"
+    );
     assert_eq!(s.runs(), 0);
 }
 
@@ -1330,7 +1334,9 @@ fn a_name_outside_the_export_is_a_failure() {
         assert_eq!(s.runs(), runs, "{named}");
         let reason = expected.reason();
         assert!(
-            !reason.split(' ').any(|word| word.starts_with('/')),
+            !reason
+                .split(' ')
+                .any(|word| word.starts_with(MAIN_SEPARATOR) || Path::new(word).is_absolute()),
             "{named}: {reason}"
         );
         let remembered = s.open().failure(&s.key(&commit)).unwrap().unwrap();
@@ -1338,8 +1344,8 @@ fn a_name_outside_the_export_is_a_failure() {
         for dir in s.dir_spellings() {
             assert!(!held(&dir), "{named}: {dir}");
         }
-        for path in ["/etc", "/scratch-"] {
-            assert!(!held(path), "{named}: {path}");
+        for path in ["/etc".to_string(), format!("{MAIN_SEPARATOR}scratch-")] {
+            assert!(!held(&path), "{named}: {path}");
         }
         assert!(!s.is_stored(&commit), "{named}");
         s.assert_no_directory();
@@ -1526,9 +1532,17 @@ fn the_error_output_is_kept_beside_the_dependency_file() {
     let deps = s.run(&fails_on(&s, "bad.py"), &commit).unwrap();
     assert_eq!(deps.not_covered, [not_covered("bad.py")]);
     let kept = std::fs::read_to_string(&errors).unwrap();
-    assert!(kept.starts_with("currentFilepath: '/"), "{kept}");
+    // The stand-in names the file by its absolute path, with the system's separator.
+    let named = kept
+        .strip_prefix("currentFilepath: '")
+        .and_then(|rest| rest.split_once("',"))
+        .map(|(path, _)| path);
     assert!(
-        kept.ends_with("/bad.py',\n  error: Error: boom\n"),
+        named.is_some_and(|path| Path::new(path).is_absolute()),
+        "{kept}"
+    );
+    assert!(
+        kept.ends_with(&format!("{MAIN_SEPARATOR}bad.py',\n  error: Error: boom\n")),
         "{kept}"
     );
 }
