@@ -384,23 +384,24 @@ impl TestRepo {
     }
 }
 
-/// Writes an executable script that stands in for an indexer and returns its path. Asked
-/// for its version (any argument is `--version`) it prints `fake 1.0`. Run in a tree,
-/// it appends a line to `DIR/runs.log` and copies `DIR/<key>.scip` to the path after
-/// `--output`, where `<key>` is the first line of the tree's file `.fake-index.pyi`,
-/// trimmed; but when the tree's file `.fake-index-when.pyi` has a line `PATH KEY` and the
-/// tree holds the file `PATH`, `<key>` is the `KEY` of the first such line, so that what
-/// the index says can depend on whether a file was exported. Run in an edited tree (one
-/// the engine exports into a directory whose name has `export-edited-` in it, the tree
-/// of a commit with edits laid over it) it gives instead the index named by the first
-/// line of the tree's file `.fake-index-edited.pyi`, when the tree has that file
-/// ([`EDITED_INDEX_FILE`]); a commit's own run, in a directory named `export-<tree>`,
-/// never reads it, and nothing is added to the tree for the real indexer to see.
-/// `indexes` are written as those `<key>.scip` files. The script runs only programs by absolute path: the child's
-/// `PATH` holds only the indexer's helpers.
-#[cfg(unix)]
+/// Writes a stand-in for an indexer and returns its path. Asked for its version (any
+/// argument is `--version`) it prints `fake 1.0`. Run in a tree, it appends a line to
+/// `DIR/runs.log` and copies `DIR/<key>.scip` to the path after `--output`, where `<key>`
+/// is the first line of the tree's file `.fake-index.pyi`, trimmed; but when the tree's
+/// file `.fake-index-when.pyi` has a line `PATH KEY` and the tree holds the file `PATH`,
+/// `<key>` is the `KEY` of the first such line, so that what the index says can depend on
+/// whether a file was exported. Run in an edited tree (one the engine exports into a
+/// directory whose name has `export-edited-` in it, the tree of a commit with edits laid
+/// over it) it gives instead the index named by the first line of the tree's file
+/// `.fake-index-edited.pyi`, when the tree has that file ([`EDITED_INDEX_FILE`]); a
+/// commit's own run, in a directory named `export-<tree>`, never reads it, and nothing is
+/// added to the tree for the real indexer to see. `indexes` are written as those
+/// `<key>.scip` files. The stand-in starts no other program, so the child's `PATH`, which
+/// holds only the indexer's helpers, is all it needs.
 pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
-    stand_in(dir, "fake-indexer", indexes, "copy_index \"$@\"")
+    indexer(dir, "fake-indexer", indexes)
+        .copy_index(dir)
+        .write()
 }
 
 /// Writes, beside [`fake_indexer`], a stand-in at `DIR/waiting-indexer` that behaves as
@@ -409,25 +410,12 @@ pub fn fake_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathB
 /// lasts until the test lets it end. So that a test that fails leaves nothing running,
 /// it gives up and fails instead when `DIR` is gone, when the process that started it
 /// is gone, or after 600 asks (30 seconds).
-#[cfg(unix)]
 pub fn waiting_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
-    let shown = dir.to_str().expect("a UTF-8 directory");
-    stand_in(
-        dir,
-        "waiting-indexer",
-        indexes,
-        &format!(
-            "echo $$ > '{shown}/pid.part'\n\
-             /bin/mv '{shown}/pid.part' '{shown}/pid'\n\
-             asks=0\n\
-             while [ ! -e '{shown}/go' ]; do\n\
-             \x20 if [ ! -d '{shown}' ] || ! kill -0 \"$PPID\" 2>/dev/null || [ \"$asks\" -ge 600 ]; then exit 1; fi\n\
-             \x20 /bin/sleep 0.05\n\
-             \x20 asks=$((asks + 1))\n\
-             done\n\
-             copy_index \"$@\""
-        ),
-    )
+    indexer(dir, "waiting-indexer", indexes)
+        .write_pid(&dir.join("pid"))
+        .wait_for(&dir.join("go"), 600, true)
+        .copy_index(dir)
+        .write()
 }
 
 /// The file of a tree that names the index the stand-ins give when run on an edited tree.
@@ -442,84 +430,32 @@ pub const PICKY_WHY: &str = "Error: Debug Failure. False expression.";
 /// the indexer names a file it could not analyse: `currentFilepath: '<its absolute
 /// path>',`, then `  error: ` and [`PICKY_WHY`], on its error output. Taking each file
 /// it names out of the tree, the engine is named each listed file in turn, in order.
-#[cfg(unix)]
 pub fn picky_indexer(dir: &Path, indexes: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
-    stand_in(
-        dir,
-        "picky-indexer",
-        indexes,
-        &format!(
-            "if [ -f .fake-fails.pyi ]; then\n\
-             \x20 while read -r f; do\n\
-             \x20   if [ -n \"$f\" ] && [ -e \"$f\" ]; then\n\
-             \x20     echo \"  currentFilepath: '$PWD/$f',\" >&2\n\
-             \x20     echo '  error: {PICKY_WHY}' >&2\n\
-             \x20     exit 1\n\
-             \x20   fi\n\
-             \x20 done < .fake-fails.pyi\n\
-             fi\n\
-             copy_index \"$@\""
-        ),
-    )
+    indexer(dir, "picky-indexer", indexes)
+        .fail_if_listed(Path::new(".fake-fails.pyi"), PICKY_WHY)
+        .copy_index(dir)
+        .write()
 }
 
 /// Writes, beside [`fake_indexer`], a stand-in at `DIR/failing-indexer` that answers its
 /// version as the fake does and, run in a tree, appends a line to `DIR/runs.log`, writes
 /// `last_line` as the last line of its error output and fails.
-#[cfg(unix)]
 pub fn failing_indexer(dir: &Path, last_line: &str) -> std::path::PathBuf {
-    assert!(!last_line.contains('\''), "{last_line} holds a quote");
-    stand_in(
-        dir,
-        "failing-indexer",
-        &[],
-        &format!("echo 'starting' >&2\necho '{last_line}' >&2\nexit 1"),
-    )
+    indexer(dir, "failing-indexer", &[])
+        .stderr("starting\n")
+        .stderr(&format!("{last_line}\n"))
+        .exit(1)
+        .write()
 }
 
-/// Writes the stand-in `DIR/name` and returns its path: it says `fake 1.0` when asked
-/// its version; run in a tree, it appends a line to `DIR/runs.log`, then runs `body`, in
-/// which `copy_index "$@"` copies the index the tree's `.fake-index.pyi` (or
-/// `.fake-index-when.pyi`) names, as [`fake_indexer`] says. `indexes` are written as the
-/// `<key>.scip` files.
-#[cfg(unix)]
-fn stand_in(dir: &Path, name: &str, indexes: &[(&str, Vec<u8>)], body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let shown = dir.to_str().expect("a UTF-8 directory");
-    assert!(!shown.contains('\''), "{shown} holds a quote");
+/// The start of the stand-in `DIR/name`: it says `fake 1.0` when asked its version; run in
+/// a tree, it appends a line to `DIR/runs.log`. `indexes` are written as the `<key>.scip`
+/// files that [`StandIn::copy_index`] copies from.
+fn indexer(dir: &Path, name: &str, indexes: &[(&str, Vec<u8>)]) -> StandIn {
     for (key, bytes) in indexes {
         std::fs::write(dir.join(format!("{key}.scip")), bytes).expect("write an index");
     }
-    let script = format!(
-        "#!/bin/sh\n\
-         for a in \"$@\"; do\n\
-         \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
-         done\n\
-         echo run >> '{shown}/runs.log'\n\
-         copy_index() {{\n\
-         \x20 out=\n\
-         \x20 prev=\n\
-         \x20 for a in \"$@\"; do\n\
-         \x20   if [ \"$prev\" = --output ]; then out=$a; fi\n\
-         \x20   prev=$a\n\
-         \x20 done\n\
-         \x20 read -r key < .fake-index.pyi\n\
-         \x20 if [ -f .fake-index-when.pyi ]; then\n\
-         \x20   while read -r path other; do\n\
-         \x20     if [ -n \"$other\" ] && [ -e \"$path\" ]; then key=$other; break; fi\n\
-         \x20   done < .fake-index-when.pyi\n\
-         \x20 fi\n\
-         \x20 case \"$PWD\" in\n\
-         \x20   */export-edited-*)\n\
-         \x20     if [ -f {EDITED_INDEX_FILE} ]; then read -r key < {EDITED_INDEX_FILE}; fi;;\n\
-         \x20 esac\n\
-         \x20 exec /bin/cp \"{shown}/$key.scip\" \"$out\"\n\
-         }}\n\
-         {body}\n"
-    );
-    let path = dir.join(name);
-    std::fs::write(&path, script).expect("write a stand-in indexer");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("make a stand-in indexer executable");
-    path
+    let mut stand_in = StandIn::new(dir, name);
+    stand_in.version("fake 1.0").log(&dir.join("runs.log"));
+    stand_in
 }
