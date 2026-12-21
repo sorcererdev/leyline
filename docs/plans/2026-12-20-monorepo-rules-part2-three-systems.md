@@ -597,13 +597,12 @@ do.
   `a_hangup_during_a_run_stops_the_indexer_and_its_child` and
   `an_interrupt_during_setup_stops_the_installer_and_its_child` (CLI, `tests/deps.rs`),
   and `a_second_interrupt_at_once_leaves_no_indexer` (CLI, `tests/live.rs`): Windows; a
-  signal cannot be sent to one process there. Their files are Unix-only until their
-  shell stand-ins move; the tests already ask `send_signal` and say so through
-  `cannot_here`.
+  signal cannot be sent to one process there. The tests ask `send_signal` and say so
+  through `cannot_here`. `tests/deps.rs` runs on every system since its stand-ins moved
+  (Task 8); `tests/live.rs` is Unix-only until its own move.
 - `a_hangup_ignored_at_start_stays_ignored_during_a_run` (CLI, `tests/deps.rs`): Windows;
-  a program cannot start with a signal ignored there. Its file is Unix-only until its
-  stand-ins move; the test already asks `ignored_at_start` and says so through
-  `cannot_here`.
+  a program cannot start with a signal ignored there. The test asks `ignored_at_start`
+  and says so through `cannot_here`.
 - `a_run_ended_by_a_signal_says_so` (deps, `tests/runner.rs`): Windows; the system has
   no signals, so no run is ended by one. A probe stand-in decides it
   (`common::a_signal_can_end_a_program`); a probe that ends any other way fails the test.
@@ -616,3 +615,6 @@ do.
 - `a_damaged_setup_copy_is_skipped` (deps, `tests/runner.rs`): Windows; files have no
   mode, so a copy cannot lose its right to run and that part does not run. The part with
   a directory where the program should be runs first, on every system.
+- `doctor_reports_the_setup_copy_and_the_helpers` (CLI, `tests/deps.rs`): Windows; files
+  have no mode, so the setup copy cannot lose its right to run and the part that checks
+  `doctor` on such a copy does not run. The parts before and after it run.

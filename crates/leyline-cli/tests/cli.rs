@@ -2,7 +2,8 @@ mod common;
 
 use assert_cmd::Command;
 use serde_json::Value;
-use sorcerer_leyline_testkit::TestRepo;
+use sorcerer_leyline_platform::{paths, testing};
+use sorcerer_leyline_testkit::{StandIn, TestRepo};
 use std::path::Path;
 
 const SHOP: &str = r#"import os
@@ -719,16 +720,18 @@ fn defs_path_in_a_bare_repository_is_relative_to_the_root() {
     assert_eq!(addresses(&out), ["src/util.py", "src/util.py:open"]);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_stdout_that_cannot_be_written_is_an_error() {
     let (r, _) = shop_repo();
     let dir = tempfile::tempdir().unwrap();
-    // A datagram socket with no peer: every write to it fails ("destination address
-    // required" or "not connected"), and not with a broken pipe. (A file opened for
-    // reading would fail with EBADF, which Rust's stdout ignores.)
-    let socket = std::os::unix::net::UnixDatagram::unbound().unwrap();
-    let stdout = std::process::Stdio::from(std::os::fd::OwnedFd::from(socket));
+    // Every write to it fails, and not with a broken pipe (see `unwritable_stdout`).
+    let Some(stdout) = testing::unwritable_stdout() else {
+        testing::cannot_here(
+            "a_stdout_that_cannot_be_written_is_an_error",
+            "the system offers no output that cannot be written",
+        );
+        return;
+    };
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_leyline"))
         .env("LEYLINE_HOME", dir.path().join("home"))
         .arg("-C")
@@ -928,8 +931,7 @@ fn ignore_refusal(r: &TestRepo, args: &[&str], path: &std::path::Path) -> String
 /// The ignore file of the working tree, as the binary names it: under the canonical
 /// root.
 fn default_ignore(r: &TestRepo) -> std::path::PathBuf {
-    r.path()
-        .canonicalize()
+    paths::canonical(r.path())
         .unwrap()
         .join(".leyline")
         .join("ignore")
@@ -937,27 +939,32 @@ fn default_ignore(r: &TestRepo) -> std::path::PathBuf {
 
 /// A repository can commit `.leyline/ignore` as a symbolic link to anything on the
 /// machine (`/dev/zero`, say): it is never followed, whatever it points to.
-#[cfg(unix)]
 #[test]
 fn a_symlinked_ignore_file_is_refused() {
     let (r, _) = shop_repo();
     r.write(".leyline/patterns", "src/util.py\n");
-    std::os::unix::fs::symlink("patterns", r.path().join(".leyline/ignore")).unwrap();
+    let link = r.path().join(".leyline").join("ignore");
+    if let Err(e) = testing::link_to(Path::new("patterns"), &link) {
+        testing::not_run(
+            "a_symlinked_ignore_file_is_refused",
+            &format!("a symbolic link cannot be made: {e}"),
+        );
+        return;
+    }
     assert_eq!(
         ignore_refusal(&r, &["defs"], &default_ignore(&r)),
         "it is a symbolic link, which is not followed"
     );
     // One that points nowhere is refused all the same, not taken for no file.
-    std::fs::remove_file(r.path().join(".leyline/ignore")).unwrap();
-    std::os::unix::fs::symlink("nowhere", r.path().join(".leyline/ignore")).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    testing::link_to(Path::new("nowhere"), &link).unwrap();
     assert_eq!(
         ignore_refusal(&r, &["defs"], &default_ignore(&r)),
         "it is a symbolic link, which is not followed"
     );
     // The file the user names may be a link; it is read.
-    std::fs::remove_file(r.path().join(".leyline/ignore")).unwrap();
-    std::os::unix::fs::symlink("patterns", r.path().join(".leyline/ignore")).unwrap();
-    let link = r.path().join(".leyline/ignore");
+    std::fs::remove_file(&link).unwrap();
+    testing::link_to(Path::new("patterns"), &link).unwrap();
     let (mut cmd, _d) = run(&r, &["--ignore-file", link.to_str().unwrap(), "defs"]);
     let out = cmd.assert().success();
     assert!(
@@ -1075,7 +1082,6 @@ fn the_readme_show_example_is_real_output() {
 
 /// One run of `setup`'s places: the user's folder, the stand-in installer and its log,
 /// and a directory outside any repository to run from.
-#[cfg(unix)]
 struct SetupPlaces {
     _dir: tempfile::TempDir,
     home: std::path::PathBuf,
@@ -1084,7 +1090,6 @@ struct SetupPlaces {
     outside: std::path::PathBuf,
 }
 
-#[cfg(unix)]
 impl SetupPlaces {
     fn new() -> SetupPlaces {
         let dir = tempfile::tempdir().unwrap();
@@ -1093,8 +1098,7 @@ impl SetupPlaces {
         let outside = dir.path().join("outside");
         std::fs::create_dir_all(&tools).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        let installer =
-            common::stand_in_installer(&tools, &common::stand_in_indexer("0.6.8", &tools));
+        let installer = common::stand_in_installer(&tools, "0.6.8", &tools);
         SetupPlaces {
             _dir: dir,
             home,
@@ -1134,7 +1138,6 @@ impl SetupPlaces {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn setup_runs_outside_a_repository() {
     let p = SetupPlaces::new();
@@ -1156,7 +1159,6 @@ fn setup_runs_outside_a_repository() {
     assert!(!r.path().join(".git").join("leyline").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn setup_installs_and_says_where() {
     let p = SetupPlaces::new();
@@ -1176,7 +1178,6 @@ fn setup_installs_and_says_where() {
     assert_eq!(names, [".scip-python-0.6.8.lock", "scip-python-0.6.8"]);
 }
 
-#[cfg(unix)]
 #[test]
 fn setup_twice_says_already_installed() {
     let p = SetupPlaces::new();
@@ -1194,7 +1195,6 @@ fn setup_twice_says_already_installed() {
     assert_eq!(common::installs(&p.tools), 1);
 }
 
-#[cfg(unix)]
 #[test]
 fn setup_without_node_says_what_to_install() {
     let p = SetupPlaces::new();
@@ -1220,7 +1220,6 @@ fn setup_without_node_says_what_to_install() {
     assert!(!p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none());
 }
 
-#[cfg(unix)]
 #[test]
 fn setup_with_a_variable_that_names_nothing_runnable_says_so() {
     let p = SetupPlaces::new();
@@ -1257,14 +1256,13 @@ fn setup_with_a_variable_that_names_nothing_runnable_says_so() {
     assert!(!p.home.exists() || std::fs::read_dir(&p.home).unwrap().next().is_none());
 }
 
-#[cfg(unix)]
 #[test]
 fn setup_with_a_failing_installer_says_why() {
     let p = SetupPlaces::new();
-    let failing = common::executable(
-        &p.tools.join("failing"),
-        "#!/bin/sh\necho 'npm ERR! the registry cannot be reached' >&2\nexit 1\n",
-    );
+    let failing = StandIn::new(&p.tools, "failing")
+        .stderr("npm ERR! the registry cannot be reached\n")
+        .exit(1)
+        .write();
     let out = p.setup(1, &[("LEYLINE_NPM", failing.into_os_string())], &[]);
     assert!(
         out.stdout.starts_with("installing scip-python 0.6.8 into "),
@@ -1278,11 +1276,17 @@ fn setup_with_a_failing_installer_says_why() {
     assert!(!common::setup_copy(&p.home).0.exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn setup_with_no_home_says_so() {
     let p = SetupPlaces::new();
-    let out = p.setup(1, &[], &["LEYLINE_HOME", "HOME", "XDG_CACHE_HOME"]);
+    // Neither the user's home nor any variable a cache folder is read from.
+    let mut remove = vec!["LEYLINE_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"];
+    remove.extend(
+        testing::user_home_vars(Path::new(""))
+            .iter()
+            .map(|(name, _)| *name),
+    );
+    let out = p.setup(1, &[], &remove);
     assert_eq!(out.stdout, "");
     assert_eq!(
         out.stderr,
@@ -1367,7 +1371,7 @@ fn doctor_setup_folder(r: &TestRepo, old: Option<&Path>, new: Option<&Path>) -> 
         .env_remove("LEYLINE_NODE")
         .env_remove("LEYLINE_NPM")
         .env("PATH", empty_path.path())
-        .env("HOME", fake_home.path())
+        .envs(testing::user_home_vars(fake_home.path()))
         .env_remove("XDG_CACHE_HOME")
         .env_remove("MONTJOIE_HOME")
         .env_remove("LEYLINE_HOME");

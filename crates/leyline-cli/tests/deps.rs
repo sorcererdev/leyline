@@ -1,17 +1,18 @@
 //! `leyline diff` with the dependency half (design 8.7): scripted histories whose
 //! commits each name their index in `.fake-index.pyi`, and the fake indexer found through
-//! the child's environment.
-#![cfg(unix)]
+//! the child's environment. The indexers, the installer and the helper are stand-ins (see
+//! the testkit's `StandIn`).
 
 mod common;
 
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use common::{History, NO_INDEXER, Out, after_progress, run_in_env};
 use serde_json::{Value, json};
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
+use sorcerer_leyline_platform::{paths, testing};
+use sorcerer_leyline_testkit::{StandIn, copy_stand_in, helper_program};
 
 /// A reference of an index: the leaf `text` numbered `n` in the file `path` refers to
 /// the definition or module at the address.
@@ -59,27 +60,19 @@ fn parsed(out: &Out) -> Value {
     v
 }
 
-/// A program at `dir/name` that says `fake 1.0` when asked its version and otherwise
-/// runs `body`.
-fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let text = format!(
-        "#!/bin/sh\n\
-         for a in \"$@\"; do\n\
-         \x20 if [ \"$a\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
-         done\n\
-         {body}\n"
-    );
-    let path = dir.join(name);
-    std::fs::write(&path, text).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
+/// A stand-in at `dir/name` that says `fake 1.0` when asked its version; the caller adds
+/// what it does when run and writes it.
+fn indexer(dir: &Path, name: &str) -> StandIn {
+    let mut stand_in = StandIn::new(dir, name);
+    stand_in.version("fake 1.0");
+    stand_in
 }
 
-/// The variables that make `program` the indexer found.
-fn indexer_env(program: &Path) -> Vec<(&'static str, OsString)> {
+/// The variables that make `program` the indexer found, with `h`'s helper.
+fn indexer_env(h: &History, program: &Path) -> Vec<(&'static str, OsString)> {
     vec![
         ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
-        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+        ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
     ]
 }
 
@@ -450,7 +443,7 @@ fn diff_with_an_unusable_variable_says_so() {
 #[test]
 fn diff_without_node_says_to_install_it() {
     let h = edit_with_callers();
-    let fake = h.tools().join("fake-indexer");
+    let fake = h.fake_program();
     let out = common::run_not_installed(
         &h.store(),
         &h.r,
@@ -472,12 +465,12 @@ fn diff_without_node_says_to_install_it() {
 #[test]
 fn diff_with_a_failing_indexer_fails() {
     let h = edit_with_callers();
-    let failing = script(
-        h.tools(),
-        "failing",
-        "echo 'first line' >&2\necho 'cannot read the project' >&2\nexit 3",
-    );
-    let env = indexer_env(&failing);
+    let failing = indexer(h.tools(), "failing")
+        .stderr("first line\n")
+        .stderr("cannot read the project\n")
+        .exit(3)
+        .write();
+    let env = indexer_env(&h, &failing);
     // The second call is told of the failure the first remembered, without running.
     let reasons = [
         (
@@ -505,14 +498,14 @@ fn diff_with_a_failing_indexer_fails() {
 #[test]
 fn diff_over_the_indexer_budget_says_which_option() {
     let h = edit_with_callers();
-    let sleeping = script(h.tools(), "sleeping", "exec /bin/sleep 30");
+    let sleeping = indexer(h.tools(), "sleeping").sleep_ms(30_000).write();
     let started = std::time::Instant::now();
     let out = run_in_env(
         &h.store(),
         &h.r,
         &["diff", "HEAD~1", "HEAD", "--json", "--indexer-budget", "1"],
         1,
-        &indexer_env(&sleeping),
+        &indexer_env(&h, &sleeping),
     );
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     fails_with(
@@ -604,7 +597,7 @@ fn diff_fails_when_one_end_cannot_be_had() {
     assert_eq!(h.fake_runs(), 1);
     // The indexer removed, the cached end cannot be read either: its version is part of
     // the key. The first end asked is the one named.
-    std::fs::remove_file(h.tools().join("fake-indexer")).unwrap();
+    std::fs::remove_file(h.fake_program()).unwrap();
     fails_with(
         &h.run_fake(&["diff", "HEAD~1", "HEAD"], 1),
         &cannot(
@@ -615,13 +608,13 @@ fn diff_fails_when_one_end_cannot_be_had() {
     );
     // An indexer of the same version that fails: the first end is had from the cache,
     // and the second, which must run, cannot be had.
-    let failing = script(h.tools(), "failing", "echo 'no' >&2\nexit 3");
+    let failing = indexer(h.tools(), "failing").stderr("no\n").exit(3).write();
     let out = run_in_env(
         &h.store(),
         &h.r,
         &["diff", "HEAD~1", "--json"],
         1,
-        &indexer_env(&failing),
+        &indexer_env(&h, &failing),
     );
     let head = h.r.git(&["rev-parse", "HEAD"]);
     assert!(
@@ -1280,7 +1273,7 @@ fn doctor_json(h: &History, store: &Path, env: &[(&str, OsString)]) -> Value {
 }
 
 fn git_dir(h: &History) -> String {
-    std::fs::canonicalize(h.r.path())
+    paths::canonical(h.r.path())
         .unwrap()
         .join(".git")
         .display()
@@ -1292,11 +1285,13 @@ fn doctor_languages(out: &str) -> &str {
     &out[out.find("\nhaskell: ").expect("the languages") + 1..]
 }
 
-/// A user's folder with no copy in it, and a directory to put stand-ins in.
+/// A user's folder with no copy in it, a directory to put stand-ins in, and a helper
+/// program for `LEYLINE_NODE` in a folder of its own.
 struct Places {
     _dir: tempfile::TempDir,
     home: PathBuf,
     bin: PathBuf,
+    node: PathBuf,
 }
 
 impl Places {
@@ -1304,27 +1299,28 @@ impl Places {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let bin = dir.path().join("bin");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&bin).unwrap();
+        let helpers = dir.path().join("helpers");
+        for folder in [&home, &bin, &helpers] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
         Places {
             _dir: dir,
             home,
             bin,
+            node: helper_program(&helpers),
         }
     }
 
     /// A stand-in where `setup` would have installed its copy, giving `version`.
     fn install_copy(&self, version: &str, tools: &Path) -> PathBuf {
         let (_, program) = common::setup_copy(&self.home);
-        common::executable(&program, &common::stand_in_indexer(version, tools))
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        common::stand_in_indexer(version, tools, &program).write()
     }
 
     /// A stand-in `scip-python` in `bin`, giving `version`.
     fn on_path(&self, version: &str, tools: &Path) -> PathBuf {
-        common::executable(
-            &self.bin.join("scip-python"),
-            &common::stand_in_indexer(version, tools),
-        )
+        common::stand_in_indexer(version, tools, &self.bin.join("scip-python")).write()
     }
 
     fn folder(&self) -> PathBuf {
@@ -1344,12 +1340,11 @@ impl Places {
     fn home_env(&self) -> (&'static str, OsString) {
         ("LEYLINE_HOME", self.home.clone().into_os_string())
     }
-}
 
-const NODE: (&str, &str) = ("LEYLINE_NODE", "/bin/sh");
-
-fn node() -> (&'static str, OsString) {
-    (NODE.0, OsString::from(NODE.1))
+    /// The variable that makes the helper the one found.
+    fn node_env(&self) -> (&'static str, OsString) {
+        ("LEYLINE_NODE", self.node.clone().into_os_string())
+    }
 }
 
 #[test]
@@ -1361,7 +1356,7 @@ fn doctor_says_which_way_the_indexer_was_found() {
     let store = h.store();
 
     // By the variable, before the copy: the fake says another version.
-    let fake = h.tools().join("fake-indexer");
+    let fake = h.fake_program();
     let mut env = h.fake_env();
     env.push(p.home_env());
     let out = run_in_env(&store, &h.r, &["doctor"], 0, &env).stdout;
@@ -1375,21 +1370,22 @@ fn doctor_says_which_way_the_indexer_was_found() {
              python: scip-python found at {} (by LEYLINE_SCIP_PYTHON), version fake 1.0 \
              (setup installs 0.6.8)\n\
              \x20 setup's copy: installed in {}\n\
-             \x20 node: found at /bin/sh\n\
+             \x20 node: found at {}\n\
              rust: no indexer\n\
              toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
             fake.display(),
-            folder.display()
+            folder.display(),
+            h.node().display()
         )
     );
 
     // The copy `setup` installed, before `PATH`.
-    p.on_path("0.6.8", h.tools());
+    let on_path = p.on_path("0.6.8", h.tools());
     let env = [
         p.home_env(),
-        node(),
+        p.node_env(),
         ("PATH", p.bin.clone().into_os_string()),
     ];
     let out = common::run_not_installed(&store, &h.r, &["doctor"], 0, &env).stdout;
@@ -1402,13 +1398,14 @@ fn doctor_says_which_way_the_indexer_was_found() {
              markdown: no indexer\n\
              python: scip-python found at {} (installed by setup), version 0.6.8\n\
              \x20 setup's copy: installed in {}\n\
-             \x20 node: found at /bin/sh\n\
+             \x20 node: found at {}\n\
              rust: no indexer\n\
              toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
             copy.display(),
-            folder.display()
+            folder.display(),
+            p.node.display()
         )
     );
 
@@ -1424,13 +1421,14 @@ fn doctor_says_which_way_the_indexer_was_found() {
              markdown: no indexer\n\
              python: scip-python found at {} (on PATH), version 0.6.8\n\
              \x20 setup's copy: not installed, would be in {}\n\
-             \x20 node: found at /bin/sh\n\
+             \x20 node: found at {}\n\
              rust: no indexer\n\
              toml: no indexer\n\
              tsx: no indexer\n\
              typescript: no indexer\n",
-            p.bin.join("scip-python").display(),
-            folder.display()
+            on_path.display(),
+            folder.display(),
+            p.node.display()
         )
     );
     assert_eq!(h.fake_runs(), 0);
@@ -1443,7 +1441,7 @@ fn doctor_notes_a_version_that_is_not_the_pinned_one() {
     let found = p.on_path("0.6.7", h.tools());
     let env = [
         p.home_env(),
-        node(),
+        p.node_env(),
         ("PATH", p.bin.clone().into_os_string()),
     ];
     let out = common::run_not_installed(&h.store(), &h.r, &["doctor"], 0, &env).stdout;
@@ -1559,16 +1557,24 @@ fn assert_doctor_with_a_helper_variable_naming_nothing(h: &History, p: &Places) 
     assert_eq!(v["languages"][4]["setup"]["installed"], json!(true));
 }
 
-// A copy whose program was made unexecutable is not installed.
+// A copy whose program was made unexecutable is not installed. Where files have no mode a
+// copy cannot lose its right to run, and this part does not run.
 fn assert_doctor_with_an_unexecutable_copy(h: &History, p: &Places, copy: &Path) {
-    std::fs::set_permissions(copy, std::fs::Permissions::from_mode(0o644)).unwrap();
+    if testing::mode_of(copy).unwrap().is_none() {
+        testing::cannot_here(
+            "doctor_reports_the_setup_copy_and_the_helpers",
+            "files have no mode, so a copy cannot lose its right to run; that part does not run",
+        );
+        return;
+    }
+    testing::set_mode(copy, 0o644).unwrap();
     let v: Value = serde_json::from_str(
         &common::run_not_installed(
             &h.store(),
             &h.r,
             &["doctor", "--json"],
             0,
-            &[p.home_env(), node()],
+            &[p.home_env(), p.node_env()],
         )
         .stdout,
     )
@@ -1576,18 +1582,22 @@ fn assert_doctor_with_an_unexecutable_copy(h: &History, p: &Places, copy: &Path)
     assert_eq!(v["languages"][4]["setup"]["installed"], json!(false));
     assert_eq!(
         v["languages"][4]["helpers"],
-        json!([{ "program": "node", "found": "/bin/sh" }])
+        json!([{ "program": "node", "found": p.node.display().to_string() }])
     );
 }
 
 // No folder can be told: there is no copy to report.
 fn assert_doctor_with_no_folder_to_look_in(h: &History, p: &Places) {
     let mut cmd = assert_cmd::Command::cargo_bin("leyline").unwrap();
+    // Neither the user's home nor any variable a cache folder is read from.
+    for (home, _) in testing::user_home_vars(Path::new("")) {
+        cmd.env_remove(home);
+    }
     cmd.env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_HOME")
-        .env_remove("HOME")
         .env_remove("XDG_CACHE_HOME")
-        .env(NODE.0, NODE.1)
+        .env_remove("LOCALAPPDATA")
+        .env("LEYLINE_NODE", &p.node)
         .env("PATH", &p.bin)
         .arg("-C")
         .arg(h.r.path())
@@ -1595,20 +1605,21 @@ fn assert_doctor_with_no_folder_to_look_in(h: &History, p: &Places) {
         .arg(h.store())
         .arg("doctor");
     let out = String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap();
-    assert_eq!(
-        doctor_languages(&out),
+    let expected = format!(
         "haskell: no indexer\n\
          javascript: no indexer\n\
          json: no indexer\n\
          markdown: no indexer\n\
          python: scip-python unavailable: scip-python was not found\n\
          \x20 setup's copy: no folder to look in; set LEYLINE_HOME\n\
-         \x20 node: found at /bin/sh\n\
+         \x20 node: found at {}\n\
          rust: no indexer\n\
          toml: no indexer\n\
          tsx: no indexer\n\
-         typescript: no indexer\n"
+         typescript: no indexer\n",
+        p.node.display()
     );
+    assert_eq!(doctor_languages(&out), expected);
     cmd.arg("--json");
     let v: Value = serde_json::from_str(
         &String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap(),
@@ -1631,7 +1642,7 @@ fn doctor_json_matches_the_contract() {
 // The whole document, key by key, with the indexer named by its variable. Returns the
 // raw output.
 fn assert_doctor_json_with_the_indexer_by_variable(h: &History, p: &Places) -> String {
-    let fake = h.tools().join("fake-indexer");
+    let fake = h.fake_program();
     let store = h.store();
     let deps = deps_file(h);
     let mut env = h.fake_env();
@@ -1661,7 +1672,7 @@ fn assert_doctor_json_with_the_indexer_by_variable(h: &History, p: &Places) -> S
                   "found": fake.display().to_string(), "found_by": "variable",
                   "version": "fake 1.0", "pinned": "0.6.8", "reason": null,
                   "setup": { "folder": p.folder().display().to_string(), "installed": false },
-                  "helpers": [{ "program": "node", "found": "/bin/sh" }] },
+                  "helpers": [{ "program": "node", "found": h.node().display().to_string() }] },
                 { "language": "rust", "indexer": null, "found": null, "found_by": null,
                   "version": null, "pinned": null, "reason": "no indexer", "setup": null,
                   "helpers": null },
@@ -1715,7 +1726,7 @@ fn assert_doctor_json_found_by_setup_and_on_path(h: &History, p: &Places) {
             &h.r,
             &["doctor", "--json"],
             0,
-            &[p.home_env(), node()],
+            &[p.home_env(), p.node_env()],
         )
         .stdout,
     )
@@ -1728,7 +1739,7 @@ fn assert_doctor_json_found_by_setup_and_on_path(h: &History, p: &Places) {
     let on_path = p.on_path("0.6.8", h.tools());
     let env = [
         p.home_env(),
-        node(),
+        p.node_env(),
         ("PATH", p.bin.clone().into_os_string()),
     ];
     let v: Value = serde_json::from_str(
@@ -1745,7 +1756,7 @@ fn assert_doctor_json_found_by_setup_and_on_path(h: &History, p: &Places) {
 /// `setup` from a directory outside any repository with the stand-in installer of
 /// `tools`, whose copy indexes as the fake indexer does: expecting success.
 fn setup_with_stand_ins(p: &Places, tools: &Path) -> common::Out {
-    let installer = common::stand_in_installer(&p.bin, &common::stand_in_indexer("0.6.8", tools));
+    let installer = common::stand_in_installer(&p.bin, "0.6.8", tools);
     common::run_setup(&p.home, &installer, &p.bin, 0, &[], &[])
 }
 
@@ -1755,7 +1766,7 @@ fn after_setup_diff_finds_the_copy() {
     let p = Places::new();
     setup_with_stand_ins(&p, h.tools());
     assert_eq!(common::installs(&p.bin), 1);
-    let env = [p.home_env(), node()];
+    let env = [p.home_env(), p.node_env()];
     let out = common::run_not_installed(&h.store(), &h.r, &["diff", "HEAD~1", "--json"], 0, &env);
     let v = parsed(&out);
     let mut python = in_diff(python_ok(3, 1));
@@ -1770,13 +1781,15 @@ fn after_setup_diff_finds_the_copy() {
 fn only_setup_starts_the_installer() {
     let h = edit_with_callers();
     let p = Places::new();
-    let installer =
-        common::stand_in_installer(&p.bin, &common::stand_in_indexer("0.6.8", h.tools()));
+    let installer = common::stand_in_installer(&p.bin, "0.6.8", h.tools());
     // The installer is there by its variable and on `PATH` under its own name.
-    std::fs::copy(&installer, p.bin.join("npm")).unwrap();
+    copy_stand_in(
+        &installer,
+        &p.bin.join(format!("npm{}", std::env::consts::EXE_SUFFIX)),
+    );
     let env = [
         p.home_env(),
-        node(),
+        p.node_env(),
         ("LEYLINE_NPM", installer.clone().into_os_string()),
         ("PATH", p.bin.clone().into_os_string()),
     ];
@@ -2275,43 +2288,18 @@ fn two_revisions(first: &Rev, second: &Rev) -> (History, PathBuf) {
 /// file `NAMED` is, it fails naming `NAMED` as the picky one names a file; with `-` for
 /// `NAMED`, it fails naming nothing. The first such line decides. Before those, a line
 /// `PRESENT NAMED` of its `.fake-while.pyi` where both files are there makes it fail
-/// naming `NAMED` likewise. Its runs are counted.
-fn then_indexer(h: &History, picky: &Path) -> PathBuf {
-    let log = h.tools().join("runs.log");
-    let body = format!(
-        "if [ -f .fake-while.pyi ]; then\n\
-         \x20 while read -r present named; do\n\
-         \x20   if [ -n \"$named\" ] && [ -e \"$present\" ] && [ -e \"$named\" ]; then\n\
-         \x20     echo run >> '{log}'\n\
-         \x20     echo \"  currentFilepath: '$PWD/$named',\" >&2\n\
-         \x20     echo '  error: {why}' >&2\n\
-         \x20     exit 1\n\
-         \x20   fi\n\
-         \x20 done < .fake-while.pyi\n\
-         fi\n\
-         if [ -f .fake-then.pyi ]; then\n\
-         \x20 while read -r gone named; do\n\
-         \x20   if [ -n \"$named\" ] && [ ! -e \"$gone\" ]; then\n\
-         \x20     if [ \"$named\" = - ]; then\n\
-         \x20       echo run >> '{log}'\n\
-         \x20       echo 'cannot read the project' >&2\n\
-         \x20       exit 1\n\
-         \x20     fi\n\
-         \x20     if [ -e \"$named\" ]; then\n\
-         \x20       echo run >> '{log}'\n\
-         \x20       echo \"  currentFilepath: '$PWD/$named',\" >&2\n\
-         \x20       echo '  error: {why}' >&2\n\
-         \x20       exit 1\n\
-         \x20     fi\n\
-         \x20   fi\n\
-         \x20 done < .fake-then.pyi\n\
-         fi\n\
-         exec '{picky}' \"$@\"",
-        log = log.display(),
-        why = sorcerer_leyline_testkit::PICKY_WHY,
-        picky = picky.display(),
-    );
-    script(h.tools(), "then-indexer", &body)
+/// naming `NAMED` likewise. Its runs are counted, once each.
+fn then_indexer(h: &History) -> PathBuf {
+    indexer(h.tools(), "then-indexer")
+        .log(&h.tools().join("runs.log"))
+        .fail_while(Path::new(".fake-while.pyi"))
+        .fail_then(Path::new(".fake-then.pyi"))
+        .fail_if_listed(
+            Path::new(".fake-fails.pyi"),
+            sorcerer_leyline_testkit::PICKY_WHY,
+        )
+        .copy_index(h.tools())
+        .write()
 }
 
 /// The first 12 hex digits of the commit `rev`.
@@ -2509,8 +2497,8 @@ fn an_ask_that_names_a_new_file_evens_again() {
         then: &[],
         present: &[],
     };
-    let (h, picky) = two_revisions(&first, &second);
-    let then = then_indexer(&h, &picky);
+    let (h, _) = two_revisions(&first, &second);
+    let then = then_indexer(&h);
     let out = h.run_with(&then, &["diff", "HEAD~1"], 0);
     // 1 and 2; the first again without `bad.py`, 2; the second again without
     // `worse.py`, 2.
@@ -2566,8 +2554,8 @@ fn revisions_that_never_come_even_fail() {
         then: &[("worse.py", "x.py"), ("y.py", "z.py")],
         present: &[],
     };
-    let (h, picky) = two_revisions(&first, &second);
-    let then = then_indexer(&h, &picky);
+    let (h, _) = two_revisions(&first, &second);
+    let then = then_indexer(&h);
     let expected = never_even("bad.py, worse.py, x.py, y.py, z.py");
     // Each revision asked again twice, the first time; the second runs nothing.
     for (args, asked) in [
@@ -2594,8 +2582,8 @@ fn revisions_that_never_come_even_fail() {
         then: &[],
         present: &[],
     };
-    let (h, picky) = two_revisions(&first, &second);
-    let then = then_indexer(&h, &picky);
+    let (h, _) = two_revisions(&first, &second);
+    let then = then_indexer(&h);
     // The first line ends with the reason of that ask, the second time remembered.
     for (args, reason) in [
         (
@@ -2637,8 +2625,8 @@ fn an_ask_that_covers_a_file_again_leaves_it_in_at_the_other() {
         then: &[],
         present: &[],
     };
-    let (h, picky) = two_revisions(&first, &second);
-    let then = then_indexer(&h, &picky);
+    let (h, _) = two_revisions(&first, &second);
+    let then = then_indexer(&h);
     let out = h.run_with(&then, &["diff", "HEAD~1"], 0);
     // 2 at the first, 2 at the second, and 1 at the first again without `bad.py`, which
     // then covers `worse.py`: the second is not asked again.
@@ -2778,40 +2766,40 @@ mod a_signal_during_a_run {
     use sorcerer_leyline_platform::testing::{
         Signal, cannot_here, ignored_at_start, is_running, send_signal,
     };
+    use sorcerer_leyline_testkit::{StandIn, helper_program};
 
-    use super::{History, deps_file, edit_with_callers, indexer_env, script};
+    use super::{History, deps_file, edit_with_callers, indexer, indexer_env};
 
     /// How long the test waits for a program to begin, or to end.
     const PATIENCE: Duration = Duration::from_secs(30);
     const PAUSE: Duration = Duration::from_millis(20);
 
+    /// The files where the program [`starting_a_child`] writes its own id and its child's.
+    const STARTED: [&str; 2] = ["pid-own", "pid-child"];
+
     /// A program at `dir/name` that, asked its version, says `fake 1.0`; otherwise it
-    /// starts a child of its own that sleeps, writes its own id and the child's to
-    /// `dir/pids`, and waits until `dir/go` exists (a minute at most). It does not end when
-    /// leyline is gone, no more than the real indexer would.
+    /// writes its own id to `dir/pid-own` and starts a child of its own, which writes its
+    /// id to `dir/pid-child` and waits until `dir/go` exists (a minute at most); the
+    /// program ends as the child ends. Neither ends when leyline is gone, no more than the
+    /// real indexer would.
     fn starting_a_child(dir: &Path, name: &str) -> PathBuf {
-        let shown = dir.to_str().unwrap();
-        script(
-            dir,
-            name,
-            &format!(
-                "/bin/sleep 60 &\n\
-                 echo \"$$ $!\" > '{shown}/pids.part'\n\
-                 /bin/mv '{shown}/pids.part' '{shown}/pids'\n\
-                 asks=0\n\
-                 while [ ! -e '{shown}/go' ] && [ \"$asks\" -lt 1200 ]; do\n\
-                 \x20 /bin/sleep 0.05\n\
-                 \x20 asks=$((asks + 1))\n\
-                 done\n\
-                 exit 1"
-            ),
-        )
+        let child = StandIn::new(dir, &format!("{name}-child"))
+            .write_pid(&dir.join(STARTED[1]))
+            .wait_for(&dir.join("go"), 1200, false)
+            .write();
+        indexer(dir, name)
+            .write_pid(&dir.join(STARTED[0]))
+            .run_other(&child)
+            .write()
     }
 
-    /// The ids the program wrote to `dir/pids`, once it has written them; leyline, `child`,
-    /// must still be running then.
+    /// The ids the program wrote, its own and its child's, once it has written them;
+    /// leyline, `child`, must still be running then.
     fn ids_once_running(dir: &Path, child: &mut Child) -> Vec<u32> {
-        ids_in(dir, "pids", child)
+        STARTED
+            .iter()
+            .flat_map(|name| ids_in(dir, name, child))
+            .collect()
     }
 
     /// The ids the program wrote to `dir/<name>`, once it has written them; leyline,
@@ -2848,12 +2836,12 @@ mod a_signal_during_a_run {
 
     /// Leyline, started, and what a failed test leaves running: when dropped, leyline is
     /// killed, `dir/go` lets the program end, and, while `armed`, each id the program
-    /// wrote to `dir/<ids>` is sent a terminate signal. A test disarms it once it has seen
-    /// those processes gone: an id may since name another process.
+    /// wrote to the files `dir/<ids>` is sent a terminate signal. A test disarms it once it
+    /// has seen those processes gone: an id may since name another process.
     struct Leftovers<'a> {
         leyline: Child,
         dir: &'a Path,
-        ids: &'a str,
+        ids: &'a [&'a str],
         armed: bool,
     }
 
@@ -2865,10 +2853,12 @@ mod a_signal_during_a_run {
             if !self.armed {
                 return;
             }
-            let ids = std::fs::read_to_string(self.dir.join(self.ids)).unwrap_or_default();
-            for id in ids.split_whitespace().filter_map(|id| id.parse().ok()) {
-                if is_running(id) {
-                    let _ = send_signal(id, Signal::Terminate);
+            for file in self.ids {
+                let ids = std::fs::read_to_string(self.dir.join(file)).unwrap_or_default();
+                for id in ids.split_whitespace().filter_map(|id| id.parse().ok()) {
+                    if is_running(id) {
+                        let _ = send_signal(id, Signal::Terminate);
+                    }
                 }
             }
         }
@@ -2922,7 +2912,7 @@ mod a_signal_during_a_run {
         let mut leftovers = Leftovers {
             leyline: command.spawn().unwrap(),
             dir,
-            ids: "pids",
+            ids: &STARTED,
             armed: true,
         };
         let ids = ids_once_running(dir, &mut leftovers.leyline);
@@ -2950,7 +2940,9 @@ mod a_signal_during_a_run {
     /// indexer.
     fn diff(h: &History, program: &Path, home: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
-        command.env("LEYLINE_HOME", home).envs(indexer_env(program));
+        command
+            .env("LEYLINE_HOME", home)
+            .envs(indexer_env(h, program));
         command
             .arg("-C")
             .arg(h.r.path())
@@ -3026,7 +3018,7 @@ mod a_signal_during_a_run {
         let mut leftovers = Leftovers {
             leyline: command.spawn().unwrap(),
             dir: h.tools(),
-            ids: "pid",
+            ids: &["pid"],
             armed: true,
         };
         let ids = ids_in(h.tools(), "pid", &mut leftovers.leyline);
@@ -3069,12 +3061,13 @@ mod a_signal_during_a_run {
         std::fs::create_dir_all(&tools).unwrap();
         std::fs::create_dir_all(&path).unwrap();
         let installer = starting_a_child(&tools, "installer");
+        let node = helper_program(&tools);
         let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
         command
             .env_remove("LEYLINE_SCIP_PYTHON")
             .env("LEYLINE_HOME", &home)
             .env("PATH", &path)
-            .env("LEYLINE_NODE", "/bin/sh")
+            .env("LEYLINE_NODE", &node)
             .env("LEYLINE_NPM", &installer)
             .current_dir(dir.path())
             .arg("setup");

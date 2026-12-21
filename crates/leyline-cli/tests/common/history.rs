@@ -1,12 +1,13 @@
 //! A scripted history: a repository, its commits and one store, and the lines of its
 //! events as the tests compare them.
 
+use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use sorcerer_leyline_store::{LineageId, LineageStore, Oid, SqliteStore};
-use sorcerer_leyline_testkit::TestRepo;
+use sorcerer_leyline_testkit::{TestRepo, helper_program};
 
 use super::diff_json::{checked_guess, mark_guesses};
 use super::run::{Out, run_in, run_in_env};
@@ -23,6 +24,8 @@ pub struct History {
     store_dir: tempfile::TempDir,
     /// The fake indexer, its indexes and its log of runs.
     tools: tempfile::TempDir,
+    /// The helper the indexer is found with, written in `tools` when first asked.
+    node: OnceCell<PathBuf>,
 }
 
 impl Default for History {
@@ -38,6 +41,7 @@ impl History {
             c: Vec::new(),
             store_dir: tempfile::tempdir().unwrap(),
             tools: tempfile::tempdir().unwrap(),
+            node: OnceCell::new(),
         }
     }
 
@@ -48,7 +52,6 @@ impl History {
 
     /// Gives the fake indexer `index` under `key`, and writes `.fake-index.pyi` naming it,
     /// so that the tree of the next commit is indexed with it.
-    #[cfg(unix)]
     pub fn fake(&self, key: &str, index: Vec<u8>) -> &Self {
         sorcerer_leyline_testkit::fake_indexer(self.tools(), &[(key, index)]);
         self.write(".fake-index.pyi", format!("{key}\n"))
@@ -58,7 +61,6 @@ impl History {
     /// laid over it, and writes `.fake-index-edited.pyi` naming it, so that the next
     /// commit's tree, edited, is indexed with it; the commit's own run still gives what
     /// [`History::fake`] named.
-    #[cfg(unix)]
     pub fn fake_edited(&self, key: &str, index: Vec<u8>) -> &Self {
         sorcerer_leyline_testkit::fake_indexer(self.tools(), &[(key, index)]);
         self.write(
@@ -67,14 +69,24 @@ impl History {
         )
     }
 
+    /// Where [`History::fake`] writes the fake indexer: `fake-indexer` in [`History::tools`],
+    /// with the system's extension for a program.
+    pub fn fake_program(&self) -> PathBuf {
+        self.tools()
+            .join(format!("fake-indexer{}", std::env::consts::EXE_SUFFIX))
+    }
+
+    /// The helper program the indexer is found with (`LEYLINE_NODE`): a stand-in in
+    /// [`History::tools`] that does nothing, which the stand-in indexers never run.
+    pub fn node(&self) -> &Path {
+        self.node.get_or_init(|| helper_program(self.tools()))
+    }
+
     /// The child's variables that make the fake indexer the one found.
     pub fn fake_env(&self) -> Vec<(&'static str, OsString)> {
         vec![
-            (
-                "LEYLINE_SCIP_PYTHON",
-                self.tools().join("fake-indexer").into_os_string(),
-            ),
-            ("LEYLINE_NODE", OsString::from("/bin/sh")),
+            ("LEYLINE_SCIP_PYTHON", self.fake_program().into_os_string()),
+            ("LEYLINE_NODE", self.node().as_os_str().to_owned()),
         ]
     }
 
@@ -86,14 +98,12 @@ impl History {
     /// Writes the picky stand-in beside the fake indexer and returns its path: it
     /// copies the indexes [`History::fake`] gives, and fails naming the files a tree's
     /// `.fake-fails.pyi` lists ([`sorcerer_leyline_testkit::picky_indexer`]).
-    #[cfg(unix)]
     pub fn picky(&self) -> PathBuf {
         sorcerer_leyline_testkit::picky_indexer(self.tools(), &[])
     }
 
     /// Writes the stand-in that always fails, `last_line` ending its error output, beside
     /// the fake indexer, and returns its path.
-    #[cfg(unix)]
     pub fn failing(&self, last_line: &str) -> PathBuf {
         sorcerer_leyline_testkit::failing_indexer(self.tools(), last_line)
     }
@@ -104,7 +114,7 @@ impl History {
     pub fn run_with(&self, program: &Path, args: &[&str], code: i32) -> Out {
         let env = [
             ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
-            ("LEYLINE_NODE", OsString::from("/bin/sh")),
+            ("LEYLINE_NODE", self.node().as_os_str().to_owned()),
         ];
         run_in_env(&self.store(), &self.r, args, code, &env)
     }
