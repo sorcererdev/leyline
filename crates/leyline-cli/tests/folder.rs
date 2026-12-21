@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use assert_cmd::Command;
 use serde_json::Value;
 use sorcerer_leyline_history::{Folder, Options, Repo};
+use sorcerer_leyline_platform::testing;
 use sorcerer_leyline_store::SqliteStore;
-use sorcerer_leyline_testkit::TestRepo;
+use sorcerer_leyline_testkit::{TestRepo, helper_program};
 
 const RENAME_ME: &str = "def rename_me(items):\n    total = 0\n    for item in items:\n        total += item * 2\n    return total + len(items)\n";
 const RENAME_ME_EDITED: &str = "def rename_me(items):\n    total = 0\n    for item in items:\n        total += item * 3\n    return total + len(items)\n";
@@ -73,7 +74,7 @@ impl World {
         let home = home();
         cmd.env("LEYLINE_SCIP_PYTHON", common::NO_INDEXER)
             .env("LEYLINE_HOME", self.dir.path().join("home"))
-            .env("HOME", &home)
+            .envs(testing::user_home_vars(&home))
             .env("XDG_CONFIG_HOME", home.join("xdg"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -364,20 +365,21 @@ const LISTS: [&str; 7] = [
     "formatting_only_files",
 ];
 
-/// The indexer that would fail, in a folder of its own, and the variables that make it
-/// the one found.
-#[cfg(unix)]
+/// The indexer that would fail, in a folder of its own with a helper that does nothing,
+/// and the variables that make them the ones found.
 fn failing() -> (tempfile::TempDir, [(&'static str, OsString); 2]) {
     let tools = tempfile::tempdir().unwrap();
     let failing = sorcerer_leyline_testkit::failing_indexer(tools.path(), "it would fail");
     let env = [
         ("LEYLINE_SCIP_PYTHON", failing.into_os_string()),
-        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+        (
+            "LEYLINE_NODE",
+            helper_program(tools.path()).into_os_string(),
+        ),
     ];
     (tools, env)
 }
 
-#[cfg(unix)]
 #[test]
 fn diff_at_the_folder_with_no_deps_asks_no_dependency_half() {
     let w = world();
@@ -408,7 +410,6 @@ fn diff_at_the_folder_with_no_deps_asks_no_dependency_half() {
     assert!(at_folder.get("inputs_changed").is_none(), "{at_folder}");
 }
 
-#[cfg(unix)]
 #[test]
 fn diff_at_the_folder_whose_half_at_head_cannot_be_had_gives_the_lists() {
     let w = world();
@@ -753,29 +754,38 @@ fn grow_past_the_limit(w: &World) {
     w.r.write("a.py", big);
 }
 
-#[cfg(unix)]
-fn link_in_place_of_a_file(w: &World) {
+/// `c.py` replaced by a link to `b.py`; the error when the link cannot be made.
+fn link_in_place_of_a_file(w: &World) -> std::io::Result<()> {
     w.r.remove("c.py");
-    std::os::unix::fs::symlink("b.py", w.r.path().join("c.py")).unwrap();
+    testing::link_to(Path::new("b.py"), &w.r.path().join("c.py"))
 }
 
-#[cfg(unix)]
-fn new_link(w: &World) {
-    std::os::unix::fs::symlink("b.py", w.r.path().join("n.py")).unwrap();
+/// A new link `n.py` to `b.py`; the error when it cannot be made.
+fn new_link(w: &World) -> std::io::Result<()> {
+    testing::link_to(Path::new("b.py"), &w.r.path().join("n.py"))
 }
 
-#[cfg(unix)]
 #[test]
 fn what_the_folder_cannot_read_is_counted_as_the_commit_counts_it() {
-    type Make = fn(&World);
+    type Make = fn(&World) -> std::io::Result<()>;
+    let grown: Make = |w| {
+        grow_past_the_limit(w);
+        Ok(())
+    };
     let cases: [(&str, Make); 3] = [
-        ("a file grown past the limit", grow_past_the_limit),
+        ("a file grown past the limit", grown),
         ("a file replaced by a link", link_in_place_of_a_file),
         ("a new link", new_link),
     ];
     for (case, make) in cases {
         let w = world();
-        make(&w);
+        if let Err(e) = make(&w) {
+            testing::not_run(
+                "what_the_folder_cannot_read_is_counted_as_the_commit_counts_it",
+                &format!("{case}: a symbolic link cannot be made: {e}"),
+            );
+            continue;
+        }
         let changed = w.json(&["changed", "HEAD", "WORKTREE"]);
         let defs = w.json(&["defs", "--at", "WORKTREE"]);
         w.r.commit("three");

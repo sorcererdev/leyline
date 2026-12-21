@@ -2,7 +2,6 @@
 //! whose commits each name their index in `.fake-index.pyi`, and the stand-in indexers
 //! found through the child's environment. `changed`, `changes`, `origin` and `copies`:
 //! scripted histories, with no indexer.
-#![cfg(unix)]
 
 mod common;
 
@@ -1171,7 +1170,7 @@ fn a_path_is_written_from_the_root_and_the_root_is_no_path() {
     let dir = h.r.path().join("lib");
     let out = h.run(&["changed", "HEAD~1", "HEAD", dir.to_str().unwrap(), "--json"]);
     let root = h.r.path().to_str().unwrap().to_string();
-    let canonical = h.r.path().canonicalize().unwrap();
+    let canonical = sorcerer_leyline_platform::paths::canonical(h.r.path()).unwrap();
     for absolute in [root.as_str(), canonical.to_str().unwrap()] {
         assert!(!out.stdout.contains(absolute), "{}", out.stdout);
     }

@@ -590,7 +590,6 @@ fn assert_deepened_lineages_rebuilt(
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn an_absolute_path_through_a_symlink_to_a_deleted_file_resolves() {
     let r = TestRepo::new();
@@ -600,7 +599,13 @@ fn an_absolute_path_through_a_symlink_to_a_deleted_file_resolves() {
     r.remove("src/gone.py");
     let links = tempfile::tempdir().unwrap();
     let link = links.path().join("link");
-    std::os::unix::fs::symlink(r.path().join("src"), &link).unwrap();
+    if let Err(e) = sorcerer_leyline_platform::testing::link_to(&r.path().join("src"), &link) {
+        sorcerer_leyline_platform::testing::not_run(
+            "an_absolute_path_through_a_symlink_to_a_deleted_file_resolves",
+            &format!("a symbolic link cannot be made: {e}"),
+        );
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = link.join("gone.py");
     let out = run_in(

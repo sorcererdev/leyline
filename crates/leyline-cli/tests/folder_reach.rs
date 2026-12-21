@@ -1,7 +1,6 @@
 //! `diff HEAD WORKTREE --json`: what the folder's edits reach, found by following HEAD's
 //! uses back from the definitions the folder edited, with the definitions the answer
 //! cannot speak for.
-#![cfg(unix)]
 
 mod common;
 
@@ -11,6 +10,7 @@ use std::path::{Path, PathBuf};
 use common::{History, Out, run_in_env};
 use serde_json::{Value, json};
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
+use sorcerer_leyline_platform::testing;
 
 fn python() -> &'static sorcerer_leyline_lang::Language {
     sorcerer_leyline_lang::by_name("python").expect("python is registered")
@@ -79,20 +79,22 @@ fn run_as(h: &History, program: &Path, args: &[&str], code: i32, more: &[(&str, 
     let home = home();
     let mut env = vec![
         ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
-        ("LEYLINE_NODE", OsString::from("/bin/sh")),
-        ("HOME", home.clone().into_os_string()),
+        ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
+    ];
+    env.extend(testing::user_home_vars(&home));
+    env.extend([
         ("XDG_CONFIG_HOME", home.join("xdg").into_os_string()),
         ("GIT_CONFIG_GLOBAL", OsString::from("/dev/null")),
         ("GIT_CONFIG_SYSTEM", OsString::from("/dev/null")),
         ("GIT_CONFIG_NOSYSTEM", OsString::from("1")),
-    ];
+    ]);
     env.extend(more.iter().cloned());
     run_in_env(&h.store(), &h.r, args, code, &env)
 }
 
 /// The binary with the fake indexer, expecting `code`.
 fn run(h: &History, args: &[&str], code: i32) -> Out {
-    run_as(h, &h.tools().join("fake-indexer"), args, code, &[])
+    run_as(h, &h.fake_program(), args, code, &[])
 }
 
 fn parse(out: &Out) -> Value {
@@ -661,7 +663,7 @@ fn the_same_bytes_twice_and_with_one_thread() {
     let h = package();
     h.write("a.py", A_EDITED);
     let args = ["diff", "HEAD", "WORKTREE", "--json"];
-    let fake = h.tools().join("fake-indexer");
+    let fake = h.fake_program();
     let once = run(&h, &args, 0).stdout;
     let again = run(&h, &args, 0).stdout;
     let single = run_as(

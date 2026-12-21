@@ -643,7 +643,6 @@ fn bytes_that_are_not_text_are_replaced() {
 
 /// What the change reaches: `--deps`, with the fake indexer. A package of `a.py` `f`,
 /// `b.py` `g` calling `f`, and `c.py` `h` calling `g`.
-#[cfg(unix)]
 mod reach {
     use std::path::{Path, PathBuf};
 

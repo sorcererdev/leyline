@@ -1,17 +1,17 @@
 //! `users`, `uses` and `reach` asked of the working folder (design, section 6): answered
 //! from HEAD's dependency half, each address written as it is in the folder, with the
 //! definitions edited since that the answer cannot speak for.
-#![cfg(unix)]
 
 mod common;
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::{History, Out, after_progress, run_in_env};
 use serde_json::{Value, json};
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
 use sorcerer_leyline_history::{Folder, Options, Repo};
+use sorcerer_leyline_platform::testing;
 use sorcerer_leyline_store::{LineageStore, SqliteStore};
 
 fn python() -> &'static sorcerer_leyline_lang::Language {
@@ -81,8 +81,8 @@ fn home() -> PathBuf {
 fn run(h: &History, args: &[&str], code: i32) -> Out {
     let home = home();
     let mut env = h.fake_env();
+    env.extend(testing::user_home_vars(&home));
     env.extend([
-        ("HOME", home.clone().into_os_string()),
         ("XDG_CONFIG_HOME", home.join("xdg").into_os_string()),
         ("GIT_CONFIG_GLOBAL", OsString::from("/dev/null")),
         ("GIT_CONFIG_SYSTEM", OsString::from("/dev/null")),
@@ -242,7 +242,13 @@ fn a_new_target_with_an_unread_file_does_not_fail() {
     // HEAD holds a language file that is a link: the commit reads no file there.
     let mut h = History::new();
     h.write("a.py", A);
-    std::os::unix::fs::symlink("a.py", h.r.path().join("l.py")).unwrap();
+    if let Err(e) = testing::link_to(Path::new("a.py"), &h.r.path().join("l.py")) {
+        testing::not_run(
+            "a_new_target_with_an_unread_file_does_not_fail",
+            &format!("a symbolic link cannot be made: {e}"),
+        );
+        return;
+    }
     h.fake("one", FakeIndex::new(python(), &[("a.py", A)]).scip());
     h.commit("one");
     h.write("a.py", format!("{A}\n\ndef n():\n    return 2\n"));
@@ -593,7 +599,13 @@ fn a_file_the_folder_cannot_read_is_counted_as_the_commit_counts_it() {
     let h = package();
     // `d.py` replaced by a link: the commit the folder becomes reads no file there.
     h.remove("d.py");
-    std::os::unix::fs::symlink("a.py", h.r.path().join("d.py")).unwrap();
+    if let Err(e) = testing::link_to(Path::new("a.py"), &h.r.path().join("d.py")) {
+        testing::not_run(
+            "a_file_the_folder_cannot_read_is_counted_as_the_commit_counts_it",
+            &format!("a symbolic link cannot be made: {e}"),
+        );
+        return;
+    }
     let v = at_folder(&h, &["users", "f"]);
     assert_eq!(v["files_not_read"], json!(1), "{v}");
     assert_eq!(v["complete"], json!(false));
