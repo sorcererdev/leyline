@@ -468,8 +468,10 @@ fn two_thousand_near_the_threshold_join_in_seconds() {
     assert!(f.len() >= 2 && f.iter().all(|f| f.level == Level::Alike));
     assert!(f[0].members.len() > 1000);
     // 0.6 s in a release build, 4.5 s in a debug one; checking each refusal again,
-    // unit by unit, took 185 s in a release build.
-    assert!(took.as_secs_f64() < 10.0, "{took:?}");
+    // unit by unit, took 185 s in a release build. A hosted macOS runner took 10.8 s in a
+    // debug build, so the limit is 60 s, which still catches the 185 s case by a factor of
+    // three.
+    assert!(took.as_secs_f64() < 60.0, "{took:?}");
 }
 
 /// A small deterministic generator (splitmix64 seeding, xorshift64*).
