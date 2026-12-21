@@ -720,7 +720,11 @@ fn an_odd_home_is_used_as_it_is() {
     odd.push(" utf-8");
     assert_eq!(odd.to_str(), None);
     let f = Fixture::with_home(&[OsStr::new("a home"), &odd]);
+    // Where the platform says the system keeps such a folder name, the home must be made:
+    // a failure there is no refusal by the file system.
+    let kept = testing::folder_named_not_utf8(&f.root).is_some();
     let taken = std::fs::create_dir_all(&f.home).is_ok();
+    assert!(taken || !kept, "{}", f.home.display());
     match f.setup() {
         Ok(SetupDone::Installed) if taken => {
             assert!(f.installed());

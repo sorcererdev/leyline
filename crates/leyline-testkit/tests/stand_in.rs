@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use sorcerer_leyline_platform::paths::canonical;
 use sorcerer_leyline_platform::process::ended_by_signal;
 use sorcerer_leyline_platform::testing::{
-    cannot_here, is_running, link_to, mode_of, name_not_utf8, not_run,
+    cannot_here, folder_named_not_utf8, is_running, link_to, mode_of, not_run,
 };
 use sorcerer_leyline_testkit::stand_in::PLACE_A_COPY;
 use sorcerer_leyline_testkit::{StandIn, copy_stand_in, helper_program};
@@ -871,16 +871,17 @@ fn write_stand_in_writes_another_stand_in_with_its_nested_steps() {
 #[test]
 fn write_stand_in_writes_in_a_folder_whose_name_is_not_text() {
     let p = Place::new();
-    let mut name = std::ffi::OsString::from("not ");
-    name.push(name_not_utf8());
-    let folder = p.tools.join(&name);
-    if fs::create_dir(&folder).is_err() {
+    // The platform makes the folder where the system keeps such a name, and answers
+    // `None` only where it keeps none.
+    let Some(folder) = folder_named_not_utf8(&p.tools) else {
         cannot_here(
             "write_stand_in_writes_in_a_folder_whose_name_is_not_text",
             "the file system keeps no folder name that is not UTF-8",
         );
         return;
-    }
+    };
+    assert!(folder.is_dir(), "{}", folder.display());
+    assert_eq!(folder.file_name().and_then(|n| n.to_str()), None);
     let mut inner = StandIn::new(&p.tools, "unused");
     inner.version("installed 1.0");
     let installer = p

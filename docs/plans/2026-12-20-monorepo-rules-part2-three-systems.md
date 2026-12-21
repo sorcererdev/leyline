@@ -621,7 +621,9 @@ do.
   before and after it run, among them a file that is not a program at the program's
   place.
 - `write_stand_in_writes_in_a_folder_whose_name_is_not_text` (testkit,
-  `tests/stand_in.rs`): macOS; the file system keeps no folder name that is not UTF-8.
+  `tests/stand_in.rs`): macOS and Windows; it returns where `folder_named_not_utf8`
+  answers `None`, which it does on both (on Linux it makes the folder, and a failure to
+  run there fails the test).
 - `doctor_reports_the_setup_copy_and_the_helpers` (CLI, `tests/deps.rs`): Windows; files
   have no mode, so the setup copy cannot lose its right to run and the part that checks
   `doctor` on such a copy does not run. The parts before and after it run.
