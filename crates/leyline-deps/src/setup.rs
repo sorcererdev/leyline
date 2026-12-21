@@ -16,9 +16,9 @@ use std::time::{Duration, SystemTime};
 
 use sorcerer_leyline_lang::Language;
 
-use crate::runner::{
-    Ended, TempDir, by_variable, ended, is_executable, last_line, on_path, wait_within,
-};
+use sorcerer_leyline_platform::files::program_on;
+
+use crate::runner::{Ended, TempDir, by_variable, ended, last_line, on_path, wait_within};
 use crate::tree::write_files as write_config;
 use crate::{DepsConfig, FoundBy, SetupConfig, Unavailable, copy_dir, find_in, read_scip, run};
 
@@ -52,8 +52,6 @@ pub enum SetupError {
     NotProved { reason: String },
     /// A folder or file could not be made, written or renamed: one line.
     Local { reason: String },
-    /// Not a system an indexer can run on.
-    Unsupported,
 }
 
 /// How long the installer may run before it is stopped.
@@ -64,14 +62,33 @@ const SAMPLE_BUDGET: Duration = Duration::from_secs(120);
 /// a later run removes it.
 const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Whether a whole copy is under its final name: its program is there and runnable.
+/// Whether a whole copy is under its final name: its program is there and runnable
+/// ([`program_at`] finds it).
 pub fn installed(
     home: &Path,
     language: &Language,
     config: &DepsConfig,
     recipe: &SetupConfig,
 ) -> bool {
-    is_executable(&final_dir(home, language, config, recipe).join(&recipe.program))
+    let dir = final_dir(home, language, config, recipe);
+    program_at(&program_place(&dir, &recipe.program)).is_some()
+}
+
+/// The place of the recipe's `program` in the copy at `dir`: `dir` joined with each of
+/// the program's components in turn, so that the path is spelled with the system's
+/// separator throughout (the recipe writes `/` between them).
+pub(crate) fn program_place(dir: &Path, program: &str) -> PathBuf {
+    Path::new(program)
+        .components()
+        .fold(dir.to_path_buf(), |path, c| path.join(c))
+}
+
+/// The program the system runs at `place`, found in its folder by its name with
+/// [`program_on`]: on Unix `place` itself when it can be run; on Windows the file of
+/// that name with an extension of `PATHEXT` (the command file an installer may write), as
+/// the folder spells it. None when nothing there can be run.
+pub(crate) fn program_at(place: &Path) -> Option<PathBuf> {
+    program_on(place.parent()?, place.file_name()?.to_str()?)
 }
 
 fn final_dir(
@@ -103,9 +120,6 @@ pub fn setup(
     path: Option<&OsStr>,
     say: &dyn Fn(&str),
 ) -> Result<SetupDone, SetupError> {
-    if !cfg!(unix) {
-        return Err(SetupError::Unsupported);
-    }
     let home = std::path::absolute(home)
         .map_err(|e| local(format!("cannot use the folder {}: {e}", home.display())))?;
     let final_dir = final_dir(&home, language, config, recipe);
@@ -358,15 +372,15 @@ impl Prover<'_> {
         let (config, recipe) = (self.config, self.recipe);
         // Checked when the recipe was read.
         debug_assert!(under(dir, &recipe.program).is_some(), "{}", recipe.program);
-        let program = dir.join(&recipe.program);
+        let place = program_place(dir, &recipe.program);
         // The indexer can only be the copy: its variable is hidden, and an executable
         // file given as the setup copy is taken before `PATH` is looked at.
-        if !is_executable(&program) {
+        let Some(program) = program_at(&place) else {
             return Err(not_proved(format!(
                 "{} is not there, or cannot be run",
-                program.display()
+                place.display()
             )));
-        }
+        };
         let env = |name: &str| {
             if name == config.program_env {
                 None

@@ -14,6 +14,36 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
 }
 
+/// Sets a directory's time of last change to `time`, for tests that make a folder look
+/// old.
+///
+/// On Unix the directory is opened for reading and its time set through that handle. On
+/// Windows a directory opens only with the backup-semantics flag, and setting a time needs
+/// the right to write its attributes: it is opened with both.
+///
+/// Example: `set_directory_modified(&root.join("src"), UNIX_EPOCH + one_day)`.
+pub fn set_directory_modified(dir: &Path, time: std::time::SystemTime) -> io::Result<()> {
+    open_directory_for_times(dir)?.set_modified(time)
+}
+
+#[cfg(unix)]
+fn open_directory_for_times(dir: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::open(dir)
+}
+
+#[cfg(windows)]
+fn open_directory_for_times(dir: &Path) -> io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // `FILE_WRITE_ATTRIBUTES` of the Windows header `winnt.h`.
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    // `FILE_FLAG_BACKUP_SEMANTICS` of the Windows header `WinBase.h`.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,5 +96,21 @@ mod tests {
             "{}",
             path.display()
         );
+    }
+
+    #[test]
+    fn a_directory_takes_the_time_it_is_given() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let folder = dir.path().join("old");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("f"), "x").unwrap();
+        let two_days = std::time::Duration::from_secs(2 * 24 * 60 * 60);
+        let then = std::time::SystemTime::now() - two_days;
+        set_directory_modified(&folder, then).unwrap();
+        let got = std::fs::metadata(&folder).unwrap().modified().unwrap();
+        let off = got.duration_since(then).unwrap_or_else(|e| e.duration());
+        assert!(off < std::time::Duration::from_secs(1), "{got:?} {then:?}");
+        // A missing directory is an error.
+        assert!(set_directory_modified(&dir.path().join("nope"), then).is_err());
     }
 }

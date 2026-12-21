@@ -613,8 +613,15 @@ do.
   files have no mode, so a program cannot take away its own right to run. It returns
   after the first run, before its assertions.
 - `a_damaged_setup_copy_is_skipped` (deps, `tests/runner.rs`): Windows; files have no
-  mode, so a copy cannot lose its right to run and that part does not run. The part with
-  a directory where the program should be runs first, on every system.
+  mode, so a copy cannot lose its right to run and that part does not run. The parts with
+  a directory, and with a file that is not a program, where the program should be run
+  first, on every system.
+- `a_damaged_copy_is_replaced` (deps, `tests/setup.rs`): Windows; files have no mode, so
+  the copy's program cannot lose its right to run and that part does not run. The parts
+  before and after it run, among them a file that is not a program at the program's
+  place.
+- `write_stand_in_writes_in_a_folder_whose_name_is_not_text` (testkit,
+  `tests/stand_in.rs`): macOS; the file system keeps no folder name that is not UTF-8.
 - `doctor_reports_the_setup_copy_and_the_helpers` (CLI, `tests/deps.rs`): Windows; files
   have no mode, so the setup copy cannot lose its right to run and the part that checks
   `doctor` on such a copy does not run. The parts before and after it run.

@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use sorcerer_leyline_platform::paths::canonical;
 use sorcerer_leyline_platform::process::ended_by_signal;
-use sorcerer_leyline_platform::testing::{cannot_here, is_running, link_to, mode_of, not_run};
+use sorcerer_leyline_platform::testing::{
+    cannot_here, is_running, link_to, mode_of, name_not_utf8, not_run,
+};
 use sorcerer_leyline_testkit::stand_in::PLACE_A_COPY;
 use sorcerer_leyline_testkit::{StandIn, copy_stand_in, helper_program};
 use tempfile::TempDir;
@@ -862,6 +864,42 @@ fn write_stand_in_writes_another_stand_in_with_its_nested_steps() {
     );
     p.put("gone", "");
     assert_eq!(p.run(&program, &[]).status.code(), Some(8));
+}
+
+/// An installer runs in the folder it installs into, whose name may not be text: what it
+/// writes there runs all the same, finding its file beside itself.
+#[test]
+fn write_stand_in_writes_in_a_folder_whose_name_is_not_text() {
+    let p = Place::new();
+    let mut name = std::ffi::OsString::from("not ");
+    name.push(name_not_utf8());
+    let folder = p.tools.join(&name);
+    if fs::create_dir(&folder).is_err() {
+        cannot_here(
+            "write_stand_in_writes_in_a_folder_whose_name_is_not_text",
+            "the file system keeps no folder name that is not UTF-8",
+        );
+        return;
+    }
+    let mut inner = StandIn::new(&p.tools, "unused");
+    inner.version("installed 1.0");
+    let installer = p
+        .stand_in("installer")
+        .write_stand_in(Path::new("node_modules/.bin/indexer"), &inner)
+        .stdout("installed\n")
+        .write();
+    assert_eq!(
+        seen(&run_in(&installer, &folder, &[])),
+        (Some(0), "installed\n".to_string(), String::new())
+    );
+    let mut program = folder.join("node_modules").join(".bin").join("indexer");
+    program
+        .as_mut_os_string()
+        .push(std::env::consts::EXE_SUFFIX);
+    assert_eq!(
+        seen(&p.run(&program, &["--version"])),
+        (Some(0), "installed 1.0\n".to_string(), String::new())
+    );
 }
 
 #[test]

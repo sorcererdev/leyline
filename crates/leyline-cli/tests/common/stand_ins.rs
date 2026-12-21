@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
-use sorcerer_leyline_platform::testing;
+use sorcerer_leyline_platform::{files, testing};
 use sorcerer_leyline_testkit::{StandIn, helper_program};
 
 use super::run::Out;
@@ -55,15 +55,24 @@ pub fn stand_in_indexer(version: &str, tools: &Path, at: &Path) -> StandIn {
     indexer
 }
 
-/// Where the program of the registered recipe is, inside its copy's folder under `home`.
+/// The copy's folder of the registered recipe under `home`, and the place of its program
+/// inside it, joined a component at a time as the engine joins it. A stand-in written at
+/// that place gets the system's extension for a program; [`program_at`] finds it.
 pub fn setup_copy(home: &Path) -> (PathBuf, PathBuf) {
     let python = sorcerer_leyline_lang::by_name("python").expect("python is registered");
     let config = sorcerer_leyline_deps::config_of(python).expect("python has a deps.toml");
     let recipe = sorcerer_leyline_deps::setup_of(python).expect("python has a setup.toml");
     let folder =
         sorcerer_leyline_deps::copy_dir(home, python.name, &config.indexer, &recipe.version);
-    let program = folder.join(&recipe.program);
-    (folder, program)
+    let place = Path::new(&recipe.program)
+        .components()
+        .fold(folder.clone(), |path, c| path.join(c));
+    (folder, place)
+}
+
+/// The program the system would run at `place`, as its folder holds it.
+pub fn program_at(place: &Path) -> Option<PathBuf> {
+    files::program_on(place.parent()?, place.file_name()?.to_str()?)
 }
 
 /// A stand-in installer at `dir/installer` (with the system's extension for a program),

@@ -1143,7 +1143,8 @@ fn setup_runs_outside_a_repository() {
     let p = SetupPlaces::new();
     let out = p.setup(0, &[], &[]);
     assert_eq!(out.stderr, "");
-    assert!(common::setup_copy(&p.home).1.is_file());
+    let program = common::program_at(&common::setup_copy(&p.home).1);
+    assert!(program.as_ref().is_some_and(|p| p.is_file()), "{program:?}");
     // Run from inside a repository, it is the same: the repository is not looked at.
     let (r, _) = shop_repo();
     let again = common::run_setup(&p.home, &p.installer, r.path(), 0, &[], &[]);
@@ -1166,8 +1167,13 @@ fn setup_installs_and_says_where() {
     assert_eq!(out.stdout, p.installed());
     assert_eq!(out.stderr, "");
     assert_eq!(common::installs(&p.tools), 1);
-    let (folder, program) = common::setup_copy(&p.home);
-    assert!(program.is_file(), "{}", program.display());
+    let (folder, place) = common::setup_copy(&p.home);
+    let program = common::program_at(&place);
+    assert!(
+        program.as_ref().is_some_and(|p| p.is_file()),
+        "{}",
+        place.display()
+    );
     // Only the copy is left: nothing beside it but the lock.
     let parent = folder.parent().unwrap();
     let mut names: Vec<String> = std::fs::read_dir(parent)
@@ -1280,7 +1286,8 @@ fn setup_with_a_failing_installer_says_why() {
 fn setup_with_no_home_says_so() {
     let p = SetupPlaces::new();
     // Neither the user's home nor any variable a cache folder is read from.
-    let mut remove = vec!["LEYLINE_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"];
+    let mut remove = vec!["LEYLINE_HOME"];
+    remove.extend(testing::user_cache_vars());
     remove.extend(
         testing::user_home_vars(Path::new(""))
             .iter()

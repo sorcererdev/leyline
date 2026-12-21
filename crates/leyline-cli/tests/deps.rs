@@ -1593,10 +1593,11 @@ fn assert_doctor_with_no_folder_to_look_in(h: &History, p: &Places) {
     for (home, _) in testing::user_home_vars(Path::new("")) {
         cmd.env_remove(home);
     }
+    for name in testing::user_cache_vars() {
+        cmd.env_remove(name);
+    }
     cmd.env_remove("LEYLINE_SCIP_PYTHON")
         .env_remove("LEYLINE_HOME")
-        .env_remove("XDG_CACHE_HOME")
-        .env_remove("LOCALAPPDATA")
         .env("LEYLINE_NODE", &p.node)
         .env("PATH", &p.bin)
         .arg("-C")

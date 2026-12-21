@@ -192,6 +192,7 @@ fn steps_file() -> Result<PathBuf, String> {
         return Ok(file);
     }
     if let Ok(Some(trailer)) = trailer_of(&started)
+        && !trailer.steps.as_os_str().is_empty()
         && let Some(file) = found(trailer.steps)
     {
         return Ok(file);
@@ -206,6 +207,7 @@ fn steps_file() -> Result<PathBuf, String> {
 /// What every copy carries after the program's own bytes: the absolute path of the file
 /// it was written with, that path's length in [`DIGITS`] digits, and [`MARK`].
 struct Trailer {
+    /// Empty when that path is not text and the trailer names no file.
     steps: PathBuf,
     /// How many bytes of the copy are the program's own.
     program_len: u64,
@@ -246,12 +248,12 @@ fn trailer_of(program: &Path) -> io::Result<Option<Trailer>> {
         .map(|steps| Trailer { steps, program_len }))
 }
 
-/// The trailer that names `steps` as a copy's file.
+/// The trailer that names `steps` as a copy's file. A path that is not text (a folder an
+/// installer runs in may have such a name) is not named: the trailer then names no file,
+/// and the copy finds its file only beside itself, where `write_stand_in` puts it.
 fn trailer(steps: &Path) -> io::Result<Vec<u8>> {
     let steps = std::path::absolute(steps)?;
-    let text = steps
-        .to_str()
-        .ok_or_else(|| io::Error::other("the path is not text"))?;
+    let text = steps.to_str().unwrap_or_default();
     Ok([
         text.as_bytes(),
         format!("{:0DIGITS$}", text.len()).as_bytes(),

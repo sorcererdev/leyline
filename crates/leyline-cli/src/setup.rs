@@ -61,10 +61,6 @@ fn cannot_install(indexer: &str, error: SetupError) -> Failure {
         SetupError::Installer { reason }
         | SetupError::NotProved { reason }
         | SetupError::Local { reason } => (reason, None),
-        SetupError::Unsupported => (
-            "setup runs only where an indexer can run, on a Unix system".to_string(),
-            None,
-        ),
     };
     let reason = reason.trim_end().trim_end_matches('.');
     let mut message = format!(

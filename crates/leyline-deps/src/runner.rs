@@ -21,6 +21,7 @@ pub(crate) use sorcerer_leyline_platform::files::is_executable;
 use sorcerer_leyline_platform::files::{link_helper, program_on};
 use sorcerer_leyline_platform::process::{self, base_environment, ended_by_signal};
 
+use crate::setup::{program_at, program_place};
 use crate::{
     DepsConfig, FailurePattern, Helper, MAX_NOT_COVERED, config_of, copy_dir, home, setup_of,
 };
@@ -336,11 +337,16 @@ pub fn find(config: &DepsConfig) -> Result<Found, Unavailable> {
     find_in(config, setup.as_deref(), &env, path.as_deref())
 }
 
-/// Where the program of the copy `setup` installed for this config would be: the
+/// Where the program of the copy `setup` installed for this config is, or would be: the
 /// program of the recipe of the registered language whose `deps.toml` gave `config`,
 /// inside its copy's folder ([`copy_dir`]) under the user's folder ([`home`], through
 /// `env`). None when no registered language gave this config, the language has no
-/// recipe, or no user's folder can be told. Whether anything is there is not looked at.
+/// recipe, or no user's folder can be told.
+///
+/// It is the program the system runs at the recipe's place when there is one (on Windows
+/// that file's name has the extension that makes it a program); else the place itself,
+/// spelled with the system's separator throughout. Whether the program can be run is
+/// for the caller to ask.
 pub fn setup_program(
     config: &DepsConfig,
     env: &dyn Fn(&str) -> Option<OsString>,
@@ -350,7 +356,8 @@ pub fn setup_program(
         .find(|l| config_of(l).is_some_and(|c| c == config))?;
     let recipe = setup_of(language)?;
     let dir = copy_dir(&home(env)?, language.name, &config.indexer, &recipe.version);
-    Some(dir.join(&recipe.program))
+    let place = program_place(&dir, &recipe.program);
+    Some(program_at(&place).unwrap_or(place))
 }
 
 /// Finds the program and its helpers and asks the program its version.

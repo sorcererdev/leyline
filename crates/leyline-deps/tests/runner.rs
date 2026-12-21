@@ -1463,6 +1463,26 @@ fn a_damaged_setup_copy_is_skipped() {
     let dir = p.setup.parent().unwrap();
     let found = find_in(python_config(), Some(dir), &|_| None, Some(&path)).unwrap();
     assert_eq!(found.by, FoundBy::Path);
+    // Nor is a file at the program's place that is not a program: without the right to
+    // run where files have a mode, without a program's extension where a program is
+    // known by it. `setup_program` gives that place, and it is passed over.
+    let home = p.setup.parent().unwrap().join("home");
+    let place = home
+        .join("indexers")
+        .join("python")
+        .join("scip-python-0.6.8")
+        .join("node_modules")
+        .join(".bin")
+        .join("scip-python");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    files::create_new_plain(&place)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"not a program"))
+        .unwrap();
+    let env = vars(&[("LEYLINE_HOME", home.as_os_str())]);
+    let given = setup_program(python_config(), &env);
+    assert_eq!(given.as_deref(), Some(place.as_path()));
+    let found = find_in(python_config(), given.as_deref(), &|_| None, Some(&path)).unwrap();
+    assert_eq!(found.by, FoundBy::Path);
     // Nor is a copy that has lost its right to run.
     testing::set_mode(&p.setup, 0o644).unwrap();
     if testing::mode_of(&p.setup).unwrap().is_none() {
@@ -1558,13 +1578,31 @@ fn copy_dir_is_under_indexers() {
 /// user's folder.
 #[test]
 fn the_setup_program_is_the_recipes() {
-    let env = vars(&[("LEYLINE_HOME", OsStr::new("/h"))]);
-    assert_eq!(
-        setup_program(python_config(), &env),
-        Some(PathBuf::from(
-            "/h/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python"
-        ))
-    );
+    // An absolute folder on every system: on Unix the place below is
+    // `<cwd>/h/indexers/python/scip-python-0.6.8/node_modules/.bin/scip-python`.
+    let h = std::env::current_dir().unwrap().join("h");
+    let env = vars(&[("LEYLINE_HOME", h.as_os_str())]);
+    let place = h
+        .join("indexers")
+        .join("python")
+        .join("scip-python-0.6.8")
+        .join("node_modules")
+        .join(".bin")
+        .join("scip-python");
+    assert_eq!(setup_program(python_config(), &env), Some(place));
+    // A copy there: its program, as the folder holds it.
+    let dir = tempfile::tempdir().unwrap();
+    let env = vars(&[("LEYLINE_HOME", dir.path().as_os_str())]);
+    let bin = dir
+        .path()
+        .join("indexers")
+        .join("python")
+        .join("scip-python-0.6.8")
+        .join("node_modules")
+        .join(".bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = StandIn::new(&bin, "scip-python").write();
+    assert_eq!(setup_program(python_config(), &env), Some(program));
     // No home, no copy to look for.
     assert_eq!(setup_program(python_config(), &|_| None), None);
     // A config that is no registered language's has no recipe.

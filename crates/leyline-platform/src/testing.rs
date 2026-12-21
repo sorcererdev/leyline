@@ -366,6 +366,33 @@ fn home_names() -> &'static [&'static str] {
     &["HOME", "USERPROFILE"]
 }
 
+/// The names of the variables the user's cache folder is read from on this system (see
+/// [`crate::dirs::user_cache_dir`]), for a test that unsets them all to leave no cache
+/// folder to be told.
+///
+/// On macOS it is `HOME`. On other Unix systems it is `XDG_CACHE_HOME` and `HOME`. On
+/// Windows it is `LOCALAPPDATA`.
+///
+/// Example: `for name in user_cache_vars() { command.env_remove(name); }`.
+pub fn user_cache_vars() -> &'static [&'static str] {
+    cache_names()
+}
+
+#[cfg(target_os = "macos")]
+fn cache_names() -> &'static [&'static str] {
+    &["HOME"]
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn cache_names() -> &'static [&'static str] {
+    &["XDG_CACHE_HOME", "HOME"]
+}
+
+#[cfg(windows)]
+fn cache_names() -> &'static [&'static str] {
+    &["LOCALAPPDATA"]
+}
+
 /// Whether a process with this id is running, for tests that check a stop reached a
 /// program and what it started. A process that cannot be seen counts as not running.
 ///
@@ -823,5 +850,24 @@ mod tests {
         );
         // Every variable carries the folder itself.
         assert!(vars.iter().all(|(_, v)| v == home.as_os_str()));
+    }
+
+    #[test]
+    fn the_cache_folder_is_read_only_from_the_cache_variables() {
+        // An absolute folder for any name: with every variable set, there is a cache folder.
+        let root = std::env::current_dir().unwrap();
+        let all = |name: &str| Some(root.join(name).into_os_string());
+        assert!(crate::dirs::user_cache_dir(&all).is_some());
+        // With those `user_cache_vars` names unset and every other set, there is none.
+        let names = user_cache_vars();
+        assert!(!names.is_empty());
+        let without =
+            |name: &str| (!names.contains(&name)).then(|| root.join(name).into_os_string());
+        assert_eq!(crate::dirs::user_cache_dir(&without), None, "{names:?}");
+        // None of them is there in vain: each alone gives a folder.
+        for name in names {
+            let only = |n: &str| (n == *name).then(|| root.join(n).into_os_string());
+            assert!(crate::dirs::user_cache_dir(&only).is_some(), "{name}");
+        }
     }
 }
