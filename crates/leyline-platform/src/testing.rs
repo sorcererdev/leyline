@@ -297,8 +297,21 @@ mod tests {
         assert!(mode_of(&dir.path().join("missing")).is_err());
     }
 
+    /// Whether this process is the superuser, for whom a mode stops no one.
+    #[cfg(unix)]
+    fn superuser() -> bool {
+        // SAFETY: `geteuid` has no arguments and cannot fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    #[cfg(not(unix))]
+    fn superuser() -> bool {
+        false
+    }
+
     #[test]
     fn a_folder_cannot_be_listed_after_forbid_listing_and_can_after_allow_listing() {
+        let test = "a_folder_cannot_be_listed_after_forbid_listing_and_can_after_allow_listing";
         let dir = TempDir::new().unwrap();
         let inner = dir.path().join("d");
         fs::create_dir(&inner).unwrap();
@@ -306,26 +319,49 @@ mod tests {
         let listed_while_forbidden = fs::read_dir(&inner).is_ok();
         allow_listing(&inner).unwrap();
         assert!(fs::read_dir(&inner).is_ok());
-        if listed_while_forbidden {
+        if cfg!(windows) {
             cannot_here(
-                "a_folder_cannot_be_listed",
-                "listing rights cannot be taken",
+                test,
+                "listing rights are in access lists, which forbid_listing does not touch",
             );
+            return;
         }
+        if superuser() {
+            not_run(
+                test,
+                "the process is the superuser, for whom a mode stops no one",
+            );
+            return;
+        }
+        assert!(
+            !listed_while_forbidden,
+            "a folder closed to listing was listed"
+        );
     }
 
     #[test]
     fn a_folder_cannot_be_written_in_after_forbid_writing() {
+        let test = "a_folder_cannot_be_written_in_after_forbid_writing";
         let dir = TempDir::new().unwrap();
         let inner = dir.path().join("d");
         fs::create_dir(&inner).unwrap();
-        if forbid_writing(&inner).is_err() {
-            cannot_here("a_folder_cannot_be_written_in", "writing cannot be taken");
+        let forbidden = forbid_writing(&inner);
+        if cfg!(windows) {
+            assert_eq!(forbidden.unwrap_err().kind(), io::ErrorKind::Unsupported);
+            cannot_here(test, "a folder cannot be closed to writing there");
             return;
         }
+        forbidden.unwrap();
         let refused = fs::write(inner.join("f"), "x").is_err();
         allow_writing(&inner).unwrap();
         fs::write(inner.join("f"), "x").unwrap();
+        if superuser() {
+            not_run(
+                test,
+                "the process is the superuser, for whom a mode stops no one",
+            );
+            return;
+        }
         assert!(refused, "a file was made in a folder closed to writing");
     }
 
@@ -346,7 +382,10 @@ mod tests {
                 assert!(folder.parent() == Some(dir.path()));
                 assert!(folder.file_name().unwrap().to_str().is_none());
             }
-            None => cannot_here("a_folder_named_not_utf8", "no such name"),
+            None => cannot_here(
+                "a_folder_named_not_utf8_is_made_or_not_offered",
+                "the file system keeps no folder name that is not UTF-8",
+            ),
         }
     }
 
