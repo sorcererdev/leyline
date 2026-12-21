@@ -1479,6 +1479,32 @@ mod reach {
         assert!(left.is_empty(), "left behind: {left:?}");
     }
 
+    /// Two stop signals at once during a run of a stand-in that does not end when the
+    /// command is gone: the second ends the command with 130, and only once the stand-in
+    /// is stopped. The second is a terminate signal, which the command takes as it takes
+    /// an interrupt: two interrupts sent at once may reach it as one.
+    #[test]
+    fn a_second_interrupt_at_once_leaves_no_indexer() {
+        use sorcerer_leyline_platform::testing::{Signal, cannot_here, is_running, send_signal};
+        let test = "a_second_interrupt_at_once_leaves_no_indexer";
+        let h = package();
+        let program = heedless(&h);
+        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&program)));
+        following_without(&w, 0);
+        let pid: u32 = pid_once_running(&h).parse().unwrap();
+        assert!(is_running(pid));
+        if let Err(e) = send_signal(w.pid(), Signal::Interrupt) {
+            assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
+            cannot_here(test, "a signal cannot be sent to one process");
+            return;
+        }
+        // The command may have ended before the test sends it: that is no failure.
+        let _ = send_signal(w.pid(), Signal::Terminate);
+        let (code, stderr) = w.ended("an interrupt and a terminate signal");
+        assert_eq!(code, 130, "{stderr}");
+        until("the indexer to end", || !is_running(pid));
+    }
+
     /// A stand-in that answers as the fake indexer, except that, asked its version while
     /// `TOOLS/hold` exists, it writes its process id to `TOOLS/vpid` and waits until its
     /// parent is gone (30 seconds at most), then fails.

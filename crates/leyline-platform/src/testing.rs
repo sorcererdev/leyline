@@ -255,6 +255,54 @@ fn process_listed(pid: u32) -> bool {
         .is_some_and(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
 }
 
+/// A signal a test sends to a program, as a terminal or the system would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// What Ctrl-C at a terminal sends (`SIGINT`).
+    Interrupt,
+    /// What asks a program to end (`SIGTERM`).
+    Terminate,
+    /// What a closed terminal sends (`SIGHUP`).
+    Hangup,
+}
+
+/// Sends `signal` to the process `pid` alone, for tests of how a program ends on one.
+///
+/// On Unix it sends the signal with `kill`, and answers the system's error when there is
+/// no such process. Windows has no signals to send to one process: it answers an
+/// `Unsupported` error, and the test says it cannot run.
+///
+/// Example: `send_signal(child.id(), Signal::Interrupt)` is what Ctrl-C would do to the
+/// child alone.
+pub fn send_signal(pid: u32, signal: Signal) -> io::Result<()> {
+    signal_here(pid, signal)
+}
+
+#[cfg(unix)]
+fn signal_here(pid: u32, signal: Signal) -> io::Result<()> {
+    let pid = libc::pid_t::try_from(pid)
+        .ok()
+        .filter(|pid| *pid > 0)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let number = match signal {
+        Signal::Interrupt => libc::SIGINT,
+        Signal::Terminate => libc::SIGTERM,
+        Signal::Hangup => libc::SIGHUP,
+    };
+    // SAFETY: `kill` takes two plain numbers and touches no memory of ours. The id is
+    // positive, so it names one process, never a group or "every process".
+    if unsafe { libc::kill(pid, number) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+fn signal_here(_pid: u32, _signal: Signal) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

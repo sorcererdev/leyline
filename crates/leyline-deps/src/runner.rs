@@ -13,7 +13,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub(crate) use sorcerer_leyline_platform::files::is_executable;
@@ -249,8 +249,8 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 const STOPPED_REASON: &str = "it was stopped";
 
 /// Stops the runs of this process, for good: the command is ending. A program the runner
-/// waits for, the indexer above all, is killed and waited, within [`POLL`], and one
-/// started later is killed at once; such a run is not remembered as a failure, as a run
+/// waits for, the indexer above all, is killed with all it started and waited, within
+/// [`POLL`], and one asked for later is not started; such a run is not remembered as a failure, as a run
 /// ended by a signal is not, and its directories are removed as after any run. A wait
 /// for a tree's lock ends.
 pub fn stop_runs() {
@@ -260,6 +260,50 @@ pub fn stop_runs() {
 /// Whether [`stop_runs`] has been called.
 pub(crate) fn runs_stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
+}
+
+/// Whether the process is about to exit: set by [`end_runs`].
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+/// How many calls of [`wait_within`] are under way: each counts from before it may start
+/// its program until that program has ended and been waited for.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+/// Stops the runs of this process as [`stop_runs`] does, because the process is about to
+/// exit, and waits until no program the runner started is left, for `patience` at most.
+/// Whether none is left. A thread whose run this stops goes no further than the stop: it
+/// waits for the exit, so that nothing of the command's work is done after the signal.
+/// For a signal handler, which exits once this returns.
+pub fn end_runs(patience: Duration) -> bool {
+    ENDING.store(true, Ordering::SeqCst);
+    stop_runs();
+    let deadline = Instant::now() + patience;
+    loop {
+        if WAITING.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(POLL.min(deadline - now));
+    }
+}
+
+/// One call of [`wait_within`] under way, counted in [`WAITING`] while it lives.
+struct Waiting;
+
+impl Waiting {
+    fn new() -> Waiting {
+        WAITING.fetch_add(1, Ordering::SeqCst);
+        Waiting
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// What a run gives that [`stop_runs`] ended, or kept from starting: a failure that is
@@ -648,10 +692,34 @@ pub(crate) enum Ended {
 }
 
 /// Starts `command` in a group of its own ([`process::start`]) and waits for it,
-/// stopping it once `budget` has passed, or once [`stop_runs`] has been called. A stop
-/// ends the child and every process it started, and waits for the child. The child does
-/// not get an interrupt typed at the terminal: [`stop_runs`] is what ends it then.
+/// stopping it once `budget` has passed, or once [`stop_runs`] has been called; after
+/// [`stop_runs`] it is not started at all. A stop ends the child and every process it
+/// started, and waits for the child. The child does not get an interrupt typed at the
+/// terminal: the command's handler of the signal calls [`end_runs`], which ends it.
+///
+/// After [`end_runs`], once the child is gone, the calling thread waits for the process to
+/// exit and never returns.
 pub(crate) fn wait_within(command: Command, budget: Duration) -> io::Result<Ended> {
+    // Counted before the stop is asked: either `end_runs` sees this call and waits for
+    // it, or this call sees the stop and starts nothing.
+    let waiting = Waiting::new();
+    let ended = if runs_stopped() {
+        Ok(Ended::Stopped)
+    } else {
+        start_and_wait(command, budget)
+    };
+    drop(waiting);
+    if ENDING.load(Ordering::SeqCst) {
+        // The signal's handler exits the process once every run is counted out.
+        loop {
+            std::thread::park();
+        }
+    }
+    ended
+}
+
+/// [`wait_within`]'s start of `command`, and its wait.
+fn start_and_wait(command: Command, budget: Duration) -> io::Result<Ended> {
     let mut child = process::start(command)?;
     let deadline = Instant::now().checked_add(budget);
     loop {

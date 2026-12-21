@@ -975,8 +975,34 @@ fn of_a_question(cli: &Cli) -> Result<String, Failure> {
     }
 }
 
+/// How long a signal's handler waits for the runner to stop what it started before the
+/// command exits all the same: a stop that does not end must not hold the command.
+pub(crate) const STOP_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The exit status of a command that a signal ended (an interrupt, a terminate signal,
+/// a hangup), as a shell gives one an interrupt ended.
+pub(crate) const SIGNALLED: i32 = 130;
+
+/// For every command but `city --watch`, which handles the signals itself: on an
+/// interrupt, a terminate signal or a hangup, the indexer or installer the command runs
+/// is stopped with all it started, and the command exits with [`SIGNALLED`] at once,
+/// printing nothing more and doing nothing more of its work. Installed here, once, for all
+/// of them: any of them may run the indexer, its version question or the installer, and
+/// a process takes one handler only. Where it cannot be installed, the signal ends the
+/// command as it always did.
+fn on_signal_stop_and_exit(cli: &Cli) {
+    if matches!(cli.command, Command::City { watch: Some(_), .. }) {
+        return;
+    }
+    let _ = ctrlc::set_handler(|| {
+        sorcerer_leyline_deps::end_runs(STOP_PATIENCE);
+        std::process::exit(SIGNALLED);
+    });
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    on_signal_stop_and_exit(&cli);
     match run(cli) {
         Ok((out, code)) => {
             let mut stdout = std::io::stdout().lock();

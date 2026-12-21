@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::deps::DepsArgs;
-use crate::{Cli, Env, Failure, engine_ignore_file};
+use crate::{Cli, Env, Failure, SIGNALLED, STOP_PATIENCE, engine_ignore_file};
 
 use answer::Asked;
 use bell::Bell;
@@ -112,11 +112,13 @@ fn token() -> Result<String, Failure> {
 
 /// On the first interrupt, `SIGTERM` or `SIGHUP`, a run of the indexer is stopped, the
 /// threads are told to end and the server stops waiting for requests; on a second the
-/// process ends at once.
+/// process ends at once, once a run of the indexer is stopped with all it started (for
+/// [`STOP_PATIENCE`] at most).
 fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), Failure> {
     ctrlc::set_handler(move || {
         if bell.stop() {
-            std::process::exit(130);
+            sorcerer_leyline_deps::end_runs(STOP_PATIENCE);
+            std::process::exit(SIGNALLED);
         }
         sorcerer_leyline_deps::stop_runs();
         server.unblock();

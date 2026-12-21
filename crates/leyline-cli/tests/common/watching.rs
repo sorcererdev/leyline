@@ -335,6 +335,12 @@ impl Watching {
             .status()
             .unwrap();
         assert!(sent.success(), "kill -{name} {pid}");
+        self.wait_for_end(&format!("SIG{name}"))
+    }
+
+    /// The exit code (-1 when a signal killed it) and stderr once the command has ended,
+    /// after what `after` says; fails after 30 seconds.
+    fn wait_for_end(&mut self, after: &str) -> (i32, String) {
         let start = Instant::now();
         let child = self.child.as_mut().unwrap();
         loop {
@@ -350,7 +356,7 @@ impl Watching {
             }
             assert!(
                 start.elapsed() < PATIENCE,
-                "the command did not end within 30 s of SIG{name}"
+                "the command did not end within 30 s of {after}"
             );
             std::thread::sleep(PAUSE);
         }
@@ -515,6 +521,15 @@ impl Interrupting {
     /// As [`Watching::terminate`]: the exit code and stderr once the command has ended.
     pub fn terminate(mut self) -> (i32, String) {
         self.0.take().expect("the command is watched").terminate()
+    }
+
+    /// The exit code and stderr once the command has ended, after what `after` says (a
+    /// signal the test sent itself); fails after 30 seconds.
+    pub fn ended(mut self, after: &str) -> (i32, String) {
+        self.0
+            .as_mut()
+            .expect("the command is watched")
+            .wait_for_end(after)
     }
 }
 

@@ -2765,3 +2765,249 @@ fn no_deps_is_unchanged_by_an_uneven_file() {
     }
     assert_eq!(h.fake_runs(), 0);
 }
+
+/// A signal during a run of a command other than `city --watch`: leyline stops all it
+/// started, waits until it is gone, and exits with 130, without doing the rest of the
+/// command's work.
+mod a_signal_during_a_run {
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use sorcerer_leyline_platform::testing::{Signal, cannot_here, is_running, send_signal};
+
+    use super::{History, deps_file, edit_with_callers, indexer_env, script};
+
+    /// How long the test waits for a program to begin, or to end.
+    const PATIENCE: Duration = Duration::from_secs(30);
+    const PAUSE: Duration = Duration::from_millis(20);
+
+    /// A program at `dir/name` that, asked its version, says `fake 1.0`; otherwise it
+    /// starts a child of its own that sleeps, writes its own id and the child's to
+    /// `dir/pids`, and waits until `dir/go` exists (a minute at most). It does not end when
+    /// leyline is gone, no more than the real indexer would.
+    fn starting_a_child(dir: &Path, name: &str) -> PathBuf {
+        let shown = dir.to_str().unwrap();
+        script(
+            dir,
+            name,
+            &format!(
+                "/bin/sleep 60 &\n\
+                 echo \"$$ $!\" > '{shown}/pids.part'\n\
+                 /bin/mv '{shown}/pids.part' '{shown}/pids'\n\
+                 asks=0\n\
+                 while [ ! -e '{shown}/go' ] && [ \"$asks\" -lt 1200 ]; do\n\
+                 \x20 /bin/sleep 0.05\n\
+                 \x20 asks=$((asks + 1))\n\
+                 done\n\
+                 exit 1"
+            ),
+        )
+    }
+
+    /// The ids the program wrote to `dir/pids`, once it has written them; leyline, `child`,
+    /// must still be running then.
+    fn ids_once_running(dir: &Path, child: &mut Child) -> Vec<u32> {
+        let file = dir.join("pids");
+        let start = Instant::now();
+        while !file.exists() {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("leyline ended ({status}) before the program began");
+            }
+            assert!(start.elapsed() < PATIENCE, "the program did not begin");
+            std::thread::sleep(PAUSE);
+        }
+        std::fs::read_to_string(file)
+            .unwrap()
+            .split_whitespace()
+            .map(|id| id.parse().unwrap())
+            .collect()
+    }
+
+    /// Whether the process `pid` is gone within [`PATIENCE`].
+    fn gone_soon(pid: u32) -> bool {
+        let start = Instant::now();
+        while is_running(pid) {
+            if start.elapsed() >= PATIENCE {
+                return false;
+            }
+            std::thread::sleep(PAUSE);
+        }
+        true
+    }
+
+    /// Ends what a failed test leaves running: leyline, then the program and its child,
+    /// which `go` lets end and a terminate signal ends at once.
+    struct Leftovers<'a> {
+        leyline: &'a mut Child,
+        dir: &'a Path,
+    }
+
+    impl Drop for Leftovers<'_> {
+        fn drop(&mut self) {
+            let _ = self.leyline.kill();
+            let _ = self.leyline.wait();
+            let _ = std::fs::write(self.dir.join("go"), "");
+            let ids = std::fs::read_to_string(self.dir.join("pids")).unwrap_or_default();
+            for id in ids.split_whitespace().filter_map(|id| id.parse().ok()) {
+                if is_running(id) {
+                    let _ = send_signal(id, Signal::Terminate);
+                }
+            }
+        }
+    }
+
+    /// Starts `leyline` (`command` set up for it), waits until the program in `dir` runs
+    /// with its child, sends `signal`, and checks: leyline exits with 130 within
+    /// [`PATIENCE`], and neither the program nor its child runs. Gives stdout and
+    /// stderr, or `None` when the system cannot send the signal.
+    fn signalled(
+        test: &str,
+        mut command: Command,
+        dir: &Path,
+        signal: Signal,
+    ) -> Option<(String, String)> {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut leyline = command.spawn().unwrap();
+        let ids = ids_once_running(dir, &mut leyline);
+        let leftovers = Leftovers {
+            leyline: &mut leyline,
+            dir,
+        };
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert!(ids.iter().all(|id| is_running(*id)), "{ids:?}");
+        if let Err(e) = send_signal(leftovers.leyline.id(), signal) {
+            assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
+            cannot_here(test, "a signal cannot be sent to one process");
+            return None;
+        }
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = leftovers.leyline.try_wait().unwrap() {
+                break status;
+            }
+            assert!(start.elapsed() < PATIENCE, "leyline did not end");
+            std::thread::sleep(PAUSE);
+        };
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        let leyline = &mut *leftovers.leyline;
+        leyline
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut stdout)
+            .unwrap();
+        leyline
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut stderr)
+            .unwrap();
+        for id in &ids {
+            assert!(
+                gone_soon(*id),
+                "{id} still runs after leyline ended ({status}): {stderr}"
+            );
+        }
+        assert_eq!(status.code(), Some(130), "{status}: {stderr}");
+        Some((stdout, stderr))
+    }
+
+    /// `leyline -C <repo> --store <store> diff HEAD~1 HEAD --json` with `program` the
+    /// indexer.
+    fn diff(h: &History, program: &Path, home: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        command.env("LEYLINE_HOME", home).envs(indexer_env(program));
+        command
+            .arg("-C")
+            .arg(h.r.path())
+            .arg("--store")
+            .arg(h.store())
+            .args(["diff", "HEAD~1", "HEAD", "--json"]);
+        command
+    }
+
+    /// A signal while the indexer runs for `diff`: all it started is stopped, and nothing
+    /// is written to the dependency file. Stderr holds only the lines that say what was being
+    /// done, the run's among them.
+    fn during_diff(test: &str, signal: Signal) {
+        let h = edit_with_callers();
+        let program = starting_a_child(h.tools(), "starting-a-child");
+        let home = tempfile::tempdir().unwrap();
+        let Some((stdout, stderr)) =
+            signalled(test, diff(&h, &program, home.path()), h.tools(), signal)
+        else {
+            return;
+        };
+        assert_eq!(stdout, "", "{stderr}");
+        assert!(stderr.contains("\nrunning scip-python on "), "{stderr}");
+        let out = super::Out { stdout, stderr };
+        assert_eq!(super::after_progress(&out), "", "{}", out.stderr);
+        // The file may be made before the run; nothing of the run is kept in it.
+        if deps_file(&h).exists() {
+            use sorcerer_leyline_store::DepsStore;
+            let store = sorcerer_leyline_store::SqliteDepsStore::open(&deps_file(&h)).unwrap();
+            for rev in ["HEAD~1", "HEAD"] {
+                let key = super::key_of(&h, rev);
+                assert_eq!(store.positions(&key).unwrap(), None, "{rev}");
+                assert_eq!(store.failure(&key).unwrap(), None, "{rev}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_interrupt_during_a_run_stops_the_indexer_and_its_child() {
+        during_diff(
+            "an_interrupt_during_a_run_stops_the_indexer_and_its_child",
+            Signal::Interrupt,
+        );
+    }
+
+    #[test]
+    fn a_hangup_during_a_run_stops_the_indexer_and_its_child() {
+        during_diff(
+            "a_hangup_during_a_run_stops_the_indexer_and_its_child",
+            Signal::Hangup,
+        );
+    }
+
+    /// `setup` interrupted while its installer, a stand-in that starts a child and waits,
+    /// runs: all it started is stopped, and no copy is under the final name. Stdout holds
+    /// the two lines said before the installer ran, and nothing after.
+    #[test]
+    fn an_interrupt_during_setup_stops_the_installer_and_its_child() {
+        let test = "an_interrupt_during_setup_stops_the_installer_and_its_child";
+        let dir = tempfile::tempdir().unwrap();
+        let (tools, home, path) = (
+            dir.path().join("tools"),
+            dir.path().join("home"),
+            dir.path().join("path"),
+        );
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::create_dir_all(&path).unwrap();
+        let installer = starting_a_child(&tools, "installer");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_leyline"));
+        command
+            .env_remove("LEYLINE_SCIP_PYTHON")
+            .env("LEYLINE_HOME", &home)
+            .env("PATH", &path)
+            .env("LEYLINE_NODE", "/bin/sh")
+            .env("LEYLINE_NPM", &installer)
+            .current_dir(dir.path())
+            .arg("setup");
+        let Some((stdout, stderr)) = signalled(test, command, &tools, Signal::Interrupt) else {
+            return;
+        };
+        assert_eq!(stderr, "");
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{stdout}");
+        assert!(lines[0].starts_with("installing "), "{stdout}");
+        assert!(lines[1].starts_with("running "), "{stdout}");
+        assert!(!super::common::setup_copy(&home).0.exists(), "{stderr}");
+    }
+}

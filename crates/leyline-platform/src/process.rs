@@ -84,9 +84,9 @@ impl Running {
     }
 
     /// Ends the program and everything it started, and waits for the program. A program
-    /// already seen to end is left alone.
+    /// already waited for is left alone, and so is what it started.
     ///
-    /// On Unix its process group is sent `SIGKILL`; once the program has been seen to end,
+    /// On Unix its process group is sent `SIGKILL`; once the program has been waited for,
     /// its group id may belong to another program, so nothing is sent. On Windows its job
     /// is ended, which ends every process in it.
     ///
@@ -97,18 +97,22 @@ impl Running {
         }
     }
 
-    /// Ends everything the program started that is still running, also when the program
-    /// has already exited, and waits for the program when it was still running.
+    /// Ends everything the program started that is still running, and waits for the
+    /// program when it was still running.
     ///
-    /// On Unix its process group is sent `SIGKILL`. A group's id is not given to another
-    /// group while one of its processes is left, so after the program has exited this
-    /// reaches only what it left behind, or no one. On Windows its job is ended, which ends
-    /// every process in it.
+    /// On Unix its process group is sent `SIGKILL` while the program has not been waited
+    /// for: until then its id, which is the group's, cannot be given to another process.
+    /// Once the program has been waited for (by [`Running::try_wait`] or a stop), nothing is
+    /// sent: when no process of the group is left, its id may since name another program's
+    /// group. On Windows its job is ended, also after the program has been waited for: the
+    /// job is this `Running`'s own, so it can never name another's processes. When the job
+    /// cannot be ended, the program alone is killed, so that the wait cannot hang.
     ///
     /// Example: after `running.stop_group()`, neither the program nor a child it started is
     /// running.
     pub fn stop_group(&mut self) {
-        self.group.end();
+        let waited_for = self.ended.is_some();
+        self.group.end(&mut self.child, waited_for);
         if self.ended.is_none()
             && let Ok(status) = self.child.wait()
         {
@@ -161,9 +165,12 @@ mod group {
     }
 
     impl Group {
-        /// Sends `SIGKILL` to every process in the group. A group with no process left is
-        /// no error.
-        pub(super) fn end(&self) {
+        /// Sends `SIGKILL` to every process in the group, unless the program has been
+        /// waited for. A group with no process left is no error.
+        pub(super) fn end(&self, _child: &mut Child, waited_for: bool) {
+            if waited_for {
+                return;
+            }
             // A child's id is always a positive `pid_t`; anything else is never signalled.
             let Some(id) = libc::pid_t::try_from(self.id).ok().filter(|id| *id > 0) else {
                 return;
@@ -296,10 +303,14 @@ mod group {
 
     impl Group {
         /// Ends every process in the job, with the exit code 1, as `Child::kill` does for
-        /// one process.
-        pub(super) fn end(&self) {
+        /// one process. When the job cannot be ended and the program has not been waited
+        /// for, the program alone is killed, so that a wait for it cannot hang.
+        pub(super) fn end(&self, child: &mut Child, waited_for: bool) {
             // SAFETY: the job handle is open while `self` lives; the call takes no pointer.
-            let _ = unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+            let ended = unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) } != 0;
+            if !ended && !waited_for {
+                let _ = child.kill();
+            }
         }
     }
 
@@ -320,7 +331,7 @@ mod group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{cannot_here, is_running};
+    use crate::testing::{Signal, cannot_here, is_running, send_signal};
     use std::path::Path;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
@@ -425,14 +436,25 @@ mod tests {
         panic!("the program did not end within {START_PATIENCE:?}");
     }
 
+    /// A started program whose group is stopped when this is dropped: a test that fails
+    /// before its own stop leaves nothing running.
+    struct StoppedOnDrop(Running);
+
+    impl Drop for StoppedOnDrop {
+        fn drop(&mut self) {
+            self.0.stop_group();
+        }
+    }
+
     #[test]
     fn stopping_the_group_stops_the_program_and_the_child_it_started() {
         let dir = tempfile::TempDir::new().unwrap();
         let file = dir.path().join("ids");
         let mut command = this_binary_playing("starts a child");
         command.env(PIDS, &file);
-        let mut running = start(command).unwrap();
-        let (program, child) = ids_written_to(&file, &mut running);
+        let mut guard = StoppedOnDrop(start(command).unwrap());
+        let running = &mut guard.0;
+        let (program, child) = ids_written_to(&file, running);
         assert_eq!(program, running.id());
         assert!(is_running(program), "the program {program} does not run");
         assert!(is_running(child), "the child {child} does not run");
@@ -479,6 +501,25 @@ mod tests {
                 "a_program_ended_by_a_signal_says_so_where_the_system_has_signals",
                 "the system has no signals; a stopped program ends with an exit code",
             );
+        }
+    }
+
+    #[test]
+    fn a_signal_sent_to_a_program_ends_it_where_the_system_can_send_one() {
+        let mut guard = StoppedOnDrop(start(this_binary_playing("waits")).unwrap());
+        let running = &mut guard.0;
+        match send_signal(running.id(), Signal::Terminate) {
+            Ok(()) => {
+                let status = ended(running);
+                assert!(ended_by_signal(status), "{status}");
+            }
+            Err(e) => {
+                assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{e}");
+                cannot_here(
+                    "a_signal_sent_to_a_program_ends_it_where_the_system_can_send_one",
+                    "a signal cannot be sent to one process",
+                );
+            }
         }
     }
 

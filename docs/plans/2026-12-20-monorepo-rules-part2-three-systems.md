@@ -591,3 +591,12 @@ do.
 - `drop_own_right_to_run_takes_the_right_from_its_own_copy_alone` (testkit,
   `tests/stand_in.rs`): Windows; files have no mode, so the modes are not checked. The
   step runs and the stand-in's output is checked.
+- `a_signal_sent_to_a_program_ends_it_where_the_system_can_send_one` (platform,
+  `process.rs`): Windows; a signal cannot be sent to one process there.
+- `an_interrupt_during_a_run_stops_the_indexer_and_its_child`,
+  `a_hangup_during_a_run_stops_the_indexer_and_its_child` and
+  `an_interrupt_during_setup_stops_the_installer_and_its_child` (CLI, `tests/deps.rs`),
+  and `a_second_interrupt_at_once_leaves_no_indexer` (CLI, `tests/live.rs`): Windows; a
+  signal cannot be sent to one process there. Their files are Unix-only until their
+  shell stand-ins move; the tests already ask `send_signal` and say so through
+  `cannot_here`.
