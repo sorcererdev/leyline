@@ -836,13 +836,20 @@ pub fn stop_group_of(child: &mut std::process::Child) {
 ///
 /// On Unix it runs `shasum -a 256 <path>` and takes the first field of its output. On
 /// Windows it runs `certutil -hashfile <path> SHA256` and takes the line that, with its
-/// blanks removed, is 64 hex digits (some versions put a blank between bytes). A program
-/// that cannot be started, a failing status, or output with no such hash is an error
-/// that names the program and what it printed: a wrong or empty hash is never answered.
+/// blanks removed, is 64 hex digits (some versions put a blank between bytes). `certutil`
+/// cannot hash a file of no bytes: for a regular file whose length is zero it answers the
+/// SHA-256 of no bytes, a constant of the algorithm, without running the program, once
+/// the file's metadata has been read; a path that names no file, or one that is not a
+/// regular file, is an error. A program that cannot be started, a failing status, or
+/// output with no such hash is an error that names the program and what it printed: a
+/// wrong or empty hash is never answered.
 ///
 /// Example: for a file holding `hello` and a line feed it is
 /// `5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03`.
 pub fn sha256_of(path: &Path) -> io::Result<String> {
+    if let Some(hash) = known_without_the_program(path)? {
+        return Ok(hash);
+    }
     let (program, args) = hashing_program(path);
     let out = std::process::Command::new(program)
         .args(&args)
@@ -864,6 +871,37 @@ pub fn sha256_of(path: &Path) -> io::Result<String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ))
     })
+}
+
+/// The SHA-256 of no bytes.
+#[cfg(any(windows, test))]
+const NO_BYTES_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// On Unix `shasum` hashes every file itself: nothing is known without it.
+#[cfg(unix)]
+fn known_without_the_program(_path: &Path) -> io::Result<Option<String>> {
+    Ok(None)
+}
+
+#[cfg(windows)]
+fn known_without_the_program(path: &Path) -> io::Result<Option<String>> {
+    hash_of_an_empty_file(path)
+}
+
+/// [`NO_BYTES_SHA256`] when `path` is a regular file of no bytes, `None` for any other
+/// regular file, and an error naming the path when it names no file or one that is not
+/// a regular file.
+#[cfg(any(windows, test))]
+fn hash_of_an_empty_file(path: &Path) -> io::Result<Option<String>> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    Ok((meta.len() == 0).then(|| NO_BYTES_SHA256.to_string()))
 }
 
 #[cfg(unix)]
@@ -932,6 +970,23 @@ mod tests {
         fs::write(&empty, b"").unwrap();
         assert_eq!(sha256_of(&empty).unwrap(), EMPTY_SHA256);
         assert!(sha256_of(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn an_empty_file_has_the_hash_of_no_bytes_and_any_other_path_is_left_or_refused() {
+        assert_eq!(NO_BYTES_SHA256, EMPTY_SHA256);
+        let dir = TempDir::new().unwrap();
+        let empty = dir.path().join("empty");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            hash_of_an_empty_file(&empty).unwrap().as_deref(),
+            Some(EMPTY_SHA256)
+        );
+        let hello = dir.path().join("hello");
+        fs::write(&hello, b"hello\n").unwrap();
+        assert_eq!(hash_of_an_empty_file(&hello).unwrap(), None);
+        assert!(hash_of_an_empty_file(&dir.path().join("missing")).is_err());
+        assert!(hash_of_an_empty_file(dir.path()).is_err());
     }
 
     #[test]
