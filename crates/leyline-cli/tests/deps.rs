@@ -2756,8 +2756,9 @@ fn no_deps_is_unchanged_by_an_uneven_file() {
 }
 
 /// A signal during a run of a command other than `city --watch`: leyline stops all it
-/// started, waits until it is gone, and exits with 130, without doing the rest of the
-/// command's work.
+/// started, waits until it is gone, and ends as its system ends a program so stopped (by
+/// that signal on Unix, with 130 on Windows), without doing the rest of the command's
+/// work.
 mod a_signal_during_a_run {
     use std::io::Read;
     use std::path::{Path, PathBuf};
@@ -2765,7 +2766,7 @@ mod a_signal_during_a_run {
     use std::time::{Duration, Instant};
 
     use sorcerer_leyline_platform::testing::{
-        Signal, cannot_here, ignored_at_start, is_running, send_signal,
+        Signal, cannot_here, ended_by, ignored_at_start, is_running, send_signal,
     };
     use sorcerer_leyline_testkit::{StandIn, helper_program};
 
@@ -2897,9 +2898,10 @@ mod a_signal_during_a_run {
     }
 
     /// Starts `leyline` (`command` set up for it), waits until the program in `dir` runs
-    /// with its child, sends `signal`, and checks: leyline exits with 130 within
-    /// [`PATIENCE`], and neither the program nor its child runs. Gives stdout and
-    /// stderr, or `None` when the system cannot send the signal.
+    /// with its child, sends `signal`, and checks: leyline ends within [`PATIENCE`] as
+    /// its system ends a program so stopped ([`ended_by`]), and neither the program nor
+    /// its child runs. Gives stdout and stderr, or `None` when the system cannot send the
+    /// signal.
     fn signalled(
         test: &str,
         mut command: Command,
@@ -2933,7 +2935,7 @@ mod a_signal_during_a_run {
             );
         }
         leftovers.armed = false;
-        assert_eq!(status.code(), Some(130), "{status}: {stderr}");
+        assert!(ended_by(status, signal), "{signal:?}: {status}: {stderr}");
         Some((stdout, stderr))
     }
 
@@ -2986,6 +2988,14 @@ mod a_signal_during_a_run {
         during_diff(
             "an_interrupt_during_a_run_stops_the_indexer_and_its_child",
             Signal::Interrupt,
+        );
+    }
+
+    #[test]
+    fn a_terminate_during_a_run_stops_the_indexer_and_its_child() {
+        during_diff(
+            "a_terminate_during_a_run_stops_the_indexer_and_its_child",
+            Signal::Terminate,
         );
     }
 

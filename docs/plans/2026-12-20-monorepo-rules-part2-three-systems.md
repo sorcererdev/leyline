@@ -595,6 +595,7 @@ do.
 - `a_signal_sent_to_a_program_ends_it_where_the_system_can_send_one` (platform,
   `process.rs`): Windows; a signal cannot be sent to one process there.
 - `an_interrupt_during_a_run_stops_the_indexer_and_its_child`,
+  `a_terminate_during_a_run_stops_the_indexer_and_its_child`,
   `a_hangup_during_a_run_stops_the_indexer_and_its_child` and
   `an_interrupt_during_setup_stops_the_installer_and_its_child` (CLI, `tests/deps.rs`):
   Windows; a signal cannot be sent to one process there. The tests ask `send_signal` and
