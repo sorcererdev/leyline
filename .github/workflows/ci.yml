@@ -9,8 +9,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Windows may fail for now; Task 14 removes this line.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     defaults:
       run:
         shell: bash
@@ -52,15 +50,29 @@ jobs:
         run: scripts/check-language-neutral.sh
       - if: runner.os == 'Linux'
         run: scripts/check-mod-rs.sh
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      # On Windows the tests run even after a failed lint step, so each run shows every
-      # Windows result; on Linux and macOS this is the same as running after success.
-      # Task 14 removes this `if` together with `continue-on-error`.
-      - if: ${{ !cancelled() && (success() || matrix.os == 'windows-latest') }}
-        run: cargo test --no-fail-fast
+      - if: runner.os == 'Linux'
+        run: scripts/check-platform.sh
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # `--show-output` prints what passing tests printed, so that a test which returned
+      # early on this system says so in the log. The output is also kept for the next
+      # step. The job's shell runs with `-o pipefail`, so `tee` does not hide a failure.
+      - id: tests
+        run: |
+          mkdir -p target
+          cargo test --workspace --no-fail-fast -- --show-output 2>&1 \
+            | tee target/test-output.txt
         env:
           LEYLINE_REQUIRE_TOOLS: "1"
+      # Each test that did not run, or a part of one, on this system: the lines of
+      # `testing::cannot_here` and `testing::not_run`, sorted and without repeats. A
+      # report to read against the plan's list; it compares nothing and fails nothing.
+      - name: Tests that returned early on this system
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: |
+          tr -d '\r' < target/test-output.txt \
+            | grep -oE '[A-Za-z0-9_]+: not run on this system: .*' \
+            | LC_ALL=C sort -u || true
   corpus:
     runs-on: ubuntu-latest
     # An estimate, not a measurement on a hosted runner: the tests of this job take
@@ -95,6 +107,9 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/scip" @sourcegraph/scip-python@0.6.8
           echo "LEYLINE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
+      # The release build of every target on its own, so that its log can be read for
+      # warnings. The tests below use it.
+      - run: cargo build --release --workspace --all-targets
       # The dependency half on httpx with the real indexer: the properties, the
       # demonstration's pinned counts, and the timings (a report only). The fact files and
       # the second project are read only when their variables are set, never here.
@@ -139,3 +154,72 @@ jobs:
       # this repository), no lineage on two definitions, none lost without a `deleted`;
       # and the release-to-release diffs of those two, each address in one list.
       - run: cargo test --release -p sorcerer-leyline-history --test history_corpora --test diff_corpora -- --ignored --nocapture
+  # The dependency half on httpx with the real indexer on macOS and Windows, installed by
+  # `leyline setup` itself: the only place `setup` runs for real.
+  deps-real:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # A first guess, not a measurement: set after the first run, at three times what it took.
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - run: pipx install ruff==0.15.4
+      # Only httpx: the one corpus the tests of this job read. The key names the system, as
+      # a clone made on one system is not carried to another.
+      - uses: actions/cache@v4
+        with:
+          path: target/corpora
+          key: corpora-${{ runner.os }}-httpx-26d48e0634e6ee9cdc0533996db289ce4b430177
+      - run: scripts/fetch-corpora.sh httpx
+      # The release build of every target on its own, so that its log can be read for
+      # warnings. The steps below use it.
+      - run: cargo build --release --workspace --all-targets
+      - name: Find the built program
+        run: |
+          bin=target/release/leyline
+          if [ "$RUNNER_OS" = Windows ]; then bin=$bin.exe; fi
+          test -f "$bin"
+          echo "LEYLINE_BIN=$bin" >> "$GITHUB_ENV"
+      # Installs the pinned indexer into the user's folder, with npm and node as the
+      # runner has them. It exits 1 unless every indexer ended installed.
+      - run: '"$LEYLINE_BIN" setup'
+      # Asks `doctor` what it finds, with no variable naming the indexer, and prints its
+      # whole answer. `doctor` exits 0 whatever it finds, so the step fails here unless
+      # the indexer was found as setup's copy, is installed, and names a file. Its path,
+      # as the engine gives it, is handed to the test step. (jq may end its line with CR
+      # on Windows; `tr` takes it off. `cygpath` gives bash's form of the path for `test`
+      # alone: the path handed on is the engine's.)
+      - id: doctor
+        name: leyline doctor
+        run: |
+          "$LEYLINE_BIN" doctor
+          "$LEYLINE_BIN" doctor --json > target/doctor.json
+          cat target/doctor.json
+          jq --version
+          program=$(jq -er '.languages[]
+            | select(.language == "python")
+            | select(.found_by == "setup" and .reason == null and .setup.installed == true)
+            | .found' target/doctor.json | tr -d '\r')
+          file=$program
+          if [ "$RUNNER_OS" = Windows ]; then file=$(cygpath -u "$program"); fi
+          test -f "$file"
+          echo "setup's copy: $program"
+          echo "program=$program" >> "$GITHUB_OUTPUT"
+      # The dependency half on httpx with the real indexer, as in `corpus`. The brief says
+      # no LEYLINE_SCIP_PYTHON, so that setup's copy is used; but these tests refuse to run
+      # without the variable, and run the binary under a user's folder where a setup copy
+      # is never found. So the copy setup made is handed to them by the path `doctor`
+      # reported above. The fact files and the second project are read only when their
+      # variables are set, never here.
+      - run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
+        env:
+          LEYLINE_REQUIRE_TOOLS: "1"
+          LEYLINE_SCIP_PYTHON: ${{ steps.doctor.outputs.program }}

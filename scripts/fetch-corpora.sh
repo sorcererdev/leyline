@@ -3,13 +3,29 @@
 # pinned commit detached. A no-op for a directory already at its commit. This script is the
 # only thing in the project that uses the network; the third corpus, this repository's own
 # history, is cloned from the checkout the script runs in (a worktree too), with none.
+#
+# Usage: scripts/fetch-corpora.sh [NAME...]   (NAME: olifant, httpx, montjoie; none: all
+# three). A job that reads one corpus fetches that one alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p target/corpora
 
+for name in "$@"; do
+  case $name in
+    olifant | httpx | montjoie) ;;
+    *) echo "no corpus named $name (olifant, httpx, montjoie)" >&2; exit 2 ;;
+  esac
+done
+# The names asked for, each between spaces; empty when all are.
+wanted=""
+[ $# -eq 0 ] || wanted=" $* "
+
 fetch() {
   local dir=$1 url=$2 commit=$3
   local path="target/corpora/$dir"
+  if [ -n "$wanted" ] && [[ $wanted != *" $dir "* ]]; then
+    return
+  fi
   if [ ! -d "$path/.git" ]; then
     git clone --quiet "$url" "$path"
   fi
