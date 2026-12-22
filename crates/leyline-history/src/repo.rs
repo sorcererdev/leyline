@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gix::objs::tree::EntryKind;
 
+use sorcerer_leyline_platform::files::keeps_name;
 use sorcerer_leyline_store::Oid;
 
 use crate::folder::Unread;
@@ -473,7 +474,10 @@ impl Repo {
     /// byte, fails with `Error::Git`; an entry that is not written is not looked at. One
     /// whose name this system cannot hold (a name too long for the file system, on any
     /// system; a control character on Windows, or a name that is not UTF-8 there), and
-    /// so cannot be written, fails with `Error::Export` naming the file, escaped.
+    /// so cannot be written, fails with `Error::Export` naming the file, escaped; so does
+    /// one with a part this system would write under another name or take for a device
+    /// (`files::keeps_name`: a trailing dot or space, a `:`, `con` and the like on
+    /// Windows), before anything of that file is written.
     ///
     /// Before a file is written its size is taken from its header: the file that would
     /// take the export past `limits` is not written, and the export fails with
@@ -520,7 +524,8 @@ impl Repo {
                         let mut names = Vec::with_capacity(entry_parts.len());
                         for part in &entry_parts {
                             match exported_name(part.as_slice().into())? {
-                                Some(name) => names.push(name),
+                                Some(name) if keeps_name(name) => names.push(name),
+                                Some(_) => return Err(to.not_held(&entry_parts, NOT_KEPT)),
                                 None => return Err(to.not_held(&entry_parts, "it is not UTF-8")),
                             }
                         }
@@ -736,6 +741,9 @@ fn exported_name(name: &gix::bstr::BStr) -> Result<Option<&std::ffi::OsStr>, Err
     }
     Ok(sorcerer_leyline_platform::files::os_str_of(bytes))
 }
+
+/// Why an export refuses a name the system would not keep as given.
+const NOT_KEPT: &str = "it would be written under another name or to a device";
 
 /// The message of an export that stops at a file whose name this system cannot hold:
 /// `path` is the file's path in the tree, after the export directory's own name, and

@@ -552,6 +552,86 @@ fn an_export_names_a_file_this_system_cannot_hold() {
     }
 }
 
+/// An export of a file whose name, or a folder's above it, this system would write under
+/// another name or take for a device fails naming it, and writes nothing of it; where the
+/// system keeps the name, as Linux and macOS keep every one of these, the file is
+/// exported as it always was. The same test on every system: the platform says which.
+#[test]
+fn an_export_refuses_a_name_this_system_would_not_keep() {
+    let holder = tempfile::tempdir().unwrap();
+    let r = TestRepo::new();
+    let repo = Repo::discover(r.path()).unwrap();
+    r.write("blob.txt", "x = 1\n");
+    let blob = r.git(&["hash-object", "-w", "blob.txt"]);
+    // `src/<name>` a file, and `src/<name>/x.py` with `<name>` a folder.
+    let as_file = |name: &[u8]| holding(&r, name);
+    let as_folder = |name: &[u8]| {
+        let inner = literal_tree(&r, &[(b"100644", b"x.py", &blob)]);
+        let src = literal_tree(&r, &[(b"40000", name, &inner)]);
+        let top = literal_tree(
+            &r,
+            &[(b"100644", b"ok.py", &blob), (b"40000", b"src", &src)],
+        );
+        r.git(&["commit-tree", &top, "-m", "hostile folder"])
+    };
+    let names = [
+        "dot.",
+        "space ",
+        "a:b",
+        "con",
+        "Nul.py",
+        "aux.tar.gz",
+        "COM1",
+        "lpt9.txt",
+    ];
+    for (i, name) in names.into_iter().enumerate() {
+        let kept = sorcerer_leyline_platform::files::keeps_name(std::ffi::OsStr::new(name));
+        for (j, (commit, written)) in [
+            (as_file(name.as_bytes()), format!("src/{name}")),
+            (as_folder(name.as_bytes()), format!("src/{name}/x.py")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let out = format!("tree{i}-{j}");
+            let result = repo.export_tree(
+                &repo.resolve(&commit).unwrap(),
+                &holder.path().join(&out),
+                &all,
+                NO_LIMIT,
+            );
+            if kept {
+                assert_eq!(result.unwrap(), 2, "{name:?}");
+                assert_eq!(
+                    files_under(&holder.path().join(&out)),
+                    ["ok.py".to_string(), written.clone()],
+                    "{name:?}"
+                );
+                let bytes = std::fs::read(holder.path().join(&out).join(&written)).unwrap();
+                assert_eq!(bytes, b"x = 1\n", "{name:?}");
+            } else {
+                match result {
+                    Err(Error::Export(why)) => assert_eq!(
+                        why,
+                        format!(
+                            "the file {:?} has a name this system cannot hold \
+                             (it would be written under another name or to a device)",
+                            format!("{out}/{written}")
+                        ),
+                    ),
+                    other => panic!("{name:?}: {:?}", other.map(|_| ())),
+                }
+                assert!(
+                    !files_under(&holder.path().join(&out))
+                        .iter()
+                        .any(|f| f.starts_with("src/")),
+                    "{name:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Whether a name that is not UTF-8 is a path on this system.
 fn paths_of_any_bytes() -> bool {
     sorcerer_leyline_platform::files::os_str_of(b"caf\xe9.py").is_some()

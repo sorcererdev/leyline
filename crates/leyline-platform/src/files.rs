@@ -326,6 +326,80 @@ fn os_str_of_here(bytes: &[u8]) -> Option<&OsStr> {
     std::str::from_utf8(bytes).ok().map(OsStr::new)
 }
 
+/// Whether this system keeps a file or folder called `name` (one part of a path) under
+/// that very name: a name it would write under another name, or that it would take for a
+/// device, is not kept. A name the file system refuses outright is not judged here: the
+/// write says so.
+///
+/// On Unix it is always `true`. On Windows it is `false` for a name that ends in a dot or
+/// a space (Windows drops them), that holds a `:` (Windows writes to a stream of the file
+/// named before it), or whose part before its first dot, without the spaces at its end,
+/// is a reserved device name in any letter case: `CON`, `PRN`, `AUX`, `NUL`, `COM0` to
+/// `COM9`, `LPT0` to `LPT9`, and `COM` or `LPT` with a superscript one, two or three (the
+/// list of Microsoft's "Naming Files, Paths, and Namespaces"). A name that is not text is
+/// not kept there either.
+///
+/// Example: `keeps_name(OsStr::new("con.py"))` is `true` on Unix and `false` on Windows;
+/// `keeps_name(OsStr::new("a.py"))` is `true` on both.
+pub fn keeps_name(name: &OsStr) -> bool {
+    keeps_name_here(name)
+}
+
+#[cfg(unix)]
+fn keeps_name_here(_name: &OsStr) -> bool {
+    true
+}
+
+#[cfg(windows)]
+fn keeps_name_here(name: &OsStr) -> bool {
+    name.to_str().is_some_and(windows_keeps_name)
+}
+
+/// The rule of [`keeps_name`] on Windows, as plain text logic, so that it is tested on
+/// every system.
+#[cfg(any(windows, test))]
+fn windows_keeps_name(name: &str) -> bool {
+    const DEVICES: [&str; 30] = [
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "COM0",
+        "COM1",
+        "COM2",
+        "COM3",
+        "COM4",
+        "COM5",
+        "COM6",
+        "COM7",
+        "COM8",
+        "COM9",
+        "COM\u{b9}",
+        "COM\u{b2}",
+        "COM\u{b3}",
+        "LPT0",
+        "LPT1",
+        "LPT2",
+        "LPT3",
+        "LPT4",
+        "LPT5",
+        "LPT6",
+        "LPT7",
+        "LPT8",
+        "LPT9",
+        "LPT\u{b9}",
+        "LPT\u{b2}",
+        "LPT\u{b3}",
+    ];
+    if name.ends_with('.') || name.ends_with(' ') || name.contains(':') {
+        return false;
+    }
+    let base = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    !DEVICES
+        .iter()
+        .any(|device| device.eq_ignore_ascii_case(base))
+}
+
 /// Puts at `at` a way to run the helper program `target` by the name `at` gives, and
 /// answers the path of what it made. `target` is named as given: give an absolute path.
 /// It fails when anything is at that path already.
@@ -621,6 +695,60 @@ mod tests {
             as_the_folder_spells(&missing, "x.EXE"),
             missing.join("x.EXE")
         );
+    }
+
+    #[test]
+    fn windows_keeps_a_name_unless_it_would_write_another_or_a_device() {
+        let kept = [
+            "a.py",
+            "con2.py",
+            "console.py",
+            "nul_check.py",
+            "com10",
+            "lpt",
+            "a.b.c",
+            ".hidden",
+            "aux_",
+            "x con",
+            "com\u{b9}x",
+        ];
+        for name in kept {
+            assert!(windows_keeps_name(name), "{name:?}");
+        }
+        let not_kept = [
+            "a.",
+            "a ",
+            "a. ",
+            "..",
+            "a:b",
+            ":",
+            "a.py:stream",
+            "con",
+            "CON",
+            "Con.py",
+            "nul.tar.gz",
+            "aux .py",
+            "prn",
+            "com1",
+            "COM9.txt",
+            "lpt0",
+            "Lpt5.md",
+            "com\u{b9}",
+            "LPT\u{b3}.py",
+            "com0",
+        ];
+        for name in not_kept {
+            assert!(!windows_keeps_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_kept_as_given_unless_this_system_would_change_it() {
+        assert!(keeps_name(OsStr::new("a.py")));
+        for name in ["con.py", "a.", "a ", "a:b", "LPT1"] {
+            // Unix keeps every name; Windows keeps none of these.
+            assert_eq!(keeps_name(OsStr::new(name)), cfg!(unix), "{name:?}");
+        }
     }
 
     /// A file open in a program that shares it with no one: where the system then refuses
