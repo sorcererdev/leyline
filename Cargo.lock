@@ -2040,6 +2040,7 @@ dependencies = [
 name = "sorcerer-leyline-platform"
 version = "0.0.0"
 dependencies = [
+ "ctrlc",
  "dunce",
  "libc",
  "same-file",

@@ -12,11 +12,15 @@ workspace = true
 # `canonicalize` without the `\\?\` prefix on Windows.
 dunce = "1"
 
-# The flags that refuse to open a link, and the error that says so; ending a process group.
+# The flags that refuse to open a link, and the error that says so; ending a process group;
+# catching the signals that ask a program to stop.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+# The console's control events, caught for `process::on_stop_signal`: the crate the CLI
+# caught them with before, so that the Windows side stays on what its runs proved.
+ctrlc = "3.5"
 # Whether two open handles are one file (volume and file index), for the no-link open.
 same-file = "1"
 # A job object for a started program, which it is put in before it runs: making, filling

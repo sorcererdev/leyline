@@ -157,6 +157,39 @@ pub fn base_environment(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<(OsString
     group::base_environment(env)
 }
 
+mod signals;
+
+/// Makes this program, when it is asked to stop from outside, run `stop` (which stops what
+/// it started), then end as such a program ends on this system. It prints nothing. It may
+/// be called once; a second call is an error and changes nothing. A program that handles
+/// these signals or events itself in some other way must not call it.
+///
+/// On Unix the signals are interrupt (`SIGINT`, Ctrl-C), terminate (`SIGTERM`), hangup
+/// (`SIGHUP`, a closed terminal) and quit (`SIGQUIT`, `Ctrl-\`). Each that is at its
+/// default when this is called is caught by itself; one that is ignored (as the hangup is
+/// under `nohup`) stays ignored, and the others are caught all the same. The handler
+/// writes the signal's number to a socket and leaves `errno` as it was, which is all it
+/// does; a thread of this program reads it, runs `stop`, puts that signal's default
+/// action back and raises it, so that the program ends by that very signal and its parent
+/// sees what it saw before any was handled (a shell reads 130 for the interrupt, 143 for
+/// terminate, 129 for hangup, 131 for quit). A second signal that comes while `stop` runs
+/// waits; the program ends by the first once `stop` returns. A program started later by
+/// [`start`] begins with each caught signal at its default, as a new program always does,
+/// and with an ignored one still ignored. On an error nothing is left caught.
+///
+/// On Windows the console's control events (Ctrl-C, Ctrl-Break, the console closed, the
+/// user logging off, the system shutting down) are caught, through the `ctrlc` crate:
+/// `stop` runs on that crate's thread, and the program exits with the code 130. A second
+/// event that comes while `stop` runs waits. A program started by [`start`] leads a
+/// console group of its own with Ctrl-C turned off: of the console's keys only a
+/// Ctrl-Break typed there reaches it, as before.
+///
+/// Example: `on_stop_signal(|| runner.stop_all())` early in `main`; then Ctrl-C during a
+/// run stops the runner's programs and the program ends as an interrupted one.
+pub fn on_stop_signal(stop: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    signals::install(Box::new(stop))
+}
+
 /// The group a started program is in, also for [`crate::testing::start_in_group`].
 #[cfg(unix)]
 pub(crate) mod group {
@@ -393,7 +426,9 @@ pub(crate) mod group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Signal, cannot_here, is_running, send_signal};
+    use crate::testing::{
+        Signal, cannot_here, ended_by, interrupt, interruptible, is_running, send_signal,
+    };
     use std::path::Path;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
@@ -459,8 +494,94 @@ mod tests {
             }
             Some("waits") => std::thread::sleep(PART_WAITS),
             Some("exits with 3") => std::process::exit(3),
+            Some("handles stop signals") => handles_stop_signals(),
+            #[cfg(unix)]
+            Some("handles stop signals and starts a child that reports") => {
+                let file = Path::new(&std::env::var_os(PIDS).unwrap()).to_path_buf();
+                on_stop_signal(|| {}).unwrap();
+                let mut reporting = this_binary_playing("reports its signals");
+                reporting.env(PIDS, &file);
+                let mut child = start(reporting).unwrap();
+                assert!(ended(&mut child).success());
+            }
+            #[cfg(unix)]
+            Some("reports its signals") => {
+                let file = Path::new(&std::env::var_os(PIDS).unwrap()).to_path_buf();
+                std::fs::write(file, unix_signals::report()).unwrap();
+            }
             other => panic!("no such part: {other:?}"),
         }
+    }
+
+    /// The part `handles stop signals`: it sets up [`on_stop_signal`] with a stop that makes
+    /// the file [`PIDS`] names with `.stopped` added, finds that a second call is refused,
+    /// says it is ready by making the file [`PIDS`] names, and waits.
+    fn handles_stop_signals() {
+        let file = Path::new(&std::env::var_os(PIDS).unwrap()).to_path_buf();
+        let stopped = file.with_extension("stopped");
+        on_stop_signal(move || std::fs::write(stopped, "").unwrap()).unwrap();
+        assert!(on_stop_signal(|| {}).is_err());
+        std::fs::write(&file, "").unwrap();
+        std::thread::sleep(PART_WAITS);
+    }
+
+    /// A child that is killed and waited for when this is dropped: a failed test leaves
+    /// nothing running.
+    struct KilledOnDrop(Child);
+
+    impl Drop for KilledOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Waits until `file` exists; `child` must not end before.
+    fn made_by(file: &Path, child: &mut Child) {
+        let deadline = Instant::now() + START_PATIENCE;
+        while !file.exists() {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("the program ended ({status}) before it was ready");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the program was not ready in time"
+            );
+            std::thread::sleep(PAUSE);
+        }
+    }
+
+    /// How `child` ended, waited for up to [`START_PATIENCE`].
+    fn child_ended(child: &mut Child) -> ExitStatus {
+        let deadline = Instant::now() + START_PATIENCE;
+        while Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            std::thread::sleep(PAUSE);
+        }
+        panic!("the program did not end within {START_PATIENCE:?}");
+    }
+
+    /// A program set up by [`on_stop_signal`] that is interrupted runs its stop and ends
+    /// as this system ends an interrupted program: by the interrupt on Unix, with 130 on
+    /// Windows.
+    #[test]
+    fn an_interrupt_runs_the_stop_then_ends_the_program_as_an_interrupted_one() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ready = dir.path().join("ready");
+        let mut command = this_binary_playing("handles stop signals");
+        command.env(PIDS, &ready);
+        interruptible(&mut command);
+        let mut child = KilledOnDrop(command.spawn().unwrap());
+        made_by(&ready, &mut child.0);
+        interrupt(&child.0).unwrap();
+        let status = child_ended(&mut child.0);
+        assert!(ended_by(status, Signal::Interrupt), "{status}");
+        assert!(
+            ready.with_extension("stopped").exists(),
+            "the stop did not run"
+        );
     }
 
     /// The program's id and its child's, once the program has written them. `ended` says
@@ -804,5 +925,154 @@ mod tests {
                 no_current()
             ]
         );
+    }
+
+    /// The stop signals on Unix, one by one: tests of what Windows cannot send.
+    #[cfg(unix)]
+    mod unix_signals {
+        use super::*;
+        use crate::testing::ignored_at_start;
+        use std::os::unix::process::CommandExt;
+        use std::path::PathBuf;
+
+        /// The four signals that ask a program to stop, with their names.
+        const FOUR: [(Signal, libc::c_int, &str); 4] = [
+            (Signal::Interrupt, libc::SIGINT, "INT"),
+            (Signal::Terminate, libc::SIGTERM, "TERM"),
+            (Signal::Hangup, libc::SIGHUP, "HUP"),
+            (Signal::Quit, libc::SIGQUIT, "QUIT"),
+        ];
+
+        /// What this process does with each of the four signals, one line each: its name,
+        /// then `default`, `ignored` or `caught`, then ` blocked` when this thread blocks it.
+        pub(super) fn report() -> String {
+            let mut out = String::new();
+            // SAFETY: an all-zero set and action are valid C values; each call reads into
+            // a value of ours, given a null new value, and changes nothing.
+            unsafe {
+                let mut blocked: libc::sigset_t = std::mem::zeroed();
+                libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &raw mut blocked);
+                for (_, number, name) in FOUR {
+                    let mut action: libc::sigaction = std::mem::zeroed();
+                    assert_eq!(
+                        libc::sigaction(number, std::ptr::null(), &raw mut action),
+                        0
+                    );
+                    let what = match action.sa_sigaction {
+                        libc::SIG_DFL => "default",
+                        libc::SIG_IGN => "ignored",
+                        _ => "caught",
+                    };
+                    let block = if libc::sigismember(&raw const blocked, number) == 1 {
+                        " blocked"
+                    } else {
+                        ""
+                    };
+                    out.push_str(&format!("{name} {what}{block}\n"));
+                }
+            }
+            out
+        }
+
+        /// Sets `command` up so that a program the quit signal ends leaves no core file.
+        fn no_core_file(command: &mut Command) {
+            // SAFETY: the hook runs in the child between fork and exec; it calls
+            // `setrlimit` alone, a plain system call that reads a value on the stack.
+            unsafe {
+                command.pre_exec(|| {
+                    let none = libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_CORE, &raw const none) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+
+        /// The program playing `handles stop signals`, started with `ignored` ignored, and
+        /// ready; the file it makes when its stop runs.
+        fn ready_program(dir: &Path, ignored: Option<Signal>) -> (KilledOnDrop, PathBuf) {
+            let ready = dir.join("ready");
+            let mut command = this_binary_playing("handles stop signals");
+            command.env(PIDS, &ready);
+            no_core_file(&mut command);
+            if let Some(signal) = ignored {
+                ignored_at_start(&mut command, signal).unwrap();
+            }
+            let mut child = KilledOnDrop(command.spawn().unwrap());
+            made_by(&ready, &mut child.0);
+            (child, ready.with_extension("stopped"))
+        }
+
+        #[test]
+        fn each_stop_signal_runs_the_stop_then_ends_the_program_by_that_signal() {
+            for (signal, number, name) in FOUR {
+                let dir = tempfile::TempDir::new().unwrap();
+                let (mut child, stopped) = ready_program(dir.path(), None);
+                send_signal(child.0.id(), signal).unwrap();
+                let status = child_ended(&mut child.0);
+                assert!(ended_by(status, signal), "{name}: {status}");
+                assert_eq!(
+                    std::os::unix::process::ExitStatusExt::signal(&status),
+                    Some(number)
+                );
+                assert!(stopped.exists(), "{name}: the stop did not run");
+            }
+        }
+
+        #[test]
+        fn a_signal_ignored_at_start_stays_ignored_and_the_others_are_handled() {
+            for (i, (ignored, _, ignored_name)) in FOUR.into_iter().enumerate() {
+                let (other, _, other_name) = FOUR[(i + 1) % FOUR.len()];
+                let dir = tempfile::TempDir::new().unwrap();
+                let (mut child, stopped) = ready_program(dir.path(), Some(ignored));
+                send_signal(child.0.id(), ignored).unwrap();
+                // A caught signal ends the program within milliseconds.
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_millis(500) {
+                    assert_eq!(
+                        child.0.try_wait().unwrap(),
+                        None,
+                        "the program ended on {ignored_name}, which was ignored"
+                    );
+                    std::thread::sleep(PAUSE);
+                }
+                assert!(!stopped.exists(), "the stop ran on {ignored_name}");
+                send_signal(child.0.id(), other).unwrap();
+                let status = child_ended(&mut child.0);
+                assert!(
+                    ended_by(status, other),
+                    "{other_name} with {ignored_name} ignored: {status}"
+                );
+                assert!(stopped.exists(), "{other_name}: the stop did not run");
+            }
+        }
+
+        /// A program started by [`start`] from one that handles the stop signals begins
+        /// with each at its default and none blocked, and with one ignored at the handling
+        /// program's start still ignored: as it began before the signals were handled.
+        #[test]
+        fn a_started_program_begins_with_the_signals_as_a_new_program_does() {
+            let all_default = "INT default\nTERM default\nHUP default\nQUIT default\n";
+            let hangup_ignored = "INT default\nTERM default\nHUP ignored\nQUIT default\n";
+            for (ignored, expected) in [(None, all_default), (Some(Signal::Hangup), hangup_ignored)]
+            {
+                let dir = tempfile::TempDir::new().unwrap();
+                let file = dir.path().join("report");
+                let mut command =
+                    this_binary_playing("handles stop signals and starts a child that reports");
+                command.env(PIDS, &file);
+                if let Some(signal) = ignored {
+                    ignored_at_start(&mut command, signal).unwrap();
+                }
+                let mut child = KilledOnDrop(command.spawn().unwrap());
+                let status = child_ended(&mut child.0);
+                assert!(status.success(), "{status}");
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+            }
+        }
     }
 }

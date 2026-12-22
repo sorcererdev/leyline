@@ -477,6 +477,8 @@ pub enum Signal {
     Terminate,
     /// What a closed terminal sends (`SIGHUP`).
     Hangup,
+    /// What `Ctrl-\` at a terminal sends (`SIGQUIT`).
+    Quit,
 }
 
 /// Sends `signal` to the process `pid` alone, for tests of how a program ends on one.
@@ -498,6 +500,7 @@ fn signal_number(signal: Signal) -> libc::c_int {
         Signal::Interrupt => libc::SIGINT,
         Signal::Terminate => libc::SIGTERM,
         Signal::Hangup => libc::SIGHUP,
+        Signal::Quit => libc::SIGQUIT,
     }
 }
 
@@ -520,6 +523,29 @@ fn signal_here(pid: u32, signal: Signal) -> io::Result<()> {
 #[cfg(windows)]
 fn signal_here(_pid: u32, _signal: Signal) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// Whether `status` is how this system ends a program that [`crate::process::on_stop_signal`]
+/// set up when `signal` asks it to stop: for tests of a command stopped from outside.
+///
+/// On Unix it is `true` when the program ended by `signal` itself, as the parent of an
+/// unhandled one sees it. On Windows a program hears only the console's events, and such
+/// a program exits with the code 130 whichever it heard: it is `true` for that code.
+///
+/// Example: after `interrupt(&child)?`, `ended_by(child.wait()?, Signal::Interrupt)`.
+pub fn ended_by(status: std::process::ExitStatus, signal: Signal) -> bool {
+    ended_by_here(status, signal)
+}
+
+#[cfg(unix)]
+fn ended_by_here(status: std::process::ExitStatus, signal: Signal) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal() == Some(signal_number(signal))
+}
+
+#[cfg(windows)]
+fn ended_by_here(status: std::process::ExitStatus, _signal: Signal) -> bool {
+    status.code() == Some(130)
 }
 
 /// Sets `command` up so that the program starts with `signal` ignored, as under `nohup`
