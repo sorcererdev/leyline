@@ -20,6 +20,32 @@ Build:
 cargo build --release    # the binary is target/release/leyline
 ```
 
+It builds and runs on Linux, macOS and Windows.
+
+### Checks
+
+CI's `check` job runs these on Linux, macOS and Windows:
+
+- `cargo fmt --all --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `LEYLINE_REQUIRE_TOOLS=1 cargo test --workspace --no-fail-fast`
+
+and these on Linux only:
+
+- `scripts/check-language-neutral.sh`: no language's name in the crates' code outside
+  the language registry.
+- `scripts/check-mod-rs.sh`: a `mod.rs` holds only declarations.
+- `scripts/check-platform.sh`: no code that asks which system it runs on outside
+  `crates/leyline-platform/`.
+
+With `LEYLINE_REQUIRE_TOOLS=1`, a test that lacks a tool fails instead of saying it did
+not run. The tools are ruff 0.15.4 and ormolu 0.9.0.0. A test that cannot run on a
+system at all, such as one that checks a file's mode on Windows, says so and passes.
+
+On Windows, the tests that make a symbolic link need the right to make one (Developer
+Mode, or an administrator). Without it they say they did not run, and fail when
+`LEYLINE_REQUIRE_TOOLS=1` is set. GitHub's hosted Windows runners have the right.
+
 The dependency half, what each definition uses and what changed through a dependency
 (`diff`, `index --deps`, `show --deps`, `users`, `uses`, `reach`), needs the language's indexer: for Python,
 `scip-python`, which runs on [Node.js](https://nodejs.org). Install Node.js, then run
@@ -34,9 +60,11 @@ scip-python 0.6.8: installed in /home/me/.cache/leyline/indexers/python/scip-pyt
 ```
 
 `setup` installs each language's indexer at the version the engine was measured with
-into the user's folder, under `indexers/<language>/<indexer>-<version>/`: the folder is
-`$LEYLINE_HOME` when it is set, else `~/Library/Caches/leyline` on macOS and
-`$XDG_CACHE_HOME/leyline` or `~/.cache/leyline` elsewhere. It fetches from npm, with
+into the user's folder, under `indexers/<language>/<indexer>-<version>/`. The user's
+folder is `$LEYLINE_HOME` when it is set; else, on macOS, `~/Library/Caches/leyline`; on
+Windows, `%LOCALAPPDATA%\leyline`; on Linux and other systems,
+`$XDG_CACHE_HOME/leyline` when that variable is an absolute path, else
+`~/.cache/leyline`. It fetches from npm, with
 your own npm configuration, and only when you run it: `npm ci` on a lockfile the binary
 carries, which pins every package with its hash, with no package's scripts run (`npm`
 is found through `LEYLINE_NPM`, then `PATH`; `node` through `LEYLINE_NODE`, then
@@ -47,7 +75,8 @@ nothing. Deleting the folder undoes it. When it cannot install, it says why on o
 and exits 1; for a missing program, a second line says what to install or which
 variable to set (`Install node or set LEYLINE_NODE.`), and for a variable that names
 something that cannot be run, to correct or unset it (`Correct or unset
-LEYLINE_NODE.`). It runs on Unix systems only.
+LEYLINE_NODE.`). On Windows, `npm` and the indexer are the command files npm makes
+(`npm.cmd`, `scip-python.cmd`), and they are run as Windows runs them.
 
 The indexer is found in this order: the path its variable gives (for Python,
 `LEYLINE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first
@@ -479,7 +508,10 @@ with no revision is `leyline changed HEAD WORKTREE`: what has been edited and no
 committed. A definition renamed, moved or edited there keeps its lineage, and `lineage`,
 `changes` and `origin` end with that step, shown as `not committed`. A file that does not
 parse is held as HEAD has it, or is not read when HEAD has no file there, and the answer
-says so and is not complete. `WORKTREE` is accepted by `--at` of `defs`, `show`, `lineage`,
+says so and is not complete. The files are read as their bytes are on disk, with no
+line-ending conversion: on a checkout that converts line endings (as Git for Windows
+does by default, with `core.autocrlf`), every converted file shows as changed in
+formatting. `WORKTREE` is accepted by `--at` of `defs`, `show`, `lineage`,
 `dupes`, `changes`, `origin` and `copies`, and as the second revision of `changed` and
 `diff` (which, from another revision than HEAD, does not look for changes through a
 dependency). `users`, `uses` and

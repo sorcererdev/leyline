@@ -973,8 +973,11 @@ whenever the repository is found; outside one it fails as every command does.
     <why>` when the version could not be had.
   - `setup`: the copy `setup` installs: its `folder`, and `installed`, whether a whole
     copy is there (its program is there and can be run). `null` for a language `setup`
-    installs nothing for, or when no user's folder can be told (`LEYLINE_HOME` unset
-    and `HOME` unset or not absolute).
+    installs nothing for, or when no user's folder can be told: `LEYLINE_HOME` is unset,
+    and the system's place for a user's caches is not given: on macOS, no absolute
+    `HOME`; on Windows, no absolute `%LOCALAPPDATA%`; on Linux, neither an absolute
+    `XDG_CACHE_HOME` nor an absolute `HOME`. The README says where the folder is on each
+    system.
   - `helpers`: each program the indexer runs by name, in the order of the language's
     data: `program`, and `found`, its path, or `null` when it was not found or its
     variable names what cannot be run.
@@ -2280,8 +2283,9 @@ In every answer about the folder:
 What is read, and how:
 
 - Bytes are read as they are on disk: no line-ending conversion and no filter is applied.
-  On a checkout that converts line endings, every converted file differs from HEAD's in
-  bytes and counts as changed (in formatting only, when nothing else differs).
+  On a checkout that converts line endings (as Git for Windows does by default, with
+  `core.autocrlf`), every converted file differs from HEAD's in bytes and counts as
+  changed (in formatting only, when nothing else differs).
 - What a commit's listing leaves out is left out the same way: a link is not followed or
   read, a directory that is another repository is not entered, a file over the size
   limit counts as absent, a path that is not UTF-8 is not read, and the engine's ignore
@@ -2303,7 +2307,9 @@ What is read, and how:
   The excludes file is
   `core.excludesFile` of the repository's resolved configuration (its own, an included
   file, the user's or the system's), else git's default place (`git/ignore` under
-  `$XDG_CONFIG_HOME`, else under `$HOME/.config`). Where the file system folds letter
+  `$XDG_CONFIG_HOME`, else under `.config` in the home folder: `$HOME`, or on Windows
+  `%USERPROFILE%` when `HOME` is not set; the same on Windows as elsewhere, not
+  `%APPDATA%`). Where the file system folds letter
   case, a rename that changes only letter case is not seen at the folder (the staging
   area, which would say, is not read). With `core.ignoreCase` on, a path the excludes
   file matches by letter case alone is left out, even where a `.gitignore` would take it
