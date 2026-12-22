@@ -298,8 +298,9 @@ pub fn can_hold_name(dir: &Path, name: &str) -> bool {
 /// Makes a folder under `parent` whose name is not UTF-8 and answers its path, for tests of
 /// readers that must not skip one; `None` where the file system refuses such a name.
 ///
-/// On Linux it makes `parent/\xff`. On macOS and Windows it is `None`: both keep names as
-/// valid text.
+/// On Linux it makes `parent/\xff`, and a failure to make it is a panic that says what
+/// failed, never `None`: a test must not take a failure for the system's limit. On macOS
+/// and Windows it is `None`: both keep names as valid text.
 pub fn folder_named_not_utf8(parent: &Path) -> Option<PathBuf> {
     not_utf8_folder(parent)
 }
@@ -308,7 +309,8 @@ pub fn folder_named_not_utf8(parent: &Path) -> Option<PathBuf> {
 fn not_utf8_folder(parent: &Path) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     let folder = parent.join(std::ffi::OsStr::from_bytes(b"\xff"));
-    std::fs::create_dir_all(&folder).ok()?;
+    std::fs::create_dir_all(&folder)
+        .unwrap_or_else(|e| panic!("make a folder named not UTF-8 under {parent:?}: {e}"));
     Some(folder)
 }
 
@@ -1161,7 +1163,10 @@ mod tests {
         let file = dir.path().join("f");
         fs::write(&file, "x").unwrap();
         set_mode(&file, 0o640).unwrap();
-        match mode_of(&file).unwrap() {
+        // Files have a mode on Unix, and none on Windows.
+        let mode = mode_of(&file).unwrap();
+        assert_eq!(mode.is_some(), cfg!(unix), "{mode:?}");
+        match mode {
             Some(mode) => assert_eq!(mode & 0o7777, 0o640),
             None => cannot_here("a_mode_is_set_and_read_where_files_have_one", "no mode"),
         }
@@ -1247,7 +1252,10 @@ mod tests {
     #[test]
     fn a_folder_named_not_utf8_is_made_or_not_offered() {
         let dir = TempDir::new().unwrap();
-        match folder_named_not_utf8(dir.path()) {
+        let made = folder_named_not_utf8(dir.path());
+        // Only Linux keeps such a name.
+        assert_eq!(made.is_some(), cfg!(target_os = "linux"), "{made:?}");
+        match made {
             Some(folder) => {
                 assert!(folder.is_dir());
                 assert!(folder.parent() == Some(dir.path()));
@@ -1435,7 +1443,10 @@ mod tests {
         let mut command = this_binary_playing("waits");
         interruptible(&mut command);
         let mut child = Killed(command.spawn().unwrap());
-        match terminate(&child.0) {
+        let asked = terminate(&child.0);
+        // Unix can ask a program to end; Windows cannot.
+        assert_eq!(asked.is_ok(), cfg!(unix), "{asked:?}");
+        match asked {
             Ok(()) => {
                 let status = ended_soon(&mut child.0).expect("the child did not end");
                 assert!(crate::process::ended_by_signal(status), "{status}");
@@ -1469,7 +1480,10 @@ mod tests {
     #[test]
     fn the_limit_on_open_files_holds_where_a_process_has_one() {
         let mut command = this_binary_playing("opens files");
-        if !limit_open_files(&mut command, 64) {
+        let limited = limit_open_files(&mut command, 64);
+        // A Unix process has a limit on open files; a Windows one has none to lower.
+        assert_eq!(limited, cfg!(unix));
+        if !limited {
             cannot_here(
                 "the_limit_on_open_files_holds_where_a_process_has_one",
                 "a process has no limit on open files to lower",
@@ -1486,7 +1500,10 @@ mod tests {
 
     #[test]
     fn the_load_average_is_said_where_the_system_keeps_one() {
-        match load_average().unwrap() {
+        let load = load_average().unwrap();
+        // Unix keeps a load average; Windows keeps none.
+        assert_eq!(load.is_some(), cfg!(unix), "{load:?}");
+        match load {
             Some(text) => assert!(!text.is_empty()),
             None => cannot_here(
                 "the_load_average_is_said_where_the_system_keeps_one",

@@ -821,6 +821,8 @@ mod tests {
             .unwrap()
             .expect("stop waits for the program");
         assert!(gone_soon(pid), "the program {pid} outlived the stop");
+        // On Unix the stop is a signal; Windows has none, and a stopped program exits 1.
+        assert_eq!(status.code().is_none(), cfg!(unix), "{status}");
         if status.code().is_none() {
             // It ended with no exit code: a signal ended it.
             assert!(ended_by_signal(status), "{status}");
@@ -837,7 +839,10 @@ mod tests {
     fn a_signal_sent_to_a_program_ends_it_where_the_system_can_send_one() {
         let mut guard = StoppedOnDrop(start(this_binary_playing("waits")).unwrap());
         let running = &mut guard.0;
-        match send_signal(running.id(), Signal::Terminate) {
+        let sent = send_signal(running.id(), Signal::Terminate);
+        // Unix can send a signal to one process; Windows cannot.
+        assert_eq!(sent.is_ok(), cfg!(unix), "{sent:?}");
+        match sent {
             Ok(()) => {
                 let status = ended(running);
                 assert!(ended_by_signal(status), "{status}");

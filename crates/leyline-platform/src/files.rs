@@ -764,7 +764,15 @@ mod tests {
         #[cfg(windows)]
         std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
         let saving = options.open(&path).unwrap();
-        if let Err(e) = open_no_link(&path) {
+        // Windows refuses a file another program holds unshared; Unix shares every file.
+        let opened = open_no_link(&path);
+        assert_eq!(
+            opened.is_err(),
+            cfg!(windows),
+            "{:?}",
+            opened.as_ref().err()
+        );
+        if let Err(e) = opened {
             assert!(held_by_another_program(&e), "{e}");
         }
         drop(saving);
