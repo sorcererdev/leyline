@@ -25,7 +25,11 @@ pub struct Running {
 /// On Unix the program is the leader of a new process group, so an interrupt typed at the
 /// terminal no longer reaches it: the caller's own stop must end it. On Windows it is put in
 /// a new job object before it runs any of its code (it is started suspended, put in the job,
-/// then let go), so nothing it starts can escape the job.
+/// then let go), so nothing it starts can escape the job. It also leads a new console
+/// process group, with Ctrl-C turned off for it and what it starts: a Ctrl-Break sent to the
+/// caller's group, and a Ctrl-C typed at the console, no longer reach it, and the caller's
+/// own stop must end it. A Ctrl-Break typed at the keyboard still reaches every process on
+/// the console, this one included.
 ///
 /// Example: `start(Command::new("indexer"))` runs `indexer`, and a later
 /// [`Running::stop_group`] ends `indexer` and every program it started.
@@ -221,7 +225,7 @@ pub(crate) mod group {
         JobObjectBasicAccountingInformation, QueryInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+        CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
     };
 
     /// The job object the program is in. The handle is closed when the `Running` is
@@ -232,13 +236,14 @@ pub(crate) mod group {
         job: OwnedHandle,
     }
 
-    /// Makes a job, starts the program suspended, puts it in the job, then lets its thread
-    /// run. The program runs none of its code before it is in the job, so every process it
-    /// starts is in the job too. When it cannot be put in the job, it is ended and the error
-    /// is answered.
+    /// Makes a job, starts the program suspended and leading a console process group of
+    /// its own, puts it in the job, then lets its thread run. The program runs none of its
+    /// code before it is in the job, so every process it starts is in the job too. When it
+    /// cannot be put in the job, it is ended and the error is answered.
     pub(crate) fn start(command: &mut Command) -> io::Result<(Child, Group)> {
         let job = new_job()?;
-        command.creation_flags(CREATE_SUSPENDED);
+        // One call: `creation_flags` sets the flags, it does not add to them.
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP);
         let mut child = command.spawn()?;
         if let Err(e) = assign(&job, &child).and_then(|()| resume(child.id())) {
             let _ = child.kill();
@@ -424,7 +429,8 @@ mod tests {
 
     /// Not a test of its own: the part a started program plays, by [`PART`].
     /// `starts a child` starts this binary again playing `waits`, writes its own id and the
-    /// child's to the file [`PIDS`] names, then waits for the child; `waits` waits for
+    /// child's to the file [`PIDS`] names, then waits for the child; `starts a child in a
+    /// group` does the same with the child started by [`start`]; `waits` waits for
     /// [`PART_WAITS`]; `exits with 3` exits with the code 3.
     #[test]
     fn a_part_played_by_a_started_program() {
@@ -441,6 +447,15 @@ mod tests {
                 std::fs::write(&part_file, ids).unwrap();
                 std::fs::rename(&part_file, &file).unwrap();
                 child.wait().unwrap();
+            }
+            Some("starts a child in a group") => {
+                let file = Path::new(&std::env::var_os(PIDS).unwrap()).to_path_buf();
+                let mut child = start(this_binary_playing("waits")).unwrap();
+                let part_file = file.with_extension("part");
+                let ids = format!("{} {}\n", std::process::id(), child.id());
+                std::fs::write(&part_file, ids).unwrap();
+                std::fs::rename(&part_file, &file).unwrap();
+                ended(&mut child);
             }
             Some("waits") => std::thread::sleep(PART_WAITS),
             Some("exits with 3") => std::process::exit(3),
@@ -470,7 +485,12 @@ mod tests {
 
     /// Whether the process `pid` is gone within [`END_PATIENCE`].
     fn gone_soon(pid: u32) -> bool {
-        let deadline = Instant::now() + END_PATIENCE;
+        gone_within(pid, END_PATIENCE)
+    }
+
+    /// Whether the process `pid` is gone within `patience`.
+    fn gone_within(pid: u32, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
         loop {
             if !is_running(pid) {
                 return true;
@@ -502,6 +522,67 @@ mod tests {
         fn drop(&mut self) {
             self.0.stop_group();
         }
+    }
+
+    /// Ends the group the process `pid` leads, as a test's last act: on Unix by `SIGKILL`
+    /// to its process group, on Windows by Ctrl-Break to its console process group, which
+    /// reaches it only when it leads one.
+    fn end_group_led_by(pid: u32) {
+        #[cfg(unix)]
+        {
+            let id = libc::pid_t::try_from(pid).unwrap();
+            assert!(id > 0);
+            // SAFETY: two plain numbers; the id is positive, so its negation names a group.
+            unsafe { libc::kill(-id, libc::SIGKILL) };
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+            // SAFETY: two plain numbers; the answer is not needed: the test looks for the end.
+            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) };
+        }
+    }
+
+    /// A child left running by a test that failed, its group ended when this is dropped.
+    struct GroupEndedOnDrop(u32);
+
+    impl Drop for GroupEndedOnDrop {
+        fn drop(&mut self) {
+            if is_running(self.0) {
+                end_group_led_by(self.0);
+            }
+        }
+    }
+
+    /// A program started so that it can be interrupted starts a child through [`start`],
+    /// and is interrupted: the interrupt ends the program and does not reach the child,
+    /// which leads a group of its own, and is then ended through that group.
+    #[test]
+    fn an_interrupt_of_a_program_does_not_reach_the_child_it_started() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("ids");
+        let mut command = this_binary_playing("starts a child in a group");
+        command.env(PIDS, &file);
+        crate::testing::interruptible(&mut command);
+        let mut program = command.spawn().unwrap();
+        let (id, child) = ids_written_to(&file, &mut || program.try_wait().unwrap());
+        let _child = GroupEndedOnDrop(child);
+        assert_eq!(id, program.id());
+        crate::testing::interrupt(&program).unwrap();
+        if !gone_soon(id) {
+            let _ = program.kill();
+            panic!("the interrupt did not end the program {id}");
+        }
+        let _ = program.wait();
+        assert!(
+            !gone_within(child, Duration::from_secs(1)),
+            "the interrupt of the program reached the child {child}"
+        );
+        end_group_led_by(child);
+        assert!(
+            gone_soon(child),
+            "the child {child} outlived the end of its group"
+        );
     }
 
     #[test]
