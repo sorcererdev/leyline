@@ -5,7 +5,6 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -50,11 +49,8 @@ pub struct Watching {
     child: Option<Child>,
     /// Kept open, so that the command never writes into a closed pipe.
     stdout_kept: BufReader<ChildStdout>,
-    /// The thread that reads the command's stderr as it comes, into `seen`.
-    stderr: Option<JoinHandle<()>>,
-    /// TEMPORARY, for the evidence: everything the command has written on stderr so far,
-    /// its trace included.
-    seen: Arc<Mutex<String>>,
+    /// Everything the command writes on stderr, read as it comes.
+    stderr: Option<JoinHandle<String>>,
     _home: tempfile::TempDir,
 }
 
@@ -129,10 +125,8 @@ fn start(
     stderr: Stderr,
 ) -> Watching {
     let home = tempfile::tempdir().unwrap();
-    // TEMPORARY, for the evidence: the command traces what its watch hears.
     cmd.env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
-        .env("LEYLINE_HOME", home.path())
-        .env("LEYLINE_TRACE_WATCH", "1");
+        .env("LEYLINE_HOME", home.path());
     for (name, value) in env {
         cmd.env(name, value);
     }
@@ -148,21 +142,12 @@ fn start(
     testing::interruptible(&mut cmd);
     let mut child = cmd.spawn().unwrap();
     let stdout = BufReader::new(child.stdout.take().unwrap());
-    let pipe = child.stderr.take().unwrap();
-    let seen = Arc::new(Mutex::new(String::new()));
+    let mut pipe = child.stderr.take().unwrap();
     let (reader, closed) = if stderr == Stderr::Read {
-        let into = Arc::clone(&seen);
         let reader = std::thread::spawn(move || {
-            let mut pipe = BufReader::new(pipe);
-            loop {
-                let mut line = Vec::new();
-                if pipe.read_until(b'\n', &mut line).unwrap() == 0 {
-                    return;
-                }
-                into.lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&line));
-            }
+            let mut text = String::new();
+            pipe.read_to_string(&mut text).unwrap();
+            text
         });
         (Some(reader), None)
     } else {
@@ -175,7 +160,6 @@ fn start(
         child: Some(child),
         stdout_kept: stdout,
         stderr: reader,
-        seen,
         _home: home,
     };
     let mut line = String::new();
@@ -198,38 +182,7 @@ fn start(
     watching
 }
 
-/// TEMPORARY, for the evidence: while it lives, a failure prints everything the command
-/// has written on stderr so far, its trace included.
-struct SaysStderrOnFailure(Arc<Mutex<String>>);
-
-impl Drop for SaysStderrOnFailure {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            let seen = self.0.lock().map(|s| s.clone()).unwrap_or_default();
-            eprintln!(
-                "--- the command's stderr so far ---\n{seen}--- end of the command's stderr ---"
-            );
-        }
-    }
-}
-
 impl Watching {
-    /// TEMPORARY, for the evidence: a guard that prints the command's stderr on failure.
-    fn says_stderr_on_failure(&self) -> SaysStderrOnFailure {
-        SaysStderrOnFailure(Arc::clone(&self.seen))
-    }
-
-    /// The stderr the command wrote, once its reader has ended, without the trace lines.
-    fn stderr_without_trace(&mut self) -> String {
-        if let Some(reader) = self.stderr.take() {
-            reader.join().unwrap();
-        }
-        let seen = self.seen.lock().unwrap();
-        seen.split_inclusive('\n')
-            .filter(|line| !line.starts_with("leyline-trace: "))
-            .collect()
-    }
-
     /// `GET path_and_query` with `Host: 127.0.0.1:PORT`, unless `headers` names another
     /// `Host`, and these headers.
     pub fn get(&self, path_and_query: &str, headers: &[(&str, &str)]) -> Reply {
@@ -265,7 +218,6 @@ impl Watching {
     /// The state once `holds` is true of it; fails, saying `what` and the last state seen,
     /// after 30 seconds.
     pub fn until(&self, what: &str, holds: impl Fn(&Value) -> bool) -> Value {
-        let _says = self.says_stderr_on_failure();
         let start = Instant::now();
         loop {
             let state = self.state();
@@ -294,7 +246,6 @@ impl Watching {
     /// the stream of events sends no message all along (comments do not count): no
     /// answer is made, and none is worked out. Gives the state.
     pub fn stays(&self, number: u64) -> Value {
-        let _says = self.says_stderr_on_failure();
         let mut events = self.events();
         let first: Value = serde_json::from_str(&events.next_message()).unwrap();
         assert_eq!(first["state"], "following", "not following: {first}");
@@ -312,7 +263,6 @@ impl Watching {
     /// until the state is `following`, and gives it. Messages may come meanwhile: for a
     /// change that is heard and leaves the answer as it is.
     pub fn number_stays(&self, number: u64) -> Value {
-        let _says = self.says_stderr_on_failure();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(1) {
             let state = self.state();
@@ -396,13 +346,16 @@ impl Watching {
     /// The exit code (-1 when a signal ended it) and stderr once the command has ended,
     /// after what `after` says; fails after 30 seconds.
     fn wait_for_end(&mut self, after: &str) -> (i32, String) {
-        let _says = self.says_stderr_on_failure();
         let start = Instant::now();
+        let child = self.child.as_mut().unwrap();
         loop {
-            let child = self.child.as_mut().unwrap();
             if let Some(status) = child.try_wait().unwrap() {
                 let code = status.code().unwrap_or(-1);
-                let stderr = self.stderr_without_trace();
+                let stderr = self
+                    .stderr
+                    .take()
+                    .map(|s| s.join().unwrap())
+                    .unwrap_or_default();
                 self.child = None;
                 return (code, stderr);
             }
@@ -458,7 +411,11 @@ impl Watching {
         };
         let _ = child.kill();
         let status = child.wait().unwrap();
-        let stderr = self.stderr_without_trace();
+        let stderr = self
+            .stderr
+            .take()
+            .map(|s| s.join().unwrap())
+            .unwrap_or_default();
         (status.code().unwrap_or(-1), stderr)
     }
 

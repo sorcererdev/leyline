@@ -60,13 +60,6 @@ pub(crate) fn follow(
             }
         }
         let heard = source.changed(QUIET, CEILING, bell.rung());
-        super::source::trace(|| match &heard {
-            Ok(true) => {
-                "work set going by: a change heard, then the quiet time or the ceiling".into()
-            }
-            Ok(false) => "work set going by: the bell (the reach's thread, or a stop)".into(),
-            Err(e) => format!("work ended: {e}"),
-        });
         // Cleared before `stopped` is looked at: a stop after this sets it again.
         bell.clear_ring();
         if bell.is_stopped() {
