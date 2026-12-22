@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use sorcerer_leyline_lang::{Budget, for_path, parse_file};
-use sorcerer_leyline_platform::files::{open_no_link, refused_link};
+use sorcerer_leyline_platform::files::{held_by_another_program, open_no_link, refused_link};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::repo::{Skipped, from_gix, path_component};
@@ -412,7 +412,14 @@ fn look(
         }
     }
     let full = root.join(name);
-    let not_read = |e: std::io::Error| git_err(format!("cannot read {path}: {e}"));
+    let not_read = |e: std::io::Error| {
+        let message = format!("cannot read {path}: {e}");
+        if held_by_another_program(&e) {
+            Error::HeldByAnother(message)
+        } else {
+            git_err(message)
+        }
+    };
     match std::fs::symlink_metadata(&full) {
         Ok(m) if m.file_type().is_symlink() => return Ok(Look::Unread(Unread::Link)),
         Ok(m) if m.is_file() => {}

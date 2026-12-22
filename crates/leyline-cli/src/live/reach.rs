@@ -64,10 +64,10 @@ pub(crate) fn reach(cli: &Cli, asked: &Asked, board: &Board, bell: &Bell) {
             Ok(_) => board.reached(head, Ok(())),
             // The reach failed only when an answer without it can be made. When neither
             // can, nothing is said of the reach: it is tried again after the next answer.
-            Err(message)
+            Err(unmade)
                 if follow::attempt(cli, asked, &|_| false, &mut Unwatched, None).is_ok() =>
             {
-                board.reached(head, Err(reason(&message)));
+                board.reached(head, Err(reason(&unmade.message)));
             }
             Err(_) => continue,
         }

@@ -77,6 +77,35 @@ pub fn refused_link(e: &io::Error) -> bool {
     refused_link_here(e)
 }
 
+/// Whether `e`, from opening or reading a file, says that another program holds the file
+/// so that it cannot be read now; it may be read once that program lets it go.
+///
+/// On Windows that is the system's `ERROR_SHARING_VIOLATION` (32), the file open in a
+/// program that shares it with no reader, as some editors save, and
+/// `ERROR_LOCK_VIOLATION` (33), a part of the file locked. Both are matched by their
+/// numbers: std's table of error kinds gives them none of their own. On Unix a program's
+/// open file or its lock stops no reader, so no error means this: always false.
+///
+/// Example: with the file open in a program that shares it with no one, the error of
+/// `open_no_link` on it is held on Windows; `held_by_another_program` of a missing
+/// file's error is false everywhere.
+pub fn held_by_another_program(e: &io::Error) -> bool {
+    held_here(e)
+}
+
+#[cfg(unix)]
+fn held_here(_: &io::Error) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn held_here(e: &io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+    e.raw_os_error().is_some_and(|code| {
+        [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION].contains(&(code as u32))
+    })
+}
+
 #[cfg(unix)]
 fn open_no_link_here(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -592,5 +621,27 @@ mod tests {
             as_the_folder_spells(&missing, "x.EXE"),
             missing.join("x.EXE")
         );
+    }
+
+    /// A file open in a program that shares it with no one: where the system then refuses
+    /// to open it, the refusal is said to be the other program's hold. A missing file's
+    /// error never is.
+    #[test]
+    fn a_file_held_by_another_program_is_said_to_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.py");
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        // Shared with no one, as the stand-in's `save_holding` opens it.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let saving = options.open(&path).unwrap();
+        if let Err(e) = open_no_link(&path) {
+            assert!(held_by_another_program(&e), "{e}");
+        }
+        drop(saving);
+        assert!(open_no_link(&path).is_ok());
+        let missing = open_no_link(&dir.path().join("none")).unwrap_err();
+        assert!(!held_by_another_program(&missing));
     }
 }

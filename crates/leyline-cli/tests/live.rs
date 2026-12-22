@@ -777,15 +777,20 @@ fn the_engine_s_own_writes_give_no_answer() {
     w.stays(n);
 }
 
-/// How long the program that saves a file holds it open after writing it: more than the
-/// quiet time (200 ms), so that a reading begun on the write meets the file held, and less
-/// than twice it, so that the file is free when it is read again after the quiet time.
+/// How long the program that saves a file holds it open after writing it, tied to the
+/// live command's quiet time (`QUIET`, 200 ms, in `src/live/follow.rs`): more than it, so
+/// that a reading begun a quiet time after the write meets the file held, and less than
+/// twice it, so that the file is free when it is read again one quiet time later.
 const HELD_FOR_MS: u64 = 300;
 
 /// A file another program holds open for writing while it saves it, past the quiet time:
 /// where the system lets that program refuse it to others, the reading is made again
 /// after the quiet time and is no failure. Nothing says the state `failed` meanwhile, and
 /// the answer that follows is what `city --json` prints once the file is saved.
+///
+/// This proves the rule only where the system refuses the read, and only as timing falls;
+/// where a held file is read as any other, it proves that a save is answered. The rule
+/// itself is proved without timing in the live module's `follow` tests.
 #[test]
 fn a_file_held_open_while_it_is_saved_is_read_again_and_is_no_error() {
     let h = history();

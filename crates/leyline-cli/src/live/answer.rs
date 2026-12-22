@@ -54,13 +54,15 @@ pub(crate) struct Answer {
 /// and the folder afresh, and says nothing on stderr; the reach is asked only when
 /// `with_reach` is true of the commit HEAD names, which it is given once, as soon as it
 /// is read. `Ok(None)` when no answer is made: without the reach, the folder's mark is
-/// `last`, that of the last answer made, which is the current one.
+/// `last`, that of the last answer made, which is the current one. `held` is set when
+/// the reading of the folder failed on a file another program held.
 pub(crate) fn make(
     cli: &Cli,
     asked: &Asked,
     with_reach: &dyn Fn(&CommitId) -> bool,
     source: &mut dyn Source,
     last: Option<&Mark>,
+    held: &mut bool,
 ) -> Result<Option<Answer>, Failure> {
     // Read before the options are: an edit in between is heard, and asks again.
     let ignore = asked
@@ -71,7 +73,9 @@ pub(crate) fn make(
     env.quiet = true;
     let head = env.repo.resolve("HEAD")?;
     let with_reach = asked.deps.is_some() && with_reach(&head);
-    let folder = source.read(&env.repo, &head, &env.options)?;
+    let folder = source
+        .read(&env.repo, &head, &env.options)
+        .inspect_err(|e| *held = e.held_by_another())?;
     let mark = Mark {
         head: head.clone(),
         changes: folder.changes(),

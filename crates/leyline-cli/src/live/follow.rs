@@ -28,7 +28,8 @@ pub(crate) const CEILING: Duration = Duration::from_secs(2);
 /// it. An answer is made with the reach exactly when the reach is in, on the board, for
 /// the commit HEAD names. An answer that cannot be made, the engine's panic included, is
 /// said on the board and on stderr, and the current answer stays; but not while the
-/// command is stopping. `Ok` once the bell says the command stops; else why `source` can
+/// command is stopping. One whose reading failed on a file another program held is tried
+/// once more after [`QUIET`] before it is said. `Ok` once the bell says the command stops; else why `source` can
 /// no longer follow the folder, as a message without `leyline: `.
 pub(crate) fn follow(
     cli: &Cli,
@@ -43,7 +44,14 @@ pub(crate) fn follow(
     let with_reach = |head: &CommitId| board.reach_in(head);
     loop {
         board.working();
-        match attempt(cli, asked, &with_reach, source, last.as_ref()) {
+        let mut made = attempt(cli, asked, &with_reach, source, last.as_ref());
+        // A file that refuses to be read while another program saves it is read again
+        // after the quiet time, and is no error unless it still refuses then.
+        if made.as_ref().is_err_and(|unmade| unmade.held) && !bell.is_stopped() {
+            std::thread::sleep(QUIET);
+            made = attempt(cli, asked, &with_reach, source, last.as_ref());
+        }
+        match made {
             Ok(Some(answer)) => {
                 board.made(answer.text, answer.head, answer.with_reach);
                 last = (!answer.with_reach).then_some(answer.mark);
@@ -52,7 +60,7 @@ pub(crate) fn follow(
             // Stopping, a run of the indexer the answer needed was stopped: that is no
             // failure to say.
             Err(_) if bell.is_stopped() => {}
-            Err(message) => {
+            Err(Unmade { message, .. }) => {
                 last = None;
                 // A stderr that is closed is no reason to stop answering.
                 let _ = writeln!(std::io::stderr(), "{message}");
@@ -70,25 +78,37 @@ pub(crate) fn follow(
     }
 }
 
-/// One answer, with the reach when `with_reach` is true of HEAD, or the message that
-/// says why it could not be made.
+/// Why an answer could not be made.
+#[derive(Debug)]
+pub(crate) struct Unmade {
+    /// What is said of it, on the board and on stderr.
+    pub(crate) message: String,
+    /// Whether the reading of the folder failed on a file another program held.
+    pub(crate) held: bool,
+}
+
+/// One answer, with the reach when `with_reach` is true of HEAD, or why it could not be
+/// made.
 pub(crate) fn attempt(
     cli: &Cli,
     asked: &Asked,
     with_reach: &dyn Fn(&CommitId) -> bool,
     source: &mut dyn Source,
     last: Option<&Mark>,
-) -> Result<Option<Answer>, String> {
-    match catch_unwind(AssertUnwindSafe(|| {
-        answer::make(cli, asked, with_reach, source, last)
-    })) {
-        Ok(Ok(answer)) => Ok(answer),
-        Ok(Err(failure)) => Err(failure.message),
-        Err(payload) => Err(format!(
+) -> Result<Option<Answer>, Unmade> {
+    let mut held = false;
+    let made = catch_unwind(AssertUnwindSafe(|| {
+        answer::make(cli, asked, with_reach, source, last, &mut held)
+    }));
+    let message = match made {
+        Ok(Ok(answer)) => return Ok(answer),
+        Ok(Err(failure)) => failure.message,
+        Err(payload) => format!(
             "leyline: the engine panicked: {}",
             panic_text(payload.as_ref())
-        )),
-    }
+        ),
+    };
+    Err(Unmade { message, held })
 }
 
 /// The text a panic was raised with.
@@ -214,6 +234,78 @@ mod tests {
         assert_eq!(source.waits, 1);
         // The answer made before is published.
         assert_eq!(board.answer().map(|(n, _)| n), Some(1));
+    }
+
+    /// A source whose first `refusals` readings fail on a file another program holds,
+    /// and that reads the disk after; it notes the board's state at each reading, and can
+    /// no longer follow the folder when it waits.
+    struct Refusing<'a> {
+        refusals: usize,
+        board: &'a Board,
+        states: Vec<serde_json::Value>,
+    }
+
+    impl Source for Refusing<'_> {
+        fn read(
+            &mut self,
+            repo: &Repo,
+            base: &CommitId,
+            options: &Options,
+        ) -> Result<Folder, sorcerer_leyline_history::Error> {
+            let said: serde_json::Value = serde_json::from_str(&self.board.message().1).unwrap();
+            self.states.push(said["state"].clone());
+            if self.states.len() <= self.refusals {
+                let why = "cannot read tests/t.py: held by another program";
+                return Err(sorcerer_leyline_history::Error::HeldByAnother(why.into()));
+            }
+            Folder::read(repo, base, options)
+        }
+
+        fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, String> {
+            Err("lost".to_string())
+        }
+    }
+
+    /// The answer, the reading of the folder refused once by a file another program
+    /// held: it is read again, the answer is made, and nothing failed in between.
+    #[test]
+    fn a_reading_refused_once_by_a_held_file_is_made_again_and_is_no_error() {
+        let (_r, _store, cli) = repository();
+        let board = Board::new(false);
+        let mut source = Refusing {
+            refusals: 1,
+            board: &board,
+            states: Vec::new(),
+        };
+        let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
+        assert_eq!(followed, Err("lost".to_string()));
+        // The board said the first answer was being worked out at both readings.
+        assert_eq!(source.states, ["first", "first"]);
+        let said: serde_json::Value = serde_json::from_str(&board.message().1).unwrap();
+        assert_ne!(said["state"], "failed");
+        assert!(board.answer().is_some());
+    }
+
+    /// The reading refused twice: the answer failed, said as any reading's failure is.
+    #[test]
+    fn a_reading_refused_twice_by_a_held_file_fails() {
+        let (_r, _store, cli) = repository();
+        let board = Board::new(false);
+        let mut source = Refusing {
+            refusals: 2,
+            board: &board,
+            states: Vec::new(),
+        };
+        let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
+        assert_eq!(followed, Err("lost".to_string()));
+        assert_eq!(source.states.len(), 2);
+        let said: serde_json::Value = serde_json::from_str(&board.message().1).unwrap();
+        assert_eq!(said["state"], "failed");
+        assert_eq!(
+            said["error"],
+            "leyline: git: cannot read tests/t.py: held by another program"
+        );
+        assert!(board.answer().is_none());
     }
 
     #[test]

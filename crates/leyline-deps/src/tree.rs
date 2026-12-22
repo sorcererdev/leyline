@@ -1115,7 +1115,7 @@ fn run_once(
         Err(e) => {
             // `export_tree` names paths from `dir`, which holds the export.
             Err(not_exported(match e {
-                Error::Export(why) | Error::Git(why) => why,
+                Error::Export(why) | Error::Git(why) | Error::HeldByAnother(why) => why,
                 other => other.to_string(),
             }))
         }
