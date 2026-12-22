@@ -9,6 +9,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # Three times the 20 minutes the job took on Windows, its slowest system.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -251,11 +253,11 @@ jobs:
           test -f "$program"
           echo "setup's copy: $program"
           echo "program=$program" >> "$GITHUB_OUTPUT"
-      # The dependency half on httpx with the real indexer, as in `corpus`. The brief says
-      # no LEYLINE_SCIP_PYTHON, so that setup's copy is used; but these tests refuse to run
-      # without the variable, and run the binary under a user's folder where a setup copy
-      # is never found. So the copy setup made is handed to them by the path `doctor`
-      # reported above. The fact files and the second project are read only when their
+      # The dependency half on httpx with the real indexer, as in `corpus`. It is to run
+      # the copy setup installed, not one found elsewhere, so that this job proves setup's
+      # copy works; but these tests refuse to run without LEYLINE_SCIP_PYTHON, and run the
+      # binary under a user's folder where a setup copy is never found. So the copy setup
+      # made is handed to them by the path `doctor` reported above. The fact files and the second project are read only when their
       # variables are set, never here.
       - if: runner.os == 'macOS'
         run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
@@ -282,20 +284,32 @@ jobs:
             echo "setup exited $code, where a failed install exits 1" >&2
             exit 1
           fi
-          # The stable part of the line: the reason after it is the indexer's last line.
+          # The reason after the stable part is the indexer's last line, which must be
+          # node's own version line, as node ends the report of a crash: so real node ran
+          # the indexer through its command file, and failed in the indexer's code, not
+          # in starting it.
           said='leyline: scip-python could not be installed: scip-python failed: '
+          node_line='Node\.js v[0-9]'
           tr -d '\r' < target/setup-output.txt > target/setup-output-lf.txt
           if ! grep -qF "$said" target/setup-output-lf.txt; then
             echo "setup did not say: $said..." >&2
             exit 1
           fi
-          home=$(cygpath -u "$LOCALAPPDATA")/leyline
-          echo "the user's folder, after setup:"
-          left=
-          if [ -e "$home" ]; then
-            find "$home"
-            left=$(find "$home" -mindepth 1 \( -type f -o -path "$home/indexers/*/*" \))
+          # `said` holds no character special to a pattern, so it is its own pattern.
+          if ! grep -qE "$said$node_line" target/setup-output-lf.txt; then
+            echo "setup's reason is not node's version line ($node_line...)" >&2
+            exit 1
           fi
+          # Setup made the folder, so it must be there: a check of a folder that does not
+          # exist would find nothing left in it whatever setup did.
+          home=$(cygpath -u "$LOCALAPPDATA")/leyline
+          if [ ! -d "$home" ]; then
+            echo "the user's folder $home does not exist after setup" >&2
+            exit 1
+          fi
+          echo "the user's folder, after setup:"
+          find "$home"
+          left=$(find "$home" -mindepth 1 \( -type f -o -path "$home/indexers/*/*" \))
           if [ -n "$left" ]; then
             echo "setup left this in the user's folder:" >&2
             echo "$left" >&2
