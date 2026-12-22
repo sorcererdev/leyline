@@ -215,29 +215,7 @@ jobs:
           echo "LEYLINE_BIN=$bin" >> "$GITHUB_ENV"
       # Installs the pinned indexer into the user's folder, with npm and node as the
       # runner has them. It exits 1 unless every indexer ended installed.
-      # TEMPORARY: LEYLINE_TRACE_RUNS makes each run of the indexer write how it was
-      # started and how it ended, with its whole output (crates/leyline-deps/src/trace.rs).
       - run: '"$LEYLINE_BIN" setup'
-        env:
-          LEYLINE_TRACE_RUNS: "1"
-      # TEMPORARY: after a failed setup on Windows, what may tell its cause.
-      - name: What the runner has, after a failed setup
-        if: ${{ failure() && runner.os == 'Windows' }}
-        run: |
-          node --version || true
-          npm --version || true
-          where node || true
-          where python || true
-          where pip || true
-          where pip3 || true
-          home=$(cygpath -u "$LOCALAPPDATA")/leyline
-          echo "the user's folder: $home"
-          find "$home" -maxdepth 7 -not -path '*/node_modules/*' || true
-          find "$home" -maxdepth 9 -path '*/node_modules/.bin/*' || true
-          for f in $(find "$home" -maxdepth 9 -path '*/node_modules/.bin/scip-python.cmd'); do
-            echo "== $f"
-            cat "$f"
-          done
       # Asks `doctor` what it finds, with no variable naming the indexer, and prints its
       # whole answer. `doctor` exits 0 whatever it finds, so the step fails here unless
       # the indexer was found as setup's copy, is installed, and names a file. Its path,
