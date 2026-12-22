@@ -507,8 +507,8 @@ Windows is expected to fail here until Task 9: the runner still refuses there.
 - [ ] **Step 4: Two new tests, on every system:** a file another program holds open
   for writing is read again after the quiet time and is not an error; a store is made
   again while the command runs.
-- [ ] **Step 5:** The gates and the suite pass on macOS; `live.rs` has its 50 tests and
-  the two new ones. Commit.
+- [ ] **Step 5:** The gates and the suite pass on macOS; `live.rs` has 53 tests: the 51
+  it had (not 50, as first counted) and the two new ones. Commit.
 - [ ] **Step 6 (CI round, expected more than once).**
 
 ### Task 14: The gate, the real indexer on each system, and the documents
@@ -653,7 +653,12 @@ do.
   `set_mode` and returns before the file is moved into the tree.
 - `sigterm_during_a_run_leaves_nothing` (CLI, `tests/live.rs`): Windows; a program cannot
   be asked to end short of being killed. `testing::terminate` answers `Unsupported`, and
-  the test says so through `cannot_here`.
+  the test says so through `cannot_here`. It reaches that return on Windows since the
+  waiting stand-in's path carries the system's extension for a program (Task 13); before,
+  it failed waiting for the indexer to begin.
+- `a_folder_that_can_no_longer_be_listed_counts` (CLI, `src/live/source.rs`): Windows;
+  listing rights are in access lists, which `forbid_listing` does not touch. It gives the
+  right back and returns before its assertion.
 - `a_program_asked_to_end_ends_where_the_system_can_ask` (platform, `testing.rs`):
   Windows; as above. It checks that nothing was sent: the child still runs.
 - `the_limit_on_open_files_holds_where_a_process_has_one` (platform, `testing.rs`):
