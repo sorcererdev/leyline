@@ -32,9 +32,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use sorcerer_leyline_platform::paths;
 
 use common::corpora::corpus;
-use common::{Interrupting, NO_INDEXER, Watching, watch_with};
+use common::{Interrupting, NO_INDEXER, Watching, no_machine_config, watch_with};
 
 /// How long the first answer may take with nothing stored: Django's takes on the order
 /// of 90 seconds in a release build.
@@ -77,9 +78,9 @@ impl Work {
             .prefix("leyline-live-corpus-")
             .tempdir()
             .unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = paths::canonical(dir.path()).unwrap();
         let repo = root.join("repo");
-        let source = corpus(name).canonicalize().unwrap();
+        let source = paths::canonical(&corpus(name)).unwrap();
         let user = root.join("user");
         std::fs::create_dir_all(user.join("xdg")).unwrap();
         let out = isolated(&mut Command::new("git"), &user)
@@ -109,7 +110,7 @@ impl Work {
     /// folder out of reach ([`isolation`]), the empty `LEYLINE_HOME`, and the indexer
     /// when one is given.
     fn env(&self, indexer: Option<&OsStr>) -> Vec<(&'static str, OsString)> {
-        let mut env = isolation(&self.user);
+        let mut env = no_machine_config(&self.user);
         env.extend([
             ("LEYLINE_HOME", self.home.clone().into()),
             (
@@ -170,23 +171,10 @@ impl Work {
     }
 }
 
-/// The variables that keep the machine's configuration out of reach, as
-/// `folder_reach_corpus.rs` does: `HOME` and `XDG_CONFIG_HOME` in the empty folder `user`
-/// (so no global excludes file, attribute or line-ending setting applies), and git's
-/// global and system configuration.
-fn isolation(user: &Path) -> Vec<(&'static str, OsString)> {
-    vec![
-        ("HOME", user.into()),
-        ("XDG_CONFIG_HOME", user.join("xdg").into()),
-        ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
-        ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
-        ("GIT_CONFIG_NOSYSTEM", "1".into()),
-    ]
-}
-
-/// `cmd` with the machine's configuration out of reach ([`isolation`]).
+/// `cmd` with the machine's configuration out of reach, as `folder_reach_corpus.rs` does
+/// ([`no_machine_config`]): the empty folder `user` as the home.
 fn isolated<'a>(cmd: &'a mut Command, user: &Path) -> &'a mut Command {
-    for (name, value) in isolation(user) {
+    for (name, value) in no_machine_config(user) {
         cmd.env(name, value);
     }
     cmd

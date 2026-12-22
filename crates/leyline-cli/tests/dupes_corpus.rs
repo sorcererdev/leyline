@@ -13,7 +13,6 @@
 //! fixed sentence.
 //!
 //! Run: `cargo test --release -p sorcerer-leyline --test dupes_corpus -- --ignored --nocapture`
-#![cfg(unix)]
 
 mod common;
 
@@ -30,6 +29,7 @@ use sorcerer_leyline_dupes::{
 };
 use sorcerer_leyline_history::params::DUPES_MIN_SIZE;
 use sorcerer_leyline_history::{CommitId, Options, Repo, lineages_at};
+use sorcerer_leyline_platform::paths;
 use sorcerer_leyline_store::SqliteStore;
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -290,7 +290,7 @@ fn out_dir() -> PathBuf {
     target_dir_from_env("LEYLINE_DUPES_OUT").unwrap_or_else(|| {
         let dir = target_dir().join("dupes-corpus");
         std::fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        paths::canonical(&dir).unwrap()
     })
 }
 

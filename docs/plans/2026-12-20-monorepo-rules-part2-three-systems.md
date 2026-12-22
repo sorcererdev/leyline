@@ -638,3 +638,9 @@ do.
   with a name of a line break, Linux and macOS, where the file system holds that name;
   the half with a name that is not UTF-8, Linux and macOS, where such a name is a path.
   The half with a name too long for the file system (1,003 bytes) runs on every system.
+- `a_file_keeps_its_mode` (CLI, `tests/rename.rs`): Windows; files have no mode, so the
+  modes the rename keeps are not checked. The rename and the bytes it writes are checked
+  on every system.
+- `a_planted_interpreter_is_not_run` (CLI, `tests/deps_corpus.rs`, ignored): Windows;
+  files have no mode, so a planted script cannot be made a program. It asks `mode_of`
+  after planting and returns before the commit.

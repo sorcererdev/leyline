@@ -9,6 +9,7 @@ mod city_history;
 mod diff_json;
 mod guessed_class;
 mod history;
+mod isolation;
 mod run;
 mod rust_history;
 mod stand_ins;
@@ -24,6 +25,8 @@ pub use diff_json::*;
 pub use guessed_class::*;
 #[allow(unused_imports)]
 pub use history::*;
+#[allow(unused_imports)]
+pub use isolation::*;
 #[allow(unused_imports)]
 pub use run::*;
 #[allow(unused_imports)]

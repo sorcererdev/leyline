@@ -3,7 +3,6 @@
 //! are rewritten, each the old name's bytes, the three lists of what was not updated,
 //! the write and the exit statuses. Every repository is planted by [`planted`], with a
 //! fake indexer serving the index given.
-#![cfg(unix)]
 
 mod common;
 
@@ -11,9 +10,10 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use common::{History, Out, run_in_env, run_in_env_any};
+use common::{History, Out, no_machine_config, run_in_env, run_in_env_any};
 use serde_json::{Value, json};
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
+use sorcerer_leyline_platform::testing;
 
 fn python() -> &'static sorcerer_leyline_lang::Language {
     sorcerer_leyline_lang::by_name("python").expect("python is registered")
@@ -65,15 +65,8 @@ fn home() -> PathBuf {
 
 /// The variables that keep the machine's git configuration from the child, then `more`.
 fn isolated(more: Vec<(&'static str, OsString)>) -> Vec<(&'static str, OsString)> {
-    let home = home();
     let mut env = more;
-    env.extend([
-        ("HOME", home.clone().into_os_string()),
-        ("XDG_CONFIG_HOME", home.join("xdg").into_os_string()),
-        ("GIT_CONFIG_GLOBAL", OsString::from("/dev/null")),
-        ("GIT_CONFIG_SYSTEM", OsString::from("/dev/null")),
-        ("GIT_CONFIG_NOSYSTEM", OsString::from("1")),
-    ]);
+    env.extend(no_machine_config(&home()));
     env
 }
 
@@ -708,7 +701,7 @@ fn a_target_the_indexer_did_not_read_is_refused() {
     let picky = h.picky();
     let env = [
         ("LEYLINE_SCIP_PYTHON", picky.into_os_string()),
-        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+        ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
     ];
     let out = run_in_env(
         &h.store(),
@@ -1928,7 +1921,7 @@ fn a_file_the_indexer_did_not_analyse_is_listed() {
     );
     let env = [
         ("LEYLINE_SCIP_PYTHON", h.picky().into_os_string()),
-        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+        ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
     ];
     let out = run_in_env(
         &h.store(),
@@ -2273,7 +2266,7 @@ fn a_file_no_longer_analysed_fails() {
     dry_run(&h, "fetch", "retrieve");
     let env = [
         ("LEYLINE_SCIP_PYTHON", h.picky().into_os_string()),
-        ("LEYLINE_NODE", OsString::from("/bin/sh")),
+        ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
     ];
     let out = run_in_env(
         &h.store(),
@@ -2981,41 +2974,59 @@ fn nothing_is_written_when_a_check_fails() {
 
 #[test]
 fn a_file_keeps_its_mode() {
-    use std::os::unix::fs::PermissionsExt;
     let h = five_places();
     let set = |path: &str, mode: u32| {
-        std::fs::set_permissions(h.r.path().join(path), std::fs::Permissions::from_mode(mode))
-            .unwrap();
+        testing::set_mode(&h.r.path().join(path), mode).unwrap();
     };
     // Modes git does not record: the files are still as committed.
     set("a.py", 0o600);
     set("b.py", 0o640);
     written(&h, "f", "start", 0);
     let mode = |path: &str| {
-        std::fs::metadata(h.r.path().join(path))
+        testing::mode_of(&h.r.path().join(path))
             .unwrap()
-            .permissions()
-            .mode()
-            & 0o7777
+            .map(|mode| mode & 0o7777)
     };
-    assert_eq!(mode("a.py"), 0o600);
-    assert_eq!(mode("b.py"), 0o640);
+    match mode("a.py") {
+        Some(a) => {
+            assert_eq!(a, 0o600);
+            assert_eq!(mode("b.py"), Some(0o640));
+        }
+        None => testing::cannot_here(
+            "a_file_keeps_its_mode",
+            "files have no mode, so the modes kept are not checked",
+        ),
+    }
     assert_eq!(
         std::fs::read_to_string(h.r.path().join("b.py")).unwrap(),
         B_START
     );
 }
 
+/// Makes `link` a link to `target`, which exists. Where this machine cannot make one,
+/// says so (and fails when tools are required) and answers false.
+fn linked(test: &str, target: &Path, link: &Path) -> bool {
+    match testing::link_to(target, link) {
+        Ok(()) => true,
+        Err(e) => {
+            testing::not_run(test, &format!("this machine cannot make a link: {e}"));
+            false
+        }
+    }
+}
+
 #[test]
 fn a_link_is_never_written_through() {
-    use std::os::unix::fs::symlink;
+    let test = "a_link_is_never_written_through";
     // The file itself a link, to a copy of its bytes outside the repository.
     let h = five_places();
     let outside = tempfile::tempdir().unwrap();
     let copy = outside.path().join("b.py");
     std::fs::write(&copy, B).unwrap();
     std::fs::remove_file(h.r.path().join("b.py")).unwrap();
-    symlink(&copy, h.r.path().join("b.py")).unwrap();
+    if !linked(test, &copy, &h.r.path().join("b.py")) {
+        return;
+    }
     let files = folder_files(h.r.path());
     let out = run(&h, &["rename", "f", "start"], 1);
     assert_eq!(out.stdout, "");
@@ -3033,7 +3044,9 @@ fn a_link_is_never_written_through() {
     std::fs::create_dir(&pkg).unwrap();
     std::fs::write(pkg.join("__init__.py"), PKG).unwrap();
     std::fs::remove_dir_all(h.r.path().join("pkg")).unwrap();
-    symlink(&pkg, h.r.path().join("pkg")).unwrap();
+    if !linked(test, &pkg, &h.r.path().join("pkg")) {
+        return;
+    }
     let files = folder_files(h.r.path());
     let out = run(&h, &["rename", "f", "start"], 1);
     assert_eq!(out.stdout, "");
@@ -3050,18 +3063,22 @@ fn a_link_is_never_written_through() {
 
 #[test]
 fn a_link_at_an_edited_files_path_is_reported_as_a_link() {
-    use std::os::unix::fs::symlink;
+    let test = "a_link_at_an_edited_files_path_is_reported_as_a_link";
     // The file a link, and a directory on the way to another file a link.
     let h = five_places();
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("b.py"), B).unwrap();
     std::fs::remove_file(h.r.path().join("b.py")).unwrap();
-    symlink(outside.path().join("b.py"), h.r.path().join("b.py")).unwrap();
+    if !linked(test, &outside.path().join("b.py"), &h.r.path().join("b.py")) {
+        return;
+    }
     let pkg = outside.path().join("pkg");
     std::fs::create_dir(&pkg).unwrap();
     std::fs::write(pkg.join("__init__.py"), PKG).unwrap();
     std::fs::remove_dir_all(h.r.path().join("pkg")).unwrap();
-    symlink(&pkg, h.r.path().join("pkg")).unwrap();
+    if !linked(test, &pkg, &h.r.path().join("pkg")) {
+        return;
+    }
     let message = refused(&h, "f", "start");
     assert!(
         message.ends_with(

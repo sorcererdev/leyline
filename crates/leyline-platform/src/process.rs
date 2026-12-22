@@ -29,8 +29,8 @@ pub struct Running {
 ///
 /// Example: `start(Command::new("indexer"))` runs `indexer`, and a later
 /// [`Running::stop_group`] ends `indexer` and every program it started.
-pub fn start(command: Command) -> io::Result<Running> {
-    let (child, group) = group::start(command)?;
+pub fn start(mut command: Command) -> io::Result<Running> {
+    let (child, group) = group::start(&mut command)?;
     Ok(Running {
         child,
         group,
@@ -153,8 +153,9 @@ pub fn base_environment(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<(OsString
     group::base_environment(env)
 }
 
+/// The group a started program is in, also for [`crate::testing::start_in_group`].
 #[cfg(unix)]
-mod group {
+pub(crate) mod group {
     use std::ffi::OsString;
     use std::io;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -162,11 +163,11 @@ mod group {
 
     /// The program's process group, whose id is the program's own.
     #[derive(Debug)]
-    pub(super) struct Group {
+    pub(crate) struct Group {
         id: u32,
     }
 
-    pub(super) fn start(mut command: Command) -> io::Result<(Child, Group)> {
+    pub(crate) fn start(command: &mut Command) -> io::Result<(Child, Group)> {
         command.process_group(0);
         let child = command.spawn()?;
         let id = child.id();
@@ -176,7 +177,7 @@ mod group {
     impl Group {
         /// Sends `SIGKILL` to every process in the group, unless the program has been
         /// waited for. A group with no process left is no error.
-        pub(super) fn end(&self, _child: &mut Child, waited_for: bool) {
+        pub(crate) fn end(&self, _child: &mut Child, waited_for: bool) {
             if waited_for {
                 return;
             }
@@ -201,8 +202,9 @@ mod group {
     }
 }
 
+/// The group a started program is in, also for [`crate::testing::start_in_group`].
 #[cfg(windows)]
-mod group {
+pub(crate) mod group {
     use std::ffi::OsString;
     use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -223,9 +225,10 @@ mod group {
     };
 
     /// The job object the program is in. The handle is closed when the `Running` is
-    /// dropped; closing it does not end the processes in the job.
+    /// dropped, or when [`crate::testing::stop_group_of`] has ended the job; closing it
+    /// does not end the processes in the job.
     #[derive(Debug)]
-    pub(super) struct Group {
+    pub(crate) struct Group {
         job: OwnedHandle,
     }
 
@@ -233,7 +236,7 @@ mod group {
     /// run. The program runs none of its code before it is in the job, so every process it
     /// starts is in the job too. When it cannot be put in the job, it is ended and the error
     /// is answered.
-    pub(super) fn start(mut command: Command) -> io::Result<(Child, Group)> {
+    pub(crate) fn start(command: &mut Command) -> io::Result<(Child, Group)> {
         let job = new_job()?;
         command.creation_flags(CREATE_SUSPENDED);
         let mut child = command.spawn()?;
@@ -323,7 +326,7 @@ mod group {
         /// at most: the system ends them after the call returns. When the job cannot be
         /// ended and the program has not been waited for, the program alone is killed, so
         /// that a wait for it cannot hang.
-        pub(super) fn end(&self, child: &mut Child, waited_for: bool) {
+        pub(crate) fn end(&self, child: &mut Child, waited_for: bool) {
             // SAFETY: the job handle is open while `self` lives; the call takes no pointer.
             let ended = unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) } != 0;
             if !ended {
@@ -445,8 +448,9 @@ mod tests {
         }
     }
 
-    /// The program's id and its child's, once the program has written them.
-    fn ids_written_to(file: &Path, program: &mut Running) -> (u32, u32) {
+    /// The program's id and its child's, once the program has written them. `ended` says
+    /// how the program ended, or `None` while it runs.
+    fn ids_written_to(file: &Path, ended: &mut dyn FnMut() -> Option<ExitStatus>) -> (u32, u32) {
         let deadline = Instant::now() + START_PATIENCE;
         while Instant::now() < deadline {
             if let Ok(text) = std::fs::read_to_string(file) {
@@ -456,7 +460,7 @@ mod tests {
                     .collect();
                 return (ids[0], ids[1]);
             }
-            if let Some(status) = program.try_wait().unwrap() {
+            if let Some(status) = ended() {
                 panic!("the program ended ({status}) without writing the ids");
             }
             std::thread::sleep(PAUSE);
@@ -508,7 +512,7 @@ mod tests {
         command.env(PIDS, &file);
         let mut guard = StoppedOnDrop(start(command).unwrap());
         let running = &mut guard.0;
-        let (program, child) = ids_written_to(&file, running);
+        let (program, child) = ids_written_to(&file, &mut || running.try_wait().unwrap());
         assert_eq!(program, running.id());
         assert!(is_running(program), "the program {program} does not run");
         assert!(is_running(child), "the child {child} does not run");
@@ -522,6 +526,75 @@ mod tests {
             "the program {program} outlived the stop"
         );
         assert!(gone_soon(child), "the child {child} outlived the stop");
+    }
+
+    /// A child started by [`crate::testing::start_in_group`] whose group is stopped when
+    /// this is dropped: a test that fails before its own stop leaves nothing running.
+    struct GroupStoppedOnDrop(Child);
+
+    impl Drop for GroupStoppedOnDrop {
+        fn drop(&mut self) {
+            crate::testing::stop_group_of(&mut self.0);
+        }
+    }
+
+    #[test]
+    fn stopping_the_group_of_a_child_stops_it_and_the_grandchild_it_started() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("ids");
+        let mut command = this_binary_playing("starts a child");
+        command.env(PIDS, &file);
+        let mut guard = GroupStoppedOnDrop(crate::testing::start_in_group(&mut command).unwrap());
+        let child = &mut guard.0;
+        let (program, grandchild) = ids_written_to(&file, &mut || child.try_wait().unwrap());
+        assert_eq!(program, child.id());
+        assert!(is_running(program), "the child {program} does not run");
+        assert!(
+            is_running(grandchild),
+            "the grandchild {grandchild} does not run"
+        );
+        crate::testing::stop_group_of(child);
+        assert!(
+            child.try_wait().unwrap().is_some(),
+            "the child was not waited for"
+        );
+        assert!(gone_soon(program), "the child {program} outlived the stop");
+        assert!(
+            gone_soon(grandchild),
+            "the grandchild {grandchild} outlived the stop"
+        );
+        // A second stop finds the child ended and waited for, and returns.
+        crate::testing::stop_group_of(child);
+    }
+
+    #[test]
+    fn stopping_the_group_of_a_child_that_ended_keeps_its_exit_code() {
+        let mut child =
+            crate::testing::start_in_group(&mut this_binary_playing("exits with 3")).unwrap();
+        let deadline = Instant::now() + START_PATIENCE;
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the child did not end");
+            std::thread::sleep(PAUSE);
+        };
+        assert_eq!(status.code(), Some(3), "{status}");
+        crate::testing::stop_group_of(&mut child);
+        crate::testing::stop_group_of(&mut child);
+        assert_eq!(child.try_wait().unwrap(), Some(status));
+    }
+
+    #[test]
+    fn stopping_the_group_of_a_child_started_otherwise_stops_the_child() {
+        let mut child = this_binary_playing("waits").spawn().unwrap();
+        let pid = child.id();
+        crate::testing::stop_group_of(&mut child);
+        assert!(
+            child.try_wait().unwrap().is_some(),
+            "the child was not waited for"
+        );
+        assert!(gone_soon(pid), "the child {pid} outlived the stop");
     }
 
     #[test]

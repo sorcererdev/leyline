@@ -23,14 +23,12 @@
 //!
 //! Run: `LEYLINE_SCIP_PYTHON=... LEYLINE_HTTPX_PYTHON=... cargo test --release -p
 //! sorcerer-leyline --test rename_corpus -- --ignored --nocapture --test-threads 1`
-#![cfg(unix)]
 
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
@@ -39,8 +37,10 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use sorcerer_leyline_deps::{DepsConfig, config_of, without_ordinals};
 use sorcerer_leyline_history::IgnoreSet;
+use sorcerer_leyline_platform::testing;
 
 use common::corpora::{HTTPX_COMMIT, corpus, corpus_home, target_dir, under_target};
+use common::empty_git_config;
 
 /// How many of each group are renamed, as (the rest, methods).
 const HTTPX_PICKS: (usize, usize) = (40, 20);
@@ -668,7 +668,7 @@ fn work(test: &str) -> PathBuf {
 
 /// `cmd` with the machine's git configuration out of reach.
 fn isolated(cmd: &mut Command) -> &mut Command {
-    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
+    cmd.env("GIT_CONFIG_GLOBAL", empty_git_config())
         .env("GIT_CONFIG_NOSYSTEM", "1")
 }
 
@@ -912,16 +912,16 @@ fn test_server_port_is_free() {
 fn project_tests(python: &Path, repo: &Path, extra: &[String], log: &Path) -> Tests {
     std::fs::create_dir_all(log.parent().unwrap()).unwrap();
     let out = std::fs::File::create(log).unwrap();
-    let mut child = Command::new(python)
-        .args(PYTEST)
-        .args(extra)
-        .current_dir(repo)
-        .stdin(Stdio::null())
-        .stdout(out.try_clone().unwrap())
-        .stderr(out)
-        .process_group(0)
-        .spawn()
-        .unwrap_or_else(|e| panic!("cannot run {}: {e}", python.display()));
+    let mut child = testing::start_in_group(
+        Command::new(python)
+            .args(PYTEST)
+            .args(extra)
+            .current_dir(repo)
+            .stdin(Stdio::null())
+            .stdout(out.try_clone().unwrap())
+            .stderr(out),
+    )
+    .unwrap_or_else(|e| panic!("cannot run {}: {e}", python.display()));
     let started = Instant::now();
     let ended = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -932,12 +932,8 @@ fn project_tests(python: &Path, repo: &Path, extra: &[String], log: &Path) -> Te
             };
         }
         if started.elapsed() > TEST_LIMIT {
-            // The whole process group, so that no server it started is left running.
-            let _ = Command::new("kill")
-                .args(["-s", "KILL", "--", &format!("-{}", child.id())])
-                .status();
-            let _ = child.kill();
-            let _ = child.wait();
+            // The whole group, so that no server it started is left running.
+            testing::stop_group_of(&mut child);
             break Tests::TimedOut;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -1732,10 +1728,15 @@ fn a_command_that_failed_is_no_refusal() {
 #[test]
 fn only_a_path_is_made_absolute() {
     assert_eq!(absolute(OsStr::new("python3")), PathBuf::from("python3"));
-    assert_eq!(
-        absolute(OsStr::new("/usr/bin/python3")),
-        PathBuf::from("/usr/bin/python3")
-    );
+    // `/usr/bin/python3`, under the system's root (with its drive, where it has drives).
+    let root = std::env::current_dir()
+        .unwrap()
+        .ancestors()
+        .last()
+        .unwrap()
+        .to_path_buf();
+    let usr_bin_python3 = root.join("usr").join("bin").join("python3");
+    assert_eq!(absolute(usr_bin_python3.as_os_str()), usr_bin_python3);
     assert_eq!(
         absolute(OsStr::new("venv/bin/python")),
         std::env::current_dir().unwrap().join("venv/bin/python")

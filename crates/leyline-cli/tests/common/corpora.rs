@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use sorcerer_leyline_platform::paths;
+
 pub const OLIFANT_COMMIT: &str = "ea15e113f825e8219918bd155ea30e1372ee0e2f";
 pub const HTTPX_COMMIT: &str = "26d48e0634e6ee9cdc0533996db289ce4b430177";
 /// This repository's own history, cloned from the checkout the script runs in.
@@ -44,14 +46,14 @@ pub fn corpus(name: &str) -> PathBuf {
 /// workspace's `target/`; panics otherwise. Symbolic links are resolved for the part
 /// that exists.
 pub fn under_target(what: &str, path: &Path) -> PathBuf {
-    let target = target_dir()
-        .canonicalize()
-        .expect("the workspace target/ directory");
+    let target = paths::canonical(&target_dir()).expect("the workspace target/ directory");
     let mut abs = std::env::current_dir().unwrap();
     for part in path.components() {
         use std::path::Component::*;
         match part {
-            Prefix(_) | RootDir => abs = PathBuf::from(part.as_os_str()),
+            Prefix(_) => abs = PathBuf::from(part.as_os_str()),
+            // A root after a prefix keeps the prefix (`C:` and `\` are `C:\`).
+            RootDir => abs.push(part.as_os_str()),
             CurDir => {}
             ParentDir => {
                 abs.pop();
@@ -65,7 +67,7 @@ pub fn under_target(what: &str, path: &Path) -> PathBuf {
         tail.push(head.file_name().expect("a path with a name").to_owned());
         head.pop();
     }
-    let mut resolved = head.canonicalize().unwrap();
+    let mut resolved = paths::canonical(&head).unwrap();
     resolved.extend(tail.iter().rev());
     assert!(
         resolved.starts_with(&target),

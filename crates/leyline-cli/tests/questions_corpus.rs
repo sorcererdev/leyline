@@ -10,13 +10,14 @@
 //!
 //! Run: `LEYLINE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python
 //! cargo test --release -p sorcerer-leyline --test questions_corpus -- --ignored --nocapture`
-#![cfg(unix)]
 
 mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
+
+use sorcerer_leyline_platform::paths;
 
 use common::corpora::{HTTPX_COMMIT, blessing, corpus, corpus_home, target_dir};
 
@@ -54,7 +55,7 @@ fn work(name: &str) -> PathBuf {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    paths::canonical(&dir).unwrap()
 }
 
 fn expected_dir() -> PathBuf {

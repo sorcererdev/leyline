@@ -8,7 +8,6 @@
 //! it skips and returns, and with `LEYLINE_REQUIRE_TOOLS` set it fails instead.
 //!
 //! Run: `scripts/fetch-corpora.sh && cargo test --release -p sorcerer-leyline --test city_corpus -- --ignored --nocapture`
-#![cfg(unix)]
 
 mod common;
 

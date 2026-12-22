@@ -12,13 +12,11 @@
 //!
 //! Run: `LEYLINE_SCIP_PYTHON=$PWD/spikes/2026-11-engine-m1/node/node_modules/.bin/scip-python
 //! cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture`
-#![cfg(unix)]
 
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -36,10 +34,12 @@ use sorcerer_leyline_history::{
     CommitId, ExportLimits, IgnoreSet, Options, Repo, language_files, semantic_diff,
 };
 use sorcerer_leyline_lang::{Budget, Language, ParsedFile, Renames, own_name, parse_file};
+use sorcerer_leyline_platform::{paths, testing};
 use sorcerer_leyline_store::{DepsKey, DepsStore, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
 use common::corpora::{HTTPX_COMMIT, blessing, corpus, target_dir, target_dir_from_env};
+use common::empty_git_config;
 
 /// The two releases of the demonstration (design section 10).
 const RELEASE_FROM: &str = "0.27.0";
@@ -147,7 +147,7 @@ fn work(name: &str) -> PathBuf {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    paths::canonical(&dir).unwrap()
 }
 
 /// `target/deps-corpus/<name>`, made if missing and not emptied: for outputs that
@@ -155,7 +155,7 @@ fn work(name: &str) -> PathBuf {
 fn kept(name: &str) -> PathBuf {
     let dir = target_dir().join("deps-corpus").join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    paths::canonical(&dir).unwrap()
 }
 
 /// The directory of the store shared by the tests that only read httpx at the pinned
@@ -170,7 +170,7 @@ fn pinned_dir() -> PathBuf {
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", empty_git_config())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Leyline Tests")
         .env("GIT_AUTHOR_EMAIL", "tests@example.invalid")
@@ -2914,9 +2914,18 @@ fn a_planted_interpreter_is_not_run() {
             let rel = format!("{at}{name}");
             let marker = markers.join(rel.replace('/', "-"));
             r.write(&rel, format!("#!/bin/sh\ntouch '{}'\n", marker.display()));
-            std::fs::set_permissions(r.path().join(&rel), std::fs::Permissions::from_mode(0o755))
-                .unwrap();
+            testing::set_mode(&r.path().join(&rel), 0o755).unwrap();
         }
+    }
+    if testing::mode_of(&r.path().join("bin/python3"))
+        .unwrap()
+        .is_none()
+    {
+        testing::cannot_here(
+            "a_planted_interpreter_is_not_run",
+            "files have no mode, so a planted script cannot be made a program",
+        );
+        return;
     }
     let head = r.commit("an interpreter at every place one is looked for");
     for at in ["", "bin/", ".venv/bin/"] {

@@ -26,6 +26,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use common::corpora::{HTTPX_COMMIT, corpus_home, target_dir, under_target};
+use common::no_machine_config;
 
 /// How many commits before the pinned one are taken, and how many must be compared.
 const WINDOW: usize = 50;
@@ -71,11 +72,7 @@ fn isolated(cmd: &mut Command) -> &mut Command {
     let home =
         std::env::temp_dir().join(format!("leyline-folder-reach-home-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    cmd.env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join("xdg"))
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+    cmd.envs(no_machine_config(&home))
         .env("LEYLINE_HOME", corpus_home())
 }
 

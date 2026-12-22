@@ -560,6 +560,62 @@ fn ignore_here(_command: &mut std::process::Command, _signal: Signal) -> io::Res
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
+/// The group of each child [`start_in_group`] started and [`stop_group_of`] has not
+/// stopped yet, by the child's id. A child's id is not given to another process while
+/// its `Child` has not been waited for, so two running children never share an entry; an
+/// entry left by a child waited for elsewhere is replaced when a later child is given its
+/// id.
+static GROUPS: std::sync::Mutex<std::collections::BTreeMap<u32, crate::process::group::Group>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn groups()
+-> std::sync::MutexGuard<'static, std::collections::BTreeMap<u32, crate::process::group::Group>> {
+    GROUPS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Starts `command` in a group of its own, as [`crate::process::start`] does, for a test
+/// that holds a plain `Child` and must end it with all it started: [`stop_group_of`]
+/// ends the group. The command's arguments, pipes, folder and environment are kept as
+/// set, and the command is left set up for a group: start it again only through this.
+///
+/// On Unix the child leads a new process group. On Windows it is started suspended, put
+/// in a new job object, then let go, so nothing it starts escapes the job; the job is
+/// kept here, by the child's id, until [`stop_group_of`].
+///
+/// Example: `let mut child = start_in_group(Command::new("pytest").arg("-x"))?;`, then
+/// `stop_group_of(&mut child)` ends `pytest` and every server it started.
+pub fn start_in_group(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+    let (child, group) = crate::process::group::start(command)?;
+    groups().insert(child.id(), group);
+    Ok(child)
+}
+
+/// Ends `child` and everything it started, and waits for `child`. It may be called when
+/// `child` has ended already, also more than once.
+///
+/// First it asks whether `child` has ended, which waits for it if it has. On Unix, when
+/// it has not ended, its process group is sent `SIGKILL`, as
+/// [`crate::process::Running::stop_group`] does; once `child` has been waited for, here or
+/// before, nothing is sent, since its id may since name another program's group. On
+/// Windows its job is ended, also after `child` has ended: the job is this child's own.
+/// Then `child` itself is killed when it had not ended (also when [`start_in_group`] did
+/// not start it, or its job could not be ended), so that the wait cannot hang, and it is
+/// waited for.
+///
+/// Example: after `stop_group_of(&mut child)`, `child.try_wait()` is `Ok(Some(_))` and
+/// nothing `child` started is running.
+pub fn stop_group_of(child: &mut std::process::Child) {
+    let group = groups().remove(&child.id());
+    let waited_for = matches!(child.try_wait(), Ok(Some(_)));
+    if let Some(group) = group {
+        group.end(child, waited_for);
+    }
+    if !waited_for {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

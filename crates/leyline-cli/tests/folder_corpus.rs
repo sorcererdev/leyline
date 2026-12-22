@@ -16,8 +16,8 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use common::NO_INDEXER;
 use common::corpora::{HTTPX_COMMIT, MONTJOIE_COMMIT, corpus, corpus_home, under_target};
+use common::{NO_INDEXER, no_machine_config};
 
 const CORPORA: [(&str, &str); 2] = [("httpx", HTTPX_COMMIT), ("montjoie", MONTJOIE_COMMIT)];
 
@@ -46,11 +46,7 @@ fn isolated(cmd: &mut Command) -> &mut Command {
     let home =
         std::env::temp_dir().join(format!("leyline-folder-corpus-home-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    cmd.env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join("xdg"))
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+    cmd.envs(no_machine_config(&home))
         .env("LEYLINE_SCIP_PYTHON", NO_INDEXER)
         .env("LEYLINE_HOME", corpus_home())
 }
