@@ -623,10 +623,12 @@ the engine's code did not change.
 - **For part 4:** the monorepo's platform crate replaces this one. Its answer for the
   user's cache folder on macOS is another place than Leyline's, and its process code
   is `process-wrap`'s, where this one calls the system directly.
-- **For the owner to confirm:** the build's rulings, listed in the outcome, and first
-  among them that the Windows limit is accepted as it stands; whether the message for
-  an indexer that dies under node should show its error and not node's version line,
-  which would change a message on Linux and macOS.
+- **The owner accepted the Windows limit as it stands,** on 22 December 2026: Leyline
+  waits for upstream. A patch after install and a pinned fork were offered and not
+  taken.
+- **For the owner to confirm:** the build's other rulings, listed in the outcome;
+  whether the message for an indexer that dies under node should show its error and
+  not node's version line, which would change a message on Linux and macOS.
 - The result: `docs/plans/2026-12-20-monorepo-rules-part2-three-systems-outcome.md`.
 
 ## Proposed, not yet confirmed

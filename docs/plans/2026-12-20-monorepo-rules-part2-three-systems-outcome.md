@@ -206,17 +206,15 @@ the test of `cannot_here` itself prints, on every system.
 
 ## How it was proven
 
-1. **CI is green on Linux and Windows at the head; the macOS gate was run by hand.**
-   In run 51126797507, on the last commit of code (564e55c), `check` passed on Linux
-   and on Windows, `corpus` on Linux, and `deps-real` on macOS and on Windows. GitHub
-   cancelled the macOS `check` job of that run for lack of a runner, as in the two runs
-   before it. Every step of that job was therefore run on the development machine, a
-   Mac, at the same commit, with the crates built anew and the tools required, and
-   passed: the three scripts, the formatting, clippy, and the suite with 2,272 passed,
-   0 failed, 66 ignored. The last hosted macOS `check` that ran was green on the commit
-   before the round of fixes (runs 51074375076 and 51085046913). The commit that adds
-   this document starts one more run, read before the branch is merged; its result is
-   not written here.
+1. **CI is green on the three systems.** In run 51138372787, on the commit that added
+   this document, `check` passed on Linux, macOS and Windows (2,272, 2,272 and 2,269
+   passed, none failed), with `corpus` on Linux and `deps-real` on Windows. GitHub
+   cancelled that run's macOS `deps-real` job for lack of a runner; it had passed one
+   run earlier (51126797507) on the last commit of code, 564e55c, where the macOS
+   `check` job was the one cancelled. Every step of `check` was also run on the
+   development machine, a Mac, at 564e55c, with the crates built anew and the tools
+   required: the three scripts, the formatting, clippy, and the suite with 2,272
+   passed, 0 failed, 66 ignored.
 2. **The counts** are above. On Windows as many tests exist as on Linux but the gated
    ones named, none fails, and each that returned early is listed above.
 3. **The platform check refuses nothing** at the head, on Linux in CI and locally.
@@ -232,8 +230,8 @@ the test of `cannot_here` itself prints, on every system.
    issue 210, open, with two fixes proposed and not merged). `setup` installs it, runs
    it, reports its failure with exit code 1 and leaves no copy. The Windows job asserts
    exactly that, so it turns red on the day a pinned indexer starts there. **Goal 5 is
-   not met on Windows and cannot be met from this repository** (ruling 44, for the
-   owner to confirm).
+   not met on Windows and cannot be met from this repository** (ruling 44, which the
+   owner confirmed on 22 December 2026: Leyline waits for upstream).
 6. **Speed on macOS** is below: nothing is a tenth slower.
 7. **A release build of every target has no warning** on any of the three: locally on
    macOS, and in CI where each such build now fails on one.
@@ -284,11 +282,9 @@ the branch's; none was followed further.
 - **A console closed, a logoff or a shutdown on Windows:** the handler is called, and
   Windows may end the process before the indexer is stopped.
 - **The hosted macOS runner was not always there.** GitHub cancelled the macOS `check`
-  job of the last three runs, and the macOS `deps-real` job of two of them, for lack of
-  a runner. No re-run was asked for. The Unix signal handling of the round of fixes has
-  therefore run on a hosted Linux runner and on the development Mac, and on a hosted
-  macOS runner only as far as `deps-real` goes (a release build of every target and
-  the real indexer's 24 tests).
+  job of three runs in a row and a macOS `deps-real` job of three, for lack of a
+  runner. No re-run was asked for. Each macOS job has passed on a hosted runner on the
+  final code, but never both in one run.
 
 ## Known limits
 
@@ -342,7 +338,8 @@ real node ran the real indexer through its command file.
 ## Rulings made in the build
 
 Each was made by the one who ran the build, where the design and the plan left a
-choice. They are the owner's to confirm or reverse. The cost if wrong follows each.
+choice. They are the owner's to confirm or reverse; ruling 44 is confirmed. The cost if
+wrong follows each.
 
 1. The stand-in's questions to the system live in one file of the platform crate that
    its source includes by path, since it is compiled without crates. *One file to move.*
@@ -431,9 +428,10 @@ choice. They are the owner's to confirm or reverse. The cost if wrong follows ea
     toolchain's warning turns a job red until fixed, which is the purpose.*
 43. Crates are fetched in a step of their own before each gated build, so a network
     warning cannot trip the gate. *One short step a job.*
-44. **Provisional.** The real indexer cannot be proven on Windows; the job asserts the
-    expected failure; nothing is patched and no fork is pinned. *The owner may choose a
-    patch or a fork: the job and one README paragraph change.*
+44. The real indexer cannot be proven on Windows; the job asserts the expected failure;
+    nothing is patched and no fork is pinned. **Confirmed by the owner on 22 December
+    2026,** who was offered a patch after install and a pinned fork and took neither.
+    *Had it been wrong: the job and one README paragraph change.*
 45. `deps-real` may run 54 minutes, three times what it took. *None.*
 46. The stop signals are handled in the platform crate, each by itself, and a stopped
     command ends by the signal that stopped it. *Its two commits can be reverted to the
@@ -458,8 +456,8 @@ plan's line "Unix refuses no name a commit can carry" was wrong.
 
 ## What is left
 
-- **For the owner:** ruling 44, and with it whether to wait for upstream; the rulings
-  above; whether the indexer's failure message should show the error line.
+- **For the owner:** the rulings above but ruling 44, which is confirmed; whether the
+  indexer's failure message should show the error line.
 - **For part 4:** the monorepo's own platform crate replaces this one. Its answer for
   the user's cache folder on macOS is another place than Leyline's, and its process
   code is `process-wrap`'s.
