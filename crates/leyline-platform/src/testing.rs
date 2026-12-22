@@ -401,8 +401,8 @@ fn cache_names() -> &'static [&'static str] {
 /// On Unix it asks `ps` for the process's state: no line means no process, and a process
 /// that has ended but has not been waited for (a zombie) is not running. On Windows it asks
 /// `tasklist`, which lists only processes that have not ended, so one that has ended but
-/// whose handle is still open is not running either. Where the tool cannot be run, it is
-/// `false`.
+/// whose handle is still open is not running either. Where the tool cannot be run, or
+/// fails, it panics saying so: a test must not take "cannot ask" for "not running".
 ///
 /// Example: `is_running(std::process::id())` is `true`; after `running.stop_group()`,
 /// `is_running(running.id())` is `false`.
@@ -412,12 +412,11 @@ pub fn is_running(pid: u32) -> bool {
 
 #[cfg(unix)]
 fn process_listed(pid: u32) -> bool {
-    let Ok(out) = std::process::Command::new("ps")
+    // `ps` exits 1 for an id no process has: that is an answer, not a failure.
+    let out = std::process::Command::new("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
-    else {
-        return false;
-    };
+        .unwrap_or_else(|e| panic!("cannot run ps to ask whether {pid} runs: {e}"));
     let state = String::from_utf8_lossy(&out.stdout);
     let state = state.trim();
     !state.is_empty() && !state.starts_with('Z')
@@ -425,12 +424,18 @@ fn process_listed(pid: u32) -> bool {
 
 #[cfg(windows)]
 fn process_listed(pid: u32) -> bool {
-    std::process::Command::new("tasklist")
+    let out = std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
         .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .is_some_and(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
+        .unwrap_or_else(|e| panic!("cannot run tasklist to ask whether {pid} runs: {e}"));
+    // `tasklist` succeeds, saying so on a line of its own, when no process matches.
+    assert!(
+        out.status.success(),
+        "tasklist failed to say whether {pid} runs ({}): {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
 }
 
 /// A standard output for a child that cannot be written, for tests of a program that must

@@ -647,6 +647,8 @@ mod tests {
         let root = folder(&[("a.py", "f\n"), ("locked/b.py", "f\n"), ("z.py", "f\n")]);
         let locked = root.path().join("locked");
         if let Err(e) = testing::forbid_writing(&locked) {
+            // The one error that says the system cannot; any other is a failure.
+            assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
             testing::cannot_here(
                 "a_temporary_file_that_cannot_be_written_leaves_none",
                 &format!("a folder cannot be closed to writing ({e})"),
