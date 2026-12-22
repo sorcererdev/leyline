@@ -574,6 +574,61 @@ the engine's code did not change.
   larger step of sending only what changed.
 - The result: `docs/plans/2026-12-18-the-live-city-outcome.md`.
 
+## After meeting the monorepo's rules, part 2, 22 December 2026
+
+- **Leyline builds and passes on Linux, macOS and Windows.** CI's `check` job runs on
+  the three with the tools required, and nothing in it may fail.
+- **Every question to the operating system is asked in one crate,**
+  `crates/leyline-platform`, and `scripts/check-platform.sh` refuses such code anywhere
+  else. A function there answers a need and none says which system this is, so no
+  caller branches on the system.
+- **No test is gated to a system outside that crate.** A test that meets what its
+  system can never do says so in one fixed phrase and passes; one that lacks a tool
+  fails where the tools are required. Each CI run prints those lines for each system.
+  No list of them is compared in CI: a reader compares.
+- **One stand-in program written in Rust plays the indexer, the installer and the
+  helpers in tests.** No stand-in is a shell script.
+- **A stop ends everything a command started, and then the command ends as its system
+  ends a stopped program:** on Unix by the same signal, as before; on Windows with exit
+  code 130. The indexer runs in a group of its own on both, so that it can be stopped
+  with what it started.
+- **The tree is not trusted on Windows either.** A child gets a fixed list of program
+  extensions and no search of the current folder. An export refuses a name the system
+  cannot hold, and one Windows would write under another name or to a device.
+- **A release build of every target fails CI on a compiler warning,** on each of the
+  three. Part 1's lesson had no gate; this is it.
+- **The real indexer is proven on Linux and macOS, not on Windows.** The pinned
+  scip-python cannot start there, by a fault of its own (upstream's issue 210, open).
+  `leyline setup` on Windows installs it, reports its failure and leaves no copy, and
+  CI asserts exactly that, so the job turns red on the day a pinned indexer starts.
+  Leyline patches no third party's program and pins no fork.
+- **Measured on macOS, before and after:** nothing is a tenth slower. Indexing the
+  history of httpx took 18.7 s and takes 19.9 s on a busier machine, 19.3 s on a calmer
+  one; a save in `city --watch` on Django reaches its answer in 3.1 s where it took 2.9.
+- **Known limits,** each in the outcome: a helper under a path that is not ASCII on
+  Windows; a keyboard Ctrl-Break there reaches the indexer too; some held files still
+  fail at once in `city --watch` on Windows; line endings on a converting checkout;
+  Ctrl-Z on Unix stops `leyline` and not the indexer.
+- **Lesson: evidence before a fix.** Twice a failure showed on Windows only. Each time
+  a commit that only traced what happened was pushed, read in CI and reverted before a
+  fix was written, and each time the cause was not the one guessed.
+- **Lesson: a ruling made for one system can move another.** Giving the indexer its own
+  process group changed what an interrupt at a terminal does on Unix, and for a while a
+  stopped command exited where it had died of the signal. No task's review weighed it
+  against "no answer moves on Linux or macOS"; the review of the whole branch did.
+- **Lesson: a test that returns early must say so where a run shows it.** A list made
+  by search missed eight. The list is now read from what each run prints.
+- **Lesson: a job that asserts a failure must assert its reason.** The Windows job
+  first passed on any failure of the indexer's check.
+- **For part 4:** the monorepo's platform crate replaces this one. Its answer for the
+  user's cache folder on macOS is another place than Leyline's, and its process code
+  is `process-wrap`'s, where this one calls the system directly.
+- **For the owner to confirm:** the build's rulings, listed in the outcome, and first
+  among them that the Windows limit is accepted as it stands; whether the message for
+  an indexer that dies under node should show its error and not node's version line,
+  which would change a message on Linux and macOS.
+- The result: `docs/plans/2026-12-20-monorepo-rules-part2-three-systems-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
