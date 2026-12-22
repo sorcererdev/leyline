@@ -680,6 +680,11 @@ do.
   on a file system that keeps names apart by letter case: the hosted Linux runner's. They
   run in full on macOS and Windows, whose usual file systems fold letter case. (The second
   also returns, by chance, where the temporary folder's name has no lower-case letter.)
+- `case_only_rename` (CLI, `tests/rules.rs`): where the file system refuses
+  `git mv -f util.py Util.py`, or cannot hold the new name beside the old. It runs in full
+  on macOS; on Linux, whose file system keeps letter case apart, the rename is an ordinary
+  one; Windows is to be read from the check job's list (Task 14's second fix round; before,
+  it returned with a plain line).
 
 Calls of `cannot_here` that return early on none of the three systems (checked in Task
 14, so that every call in the workspace is accounted for here):

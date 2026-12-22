@@ -9,6 +9,7 @@ mod common;
 
 use common::{History, empty_diff, lineage_id, updated};
 use serde_json::{Value, json};
+use sorcerer_leyline_platform::testing;
 
 /// A function big enough for every rule that has a minimum size: `name(arg)` doing a
 /// few statements that depend on `seed`, so two seeds give two different bodies.
@@ -683,13 +684,17 @@ fn case_only_rename() {
         "util.py".as_ref(),
         "Util.py".as_ref(),
     ]) {
-        eprintln!(
-            "case_only_rename: skipped, the file system refused `git mv -f util.py Util.py`: {e}"
+        testing::cannot_here(
+            "case_only_rename",
+            &format!("the file system refused `git mv -f util.py Util.py`: {e}"),
         );
         return;
     }
     if h.r.git(&["ls-files"]) != "Util.py\nother.py" {
-        eprintln!("case_only_rename: skipped, the file system cannot hold the new name");
+        testing::cannot_here(
+            "case_only_rename",
+            "the file system cannot hold the new name",
+        );
         return;
     }
     h.commit("util.py becomes Util.py");
