@@ -594,15 +594,17 @@ do.
   step runs and the stand-in's output is checked.
 - `a_signal_sent_to_a_program_ends_it_where_the_system_can_send_one` (platform,
   `process.rs`): Windows; a signal cannot be sent to one process there.
-- `an_interrupt_during_a_run_stops_the_indexer_and_its_child`,
-  `a_terminate_during_a_run_stops_the_indexer_and_its_child`,
-  `a_hangup_during_a_run_stops_the_indexer_and_its_child` and
-  `an_interrupt_during_setup_stops_the_installer_and_its_child` (CLI, `tests/deps.rs`):
-  Windows; a signal cannot be sent to one process there. The tests ask `send_signal` and
-  say so through `cannot_here`. `tests/deps.rs` runs on every system since its stand-ins
-  moved (Task 8). (`a_second_interrupt_at_once_leaves_no_indexer`, in `tests/live.rs`,
-  was here until Task 13: it now interrupts through `testing::interrupt`, which Windows
-  can send, and sends a second interrupt where the request to end cannot be sent.)
+- `a_terminate_during_a_run_stops_the_indexer_and_its_child` and
+  `a_hangup_during_a_run_stops_the_indexer_and_its_child` (CLI, `tests/deps.rs`):
+  Windows; a terminate or hangup signal cannot be sent to one process there. The tests
+  ask `send_signal` and say so through `cannot_here`. `tests/deps.rs` runs on every
+  system since its stand-ins moved (Task 8).
+  (`an_interrupt_during_a_run_stops_the_indexer_and_its_child` and
+  `an_interrupt_during_setup_stops_the_installer_and_its_child` were here until the fix
+  wave after the final review: they now interrupt through `testing::interrupt`, which
+  Windows can send, and run on every system.
+  `a_second_interrupt_at_once_leaves_no_indexer`, in `tests/live.rs`, was here until
+  Task 13 for the same reason.)
 - `a_hangup_ignored_at_start_stays_ignored_during_a_run` (CLI, `tests/deps.rs`): Windows;
   a program cannot start with a signal ignored there. The test asks `ignored_at_start`
   and says so through `cannot_here`.

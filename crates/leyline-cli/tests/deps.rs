@@ -2766,7 +2766,8 @@ mod a_signal_during_a_run {
     use std::time::{Duration, Instant};
 
     use sorcerer_leyline_platform::testing::{
-        Signal, cannot_here, ended_by, ignored_at_start, is_running, send_signal,
+        Signal, cannot_here, ended_by, ignored_at_start, interrupt, interruptible, is_running,
+        send_signal,
     };
     use sorcerer_leyline_testkit::{StandIn, helper_program};
 
@@ -2900,8 +2901,9 @@ mod a_signal_during_a_run {
     /// Starts `leyline` (`command` set up for it), waits until the program in `dir` runs
     /// with its child, sends `signal`, and checks: leyline ends within [`PATIENCE`] as
     /// its system ends a program so stopped ([`ended_by`]), and neither the program nor
-    /// its child runs. Gives stdout and stderr, or `None` when the system cannot send the
-    /// signal.
+    /// its child runs. An interrupt is sent through `testing::interrupt`, which every
+    /// system can send; another signal through `send_signal`. Gives stdout and stderr, or
+    /// `None` when the system cannot send the signal.
     fn signalled(
         test: &str,
         mut command: Command,
@@ -2912,6 +2914,9 @@ mod a_signal_during_a_run {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if signal == Signal::Interrupt {
+            interruptible(&mut command);
+        }
         let mut leftovers = Leftovers {
             leyline: command.spawn().unwrap(),
             dir,
@@ -2921,9 +2926,17 @@ mod a_signal_during_a_run {
         let ids = ids_once_running(dir, &mut leftovers.leyline);
         assert_eq!(ids.len(), 2, "{ids:?}");
         assert!(ids.iter().all(|id| is_running(*id)), "{ids:?}");
-        if let Err(e) = send_signal(leftovers.leyline.id(), signal) {
+        let sent = if signal == Signal::Interrupt {
+            interrupt(&leftovers.leyline)
+        } else {
+            send_signal(leftovers.leyline.id(), signal)
+        };
+        if let Err(e) = sent {
             assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
-            cannot_here(test, "a signal cannot be sent to one process");
+            cannot_here(
+                test,
+                "a signal other than an interrupt cannot be sent to one process",
+            );
             return None;
         }
         let status = ended(&mut leftovers.leyline);
