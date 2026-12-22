@@ -19,6 +19,7 @@ use common::{
 };
 use serde_json::Value;
 use sorcerer_leyline_platform::testing;
+use sorcerer_leyline_testkit::StandIn;
 
 /// The most a run that is expected to end at once may take before it fails.
 const QUICK: Duration = Duration::from_secs(30);
@@ -774,6 +775,98 @@ fn the_engine_s_own_writes_give_no_answer() {
     h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
     let (n, _) = settled_as_command_at(h.r.path(), &store, &w, n, &[]);
     w.stays(n);
+}
+
+/// How long the program that saves a file holds it open after writing it: more than the
+/// quiet time (200 ms), so that a reading begun on the write meets the file held, and less
+/// than twice it, so that the file is free when it is read again after the quiet time.
+const HELD_FOR_MS: u64 = 300;
+
+/// A file another program holds open for writing while it saves it, past the quiet time:
+/// where the system lets that program refuse it to others, the reading is made again
+/// after the quiet time and is no failure. Nothing says the state `failed` meanwhile, and
+/// the answer that follows is what `city --json` prints once the file is saved.
+#[test]
+fn a_file_held_open_while_it_is_saved_is_read_again_and_is_no_error() {
+    let h = history();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    let mut events = w.events();
+    assert_eq!(json_of(&events.next_message())["number"], n);
+    let saver = StandIn::new(h.tools(), "saver")
+        .save_holding(
+            &h.r.path().join("tests/t.py"),
+            &format!("{PY_KEEP}\n\n{PY_GONE}"),
+            HELD_FOR_MS,
+        )
+        .write();
+    let saved = std::process::Command::new(&saver)
+        .current_dir(h.r.path())
+        .stdin(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(saved.success(), "{saved}");
+    loop {
+        let message = json_of(&events.next_message());
+        assert_ne!(message["state"], "failed", "{message}");
+        if message["state"] == "following" && message["number"].as_u64().is_some_and(|m| m > n) {
+            break;
+        }
+    }
+    let (_, text) = settled_as_command(&h, &w, n, &[]);
+    assert!(
+        addresses(&json_of(&text)).contains(&"tests/t.py:gone"),
+        "{text}"
+    );
+}
+
+/// Stamps the store at `store` with the schema version before this one, as a store an
+/// older `leyline` left: the next to open it deletes it and makes it again. The store must
+/// be closed, its log empty, so that its header says its version.
+fn make_stale(store: &Path) {
+    use std::io::{Seek, SeekFrom};
+    let stale = sorcerer_leyline_store::SCHEMA_VERSION - 1;
+    let mut file = std::fs::OpenOptions::new().write(true).open(store).unwrap();
+    // `user_version`: four bytes, big-endian, at 60 in SQLite's header.
+    file.seek(SeekFrom::Start(60)).unwrap();
+    file.write_all(&stale.to_be_bytes()).unwrap();
+    drop(file);
+    assert_eq!(
+        sorcerer_leyline_store::SqliteStore::probe(store),
+        sorcerer_leyline_store::StoreState::Schema(stale)
+    );
+}
+
+/// Whether the store at `store` is of this schema version.
+fn is_current(store: &Path) -> bool {
+    sorcerer_leyline_store::SqliteStore::probe(store)
+        == sorcerer_leyline_store::StoreState::Schema(sorcerer_leyline_store::SCHEMA_VERSION)
+}
+
+/// The store is made again while the command runs: first by another command on the same
+/// store, then by the command's own next answer. Neither is refused, so the command holds
+/// the store open only while it makes an answer; and each answer is what `city --json`
+/// prints.
+#[test]
+fn a_store_made_again_while_the_command_runs_is_followed() {
+    let h = history();
+    let store = h.store();
+    let w = watch(&h, &[]);
+    let (n, _) = settled_as_command(&h, &w, 0, &[]);
+    // By another command.
+    make_stale(&store);
+    let (_, served) = w.answer();
+    assert_eq!(served, city_at(h.r.path(), &store, &[]));
+    assert!(is_current(&store));
+    // By the command's own next answer.
+    make_stale(&store);
+    h.write("tests/t.py", format!("{PY_KEEP}\n\n{PY_GONE}"));
+    w.settled(n);
+    assert!(
+        is_current(&store),
+        "the answer did not make the store again"
+    );
+    settled_as_command(&h, &w, n, &[]);
 }
 
 /// A soft limit of 256 open files, the usual one in a terminal, with sixty directories:

@@ -282,6 +282,17 @@ impl StandIn {
         self.step("touch", &[path(file)])
     }
 
+    /// Saves `file` as an editor does: opens it for writing, made when missing and emptied,
+    /// writes `text`, and holds it open `ms` milliseconds more before it closes it. On
+    /// Windows the file is opened sharing nothing, so that no other program can open it
+    /// while it is held; Unix has no such hold, and others may read it meanwhile.
+    pub fn save_holding(&mut self, file: &Path, text: &str, ms: u64) -> &mut Self {
+        self.step(
+            "save_holding",
+            &[path(file), text.as_bytes(), ms.to_string().as_bytes()],
+        )
+    }
+
     /// Runs `program` with the same arguments, streams, folder and environment, and ends
     /// as it ends (as by a signal when a signal ended it).
     pub fn run_other(&mut self, program: &Path) -> &mut Self {

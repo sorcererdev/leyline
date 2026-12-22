@@ -417,6 +417,7 @@ fn step(line: &Line, ctx: &Ctx) -> Done {
         "record_exists" => record_exists(&path(0)?, &path(1)?),
         "copy_tree" => copy_tree(&path(0)?),
         "touch" => touch(&path(0)?),
+        "save_holding" => save_holding(&path(0)?, &text(1)?, count(2)?),
         "run_other" => run_other(ctx, &path(0)?),
         "write_stand_in" => write_stand_in(&path(0)?, &line.raw),
         "read_line_or" => read_line_or(&text(0)?, code(a(1)?)?),
@@ -883,6 +884,17 @@ fn touch(file: &Path) -> Done {
         .open(file)
         .and_then(|f| f.set_modified(std::time::SystemTime::now()))
         .map_err(failed(file.display()))?;
+    Ok(Flow::Next)
+}
+
+/// Opens `file` as a program that saves it does ([`needs::open_for_saving`]), writes
+/// `text`, holds it open `ms` milliseconds more, then closes it.
+fn save_holding(file: &Path, text: &[u8], ms: usize) -> Done {
+    let mut held = needs::open_for_saving(file).map_err(failed(file.display()))?;
+    held.write_all(text).map_err(failed(file.display()))?;
+    held.flush().map_err(failed(file.display()))?;
+    std::thread::sleep(Duration::from_millis(u64::try_from(ms).unwrap_or(u64::MAX)));
+    drop(held);
     Ok(Flow::Next)
 }
 

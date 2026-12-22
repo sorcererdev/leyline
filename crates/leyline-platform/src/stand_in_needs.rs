@@ -137,6 +137,29 @@ pub fn real_path(path: &Path) -> io::Result<PathBuf> {
     std::fs::canonicalize(path)
 }
 
+/// Opens the file at `path` for writing as a program that saves it does, made when missing
+/// and emptied: while the file is open, no other program may open it.
+///
+/// On Unix that is an ordinary open: the system has no such hold, so others may still read
+/// the file. On Windows the file is opened sharing nothing (share mode 0), as many editors
+/// and office programs save: another program's open of it fails with a sharing violation
+/// until it is closed.
+pub fn open_for_saving(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    share_nothing(&mut options);
+    options.open(path)
+}
+
+#[cfg(unix)]
+fn share_nothing(_options: &mut std::fs::OpenOptions) {}
+
+#[cfg(windows)]
+fn share_nothing(options: &mut std::fs::OpenOptions) {
+    use std::os::windows::fs::OpenOptionsExt;
+    options.share_mode(0);
+}
+
 /// Takes away from the file at `path` the right to be run, and leaves its other rights.
 ///
 /// On Unix it clears the three execute bits of the file's mode (a link is followed).

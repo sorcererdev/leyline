@@ -374,6 +374,43 @@ fn if_argument_runs_its_steps_only_when_an_argument_is_exactly_that() {
     }
 }
 
+/// While the file is held, a read of it gives the whole text or is refused, never a part
+/// of it: it is written before it is held. Once the stand-in has ended, the file holds
+/// the text and can be opened again, also for writing.
+#[test]
+fn save_holding_writes_the_text_and_holds_the_file_for_the_time_given() {
+    let p = Place::new();
+    let file = p.tree.join("saved.txt");
+    fs::write(&file, "an older and longer text\n").unwrap();
+    let text = "saved\n";
+    let program = p.stand_in("saver").save_holding(&file, text, 1500).write();
+    let start = Instant::now();
+    let mut child = Command::new(&program)
+        .current_dir(&p.tree)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if let Ok(read) = fs::read_to_string(&file)
+            && !read.is_empty()
+        {
+            assert!(read == text || read.starts_with("an older"), "{read:?}");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the stand-in did not end"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(0));
+    assert!(start.elapsed() >= Duration::from_millis(1500));
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    fs::write(&file, "again\n").unwrap();
+}
+
 #[test]
 fn unless_exists_runs_its_steps_only_when_the_path_does_not_exist() {
     let p = Place::new();
