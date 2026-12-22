@@ -402,7 +402,9 @@ fn cache_names() -> &'static [&'static str] {
 /// that has ended but has not been waited for (a zombie) is not running. On Windows it asks
 /// `tasklist`, which lists only processes that have not ended, so one that has ended but
 /// whose handle is still open is not running either. Where the tool cannot be run, or
-/// fails, it panics saying so: a test must not take "cannot ask" for "not running".
+/// fails, it panics saying so: a test must not take "cannot ask" for "not running". On
+/// Windows an id that `tasklist` refuses to be asked about (one far above any it gives
+/// out) is such a failure to ask, a panic, and not "not running".
 ///
 /// Example: `is_running(std::process::id())` is `true`; after `running.stop_group()`,
 /// `is_running(running.id())` is `false`.
@@ -1144,10 +1146,24 @@ mod tests {
         assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
     }
 
+    /// This process is running; a child it started, which has ended and been waited for
+    /// while its `Child` is still held, is not. On Windows the held handle keeps the id from
+    /// being given to another process, and an ended process is not listed; on Unix the
+    /// child's id is free once it has been waited for.
     #[test]
-    fn this_process_is_running_and_an_id_no_process_has_is_not() {
+    fn this_process_is_running_and_an_ended_child_is_not() {
         assert!(is_running(std::process::id()));
-        // Above every id a system gives out (Linux at most 2^22, Windows a multiple of 4).
+        // This test binary again, without a part to play: its helper test returns at once.
+        let mut command = this_binary_playing("waits");
+        command.env_remove(PART);
+        let mut child = command.spawn().unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status}");
+        assert!(!is_running(child.id()), "{} ended", child.id());
+        // An id above every one a system gives out (Linux at most 2^22) is asked of `ps`,
+        // which takes any id. Windows' `tasklist` refuses to be asked about an id that
+        // large, and `is_running` reports that as a failure to ask: not asked there.
+        #[cfg(unix)]
         assert!(!is_running(u32::MAX - 2));
     }
 
