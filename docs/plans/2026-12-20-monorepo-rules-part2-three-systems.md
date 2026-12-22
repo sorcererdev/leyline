@@ -667,6 +667,19 @@ do.
   Windows; a process has no limit on open files to lower.
 - `the_load_average_is_said_where_the_system_keeps_one` (platform, `testing.rs`): Windows;
   the system keeps no load average.
+- `whole_an_ordinary_repository_has_one_watch` (CLI, `src/live/source.rs`): Linux; the
+  watching backend there (inotify) does not hear a whole tree from one watch but watches
+  each directory apart. It asks `Hearing::of_backend()` and says so through
+  `cannot_here` (Task 14's fix round; before, it returned with a plain line).
+- `a_name_stored_decomposed_is_the_path_git_has` (CLI, `tests/folder.rs`): where the file
+  system does not keep a decomposed name that the composed one also opens: Linux and
+  Windows, whose file systems keep a name as given and do not fold the two forms. It runs
+  in full on macOS.
+- `a_name_differing_in_case_is_the_path_git_has` (CLI, `tests/folder.rs`) and
+  `a_working_directory_named_in_other_letter_case_is_followed` (CLI, `tests/live.rs`):
+  on a file system that keeps names apart by letter case: the hosted Linux runner's. They
+  run in full on macOS and Windows, whose usual file systems fold letter case. (The second
+  also returns, by chance, where the temporary folder's name has no lower-case letter.)
 
 Calls of `cannot_here` that return early on none of the three systems (checked in Task
 14, so that every call in the workspace is accounted for here):

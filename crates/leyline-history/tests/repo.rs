@@ -251,9 +251,12 @@ fn a_repository_gix_cannot_open_is_a_git_error_not_a_missing_repository() {
         .output()
         .unwrap();
     if !out.status.success() {
-        println!(
-            "skipped: this git cannot create a SHA-256 repository: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        testing::not_run(
+            "a_repository_gix_cannot_open_is_a_git_error_not_a_missing_repository",
+            &format!(
+                "this git cannot create a SHA-256 repository: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
         );
         return;
     }

@@ -856,7 +856,11 @@ mod tests {
     #[test]
     fn whole_an_ordinary_repository_has_one_watch() {
         if Hearing::of_backend() != Hearing::Whole {
-            eprintln!("skipped: notify's backend here watches each directory apart");
+            sorcerer_leyline_platform::testing::cannot_here(
+                "whole_an_ordinary_repository_has_one_watch",
+                "the watching backend does not hear a whole tree from one watch; it watches \
+                 each directory apart",
+            );
             return;
         }
         let files: Vec<(String, &str)> =

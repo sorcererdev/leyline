@@ -846,9 +846,9 @@ fn a_name_stored_decomposed_is_the_path_git_has() {
         .filter_map(|e| e.unwrap().file_name().into_string().ok())
         .collect();
     if !stored.iter().any(|n| n == decomposed) || !w.r.path().join(composed).exists() {
-        println!(
-            "skipped: this file system does not keep a decomposed name that the composed one \
-             also opens"
+        testing::cannot_here(
+            "a_name_stored_decomposed_is_the_path_git_has",
+            "the file system does not keep a decomposed name that the composed one also opens",
         );
         return;
     }
@@ -863,7 +863,10 @@ fn a_name_differing_in_case_is_the_path_git_has() {
     w.r.write("Utils.py", FRESH);
     w.r.commit("utils");
     if !w.r.path().join("utils.py").exists() {
-        println!("skipped: this file system keeps names apart by letter case");
+        testing::cannot_here(
+            "a_name_differing_in_case_is_the_path_git_has",
+            "the file system keeps names apart by letter case",
+        );
         return;
     }
     w.r.git(&["mv", "Utils.py", "utils.py"]);

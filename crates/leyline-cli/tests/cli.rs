@@ -429,7 +429,13 @@ fn a_repository_that_cannot_be_opened_names_the_git_error() {
         .output()
         .unwrap();
     if !init.status.success() {
-        println!("skipped: this git cannot create a SHA-256 repository");
+        testing::not_run(
+            "a_repository_that_cannot_be_opened_names_the_git_error",
+            &format!(
+                "this git cannot create a SHA-256 repository: {}",
+                String::from_utf8_lossy(&init.stderr).trim()
+            ),
+        );
         return;
     }
     let home = common::empty_home();

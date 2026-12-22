@@ -1015,7 +1015,10 @@ fn a_reading_that_failed_leaves_it_listening() {
     std::fs::create_dir(&deep).unwrap();
     std::fs::rename(&made, deep.join("locked.py")).unwrap();
     if std::fs::File::open(deep.join("locked.py")).is_ok() {
-        println!("skipped: a file of mode 000 can be read here (run as root), so no reading fails");
+        testing::not_run(
+            "a_reading_that_failed_leaves_it_listening",
+            "the process is the superuser, for whom a mode stops no one",
+        );
         return;
     }
     let failed = w.until("a failure", |s| s["state"] == "failed");
@@ -1040,7 +1043,14 @@ fn a_working_directory_named_in_other_letter_case_is_followed() {
     let last = path.file_name().unwrap().to_str().unwrap();
     let other = path.with_file_name(last.to_uppercase());
     if last == last.to_uppercase() || !other.exists() {
-        eprintln!("skipped: {} is not there on this volume", other.display());
+        testing::cannot_here(
+            "a_working_directory_named_in_other_letter_case_is_followed",
+            &format!(
+                "the file system keeps names apart by letter case, or the folder's name has \
+                 no lower-case letter: {} is not there",
+                other.display()
+            ),
+        );
         return;
     }
     let store = h.store();
