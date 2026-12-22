@@ -492,7 +492,10 @@ fn version(
         .stdin(Stdio::null())
         .stdout(File::create(&out).map_err(|e| failed(e.to_string()))?)
         .stderr(File::create(&err).map_err(|e| failed(e.to_string()))?);
-    match wait_within(command, VERSION_BUDGET) {
+    let traced = crate::trace::described(&command);
+    let result = wait_within(command, VERSION_BUDGET);
+    crate::trace::report(traced, &result, &[("stdout", &out), ("stderr", &err)]);
+    match result {
         Err(e) => Err(failed(e.to_string())),
         Ok(Ended::OverBudget) => Err(failed(format!(
             "asked its version, it took longer than {} s",
@@ -613,7 +616,19 @@ fn run_in(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(&errors).map_err(io)?);
+    // TEMPORARY: with the trace on, standard output goes to a file in the scratch folder,
+    // which is emptied after the run, so that the trace can show it.
+    let traced = crate::trace::described(&command);
+    let standard_output = scratch.join("stdout");
+    if traced.is_some() {
+        command.stdout(File::create(&standard_output).map_err(io)?);
+    }
     let ended_as = wait_within(command, budget);
+    crate::trace::report(
+        traced,
+        &ended_as,
+        &[("stdout", &standard_output), ("stderr", &errors)],
+    );
     let tail = error_tail(&errors);
     let reason =
         |fallback: String| last_line_of(&tail, config.failure.as_ref()).unwrap_or(fallback);

@@ -17,6 +17,8 @@ mod setup;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod through;
+// TEMPORARY: see the module.
+mod trace;
 mod tree;
 
 pub use back::{Back, reached_back, walk_back};
