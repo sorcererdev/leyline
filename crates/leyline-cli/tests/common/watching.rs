@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use sorcerer_leyline_platform::testing;
 
 use super::history::History;
 use super::run::NO_INDEXER;
@@ -101,19 +102,20 @@ enum Stderr {
     Closed,
 }
 
-/// [`watch`] with the command's soft limit on open files set to `open_files` by the
-/// shell, which then becomes the command: the test's own limit is left as it is.
-#[cfg(unix)]
-pub fn watch_with_open_files(h: &History, args: &[&str], open_files: u32) -> Watching {
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg("-c")
-        .arg(format!("ulimit -S -n {open_files} && exec \"$0\" \"$@\""))
-        .arg(env!("CARGO_BIN_EXE_leyline"));
-    start(cmd, h.r.path(), &h.store(), args, &[], Stderr::Read)
+/// [`watch`] with the command's soft limit on open files set to `open_files`: the test's
+/// own limit is left as it is. `None`, and nothing started, where a process has no such
+/// limit to lower ([`testing::limit_open_files`]).
+pub fn watch_with_open_files(h: &History, args: &[&str], open_files: u64) -> Option<Watching> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leyline"));
+    if !testing::limit_open_files(&mut cmd, open_files) {
+        return None;
+    }
+    Some(start(cmd, h.r.path(), &h.store(), args, &[], Stderr::Read))
 }
 
 /// Starts `cmd` with `-C <dir> --store <store> city --watch <args>` and the environment
-/// [`watch_env`] gives, and reads the address it prints; its stderr as `stderr` says.
+/// [`watch_env`] gives, so that [`Watching::interrupt`] reaches it, and reads the address
+/// it prints; its stderr as `stderr` says.
 fn start(
     mut cmd: Command,
     dir: &Path,
@@ -137,6 +139,7 @@ fn start(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    testing::interruptible(&mut cmd);
     let mut child = cmd.spawn().unwrap();
     let stdout = BufReader::new(child.stdout.take().unwrap());
     let mut pipe = child.stderr.take().unwrap();
@@ -311,34 +314,36 @@ impl Watching {
         }
     }
 
-    /// Sends the interrupt, and gives the exit code and stderr once the command has
-    /// ended; fails after 30 seconds.
-    #[cfg(unix)]
-    pub fn interrupt(self) -> (i32, String) {
-        self.signal("INT")
+    /// Sends the interrupt ([`testing::interrupt`]), and gives the exit code and stderr
+    /// once the command has ended; fails when it cannot be sent, and after 30 seconds.
+    pub fn interrupt(mut self) -> (i32, String) {
+        self.interrupt_now()
+            .unwrap_or_else(|e| panic!("send the interrupt: {e}"));
+        self.wait_for_end("the interrupt")
     }
 
-    /// Sends `SIGTERM`, and gives the exit code and stderr once the command has ended;
-    /// fails after 30 seconds.
-    #[cfg(unix)]
-    pub fn terminate(self) -> (i32, String) {
-        self.signal("TERM")
+    /// Asks the command to end ([`testing::terminate`]), and gives the exit code and
+    /// stderr once it has ended; fails after 30 seconds. `None`, and nothing sent, where
+    /// the system cannot ask one program to end; fails on any other error.
+    pub fn terminate(mut self) -> Option<(i32, String)> {
+        match self.terminate_now() {
+            Ok(()) => Some(self.wait_for_end("the request to end")),
+            Err(e) if e.kind() == ErrorKind::Unsupported => None,
+            Err(e) => panic!("ask the command to end: {e}"),
+        }
     }
 
-    /// Sends the signal `name` (`INT`, `TERM`), and gives the exit code (-1 when the
-    /// signal killed it) and stderr once the command has ended; fails after 30 seconds.
-    #[cfg(unix)]
-    fn signal(mut self, name: &str) -> (i32, String) {
-        let pid = self.child.as_ref().unwrap().id().to_string();
-        let sent = Command::new("kill")
-            .args([&format!("-{name}"), &pid])
-            .status()
-            .unwrap();
-        assert!(sent.success(), "kill -{name} {pid}");
-        self.wait_for_end(&format!("SIG{name}"))
+    /// Sends the interrupt and does not wait: [`testing::interrupt`]'s answer.
+    pub fn interrupt_now(&self) -> std::io::Result<()> {
+        testing::interrupt(self.child.as_ref().expect("the command is running"))
     }
 
-    /// The exit code (-1 when a signal killed it) and stderr once the command has ended,
+    /// Asks the command to end and does not wait: [`testing::terminate`]'s answer.
+    pub fn terminate_now(&self) -> std::io::Result<()> {
+        testing::terminate(self.child.as_ref().expect("the command is running"))
+    }
+
+    /// The exit code (-1 when a signal ended it) and stderr once the command has ended,
     /// after what `after` says; fails after 30 seconds.
     fn wait_for_end(&mut self, after: &str) -> (i32, String) {
         let start = Instant::now();
@@ -365,7 +370,6 @@ impl Watching {
     /// While the command runs: sends the interrupt and waits, up to 30 seconds, for it
     /// to end, which stops a run of the indexer. Never fails, so that it may run while a
     /// test unwinds; a command that has ended already is left as it is, at once.
-    #[cfg(unix)]
     fn interrupt_and_wait(&mut self) {
         let Some(child) = self.child.as_mut() else {
             return;
@@ -373,12 +377,7 @@ impl Watching {
         if !matches!(child.try_wait(), Ok(None)) {
             return;
         }
-        let pid = child.id().to_string();
-        let sent = Command::new("kill")
-            .args(["-INT", &pid])
-            .stderr(Stdio::null())
-            .status();
-        if !sent.is_ok_and(|s| s.success()) {
+        if testing::interrupt(child).is_err() {
             return;
         }
         let start = Instant::now();
@@ -504,10 +503,8 @@ impl Drop for Watching {
 /// then is the command killed. Killed at once, the command would leave the indexer
 /// running with no budget. Dropped after [`Interrupting::interrupt`], or once the
 /// command has ended, it does nothing and does not wait.
-#[cfg(unix)]
 pub struct Interrupting(Option<Watching>);
 
-#[cfg(unix)]
 impl Interrupting {
     pub fn new(watching: Watching) -> Interrupting {
         Interrupting(Some(watching))
@@ -518,13 +515,20 @@ impl Interrupting {
         self.0.take().expect("the command is watched").interrupt()
     }
 
-    /// As [`Watching::terminate`]: the exit code and stderr once the command has ended.
-    pub fn terminate(mut self) -> (i32, String) {
-        self.0.take().expect("the command is watched").terminate()
+    /// As [`Watching::terminate`]: the exit code and stderr once the command has ended;
+    /// `None` where the system cannot ask one program to end, and then, when this is
+    /// dropped, the command is interrupted as for a failed test.
+    pub fn terminate(mut self) -> Option<(i32, String)> {
+        let watching = self.0.as_mut().expect("the command is watched");
+        match watching.terminate_now() {
+            Ok(()) => Some(watching.wait_for_end("the request to end")),
+            Err(e) if e.kind() == ErrorKind::Unsupported => None,
+            Err(e) => panic!("ask the command to end: {e}"),
+        }
     }
 
     /// The exit code and stderr once the command has ended, after what `after` says (a
-    /// signal the test sent itself); fails after 30 seconds.
+    /// stop the test sent itself); fails after 30 seconds.
     pub fn ended(mut self, after: &str) -> (i32, String) {
         self.0
             .as_mut()
@@ -533,7 +537,6 @@ impl Interrupting {
     }
 }
 
-#[cfg(unix)]
 impl std::ops::Deref for Interrupting {
     type Target = Watching;
 
@@ -542,7 +545,6 @@ impl std::ops::Deref for Interrupting {
     }
 }
 
-#[cfg(unix)]
 impl Drop for Interrupting {
     fn drop(&mut self) {
         if let Some(watching) = self.0.as_mut() {

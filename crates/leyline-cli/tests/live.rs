@@ -18,6 +18,7 @@ use common::{
     Reply, Watching, after_progress, history, run_in, run_in_within, watch, watch_with,
 };
 use serde_json::Value;
+use sorcerer_leyline_platform::testing;
 
 /// The most a run that is expected to end at once may take before it fails.
 const QUICK: Duration = Duration::from_secs(30);
@@ -296,11 +297,8 @@ fn a_client_that_does_not_read_holds_no_one_up() {
     assert_eq!(w.state()["number"], 1);
     // The held client does not keep the command from ending: a command held would not
     // end at all, which the interrupt's patience catches.
-    #[cfg(unix)]
-    {
-        let (code, stderr) = w.interrupt();
-        assert_eq!(code, 0, "{stderr}");
-    }
+    let (code, stderr) = w.interrupt();
+    assert_eq!(code, 0, "{stderr}");
 }
 
 #[test]
@@ -433,7 +431,6 @@ fn outside_a_repository_it_fails_as_city_does() {
 
 /// A command that did not end would fail the interrupt's patience: how soon it ends is
 /// not the property.
-#[cfg(unix)]
 #[test]
 fn an_interrupt_ends_it() {
     let h = edited();
@@ -782,7 +779,6 @@ fn the_engine_s_own_writes_give_no_answer() {
 /// A soft limit of 256 open files, the usual one in a terminal, with sixty directories:
 /// more than the few places some backends can watch apart. Every directory is followed,
 /// and no watch fails.
-#[cfg(unix)]
 #[test]
 fn many_directories_are_followed_with_few_open_files() {
     let mut h = History::new();
@@ -791,7 +787,13 @@ fn many_directories_are_followed_with_few_open_files() {
         h.write(&format!("d{i:02}/m.py"), body(i, 2));
     }
     h.commit("sixty");
-    let w = common::watch_with_open_files(&h, &[], 256);
+    let Some(w) = common::watch_with_open_files(&h, &[], 256) else {
+        testing::cannot_here(
+            "many_directories_are_followed_with_few_open_files",
+            "a process has no limit on open files to lower",
+        );
+        return;
+    };
     let (n, _) = settled_as_command(&h, &w, 0, &[]);
     // The last directory in the walk's order, then the first.
     h.write("d59/m.py", body(59, 3));
@@ -837,13 +839,18 @@ fn a_directory_moved_away_and_made_again_is_followed() {
     assert!(addresses(&json_of(&text)).contains(&"src/pkg/p.py:brand_new"));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_new_link_is_a_change() {
     let h = history();
     let w = watch(&h, &[]);
     let (n, _) = settled_as_command(&h, &w, 0, &[]);
-    std::os::unix::fs::symlink("a.py", h.r.path().join("src/link.py")).unwrap();
+    if let Err(e) = testing::link_to(Path::new("a.py"), &h.r.path().join("src/link.py")) {
+        testing::not_run(
+            "a_new_link_is_a_change",
+            &format!("a symbolic link cannot be made: {e}"),
+        );
+        return;
+    }
     settled_as_command(&h, &w, n, &[]);
 }
 
@@ -888,25 +895,27 @@ fn the_engine_s_own_ignore_file_is_a_change() {
 
 /// A file that cannot be read fails the reading, whatever the machine's speed. It is
 /// made, unreadable from the first, in a new directory that no reading has walked; once
-/// it is gone, the answer follows again.
-#[cfg(unix)]
+/// it is gone, the answer follows again. The file is written and closed to reading
+/// beside the repository, then moved in: no reading can find it readable.
 #[test]
 fn a_reading_that_failed_leaves_it_listening() {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let h = history();
     let w = watch(&h, &[]);
     assert_eq!(w.settled(0)["number"], 1);
+    let beside = tempfile::tempdir_in(h.r.path().parent().unwrap()).unwrap();
+    let made = beside.path().join("locked.py");
+    std::fs::write(&made, b"def locked():\n    return 1\n").unwrap();
+    testing::set_mode(&made, 0o000).unwrap();
+    if testing::mode_of(&made).unwrap().is_none() {
+        testing::cannot_here(
+            "a_reading_that_failed_leaves_it_listening",
+            "files have no mode, so a file cannot be closed to reading by its mode",
+        );
+        return;
+    }
     let deep = h.r.path().join("src/deep");
     std::fs::create_dir(&deep).unwrap();
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o000)
-        .open(deep.join("locked.py"))
-        .unwrap()
-        .write_all(b"def locked():\n    return 1\n")
-        .unwrap();
+    std::fs::rename(&made, deep.join("locked.py")).unwrap();
     if std::fs::File::open(deep.join("locked.py")).is_ok() {
         println!("skipped: a file of mode 000 can be read here (run as root), so no reading fails");
         return;
@@ -1140,15 +1149,15 @@ fn the_host_and_the_origin_are_compared_exactly() {
 
 /// With `--deps`: the answers without the reach come first, the indexer runs beside
 /// them, and the answers carry the reach once it is in for HEAD's commit.
-#[cfg(unix)]
 mod reach {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     use serde_json::Value;
     use sorcerer_leyline_deps::testing::{At, FakeIndex};
+    use sorcerer_leyline_platform::testing::{cannot_here, is_running};
+    use sorcerer_leyline_testkit::StandIn;
 
     use super::{city_at, common, json_of};
     use common::{
@@ -1207,11 +1216,11 @@ mod reach {
         h.tools().join("waiting-indexer")
     }
 
-    /// The variables that make `program` the indexer found.
-    fn indexer(program: &Path) -> Vec<(&'static str, OsString)> {
+    /// The variables that make `program` the indexer found, with `h`'s helper.
+    fn indexer(h: &History, program: &Path) -> Vec<(&'static str, OsString)> {
         vec![
             ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
-            ("LEYLINE_NODE", OsString::from("/bin/sh")),
+            ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
         ]
     }
 
@@ -1226,10 +1235,14 @@ mod reach {
     }
 
     /// The id of the stand-in's process, once it has begun a run.
-    fn pid_once_running(h: &History) -> String {
+    fn pid_once_running(h: &History) -> u32 {
         let pid = h.tools().join("pid");
         until("the indexer to begin", || pid.exists());
-        std::fs::read_to_string(pid).unwrap().trim().to_string()
+        std::fs::read_to_string(pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
     }
 
     /// Asks again until `holds`; fails, saying `what`, after 30 seconds.
@@ -1277,7 +1290,7 @@ mod reach {
     fn the_answer_comes_first_and_the_reach_after() {
         let h = package();
         let program = waiting(&h);
-        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        let w = watch_env(&h, &["--deps"], &indexer(&h, &program));
         let state = following_without(&w, 0);
         let (n, served) = w.answer();
         assert_eq!(state["number"], n);
@@ -1310,14 +1323,14 @@ mod reach {
             &h.r,
             &["city", "--deps"],
             1,
-            &indexer(&failing),
+            &indexer(&h, &failing),
         );
         let first = after_progress(&said).lines().next().unwrap().to_string();
         let reason = first
             .strip_prefix("leyline: ")
             .unwrap_or(&first)
             .to_string();
-        let w = watch_env(&h, &["--deps"], &indexer(&failing));
+        let w = watch_env(&h, &["--deps"], &indexer(&h, &failing));
         let state = w.settled(0);
         assert_eq!(state["reach"], "failed", "{state}");
         assert_eq!(state["reason"], reason.as_str(), "{state}");
@@ -1348,7 +1361,7 @@ mod reach {
     fn a_commit_during_a_run_waits_for_it() {
         let mut h = package();
         let program = waiting(&h);
-        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        let w = watch_env(&h, &["--deps"], &indexer(&h, &program));
         following_without(&w, 0);
         let (n, _) = w.answer();
         pid_once_running(&h);
@@ -1375,12 +1388,17 @@ mod reach {
 
     #[test]
     fn an_interrupt_during_a_run_leaves_nothing() {
-        a_signal_during_a_run_leaves_nothing(Interrupting::interrupt);
+        a_signal_during_a_run_leaves_nothing("an_interrupt_during_a_run_leaves_nothing", |w| {
+            Some(w.interrupt())
+        });
     }
 
     #[test]
     fn sigterm_during_a_run_leaves_nothing() {
-        a_signal_during_a_run_leaves_nothing(Interrupting::terminate);
+        a_signal_during_a_run_leaves_nothing(
+            "sigterm_during_a_run_leaves_nothing",
+            Interrupting::terminate,
+        );
     }
 
     /// How long the command may take to end once signalled during a run: the run is
@@ -1389,15 +1407,25 @@ mod reach {
     const STOPPED_WITHIN: Duration = Duration::from_secs(10);
 
     /// Ends the command with `end` during a run of the stand-in that waits: exit code 0,
-    /// within [`STOPPED_WITHIN`], the stand-in gone, and nothing of the run left.
-    fn a_signal_during_a_run_leaves_nothing(end: fn(Interrupting) -> (i32, String)) {
+    /// within [`STOPPED_WITHIN`], the stand-in gone, and nothing of the run left. `test`
+    /// says it cannot run where `end` gives `None`: the system cannot send that stop.
+    fn a_signal_during_a_run_leaves_nothing(
+        test: &str,
+        end: fn(Interrupting) -> Option<(i32, String)>,
+    ) {
         let h = package();
         let program = waiting(&h);
-        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&program)));
+        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&h, &program)));
         following_without(&w, 0);
         let pid = pid_once_running(&h);
         let start = Instant::now();
-        let (code, stderr) = end(w);
+        let Some((code, stderr)) = end(w) else {
+            cannot_here(
+                test,
+                "a program cannot be asked to end short of being killed",
+            );
+            return;
+        };
         assert_eq!(code, 0, "{stderr}");
         assert!(start.elapsed() < STOPPED_WITHIN, "{:?}", start.elapsed());
         // One line when the indexer started, one when it ended; nothing else.
@@ -1412,48 +1440,31 @@ mod reach {
             .filter(|n| n.starts_with("export-") || n.starts_with("scratch-"))
             .collect();
         assert!(left.is_empty(), "left behind: {left:?}");
-        let alive = Command::new("kill")
-            .args(["-0", &pid])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(!alive.success(), "the indexer {pid} is still running");
+        assert!(!is_running(pid), "the indexer {pid} is still running");
+    }
+
+    /// The fake indexer that [`package`] wrote.
+    fn fake(h: &History) -> PathBuf {
+        h.tools()
+            .join(format!("fake-indexer{}", std::env::consts::EXE_SUFFIX))
     }
 
     /// A stand-in that answers as the fake indexer, except that, run in a tree, it writes
     /// its process id to `TOOLS/pid` and waits until `TOOLS/go` exists, `TOOLS` is gone,
     /// or 1200 asks (about a minute) have passed. Unlike the testkit's stand-in that
     /// waits, it does not end when the command that started it is gone: no more does the
-    /// real indexer.
+    /// real indexer. Asked its version, and after the wait, it runs the fake indexer with
+    /// its own arguments and ends as it ends; a wait that gives up ends with 1.
     fn heedless(h: &History) -> PathBuf {
-        let tools = h.tools().to_str().unwrap();
-        common::executable(
-            &h.tools().join("heedless-indexer"),
-            &format!(
-                "#!/bin/sh\n\
-                 for a in \"$@\"; do\n\
-                 \x20 if [ \"$a\" = --version ]; then exec '{tools}/fake-indexer' \"$@\"; fi\n\
-                 done\n\
-                 echo $$ > '{tools}/pid.part'\n\
-                 /bin/mv '{tools}/pid.part' '{tools}/pid'\n\
-                 asks=0\n\
-                 while [ ! -e '{tools}/go' ] && [ -d '{tools}' ] && [ \"$asks\" -lt 1200 ]; do\n\
-                 \x20 /bin/sleep 0.05\n\
-                 \x20 asks=$((asks + 1))\n\
-                 done\n\
-                 exec '{tools}/fake-indexer' \"$@\"\n"
-            ),
-        )
-    }
-
-    /// Whether the process `pid` is running.
-    fn alive(pid: &str) -> bool {
-        Command::new("kill")
-            .args(["-0", pid])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
+        let tools = h.tools();
+        StandIn::new(tools, "heedless-indexer")
+            .if_argument("--version", |s| {
+                s.run_other(&fake(h));
+            })
+            .write_pid(&tools.join("pid"))
+            .wait_for(&tools.join("go"), 1200, false)
+            .run_other(&fake(h))
+            .write()
     }
 
     /// A test that fails while the indexer runs, its command watched by [`Interrupting`]:
@@ -1464,12 +1475,12 @@ mod reach {
     fn a_test_that_fails_during_a_run_leaves_no_indexer() {
         let h = package();
         let program = heedless(&h);
-        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&program)));
+        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&h, &program)));
         following_without(&w, 0);
         let pid = pid_once_running(&h);
         // As the unwinding of a failed assertion would.
         drop(w);
-        until("the indexer to end", || !alive(&pid));
+        until("the indexer to end", || !is_running(pid));
         let dir = h.store().parent().unwrap().to_path_buf();
         let left: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
@@ -1479,58 +1490,51 @@ mod reach {
         assert!(left.is_empty(), "left behind: {left:?}");
     }
 
-    /// Two stop signals at once during a run of a stand-in that does not end when the
-    /// command is gone: the stand-in is stopped. The second ends the command with 130,
-    /// once the stand-in is stopped; or, when the first's ordinary shutdown is done before
-    /// the second is handled, the command ends with 0. The second is a terminate signal,
-    /// which the command takes as it takes an interrupt: two interrupts sent at once may
-    /// reach it as one.
+    /// Two stops at once during a run of a stand-in that does not end when the command is
+    /// gone: the stand-in is stopped. The second ends the command with 130, once the
+    /// stand-in is stopped; or, when the first's ordinary shutdown is done before the
+    /// second is handled, the command ends with 0. The second is a request to end, which
+    /// the command takes as it takes an interrupt: two interrupt signals sent at once may
+    /// reach it as one. Where the system cannot ask one program to end, the second is
+    /// another interrupt: a console's events are each handled.
     #[test]
     fn a_second_interrupt_at_once_leaves_no_indexer() {
-        use sorcerer_leyline_platform::testing::{Signal, cannot_here, is_running, send_signal};
-        let test = "a_second_interrupt_at_once_leaves_no_indexer";
         let h = package();
         let program = heedless(&h);
-        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&program)));
+        let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&h, &program)));
         following_without(&w, 0);
-        let pid: u32 = pid_once_running(&h).parse().unwrap();
+        let pid = pid_once_running(&h);
         assert!(is_running(pid));
-        if let Err(e) = send_signal(w.pid(), Signal::Interrupt) {
-            assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
-            cannot_here(test, "a signal cannot be sent to one process");
-            return;
-        }
+        w.interrupt_now()
+            .unwrap_or_else(|e| panic!("send the interrupt: {e}"));
         // The command may have ended before the test sends it: that is no failure.
-        let _ = send_signal(w.pid(), Signal::Terminate);
-        let (code, stderr) = w.ended("an interrupt and a terminate signal");
+        if let Err(e) = w.terminate_now()
+            && e.kind() == std::io::ErrorKind::Unsupported
+        {
+            let _ = w.interrupt_now();
+        }
+        let (code, stderr) = w.ended("an interrupt and a second stop");
         assert!(code == 130 || code == 0, "{code}: {stderr}");
         until("the indexer to end", || !is_running(pid));
     }
 
-    /// A stand-in that answers as the fake indexer, except that, asked its version while
-    /// `TOOLS/hold` exists, it writes its process id to `TOOLS/vpid` and waits until its
-    /// parent is gone (30 seconds at most), then fails.
+    /// A stand-in that answers as the fake indexer (it runs it with its own arguments and
+    /// ends as it ends), except that, asked its version while `TOOLS/hold` exists, it
+    /// writes its process id to `TOOLS/vpid` and waits until its parent is gone (600
+    /// asks, 30 seconds, at most), then fails. The wait is one for `TOOLS/never`, which no
+    /// one makes.
     fn holding(h: &History) -> PathBuf {
-        let tools = h.tools().to_str().unwrap();
-        common::executable(
-            &h.tools().join("holding-indexer"),
-            &format!(
-                "#!/bin/sh\n\
-                 for a in \"$@\"; do\n\
-                 \x20 if [ \"$a\" = --version ] && [ -e '{tools}/hold' ]; then\n\
-                 \x20   echo $$ > '{tools}/vpid.part'\n\
-                 \x20   /bin/mv '{tools}/vpid.part' '{tools}/vpid'\n\
-                 \x20   asks=0\n\
-                 \x20   while [ \"$asks\" -lt 600 ] && kill -0 \"$PPID\" 2>/dev/null; do\n\
-                 \x20     /bin/sleep 0.05\n\
-                 \x20     asks=$((asks + 1))\n\
-                 \x20   done\n\
-                 \x20   exit 1\n\
-                 \x20 fi\n\
-                 done\n\
-                 exec '{tools}/fake-indexer' \"$@\"\n"
-            ),
-        )
+        let tools = h.tools();
+        StandIn::new(tools, "holding-indexer")
+            .if_exists(&tools.join("hold"), |s| {
+                s.if_argument("--version", |s| {
+                    s.write_pid(&tools.join("vpid"))
+                        .wait_for(&tools.join("never"), 600, true)
+                        .exit(1);
+                });
+            })
+            .run_other(&fake(h))
+            .write()
     }
 
     /// Interrupted while an answer with the reach waits on the indexer's version: the
@@ -1540,7 +1544,7 @@ mod reach {
     fn an_interrupt_during_an_answer_with_the_reach_says_no_failure() {
         let h = package();
         let program = holding(&h);
-        let w = watch_env(&h, &["--deps"], &indexer(&program));
+        let w = watch_env(&h, &["--deps"], &indexer(&h, &program));
         let state = w.settled(0);
         assert_eq!(state["reach"], "in", "{state}");
         std::fs::write(h.tools().join("hold"), "").unwrap();
@@ -1563,7 +1567,7 @@ mod reach {
         let h = package();
         let store = h.r.path().join("data").join("s.db");
         let program = waiting(&h);
-        let w = watch_with(h.r.path(), &store, &["--deps"], &indexer(&program));
+        let w = watch_with(h.r.path(), &store, &["--deps"], &indexer(&h, &program));
         following_without(&w, 0);
         let (n, _) = w.answer();
         pid_once_running(&h);

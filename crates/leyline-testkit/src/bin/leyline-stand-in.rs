@@ -395,6 +395,11 @@ fn step(line: &Line, ctx: &Ctx) -> Done {
         "fail_then" => fail_then(ctx, &path(0)?, &text(1)?),
         "if_exists" => when(path(0)?.exists(), &line.body, ctx),
         "unless_exists" => when(!path(0)?.exists(), &line.body, ctx),
+        "if_argument" => {
+            let wanted = a(0)?;
+            let given = ctx.args.iter().any(|arg| arg.as_encoded_bytes() == wanted);
+            when(given, &line.body, ctx)
+        }
         "stderr" => to_stderr(&text(0)?),
         "stdout" => to_stdout(&text(0)?),
         "stderr_file" => stderr_file(&path(0)?),

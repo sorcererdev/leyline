@@ -21,7 +21,6 @@
 //! Run: `scripts/fetch-corpora.sh && cargo test --release -p sorcerer-leyline --test live_corpus -- --ignored --nocapture`
 //! (`LEYLINE_LIVE_MINUTES=60` for an hour of `live_left_running`;
 //! `LEYLINE_SCIP_PYTHON=<scip-python>` for `live_reach_on_httpx`)
-#![cfg(unix)]
 
 mod common;
 
@@ -32,7 +31,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use sorcerer_leyline_platform::paths;
+use sorcerer_leyline_platform::{paths, testing};
 
 use common::corpora::corpus;
 use common::{Interrupting, NO_INDEXER, Watching, no_machine_config, watch_with};
@@ -180,26 +179,18 @@ fn isolated<'a>(cmd: &'a mut Command, user: &Path) -> &'a mut Command {
     cmd
 }
 
-/// The machine's load averages, as `uptime` gives them.
+/// The machine's load averages, as `uptime` gives them ([`testing::load_average`]), or
+/// that the system keeps none.
 fn load() -> String {
-    let out = Command::new("uptime").output().expect("run uptime");
-    let text = String::from_utf8_lossy(&out.stdout);
-    match text.find("load average") {
-        Some(at) => text[at..].trim().to_string(),
-        None => text.trim().to_string(),
-    }
+    testing::load_average()
+        .expect("run uptime")
+        .unwrap_or_else(|| "none kept on this system".to_string())
 }
 
-/// The memory the process `pid` holds, in KiB, as `ps` gives it (its resident size).
+/// The memory the process `pid` holds, in KiB, as the system gives it (its resident
+/// size: [`testing::resident_kib`]).
 fn memory(pid: u32) -> u64 {
-    let out = Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid.to_string()])
-        .output()
-        .expect("run ps");
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.trim()
-        .parse()
-        .unwrap_or_else(|_| panic!("no size from ps for {pid}: {text:?}"))
+    testing::resident_kib(pid).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn json_of(text: &str) -> Value {

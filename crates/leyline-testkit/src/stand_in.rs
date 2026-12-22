@@ -169,6 +169,11 @@ impl StandIn {
         self.block("if_exists", &[path(at)], steps)
     }
 
+    /// Runs the steps `steps` adds when any argument is exactly `arg`.
+    pub fn if_argument(&mut self, arg: &str, steps: impl FnOnce(&mut StandIn)) -> &mut Self {
+        self.block("if_argument", &[arg.as_bytes()], steps)
+    }
+
     /// Runs the steps `steps` adds when `at` does not exist.
     pub fn unless_exists(&mut self, at: &Path, steps: impl FnOnce(&mut StandIn)) -> &mut Self {
         self.block("unless_exists", &[path(at)], steps)

@@ -595,11 +595,12 @@ do.
   `process.rs`): Windows; a signal cannot be sent to one process there.
 - `an_interrupt_during_a_run_stops_the_indexer_and_its_child`,
   `a_hangup_during_a_run_stops_the_indexer_and_its_child` and
-  `an_interrupt_during_setup_stops_the_installer_and_its_child` (CLI, `tests/deps.rs`),
-  and `a_second_interrupt_at_once_leaves_no_indexer` (CLI, `tests/live.rs`): Windows; a
-  signal cannot be sent to one process there. The tests ask `send_signal` and say so
-  through `cannot_here`. `tests/deps.rs` runs on every system since its stand-ins moved
-  (Task 8); `tests/live.rs` is Unix-only until its own move.
+  `an_interrupt_during_setup_stops_the_installer_and_its_child` (CLI, `tests/deps.rs`):
+  Windows; a signal cannot be sent to one process there. The tests ask `send_signal` and
+  say so through `cannot_here`. `tests/deps.rs` runs on every system since its stand-ins
+  moved (Task 8). (`a_second_interrupt_at_once_leaves_no_indexer`, in `tests/live.rs`,
+  was here until Task 13: it now interrupts through `testing::interrupt`, which Windows
+  can send, and sends a second interrupt where the request to end cannot be sent.)
 - `a_hangup_ignored_at_start_stays_ignored_during_a_run` (CLI, `tests/deps.rs`): Windows;
   a program cannot start with a signal ignored there. The test asks `ignored_at_start`
   and says so through `cannot_here`.
@@ -644,3 +645,18 @@ do.
 - `a_planted_interpreter_is_not_run` (CLI, `tests/deps_corpus.rs`, ignored): Windows;
   files have no mode, so a planted script cannot be made a program. It asks `mode_of`
   after planting and returns before the commit.
+- `many_directories_are_followed_with_few_open_files` (CLI, `tests/live.rs`): Windows; a
+  process has no limit on open files to lower. It asks `limit_open_files` (through
+  `watch_with_open_files`) and says so through `cannot_here`.
+- `a_reading_that_failed_leaves_it_listening` (CLI, `tests/live.rs`): Windows; files have
+  no mode, so a file cannot be closed to reading by its mode. It asks `mode_of` after
+  `set_mode` and returns before the file is moved into the tree.
+- `sigterm_during_a_run_leaves_nothing` (CLI, `tests/live.rs`): Windows; a program cannot
+  be asked to end short of being killed. `testing::terminate` answers `Unsupported`, and
+  the test says so through `cannot_here`.
+- `a_program_asked_to_end_ends_where_the_system_can_ask` (platform, `testing.rs`):
+  Windows; as above. It checks that nothing was sent: the child still runs.
+- `the_limit_on_open_files_holds_where_a_process_has_one` (platform, `testing.rs`):
+  Windows; a process has no limit on open files to lower.
+- `the_load_average_is_said_where_the_system_keeps_one` (platform, `testing.rs`): Windows;
+  the system keeps no load average.

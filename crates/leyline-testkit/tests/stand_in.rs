@@ -349,6 +349,32 @@ fn if_exists_runs_its_steps_only_when_the_path_exists() {
 }
 
 #[test]
+fn if_argument_runs_its_steps_only_when_an_argument_is_exactly_that() {
+    let p = Place::new();
+    let program = p
+        .stand_in("a")
+        .if_argument("--version", |s| {
+            s.stdout("asked\n").exit(4);
+        })
+        .stdout("after\n")
+        .write();
+    for args in [&[][..], &["--versions"], &["-version", "x"]] {
+        assert_eq!(
+            seen(&p.run(&program, args)),
+            (Some(0), "after\n".to_string(), String::new()),
+            "{args:?}"
+        );
+    }
+    for args in [&["--version"][..], &["x", "--version", "y"]] {
+        assert_eq!(
+            seen(&p.run(&program, args)),
+            (Some(4), "asked\n".to_string(), String::new()),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn unless_exists_runs_its_steps_only_when_the_path_does_not_exist() {
     let p = Place::new();
     let program = p

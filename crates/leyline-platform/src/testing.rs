@@ -560,6 +560,220 @@ fn ignore_here(_command: &mut std::process::Command, _signal: Signal) -> io::Res
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
+/// Sets `command` up so that [`interrupt`] can reach the program it starts, and nothing
+/// else: call it before the program is started.
+///
+/// On Unix it leaves `command` as it is: the interrupt is a signal sent to one process by
+/// its id. On Windows the interrupt is a console's control event, which is sent to a
+/// process group: the program is started as the first of a new group
+/// (`CREATE_NEW_PROCESS_GROUP`, which replaces any creation flags set on `command` before).
+/// The program and what it starts are in that group; the test and the rest of the console
+/// are not.
+///
+/// Example: `interruptible(&mut command)`, then `let child = command.spawn()?;` and
+/// `interrupt(&child)` is Ctrl-C at a terminal for that program alone.
+pub fn interruptible(command: &mut std::process::Command) {
+    interruptible_here(command);
+}
+
+#[cfg(unix)]
+fn interruptible_here(_command: &mut std::process::Command) {}
+
+#[cfg(windows)]
+fn interruptible_here(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
+}
+
+/// Sends `child` what a terminal sends a program on Ctrl-C, for tests of how a program
+/// ends on an interrupt. `child` must have been started from a command that
+/// [`interruptible`] set up.
+///
+/// On Unix it sends `SIGINT` to the child alone, as [`send_signal`] does, and answers the
+/// system's error when there is no such process. On Windows it sends the console's
+/// Ctrl-Break event (`CTRL_BREAK_EVENT`) to the child's process group: the Ctrl-C event
+/// cannot be sent to one group, and a program started in a new group does not receive it.
+/// A program hears the two alike when it handles every control event, as a handler set
+/// with `SetConsoleCtrlHandler` does (the `ctrlc` crate's does); one without a handler is
+/// ended by either. The child and what it started receive it. It answers an error, and
+/// sends nothing, when the child has ended (its id then names no group, and an event sent
+/// to no group would reach every process of the console), and the system's error when the
+/// event cannot be sent (as when the test has no console).
+///
+/// Example: `interrupt(&child)?`, then `child.wait()` gives how the child ended on it.
+pub fn interrupt(child: &std::process::Child) -> io::Result<()> {
+    interrupt_here(child)
+}
+
+#[cfg(unix)]
+fn interrupt_here(child: &std::process::Child) -> io::Result<()> {
+    send_signal(child.id(), Signal::Interrupt)
+}
+
+#[cfg(windows)]
+fn interrupt_here(child: &std::process::Child) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    // SAFETY: the child's handle is open while `child` lives; a wait of 0 ms only reads
+    // whether the process has ended.
+    if unsafe { WaitForSingleObject(child.as_raw_handle(), 0) } != WAIT_TIMEOUT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the program has ended",
+        ));
+    }
+    // SAFETY: two plain numbers. The id is that of a child that has not ended and has not
+    // been waited for, so it names that child's group and no other.
+    if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Asks `child` to end, as a supervisor or the system does when it shuts down, for tests of
+/// how a program ends on that request.
+///
+/// On Unix it sends `SIGTERM` to the child alone, as [`send_signal`] does, and answers the
+/// system's error when there is no such process. Windows has no way to ask one console
+/// program to end short of killing it: it answers an `Unsupported` error and sends nothing,
+/// and the test says it cannot run.
+///
+/// Example: `terminate(&child)?`, then `child.wait()` gives how the child ended on it.
+pub fn terminate(child: &std::process::Child) -> io::Result<()> {
+    send_signal(child.id(), Signal::Terminate)
+}
+
+/// Sets `command` up so that the program it starts may hold at most `n` files open at
+/// once (its soft limit), and answers whether it could: for tests of a program that must
+/// work under a low limit. The test's own limit is left as it is.
+///
+/// On Unix the child lowers its soft limit on open files (`RLIMIT_NOFILE`) to `n` between
+/// its start and the program's own start, as `ulimit -S -n n` in a shell does; it answers
+/// `true`, and the start fails when `n` is above the hard limit. Windows sets a process no
+/// such limit to lower: it answers `false` and leaves `command` as it was, and the test
+/// says it cannot run.
+///
+/// Example: `limit_open_files(&mut command, 256)` then `command.spawn()` starts the program
+/// as a terminal with the usual limit of 256 would.
+pub fn limit_open_files(command: &mut std::process::Command, n: u64) -> bool {
+    limit_open_files_here(command, n)
+}
+
+#[cfg(unix)]
+fn limit_open_files_here(command: &mut std::process::Command, n: u64) -> bool {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the hook runs in the child between fork and exec, where only functions safe
+    // in a signal handler may be called. It calls `getrlimit` and `setrlimit` alone, plain
+    // system calls that write only the local `limit`; a failure is answered as the
+    // system's error and the start fails.
+    unsafe {
+        command.pre_exec(move || {
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let wanted = libc::rlim_t::try_from(n)
+                .ok()
+                .filter(|wanted| *wanted <= limit.rlim_max)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+            limit.rlim_cur = wanted;
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    true
+}
+
+#[cfg(windows)]
+fn limit_open_files_here(_command: &mut std::process::Command, _n: u64) -> bool {
+    false
+}
+
+/// The machine's load averages as the system's `uptime` prints them, from `load average`
+/// on, for tests that print them beside a time they measure; `None` where the system
+/// keeps no load average. An error when the program cannot be run.
+///
+/// On Unix it runs `uptime` and answers its output from `load average` on (all of it,
+/// trimmed, when that is not in it). Windows keeps no load average: it is `Ok(None)`.
+///
+/// Example: on macOS `load_average()?` is `Some("load averages: 1.52 1.61 1.70")`.
+pub fn load_average() -> io::Result<Option<String>> {
+    load_here()
+}
+
+#[cfg(unix)]
+fn load_here() -> io::Result<Option<String>> {
+    let out = std::process::Command::new("uptime").output()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(Some(match text.find("load average") {
+        Some(at) => text[at..].trim().to_string(),
+        None => text.trim().to_string(),
+    }))
+}
+
+#[cfg(windows)]
+fn load_here() -> io::Result<Option<String>> {
+    Ok(None)
+}
+
+/// The memory the running process `pid` holds, in KiB (its resident size), for tests that
+/// print what a long-running program holds. An error when the system's program cannot be
+/// run or gives no size.
+///
+/// On Unix it asks `ps -o rss= -p <pid>`. On Windows it asks `tasklist` for the process,
+/// and reads its "memory usage" (the working set, in KiB, with the digits grouped as the
+/// system's language groups them).
+///
+/// Example: `resident_kib(std::process::id())?` is a few thousand for a test binary.
+pub fn resident_kib(pid: u32) -> io::Result<u64> {
+    let (program, args) = size_program(pid);
+    let out = std::process::Command::new(program).args(&args).output()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    size_in(&text)
+        .ok_or_else(|| io::Error::other(format!("no size from {program} for {pid}: {text:?}")))
+}
+
+#[cfg(unix)]
+fn size_program(pid: u32) -> (&'static str, Vec<String>) {
+    let args = ["-o", "rss=", "-p"].map(String::from);
+    ("ps", args.into_iter().chain([pid.to_string()]).collect())
+}
+
+#[cfg(windows)]
+fn size_program(pid: u32) -> (&'static str, Vec<String>) {
+    let filter = format!("PID eq {pid}");
+    let args = ["/FI", filter.as_str(), "/NH", "/FO", "CSV"].map(String::from);
+    ("tasklist", args.to_vec())
+}
+
+/// The size in `ps -o rss=`'s output: the number it is.
+#[cfg(unix)]
+fn size_in(output: &str) -> Option<u64> {
+    output.trim().parse().ok()
+}
+
+#[cfg(windows)]
+fn size_in(output: &str) -> Option<u64> {
+    tasklist_size(output)
+}
+
+/// The size in `tasklist /FO CSV /NH`'s line for one process: its last field, such as
+/// `"12,345 K"`, its digits read as one number.
+#[cfg(any(windows, test))]
+fn tasklist_size(output: &str) -> Option<u64> {
+    let line = output.lines().find(|line| line.starts_with('"'))?;
+    let last = line.trim_end().rsplit("\",\"").next()?;
+    let digits: String = last.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 /// The group of each child [`start_in_group`] started and [`stop_group_of`] has not
 /// stopped yet, by the child's id. A child's id is not given to another process while
 /// its `Child` has not been waited for, so two running children never share an entry; an
@@ -1047,5 +1261,177 @@ mod tests {
             let only = |n: &str| (n == *name).then(|| root.join(n).into_os_string());
             assert!(crate::dirs::user_cache_dir(&only).is_some(), "{name}");
         }
+    }
+
+    /// The variable that tells [`a_part_played_for_the_child_tests`] which part it plays.
+    /// Unset, as in an ordinary run of the tests, that test returns at once.
+    const PART: &str = "LEYLINE_PLATFORM_TESTING_PART";
+    /// The helper test's full name, for the harness to run it alone.
+    const HELPER: &str = "testing::tests::a_part_played_for_the_child_tests";
+    /// How long the part `waits` waits, so that a failed test leaves nothing running long.
+    const PART_WAITS: std::time::Duration = std::time::Duration::from_secs(60);
+    /// How long a test waits for a child to end once it was told to: far less than
+    /// [`PART_WAITS`], so that a child that ends by itself is not taken for one that heard.
+    const END_PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
+    /// This test binary, run again to play `part`, with no shell.
+    fn this_binary_playing(part: &str) -> std::process::Command {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([HELPER, "--exact", "--test-threads=1", "--nocapture"])
+            .env(PART, part)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        command
+    }
+
+    /// Not a test of its own: the part a started child plays, by [`PART`]. `waits` waits
+    /// for [`PART_WAITS`]; `opens files` opens this program's own file again and again, as
+    /// many as 100,000 times, and prints `opened N` and a newline with how many it held open
+    /// when the first open failed (or the limit of 100,000).
+    #[test]
+    fn a_part_played_for_the_child_tests() {
+        let Some(part) = std::env::var_os(PART) else {
+            return;
+        };
+        match part.to_str() {
+            Some("waits") => std::thread::sleep(PART_WAITS),
+            Some("opens files") => {
+                let me = std::env::current_exe().unwrap();
+                let mut held = Vec::new();
+                while held.len() < 100_000 {
+                    match fs::File::open(&me) {
+                        Ok(file) => held.push(file),
+                        Err(_) => break,
+                    }
+                }
+                println!("opened {}", held.len());
+            }
+            other => panic!("no such part: {other:?}"),
+        }
+    }
+
+    /// How `child` ended, waited for up to [`END_PATIENCE`]; `None` when it still runs.
+    fn ended_soon(child: &mut std::process::Child) -> Option<std::process::ExitStatus> {
+        let start = std::time::Instant::now();
+        while start.elapsed() < END_PATIENCE {
+            if let Some(status) = child.try_wait().unwrap() {
+                return Some(status);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        None
+    }
+
+    /// A child that is killed and waited for when this is dropped: a failed test leaves
+    /// nothing running.
+    struct Killed(std::process::Child);
+
+    impl Drop for Killed {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn an_interrupt_ends_a_program_made_interruptible() {
+        let mut command = this_binary_playing("waits");
+        interruptible(&mut command);
+        let mut child = Killed(command.spawn().unwrap());
+        interrupt(&child.0).unwrap();
+        let status = ended_soon(&mut child.0);
+        assert!(status.is_some(), "the child did not end on the interrupt");
+        assert!(
+            !status.unwrap().success(),
+            "the child ended as if it had finished"
+        );
+    }
+
+    #[test]
+    fn a_program_asked_to_end_ends_where_the_system_can_ask() {
+        let mut command = this_binary_playing("waits");
+        interruptible(&mut command);
+        let mut child = Killed(command.spawn().unwrap());
+        match terminate(&child.0) {
+            Ok(()) => {
+                let status = ended_soon(&mut child.0).expect("the child did not end");
+                assert!(crate::process::ended_by_signal(status), "{status}");
+            }
+            Err(e) => {
+                assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{e}");
+                cannot_here(
+                    "a_program_asked_to_end_ends_where_the_system_can_ask",
+                    "a program cannot be asked to end short of being killed",
+                );
+                // Nothing was sent: the child still runs.
+                assert_eq!(child.0.try_wait().unwrap(), None);
+            }
+        }
+    }
+
+    /// How many files a child played `opens files` held open, started from `command`.
+    fn files_opened(mut command: std::process::Command) -> usize {
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{}", out.status);
+        let text = String::from_utf8_lossy(&out.stdout);
+        // The harness prints the test's name on the same line, before the count.
+        let after = text
+            .split("opened ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no count in {text:?}"));
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap()
+    }
+
+    #[test]
+    fn the_limit_on_open_files_holds_where_a_process_has_one() {
+        let mut command = this_binary_playing("opens files");
+        if !limit_open_files(&mut command, 64) {
+            cannot_here(
+                "the_limit_on_open_files_holds_where_a_process_has_one",
+                "a process has no limit on open files to lower",
+            );
+            return;
+        }
+        let opened = files_opened(command);
+        assert!(opened > 0 && opened < 64, "{opened} files held open");
+        // The test's own limit is left as it is: a child started without one opens more.
+        let mut unlimited = this_binary_playing("opens files");
+        assert!(limit_open_files(&mut unlimited, 1024));
+        assert!(files_opened(unlimited) > 64);
+    }
+
+    #[test]
+    fn the_load_average_is_said_where_the_system_keeps_one() {
+        match load_average().unwrap() {
+            Some(text) => assert!(!text.is_empty()),
+            None => cannot_here(
+                "the_load_average_is_said_where_the_system_keeps_one",
+                "the system keeps no load average",
+            ),
+        }
+    }
+
+    #[test]
+    fn this_process_holds_some_memory() {
+        let kib = resident_kib(std::process::id()).unwrap();
+        assert!(kib > 0, "{kib}");
+        assert!(resident_kib(u32::MAX - 2).is_err());
+    }
+
+    #[test]
+    fn tasklists_size_is_read_with_its_digits_grouped_any_way() {
+        let line =
+            |size: &str| format!("\"leyline.exe\",\"4242\",\"Console\",\"1\",\"{size}\"\r\n");
+        for size in ["12,345 K", "12.345 K", "12\u{a0}345 K", "12345 K"] {
+            assert_eq!(tasklist_size(&line(size)), Some(12345), "{size}");
+        }
+        // No process: tasklist says so on a line of its own, with no field.
+        assert_eq!(
+            tasklist_size("INFO: No tasks are running which match the specified criteria.\r\n"),
+            None
+        );
     }
 }

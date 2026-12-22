@@ -20,10 +20,12 @@ libc = "0.2"
 # Whether two open handles are one file (volume and file index), for the no-link open.
 same-file = "1"
 # A job object for a started program, which it is put in before it runs: making, filling
-# and ending the job, and letting the program's suspended thread run.
+# and ending the job, and letting the program's suspended thread run. For the tests, the
+# console's control event that interrupts a program.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
