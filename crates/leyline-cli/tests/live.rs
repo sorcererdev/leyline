@@ -1290,23 +1290,19 @@ mod reach {
         h.commit(key);
     }
 
-    /// The package at one commit, `f`'s body edited in the folder. The fake indexer and
-    /// the stand-in that waits are written once, here, with the index under `one` and,
-    /// with `f` as in `A_AGAIN`, under `two`: a stand-in is never written again while
-    /// it may run.
-    fn package() -> History {
+    /// The package at one commit, `f`'s body edited in the folder, and the path of the
+    /// stand-in that waits for `go`, as the testkit wrote it (with the system's extension
+    /// for a program). The fake indexer and the stand-in that waits are written once,
+    /// here, with the index under `one` and, with `f` as in `A_AGAIN`, under `two`: a
+    /// stand-in is never written again while it may run.
+    fn package() -> (History, PathBuf) {
         let mut h = History::new();
         let indexes = [("one", index(A)), ("two", index(A_AGAIN))];
         sorcerer_leyline_testkit::fake_indexer(h.tools(), &indexes);
-        sorcerer_leyline_testkit::waiting_indexer(h.tools(), &indexes);
+        let waiting = sorcerer_leyline_testkit::waiting_indexer(h.tools(), &indexes);
         commit(&mut h, "one", A);
         h.write("a.py", A_EDITED);
-        h
-    }
-
-    /// The stand-in that waits for `go`, written by [`commit`].
-    fn waiting(h: &History) -> PathBuf {
-        h.tools().join("waiting-indexer")
+        (h, waiting)
     }
 
     /// The variables that make `program` the indexer found, with `h`'s helper.
@@ -1381,8 +1377,7 @@ mod reach {
 
     #[test]
     fn the_answer_comes_first_and_the_reach_after() {
-        let h = package();
-        let program = waiting(&h);
+        let (h, program) = package();
         let w = watch_env(&h, &["--deps"], &indexer(&h, &program));
         let state = following_without(&w, 0);
         let (n, served) = w.answer();
@@ -1406,7 +1401,7 @@ mod reach {
 
     #[test]
     fn a_reach_that_cannot_be_had_is_said_and_tried_at_the_next_commit() {
-        let mut h = package();
+        let (mut h, _) = package();
         let failing = h.failing("cannot read the project");
         // What `city --deps` says, on a dependency file of its own, which remembers
         // the failure apart.
@@ -1452,8 +1447,7 @@ mod reach {
 
     #[test]
     fn a_commit_during_a_run_waits_for_it() {
-        let mut h = package();
-        let program = waiting(&h);
+        let (mut h, program) = package();
         let w = watch_env(&h, &["--deps"], &indexer(&h, &program));
         following_without(&w, 0);
         let (n, _) = w.answer();
@@ -1506,8 +1500,7 @@ mod reach {
         test: &str,
         end: fn(Interrupting) -> Option<(i32, String)>,
     ) {
-        let h = package();
-        let program = waiting(&h);
+        let (h, program) = package();
         let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&h, &program)));
         following_without(&w, 0);
         let pid = pid_once_running(&h);
@@ -1536,12 +1529,6 @@ mod reach {
         assert!(!is_running(pid), "the indexer {pid} is still running");
     }
 
-    /// The fake indexer that [`package`] wrote.
-    fn fake(h: &History) -> PathBuf {
-        h.tools()
-            .join(format!("fake-indexer{}", std::env::consts::EXE_SUFFIX))
-    }
-
     /// A stand-in that answers as the fake indexer, except that, run in a tree, it writes
     /// its process id to `TOOLS/pid` and waits until `TOOLS/go` exists, `TOOLS` is gone,
     /// or 1200 asks (about a minute) have passed. Unlike the testkit's stand-in that
@@ -1552,11 +1539,11 @@ mod reach {
         let tools = h.tools();
         StandIn::new(tools, "heedless-indexer")
             .if_argument("--version", |s| {
-                s.run_other(&fake(h));
+                s.run_other(&h.fake_program());
             })
             .write_pid(&tools.join("pid"))
             .wait_for(&tools.join("go"), 1200, false)
-            .run_other(&fake(h))
+            .run_other(&h.fake_program())
             .write()
     }
 
@@ -1566,7 +1553,7 @@ mod reach {
     /// left.
     #[test]
     fn a_test_that_fails_during_a_run_leaves_no_indexer() {
-        let h = package();
+        let (h, _) = package();
         let program = heedless(&h);
         let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&h, &program)));
         following_without(&w, 0);
@@ -1592,7 +1579,7 @@ mod reach {
     /// another interrupt: a console's events are each handled.
     #[test]
     fn a_second_interrupt_at_once_leaves_no_indexer() {
-        let h = package();
+        let (h, _) = package();
         let program = heedless(&h);
         let w = Interrupting::new(watch_env(&h, &["--deps"], &indexer(&h, &program)));
         following_without(&w, 0);
@@ -1626,7 +1613,7 @@ mod reach {
                         .exit(1);
                 });
             })
-            .run_other(&fake(h))
+            .run_other(&h.fake_program())
             .write()
     }
 
@@ -1635,7 +1622,7 @@ mod reach {
     /// the first run and nothing else.
     #[test]
     fn an_interrupt_during_an_answer_with_the_reach_says_no_failure() {
-        let h = package();
+        let (h, _) = package();
         let program = holding(&h);
         let w = watch_env(&h, &["--deps"], &indexer(&h, &program));
         let state = w.settled(0);
@@ -1657,9 +1644,8 @@ mod reach {
     /// export, as `city --json` run then on the same store says.
     #[test]
     fn an_answer_during_a_run_takes_in_nothing_of_the_export() {
-        let h = package();
+        let (h, program) = package();
         let store = h.r.path().join("data").join("s.db");
-        let program = waiting(&h);
         let w = watch_with(h.r.path(), &store, &["--deps"], &indexer(&h, &program));
         following_without(&w, 0);
         let (n, _) = w.answer();
@@ -1685,7 +1671,7 @@ mod reach {
 
     #[test]
     fn the_store_in_the_folder_gives_no_loop() {
-        let h = package();
+        let (h, _) = package();
         let store = h.r.path().join("data").join("s.db");
         let w = watch_with(h.r.path(), &store, &["--deps"], &h.fake_env());
         let state = w.settled(0);
