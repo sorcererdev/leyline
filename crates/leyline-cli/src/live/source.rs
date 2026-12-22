@@ -176,6 +176,30 @@ fn idle(kind: &EventKind) -> bool {
     )
 }
 
+/// Whether `event` says only that the data of folders themselves changed, which the
+/// engine never reads: the event is a modification of no stated kind
+/// (`Modify(ModifyKind::Any)`), and each of its paths is a folder, not a link, that can
+/// still be listed, and is not under `open`, the root while no reading has a walk to
+/// judge by.
+///
+/// A backend that watches a tree may say, besides each change inside a folder, that the
+/// folder itself was modified: its time of last write moved. What changed inside comes as
+/// its own events, which the places judge. Some backends say so with this kind alone, for
+/// a file's change as well; so the path is asked of the file system when the event is
+/// judged: a path that is gone by then, a link, a file, or a folder that can no longer be
+/// listed (its rights changed, and a reading would now fail) is not passed over. Before a
+/// good reading, or after one that failed, nothing is passed over this way: a folder
+/// whose rights were given back must be read again.
+fn only_folders_themselves(event: &Event, open: Option<&Path>) -> bool {
+    matches!(event.kind, EventKind::Modify(ModifyKind::Any))
+        && !event.paths.is_empty()
+        && event.paths.iter().all(|path| {
+            !open.is_some_and(|root| path.starts_with(root))
+                && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+                && std::fs::read_dir(path).is_ok()
+        })
+}
+
 /// How the places are heard.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hearing {
@@ -472,13 +496,16 @@ impl Disk {
 
     /// Whether what was heard may be a change: an error of the watch, an event without
     /// paths, one that says events were lost, or one with a path that a watch of the
-    /// places would hear and that is not the engine's own or a lock of git's.
+    /// places would hear and that is not the engine's own or a lock of git's. An event
+    /// that says only that folders themselves were modified is passed over: what changed
+    /// in them comes as events of its own ([`only_folders_themselves`]).
     fn counts(&self, heard: &notify::Result<Event>) -> bool {
         match heard {
             Err(_) => true,
             // Events were lost: whatever its path, it may stand for a change.
             Ok(event) if event.need_rescan() => true,
             Ok(event) if idle(&event.kind) => false,
+            Ok(event) if only_folders_themselves(event, self.places.open.as_deref()) => false,
             Ok(event) => {
                 event.paths.is_empty()
                     || event
@@ -847,6 +874,150 @@ mod tests {
             .map(|w| w.path)
             .collect();
         assert_eq!(watched, [env.repo.work_dir().unwrap()]);
+    }
+
+    /// An event that says only `path` itself was modified, as Windows' backend says it of a
+    /// folder when something inside it changes, and of a file when its data changes.
+    fn modified_itself(path: &Path) -> notify::Event {
+        notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
+            .add_path(path.to_path_buf())
+    }
+
+    /// A repository with a store's folder, an ignored folder and a file at its root, read
+    /// once through a disk; its root.
+    fn with_folders_at_the_root() -> (TestRepo, tempfile::TempDir, Env, Disk, PathBuf) {
+        let (r, store, env) = repository(&[
+            ("src/a.py", SOURCE),
+            (".gitignore", "build/\n"),
+            ("b.py", SOURCE),
+        ]);
+        r.write("data/s.db", "x");
+        r.write("build/out0.py", SOURCE);
+        let mut disk = disk(&env, Hearing::of_backend());
+        read(&mut disk, &env);
+        let root = env.repo.work_dir().unwrap();
+        (r, store, env, disk, root)
+    }
+
+    /// The sequences Windows' backend gives for staging, for the engine's own store in the
+    /// working folder, and for writes in an ignored folder: the folder itself modified,
+    /// directly in the root. None counts.
+    #[test]
+    fn a_folder_modified_itself_is_passed_over() {
+        let (_r, _store, _env, disk, root) = with_folders_at_the_root();
+        for folder in [".git", "data", "build", "src"] {
+            let event = modified_itself(&root.join(folder));
+            assert!(!disk.counts(&Ok(event)), "{folder}");
+        }
+        // The same with several folders in one event.
+        let both = modified_itself(&root.join(".git")).add_path(root.join("data"));
+        assert!(!disk.counts(&Ok(both)));
+    }
+
+    /// A file modified itself, directly in the root or in a walked folder, still counts;
+    /// so does an event that names a file beside a folder.
+    #[test]
+    fn a_file_modified_itself_counts() {
+        let (_r, _store, _env, disk, root) = with_folders_at_the_root();
+        assert!(disk.counts(&Ok(modified_itself(&root.join("b.py")))));
+        assert!(disk.counts(&Ok(modified_itself(&root.join("src/a.py")))));
+        let mixed = modified_itself(&root.join("data")).add_path(root.join("b.py"));
+        assert!(disk.counts(&Ok(mixed)));
+    }
+
+    /// A folder made, removed or renamed in the root counts, and so does a folder
+    /// modified itself that is gone by the time the event is judged.
+    #[test]
+    fn a_new_or_gone_folder_in_the_root_counts() {
+        use notify::event::{CreateKind, EventKind, ModifyKind, RemoveKind, RenameMode};
+        let (r, _store, _env, disk, root) = with_folders_at_the_root();
+        r.write("fresh/x.py", SOURCE);
+        let fresh = root.join("fresh");
+        for kind in [
+            EventKind::Create(CreateKind::Folder),
+            EventKind::Remove(RemoveKind::Folder),
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+        ] {
+            let event = notify::Event::new(kind).add_path(fresh.clone());
+            assert!(disk.counts(&Ok(event)), "{kind:?}");
+        }
+        assert!(disk.counts(&Ok(modified_itself(&root.join("gone")))));
+    }
+
+    /// What Linux's and macOS's backends give for a folder whose rights or attributes
+    /// changed counts, as it did before.
+    #[test]
+    fn a_folder_s_metadata_changed_counts() {
+        use notify::event::{EventKind, MetadataKind, ModifyKind};
+        let (_r, _store, _env, disk, root) = with_folders_at_the_root();
+        for kind in [
+            MetadataKind::Any,
+            MetadataKind::Permissions,
+            MetadataKind::Ownership,
+            MetadataKind::Extended,
+            MetadataKind::WriteTime,
+            MetadataKind::Other,
+        ] {
+            let event = notify::Event::new(EventKind::Modify(ModifyKind::Metadata(kind)))
+                .add_path(root.join("src"));
+            assert!(disk.counts(&Ok(event)), "{kind:?}");
+        }
+    }
+
+    /// Before the first good reading, everything under the root counts: a folder modified
+    /// itself too.
+    #[test]
+    fn before_a_good_reading_a_folder_modified_itself_counts() {
+        let (r, _store, env) = repository(&[("src/a.py", SOURCE)]);
+        r.write("data/s.db", "x");
+        let disk = disk(&env, Hearing::of_backend());
+        let root = env.repo.work_dir().unwrap();
+        assert!(disk.counts(&Ok(modified_itself(&root.join("data")))));
+    }
+
+    /// A link to a folder, modified itself, counts: the link is not the folder.
+    #[test]
+    fn a_link_to_a_folder_modified_itself_counts() {
+        use sorcerer_leyline_platform::testing;
+        let (_r, _store, _env, disk, root) = with_folders_at_the_root();
+        let link = root.join("linked");
+        if let Err(e) = testing::link_to(&root.join("src"), &link) {
+            testing::not_run(
+                "a_link_to_a_folder_modified_itself_counts",
+                &format!("a symbolic link cannot be made: {e}"),
+            );
+            return;
+        }
+        assert!(disk.counts(&Ok(modified_itself(&link))));
+    }
+
+    /// A folder that can no longer be listed, modified itself, counts: a reading would now
+    /// fail on it.
+    #[test]
+    fn a_folder_that_can_no_longer_be_listed_counts() {
+        use sorcerer_leyline_platform::testing;
+        let test = "a_folder_that_can_no_longer_be_listed_counts";
+        let (_r, _store, _env, disk, root) = with_folders_at_the_root();
+        let build = root.join("build");
+        testing::forbid_listing(&build).unwrap();
+        let listed = std::fs::read_dir(&build).is_ok();
+        let counted = disk.counts(&Ok(modified_itself(&build)));
+        testing::allow_listing(&build).unwrap();
+        if listed {
+            if testing::mode_of(&build).unwrap().is_none() {
+                testing::cannot_here(
+                    test,
+                    "listing rights are in access lists, which forbid_listing does not touch",
+                );
+            } else {
+                testing::not_run(
+                    test,
+                    "the process is the superuser, for whom a mode stops no one",
+                );
+            }
+            return;
+        }
+        assert!(counted, "a folder that cannot be listed was passed over");
     }
 
     /// The places of a working tree at `/w` whose walk entered the root, `src` and
