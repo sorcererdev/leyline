@@ -4,7 +4,6 @@
 
 mod common;
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use common::{History, Out, after_progress, run_in_env};
@@ -81,13 +80,7 @@ fn home() -> PathBuf {
 fn run(h: &History, args: &[&str], code: i32) -> Out {
     let home = home();
     let mut env = h.fake_env();
-    env.extend(testing::user_home_vars(&home));
-    env.extend([
-        ("XDG_CONFIG_HOME", home.join("xdg").into_os_string()),
-        ("GIT_CONFIG_GLOBAL", OsString::from("/dev/null")),
-        ("GIT_CONFIG_SYSTEM", OsString::from("/dev/null")),
-        ("GIT_CONFIG_NOSYSTEM", OsString::from("1")),
-    ]);
+    env.extend(common::no_machine_config(&home));
     run_in_env(&h.store(), &h.r, args, code, &env)
 }
 

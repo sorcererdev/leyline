@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use common::{History, Out, run_in_env};
 use serde_json::{Value, json};
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
-use sorcerer_leyline_platform::testing;
 
 fn python() -> &'static sorcerer_leyline_lang::Language {
     sorcerer_leyline_lang::by_name("python").expect("python is registered")
@@ -81,13 +80,7 @@ fn run_as(h: &History, program: &Path, args: &[&str], code: i32, more: &[(&str, 
         ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
         ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
     ];
-    env.extend(testing::user_home_vars(&home));
-    env.extend([
-        ("XDG_CONFIG_HOME", home.join("xdg").into_os_string()),
-        ("GIT_CONFIG_GLOBAL", OsString::from("/dev/null")),
-        ("GIT_CONFIG_SYSTEM", OsString::from("/dev/null")),
-        ("GIT_CONFIG_NOSYSTEM", OsString::from("1")),
-    ]);
+    env.extend(common::no_machine_config(&home));
     env.extend(more.iter().cloned());
     run_in_env(&h.store(), &h.r, args, code, &env)
 }

@@ -3,7 +3,7 @@ mod common;
 use assert_cmd::Command;
 use serde_json::Value;
 use sorcerer_leyline_platform::{paths, testing};
-use sorcerer_leyline_testkit::{StandIn, TestRepo};
+use sorcerer_leyline_testkit::{StandIn, TestRepo, empty_git_config};
 use std::path::Path;
 
 const SHOP: &str = r#"import os
@@ -424,7 +424,7 @@ fn a_repository_that_cannot_be_opened_names_the_git_error() {
     let init = std::process::Command::new("git")
         .args(["init", "--quiet", "--object-format=sha256"])
         .arg(dir.path())
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", empty_git_config())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();

@@ -8,6 +8,7 @@
 #   cfg_attr(unix, …) cfg_attr(windows, …) cfg_attr(target_os …, …)
 #   std::os::  os::unix / os::windows (as in `use std::{fs, os::unix::…}`)
 #   .canonicalize(  "HOME"  process_group  Command::new("kill"
+#   "/dev/null"   (the Unix null device by name; a test names an empty file instead)
 # Comment lines are skipped.
 #
 # Usage: scripts/check-platform.sh [ROOT]   (ROOT defaults to the repository)
@@ -17,7 +18,8 @@ cd "$root"
 find crates -name '*.rs' -print0 2>/dev/null | sort -z | perl -0 -ne '
   BEGIN {
     $adapter = "crates/leyline-platform/";
-    @plain = ("std::os::", ".canonicalize(", "\"HOME\"", "process_group", "Command::new(\"kill\"");
+    @plain = ("std::os::", ".canonicalize(", "\"HOME\"", "process_group", "Command::new(\"kill\"",
+              "\"/dev/null\"");
     $bad = 0;
   }
   chomp(my $file = $_);

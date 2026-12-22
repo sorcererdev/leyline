@@ -7,13 +7,31 @@ pub use stand_in::{StandIn, copy_stand_in, helper_program};
 
 use std::cell::Cell;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use tempfile::TempDir;
 
 /// 2026-01-01T00:00:00Z in seconds since the epoch: the date of a first commit.
 const START: u64 = 1_767_225_600;
+
+/// An empty file, one for the whole test process, in the system's temporary folder: what
+/// a test names as git's global and system configuration (`GIT_CONFIG_GLOBAL`,
+/// `GIT_CONFIG_SYSTEM`), so that git reads none of the machine's. A file that exists is
+/// the same on every system, where the name of the null device is not.
+pub fn empty_git_config() -> PathBuf {
+    static FILE: OnceLock<PathBuf> = OnceLock::new();
+    FILE.get_or_init(|| {
+        let file = std::env::temp_dir().join(format!(
+            "leyline-tests-empty-git-config-{}",
+            std::process::id()
+        ));
+        std::fs::write(&file, "").unwrap();
+        file
+    })
+    .clone()
+}
 
 /// A throwaway git repository with reproducible commit ids.
 pub struct TestRepo {
@@ -447,8 +465,9 @@ impl TestRepo {
         ] {
             cmd.env_remove(var);
         }
-        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        let git_config = empty_git_config();
+        cmd.env("GIT_CONFIG_GLOBAL", &git_config)
+            .env("GIT_CONFIG_SYSTEM", &git_config)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")

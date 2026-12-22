@@ -11,7 +11,7 @@ use sorcerer_leyline_history::{
 };
 use sorcerer_leyline_platform::testing;
 use sorcerer_leyline_store::{Event, EventKind, LineageId, LineageStore, SqliteStore};
-use sorcerer_leyline_testkit::TestRepo;
+use sorcerer_leyline_testkit::{TestRepo, empty_git_config};
 
 /// Keeps the machine's git configuration and excludes files out of every read.
 fn isolate() {
@@ -25,8 +25,8 @@ fn isolate() {
                 std::env::set_var(name, value);
             }
             std::env::set_var("XDG_CONFIG_HOME", home.join("xdg"));
-            std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
-            std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
+            std::env::set_var("GIT_CONFIG_GLOBAL", empty_git_config());
+            std::env::set_var("GIT_CONFIG_SYSTEM", empty_git_config());
             std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         }
     });

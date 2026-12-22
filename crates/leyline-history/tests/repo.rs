@@ -4,7 +4,7 @@ use sorcerer_leyline_history::{
     Error, ExportLimits, IgnoreSet, MAX_FILE_BYTES, Options, Repo, language_files,
 };
 use sorcerer_leyline_platform::{paths, testing};
-use sorcerer_leyline_testkit::{Made, TestRepo};
+use sorcerer_leyline_testkit::{Made, TestRepo, empty_git_config};
 
 /// Makes `link` a link to `target`. Where this machine cannot make one, says so (and fails
 /// when tools are required) and answers false.
@@ -246,7 +246,7 @@ fn a_repository_gix_cannot_open_is_a_git_error_not_a_missing_repository() {
     let out = std::process::Command::new("git")
         .args(["init", "--quiet", "--object-format=sha256"])
         .arg(dir.path())
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", empty_git_config())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();

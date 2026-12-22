@@ -76,8 +76,8 @@ impl World {
             .env("LEYLINE_HOME", self.dir.path().join("home"))
             .envs(testing::user_home_vars(&home))
             .env("XDG_CONFIG_HOME", home.join("xdg"))
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", common::empty_git_config())
+            .env("GIT_CONFIG_SYSTEM", common::empty_git_config())
             .env("GIT_CONFIG_NOSYSTEM", "1");
         for (name, value) in env {
             cmd.env(name, value);
