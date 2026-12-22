@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 use sorcerer_leyline_lang::{Hash, Language, analyze};
+use sorcerer_leyline_platform::testing;
 
 use common::corpora::{
     HTTPX_COMMIT, MONTJOIE_COMMIT, OLIFANT_COMMIT, blessing, corpus, corpus_home,
@@ -1654,17 +1655,69 @@ fn fresh_facts_are_well_formed() {
 fn assert_the_committed_copies_are_the_frozen_ones() {
     if std::env::var_os("LEYLINE_HELDOUT_DIR").is_none() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus-expected");
-        let out = Command::new("shasum")
-            .args(["-a", "256", "-c", "heldout.sha256"])
-            .current_dir(&dir)
-            .output()
-            .expect("shasum runs");
+        let sums = std::fs::read_to_string(dir.join("heldout.sha256"))
+            .unwrap_or_else(|e| panic!("heldout.sha256 cannot be read: {e}"));
+        let failures = files_not_as_summed(&dir, &sums);
         assert!(
-            out.status.success(),
+            failures.is_empty(),
             "held-out fact files differ from heldout.sha256: {}",
-            String::from_utf8_lossy(&out.stdout)
+            failures.join("\n")
         );
     }
+}
+
+/// What a check of `sums` (lines of a SHA-256, two blanks and the bare name of a file in
+/// `dir`) refuses, one line each: `<name>: FAILED` for a file whose hash differs,
+/// `<name>: FAILED open or read` for one that is missing or cannot be hashed. A line in
+/// no such form, and sums with no line at all, are refused too: they must not pass as
+/// nothing to check.
+fn files_not_as_summed(dir: &Path, sums: &str) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut listed = 0;
+    for (n, line) in sums.lines().enumerate() {
+        let Some((hash, name)) = line.split_once("  ").filter(|(hash, name)| {
+            hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) && !name.is_empty()
+        }) else {
+            failures.push(format!(
+                "line {}: not a line of a hash and a file name",
+                n + 1
+            ));
+            continue;
+        };
+        listed += 1;
+        match testing::sha256_of(&dir.join(name)) {
+            Ok(actual) if actual == hash.to_ascii_lowercase() => {}
+            Ok(_) => failures.push(format!("{name}: FAILED")),
+            Err(_) => failures.push(format!("{name}: FAILED open or read")),
+        }
+    }
+    if listed == 0 {
+        failures.push("no hash is listed".to_string());
+    }
+    failures
+}
+
+#[test]
+fn a_file_not_as_summed_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.toml"), b"hello\n").unwrap();
+    std::fs::write(dir.path().join("b.toml"), b"").unwrap();
+    let hello = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let good = format!("{hello}  a.toml\n{empty}  b.toml\n");
+    assert_eq!(files_not_as_summed(dir.path(), &good), Vec::<String>::new());
+    // A file that differs, and one that is missing.
+    let bad = format!("{empty}  a.toml\n{empty}  b.toml\n{empty}  c.toml\n");
+    assert_eq!(
+        files_not_as_summed(dir.path(), &bad),
+        ["a.toml: FAILED", "c.toml: FAILED open or read"]
+    );
+    // Nothing to check, or a line in no known form, is refused.
+    assert_eq!(files_not_as_summed(dir.path(), ""), ["no hash is listed"]);
+    assert_eq!(
+        files_not_as_summed(dir.path(), &format!("{hello}  a.toml\nnot a sum\n")),
+        ["line 2: not a line of a hash and a file name"]
+    );
 }
 
 // The definitions at a revision, or `None`.

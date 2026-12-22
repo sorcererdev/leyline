@@ -963,7 +963,7 @@ fn the_time_and_the_size_on_the_largest_corpus_at_hand() {
         .arg("-C")
         .arg(&repo)
         .args(["tag", "--list", a, b])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", common::empty_git_config())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("run git");

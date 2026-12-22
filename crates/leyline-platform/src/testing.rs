@@ -616,11 +616,133 @@ pub fn stop_group_of(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// The SHA-256 of the file at `path`, as 64 lowercase hex digits, from the hashing program
+/// the system itself has, for tests that check a file against a list of sums in the form
+/// `shasum -a 256` writes.
+///
+/// On Unix it runs `shasum -a 256 <path>` and takes the first field of its output. On
+/// Windows it runs `certutil -hashfile <path> SHA256` and takes the line that, with its
+/// blanks removed, is 64 hex digits (some versions put a blank between bytes). A program
+/// that cannot be started, a failing status, or output with no such hash is an error
+/// that names the program and what it printed: a wrong or empty hash is never answered.
+///
+/// Example: for a file holding `hello` and a line feed it is
+/// `5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03`.
+pub fn sha256_of(path: &Path) -> io::Result<String> {
+    let (program, args) = hashing_program(path);
+    let out = std::process::Command::new(program)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| io::Error::new(e.kind(), format!("{program} cannot be started: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let found = if out.status.success() {
+        hash_in(&stdout)
+    } else {
+        None
+    };
+    found.ok_or_else(|| {
+        io::Error::other(format!(
+            "{program} on {} ({}) gave no SHA-256: {}{}",
+            path.display(),
+            out.status,
+            stdout.trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    })
+}
+
+#[cfg(unix)]
+fn hashing_program(path: &Path) -> (&'static str, Vec<OsString>) {
+    let args = vec!["-a".into(), "256".into(), path.as_os_str().to_owned()];
+    ("shasum", args)
+}
+
+#[cfg(windows)]
+fn hashing_program(path: &Path) -> (&'static str, Vec<OsString>) {
+    let args = vec![
+        "-hashfile".into(),
+        path.as_os_str().to_owned(),
+        "SHA256".into(),
+    ];
+    ("certutil", args)
+}
+
+/// The hash in `shasum`'s output: its first field, which starts with `\` when the file's
+/// name had to be escaped.
+#[cfg(unix)]
+fn hash_in(output: &str) -> Option<String> {
+    let first = output.split_whitespace().next()?;
+    sixty_four_hex(first.strip_prefix('\\').unwrap_or(first))
+}
+
+#[cfg(windows)]
+fn hash_in(output: &str) -> Option<String> {
+    certutil_hash(output)
+}
+
+/// The hash in `certutil -hashfile`'s output: the line that, with its blanks removed, is
+/// 64 hex digits. Its other lines name the file and say the command completed.
+#[cfg(any(windows, test))]
+fn certutil_hash(output: &str) -> Option<String> {
+    output.lines().find_map(sixty_four_hex)
+}
+
+/// `text` with its blanks removed and its letters made lowercase, when that is 64 hex
+/// digits.
+fn sixty_four_hex(text: &str) -> Option<String> {
+    let hex: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(hex)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    const HELLO_SHA256: &str = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
+    const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    #[test]
+    fn a_files_sha256_is_the_systems_programs_answer() {
+        let dir = TempDir::new().unwrap();
+        let hello = dir.path().join("hello");
+        fs::write(&hello, b"hello\n").unwrap();
+        assert_eq!(sha256_of(&hello).unwrap(), HELLO_SHA256);
+        let empty = dir.path().join("empty");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(sha256_of(&empty).unwrap(), EMPTY_SHA256);
+        assert!(sha256_of(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn certutils_hash_is_read_with_or_without_blanks_between_bytes() {
+        let plain = format!(
+            "SHA256 hash of C:\\t\\hello:\r\n{}\r\nCertUtil: -hashfile command completed successfully.\r\n",
+            HELLO_SHA256.to_uppercase()
+        );
+        assert_eq!(certutil_hash(&plain).as_deref(), Some(HELLO_SHA256));
+        let spaced: Vec<String> = HELLO_SHA256
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| String::from_utf8(pair.to_vec()).unwrap())
+            .collect();
+        let spaced = format!(
+            "SHA256 hash of file C:\\t\\hello:\r\n{}\r\nCertUtil: -hashfile command completed successfully.\r\n",
+            spaced.join(" ")
+        );
+        assert_eq!(certutil_hash(&spaced).as_deref(), Some(HELLO_SHA256));
+        // No line of 64 hex digits: no hash, never a wrong one.
+        let failed =
+            "CertUtil: -hashfile command FAILED: 0x80070002 (WIN32: 2 ERROR_FILE_NOT_FOUND)\r\n";
+        assert_eq!(certutil_hash(failed), None);
+        assert_eq!(certutil_hash(""), None);
+    }
 
     #[test]
     fn npms_front_is_put_in_the_folder_and_leads_to_the_target() {

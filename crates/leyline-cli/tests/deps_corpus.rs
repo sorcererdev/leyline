@@ -554,8 +554,8 @@ fn parse_facts(text: &str) -> Vec<Fact> {
         .fact
 }
 
-/// Checks that the file at `path` has the SHA-256 that `sums` (`shasum -a 256` lines of
-/// bare file names) lists for `name`.
+/// Checks that the file at `path` has the SHA-256 that `sums` (lines of a hash, two
+/// blanks and a bare file name) lists for `name`.
 fn check_hash(path: &Path, name: &str, sums: &str) {
     let listed = sums
         .lines()
@@ -564,14 +564,8 @@ fn check_hash(path: &Path, name: &str, sums: &str) {
             (file.trim() == name).then(|| hash.trim().to_string())
         })
         .unwrap_or_else(|| panic!("no hash is listed for {name}"));
-    let out = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(path)
-        .output()
-        .expect("shasum runs");
-    assert!(out.status.success(), "shasum failed on {}", path.display());
-    let text = String::from_utf8(out.stdout).unwrap();
-    let actual = text.split_whitespace().next().unwrap_or_default();
+    let actual =
+        testing::sha256_of(path).unwrap_or_else(|e| panic!("cannot hash {}: {e}", path.display()));
     assert_eq!(
         actual,
         listed,
