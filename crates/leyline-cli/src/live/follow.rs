@@ -49,7 +49,11 @@ pub(crate) fn follow(
         // after the quiet time, and is no error unless it still refuses then.
         if made.as_ref().is_err_and(|unmade| unmade.held) && !bell.is_stopped() {
             std::thread::sleep(QUIET);
-            made = attempt(cli, asked, &with_reach, source, last.as_ref());
+            // A stop heard during the wait ends it here, with no second reading: the
+            // failure is then not said (below), as for any failure while stopping.
+            if !bell.is_stopped() {
+                made = attempt(cli, asked, &with_reach, source, last.as_ref());
+            }
         }
         match made {
             Ok(Some(answer)) => {
