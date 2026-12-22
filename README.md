@@ -20,7 +20,8 @@ Build:
 cargo build --release    # the binary is target/release/leyline
 ```
 
-It builds and runs on Linux, macOS and Windows.
+It builds and runs on Linux, macOS and Windows; on Windows, all but the dependency half
+for Python, which waits on its indexer (see below).
 
 **Checks.** CI's `check` job runs these on Linux, macOS and Windows:
 
@@ -75,6 +76,15 @@ variable to set (`Install node or set LEYLINE_NODE.`), and for a variable that n
 something that cannot be run, to correct or unset it (`Correct or unset
 LEYLINE_NODE.`). On Windows, `npm` and the indexer are the command files npm makes
 (`npm.cmd`, `scip-python.cmd`), and they are run as Windows runs them.
+
+On Windows the dependency half for Python does not work today: the pinned indexer,
+scip-python 0.6.8, dies as it starts there, in its own code (it makes a regular
+expression of the path separator, which is a lone backslash on Windows; see
+[sourcegraph/scip-python issue 210](https://github.com/sourcegraph/scip-python/issues/210)).
+`leyline setup` installs it, finds that it cannot run, says `leyline: scip-python could
+not be installed: scip-python failed: ...` and exits 1, leaving nothing in the user's
+folder. The commands that need the half then fail as they do wherever the indexer is not
+installed, and `doctor` says it is not installed. Everything else works on Windows.
 
 The indexer is found in this order: the path its variable gives (for Python,
 `LEYLINE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first

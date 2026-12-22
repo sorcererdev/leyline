@@ -171,16 +171,23 @@ jobs:
       # this repository), no lineage on two definitions, none lost without a `deleted`;
       # and the release-to-release diffs of those two, each address in one list.
       - run: cargo test --release -p sorcerer-leyline-history --test history_corpora --test diff_corpora -- --ignored --nocapture
-  # The dependency half on httpx with the real indexer on macOS and Windows, installed by
-  # `leyline setup` itself: the only place `setup` runs for real.
+  # The dependency half with the real indexer on macOS and Windows, installed by `leyline
+  # setup` itself: the only place `setup` runs for real.
+  #
+  # On macOS: setup, doctor, and the dependency half on httpx with the real indexer.
+  # On Windows the pinned indexer (scip-python 0.6.8) dies as it starts, in its own code:
+  # it makes a regular expression of the path separator, a lone backslash there
+  # (sourcegraph/scip-python issue 210, open, its fixes unmerged). So on Windows this job
+  # proves what the indexer lets it: setup installs it, finds that it cannot run, says so
+  # and exits 1, and leaves nothing in the user's folder; doctor then names no setup copy.
   deps-real:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # A first guess, not a measurement: set after the first run, at three times what it took.
-    timeout-minutes: 120
+    # Three times the 18 minutes the job took on macOS, its longer run.
+    timeout-minutes: 54
     defaults:
       run:
         shell: bash
@@ -188,14 +195,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - run: pipx install ruff==0.15.4
+      - if: runner.os == 'macOS'
+        run: pipx install ruff==0.15.4
       # Only httpx: the one corpus the tests of this job read. The key names the system, as
       # a clone made on one system is not carried to another.
-      - uses: actions/cache@v4
+      - if: runner.os == 'macOS'
+        uses: actions/cache@v4
         with:
           path: target/corpora
           key: corpora-${{ runner.os }}-httpx-26d48e0634e6ee9cdc0533996db289ce4b430177
-      - run: scripts/fetch-corpora.sh httpx
+      - if: runner.os == 'macOS'
+        run: scripts/fetch-corpora.sh httpx
       # The crates, fetched before the gated build, so that no line of the network (such as
       # cargo's "warning: spurious network error") is in that build's output.
       - run: cargo fetch
@@ -221,27 +231,24 @@ jobs:
           echo "LEYLINE_BIN=$bin" >> "$GITHUB_ENV"
       # Installs the pinned indexer into the user's folder, with npm and node as the
       # runner has them. It exits 1 unless every indexer ended installed.
-      - run: '"$LEYLINE_BIN" setup'
+      - if: runner.os == 'macOS'
+        run: '"$LEYLINE_BIN" setup'
       # Asks `doctor` what it finds, with no variable naming the indexer, and prints its
       # whole answer. `doctor` exits 0 whatever it finds, so the step fails here unless
       # the indexer was found as setup's copy, is installed, and names a file. Its path,
-      # as the engine gives it, is handed to the test step. (jq may end its line with CR
-      # on Windows; `tr` takes it off. `cygpath` gives bash's form of the path for `test`
-      # alone: the path handed on is the engine's.)
+      # as the engine gives it, is handed to the test step.
       - id: doctor
+        if: runner.os == 'macOS'
         name: leyline doctor
         run: |
           "$LEYLINE_BIN" doctor
           "$LEYLINE_BIN" doctor --json > target/doctor.json
           cat target/doctor.json
-          jq --version
           program=$(jq -er '.languages[]
             | select(.language == "python")
             | select(.found_by == "setup" and .reason == null and .setup.installed == true)
-            | .found' target/doctor.json | tr -d '\r')
-          file=$program
-          if [ "$RUNNER_OS" = Windows ]; then file=$(cygpath -u "$program"); fi
-          test -f "$file"
+            | .found' target/doctor.json)
+          test -f "$program"
           echo "setup's copy: $program"
           echo "program=$program" >> "$GITHUB_OUTPUT"
       # The dependency half on httpx with the real indexer, as in `corpus`. The brief says
@@ -250,7 +257,57 @@ jobs:
       # is never found. So the copy setup made is handed to them by the path `doctor`
       # reported above. The fact files and the second project are read only when their
       # variables are set, never here.
-      - run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
+      - if: runner.os == 'macOS'
+        run: cargo test --release -p sorcerer-leyline --test deps_corpus -- --ignored --nocapture
         env:
           LEYLINE_REQUIRE_TOOLS: "1"
           LEYLINE_SCIP_PYTHON: ${{ steps.doctor.outputs.program }}
+      # On Windows: setup must fail as the pinned indexer does there (see the job's
+      # comment), say so, and leave nothing. Its whole output is printed. If it succeeds,
+      # the indexer now starts on Windows, and this job should run the tests as on macOS.
+      - name: leyline setup (Windows, the indexer cannot start)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p target
+          code=0
+          "$LEYLINE_BIN" setup > target/setup-output.txt 2>&1 || code=$?
+          cat target/setup-output.txt
+          echo "setup exited $code"
+          if [ "$code" -eq 0 ]; then
+            echo "setup succeeded: the pinned indexer now starts on Windows; run the" \
+              "dependency half's tests here as on macOS" >&2
+            exit 1
+          fi
+          if [ "$code" -ne 1 ]; then
+            echo "setup exited $code, where a failed install exits 1" >&2
+            exit 1
+          fi
+          # The stable part of the line: the reason after it is the indexer's last line.
+          said='leyline: scip-python could not be installed: scip-python failed: '
+          tr -d '\r' < target/setup-output.txt > target/setup-output-lf.txt
+          if ! grep -qF "$said" target/setup-output-lf.txt; then
+            echo "setup did not say: $said..." >&2
+            exit 1
+          fi
+          home=$(cygpath -u "$LOCALAPPDATA")/leyline
+          echo "the user's folder, after setup:"
+          left=
+          if [ -e "$home" ]; then
+            find "$home"
+            left=$(find "$home" -mindepth 1 \( -type f -o -path "$home/indexers/*/*" \))
+          fi
+          if [ -n "$left" ]; then
+            echo "setup left this in the user's folder:" >&2
+            echo "$left" >&2
+            exit 1
+          fi
+      # On Windows: doctor's whole answer, which must name no setup copy.
+      - name: leyline doctor (Windows, no setup copy)
+        if: runner.os == 'Windows'
+        run: |
+          "$LEYLINE_BIN" doctor
+          "$LEYLINE_BIN" doctor --json > target/doctor.json
+          cat target/doctor.json
+          jq -e '.languages[]
+            | select(.language == "python")
+            | .found_by != "setup" and .setup.installed == false' target/doctor.json
