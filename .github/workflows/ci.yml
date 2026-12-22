@@ -107,6 +107,9 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/scip" @sourcegraph/scip-python@0.6.8
           echo "LEYLINE_SCIP_PYTHON=$RUNNER_TEMP/scip/node_modules/.bin/scip-python" >> "$GITHUB_ENV"
+      # The crates, fetched before the gated build, so that no line of the network (such as
+      # cargo's "warning: spurious network error") is in that build's output.
+      - run: cargo fetch
       # The release build of every target, a gate: the step fails when the build fails
       # (the shell's `-o pipefail` keeps cargo's status through `tee`) and when its output
       # holds a warning. Its flags are those of the steps after it, which reuse the build.
@@ -193,6 +196,9 @@ jobs:
           path: target/corpora
           key: corpora-${{ runner.os }}-httpx-26d48e0634e6ee9cdc0533996db289ce4b430177
       - run: scripts/fetch-corpora.sh httpx
+      # The crates, fetched before the gated build, so that no line of the network (such as
+      # cargo's "warning: spurious network error") is in that build's output.
+      - run: cargo fetch
       # The release build of every target, a gate: the step fails when the build fails
       # (the shell's `-o pipefail` keeps cargo's status through `tee`) and when its output
       # holds a warning. Its flags are those of the steps after it, which reuse the build.
