@@ -565,7 +565,8 @@ do.
 - `a_path_that_is_not_utf8_is_counted` (history, `tests/folder.rs`): Windows and macOS;
   the file system keeps no file name that is not UTF-8.
 - `a_non_utf8_path_is_skipped_and_counted` (history, `tests/index_tree.rs`): Windows (a
-  path must be UTF-8); macOS if git refuses the path.
+  path must be UTF-8); macOS only if git refuses the path, which the git of the
+  development machine does not (Task 14's run: the test ran there in full).
 - `a_temporary_file_takes_the_files_mode_and_never_an_existing_name` (CLI,
   `rename/write.rs`): Windows; files have no mode, so the mode taken is not checked. The
   rest runs.
@@ -638,7 +639,8 @@ do.
 - `an_export_names_a_file_this_system_cannot_hold` (history, `tests/repo.rs`): the half
   with a name of a line break, Linux and macOS, where the file system holds that name;
   the half with a name that is not UTF-8, Linux and macOS, where such a name is a path.
-  The half with a name too long for the file system (1,003 bytes) runs on every system.
+  The half with a name too long for the file system (1,003 bytes) runs on every system
+  (it would say it did not run only on a file system that holds such a name).
 - `a_file_keeps_its_mode` (CLI, `tests/rename.rs`): Windows; files have no mode, so the
   modes the rename keeps are not checked. The rename and the bytes it writes are checked
   on every system.
@@ -665,3 +667,17 @@ do.
   Windows; a process has no limit on open files to lower.
 - `the_load_average_is_said_where_the_system_keeps_one` (platform, `testing.rs`): Windows;
   the system keeps no load average.
+
+Calls of `cannot_here` that return early on none of the three systems (checked in Task
+14, so that every call in the workspace is accounted for here):
+
+- `a_program_cannot_write_to_the_unwritable_stdout` (platform, `testing.rs`) and
+  `a_stdout_that_cannot_be_written_is_an_error` (CLI, `tests/cli.rs`): they return where
+  `unwritable_stdout` answers `None`, which it does on none of the three.
+- `an_interrupt_during_a_run_leaves_nothing` (CLI, `tests/live.rs`) shares its helper
+  with `sigterm_during_a_run_leaves_nothing`; the interrupt is sent on every system, so
+  it never returns early.
+- `cannot_here_only_prints` (platform, `testing.rs`) is the test of `cannot_here`
+  itself: it prints `a_test: not run on this system: files have no mode here` on every
+  system and returns nothing early. That line is in every run's list of tests that
+  returned early, and stands for no test.
