@@ -2026,7 +2026,12 @@ On the first interrupt (`SIGINT`), and likewise on `SIGTERM` or `SIGHUP` (a term
 closed), the command stops a run of the indexer, if one runs, lets the answer being made
 finish, and ends with exit code 0, nothing more written on stdout. A second of these
 signals ends it at once with exit code 130, and so does the first when the command is
-already ending on its own. A hangup ends it also when it was started under `nohup`.
+already ending on its own. A hangup ends it also when it was started under `nohup`. On
+Windows the same holds for the console's Ctrl-C and Ctrl-Break, which are its
+interrupt; Windows has no `SIGTERM`, `SIGHUP` or `nohup`. A console that is closed, a
+user who logs off and a system that shuts down are heard as an interrupt too, but
+Windows itself ends the program as soon as it has been told, so the answer being made
+may not finish.
 
 ## `leyline rename TARGET NEW [--dry-run] --json`
 
@@ -2502,3 +2507,10 @@ Every command takes these, before or after its name:
 - 3: `rename` wrote the files, or with `--dry-run` would have, and one of its three
   lists of what was not updated (`not_settled`, `mentions`, `files_not_read`) is not
   empty. The answer is written on stdout as for 0.
+
+A command other than `city --watch` (above) that is asked to stop from outside, by an
+interrupt (Ctrl-C), `SIGTERM`, `SIGHUP` or `SIGQUIT`, first stops the indexer or installer
+it runs with all that started, waiting 5 seconds at most, then ends by that same signal,
+writing nothing more: a shell reads 130, 143, 129 or 131. A signal it was started with
+ignored (as under `nohup`) stays ignored. On Windows, Ctrl-C or Ctrl-Break does the
+same, and the command exits with code 130.

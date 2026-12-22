@@ -82,9 +82,15 @@ scip-python 0.6.8, dies as it starts there, in its own code (it makes a regular
 expression of the path separator, which is a lone backslash on Windows; see
 [sourcegraph/scip-python issue 210](https://github.com/sourcegraph/scip-python/issues/210)).
 `leyline setup` installs it, finds that it cannot run, says `leyline: scip-python could
-not be installed: scip-python failed: ...` and exits 1, leaving nothing in the user's
+not be installed: scip-python failed: ...` and exits 1, leaving no copy in the user's
 folder. The commands that need the half then fail as they do wherever the indexer is not
-installed, and `doctor` says it is not installed. Everything else works on Windows.
+installed, and `doctor` says it is not installed. What the runs on Windows prove is this:
+the whole test suite passes there, with a stand-in in the indexer's place, and `setup`
+installs the indexer and reports its failure; no real indexer has run there. When one
+does, through `LEYLINE_SCIP_PYTHON`, a tree with a file name Windows would change (one
+ending in a dot or a space, one holding `:`, a device name such as `con`) is refused
+with a message that names the file, and whether node would run a program the tree
+holds under the name `python` is not proven.
 
 The indexer is found in this order: the path its variable gives (for Python,
 `LEYLINE_SCIP_PYTHON`), the explicit override; the copy `setup` installed; the first

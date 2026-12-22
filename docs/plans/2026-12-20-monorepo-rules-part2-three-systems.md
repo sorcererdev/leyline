@@ -648,8 +648,16 @@ do.
   modes the rename keeps are not checked. The rename and the bytes it writes are checked
   on every system.
 - `a_planted_interpreter_is_not_run` (CLI, `tests/deps_corpus.rs`, ignored): Windows;
-  files have no mode, so a planted script cannot be made a program. It asks `mode_of`
-  after planting and returns before the commit.
+  it plants shell scripts named `python3` and `python` and makes them programs by their
+  mode, which files do not have there: it asks `mode_of` after planting and returns
+  before the commit. That reason is narrower than the property: on Windows a planted
+  `python.exe` or `python.cmd` is a program by its name alone, and this test plants
+  neither. What `cmd.exe` does with a bare name in the tree is covered on every system
+  by `a_program_the_tree_holds_is_never_run_for_a_helper`; what a real indexer's node
+  does there is not proven (node may look in the current folder for a bare name, and
+  whether it reads `NoDefaultCurrentDirectoryInExePath` cannot be checked here). It
+  cannot be run today: the pinned indexer does not start on Windows, and `deps-real`
+  runs this file on macOS only. An unproven security property on Windows.
 - `many_directories_are_followed_with_few_open_files` (CLI, `tests/live.rs`): Windows; a
   process has no limit on open files to lower. It asks `limit_open_files` (through
   `watch_with_open_files`) and says so through `cannot_here`.
