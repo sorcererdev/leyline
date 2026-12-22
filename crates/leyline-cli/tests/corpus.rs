@@ -1,6 +1,8 @@
 //! Real corpora: Olifant (Haskell), httpx (Python) and this repository's own history
-//! (Rust), pinned by `scripts/fetch-corpora.sh`. Every test is ignored: they need the
-//! clones and, for some of them, `ruff`, `ormolu` and `rustfmt`.
+//! (Rust), pinned by `scripts/fetch-corpora.sh`. Every test that reads a corpus is
+//! ignored: they need the clones and, for some of them, `ruff`, `ormolu` and `rustfmt`.
+//! The tests of this file's own helpers, which need none of that, run with the rest of
+//! the suite.
 //!
 //! Run: `scripts/fetch-corpora.sh && cargo test --release -p sorcerer-leyline --test corpus -- --ignored --nocapture`
 

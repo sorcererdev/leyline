@@ -411,7 +411,12 @@ fn windows_keeps_name(name: &str) -> bool {
 /// code; `at.cmd` is answered. A program that looks for the helper's bare name with the
 /// extensions of `PATHEXT`, as `cmd.exe` and [`program_on`] do, finds it there. The file
 /// is read by `cmd.exe` in the console's code page, so a `target` whose path is not ASCII
-/// is refused with an error of kind `InvalidInput` that says so.
+/// is refused with an error of kind `InvalidInput` that says so. Known limits of the
+/// command file: under a `cmd.exe` with delayed expansion turned on, an `!` in the
+/// helper's path is read as the start of a variable; when the tree the helper is run in
+/// is on a network path (`\\server\share`), `cmd.exe` cannot take it as its current folder
+/// and runs in the Windows folder instead; and when the write fails part way, the part
+/// written is left at `at.cmd`.
 ///
 /// Example: `link_helper(Path::new("/usr/bin/node"), &bin.join("node"))` is
 /// `Ok(bin/node)` on Unix; `link_helper(Path::new(r"C:\node\node.exe"), &bin.join("node"))`

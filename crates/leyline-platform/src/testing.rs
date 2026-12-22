@@ -600,8 +600,10 @@ fn ignore_here(_command: &mut std::process::Command, _signal: Signal) -> io::Res
 /// its id. On Windows the interrupt is a console's control event, which is sent to a
 /// process group: the program is started as the first of a new group
 /// (`CREATE_NEW_PROCESS_GROUP`, which replaces any creation flags set on `command` before).
-/// The program and what it starts are in that group; the test and the rest of the console
-/// are not.
+/// Ctrl-C is turned off in a new group, so the program hears Ctrl-Break alone. What the
+/// program starts plainly is in that group too; what it starts through
+/// [`crate::process::start`] leads a console group of its own and is not. The test and the
+/// rest of the console are not in it.
 ///
 /// Example: `interruptible(&mut command)`, then `let child = command.spawn()?;` and
 /// `interrupt(&child)` is Ctrl-C at a terminal for that program alone.
@@ -628,7 +630,8 @@ fn interruptible_here(command: &mut std::process::Command) {
 /// cannot be sent to one group, and a program started in a new group does not receive it.
 /// A program hears the two alike when it handles every control event, as a handler set
 /// with `SetConsoleCtrlHandler` does (the `ctrlc` crate's does); one without a handler is
-/// ended by either. The child and what it started receive it. It answers an error, and
+/// ended by either. The child receives it, and what it started plainly; what it started
+/// through [`crate::process::start`] leads a group of its own and does not. It answers an error, and
 /// sends nothing, when the child has ended (its id then names no group, and an event sent
 /// to no group would reach every process of the console), and the system's error when the
 /// event cannot be sent (as when the test has no console).
@@ -827,7 +830,9 @@ fn groups()
 ///
 /// On Unix the child leads a new process group. On Windows it is started suspended, put
 /// in a new job object, then let go, so nothing it starts escapes the job; the job is
-/// kept here, by the child's id, until [`stop_group_of`].
+/// kept here, by the child's id, until [`stop_group_of`]. It also leads a new console
+/// process group, with Ctrl-C turned off for it and what it starts: a Ctrl-C typed at the
+/// console, or a Ctrl-Break sent to the test's own group, does not reach it.
 ///
 /// Example: `let mut child = start_in_group(Command::new("pytest").arg("-x"))?;`, then
 /// `stop_group_of(&mut child)` ends `pytest` and every server it started.

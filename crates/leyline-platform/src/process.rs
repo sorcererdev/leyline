@@ -92,7 +92,8 @@ impl Running {
     ///
     /// On Unix its process group is sent `SIGKILL`; once the program has been waited for,
     /// its group id may belong to another program, so nothing is sent. On Windows its job
-    /// is ended, which ends every process in it.
+    /// is ended, which ends every process in it, and it waits until the job holds no
+    /// process, 5 seconds at most.
     ///
     /// Example: `running.stop()` and then `running.try_wait()` is `Ok(Some(_))`.
     pub fn stop(&mut self) {
@@ -109,8 +110,10 @@ impl Running {
     /// Once the program has been waited for (by [`Running::try_wait`] or a stop), nothing is
     /// sent: when no process of the group is left, its id may since name another program's
     /// group. On Windows its job is ended, also after the program has been waited for: the
-    /// job is this `Running`'s own, so it can never name another's processes. When the job
-    /// cannot be ended, the program alone is killed, so that the wait cannot hang.
+    /// job is this `Running`'s own, so it can never name another's processes; then it waits
+    /// until the job holds no process, 5 seconds at most, as the system ends them after it
+    /// is asked. When the job cannot be ended, the program alone is killed, so that the
+    /// wait cannot hang.
     ///
     /// Example: after `running.stop_group()`, neither the program nor a child it started is
     /// running.

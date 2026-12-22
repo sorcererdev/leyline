@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 /// The absolute path with every link and `..` resolved, as the system's own tools write it.
 ///
 /// On Unix this is the standard `canonicalize`. On Windows the standard one answers
-/// `\\?\C:\Users\x`, which most programs do not accept; this answers `C:\Users\x`.
+/// `\\?\C:\Users\x`, which most programs do not accept; this answers `C:\Users\x`,
+/// unless the path cannot be written without that prefix: one longer than 260
+/// characters, one with a part that is a reserved name such as `con` or that ends in a dot
+/// or a space, or one on a network share. Those keep the prefix, as the `dunce` crate it
+/// uses keeps it.
 ///
 /// Example: in a directory reached through the link `/tmp`, `canonical(Path::new("/tmp/x"))`
 /// on macOS is `/private/tmp/x`.
