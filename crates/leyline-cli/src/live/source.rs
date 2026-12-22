@@ -49,6 +49,16 @@ pub(crate) trait Source {
     ) -> Result<bool, String>;
 }
 
+/// TEMPORARY, for the evidence of the three Windows failures; reverted before any fix.
+/// Writes `leyline-trace: ` and the line `line` gives to stderr when the variable
+/// `LEYLINE_TRACE_WATCH` is set, and does nothing otherwise.
+pub(crate) fn trace(line: impl FnOnce() -> String) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("LEYLINE_TRACE_WATCH").is_some()) {
+        let _ = writeln!(std::io::stderr(), "leyline-trace: {}", line());
+    }
+}
+
 /// The suffixes of the files SQLite keeps beside a database.
 const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 
@@ -107,6 +117,30 @@ struct Places {
 }
 
 impl Places {
+    /// TEMPORARY, for the evidence: which rule of [`Places::hears`] hears `path`.
+    fn heard_by(&self, path: &Path) -> &'static str {
+        let parent = path.parent();
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+        {
+            "under the root, no walk yet (open)"
+        } else if self.fixed.contains(path) {
+            "a fixed directory itself"
+        } else if parent.is_some_and(|p| self.fixed.contains(p)) {
+            "directly in a fixed directory"
+        } else if self.walked.contains(path) {
+            "a walked directory itself"
+        } else if parent.is_some_and(|p| self.walked.contains(p)) {
+            "directly in a walked directory"
+        } else if self.files.contains(path) {
+            "a single file"
+        } else {
+            "under a tree"
+        }
+    }
+
     /// Whether a watch of these places would hear a change at `path`: a watched
     /// directory itself or what is directly in it, a watched file, or anything under a
     /// place watched with its subdirectories.
@@ -138,6 +172,16 @@ impl Own {
             deps: resolved(&env.deps_path()),
             deps_dir: resolved(&env.deps_dir()),
             git_dirs: vec![repo.git_dir(), repo.common_dir()],
+        }
+    }
+
+    /// TEMPORARY, for the evidence: why `path` is dropped, when it is.
+    fn dropped_as(&self, path: &Path) -> &'static str {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.ends_with(".lock") && self.git_dirs.iter().any(|d| path.starts_with(d)) {
+            "a lock of git's"
+        } else {
+            "the engine's own (its store, its dependency file, or what it makes for a tree)"
         }
     }
 
@@ -303,6 +347,24 @@ impl Disk {
             lost: None,
         };
         disk.apply(ops, Limit::Said);
+        trace(|| {
+            format!(
+                "start: backend {:?}, hearing {hearing:?}, whole {:?}; fixed {:?}; files {:?}; \
+                 trees {:?}; open {:?}; kept {:?}; store {:?}; deps {:?}; deps_dir {:?}; \
+                 git_dirs {:?}",
+                RecommendedWatcher::kind(),
+                disk.whole,
+                disk.places.fixed,
+                disk.places.files,
+                disk.places.trees,
+                disk.places.open,
+                disk.kept,
+                disk.own.store,
+                disk.own.deps,
+                disk.own.deps_dir,
+                disk.own.git_dirs
+            )
+        });
         Ok(disk)
     }
 
@@ -387,6 +449,7 @@ impl Disk {
             }
             self.watch_apart(&wanted);
         }
+        trace(|| format!("reading: good, walked {wanted:?}"));
         self.places.walked = wanted;
         self.places.open = None;
     }
@@ -395,6 +458,7 @@ impl Disk {
     /// and unless the tree is watched whole, it is watched with its subdirectories until
     /// a reading has a walk again.
     fn unwalked(&mut self, root: &Path) {
+        trace(|| format!("reading: failed, everything under {root:?} counts"));
         self.places.open = Some(root.to_path_buf());
         if self.whole.is_none() && !self.wide {
             self.wide = true;
@@ -489,14 +553,56 @@ impl Disk {
         }
     }
 
+    /// TEMPORARY, for the evidence: what [`Disk::counts`] decides for `heard`, and why.
+    fn verdict(&self, heard: &notify::Result<Event>) -> String {
+        let event = match heard {
+            Err(e) => return format!("counted: an error of the watch: {e}"),
+            Ok(event) if event.need_rescan() => return "counted: events were lost".into(),
+            Ok(event) if idle(&event.kind) => {
+                return "passed over: a read or an access time".into();
+            }
+            Ok(event) if event.paths.is_empty() => return "counted: an event without paths".into(),
+            Ok(event) => event,
+        };
+        let each: Vec<String> = event
+            .paths
+            .iter()
+            .map(|p| {
+                if !self.places.hears(p) {
+                    format!("{p:?} passed over: outside what the engine reads")
+                } else if self.own.drops(p) {
+                    format!("{p:?} passed over: {}", self.own.dropped_as(p))
+                } else {
+                    format!("{p:?} counted: {}", self.places.heard_by(p))
+                }
+            })
+            .collect();
+        let counted = if self.counts(heard) {
+            "COUNTED"
+        } else {
+            "passed over"
+        };
+        format!("{counted}: {}", each.join("; "))
+    }
+
     /// The next thing heard that counts, within `within`: `Some(true)` for one,
     /// `Some(false)` for none, `None` when nothing more can be heard.
     fn hear(&mut self, within: Duration) -> Option<bool> {
         match self.heard.recv_timeout(within) {
             Ok(heard) => {
+                trace(|| match &heard {
+                    Ok(event) => format!(
+                        "event: kind {:?}, paths {:?}, rescan {}",
+                        event.kind,
+                        event.paths,
+                        event.need_rescan()
+                    ),
+                    Err(e) => format!("event: an error: {e:?}"),
+                });
                 if let Ok(event) = &heard {
                     self.forget(event);
                 }
+                trace(|| format!("decided: {}", self.verdict(&heard)));
                 Some(self.counts(&heard))
             }
             Err(RecvTimeoutError::Timeout) => Some(false),
@@ -534,6 +640,9 @@ impl Source for Disk {
         let ended = || "no longer following: the watch of the working folder ended".to_string();
         // What was heard while the last answer was made is still in the channel.
         let mut heard = std::mem::take(&mut self.pending);
+        if heard {
+            trace(|| "pending: a directory newly watched may hold a change".into());
+        }
         while !heard {
             if rung.load(Ordering::SeqCst) {
                 return Ok(false);
