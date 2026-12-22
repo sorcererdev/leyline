@@ -22,9 +22,7 @@ cargo build --release    # the binary is target/release/leyline
 
 It builds and runs on Linux, macOS and Windows.
 
-### Checks
-
-CI's `check` job runs these on Linux, macOS and Windows:
+**Checks.** CI's `check` job runs these on Linux, macOS and Windows:
 
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
