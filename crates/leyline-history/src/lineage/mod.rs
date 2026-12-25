@@ -8,18 +8,16 @@
 
 mod commit;
 mod copies;
-mod counters;
 mod index;
 mod lookup;
 mod merge;
-mod summary;
 
 pub(crate) use lookup::check_state;
 pub use lookup::{events_at, file_lineages, lineages_at, names_at};
 
-pub use counters::{
+pub use crate::domain::lineage::counters::{
     copy_work_on_this_thread, history_parses_on_this_thread, tree_listings_on_this_thread,
 };
-use counters::{count_copy_work, count_listing};
+use crate::domain::lineage::counters::{count_copy_work, count_listing};
+pub use crate::domain::lineage::summary::{HistorySummary, Tracked};
 pub use index::{index_folder_step, index_history};
-pub use summary::{HistorySummary, Tracked};

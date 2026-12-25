@@ -41,7 +41,7 @@ const _: () = assert!(WITNESS_SPREAD <= 16);
 pub const NAME_FLOOR: f64 = 0.25;
 
 /// How many consecutive items of a `shape` text make one shingle.
-pub const SHINGLE: usize = sorcerer_leyline_lang::SHINGLE;
+pub const SHINGLE: usize = sorcerer_leyline_lang::domain::similarity::SHINGLE;
 const _: () = assert!(SHINGLE == 3);
 
 /// The size at or above which identical definitions are listed as duplicates. It

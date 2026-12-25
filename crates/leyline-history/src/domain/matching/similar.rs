@@ -33,13 +33,15 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use sorcerer_leyline_lang::{Hash, Renames, similarity};
+use sorcerer_leyline_lang::domain::hash::Hash;
+use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_lang::domain::similarity::similarity;
 
 use super::MatchError;
 use super::classes::Node;
 use super::renames::for_definition;
 use super::state::{At, OrderKey, State};
-use crate::params::{
+use crate::domain::params::{
     MIN_SIZE, MODULE_OVERLAP, SIMILAR_CANDIDATES, SIMILARITY_THRESHOLD, SKELETON_FLOOR,
 };
 
@@ -636,10 +638,10 @@ mod tests {
     use sorcerer_leyline_lang::{Budget, Renames, for_path, parse_file};
 
     use super::{Best, Scored};
-    use crate::matching::classes::tests::Rng;
-    use crate::matching::state::{At, State};
-    use crate::matching::{Side, SideFile};
-    use crate::params::{SIMILAR_CANDIDATES, SKELETON_FLOOR};
+    use crate::domain::matching::classes::tests::Rng;
+    use crate::domain::matching::state::{At, State};
+    use crate::domain::matching::{Side, SideFile};
+    use crate::domain::params::{SIMILAR_CANDIDATES, SKELETON_FLOOR};
 
     fn side<'a>(files: &[(&str, &'a str)]) -> Side<'a> {
         Side {

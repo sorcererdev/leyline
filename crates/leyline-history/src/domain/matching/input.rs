@@ -1,8 +1,8 @@
 //! What matching is given: the two sides of a comparison, and the pairs known
 //! beforehand.
 
-use sorcerer_leyline_lang::ParsedFile;
-use sorcerer_leyline_store::LineageId;
+use sorcerer_leyline_lang::domain::parsed::ParsedFile;
+use sorcerer_leyline_store::domain::lineage::LineageId;
 
 /// One side of a comparison: the files that differ, as they are on that side.
 pub struct Side<'a> {

@@ -2,8 +2,8 @@
 //! `moved_with_parent`, `renamed`, one content event (`body_changed`,
 //! `identifiers_changed`, `references_updated` or `members_changed`), `reordered`.
 
-use sorcerer_leyline_lang::Renames;
-use sorcerer_leyline_store::EventKind;
+use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_store::domain::lineage::EventKind;
 
 use std::collections::BTreeSet;
 

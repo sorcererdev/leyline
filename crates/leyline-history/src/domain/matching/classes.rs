@@ -419,7 +419,7 @@ pub(super) mod tests {
     use std::collections::BTreeSet;
 
     use super::{Linker, Node, allowed, class, link_by_class};
-    use crate::matching::state::At;
+    use crate::domain::matching::state::At;
 
     /// Linking with nothing carried: two sets of taken ends.
     #[derive(Default)]

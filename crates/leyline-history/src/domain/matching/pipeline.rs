@@ -1,6 +1,6 @@
 //! The passes run in order, and the outcomes they are turned into.
 
-use sorcerer_leyline_lang::Renames;
+use sorcerer_leyline_lang::domain::renames::Renames;
 
 use super::input::{GivenPair, Side};
 use super::outcome::{MatchError, Matching, Origin, Outcome};

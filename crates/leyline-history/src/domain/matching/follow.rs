@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::MatchError;
 use super::state::{At, State};
-use crate::params::{MIN_SIZE, MODULE_OVERLAP};
+use crate::domain::params::{MIN_SIZE, MODULE_OVERLAP};
 
 impl State<'_, '_> {
     pub fn follow(&mut self) -> Result<(), MatchError> {

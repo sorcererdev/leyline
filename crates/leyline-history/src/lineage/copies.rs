@@ -23,10 +23,10 @@ use sorcerer_leyline_store::{
     Event, EventKind, FileState, Holder, LineageId, LineageStore, Oid, Store, StoreError,
 };
 
+use crate::domain::matching::prefixes;
 use crate::lineage::commit::required_state;
 use crate::lineage::lookup::{Graph, check_state};
 use crate::lineage::{count_copy_work, count_listing};
-use crate::matching::prefixes;
 use crate::params::MIN_SIZE;
 use crate::ports::repository::Repository;
 use crate::syntactic::language_files;

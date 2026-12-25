@@ -3,9 +3,9 @@
 
 use sorcerer_leyline_store::{LineageStore, Store};
 
-use super::counters::count_parses;
-use super::summary::HistorySummary;
 use super::{commit, lookup};
+use crate::domain::lineage::counters::count_parses;
+use crate::domain::lineage::summary::HistorySummary;
 use crate::ports::repository::Repository;
 use crate::{CommitId, CommitInfo, Error, Options, params};
 

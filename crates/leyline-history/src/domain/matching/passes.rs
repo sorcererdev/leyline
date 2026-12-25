@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_lang::{Definition, Hash, Renames};
+use sorcerer_leyline_lang::domain::extract::Definition;
+use sorcerer_leyline_lang::domain::hash::Hash;
+use sorcerer_leyline_lang::domain::renames::Renames;
 
 use super::classes::{self, Node};
 use super::renames::{for_definition, sort_modules};
@@ -524,10 +526,10 @@ fn same(a: &Renames, b: &Renames) -> bool {
 mod tests {
     use sorcerer_leyline_lang::{Budget, Renames, for_path, parse_file};
 
-    use crate::matching::classes::tests::Rng;
-    use crate::matching::renames::for_definition;
-    use crate::matching::state::{At, State};
-    use crate::matching::{Side, SideFile};
+    use crate::domain::matching::classes::tests::Rng;
+    use crate::domain::matching::renames::for_definition;
+    use crate::domain::matching::state::{At, State};
+    use crate::domain::matching::{Side, SideFile};
 
     fn side(files: &[(String, Vec<u8>)]) -> Side<'_> {
         Side {

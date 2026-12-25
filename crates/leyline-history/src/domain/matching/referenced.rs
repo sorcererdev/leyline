@@ -20,13 +20,13 @@
 //! name without its ordinal and without the prefixes its language ignores
 //! (`sorcerer_leyline_lang::bare_name`).
 //!
-//! [`referenced_floor`]: crate::params::referenced_floor
+//! [`referenced_floor`]: crate::domain::params::referenced_floor
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::MatchError;
 use super::state::{At, OrderKey, State, Table};
-use crate::params::{NAME_FLOOR, referenced_floor};
+use crate::domain::params::{NAME_FLOOR, referenced_floor};
 
 /// One whole vote: the least common multiple of 1..=16.
 pub(super) const VOTE: u64 = 720_720;
@@ -70,7 +70,7 @@ impl State<'_, '_> {
 
         let mut votes: BTreeMap<(String, String), u64> = BTreeMap::new();
         if !old_by_name.is_empty() && !new_by_name.is_empty() {
-            let spread = crate::params::witness_spread();
+            let spread = crate::domain::params::witness_spread();
             let witnesses: Vec<(At, At)> = self
                 .new
                 .all()
@@ -289,7 +289,7 @@ fn unlinked_by_name(table: &Table, ats: Vec<At>) -> BTreeMap<String, Vec<At>> {
         if table.is_module(at) {
             continue;
         }
-        let name = sorcerer_leyline_lang::bare_name(lang, &table.info(at).own);
+        let name = sorcerer_leyline_lang::domain::names::bare_name(lang, &table.info(at).own);
         if !name.is_empty() {
             out.entry(name.to_string()).or_default().push(at);
         }
@@ -310,7 +310,7 @@ fn holder(table: &Table, at: At) -> Option<At> {
 /// definition of a file with no language.
 fn name_of<'t>(table: &'t Table, at: At) -> &'t str {
     table.files[at.0].lang.map_or("", |lang| {
-        sorcerer_leyline_lang::bare_name(lang, &table.info(at).own)
+        sorcerer_leyline_lang::domain::names::bare_name(lang, &table.info(at).own)
     })
 }
 
@@ -338,9 +338,9 @@ mod tests {
     use sorcerer_leyline_lang::{Budget, for_path, parse_file};
 
     use super::{Evidence, VOTE};
-    use crate::matching::state::{At, State};
-    use crate::matching::{Side, SideFile};
-    use crate::params::{NAME_FLOOR, SIMILARITY_THRESHOLD};
+    use crate::domain::matching::state::{At, State};
+    use crate::domain::matching::{Side, SideFile};
+    use crate::domain::params::{NAME_FLOOR, SIMILARITY_THRESHOLD};
 
     fn side<'a>(files: &[(&str, &'a str)]) -> Side<'a> {
         Side {

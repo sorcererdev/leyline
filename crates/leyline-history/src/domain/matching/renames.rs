@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_lang::Renames;
+use sorcerer_leyline_lang::domain::renames::Renames;
 
 use super::state::{At, State};
 

@@ -1,6 +1,6 @@
 //! What a history run reports, and a definition with its lineage.
 
-use sorcerer_leyline_store::LineageId;
+use sorcerer_leyline_store::domain::lineage::LineageId;
 
 use crate::DefAt;
 

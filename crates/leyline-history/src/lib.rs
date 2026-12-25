@@ -2,11 +2,9 @@
 //! commit's lineages, and compares two commits.
 
 mod diff;
+pub mod domain;
 mod folder;
-mod ignore;
 mod lineage;
-mod matching;
-pub mod params;
 pub mod ports;
 mod repo;
 mod syntactic;
@@ -15,22 +13,24 @@ mod walk;
 pub use diff::{
     ChangedDef, MovedDef, PairedDef, ReorderedDef, SemanticDiff, UpdatedDef, semantic_diff,
 };
+pub use domain::ignore::IgnoreSet;
+pub use domain::matching::{
+    EventDraft, GivenPair, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile,
+    match_commit, match_with, match_work_on_this_thread,
+};
 pub use folder::{Folder, Unread, inputs_changed};
-pub use ignore::IgnoreSet;
 pub use lineage::{
     HistorySummary, Tracked, copy_work_on_this_thread, events_at, file_lineages,
     history_parses_on_this_thread, index_folder_step, index_history, lineages_at, names_at,
     tree_listings_on_this_thread,
-};
-pub use matching::{
-    EventDraft, GivenPair, MatchError, MatchWork, Matching, Origin, Outcome, Side, SideFile,
-    match_commit, match_with, match_work_on_this_thread,
 };
 pub use repo::{
     BlobId, Change, CommitId, ExportLimits, Repo, TreeFile, TreeListing, tree_reads_on_this_thread,
 };
 pub use syntactic::{DefAt, IndexSummary, LanguageFiles, defs_at, index_tree, language_files};
 pub use walk::CommitInfo;
+
+pub use domain::params;
 
 use std::path::PathBuf;
 

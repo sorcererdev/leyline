@@ -16,7 +16,7 @@ pub fn history_parses_on_this_thread() -> u64 {
     PARSES.with(Cell::get)
 }
 
-pub(super) fn count_parses(n: u64) {
+pub(crate) fn count_parses(n: u64) {
     PARSES.with(|c| c.set(c.get() + n));
 }
 
@@ -28,7 +28,7 @@ pub fn tree_listings_on_this_thread() -> u64 {
     LISTINGS.with(Cell::get)
 }
 
-pub(super) fn count_listing() {
+pub(crate) fn count_listing() {
     LISTINGS.with(|c| c.set(c.get() + 1));
 }
 
@@ -41,6 +41,6 @@ pub fn copy_work_on_this_thread() -> u64 {
     COPY_WORK.with(Cell::get)
 }
 
-pub(super) fn count_copy_work(n: u64) {
+pub(crate) fn count_copy_work(n: u64) {
     COPY_WORK.with(|c| c.set(c.get() + n));
 }

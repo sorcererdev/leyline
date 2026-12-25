@@ -1,8 +1,8 @@
 //! What matching answers: the outcome of each definition, what was deleted and renamed,
 //! and the error when a file takes too long.
 
-use sorcerer_leyline_lang::Renames;
-use sorcerer_leyline_store::EventKind;
+use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_store::domain::lineage::EventKind;
 
 /// What became of one definition of the new side.
 #[derive(Clone, PartialEq, Debug)]

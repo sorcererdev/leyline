@@ -5,15 +5,18 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use sorcerer_leyline_lang::{
-    Definition, Hash, Language, OverBudget, ParsedFile, Renames, by_name, container, own_name,
-    whole_sizes,
-};
+use sorcerer_leyline_lang::budget::OverBudget;
+use sorcerer_leyline_lang::domain::extract::Definition;
+use sorcerer_leyline_lang::domain::hash::Hash;
+use sorcerer_leyline_lang::domain::members::{container, own_name, whole_sizes};
+use sorcerer_leyline_lang::domain::parsed::ParsedFile;
+use sorcerer_leyline_lang::domain::registry::{Language, by_name};
+use sorcerer_leyline_lang::domain::renames::Renames;
 
 use super::classes::{self, Node};
 use super::renames::{RenameBook, for_definition};
 use super::{MatchError, Side};
-use crate::params::MIN_SIZE;
+use crate::domain::params::MIN_SIZE;
 
 /// A definition: a file in path order, and an index into its definitions.
 pub(super) type At = (usize, usize);
@@ -268,7 +271,9 @@ impl<'s, 'a> Table<'s, 'a> {
     /// The module names of its file's path.
     pub fn module_names(&self, file: usize) -> Vec<String> {
         match self.files[file].lang {
-            Some(lang) => sorcerer_leyline_lang::module_names(lang, self.files[file].path),
+            Some(lang) => {
+                sorcerer_leyline_lang::domain::renames::module_names(lang, self.files[file].path)
+            }
             None => Vec::new(),
         }
     }
