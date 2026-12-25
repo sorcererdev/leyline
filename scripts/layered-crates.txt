@@ -10,6 +10,6 @@ layered leyline-city
 pending leyline-cli
 pending leyline-deps
 pending leyline-dupes
-pending leyline-history
+layered leyline-history
 layered leyline-lang
 layered leyline-store
