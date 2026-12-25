@@ -25,9 +25,11 @@ Stage B, the command-line crate, has its own plan, written after this stage is m
 
 - **No answer moves.** Not one byte of any command's stdout or stderr, and no exit
   code.
-- **No test file changes.** `git diff main -- 'crates/*/tests'` is empty at every
-  commit of this stage. A test module inside a source file moves with its file, whole.
-  No test is removed, ignored or loosened. A new test is a new function or a new file.
+- **No test file changes.** `git diff main --diff-filter=MDR --stat -- 'crates/*/tests'`
+  prints nothing at every commit of this stage: no file there is modified, deleted or
+  renamed. A test module inside a source file moves with its file, whole. No test is
+  removed, ignored or loosened. A new test is a new file under a crate's `tests/`, or a
+  new function in a source file's own test module.
 - **The command-line crate's source does not change** in this stage. If a line of it
   must change for the workspace to compile, the task's report names the line and why.
 - **Public names and signatures stay.** After a crate's task, the set of names its
