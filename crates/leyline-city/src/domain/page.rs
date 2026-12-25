@@ -1,8 +1,8 @@
 //! The page: one file that carries the description and shows it.
 
-use crate::Description;
+use crate::domain::describe::Description;
 
-const TEMPLATE: &str = include_str!("page.html");
+const TEMPLATE: &str = include_str!("../page.html");
 
 /// The line of the template that stands for the description.
 const MARKER: &str = "/*DESCRIPTION*/";
@@ -13,7 +13,7 @@ const LIVE: &str = "/*LIVE*/";
 
 /// The live page's own script: it follows the command's stream, fetches each answer and
 /// gives it to the page, and says what state it is in.
-const LIVE_SCRIPT: &str = include_str!("live.js");
+const LIVE_SCRIPT: &str = include_str!("../live.js");
 
 /// The page with `description` as the text of its `city-description` element: compact
 /// JSON in which every `<` is written `\u003c`, so that no text of the description can

@@ -1,6 +1,6 @@
 //! Which lines of a long definition are folded: the page shows one line in their place.
 
-use crate::code::{Line, Mark};
+use crate::domain::code::{Line, Mark};
 
 /// A definition of more lines than this is folded.
 const LONG: usize = 60;

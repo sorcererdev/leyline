@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::{Def, Drawn, Input};
+use crate::domain::layout::{Def, Drawn, Input};
 
 /// What a thing stands in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,7 +140,7 @@ impl<'a> Facts<'a> {
 }
 
 /// An item whose definition came from another address: it adds its address.
-fn arrives(item: &crate::Item) -> bool {
+fn arrives(item: &crate::domain::layout::Item) -> bool {
     item.from
         .as_deref()
         .is_some_and(|from| from != item.address)

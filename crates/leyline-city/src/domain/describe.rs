@@ -5,11 +5,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::code::{Code, code};
-use crate::notes::notes;
-use crate::sentences::{index, sentences};
-use crate::tree::directory;
-use crate::{At, Def, Drawn, Input, Item, Placed, Reach, ReachLanguage, Thing, User, layout};
+use crate::domain::code::{Code, code};
+use crate::domain::layout::{
+    At, Def, Drawn, Input, Item, Placed, Reach, ReachLanguage, Thing, User, layout,
+};
+use crate::domain::notes::notes;
+use crate::domain::sentences::{index, sentences};
+use crate::domain::tree::directory;
 
 /// How many items there are of each kind of change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -279,7 +281,7 @@ fn reached(
 ///
 /// # Panics
 ///
-/// When `input.sources` is given and lacks a file that [`code_paths`](crate::code_paths)
+/// When `input.sources` is given and lacks a file that [`code_paths`](crate::domain::layout::code_paths)
 /// names, or when a definition whose code is carried has bytes that lie outside its file,
 /// or is missing from its end. The message names the path or the address.
 pub fn describe(input: &Input) -> Description {
@@ -314,7 +316,7 @@ pub fn describe(input: &Input) -> Description {
         to_given: input.to_given.clone(),
         within: input.within.clone(),
         complete: input.files_not_read == 0 && !unsettled,
-        files: crate::renames::files_counted(input),
+        files: crate::domain::renames::files_counted(input),
         files_not_read: input.files_not_read,
         sentences: sentences(input, reach.as_ref()),
         notes: notes(reach.as_ref(), input.sources.is_some()),

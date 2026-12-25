@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::describe::any_half_had;
-use crate::renames::{files_counted, renamed_files};
-use crate::tree::directory;
-use crate::{Def, DescribedReach, Input, Item};
+use crate::domain::describe::DescribedReach;
+use crate::domain::describe::any_half_had;
+use crate::domain::layout::{Def, Input, Item};
+use crate::domain::renames::{files_counted, renamed_files};
+use crate::domain::tree::directory;
 
 /// The first definition at each address.
 pub(crate) fn index(defs: &[Def]) -> HashMap<&str, &Def> {

@@ -3,9 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::sentences::index;
-use crate::tree::kept;
-use crate::{Def, Input};
+use crate::domain::layout::{Def, Input};
+use crate::domain::sentences::index;
+use crate::domain::tree::kept;
 
 /// Whether `def` is its file's own definition: the module whose address is its path.
 fn is_file(def: &Def) -> bool {

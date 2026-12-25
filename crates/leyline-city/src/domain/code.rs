@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
-use crate::compare::compare;
-use crate::folds::folds;
-use crate::sentences::index;
-use crate::{Def, Input, Item, Sources};
+use crate::domain::compare::compare;
+use crate::domain::folds::folds;
+use crate::domain::layout::{Def, Input, Item, Sources};
+use crate::domain::sentences::index;
 
 /// What became of a line between the two ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

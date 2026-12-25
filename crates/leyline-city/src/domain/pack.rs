@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::tree::{Node, Stand, directory};
-use crate::{At, Def, Drawn, Placed, Thing};
+use crate::domain::layout::{At, Def, Drawn, Placed, Thing};
+use crate::domain::tree::{Node, Stand, directory};
 
 /// The border and the gap of a block and of a lot.
 const INNER: u32 = 1;

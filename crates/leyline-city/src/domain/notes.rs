@@ -2,8 +2,8 @@
 //! and the map can be trusted. Plain words, written once here, so that the page writes
 //! none of them.
 
-use crate::ReachLanguage;
-use crate::describe::DescribedReach;
+use crate::domain::describe::DescribedReach;
+use crate::domain::layout::ReachLanguage;
 
 /// The note of a description that carries no code.
 const NO_CODE: &str = "The code was left out (--no-code).";

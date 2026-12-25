@@ -2,7 +2,7 @@
 
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
-use crate::code::Mark;
+use crate::domain::code::Mark;
 
 /// The most lines, at the two ends together, that are searched for lines in common once
 /// the lines the two ends begin and end with in common are set aside.
