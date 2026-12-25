@@ -7,6 +7,7 @@ mod ignore;
 mod lineage;
 mod matching;
 pub mod params;
+pub mod ports;
 mod repo;
 mod syntactic;
 mod walk;

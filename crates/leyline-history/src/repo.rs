@@ -9,7 +9,8 @@ use sorcerer_leyline_platform::files::keeps_name;
 use sorcerer_leyline_store::Oid;
 
 use crate::folder::Unread;
-use crate::{Error, Folder, IgnoreSet, MAX_FILE_BYTES, git_err};
+use crate::ports::repository::{Reader, Repository};
+use crate::{CommitInfo, Error, Folder, IgnoreSet, MAX_FILE_BYTES, git_err};
 
 /// A commit's object id.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -127,7 +128,7 @@ pub struct Repo {
 }
 
 /// A handle on the repository for one thread, which reads the folder's blobs too.
-pub(crate) struct Local<'a> {
+pub struct Local<'a> {
     git: gix::Repository,
     folder: Option<&'a Folder>,
 }
@@ -598,6 +599,70 @@ impl Repo {
             git: self.inner.to_thread_local(),
             folder: self.folder.as_ref(),
         }
+    }
+}
+
+impl Repository for Repo {
+    type Reader<'a> = Local<'a>;
+
+    fn reader(&self) -> Local<'_> {
+        Repo::local(self)
+    }
+
+    fn folder(&self) -> Option<&Folder> {
+        Repo::folder(self)
+    }
+
+    fn folder_of(&self, commit: &CommitId) -> Option<&Folder> {
+        Repo::folder_of(self, commit)
+    }
+
+    fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
+        Repo::files_at(self, commit, ignore)
+    }
+
+    fn changed_paths(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Change>, Error> {
+        Repo::changed_paths(self, from, to)
+    }
+
+    fn tree_id(&self, commit: &CommitId) -> Result<Oid, Error> {
+        Repo::tree_id(self, commit)
+    }
+
+    fn blob_at(&self, commit: &CommitId, path: &str) -> Result<Option<BlobId>, Error> {
+        Repo::blob_at(self, commit, path)
+    }
+
+    fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
+        Repo::read_blob(self, blob)
+    }
+
+    fn within_limit(&self, blob: Option<BlobId>) -> Result<Option<BlobId>, Error> {
+        Repo::within_limit(self, blob)
+    }
+
+    fn has_all_parents(&self, commit: &CommitId) -> Result<bool, Error> {
+        Repo::has_all_parents(self, commit)
+    }
+
+    fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
+        Repo::walk(self, tips)
+    }
+
+    fn export_tree(
+        &self,
+        commit: &CommitId,
+        dir: &Path,
+        include: &dyn Fn(&str) -> bool,
+        limits: ExportLimits,
+    ) -> Result<u64, Error> {
+        Repo::export_tree(self, commit, dir, include, limits)
+    }
+}
+
+impl Reader for Local<'_> {
+    fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
+        read_blob(self, blob)
     }
 }
 

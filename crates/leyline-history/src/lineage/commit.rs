@@ -20,11 +20,11 @@ use sorcerer_leyline_store::{
 use crate::lineage::copies;
 use crate::lineage::lookup::{Graph, check_state, state_at};
 use crate::lineage::merge;
-use crate::repo::read_blob;
+use crate::ports::repository::{Reader, Repository};
 use crate::syntactic::language_files;
 use crate::{
-    BlobId, CommitId, CommitInfo, Error, MatchError, Matching, Options, Origin, Outcome, Repo,
-    Side, SideFile, TreeFile, match_commit,
+    BlobId, CommitId, CommitInfo, Error, MatchError, Matching, Options, Origin, Outcome, Side,
+    SideFile, TreeFile, match_commit,
 };
 
 /// A blob's definitions, as the cache takes them.
@@ -92,8 +92,8 @@ impl Events {
     }
 }
 
-pub(crate) fn process<S: Store + LineageStore>(
-    repo: &Repo,
+pub(crate) fn process<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     info: &CommitInfo,
@@ -125,8 +125,8 @@ fn over_budget(path: &str, seconds: f64) -> Error {
 }
 
 /// Every language file of the commit is a state; every definition is created.
-fn root<S: Store>(
-    repo: &Repo,
+fn root<S: Store, R: Repository>(
+    repo: &R,
     store: &S,
     info: &CommitInfo,
     options: &Options,
@@ -160,8 +160,8 @@ fn root<S: Store>(
 /// Each file's definitions, index for index, from the cache or parsed (in parallel,
 /// each blob once); and the parsed ones, for the cache. The first file over budget in
 /// path order fails the call.
-fn cached_or_parsed<S: Store>(
-    repo: &Repo,
+fn cached_or_parsed<S: Store, R: Repository>(
+    repo: &R,
     store: &S,
     files: &[(TreeFile, &'static Language)],
     seconds: f64,
@@ -179,10 +179,10 @@ fn cached_or_parsed<S: Store>(
     let parsed: Vec<Result<FileDefs, Error>> = todo
         .par_iter()
         .map_init(
-            || repo.local(),
-            |local, &i| {
+            || repo.reader(),
+            |reader, &i| {
                 let (file, lang) = &files[i];
-                let source = read_blob(local, &file.blob)?;
+                let source = reader.read_blob(&file.blob)?;
                 analyze_within(lang, &source, Budget::seconds(seconds))
                     .map_err(|OverBudget| over_budget(&file.path, seconds))
             },
@@ -213,8 +213,8 @@ fn readable(path: &str, options: &Options) -> Option<&'static Language> {
 }
 
 /// The blob at a path in a commit, as a language file within the size limit.
-pub(super) fn blob_within_limit(
-    repo: &Repo,
+pub(super) fn blob_within_limit<R: Repository>(
+    repo: &R,
     commit: &CommitId,
     path: &str,
 ) -> Result<Option<BlobId>, Error> {
@@ -244,8 +244,8 @@ struct Changed {
     paths: BTreeSet<String>,
 }
 
-fn classify<S: LineageStore>(
-    repo: &Repo,
+fn classify<S: LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     info: &CommitInfo,
@@ -368,8 +368,8 @@ fn written<S: Store>(
 /// index) order. `created` events for the entries of a taken file that are refused go
 /// into `events`.
 #[allow(clippy::too_many_arguments)]
-fn merge_takes<S: Store + LineageStore>(
-    repo: &Repo,
+fn merge_takes<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     info: &CommitInfo,
@@ -455,8 +455,8 @@ fn by_path<'a>(side: &'a Side) -> BTreeMap<&'a str, usize> {
 
 /// What [`merge_takes`] decides with: the match's sides and outcomes by file, what is
 /// placed so far, and each definition's take.
-struct Takes<'t, 's, 'v, S> {
-    repo: &'t Repo,
+struct Takes<'t, 's, 'v, S, R> {
+    repo: &'t R,
     store: &'t S,
     graph: &'t mut Graph,
     changed: &'t Changed,
@@ -469,7 +469,7 @@ struct Takes<'t, 's, 'v, S> {
     takes: FileTakes,
 }
 
-impl<'t, S: Store + LineageStore> Takes<'t, '_, '_, S> {
+impl<'t, S: Store + LineageStore, R: Repository> Takes<'t, '_, '_, S, R> {
     /// The first parent's definitions at new file `n`'s path, if it had the file.
     fn first_defs(&self, n: usize) -> Option<&'t FileDefs> {
         let old = self.old;
@@ -619,8 +619,8 @@ impl<'t, S: Store + LineageStore> Takes<'t, '_, '_, S> {
 /// parent's history deleted it. The first parent's are those of the files the merge
 /// changes; the other parents' those of the files their side changed.
 #[allow(clippy::too_many_arguments)]
-fn merge_deletions<S: Store + LineageStore>(
-    repo: &Repo,
+fn merge_deletions<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     info: &CommitInfo,
@@ -703,8 +703,8 @@ fn merge_deletions<S: Store + LineageStore>(
 /// the merge takes whole from another parent, which is read when a container is not in
 /// a matched file.
 #[allow(clippy::too_many_arguments)]
-fn merge_reorders<S: Store + LineageStore>(
-    repo: &Repo,
+fn merge_reorders<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     first_parent: &CommitId,
@@ -801,8 +801,8 @@ fn merge_reorders<S: Store + LineageStore>(
 
 /// A commit with parents: matched against the first; at a merge, the rules of
 /// [`merge`] apply on top.
-fn descendant<S: Store + LineageStore>(
-    repo: &Repo,
+fn descendant<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     info: &CommitInfo,
@@ -870,8 +870,8 @@ fn first_view<'a>(old: &'a Side, f: usize) -> merge::View<'a> {
 
 /// What [`descendant`] decides with once both sides are matched: the commit, its
 /// sides, and what deciding its definitions' lineages adds to.
-struct Descent<'d, 's, S> {
-    repo: &'d Repo,
+struct Descent<'d, 's, S, R> {
+    repo: &'d R,
     store: &'d S,
     graph: &'d mut Graph,
     info: &'d CommitInfo,
@@ -888,7 +888,7 @@ struct Descent<'d, 's, S> {
     matched_reordered: BTreeSet<(usize, usize)>,
 }
 
-impl<'d, S: Store + LineageStore> Descent<'d, '_, S> {
+impl<'d, S: Store + LineageStore, R: Repository> Descent<'d, '_, S, R> {
     /// At a merge, the states of the files taken whole and each definition's take, by
     /// [`merge_takes`]; otherwise none.
     fn takes(&mut self, matching: &Matching) -> Result<(Vec<FileState>, FileTakes), Error> {

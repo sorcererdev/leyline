@@ -17,9 +17,10 @@ use sorcerer_leyline_lang::{
 use sorcerer_leyline_store::{EventKind, LineageId, LineageStore, Oid, Store};
 
 use crate::lineage::check_state;
+use crate::ports::repository::Repository;
 use crate::{
-    BlobId, CommitId, Error, EventDraft, GivenPair, MatchError, Options, Origin, Outcome, Repo,
-    Side, SideFile, index_history, lineages_at, match_with,
+    BlobId, CommitId, Error, EventDraft, GivenPair, MatchError, Options, Origin, Outcome, Side,
+    SideFile, index_history, lineages_at, match_with,
 };
 
 /// What differs between two commits. Every list is sorted by address; each definition
@@ -121,8 +122,8 @@ struct Present {
 }
 
 /// The language files that differ between `a` and `b`, each side in path order.
-fn changed_files(
-    repo: &Repo,
+fn changed_files<R: Repository>(
+    repo: &R,
     a: &CommitId,
     b: &CommitId,
     options: &Options,
@@ -154,8 +155,8 @@ fn over_budget(path: &str, seconds: f64) -> Error {
 
 /// One side, every file parsed in parallel, with each definition's lineage at the
 /// side's commit.
-fn side<'s, S: Store + LineageStore>(
-    repo: &Repo,
+fn side<'s, S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     commit: &CommitId,
     files: &[Present],
@@ -243,8 +244,8 @@ impl<S: LineageStore> Carriers<'_, S> {
 }
 
 /// What differs from `a` to `b`. Indexes the history reachable from both first.
-pub fn semantic_diff<S: Store + LineageStore>(
-    repo: &Repo,
+pub fn semantic_diff<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &mut S,
     a: &CommitId,
     b: &CommitId,
@@ -301,8 +302,8 @@ pub fn semantic_diff<S: Store + LineageStore>(
 }
 
 /// The pairs the matcher starts from: the definitions that share a lineage.
-fn given_pairs<S: LineageStore>(
-    repo: &Repo,
+fn given_pairs<S: LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     a: &CommitId,
     b: &CommitId,

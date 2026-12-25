@@ -6,7 +6,8 @@ use sorcerer_leyline_store::{LineageStore, Store};
 use super::counters::count_parses;
 use super::summary::HistorySummary;
 use super::{commit, lookup};
-use crate::{CommitId, CommitInfo, Error, Options, Repo, params};
+use crate::ports::repository::Repository;
+use crate::{CommitId, CommitInfo, Error, Options, params};
 
 /// The parameters lineages are computed under: BLAKE3 of the constants of
 /// [`params`] (the size limit and the version of the rules among them), the ignore
@@ -40,8 +41,8 @@ fn lineage_params(options: &Options) -> [u8; 32] {
 /// run with `Error::OverBudget`, and the commit it is in is not written. With the working
 /// folder among `tips`, a store not told to keep its record unwritten is refused with
 /// `Error::FolderNotKept` before anything is done.
-pub fn index_history<S: Store + LineageStore>(
-    repo: &Repo,
+pub fn index_history<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &mut S,
     tips: &[CommitId],
     options: &Options,
@@ -111,8 +112,8 @@ pub fn index_history<S: Store + LineageStore>(
 /// of `options`; then it reads the store and writes nothing but definitions cached by
 /// content. It never clears a lineage, changes the recorded parameters, walks history
 /// or puts a commit into the file. Says whether the folder's record is now held.
-pub fn index_folder_step<S: Store + LineageStore>(
-    repo: &Repo,
+pub fn index_folder_step<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &mut S,
     options: &Options,
 ) -> Result<bool, Error> {

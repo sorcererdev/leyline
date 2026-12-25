@@ -28,8 +28,9 @@ use crate::lineage::lookup::{Graph, check_state};
 use crate::lineage::{count_copy_work, count_listing};
 use crate::matching::prefixes;
 use crate::params::MIN_SIZE;
+use crate::ports::repository::Repository;
 use crate::syntactic::language_files;
-use crate::{BlobId, CommitId, Error, Options, Repo};
+use crate::{BlobId, CommitId, Error, Options};
 
 /// A language file of the commit that differs from the first parent's, with the
 /// lineage of each definition. `defs` is `None` for a file taken whole from another
@@ -112,8 +113,8 @@ struct Sources {
 /// module's full name is its path, so a tiny file is no copy of another, and among the
 /// sources of a copied file the nearest path wins.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn fill<S: Store + LineageStore>(
-    repo: &Repo,
+pub(super) fn fill<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     commit: &CommitId,
@@ -233,8 +234,8 @@ fn ask<S: Store>(store: &S, question: &Question, answers: &mut Answers) -> Resul
 }
 
 /// The first parent's language files the commit leaves unchanged, by blob.
-fn unchanged_files(
-    repo: &Repo,
+fn unchanged_files<R: Repository>(
+    repo: &R,
     first: &CommitId,
     changed: &BTreeSet<String>,
     options: &Options,

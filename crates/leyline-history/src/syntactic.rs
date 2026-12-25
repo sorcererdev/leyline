@@ -6,8 +6,8 @@ use rayon::prelude::*;
 use sorcerer_leyline_lang::{Budget, Definition, Language, OverBudget, analyze_within, for_path};
 use sorcerer_leyline_store::Store;
 
-use crate::repo::read_blob;
-use crate::{BlobId, CommitId, Error, MAX_FILE_BYTES, Options, Repo, TreeFile};
+use crate::ports::repository::{Reader, Repository};
+use crate::{BlobId, CommitId, Error, MAX_FILE_BYTES, Options, TreeFile};
 
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct IndexSummary {
@@ -49,8 +49,8 @@ pub struct LanguageFiles {
 
 /// Language files of the commit within the size limit and not ignored, in path order,
 /// and what was skipped.
-pub fn language_files(
-    repo: &Repo,
+pub fn language_files<R: Repository>(
+    repo: &R,
     commit: &CommitId,
     options: &Options,
 ) -> Result<LanguageFiles, Error> {
@@ -133,8 +133,8 @@ where
 /// keeps the batches it finished. A file whose analysis takes longer than the budget
 /// fails the run with `Error::OverBudget`, naming the first such file in path order of
 /// its batch, once the rest of the batch is stored.
-pub fn index_tree(
-    repo: &Repo,
+pub fn index_tree<R: Repository>(
+    repo: &R,
     store: &mut dyn Store,
     commit: &CommitId,
     options: &Options,
@@ -156,11 +156,11 @@ pub fn index_tree(
     let parsed = in_batches(
         &todo,
         BATCH,
-        || repo.local(),
-        |local, (blob, name, path)| {
+        || repo.reader(),
+        |reader, (blob, name, path)| {
             let lang =
                 sorcerer_leyline_lang::by_name(name).expect("language came from the registry");
-            let source = read_blob(local, blob)?;
+            let source = reader.read_blob(blob)?;
             match analyze_within(lang, &source, Budget::seconds(seconds)) {
                 Ok(defs) => Ok((blob.0.0.clone(), defs)),
                 Err(OverBudget) => Err(Error::OverBudget {
@@ -186,8 +186,8 @@ pub fn index_tree(
 
 /// Every definition at the commit, sorted by (path, index). Requires `index_tree` first;
 /// a language file missing from the store is `Error::NotIndexed`.
-pub fn defs_at(
-    repo: &Repo,
+pub fn defs_at<R: Repository>(
+    repo: &R,
     store: &dyn Store,
     commit: &CommitId,
     options: &Options,

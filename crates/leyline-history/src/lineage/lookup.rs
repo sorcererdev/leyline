@@ -9,8 +9,9 @@ use sorcerer_leyline_lang::{FileDefs, container_name, own_name};
 use sorcerer_leyline_store::{Event, FileState, LineageId, LineageStore, Oid, Store, StoreError};
 
 use crate::lineage::Tracked;
+use crate::ports::repository::Repository;
 use crate::syntactic::language_files;
-use crate::{CommitId, DefAt, Error, Options, Repo};
+use crate::{CommitId, DefAt, Error, Options};
 
 /// The stored commit graph, read from the store once per commit and kept: each
 /// commit's parents and its position in processing order.
@@ -134,8 +135,8 @@ pub(crate) fn is_ancestor<S: LineageStore>(
 /// definition named `name` in the file at `path` in `commit`. `None` when the file is
 /// not there, its definitions are not in the store, or none has that name. For showing
 /// an event's names without splitting them at a separator.
-pub fn names_at<S: Store>(
-    repo: &Repo,
+pub fn names_at<S: Store, R: Repository>(
+    repo: &R,
     store: &S,
     commit: &CommitId,
     path: &str,
@@ -161,8 +162,8 @@ pub fn names_at<S: Store>(
 /// The lineages of one file's definitions at a commit: `None` when the path holds no
 /// language file that was indexed (absent, ignored, too large). Requires
 /// `index_history`; a commit it has not processed is `Error::HistoryNotIndexed`.
-pub fn file_lineages<S: Store + LineageStore>(
-    repo: &Repo,
+pub fn file_lineages<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     commit: &CommitId,
     path: &str,
@@ -179,8 +180,8 @@ pub fn file_lineages<S: Store + LineageStore>(
 /// Every definition at a commit with its lineage, sorted by (path, index). Requires
 /// `index_history` under the same options: a commit it has not processed, or a file
 /// with no state, is `Error::HistoryNotIndexed`.
-pub fn lineages_at<S: Store + LineageStore>(
-    repo: &Repo,
+pub fn lineages_at<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     commit: &CommitId,
     options: &Options,
@@ -221,8 +222,8 @@ pub fn lineages_at<S: Store + LineageStore>(
 ///
 /// The order is taken from git's walk itself, so it depends only on the history of
 /// `at`, never on the order commits were indexed in.
-pub fn events_at<S: Store + LineageStore>(
-    repo: &Repo,
+pub fn events_at<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     lineage: LineageId,
     at: &CommitId,

@@ -31,12 +31,13 @@ use crate::lineage::lookup::{
     Graph, check_state, first_parent as graph_first_parent, is_ancestor, only_ancestors_of,
     state_at,
 };
-use crate::{BlobId, CommitId, Error, Repo};
+use crate::ports::repository::Repository;
+use crate::{BlobId, CommitId, Error};
 
 /// The state of a changed file whose blob equals the one at the same path in another
 /// parent: the first such parent's, in parent order.
-pub(super) fn inherited<S: LineageStore>(
-    repo: &Repo,
+pub(super) fn inherited<S: LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     others: &[CommitId],
@@ -101,9 +102,9 @@ impl<'a> Versions<'a> {
     }
 
     /// Reads `path` in every other parent, if not read yet.
-    fn load<S: Store + LineageStore>(
+    fn load<S: Store + LineageStore, R: Repository>(
         &mut self,
-        repo: &Repo,
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         path: &str,
@@ -154,9 +155,9 @@ impl<'a> Versions<'a> {
     ///
     /// Full names are unique within a file (`f`, `f#2`), so the first definition with
     /// the name is the only one.
-    pub fn lineage_elsewhere<S: Store + LineageStore>(
+    pub fn lineage_elsewhere<S: Store + LineageStore, R: Repository>(
         &mut self,
-        repo: &Repo,
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         (path, lang): (&str, &Language),
@@ -186,9 +187,9 @@ impl Versions<'_> {
     /// moved and the merge puts back where another parent holds it takes no address
     /// event, so its last address event can name where the first parent had it. Events
     /// are facts about what each branch did, as for a file equal to another parent's.
-    pub fn lineage_at_address<S: Store + LineageStore>(
+    pub fn lineage_at_address<S: Store + LineageStore, R: Repository>(
         &mut self,
-        repo: &Repo,
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         (path, lang): (&str, &Language),
@@ -210,9 +211,9 @@ impl Versions<'_> {
     /// each parent's version of each of `paths` that holds the lineage with something
     /// inside it, the lineages directly inside it, in source order. A lineage is at one
     /// address in a commit, so a parent gives at most one order.
-    pub fn orders_of<S: Store + LineageStore>(
+    pub fn orders_of<S: Store + LineageStore, R: Repository>(
         &mut self,
-        repo: &Repo,
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         lineage: LineageId,
@@ -305,8 +306,8 @@ impl Holders {
     /// it had one) and of the path it came from; `places` the same two paths with their
     /// language, for the other parents.
     #[allow(clippy::too_many_arguments)]
-    pub fn find<S: Store + LineageStore>(
-        repo: &Repo,
+    pub fn find<S: Store + LineageStore, R: Repository>(
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         versions: &mut Versions,
@@ -427,9 +428,9 @@ impl<'a> Placed<'a> {
     /// The `shape` of the definition that holds `lineage` at another address than
     /// `path`:`name` in this merge, if one does. Files the merge leaves equal to the
     /// first parent's are looked up only at the paths in the lineage's own events.
-    pub fn elsewhere<S: Store + LineageStore>(
+    pub fn elsewhere<S: Store + LineageStore, R: Repository>(
         &mut self,
-        repo: &Repo,
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         lineage: LineageId,
@@ -486,8 +487,8 @@ pub(super) enum Take {
 /// applies (`lineage_elsewhere`, then for a created one `lineage_at_address`) and
 /// whether the one-address rule lets it take it.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn take<S: Store + LineageStore>(
-    repo: &Repo,
+pub(super) fn take<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     versions: &mut Versions,
@@ -513,8 +514,8 @@ pub(super) fn take<S: Store + LineageStore>(
 
 /// Whether the one-address rule lets the definition at `path` take the lineage: taken
 /// (and placed) unless the merge places it elsewhere already.
-pub(super) fn decide<S: Store + LineageStore>(
-    repo: &Repo,
+pub(super) fn decide<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     placed: &mut Placed,
@@ -586,8 +587,8 @@ pub(super) fn place_held_by_first<S: Store + LineageStore>(
 /// `copied_from` the lineage when the shapes are equal. Returns the state to write and
 /// the `created` events as (name, lineage, copied_from).
 #[allow(clippy::type_complexity)]
-pub(super) fn inherited_once<S: Store + LineageStore>(
-    repo: &Repo,
+pub(super) fn inherited_once<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     placed: &mut Placed,
@@ -659,9 +660,9 @@ impl<'a> Unchanged<'a> {
         }
     }
 
-    fn state<S: LineageStore>(
+    fn state<S: LineageStore, R: Repository>(
         &mut self,
-        repo: &Repo,
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         path: &str,
@@ -680,9 +681,9 @@ impl<'a> Unchanged<'a> {
 
     /// Whether the merge carries `lineage` in a file it leaves equal to the first
     /// parent's: at `hint` (a path it was seen at) or at a path of one of its events.
-    pub fn carries<S: LineageStore>(
+    pub fn carries<S: LineageStore, R: Repository>(
         &mut self,
-        repo: &Repo,
+        repo: &R,
         store: &S,
         graph: &mut Graph,
         lineage: LineageId,
@@ -723,8 +724,8 @@ pub(super) struct Held {
 /// since it left the first parent's history: those are the only places where it can
 /// hold a lineage the first parent does not, even where both have the same blob. In
 /// parent, path, index order.
-pub(super) fn other_sides<S: Store + LineageStore>(
-    repo: &Repo,
+pub(super) fn other_sides<S: Store + LineageStore, R: Repository>(
+    repo: &R,
     store: &S,
     graph: &mut Graph,
     parents: &[CommitId],
