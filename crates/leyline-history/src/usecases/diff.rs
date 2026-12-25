@@ -11,20 +11,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use sorcerer_leyline_lang::{
-    Budget, Language, OverBudget, ParsedFile, Renames, address, for_path, own_name, parse_file,
-};
-use sorcerer_leyline_store::{EventKind, LineageId, LineageStore, Oid, Store};
+use sorcerer_leyline_lang::budget::{Budget, OverBudget};
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::members::own_name;
+use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::registry::{Language, for_path};
+use sorcerer_leyline_lang::domain::renames::Renames;
+use sorcerer_leyline_store::domain::lineage::{EventKind, LineageId};
+use sorcerer_leyline_store::domain::oid::Oid;
+use sorcerer_leyline_store::ports::lineage_store::LineageStore;
+use sorcerer_leyline_store::ports::store::Store;
 
+use crate::domain::git::{BlobId, CommitId};
+use crate::domain::matching::{EventDraft, GivenPair, Origin, Outcome, Side, SideFile, match_with};
+use crate::domain::options::Options;
 use crate::domain::semantic_diff::{
     ChangedDef, MovedDef, PairedDef, ReorderedDef, SemanticDiff, UpdatedDef,
 };
-use crate::lineage::check_state;
+use crate::error::{Error, MatchError};
 use crate::ports::repository::Repository;
-use crate::{
-    BlobId, CommitId, Error, EventDraft, GivenPair, MatchError, Options, Origin, Outcome, Side,
-    SideFile, index_history, lineages_at, match_with,
-};
+use crate::usecases::index_history::index_history;
+use crate::usecases::lookup::{check_state, lineages_at};
 
 /// A language file on one side of the diff.
 struct Present {

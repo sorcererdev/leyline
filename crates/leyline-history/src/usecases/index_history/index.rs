@@ -1,13 +1,18 @@
 //! Indexing history into the store: the parameters lineages are computed under, the walk
 //! of the commits, and the one step that processes the working folder.
 
-use sorcerer_leyline_store::{LineageStore, Store};
+use sorcerer_leyline_store::ports::lineage_store::LineageStore;
+use sorcerer_leyline_store::ports::store::Store;
 
-use super::{commit, lookup};
+use super::commit;
+use crate::domain::git::{CommitId, CommitInfo};
 use crate::domain::lineage::counters::count_parses;
 use crate::domain::lineage::summary::HistorySummary;
+use crate::domain::options::Options;
+use crate::domain::params;
+use crate::error::Error;
 use crate::ports::repository::Repository;
-use crate::{CommitId, CommitInfo, Error, Options, params};
+use crate::usecases::lookup;
 
 /// The parameters lineages are computed under: BLAKE3 of the constants of
 /// [`params`] (the size limit and the version of the rules among them), the ignore
@@ -20,7 +25,7 @@ fn lineage_params(options: &Options) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(&params::fingerprint());
     h.update(&options.ignore.fingerprint());
-    for lang in sorcerer_leyline_lang::all() {
+    for lang in sorcerer_leyline_lang::domain::registry::all() {
         h.update(lang.name.as_bytes());
         h.update(&[0]);
         h.update(&lang.config.normalization_version.to_le_bytes());

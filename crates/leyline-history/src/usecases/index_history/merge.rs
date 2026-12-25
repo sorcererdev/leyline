@@ -23,16 +23,21 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_lang::{Definition, FileDefs, Hash, Language, for_path};
-use sorcerer_leyline_store::{EventKind, FileState, LineageId, LineageStore, Store};
+use sorcerer_leyline_lang::domain::extract::{Definition, FileDefs};
+use sorcerer_leyline_lang::domain::hash::Hash;
+use sorcerer_leyline_lang::domain::registry::{Language, for_path};
+use sorcerer_leyline_store::domain::lineage::{EventKind, FileState, LineageId};
+use sorcerer_leyline_store::ports::lineage_store::LineageStore;
+use sorcerer_leyline_store::ports::store::Store;
 
-use crate::lineage::commit::{blob_within_limit, required_state};
-use crate::lineage::lookup::{
+use super::commit::{blob_within_limit, required_state};
+use crate::domain::git::{BlobId, CommitId};
+use crate::error::Error;
+use crate::ports::repository::Repository;
+use crate::usecases::lookup::{
     Graph, check_state, first_parent as graph_first_parent, is_ancestor, only_ancestors_of,
     state_at,
 };
-use crate::ports::repository::Repository;
-use crate::{BlobId, CommitId, Error};
 
 /// The state of a changed file whose blob equals the one at the same path in another
 /// parent: the first such parent's, in parent order.
@@ -69,7 +74,7 @@ pub(super) type Members = BTreeMap<LineageId, Vec<LineageId>>;
 pub(super) fn members(defs: &FileDefs, lineages: &[LineageId]) -> Members {
     let mut out = Members::new();
     for (i, lineage) in lineages.iter().enumerate() {
-        if let Some(of) = sorcerer_leyline_lang::container(&defs.defs, i) {
+        if let Some(of) = sorcerer_leyline_lang::domain::members::container(&defs.defs, i) {
             out.entry(lineages[of]).or_default().push(*lineage);
         }
     }

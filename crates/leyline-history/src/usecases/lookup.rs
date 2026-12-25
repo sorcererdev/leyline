@@ -5,13 +5,21 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use sorcerer_leyline_lang::{FileDefs, container_name, own_name};
-use sorcerer_leyline_store::{Event, FileState, LineageId, LineageStore, Oid, Store, StoreError};
+use sorcerer_leyline_lang::domain::extract::FileDefs;
+use sorcerer_leyline_lang::domain::members::{container_name, own_name};
+use sorcerer_leyline_store::domain::lineage::{Event, FileState, LineageId};
+use sorcerer_leyline_store::domain::oid::Oid;
+use sorcerer_leyline_store::error::StoreError;
+use sorcerer_leyline_store::ports::lineage_store::LineageStore;
+use sorcerer_leyline_store::ports::store::Store;
 
-use crate::lineage::Tracked;
+use crate::domain::def_at::DefAt;
+use crate::domain::git::CommitId;
+use crate::domain::lineage::summary::Tracked;
+use crate::domain::options::Options;
+use crate::error::Error;
 use crate::ports::repository::Repository;
-use crate::syntactic::language_files;
-use crate::{CommitId, DefAt, Error, Options};
+use crate::usecases::syntactic::language_files;
 
 /// The stored commit graph, read from the store once per commit and kept: each
 /// commit's parents and its position in processing order.
@@ -143,7 +151,7 @@ pub fn names_at<S: Store, R: Repository>(
     name: &str,
 ) -> Result<Option<(String, String)>, Error> {
     let (Some(lang), Some(blob)) = (
-        sorcerer_leyline_lang::for_path(path),
+        sorcerer_leyline_lang::domain::registry::for_path(path),
         repo.blob_at(commit, path)?,
     ) else {
         return Ok(None);

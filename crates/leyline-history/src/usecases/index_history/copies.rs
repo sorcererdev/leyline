@@ -18,19 +18,27 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_lang::{FileDefs, Hash, Language, whole_sizes};
-use sorcerer_leyline_store::{
-    Event, EventKind, FileState, Holder, LineageId, LineageStore, Oid, Store, StoreError,
-};
+use sorcerer_leyline_lang::domain::extract::FileDefs;
+use sorcerer_leyline_lang::domain::hash::Hash;
+use sorcerer_leyline_lang::domain::members::whole_sizes;
+use sorcerer_leyline_lang::domain::registry::Language;
+use sorcerer_leyline_store::domain::holder::Holder;
+use sorcerer_leyline_store::domain::lineage::{Event, EventKind, FileState, LineageId};
+use sorcerer_leyline_store::domain::oid::Oid;
+use sorcerer_leyline_store::error::StoreError;
+use sorcerer_leyline_store::ports::lineage_store::LineageStore;
+use sorcerer_leyline_store::ports::store::Store;
 
+use super::commit::required_state;
+use crate::domain::git::{BlobId, CommitId};
+use crate::domain::lineage::counters::{count_copy_work, count_listing};
 use crate::domain::matching::prefixes;
-use crate::lineage::commit::required_state;
-use crate::lineage::lookup::{Graph, check_state};
-use crate::lineage::{count_copy_work, count_listing};
-use crate::params::MIN_SIZE;
+use crate::domain::options::Options;
+use crate::domain::params::MIN_SIZE;
+use crate::error::Error;
 use crate::ports::repository::Repository;
-use crate::syntactic::language_files;
-use crate::{BlobId, CommitId, Error, Options};
+use crate::usecases::lookup::{Graph, check_state};
+use crate::usecases::syntactic::language_files;
 
 /// A language file of the commit that differs from the first parent's, with the
 /// lineage of each definition. `defs` is `None` for a file taken whole from another

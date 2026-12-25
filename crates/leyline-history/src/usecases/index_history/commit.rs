@@ -9,23 +9,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use sorcerer_leyline_lang::{
-    Budget, Definition, FileDefs, Language, OverBudget, ParsedFile, analyze_within, for_path,
-    parse_file,
+use sorcerer_leyline_lang::budget::{Budget, OverBudget};
+use sorcerer_leyline_lang::domain::extract::{Definition, FileDefs, analyze_within};
+use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::registry::{Language, for_path};
+use sorcerer_leyline_store::domain::lineage::{
+    CommitRecord, Event, EventKind, FileState, LineageId,
 };
-use sorcerer_leyline_store::{
-    CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, Store,
-};
+use sorcerer_leyline_store::domain::oid::Oid;
+use sorcerer_leyline_store::ports::lineage_store::LineageStore;
+use sorcerer_leyline_store::ports::store::Store;
 
-use crate::lineage::copies;
-use crate::lineage::lookup::{Graph, check_state, state_at};
-use crate::lineage::merge;
+use super::copies;
+use super::merge;
+use crate::domain::git::{BlobId, CommitId, CommitInfo, TreeFile};
+use crate::domain::matching::{Matching, Origin, Outcome, Side, SideFile, match_commit};
+use crate::domain::options::Options;
+use crate::error::{Error, MatchError};
 use crate::ports::repository::{Reader, Repository};
-use crate::syntactic::language_files;
-use crate::{
-    BlobId, CommitId, CommitInfo, Error, MatchError, Matching, Options, Origin, Outcome, Side,
-    SideFile, TreeFile, match_commit,
-};
+use crate::usecases::lookup::{Graph, check_state, state_at};
+use crate::usecases::syntactic::language_files;
 
 /// A blob's definitions, as the cache takes them.
 type CacheEntry = (Vec<u8>, FileDefs);

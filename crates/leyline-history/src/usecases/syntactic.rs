@@ -3,14 +3,18 @@
 use std::collections::BTreeSet;
 
 use rayon::prelude::*;
-use sorcerer_leyline_lang::{Budget, OverBudget, analyze_within, for_path};
-use sorcerer_leyline_store::Store;
+use sorcerer_leyline_lang::budget::{Budget, OverBudget};
+use sorcerer_leyline_lang::domain::extract::analyze_within;
+use sorcerer_leyline_lang::domain::registry::for_path;
+use sorcerer_leyline_store::ports::store::Store;
 
 use crate::domain::def_at::DefAt;
+use crate::domain::git::{BlobId, CommitId};
 use crate::domain::index_summary::IndexSummary;
 use crate::domain::language_files::LanguageFiles;
+use crate::domain::options::{MAX_FILE_BYTES, Options};
+use crate::error::Error;
 use crate::ports::repository::{Reader, Repository};
-use crate::{BlobId, CommitId, Error, MAX_FILE_BYTES, Options};
 
 /// Language files of the commit within the size limit and not ignored, in path order,
 /// and what was skipped.
@@ -123,8 +127,8 @@ pub fn index_tree<R: Repository>(
         BATCH,
         || repo.reader(),
         |reader, (blob, name, path)| {
-            let lang =
-                sorcerer_leyline_lang::by_name(name).expect("language came from the registry");
+            let lang = sorcerer_leyline_lang::domain::registry::by_name(name)
+                .expect("language came from the registry");
             let source = reader.read_blob(blob)?;
             match analyze_within(lang, &source, Budget::seconds(seconds)) {
                 Ok(defs) => Ok((blob.0.0.clone(), defs)),
@@ -178,7 +182,7 @@ pub fn defs_at<R: Repository>(
 #[cfg(test)]
 mod tests {
     use super::in_batches;
-    use crate::Error;
+    use crate::error::Error;
 
     #[test]
     fn batches_put_before_a_failure_are_kept() {
