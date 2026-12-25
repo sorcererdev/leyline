@@ -4,10 +4,9 @@ use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, HashMap};
 
-use crate::domain::git::CommitInfo;
-use crate::error::git_err;
-use crate::repo::{from_gix, to_gix};
-use crate::{CommitId, Error, Repo};
+use crate::adapters::repo::{Repo, from_gix, to_gix};
+use crate::domain::git::{CommitId, CommitInfo};
+use crate::error::{Error, git_err};
 
 /// The commit's author time in seconds since the epoch; its committer's when the
 /// author line, or the time on it, cannot be read; 0 when neither can. Read from the

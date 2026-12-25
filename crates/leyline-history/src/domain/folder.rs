@@ -2,6 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sorcerer_leyline_store::domain::oid::Oid;
+use unicode_normalization::UnicodeNormalization;
+
 use crate::domain::git::{BlobId, Change, CommitId};
 
 /// Why the folder did not read a language path, in the kinds a commit's listing has.
@@ -100,5 +103,88 @@ impl Folder {
     /// is read twice.
     pub fn held_bytes(&self, path: &str) -> Option<&[u8]> {
         self.held_contents.get(path).map(Vec::as_slice)
+    }
+}
+
+/// The directories a reading looks in: those the walk entered, `walked`, and every
+/// directory on the way to one of `paths`, which may lie where the walk does not go (a
+/// file committed under a directory git ignores). Sorted, each once, `""` for the root.
+pub(crate) fn looked_in(walked: Vec<String>, paths: &BTreeSet<String>) -> Vec<String> {
+    let mut looked: BTreeSet<String> = walked.into_iter().collect();
+    looked.insert(String::new());
+    for path in paths {
+        let mut at = path.as_str();
+        while let Some((dir, _)) = at.rsplit_once('/') {
+            looked.insert(dir.to_string());
+            at = dir;
+        }
+    }
+    looked.into_iter().collect()
+}
+
+/// `as_git_names` under the two settings given. When several disk names map to one path
+/// (two that differ in letter case on a file system that keeps them apart), the name
+/// equal to the path wins, whatever the order of `names`; else the first.
+pub(crate) fn git_names<'h>(
+    precompose: bool,
+    ignore_case: bool,
+    names: Vec<String>,
+    head: impl Iterator<Item = &'h String>,
+    keep: &dyn Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    let head: BTreeSet<&String> = head.collect();
+    let mut by_case: BTreeMap<String, &String> = BTreeMap::new();
+    if ignore_case {
+        for path in &head {
+            by_case.entry(path.to_ascii_lowercase()).or_insert(path);
+        }
+    }
+    let mut on_disk: BTreeMap<String, String> = BTreeMap::new();
+    for name in names {
+        let mut path = if precompose {
+            name.nfc().collect()
+        } else {
+            name.clone()
+        };
+        if ignore_case
+            && !head.contains(&path)
+            && let Some(at_head) = by_case.get(&path.to_ascii_lowercase())
+        {
+            path = (*at_head).clone();
+        }
+        if keep(&path) {
+            if name == path {
+                on_disk.insert(path, name);
+            } else {
+                on_disk.entry(path).or_insert(name);
+            }
+        }
+    }
+    on_disk
+}
+
+/// The first bytes of BLAKE3 over a tag and `base`'s id, as many as an object id has.
+pub(crate) fn folder_id(base: &CommitId) -> CommitId {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"leyline-folder\0");
+    hasher.update(&base.0.0);
+    let digest = hasher.finalize();
+    let n = base.0.0.len().min(digest.as_bytes().len());
+    CommitId(Oid(digest.as_bytes()[..n].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disk_name_equal_to_the_path_wins_in_either_order() {
+        let head = ["Utils.py".to_string()];
+        for names in [["Utils.py", "utils.py"], ["utils.py", "Utils.py"]] {
+            let names = names.iter().map(|n| n.to_string()).collect();
+            let got = git_names(false, true, names, head.iter(), &|_| true);
+            assert_eq!(got.len(), 1);
+            assert_eq!(got["Utils.py"], "Utils.py");
+        }
     }
 }
