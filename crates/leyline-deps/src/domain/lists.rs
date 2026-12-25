@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::graph::DefId;
-use crate::places::{PlacedName, Places, Settled, TextId};
+use super::graph::DefId;
+use super::places::{PlacedName, Places, Settled, TextId};
 
 /// Why a place was not settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

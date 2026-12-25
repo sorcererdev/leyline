@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_lang::{ImportStatement, ParsedFile, container, own_name};
+use sorcerer_leyline_lang::domain::members::{container, own_name};
+use sorcerer_leyline_lang::domain::parsed::{ImportStatement, ParsedFile};
 
-use crate::graph::{AliasPairs, DefId, Targets, without_ordinal};
-use crate::modules::{Imports, Named};
-use crate::positions::{NameAt, What};
+use super::graph::{AliasPairs, DefId, Targets, without_ordinal};
+use super::modules::{Imports, Named};
+use super::positions::{NameAt, What};
 use crate::tree::TreeDeps;
 
 /// The definitions the top level of `deps.files[file]` binds `text` to: a member of its

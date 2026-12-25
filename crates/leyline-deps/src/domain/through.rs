@@ -10,9 +10,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use sorcerer_leyline_history::SemanticDiff;
+use sorcerer_leyline_history::domain::semantic_diff::SemanticDiff;
 
-use crate::{DefId, Graph, TreeDeps, Use};
+use super::graph::{DefId, Graph, Use};
+use crate::tree::TreeDeps;
 
 /// A definition changed through a dependency.
 #[derive(Debug, Clone, PartialEq)]

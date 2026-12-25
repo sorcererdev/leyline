@@ -9,8 +9,8 @@ use protobuf::Message;
 use sorcerer_leyline_lang::{Budget, Language, address, for_path, parse_address, parse_file};
 
 use crate::Positions;
-use crate::entry::Entry;
-use crate::index::{Document, Index, Occurrence, Relation};
+use crate::domain::entry::Entry;
+use crate::domain::index::{Document, Index, Occurrence, Relation};
 
 /// Lets runs of the indexer go on again after [`crate::stop_runs`], which holds for the
 /// whole process: for a test of stopping, in a test binary of its own.

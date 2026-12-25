@@ -5,13 +5,14 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use sorcerer_leyline_lang::{OverBudget, container, own_name};
+use sorcerer_leyline_lang::budget::OverBudget;
+use sorcerer_leyline_lang::domain::members::{container, own_name};
 
-use crate::graph::{
+use super::graph::{
     DefId, Graph, Rules, TreeFile, Use, after_separator, alias_pairs, without_ordinal,
 };
-use crate::index::IndexError;
-use crate::positions::{Reader, put, put_str};
+use super::index::IndexError;
+use super::positions::{Reader, put, put_str};
 use crate::tree::NotCovered;
 
 /// The first byte of an encoding of [`Places`]: which encoding it is. A kept table is

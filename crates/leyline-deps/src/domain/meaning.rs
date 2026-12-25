@@ -7,9 +7,13 @@ use std::ops::Range;
 
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
-use sorcerer_leyline_lang::{Hash, OverBudget, Renames, Written, parse_address};
+use sorcerer_leyline_lang::budget::OverBudget;
+use sorcerer_leyline_lang::domain::address::parse_address;
+use sorcerer_leyline_lang::domain::hash::Hash;
+use sorcerer_leyline_lang::domain::names::Written;
+use sorcerer_leyline_lang::domain::renames::Renames;
 
-use crate::graph::{DefId, Graph, TreeFile, Use};
+use super::graph::{DefId, Graph, TreeFile, Use};
 
 /// The version of the `meaning` hash, in its header.
 pub const MEANING_VERSION: u32 = 1;

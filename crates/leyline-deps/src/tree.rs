@@ -28,7 +28,7 @@ use sorcerer_leyline_lang::{
 };
 use sorcerer_leyline_store::{DepsKey, DepsStore, Oid, StoreError};
 
-use crate::entry::{Entry, Remembered};
+use crate::domain::entry::{Entry, Remembered};
 use crate::runner::{MAX_REASON, POLL, runs_stopped, stopped};
 use crate::{
     DepsConfig, Found, Graph, PLACES_VERSION, POSITIONS_VERSION, Places, Positions, RunFailure,

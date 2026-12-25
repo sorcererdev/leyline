@@ -16,7 +16,9 @@
 
 use std::time::Duration;
 
-use crate::{NotCovered, Positions, Unavailable};
+use super::positions::Positions;
+use crate::runner::Unavailable;
+use crate::tree::NotCovered;
 
 /// The first byte of an entry.
 const ENTRY: u8 = 2;

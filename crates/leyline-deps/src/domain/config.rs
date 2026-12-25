@@ -8,8 +8,10 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::Deserialize;
 
+use super::graph::Rules;
+use super::index::Columns;
+use super::positions::ModuleRule;
 use crate::runner::{Named, reason_line};
-use crate::{Columns, ModuleRule, Rules};
 
 /// What the dependency half knows about one language's indexer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,11 +379,13 @@ fn check_write(files: &[WriteFile], exported: &GlobSet) -> Result<(), String> {
 /// The config of a registered language, parsed once; None for a language without
 /// `deps.toml`. A registered file that does not parse, or whose `exports` or `bases`
 /// query does not compile for the language's grammar, is a bug of the build: a panic.
-pub fn config_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static DepsConfig> {
+pub fn config_of(
+    language: &sorcerer_leyline_lang::domain::registry::Language,
+) -> Option<&'static DepsConfig> {
     static ALL: OnceLock<BTreeMap<&'static str, DepsConfig>> = OnceLock::new();
     language.deps_toml()?;
     let all = ALL.get_or_init(|| {
-        sorcerer_leyline_lang::all()
+        sorcerer_leyline_lang::domain::registry::all()
             .iter()
             .filter_map(|l| {
                 let text = l.deps_toml()?;
@@ -457,11 +461,13 @@ impl SetupConfig {
 /// The recipe of a registered language, parsed once; None for a language without
 /// `setup.toml`. A registered recipe that does not parse, or names a file the language
 /// does not carry, is a bug of the build: a panic.
-pub fn setup_of(language: &sorcerer_leyline_lang::Language) -> Option<&'static SetupConfig> {
+pub fn setup_of(
+    language: &sorcerer_leyline_lang::domain::registry::Language,
+) -> Option<&'static SetupConfig> {
     static ALL: OnceLock<BTreeMap<&'static str, SetupConfig>> = OnceLock::new();
     language.setup_toml()?;
     let all = ALL.get_or_init(|| {
-        sorcerer_leyline_lang::all()
+        sorcerer_leyline_lang::domain::registry::all()
             .iter()
             .filter_map(|l| {
                 let text = l.setup_toml()?;

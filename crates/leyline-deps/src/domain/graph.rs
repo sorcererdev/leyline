@@ -5,13 +5,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_lang::{
-    ImportShape, ImportStatement, Name, OverBudget, ParsedFile, address, container, own_name,
-};
+use sorcerer_leyline_lang::budget::OverBudget;
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::members::{container, own_name};
+use sorcerer_leyline_lang::domain::names::Name;
+use sorcerer_leyline_lang::domain::parsed::{ImportShape, ImportStatement, ParsedFile};
 
-use crate::exports::{Exports, ModuleFile};
-use crate::modules::{Imports, Named, Resolved, file_in, package_dir, resolve};
-use crate::positions::{NameAt, Place, Positions, What};
+use super::exports::{Exports, ModuleFile};
+use super::modules::{Imports, Named, Resolved, file_in, package_dir, resolve};
+use super::positions::{NameAt, Place, Positions, What};
 
 /// A file of the tree, parsed.
 #[derive(Clone, Copy)]

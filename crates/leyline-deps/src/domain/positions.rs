@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::index::{Columns, Index, IndexError, Lines, Relation};
+use super::index::{Columns, Index, IndexError, Lines, Relation};
 
 /// Where a symbol is defined: a byte range of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]

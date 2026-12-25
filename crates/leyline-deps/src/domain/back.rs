@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::{DefId, Places, Settled};
+use super::graph::DefId;
+use super::places::{Places, Settled};
 
 /// What a walk back along the uses of a table found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

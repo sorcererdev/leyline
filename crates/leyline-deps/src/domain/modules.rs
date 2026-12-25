@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_lang::ImportStatement;
+use sorcerer_leyline_lang::domain::parsed::ImportStatement;
 
 /// What a candidate file writes for the module's name as a path.
 const NAME: &str = "{name}";
