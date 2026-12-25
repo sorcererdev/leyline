@@ -6,7 +6,7 @@
 #   flat NAME REASON    it will not get layer directories, for the reason given
 flat leyline-platform all of it is adapter code; part 4 replaces it with the monorepo's
 flat leyline-testkit support for tests and the stand-in program
-pending leyline-city
+layered leyline-city
 pending leyline-cli
 pending leyline-deps
 pending leyline-dupes
