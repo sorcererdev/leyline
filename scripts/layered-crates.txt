@@ -12,4 +12,4 @@ pending leyline-deps
 pending leyline-dupes
 pending leyline-history
 layered leyline-lang
-pending leyline-store
+layered leyline-store
