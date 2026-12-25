@@ -1,0 +1,15 @@
+# The crates scripts/check-layers.sh reads, one a line, by the directory's name
+# under crates/. Every directory under crates/ is named here exactly once, after
+# one of three words:
+#   layered NAME        its source is sorted into layer directories; the check reads it
+#   pending NAME        it will get layer directories; the check does not read it yet
+#   flat NAME REASON    it will not get layer directories, for the reason given
+flat leyline-platform all of it is adapter code; part 4 replaces it with the monorepo's
+flat leyline-testkit support for tests and the stand-in program
+pending leyline-city
+pending leyline-cli
+pending leyline-deps
+pending leyline-dupes
+pending leyline-history
+pending leyline-lang
+pending leyline-store
