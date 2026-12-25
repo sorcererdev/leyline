@@ -11,5 +11,5 @@ pending leyline-cli
 pending leyline-deps
 pending leyline-dupes
 pending leyline-history
-pending leyline-lang
+layered leyline-lang
 pending leyline-store
