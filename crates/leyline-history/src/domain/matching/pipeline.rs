@@ -3,8 +3,9 @@
 use sorcerer_leyline_lang::domain::renames::Renames;
 
 use super::input::{GivenPair, Side};
-use super::outcome::{MatchError, Matching, Origin, Outcome};
+use super::outcome::{Matching, Origin, Outcome};
 use super::state::State;
+use crate::error::MatchError;
 
 /// What became of every definition of `new`, against `old`.
 pub fn match_commit(old: &Side, new: &Side) -> Result<Matching, MatchError> {

@@ -3,11 +3,12 @@
 
 use std::path::Path;
 
-use sorcerer_leyline_store::Oid;
+use sorcerer_leyline_store::domain::oid::Oid;
 
-use crate::{
-    BlobId, Change, CommitId, CommitInfo, Error, ExportLimits, Folder, IgnoreSet, TreeListing,
-};
+use crate::domain::folder::Folder;
+use crate::domain::git::{BlobId, Change, CommitId, CommitInfo, ExportLimits, TreeListing};
+use crate::domain::ignore::IgnoreSet;
+use crate::error::Error;
 
 /// A git repository as the use cases read it, shared between threads.
 pub trait Repository: Sync {

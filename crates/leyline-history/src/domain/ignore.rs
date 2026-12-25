@@ -3,7 +3,7 @@
 use ::ignore::Match;
 use ::ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::Error;
+use crate::error::Error;
 
 /// Compiled ignore patterns and their fingerprint. Built from text only: it never
 /// reads the file system.

@@ -1,4 +1,11 @@
+pub mod def_at;
+pub mod folder;
+pub mod git;
 pub mod ignore;
+pub mod index_summary;
+pub mod language_files;
 pub mod lineage;
 pub mod matching;
+pub mod options;
 pub mod params;
+pub mod semantic_diff;

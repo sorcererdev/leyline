@@ -24,9 +24,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::MatchError;
 use super::state::{At, OrderKey, State, Table};
 use crate::domain::params::{NAME_FLOOR, referenced_floor};
+use crate::error::MatchError;
 
 /// One whole vote: the least common multiple of 1..=16.
 pub(super) const VOTE: u64 = 720_720;

@@ -3,49 +3,14 @@
 use std::collections::BTreeSet;
 
 use rayon::prelude::*;
-use sorcerer_leyline_lang::{Budget, Definition, Language, OverBudget, analyze_within, for_path};
+use sorcerer_leyline_lang::{Budget, OverBudget, analyze_within, for_path};
 use sorcerer_leyline_store::Store;
 
+use crate::domain::def_at::DefAt;
+use crate::domain::index_summary::IndexSummary;
+use crate::domain::language_files::LanguageFiles;
 use crate::ports::repository::{Reader, Repository};
-use crate::{BlobId, CommitId, Error, MAX_FILE_BYTES, Options, TreeFile};
-
-#[derive(Default, PartialEq, Eq, Debug)]
-pub struct IndexSummary {
-    /// Language files within the size limit.
-    pub files: u32,
-    pub parsed: u32,
-    pub cached: u32,
-    pub skipped_large: u32,
-    pub skipped_non_utf8: u32,
-    /// Symbolic links in the tree, whatever their names.
-    pub skipped_symlinks: u32,
-    /// Submodule entries in the tree.
-    pub skipped_submodules: u32,
-    /// Regular files in the tree that the ignore set matches, whatever their names.
-    pub skipped_ignored: u32,
-}
-
-pub struct DefAt {
-    pub path: String,
-    pub blob: BlobId,
-    pub index: u32,
-    pub language: String,
-    pub def: Definition,
-}
-
-/// Indexable files in path order, and the summary's counts of skipped entries.
-pub struct LanguageFiles {
-    /// Each file and its language.
-    pub files: Vec<(TreeFile, &'static Language)>,
-    /// The paths of the files of a language that are not read, sorted: those over the
-    /// size limit, ignored, not UTF-8 (in their lossy form) or symbolic links.
-    pub unread: Vec<String>,
-    large: u32,
-    non_utf8: u32,
-    symlinks: u32,
-    submodules: u32,
-    ignored: u32,
-}
+use crate::{BlobId, CommitId, Error, MAX_FILE_BYTES, Options};
 
 /// Language files of the commit within the size limit and not ignored, in path order,
 /// and what was skipped.

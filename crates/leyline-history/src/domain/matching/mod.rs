@@ -24,7 +24,7 @@ mod work;
 
 pub(crate) use classes::prefixes;
 pub use input::{GivenPair, Side, SideFile};
-pub use outcome::{EventDraft, MatchError, Matching, Origin, Outcome};
+pub use outcome::{EventDraft, Matching, Origin, Outcome};
 pub use pipeline::{match_commit, match_with};
 use work::count;
 pub use work::{MatchWork, match_work_on_this_thread};

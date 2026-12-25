@@ -7,9 +7,10 @@ use sorcerer_leyline_store::domain::lineage::EventKind;
 
 use std::collections::BTreeSet;
 
+use super::EventDraft;
 use super::renames::for_definition;
 use super::state::{At, State};
-use super::{EventDraft, MatchError};
+use crate::error::MatchError;
 
 impl State<'_, '_> {
     pub fn events(

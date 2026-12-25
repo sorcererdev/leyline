@@ -4,32 +4,10 @@ use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, HashMap};
 
+use crate::domain::git::CommitInfo;
+use crate::error::git_err;
 use crate::repo::{from_gix, to_gix};
-use crate::{CommitId, Error, Folder, Repo, git_err};
-
-/// One commit's place in the graph.
-pub struct CommitInfo {
-    pub id: CommitId,
-    /// Parents present in the object store, in the commit's own order.
-    pub parents: Vec<CommitId>,
-    /// Seconds since the epoch, UTC. Only displayed: the committer's time when the
-    /// author line cannot be read, and 0 when neither can.
-    pub author_time: i64,
-    /// Some parent is absent from the object store (a shallow clone's boundary).
-    pub missing_parents: bool,
-}
-
-impl CommitInfo {
-    /// The working folder's place: its only parent is its base, its author time is 0.
-    pub(crate) fn of_folder(folder: &Folder) -> CommitInfo {
-        CommitInfo {
-            id: folder.id.clone(),
-            parents: vec![folder.base.clone()],
-            author_time: 0,
-            missing_parents: false,
-        }
-    }
-}
+use crate::{CommitId, Error, Repo};
 
 /// The commit's author time in seconds since the epoch; its committer's when the
 /// author line, or the time on it, cannot be read; 0 when neither can. Read from the

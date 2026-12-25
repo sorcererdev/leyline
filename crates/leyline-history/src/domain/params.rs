@@ -82,7 +82,7 @@ pub fn referenced_floor() -> f64 {
 #[cfg(feature = "tuning")]
 pub fn referenced_floor() -> f64 {
     static VALUE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *VALUE.get_or_init(|| tuned("LEYLINE_TUNE_REFERENCED_FLOOR", REFERENCED_FLOOR))
+    *VALUE.get_or_init(|| crate::tuning::tuned("LEYLINE_TUNE_REFERENCED_FLOOR", REFERENCED_FLOOR))
 }
 
 /// [`WITNESS_SPREAD`], or under the `tuning` feature `LEYLINE_TUNE_WITNESS_SPREAD` when
@@ -96,27 +96,13 @@ pub fn witness_spread() -> u64 {
 pub fn witness_spread() -> u64 {
     static VALUE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        let spread = tuned("LEYLINE_TUNE_WITNESS_SPREAD", WITNESS_SPREAD);
+        let spread = crate::tuning::tuned("LEYLINE_TUNE_WITNESS_SPREAD", WITNESS_SPREAD);
         assert!(
             spread <= 16,
             "LEYLINE_TUNE_WITNESS_SPREAD is {spread}, more than 16"
         );
         spread
     })
-}
-
-/// The environment variable `name` parsed, or `default` when it is unset. Read once per
-/// constant; a value that does not parse is a mistake in the tuning run, so it panics.
-#[cfg(feature = "tuning")]
-fn tuned<T: std::str::FromStr>(name: &str, default: T) -> T {
-    match std::env::var(name) {
-        Ok(text) => text
-            .trim()
-            .parse()
-            .unwrap_or_else(|_| panic!("{name}={text:?} is not a valid value")),
-        Err(std::env::VarError::NotPresent) => default,
-        Err(e) => panic!("{name}: {e}"),
-    }
 }
 
 /// The constants' names and values in a fixed order, as bytes: each line
@@ -135,7 +121,7 @@ pub fn fingerprint() -> Vec<u8> {
         format!("REFERENCED_FLOOR={:#018x}", referenced_floor().to_bits()),
         format!("WITNESS_SPREAD={}", witness_spread()),
         format!("NAME_FLOOR={:#018x}", NAME_FLOOR.to_bits()),
-        format!("MAX_FILE_BYTES={}", crate::MAX_FILE_BYTES),
+        format!("MAX_FILE_BYTES={}", crate::domain::options::MAX_FILE_BYTES),
         format!("EVENTS_VERSION={EVENTS_VERSION}"),
     ];
     let mut bytes = Vec::new();

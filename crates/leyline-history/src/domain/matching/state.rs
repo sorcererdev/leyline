@@ -13,10 +13,11 @@ use sorcerer_leyline_lang::domain::parsed::ParsedFile;
 use sorcerer_leyline_lang::domain::registry::{Language, by_name};
 use sorcerer_leyline_lang::domain::renames::Renames;
 
+use super::Side;
 use super::classes::{self, Node};
 use super::renames::{RenameBook, for_definition};
-use super::{MatchError, Side};
 use crate::domain::params::MIN_SIZE;
+use crate::error::MatchError;
 
 /// A definition: a file in path order, and an index into its definitions.
 pub(super) type At = (usize, usize);

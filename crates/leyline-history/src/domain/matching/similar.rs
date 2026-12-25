@@ -37,13 +37,13 @@ use sorcerer_leyline_lang::domain::hash::Hash;
 use sorcerer_leyline_lang::domain::renames::Renames;
 use sorcerer_leyline_lang::domain::similarity::similarity;
 
-use super::MatchError;
 use super::classes::Node;
 use super::renames::for_definition;
 use super::state::{At, OrderKey, State};
 use crate::domain::params::{
     MIN_SIZE, MODULE_OVERLAP, SIMILAR_CANDIDATES, SIMILARITY_THRESHOLD, SKELETON_FLOOR,
 };
+use crate::error::MatchError;
 
 /// A shingle and which occurrence of it in its list.
 type Token = (u64, u32);

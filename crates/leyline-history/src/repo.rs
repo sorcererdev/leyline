@@ -8,17 +8,11 @@ use gix::objs::tree::EntryKind;
 use sorcerer_leyline_platform::files::keeps_name;
 use sorcerer_leyline_store::Oid;
 
-use crate::folder::Unread;
+use crate::domain::folder::Unread;
+use crate::domain::git::{BlobId, Change, CommitId, ExportLimits, TreeFile, TreeListing};
+use crate::error::git_err;
 use crate::ports::repository::{Reader, Repository};
-use crate::{CommitInfo, Error, Folder, IgnoreSet, MAX_FILE_BYTES, git_err};
-
-/// A commit's object id.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct CommitId(pub Oid);
-
-/// A blob's object id.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct BlobId(pub Oid);
+use crate::{CommitInfo, Error, Folder, IgnoreSet, MAX_FILE_BYTES};
 
 pub(crate) fn to_gix(oid: &Oid) -> Result<gix::ObjectId, Error> {
     gix::ObjectId::try_from(oid.0.as_slice()).map_err(git_err)
@@ -26,16 +20,6 @@ pub(crate) fn to_gix(oid: &Oid) -> Result<gix::ObjectId, Error> {
 
 pub(crate) fn from_gix(id: impl AsRef<gix::oid>) -> Oid {
     Oid(id.as_ref().as_bytes().to_vec())
-}
-
-/// A regular file that differs between two trees.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Change {
-    pub path: String,
-    /// The blob before, if the file existed.
-    pub old: Option<BlobId>,
-    /// The blob after, if the file exists.
-    pub new: Option<BlobId>,
 }
 
 thread_local! {
@@ -89,29 +73,6 @@ fn tree_of(repo: &gix::Repository, commit: &CommitId) -> Result<gix::ObjectId, E
         .tree_id()
         .map_err(git_err)?
         .detach())
-}
-
-pub struct TreeFile {
-    pub path: String,
-    pub blob: BlobId,
-    pub size: u64,
-}
-
-pub struct TreeListing {
-    /// Regular files only, sorted by path bytes.
-    pub files: Vec<TreeFile>,
-    /// Regular files whose paths are not UTF-8.
-    pub skipped_non_utf8: u32,
-    /// Symbolic links, which are never followed or read.
-    pub skipped_symlinks: u32,
-    /// Submodule entries, whose trees belong to another repository.
-    pub skipped_submodules: u32,
-    /// Regular files whose paths the ignore set matches.
-    pub skipped_ignored: u32,
-    /// The paths of the regular files ignored, of those whose paths are not UTF-8, and of
-    /// the symbolic links, in no order. A path that is not UTF-8 is in its lossy form, as
-    /// `String::from_utf8_lossy` gives it. Submodules are not named.
-    pub skipped_paths: Vec<String>,
 }
 
 /// What a skipped path of a commit's listing is.
@@ -750,13 +711,6 @@ fn overlay(base: Vec<Change>, folder: &Folder) -> Vec<Change> {
         .filter(|(_, (old, new))| old != new)
         .map(|(path, (old, new))| Change { path, old, new })
         .collect()
-}
-
-/// The most one export may write: files, and bytes over all of them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExportLimits {
-    pub files: u64,
-    pub bytes: u64,
 }
 
 /// `n` with a comma between each group of three digits: `500,000`.

@@ -7,10 +7,11 @@ use sorcerer_leyline_lang::domain::extract::Definition;
 use sorcerer_leyline_lang::domain::hash::Hash;
 use sorcerer_leyline_lang::domain::renames::Renames;
 
+use super::GivenPair;
 use super::classes::{self, Node};
 use super::renames::{for_definition, sort_modules};
 use super::state::{At, Link, State};
-use super::{GivenPair, MatchError};
+use crate::error::MatchError;
 
 /// What a definition is indexed by: module or not, kind, and a hash.
 type Key = (bool, String, Hash);

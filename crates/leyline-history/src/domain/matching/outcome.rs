@@ -1,5 +1,4 @@
-//! What matching answers: the outcome of each definition, what was deleted and renamed,
-//! and the error when a file takes too long.
+//! What matching answers: the outcome of each definition, what was deleted and renamed.
 
 use sorcerer_leyline_lang::domain::renames::Renames;
 use sorcerer_leyline_store::domain::lineage::EventKind;
@@ -47,11 +46,4 @@ pub struct Matching {
     /// What this commit renamed: the renames given, and those found by the passes that
     /// do not guess.
     pub renames: Renames,
-}
-
-/// A question to a ParsedFile ran out of budget; `path` is the file it was asked of.
-#[derive(thiserror::Error, Clone, PartialEq, Eq, Debug)]
-pub enum MatchError {
-    #[error("{path} took too long to analyse while matching")]
-    OverBudget { path: String },
 }

@@ -2,7 +2,7 @@
 
 use sorcerer_leyline_store::domain::lineage::LineageId;
 
-use crate::DefAt;
+use crate::domain::def_at::DefAt;
 
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct HistorySummary {
