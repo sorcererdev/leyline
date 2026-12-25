@@ -236,7 +236,7 @@ pub struct TestsConfig {
 
 #[cfg(test)]
 mod tests {
-    use crate::registry::{Language, TEST_GRAMMAR, for_test};
+    use crate::domain::registry::{Language, TEST_GRAMMAR, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class

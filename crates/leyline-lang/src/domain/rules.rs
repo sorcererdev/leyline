@@ -3,7 +3,7 @@
 
 use tree_sitter::Node;
 
-use crate::config::{LanguageConfig, Rule};
+use crate::domain::config::{LanguageConfig, Rule};
 
 /// What the node rules decide for one node that is not a comment.
 pub(crate) enum Decision<'t, 'r> {

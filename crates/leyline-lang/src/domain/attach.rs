@@ -7,8 +7,8 @@ use std::ops::Range;
 use regex::bytes::Regex;
 use tree_sitter::Node;
 
-use crate::config::LanguageConfig;
-use crate::rules::check_node_kind;
+use crate::domain::config::LanguageConfig;
+use crate::domain::rules::check_node_kind;
 
 /// One compiled `attach` entry.
 pub(crate) struct AttachRule {

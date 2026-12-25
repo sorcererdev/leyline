@@ -11,13 +11,13 @@ use tree_sitter::{
     StreamingIterator, Tree,
 };
 
-use crate::attach::Attachables;
 use crate::budget::{Budget, Meter, OverBudget};
+use crate::domain::attach::Attachables;
 
-use crate::config::LanguageConfig;
-use crate::hash::{Flavor, Hash, hasher};
-use crate::parsed::{ParsedFile, parse_file};
-use crate::registry::Language;
+use crate::domain::config::LanguageConfig;
+use crate::domain::hash::{Flavor, Hash, hasher};
+use crate::domain::parsed::{ParsedFile, parse_file};
+use crate::domain::registry::Language;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Definition {
@@ -1007,8 +1007,8 @@ fn to_u32(n: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::analyze;
-    use crate::normalize::{Idents, normalized_text};
-    use crate::registry::{Language, TEST_GRAMMAR, for_test};
+    use crate::domain::normalize::{Idents, normalized_text};
+    use crate::domain::registry::{Language, TEST_GRAMMAR, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class

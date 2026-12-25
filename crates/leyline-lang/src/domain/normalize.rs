@@ -84,15 +84,15 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 use crate::budget::{Budget, Meter, OverBudget};
-use crate::config::Literal;
-use crate::extract::FileDefs;
-use crate::hash::{Flavor, Hash, hasher};
-use crate::names::Written;
-use crate::parsed::{DefIds, Likeness, parse_file};
-use crate::registry::Language;
-use crate::renames::Renamer;
-use crate::rules::{Decision, Rules};
-use crate::similarity::run_hashes;
+use crate::domain::config::Literal;
+use crate::domain::extract::FileDefs;
+use crate::domain::hash::{Flavor, Hash, hasher};
+use crate::domain::names::Written;
+use crate::domain::parsed::{DefIds, Likeness, parse_file};
+use crate::domain::registry::Language;
+use crate::domain::renames::Renamer;
+use crate::domain::rules::{Decision, Rules};
+use crate::domain::similarity::run_hashes;
 
 /// How identifiers other than the definition's own name are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1527,8 +1527,8 @@ fn escape_into(out: &mut String, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::{Idents, normalized_text};
-    use crate::extract::analyze;
-    use crate::registry::{Language, TEST_GRAMMAR, by_name, for_test};
+    use crate::domain::extract::analyze;
+    use crate::domain::registry::{Language, TEST_GRAMMAR, by_name, for_test};
 
     const TAGS: &str = r#"
 (class_definition name: (identifier) @name) @definition.class
@@ -1657,7 +1657,7 @@ keep_name = []
         by_name(TEST_GRAMMAR).unwrap()
     }
 
-    fn shape(src: &str) -> crate::hash::Hash {
+    fn shape(src: &str) -> crate::domain::hash::Hash {
         analyze(py(), src.as_bytes()).defs[1].shape
     }
 
@@ -2096,8 +2096,8 @@ parent = "argument_list"
         src: &str,
         modules: &[(&str, &str)],
         names: &[(&str, &str)],
-    ) -> crate::hash::Hash {
-        let renames = crate::renames::Renames {
+    ) -> crate::domain::hash::Hash {
+        let renames = crate::domain::renames::Renames {
             names: names
                 .iter()
                 .map(|&(a, b)| (a.to_string(), b.to_string()))
@@ -2107,8 +2107,12 @@ parent = "argument_list"
                 .map(|&(a, b)| (a.to_string(), b.to_string()))
                 .collect(),
         };
-        let p = crate::parsed::parse_file(l, src.as_bytes(), crate::budget::Budget::unlimited())
-            .unwrap();
+        let p = crate::domain::parsed::parse_file(
+            l,
+            src.as_bytes(),
+            crate::budget::Budget::unlimited(),
+        )
+        .unwrap();
         p.shape_under(0, &renames).unwrap().unwrap()
     }
 

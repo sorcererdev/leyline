@@ -68,8 +68,8 @@ fn window_hashes(items: &[String], width: usize, header: &[u8]) -> Vec<u64> {
 mod tests {
     use super::similarity;
     use crate::budget::Budget;
-    use crate::parsed::parse_file;
-    use crate::registry::{TEST_GRAMMAR, by_name};
+    use crate::domain::parsed::parse_file;
+    use crate::domain::registry::{TEST_GRAMMAR, by_name};
 
     #[test]
     fn identical_lists_score_one_and_disjoint_score_zero() {

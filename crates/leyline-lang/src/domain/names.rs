@@ -7,7 +7,7 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use crate::budget::{Meter, OverBudget};
-use crate::registry::Language;
+use crate::domain::registry::Language;
 
 /// One identifier leaf of a definition's own nodes, nested definitions excluded.
 #[derive(Clone, PartialEq, Eq, Debug)]

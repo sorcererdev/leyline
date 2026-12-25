@@ -2,7 +2,7 @@
 //! own name, and its size with everything inside it. One notion of each, for the
 //! matcher, the diff, the copy lookup and the commands.
 
-use crate::extract::Definition;
+use crate::domain::extract::Definition;
 
 /// The index of the definition's container, when it has a valid one: an earlier
 /// definition of the file.
@@ -53,8 +53,8 @@ pub fn whole_sizes<'a>(defs: impl IntoIterator<Item = &'a Definition>) -> Vec<u6
 #[cfg(test)]
 mod tests {
     use super::{container_name, own_name, whole_sizes};
-    use crate::extract::Definition;
-    use crate::hash::Hash;
+    use crate::domain::extract::Definition;
+    use crate::domain::hash::Hash;
 
     fn def(name: &str, parent: Option<u32>, size: u32) -> Definition {
         Definition {

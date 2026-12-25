@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
-use crate::attach::{self, AttachRule};
-use crate::config::{LanguageConfig, LikenessConfig, TestsConfig};
-use crate::rules::check_config;
+use crate::domain::attach::{self, AttachRule};
+use crate::domain::config::{LanguageConfig, LikenessConfig, TestsConfig};
+use crate::domain::rules::check_config;
 
 pub struct Language {
     pub name: &'static str,
@@ -141,34 +141,36 @@ const ENTRIES: &[(&str, Entry)] = &[
         "haskell",
         Entry {
             grammar: || tree_sitter_haskell::LANGUAGE.into(),
-            config_toml: include_str!("../../../languages/haskell/language.toml"),
-            tags_scm: include_str!("../../../languages/haskell/tags.scm"),
+            config_toml: include_str!("../../../../languages/haskell/language.toml"),
+            tags_scm: include_str!("../../../../languages/haskell/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
-            likeness_toml: Some(include_str!("../../../languages/haskell/likeness.toml")),
-            tests_toml: Some(include_str!("../../../languages/haskell/tests.toml")),
+            likeness_toml: Some(include_str!("../../../../languages/haskell/likeness.toml")),
+            tests_toml: Some(include_str!("../../../../languages/haskell/tests.toml")),
         },
     ),
     (
         "javascript",
         Entry {
             grammar: || tree_sitter_javascript::LANGUAGE.into(),
-            config_toml: include_str!("../../../languages/javascript/language.toml"),
-            tags_scm: include_str!("../../../languages/javascript/tags.scm"),
+            config_toml: include_str!("../../../../languages/javascript/language.toml"),
+            tags_scm: include_str!("../../../../languages/javascript/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
-            likeness_toml: Some(include_str!("../../../languages/javascript/likeness.toml")),
-            tests_toml: Some(include_str!("../../../languages/javascript/tests.toml")),
+            likeness_toml: Some(include_str!(
+                "../../../../languages/javascript/likeness.toml"
+            )),
+            tests_toml: Some(include_str!("../../../../languages/javascript/tests.toml")),
         },
     ),
     (
         "json",
         Entry {
             grammar: || tree_sitter_json::LANGUAGE.into(),
-            config_toml: include_str!("../../../languages/json/language.toml"),
-            tags_scm: include_str!("../../../languages/json/tags.scm"),
+            config_toml: include_str!("../../../../languages/json/language.toml"),
+            tags_scm: include_str!("../../../../languages/json/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
@@ -182,8 +184,8 @@ const ENTRIES: &[(&str, Entry)] = &[
         "markdown",
         Entry {
             grammar: || tree_sitter_md::LANGUAGE.into(),
-            config_toml: include_str!("../../../languages/markdown/language.toml"),
-            tags_scm: include_str!("../../../languages/markdown/tags.scm"),
+            config_toml: include_str!("../../../../languages/markdown/language.toml"),
+            tags_scm: include_str!("../../../../languages/markdown/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
@@ -195,43 +197,43 @@ const ENTRIES: &[(&str, Entry)] = &[
         "python",
         Entry {
             grammar: || tree_sitter_python::LANGUAGE.into(),
-            config_toml: include_str!("../../../languages/python/language.toml"),
-            tags_scm: include_str!("../../../languages/python/tags.scm"),
-            deps_toml: Some(include_str!("../../../languages/python/deps.toml")),
-            setup_toml: Some(include_str!("../../../languages/python/setup.toml")),
+            config_toml: include_str!("../../../../languages/python/language.toml"),
+            tags_scm: include_str!("../../../../languages/python/tags.scm"),
+            deps_toml: Some(include_str!("../../../../languages/python/deps.toml")),
+            setup_toml: Some(include_str!("../../../../languages/python/setup.toml")),
             setup_files: &[
                 (
                     "package.json",
-                    include_str!("../../../languages/python/setup/package.json"),
+                    include_str!("../../../../languages/python/setup/package.json"),
                 ),
                 (
                     "package-lock.json",
-                    include_str!("../../../languages/python/setup/package-lock.json"),
+                    include_str!("../../../../languages/python/setup/package-lock.json"),
                 ),
             ],
-            likeness_toml: Some(include_str!("../../../languages/python/likeness.toml")),
-            tests_toml: Some(include_str!("../../../languages/python/tests.toml")),
+            likeness_toml: Some(include_str!("../../../../languages/python/likeness.toml")),
+            tests_toml: Some(include_str!("../../../../languages/python/tests.toml")),
         },
     ),
     (
         "rust",
         Entry {
             grammar: || tree_sitter_rust::LANGUAGE.into(),
-            config_toml: include_str!("../../../languages/rust/language.toml"),
-            tags_scm: include_str!("../../../languages/rust/tags.scm"),
+            config_toml: include_str!("../../../../languages/rust/language.toml"),
+            tags_scm: include_str!("../../../../languages/rust/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
-            likeness_toml: Some(include_str!("../../../languages/rust/likeness.toml")),
-            tests_toml: Some(include_str!("../../../languages/rust/tests.toml")),
+            likeness_toml: Some(include_str!("../../../../languages/rust/likeness.toml")),
+            tests_toml: Some(include_str!("../../../../languages/rust/tests.toml")),
         },
     ),
     (
         "toml",
         Entry {
             grammar: || tree_sitter_toml_ng::LANGUAGE.into(),
-            config_toml: include_str!("../../../languages/toml/language.toml"),
-            tags_scm: include_str!("../../../languages/toml/tags.scm"),
+            config_toml: include_str!("../../../../languages/toml/language.toml"),
+            tags_scm: include_str!("../../../../languages/toml/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
@@ -245,26 +247,30 @@ const ENTRIES: &[(&str, Entry)] = &[
         "tsx",
         Entry {
             grammar: || tree_sitter_typescript::LANGUAGE_TSX.into(),
-            config_toml: include_str!("../../../languages/tsx/language.toml"),
-            tags_scm: include_str!("../../../languages/typescript/tags.scm"),
+            config_toml: include_str!("../../../../languages/tsx/language.toml"),
+            tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
-            likeness_toml: Some(include_str!("../../../languages/typescript/likeness.toml")),
-            tests_toml: Some(include_str!("../../../languages/typescript/tests.toml")),
+            likeness_toml: Some(include_str!(
+                "../../../../languages/typescript/likeness.toml"
+            )),
+            tests_toml: Some(include_str!("../../../../languages/typescript/tests.toml")),
         },
     ),
     (
         "typescript",
         Entry {
             grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            config_toml: include_str!("../../../languages/typescript/language.toml"),
-            tags_scm: include_str!("../../../languages/typescript/tags.scm"),
+            config_toml: include_str!("../../../../languages/typescript/language.toml"),
+            tags_scm: include_str!("../../../../languages/typescript/tags.scm"),
             deps_toml: None,
             setup_toml: None,
             setup_files: &[],
-            likeness_toml: Some(include_str!("../../../languages/typescript/likeness.toml")),
-            tests_toml: Some(include_str!("../../../languages/typescript/tests.toml")),
+            likeness_toml: Some(include_str!(
+                "../../../../languages/typescript/likeness.toml"
+            )),
+            tests_toml: Some(include_str!("../../../../languages/typescript/tests.toml")),
         },
     ),
 ];

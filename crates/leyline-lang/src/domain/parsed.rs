@@ -13,13 +13,13 @@ use tree_sitter::{
 };
 
 use crate::budget::{Budget, Meter, OverBudget};
-use crate::extract::{DefNodes, FileDefs, extract, fill_trees, parse};
-use crate::hash::Hash;
-use crate::names::{Leaves, Name, Written, names};
-use crate::normalize::{File, Idents, LikenessText, Walker};
-use crate::registry::Language;
-use crate::renames::{Renamer, Renames};
-use crate::similarity::shingle_hashes;
+use crate::domain::extract::{DefNodes, FileDefs, extract, fill_trees, parse};
+use crate::domain::hash::Hash;
+use crate::domain::names::{Leaves, Name, Written, names};
+use crate::domain::normalize::{File, Idents, LikenessText, Walker};
+use crate::domain::registry::Language;
+use crate::domain::renames::{Renamer, Renames};
+use crate::domain::similarity::shingle_hashes;
 
 /// A file's tree and definitions, with their hashes.
 pub struct ParsedFile<'s> {
@@ -785,10 +785,10 @@ fn find<'t>(root: Node<'t>, at: &NodeAt, meter: &Meter) -> Result<Option<Node<'t
 mod tests {
     use super::parse_file;
     use crate::budget::{Budget, OverBudget};
-    use crate::names::Written;
-    use crate::normalize::{Idents, LikenessText};
-    use crate::registry::{TEST_GRAMMAR, by_name};
-    use crate::renames::Renames;
+    use crate::domain::names::Written;
+    use crate::domain::normalize::{Idents, LikenessText};
+    use crate::domain::registry::{TEST_GRAMMAR, by_name};
+    use crate::domain::renames::Renames;
 
     #[test]
     fn a_large_definition_under_a_tiny_budget_is_over_budget() {

@@ -9,8 +9,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::config::LanguageConfig;
-use crate::registry::Language;
+use crate::domain::config::LanguageConfig;
+use crate::domain::registry::Language;
 
 /// Renames to apply to a definition's `shape` text; see
 /// [`ParsedFile::shape_under`](crate::ParsedFile::shape_under) for how they apply.
@@ -154,7 +154,7 @@ pub fn module_names(lang: &Language, path: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{Renamer, Renames, split};
-    use crate::registry::{TEST_GRAMMAR, by_name};
+    use crate::domain::registry::{TEST_GRAMMAR, by_name};
 
     #[test]
     fn a_path_with_an_empty_or_dotted_component_has_no_module_name() {
