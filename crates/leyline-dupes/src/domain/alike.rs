@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rayon::prelude::*;
-use sorcerer_leyline_lang::similarity;
+use sorcerer_leyline_lang::domain::similarity::similarity;
 
-use crate::{Def, Params, Wholes, by_address};
+use crate::domain::def::{Def, Wholes, by_address};
+use crate::domain::params::Params;
 
 /// Pairs of lists, `(i, j, score)`.
 type Pairs = Vec<(usize, usize, f64)>;

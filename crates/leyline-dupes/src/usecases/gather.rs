@@ -5,18 +5,26 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use rayon::prelude::*;
-use sorcerer_leyline_history::{BlobId, CommitId, DefAt, IgnoreSet, Options, Repo, lineages_at};
-use sorcerer_leyline_lang::{
-    Budget, Definition, Language, Likeness, OverBudget, ParsedFile, address, by_name, parse_file,
-};
-use sorcerer_leyline_store::{LineageStore, Store};
+use sorcerer_leyline_history::domain::def_at::DefAt;
+use sorcerer_leyline_history::domain::git::{BlobId, CommitId};
+use sorcerer_leyline_history::domain::ignore::IgnoreSet;
+use sorcerer_leyline_history::domain::options::Options;
+use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_history::usecases::lookup::lineages_at;
+use sorcerer_leyline_lang::budget::{Budget, OverBudget};
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::extract::Definition;
+use sorcerer_leyline_lang::domain::parsed::{Likeness, ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::registry::{Language, by_name};
+use sorcerer_leyline_store::ports::lineage_store::LineageStore;
+use sorcerer_leyline_store::ports::store::Store;
 
-use crate::Def;
+use crate::domain::def::Def;
 
 /// Why the definitions of a revision cannot be had.
 #[derive(Debug)]
 pub enum GatherError {
-    History(sorcerer_leyline_history::Error),
+    History(sorcerer_leyline_history::error::Error),
     /// The parse of this file does not give the definitions the store has for it.
     Differs {
         path: String,
@@ -42,8 +50,8 @@ impl fmt::Display for GatherError {
 
 impl std::error::Error for GatherError {}
 
-impl From<sorcerer_leyline_history::Error> for GatherError {
-    fn from(e: sorcerer_leyline_history::Error) -> GatherError {
+impl From<sorcerer_leyline_history::error::Error> for GatherError {
+    fn from(e: sorcerer_leyline_history::error::Error) -> GatherError {
         GatherError::History(e)
     }
 }
@@ -55,8 +63,8 @@ impl From<sorcerer_leyline_history::Error> for GatherError {
 /// the results are put back in the store's order, so a failure names the first file in
 /// path order whatever the thread count. `run` is the length of a run
 /// ([`crate::ALIKE_RUN`]).
-pub fn definitions<S: Store + LineageStore>(
-    repo: &Repo,
+pub fn definitions<R: Repository, S: Store + LineageStore>(
+    repo: &R,
     store: &S,
     commit: &CommitId,
     options: &Options,
@@ -68,8 +76,8 @@ pub fn definitions<S: Store + LineageStore>(
 /// [`definitions`] with the languages found by `language`, from the name the store
 /// gives: for tests of a language that is not registered.
 #[doc(hidden)]
-pub fn definitions_with<'l, S: Store + LineageStore>(
-    repo: &Repo,
+pub fn definitions_with<'l, R: Repository, S: Store + LineageStore>(
+    repo: &R,
     store: &S,
     commit: &CommitId,
     options: &Options,

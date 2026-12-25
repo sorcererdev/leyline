@@ -3,8 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::exact::{ExactSet, sets};
-use crate::{Def, Level, Params, Wholes, alike, by_address};
+use crate::domain::alike;
+use crate::domain::def::{Def, Level, Wholes, by_address};
+use crate::domain::exact::{ExactSet, sets};
+use crate::domain::params::Params;
 
 /// A definition of a family.
 #[derive(Clone, Debug, PartialEq)]

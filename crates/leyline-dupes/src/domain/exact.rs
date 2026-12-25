@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use sorcerer_leyline_lang::Hash;
+use sorcerer_leyline_lang::domain::hash::Hash;
 
-use crate::{Def, Level, Params, Wholes, by_address};
+use crate::domain::def::{Def, Level, Wholes, by_address};
+use crate::domain::params::Params;
 
 /// Two or more definitions of one kind, equal at `level` and at no tighter level for all
 /// of them.
