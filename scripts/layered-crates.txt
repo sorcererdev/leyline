@@ -8,7 +8,7 @@ flat leyline-platform all of it is adapter code; part 4 replaces it with the mon
 flat leyline-testkit support for tests and the stand-in program
 layered leyline-city
 pending leyline-cli
-pending leyline-deps
+layered leyline-deps
 layered leyline-dupes
 layered leyline-history
 layered leyline-lang
