@@ -1,9 +1,10 @@
 //! The dependency half of one commit as plain data (design 8.2, 8.6), the key's
 //! fingerprints, and the names of what a run makes for a tree.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
-use sorcerer_leyline_history::domain::git::BlobId;
+use sorcerer_leyline_history::domain::git::{BlobId, CommitId};
 use sorcerer_leyline_lang::domain::hash::Hash;
 use sorcerer_leyline_store::domain::oid::Oid;
 
@@ -11,6 +12,7 @@ use super::config::DepsConfig;
 use super::graph::Graph;
 use super::places::Places;
 use super::positions::Positions;
+use super::unavailable::{Found, RunFailure, Unavailable};
 
 /// The most files the engine leaves out of one tree because the indexer named them as
 /// files it could not analyse (indexer-failures design, 6.1).
@@ -136,6 +138,52 @@ pub enum Kept {
 pub struct TreePlaces {
     pub places: Places,
     pub kept: Kept,
+}
+
+/// Which of the two runs of the indexer on a tree: a commit's own, or one on the tree
+/// with a rename's edits laid over it. Each has directories of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunKind {
+    /// The commit's tree as it is.
+    Commit,
+    /// The commit's tree with edits laid over it.
+    Edited,
+}
+
+/// What one run of the indexer is given.
+pub struct ToRun<'a> {
+    /// The tree the run is on, and so the directories it runs in.
+    pub tree: &'a Oid,
+    /// Which of the tree's two runs it is.
+    pub kind: RunKind,
+    /// The commit whose tree is exported.
+    pub commit: &'a CommitId,
+    /// The language's data file.
+    pub config: &'a DepsConfig,
+    /// The indexer found for it.
+    pub found: &'a Found,
+    /// The files left out by request, never exported.
+    pub by_request: &'a BTreeSet<String>,
+    /// The files earlier runs named, left out too.
+    pub left_out: &'a [NotCovered],
+    /// The bytes laid over the export, by path.
+    pub edits: &'a BTreeMap<String, Vec<u8>>,
+    /// How long the run may take.
+    pub budget: Duration,
+}
+
+/// What one run gave.
+#[derive(Debug)]
+pub struct Ran {
+    /// The index, or why there is none: the engine's own failures as `Local`. A file the
+    /// run named is given by its path within the export when it is under it.
+    pub result: Result<Vec<u8>, RunFailure>,
+    /// The paths of the files exported, from the tree's root.
+    pub exported: BTreeSet<String>,
+    /// The first path of the edits that the export does not hold.
+    pub unexported: Option<String>,
+    /// Whether both directories were removed afterwards.
+    pub removed: Result<(), Unavailable>,
 }
 
 /// The first word of the name of a run's export directory.

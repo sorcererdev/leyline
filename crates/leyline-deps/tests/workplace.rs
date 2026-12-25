@@ -1,19 +1,26 @@
 //! The dependency half over the indexer's workplace: two askers of one tree share one
-//! run, as the tree's lock and the second look under it make them.
+//! run, as the tree's lock and the second look under it make them; and the use case runs
+//! as well over a workplace of a test's own as over the disk.
 
 mod common;
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use sorcerer_leyline_deps::domain::tree::{Ran, ToRun};
+use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_deps::testing::{At, FakeIndex};
+use sorcerer_leyline_deps::usecases::deps_of_tree;
 use sorcerer_leyline_deps::{Ask, DepsConfig, Found, TreeDeps, Unavailable, deps_at, find_in};
 use sorcerer_leyline_history::{CommitId, Error, Options, Repo};
-use sorcerer_leyline_store::SqliteDepsStore;
-use sorcerer_leyline_testkit::{StandIn, TestRepo, helper_program};
+use sorcerer_leyline_store::{Oid, SqliteDepsStore};
+use sorcerer_leyline_testkit::{StandIn, TestRepo, fake_indexer, helper_program};
 
 use common::python;
 
@@ -138,4 +145,123 @@ fn two_askers_of_one_tree_run_the_indexer_once() {
     assert_eq!(logged.lines().count(), 1);
     assert_eq!(results[0], results[1]);
     assert!(results[0].graph.id("b.py:caller").is_some());
+}
+
+/// What the test's workplace was asked to do, in order.
+type Log = Rc<RefCell<Vec<&'static str>>>;
+
+/// A workplace that touches no disk and starts no program: its lock is a value that logs
+/// when it is taken and dropped, and its run logs and hands back `index` as the index.
+struct Pretend {
+    log: Log,
+    index: Vec<u8>,
+}
+
+/// The lock of [`Pretend`]: logs `release` when dropped.
+struct Held(Log);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.borrow_mut().push("release");
+    }
+}
+
+impl Workplace for Pretend {
+    type Lock = Held;
+
+    fn lock(&self, _tree: &Oid) -> Result<Held, Unavailable> {
+        self.log.borrow_mut().push("lock");
+        Ok(Held(Rc::clone(&self.log)))
+    }
+
+    fn run(&self, _run: &ToRun<'_>) -> Result<Ran, Unavailable> {
+        self.log.borrow_mut().push("run");
+        Ok(Ran {
+            result: Ok(self.index.clone()),
+            exported: BTreeSet::from(["a.py".to_string(), "b.py".to_string()]),
+            unexported: None,
+            removed: Ok(()),
+        })
+    }
+
+    fn keep_errors(&self, _tree: &Oid, _tail: &[u8]) {
+        self.log.borrow_mut().push("keep_errors");
+    }
+}
+
+/// The use case over the test's workplace, with a real repository and a real dependency
+/// file, gives the half `deps_at` gives over the disk for the same sources; it takes the
+/// lock once, before its one run, and releases it after; asked again, it finds the half
+/// stored and asks nothing of the workplace.
+#[test]
+fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
+    let (r, commit) = repo_ab();
+    let tools = tempfile::tempdir().unwrap();
+    let program = fake_indexer(tools.path(), &[("k", index_ab())]);
+    let node = helper_program(tools.path());
+    let env = env_for(&program, &node);
+    let find =
+        |config: &DepsConfig| -> Result<Found, Unavailable> { find_in(config, None, &env, None) };
+    let ask = Ask {
+        run: true,
+        budget: Duration::from_secs(60),
+        renames: None,
+        find: &find,
+        on_run: &|| {},
+        on_again: &|_| {},
+        leave_out: &[],
+    };
+    let repo = Repo::discover(r.path()).unwrap();
+    let options = Options::default();
+    // Over the disk, in a dependency directory of its own.
+    let on_disk = tempfile::tempdir().unwrap();
+    let mut disk_deps = SqliteDepsStore::open(&deps_path(on_disk.path())).unwrap();
+    let expected = deps_at(
+        &repo,
+        &mut disk_deps,
+        on_disk.path(),
+        &commit,
+        python(),
+        &options,
+        &ask,
+    )
+    .unwrap()
+    .unwrap();
+    // Over the test's workplace.
+    let log: Log = Rc::default();
+    let workplace = Pretend {
+        log: Rc::clone(&log),
+        index: index_ab(),
+    };
+    let store = tempfile::tempdir().unwrap();
+    let mut deps = SqliteDepsStore::open(&deps_path(store.path())).unwrap();
+    let half = deps_of_tree::deps_at(
+        &repo,
+        &mut deps,
+        &workplace,
+        &commit,
+        python(),
+        &options,
+        &ask,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(half, expected);
+    assert_eq!(*log.borrow(), ["lock", "run", "release"]);
+    let again = deps_of_tree::deps_at(
+        &repo,
+        &mut deps,
+        &workplace,
+        &commit,
+        python(),
+        &options,
+        &ask,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(again, expected);
+    assert_eq!(*log.borrow(), ["lock", "run", "release"]);
+    // The pretend run started no program: the fake indexer ran once, over the disk.
+    let logged = std::fs::read_to_string(tools.path().join("runs.log")).unwrap();
+    assert_eq!(logged.lines().count(), 1);
 }

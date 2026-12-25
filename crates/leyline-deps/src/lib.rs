@@ -1,13 +1,16 @@
 //! The dependency half: what an outside indexer says each name of a tree refers to.
 
+pub mod adapters;
 pub mod domain;
 mod home;
+pub mod ports;
 mod runner;
 mod setup;
 #[cfg(feature = "testing")]
 pub mod testing;
-mod tree;
+pub mod usecases;
 
+pub use adapters::tree::{deps_at, edited_tree, places_at, positions_at};
 pub use domain::back::{Back, reached_back, walk_back};
 pub use domain::config::{
     Affixes, DepsConfig, FailurePattern, Helper, RenameKinds, Sample, SetupConfig, WriteFile,
@@ -41,4 +44,4 @@ pub use domain::unavailable::{Found, FoundBy, Named, RunFailure, Unavailable};
 pub use home::{copy_dir, home};
 pub use runner::{end_runs, find, find_helper, find_in, run, setup_program, stop_runs};
 pub use setup::{SetupDone, SetupError, installed, setup};
-pub use tree::{Ask, deps_at, edited_tree, places_at, positions_at};
+pub use usecases::deps_of_tree::Ask;
