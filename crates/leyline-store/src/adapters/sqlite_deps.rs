@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::sqlite::{BUSY_TIMEOUT, enable_wal, probe, read_err, remove_store_files};
+use crate::adapters::sqlite::{BUSY_TIMEOUT, enable_wal, probe, read_err, remove_store_files};
 use crate::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore, Oid, StoreError, StoreState};
 
 /// Stamped into every dependency file (`PRAGMA application_id`, "MJDP"): not the

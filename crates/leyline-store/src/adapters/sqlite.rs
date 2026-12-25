@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sorcerer_leyline_lang::{Definition, FileDefs, Hash};
 
-use crate::sqlite_lineage::delete_lineages;
+use crate::adapters::sqlite_lineage::delete_lineages;
 use crate::{Holder, Language, SCHEMA_VERSION, Store, StoreError, StoreState};
 
 /// Stamped into every store (`PRAGMA application_id`, "MJOY") so an old store is
@@ -93,7 +93,7 @@ impl From<rusqlite::Error> for StoreError {
 pub struct SqliteStore {
     pub(crate) conn: Connection,
     /// The one commit whose record is held in memory and never written.
-    pub(crate) unwritten: Option<crate::sqlite_lineage::Unwritten>,
+    pub(crate) unwritten: Option<crate::adapters::sqlite_lineage::Unwritten>,
 }
 
 impl SqliteStore {

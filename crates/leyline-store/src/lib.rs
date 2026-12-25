@@ -1,20 +1,18 @@
 //! The store: a per-blob cache of extracted definitions behind the `Store` trait, and
 //! beside it the cache of what indexers said about trees behind `DepsStore`.
 
+pub mod adapters;
 mod deps;
+pub mod domain;
 mod lineage;
-mod oid;
-mod sqlite;
-mod sqlite_deps;
-mod sqlite_lineage;
 
 use sorcerer_leyline_lang::{FileDefs, Hash};
 
+pub use adapters::sqlite::SqliteStore;
+pub use adapters::sqlite_deps::SqliteDepsStore;
 pub use deps::{DEPS_SCHEMA_VERSION, DepsKey, DepsStore};
+pub use domain::oid::Oid;
 pub use lineage::{CommitRecord, Event, EventKind, FileState, LineageId, LineageStore};
-pub use oid::Oid;
-pub use sqlite::SqliteStore;
-pub use sqlite_deps::SqliteDepsStore;
 
 /// What is at a store's path, as looked at without opening it for writing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

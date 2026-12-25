@@ -3,7 +3,7 @@
 
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::sqlite::read_err;
+use crate::adapters::sqlite::read_err;
 use crate::{
     CommitRecord, Event, EventKind, FileState, LineageId, LineageStore, Oid, SqliteStore,
     StoreError,
