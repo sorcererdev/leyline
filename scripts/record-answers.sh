@@ -9,8 +9,10 @@
 # every question with the same bytes and the same exit status.
 #
 # The list covers defs, show, index, lineage, diff, dupes, changed, changes, origin,
-# copies and city, each in text and with --json where it has both, on each corpus; then
-# the same commands' failures: a target that is not there, a revision that is not there,
+# copies and city, each in text and with --json where it has both, on each corpus; the
+# flags that change an answer (--all, --level, --data, --no-code, --since, --ignore-file,
+# --file-budget, --code-limit, --out, and a path or two revisions); then the same
+# commands' failures: a target that is not there, a revision that is not there,
 # a path outside the repository, a store that is a file of another kind. A command that
 # exits non-zero is a recorded result, not a failure of this script. `setup`, `doctor`
 # and `city --watch` are not in the list. Every revision is a tag or a full commit id (or
@@ -19,16 +21,19 @@
 # the first command that needs it: `index`, then every later command reads it.
 #
 # The dependency half: `users`, `uses`, `reach`, `rename --dry-run`, `diff` without
-# --no-deps and `city --deps` run an outside program (scip-python) and answer nothing
-# without it. They are in the list only with --with-indexer, on httpx alone, after the
-# list above, which is then the same as without the flag. Without it every command that
-# has --no-deps gets it, `LEYLINE_SCIP_PYTHON` names a file that is not there so that the
-# indexer is never run, and the commands that cannot answer without the indexer are left
-# out. With the flag scip-python and node must be on PATH, or the script stops.
+# --no-deps, `city --deps`, `show --deps` and `index --deps` (with --retry) run an outside
+# program (scip-python) and answer nothing without it. They are in the list only with
+# --with-indexer, on httpx alone, after the list above, which is then the same as without
+# the flag. Without it every command that has --no-deps gets it, `LEYLINE_SCIP_PYTHON`
+# names a file that is not there so that the indexer is never run, and the commands that
+# cannot answer without the indexer are left out: `users`, `uses`, `reach`,
+# `rename --dry-run` (every case of it, failures included), `diff` without --no-deps,
+# `city --deps`, `show --deps` and `index --deps`. With the flag scip-python and node must be on PATH, or the script stops.
 #
 # What is changed in what is written, so that two recordings of one program are equal:
-#   - OUT's own path, and each corpus clone's path, as the program prints them, become
-#     <OUT> and <CORPORA>/NAME;
+#   - OUT's own path, as the program prints it, becomes <OUT>; each corpus clone's path
+#     becomes <CORPORA>/NAME, and CORPORA's <CORPORA>, where it is followed by a / or
+#     the end of the line (a longer name that merely starts with it is left alone);
 #   - a line that holds a time is dropped. There is one kind: on stderr, the line
 #       checks: read back N.NNN s[, indexed again N.NNN s]
 #     which `leyline rename --dry-run` writes (crates/leyline-cli/src/rename.rs), and so
@@ -86,6 +91,7 @@ OUT=$(cd "$OUT" && pwd)
 WORK=$OUT/.work
 STORES=$WORK/stores
 mkdir -p "$STORES" "$WORK/cwd" "$WORK/home" "$OUT/pages"
+trap 'rm -rf "$WORK"' EXIT
 export LEYLINE_SCIP_PYTHON=$scip_python
 export LEYLINE_HOME=$WORK/home
 export LC_ALL=C
@@ -101,11 +107,15 @@ sedfile=$WORK/paths.sed
     echo "$(cd "$CORPORA/$c" && pwd -P)|<CORPORA>/$c"
     echo "$CORPORA/$c|<CORPORA>/$c"
   done
-  echo "$(cd "$OUT" && pwd -P)|<OUT>"
-  echo "$OUT|<OUT>"
   echo "$CORPORA|<CORPORA>"
 } | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2- | while IFS='|' read -r from to; do
-  printf 's|%s|%s|g\n' "$(escape "$from")" "$to" >> "$sedfile"
+  printf 's|%s\\(/\\)|%s\\1|g\ns|%s$|%s|g\n' "$(escape "$from")" "$to" "$(escape "$from")" "$to" >> "$sedfile"
+done
+{
+  echo "$(cd "$OUT" && pwd -P)"
+  echo "$OUT"
+} | sort -u | while IFS= read -r from; do
+  printf 's|%s|<OUT>|g\n' "$(escape "$from")" >> "$sedfile"
 done
 
 clone_state() {
@@ -147,9 +157,8 @@ rec() {
 # to compare; TARGET an address and NAME its last word; SHAPE a prefix of its shape;
 # COPIES an address whose copies are asked; FILE and DIR a file and a directory.
 corpus_list() {
-  local c=$1 REV=$2 A=$3 B=$4 TARGET=$5 SHAPE=$6 COPIES=$7 FILE=$8 DIR=$9
+  local c=$1 REV=$2 A=$3 B=$4 TARGET=$5 NAME=$6 SHAPE=$7 COPIES=$8 FILE=$9 DIR=${10} IGNORED=${11}
   CUR=$c
-  local NAME=${TARGET##*.}
   local STORE_FILE=$OUT/.work/not-a-store.txt
 
   rec index index "$REV"
@@ -165,6 +174,7 @@ corpus_list() {
   rec show-head show "$TARGET"
   rec show-shape show --at "$REV" "$SHAPE"
   rec show-name show --at "$REV" "$NAME"
+  rec show-name-json show --at "$REV" --json "$NAME"
   rec lineage lineage --at "$REV" "$TARGET"
   rec lineage-json lineage --at "$REV" --json "$TARGET"
   rec lineage-all lineage --at "$REV" --all "$TARGET"
@@ -180,6 +190,16 @@ corpus_list() {
   rec dupes-dir-json dupes --at "$REV" --json "$DIR"
   rec dupes-identical dupes --at "$REV" --level identical
   rec dupes-values-data dupes --at "$REV" --level values --data
+  rec dupes-names dupes --at "$REV" --level names
+  # --ignore-file: the path is relative to the current directory of the run, which is
+  # WORK/cwd; the file names IGNORED, a file of DIR, and has its own store.
+  printf '/%s\n' "$IGNORED" > "$WORK/cwd/ignore-$c.txt"
+  STORE=$STORES/$c-ignore.db rec defs-dir-ignore-file defs --ignore-file "ignore-$c.txt" --at "$REV" "$DIR"
+  STORE=$STORES/$c-ignore.db rec defs-ignored-file defs --ignore-file "ignore-$c.txt" --at "$REV" "$IGNORED"
+  if [ "$c" = httpx ]; then
+    STORE=$STORES/$c-ignore.db rec defs-dir-ignore-file-json defs --ignore-file "ignore-$c.txt" --at "$REV" --json "$DIR"
+    rec dupes-names-json dupes --at "$REV" --level names --json
+  fi
   rec changed changed "$A" "$B"
   rec changed-json changed "$A" "$B" --json
   rec changed-dir changed "$A" "$B" "$DIR"
@@ -201,8 +221,25 @@ corpus_list() {
   rec city-no-code-json city "$A" "$B" --no-code --json
   rec city-dir-json city "$A" "$B" "$DIR" --json
   rec city-folder-json city --json
+  if [ "$c" = httpx ]; then
+    # --code-limit: 1000 bytes of line text is far under the code of this change, so
+    # the answer is the refusal that names the limit.
+    rec city-code-limit-json city "$A" "$B" --code-limit 1000 --json
+    rec city-code-limit city "$A" "$B" --code-limit 1000 --out @PAGES@
+    # --file-budget, on a store of their own (a budget is spent on a file analysed, not
+    # on one read from the store): 0.000001 s is spent by the first file, the answer
+    # names it; an hour is not spent.
+    STORE=$STORES/$c-budget.db rec defs-file-budget-spent defs --file-budget 0.000001 --at "$REV" "$FILE"
+    STORE=$STORES/$c-budget.db rec index-file-budget-spent index --file-budget 0.000001 "$REV"
+    STORE=$STORES/$c-budget.db rec defs-file-budget-generous defs --file-budget 3600 --at "$REV" "$FILE"
+  fi
 
   # The failures.
+  if [ "$c" = django ]; then
+    # A name that more than one definition has: the answer is the list of them.
+    rec show-name-ambiguous show --at "$REV" filter
+    rec show-name-ambiguous-json show --at "$REV" --json filter
+  fi
   rec no-target-show show --at "$REV" "$FILE:NoSuchThing.nowhere"
   rec no-target-show-json show --at "$REV" --json "$FILE:NoSuchThing.nowhere"
   rec no-target-lineage lineage --at "$REV" "$FILE:NoSuchThing.nowhere"
@@ -253,19 +290,19 @@ corpus_list() {
 
 # httpx: 0.28.1 is the pinned commit.
 corpus_list httpx 26d48e0634e6ee9cdc0533996db289ce4b430177 0.27.0 0.28.1 \
-  'httpx/_urls.py:URL.host' 79117fc5e736 'httpx/_api.py:patch' \
-  httpx/_urls.py httpx/_transports
+  'httpx/_urls.py:URL.host' host 79117fc5e736 'httpx/_api.py:patch' \
+  httpx/_urls.py httpx/_transports httpx/_transports/asgi.py
 # olifant: the commit that renamed Draft to Conjure, and its parent.
 corpus_list olifant ea15e113f825e8219918bd155ea30e1372ee0e2f \
   9d5aa54438f44903016862e76b8820adf1b87448^ 9d5aa54438f44903016862e76b8820adf1b87448 \
-  'src/Olifant/Server/Conjure.hs:conjureAt' e804844e8d23 \
+  'src/Olifant/Server/Conjure.hs:conjureAt' conjureAt e804844e8d23 \
   'packs/python-htmx/fixtures/app/src/bistro/booking/commands/create_booking.py:CreateBooking' \
-  src/Olifant/Server/Conjure.hs src/Olifant/Server
+  src/Olifant/Server/Conjure.hs src/Olifant/Server src/Olifant/Server/Conjure.hs
 # django: shallow, with only the tags 5.1a1, 5.1b1, 5.1rc1 and 5.1.
 corpus_list django 5.1 5.1b1 5.1 \
-  'django/db/models/query.py:QuerySet.filter' 2bc660324b9d \
+  'django/db/models/query.py:QuerySet.filter' DatabaseDefault 2bc660324b9d \
   'django/db/models/fields/__init__.py:DateField.formfield' \
-  django/db/models/query.py django/db/models/sql
+  django/db/models/query.py django/db/models/sql django/db/models/sql/query.py
 
 # The dependency half, on httpx.
 if [ "$with_indexer" -eq 1 ]; then
@@ -284,6 +321,11 @@ if [ "$with_indexer" -eq 1 ]; then
   rec reach reach --at "$H" 'httpx/_client.py:Client.get' "$T"
   rec reach-json reach --at "$H" --json 'httpx/_client.py:Client.get' "$T"
   rec reach-none reach --at "$H" "$T" 'httpx/_client.py:Client.get'
+  rec show-deps show --at "$H" --deps "$T"
+  rec show-deps-json show --at "$H" --deps --json "$T"
+  rec index-deps index --deps "$H"
+  rec index-deps-json index --deps --json "$H"
+  rec index-deps-retry index --deps --retry "$H"
   rec diff-deps diff 0.27.0 0.28.1
   rec diff-deps-json diff --json 0.27.0 0.28.1
   rec diff-deps-all diff --all 0.27.0 0.28.1
@@ -318,6 +360,5 @@ if ! cmp -s "$WORK/clones-before.txt" "$WORK/clones-after.txt"; then
   diff "$WORK/clones-before.txt" "$WORK/clones-after.txt" >&2 || true
   status=1
 fi
-rm -rf "$WORK"
 echo "recorded $n entries in $OUT" >&2
 exit $status
