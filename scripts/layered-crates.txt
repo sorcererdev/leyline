@@ -9,7 +9,7 @@ flat leyline-testkit support for tests and the stand-in program
 layered leyline-city
 pending leyline-cli
 pending leyline-deps
-pending leyline-dupes
+layered leyline-dupes
 layered leyline-history
 layered leyline-lang
 layered leyline-store
