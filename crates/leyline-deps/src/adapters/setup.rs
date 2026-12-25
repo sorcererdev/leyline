@@ -18,8 +18,10 @@ use sorcerer_leyline_lang::Language;
 
 use sorcerer_leyline_platform::files::program_on;
 
+use crate::adapters::runner::{
+    Ended, TempDir, by_variable, ended, last_line, on_path, wait_within,
+};
 use crate::adapters::scratch_workplace::write_files as write_config;
-use crate::runner::{Ended, TempDir, by_variable, ended, last_line, on_path, wait_within};
 use crate::{DepsConfig, FoundBy, SetupConfig, Unavailable, copy_dir, find_in, read_scip, run};
 
 /// What `setup` did.

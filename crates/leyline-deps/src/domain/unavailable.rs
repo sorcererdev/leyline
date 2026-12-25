@@ -157,7 +157,7 @@ pub struct RunFailure {
     /// The file the error output named, for a run that ended with a failure status and
     /// a language that gives a pattern.
     pub named: Option<Named>,
-    /// The last [`ERROR_TAIL`] bytes of the program's error output; empty when there was
+    /// The last `ERROR_TAIL` bytes of the program's error output; empty when there was
     /// none.
     pub tail: Vec<u8>,
     /// Whether the program was ended by a signal, other than the runner's own kill when

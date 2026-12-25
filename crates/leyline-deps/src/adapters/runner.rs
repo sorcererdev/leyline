@@ -21,10 +21,10 @@ pub(crate) use sorcerer_leyline_platform::files::is_executable;
 use sorcerer_leyline_platform::files::{link_helper, program_on};
 use sorcerer_leyline_platform::process::{self, base_environment, ended_by_signal};
 
+use crate::adapters::setup::{program_at, program_place};
 use crate::domain::unavailable::{
     Found, FoundBy, RunFailure, Unavailable, reason_line, without_control,
 };
-use crate::setup::{program_at, program_place};
 use crate::{DepsConfig, FailurePattern, Helper, config_of, copy_dir, home, setup_of};
 
 /// How long the version command may take.

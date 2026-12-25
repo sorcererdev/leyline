@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf, is_separator};
 use sorcerer_leyline_history::{Error, ExportLimits, Repo};
 use sorcerer_leyline_store::Oid;
 
+use crate::adapters::runner::{POLL, run, runs_stopped, stopped};
 use crate::domain::config::WriteFile;
 use crate::domain::tree::{EDITED, EXPORT, LOCK, Ran, RunKind, SCRATCH, ToRun, errors_file_name};
 use crate::domain::unavailable::{RunFailure, Unavailable};
 use crate::ports::workplace::Workplace;
-use crate::runner::{POLL, run, runs_stopped, stopped};
 use crate::usecases::deps_of_tree::one_line;
 
 /// The most one export writes: past either, the half is unavailable (design 8.2).

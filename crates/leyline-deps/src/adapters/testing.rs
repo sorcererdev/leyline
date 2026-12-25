@@ -16,7 +16,7 @@ use crate::domain::index::{Document, Index, Occurrence, Relation};
 /// whole process: for a test of stopping, in a test binary of its own.
 #[doc(hidden)]
 pub fn resume_runs() {
-    crate::runner::resume_runs();
+    crate::adapters::runner::resume_runs();
 }
 
 /// The positions in what the dependency store holds for a key. That is an entry: a

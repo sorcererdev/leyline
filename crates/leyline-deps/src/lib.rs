@@ -2,14 +2,14 @@
 
 pub mod adapters;
 pub mod domain;
-mod home;
 pub mod ports;
-mod runner;
-mod setup;
-#[cfg(feature = "testing")]
-pub mod testing;
 pub mod usecases;
 
+pub use adapters::home::{copy_dir, home};
+pub use adapters::runner::{end_runs, find, find_helper, find_in, run, setup_program, stop_runs};
+pub use adapters::setup::{SetupDone, SetupError, installed, setup};
+#[cfg(feature = "testing")]
+pub use adapters::testing;
 pub use adapters::tree::{deps_at, edited_tree, places_at, positions_at};
 pub use domain::back::{Back, reached_back, walk_back};
 pub use domain::config::{
@@ -41,7 +41,4 @@ pub use domain::tree::{
     errors_file_name, key_config, key_config_without, made_for_a_tree,
 };
 pub use domain::unavailable::{Found, FoundBy, Named, RunFailure, Unavailable};
-pub use home::{copy_dir, home};
-pub use runner::{end_runs, find, find_helper, find_in, run, setup_program, stop_runs};
-pub use setup::{SetupDone, SetupError, installed, setup};
 pub use usecases::deps_of_tree::Ask;
