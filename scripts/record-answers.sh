@@ -227,10 +227,11 @@ corpus_list() {
     rec city-code-limit-json city "$A" "$B" --code-limit 1000 --json
     rec city-code-limit city "$A" "$B" --code-limit 1000 --out @PAGES@
     # --file-budget, on a store of their own (a budget is spent on a file analysed, not
-    # on one read from the store): 0.000001 s is spent by the first file, the answer
-    # names it; an hour is not spent.
-    STORE=$STORES/$c-budget.db rec defs-file-budget-spent defs --file-budget 0.000001 --at "$REV" "$FILE"
-    STORE=$STORES/$c-budget.db rec index-file-budget-spent index --file-budget 0.000001 "$REV"
+    # on one read from the store): 5e-324 s, the least a number of seconds can be, is
+    # spent by definition (it is a zero length of time, where 0 would mean no limit), so
+    # the first file is named whatever the speed of the machine; an hour is not spent.
+    STORE=$STORES/$c-budget.db rec defs-file-budget-spent defs --file-budget 5e-324 --at "$REV" "$FILE"
+    STORE=$STORES/$c-budget.db rec index-file-budget-spent index --file-budget 5e-324 "$REV"
     STORE=$STORES/$c-budget.db rec defs-file-budget-generous defs --file-budget 3600 --at "$REV" "$FILE"
   fi
 
