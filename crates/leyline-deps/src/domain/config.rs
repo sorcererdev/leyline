@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::graph::Rules;
 use super::index::Columns;
 use super::positions::ModuleRule;
-use crate::runner::{Named, reason_line};
+use super::unavailable::{Named, reason_line};
 
 /// What the dependency half knows about one language's indexer.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -10,7 +10,7 @@ use sorcerer_leyline_lang::domain::parsed::{ImportStatement, ParsedFile};
 use super::graph::{AliasPairs, DefId, Targets, without_ordinal};
 use super::modules::{Imports, Named};
 use super::positions::{NameAt, What};
-use crate::tree::TreeDeps;
+use super::tree::TreeDeps;
 
 /// The definitions the top level of `deps.files[file]` binds `text` to: a member of its
 /// own, a name it imports, or a name a star import brings; the last binding of the text

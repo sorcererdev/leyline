@@ -33,14 +33,12 @@ pub use domain::positions::{
     positions,
 };
 pub use domain::through::{Affected, Cause, Through, through_dependency};
+pub use domain::tree::{
+    Edited, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, TreeDeps, TreePlaces, TreePositions,
+    errors_file_name, key_config, key_config_without, made_for_a_tree,
+};
+pub use domain::unavailable::{Found, FoundBy, Named, RunFailure, Unavailable};
 pub use home::{copy_dir, home};
-pub use runner::{
-    Found, FoundBy, Named, RunFailure, Unavailable, end_runs, find, find_helper, find_in, run,
-    setup_program, stop_runs,
-};
+pub use runner::{end_runs, find, find_helper, find_in, run, setup_program, stop_runs};
 pub use setup::{SetupDone, SetupError, installed, setup};
-pub use tree::{
-    Ask, Edited, IndexerId, Kept, MAX_NOT_COVERED, NotCovered, TreeDeps, TreePlaces, TreePositions,
-    deps_at, edited_tree, errors_file_name, key_config, key_config_without, made_for_a_tree,
-    places_at, positions_at,
-};
+pub use tree::{Ask, deps_at, edited_tree, places_at, positions_at};

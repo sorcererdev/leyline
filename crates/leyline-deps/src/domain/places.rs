@@ -13,7 +13,7 @@ use super::graph::{
 };
 use super::index::IndexError;
 use super::positions::{Reader, put, put_str};
-use crate::tree::NotCovered;
+use super::tree::NotCovered;
 
 /// The first byte of an encoding of [`Places`]: which encoding it is. A kept table is
 /// read without deriving it again, so this moves with any change to what the graph or

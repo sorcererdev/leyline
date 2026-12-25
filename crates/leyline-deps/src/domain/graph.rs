@@ -243,7 +243,7 @@ impl Rules<'_> {
 /// name is in `implied_members`.
 ///
 /// Two names the index gets wrong are then looked up in a module (star re-exports
-/// design, 6.2), by what the module's top level binds ([`crate::exports`]):
+/// design, 6.2), by what the module's top level binds ([`crate::domain::exports`]):
 /// - a name that is [`Use::Unresolved`] and that directly follows, across exactly
 ///   `separator`, a name of the same definition referring to exactly one module, when
 ///   that module exports its text;
