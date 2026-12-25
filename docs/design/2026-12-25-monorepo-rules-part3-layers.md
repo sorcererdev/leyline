@@ -1,6 +1,8 @@
 # Meeting the monorepo's rules, part 3: layers
 
-Status: proposed, 25 December 2026. Not yet approved by the owner.
+Status: approved by the owner, 25 December 2026, with leave to push the work branch
+(`layers`) and read its CI runs. Stage A's plan is
+`docs/plans/2026-12-25-monorepo-rules-part3-layers-stage-a.md`.
 
 ## Why
 
@@ -385,7 +387,8 @@ Two stages, each with its own plan, its own whole-branch review and its own merg
   crates, and the recordings (below). Then the git port on history's hottest path
   alone, and its speed read, before anything else is built on it: if the history report
   is a tenth slower the port's shape is changed before the stage goes on. Then lang,
-  store, city, dupes, history, deps, each sorted, checked and added to the list. The
+  store, city, history, dupes, deps, each sorted, checked and added to the list (dupes
+  after history, which it uses). The
   command-line crate changes only as far as it must to compile.
 - **Stage B, the command-line crate.** Its plan is written after stage A is merged,
   from the names stage A made. One command is split at a time, and each is its own
