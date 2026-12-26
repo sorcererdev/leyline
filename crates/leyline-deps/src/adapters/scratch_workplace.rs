@@ -15,9 +15,8 @@ use sorcerer_leyline_store::Oid;
 use crate::adapters::runner::{POLL, run, runs_stopped, stopped};
 use crate::domain::config::WriteFile;
 use crate::domain::tree::{EDITED, EXPORT, LOCK, Ran, RunKind, SCRATCH, ToRun, errors_file_name};
-use crate::domain::unavailable::{RunFailure, Unavailable};
+use crate::domain::unavailable::{RunFailure, Unavailable, one_line};
 use crate::ports::workplace::Workplace;
-use crate::usecases::deps_of_tree::one_line;
 
 /// The most one export writes: past either, the half is unavailable (design 8.2).
 const EXPORT_LIMITS: ExportLimits = ExportLimits {
@@ -87,13 +86,8 @@ impl Workplace for ScratchWorkplace<'_> {
         if let Err(failure) = &mut ran.result
             && let Some(named) = &mut failure.named
         {
-            let path = match within(&named.path, spellings) {
-                Cow::Borrowed(same) if std::ptr::eq(same, named.path.as_str()) => None,
-                path => Some(path.into_owned()),
-            };
-            if let Some(path) = path {
-                named.path = path;
-            }
+            let path = within(&named.path, spellings).into_owned();
+            named.path = path;
         }
         Ok(ran)
     }

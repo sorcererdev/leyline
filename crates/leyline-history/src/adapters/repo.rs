@@ -8,15 +8,13 @@ use gix::objs::tree::EntryKind;
 use sorcerer_leyline_platform::files::keeps_name;
 use sorcerer_leyline_store::Oid;
 
-use crate::domain::folder::Folder;
-use crate::domain::folder::Unread;
+use crate::domain::folder::{Folder, Unread};
 use crate::domain::git::{
     BlobId, Change, CommitId, CommitInfo, ExportLimits, TreeFile, TreeListing,
 };
 use crate::domain::ignore::IgnoreSet;
 use crate::domain::options::MAX_FILE_BYTES;
-use crate::error::Error;
-use crate::error::git_err;
+use crate::error::{Error, git_err};
 use crate::ports::repository::{Reader, Repository};
 
 pub(crate) fn to_gix(oid: &Oid) -> Result<gix::ObjectId, Error> {

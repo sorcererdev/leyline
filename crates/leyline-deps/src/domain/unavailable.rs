@@ -220,6 +220,15 @@ pub(crate) fn without_control(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// `text` on one line.
+pub(crate) fn one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A line of a program's output as a reason gives it: without its control characters,
 /// each path that starts at the root given by its last part ([`without_root_paths`]),
 /// trimmed and cut to [`MAX_REASON`] characters.

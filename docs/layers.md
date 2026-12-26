@@ -155,6 +155,8 @@ All of it is `domain/`. It takes plain data and holds no git and no store.
   `Store` and `LineageStore`, and asks history's use case `lineages_at` for the
   lineages.
 
+`crates/leyline-dupes/src/error.rs` holds `GatherError`.
+
 ### `leyline-history`: git, definitions and lineages
 
 - `domain/`:
@@ -284,8 +286,8 @@ In a sorted crate every `.rs` file is in a layer directory, but for these:
   else. It keeps the crate's public names (see "Public names").
 - `main.rs`, and files under `src/bin/`: a program's entry. None of the six sorted
   crates has one.
-- `error.rs`, where a crate has one (`leyline-store`, `leyline-history`): the crate's
-  error types, which every layer returns. Every layer may name `crate::error`.
+- `error.rs`, where a crate has one (`leyline-store`, `leyline-history`,
+  `leyline-dupes`): the crate's error types, which every layer returns. Every layer may name `crate::error`.
 - `crates/leyline-lang/src/budget.rs`: `Budget`, a deadline that long work looks at
   between steps. It reads the clock, and it is used in the domain and the use cases of
   four crates. Handing a clock to every place a budget is made would change all those

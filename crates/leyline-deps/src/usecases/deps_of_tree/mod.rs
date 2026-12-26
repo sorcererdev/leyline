@@ -27,5 +27,4 @@ mod places;
 
 pub use deps::{Ask, deps_at, positions_at};
 pub use edited::edited_tree;
-pub(crate) use indexed::one_line;
 pub use places::places_at;

@@ -6,7 +6,7 @@ pub mod domain;
 pub mod error;
 pub mod ports;
 #[cfg(feature = "tuning")]
-pub mod tuning;
+mod tuning;
 pub mod usecases;
 
 pub use adapters::folder::inputs_changed;

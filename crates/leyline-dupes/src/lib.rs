@@ -5,6 +5,7 @@
 //! of each file.
 
 pub mod domain;
+pub mod error;
 pub mod usecases;
 
 pub use domain::alike::alike_pairs;
@@ -12,4 +13,5 @@ pub use domain::def::{Def, Level};
 pub use domain::exact::{ExactSet, exact_sets, mostly_values, whole_sizes};
 pub use domain::params::{ALIKE_MIN_SIZE, ALIKE_RUN, ALIKE_THRESHOLD, Params, VALUES_SHARE};
 pub use domain::report::{Family, Member, Report, Section, report};
-pub use usecases::gather::{GatherError, definitions, definitions_with, join};
+pub use error::GatherError;
+pub use usecases::gather::{definitions, definitions_with, join};

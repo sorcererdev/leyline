@@ -19,7 +19,7 @@ use crate::domain::entry::Entry;
 use crate::domain::index::{Index, read_scip};
 use crate::domain::positions::{Positions, positions};
 use crate::domain::tree::{MAX_NOT_COVERED, NotCovered, Ran, RunKind, ToRun};
-use crate::domain::unavailable::{Found, MAX_REASON, RunFailure, Unavailable};
+use crate::domain::unavailable::{Found, MAX_REASON, RunFailure, Unavailable, one_line};
 use crate::ports::workplace::Workplace;
 
 /// What the indexer says about the commit's tree, by position, with the files it was not
@@ -190,15 +190,6 @@ pub(super) fn outside_name(path: &str) -> String {
         .filter(|c| !c.is_control())
         .take(MAX_REASON)
         .collect()
-}
-
-/// `text` on one line.
-pub(crate) fn one_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]

@@ -11,13 +11,13 @@ use sorcerer_leyline_lang::domain::registry::Language;
 
 use super::deps::Ask;
 use super::derive::{Meanings, derive};
-use super::indexed::{one_line, outside_name, positions_read};
+use super::indexed::{outside_name, positions_read};
 use super::key::{Keyed, keyed};
 use crate::domain::config::DepsConfig;
 use crate::domain::entry::Entry;
 use crate::domain::index::read_scip;
 use crate::domain::tree::{Edited, IndexerId, NotCovered, Ran, RunKind, ToRun};
-use crate::domain::unavailable::{RunFailure, Unavailable};
+use crate::domain::unavailable::{RunFailure, Unavailable, one_line};
 use crate::ports::workplace::Workplace;
 
 /// What the indexer says of `commit`'s tree with `edits` laid over, and the graph the
