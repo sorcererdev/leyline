@@ -38,7 +38,7 @@ old and new results are never mixed.
    every commit, state and event is cleared; the definitions of the blobs are kept (a
    change to a language's data files has dropped that language's under check 1). The
    hash covers:
-   - the constants of `crates/leyline-history/src/params.rs`: `MIN_SIZE`,
+   - the constants of `crates/leyline-history/src/domain/params.rs`: `MIN_SIZE`,
      `SIMILARITY_THRESHOLD`, `SKELETON_FLOOR`, `MODULE_OVERLAP`, `SHINGLE`,
      `SIMILAR_CANDIDATES`, `REFERENCED_FLOOR`, `WITNESS_SPREAD`, `NAME_FLOOR`;
    - `MAX_FILE_BYTES`, the size over which a file is not read;
