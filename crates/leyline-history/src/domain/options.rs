@@ -3,7 +3,8 @@
 use crate::domain::ignore::IgnoreSet;
 
 /// Files larger than this are not read or indexed. Part of the lineage parameters
-/// ([`params::fingerprint`](crate::domain::params::fingerprint)): a file over the limit counts as absent from history.
+/// ([`params::fingerprint`](crate::domain::params::fingerprint)): a file over the limit
+/// counts as absent from history.
 pub const MAX_FILE_BYTES: u64 = 1_048_576;
 
 /// How a tree is indexed.

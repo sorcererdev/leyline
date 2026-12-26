@@ -1,3 +1,5 @@
+//! The thresholds that decide the families.
+
 // The threshold was settled on one project, httpx, by a reader's judgement of its
 // families at 0.5, 0.6, 0.7 and 0.8: 0.8 was the only one at which no family was judged
 // not to be copies. The other three are the values the design started from.

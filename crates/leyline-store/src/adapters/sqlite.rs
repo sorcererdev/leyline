@@ -1,3 +1,6 @@
+//! `SqliteStore`, the store over SQLite: its tables, and `Store`, the per-blob cache of
+//! definitions, implemented over them.
+
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};

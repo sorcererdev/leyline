@@ -1,3 +1,6 @@
+//! A definition as the families are found among (`Def`), how alike a family's members
+//! are (`Level`), and each definition with everything inside it.
+
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 

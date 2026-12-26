@@ -1,3 +1,6 @@
+//! `Hash`, a 32-byte content hash, its hex forms, and the hasher a definition's hashes
+//! start from.
+
 /// A 32-byte content hash.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Hash(pub [u8; 32]);

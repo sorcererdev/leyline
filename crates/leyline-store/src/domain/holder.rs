@@ -1,6 +1,6 @@
 //! A cached definition, as the store finds it.
 
-/// A cached definition, as [`Store::defs_like`](crate::ports::store::Store::defs_like) finds it: where it is, and its name.
+/// A cached definition, as `Store::defs_like` finds it: where it is, and its name.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Holder {
     pub blob: Vec<u8>,

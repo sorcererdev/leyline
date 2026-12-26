@@ -4,7 +4,8 @@
 //!
 //! A commit's record holds a state (the lineage of each definition) for each language
 //! file whose blob differs from the first parent's, and the events the commit caused.
-//! [`file_lineages`](super::lookup::file_lineages) finds a file's state at any commit from those records.
+//! [`file_lineages`](super::lookup::file_lineages) finds a file's state at any commit
+//! from those records.
 
 mod commit;
 mod copies;

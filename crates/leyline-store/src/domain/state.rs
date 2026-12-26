@@ -1,3 +1,6 @@
+//! What is at a store's path (`StoreState`), the schema version a store is written under,
+//! and a language as a store is opened with it.
+
 /// What is at a store's path, as looked at without opening it for writing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StoreState {

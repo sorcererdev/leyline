@@ -1,3 +1,5 @@
+//! A language's data file, as types: its normalisation rules and what else it says.
+
 use serde::Deserialize;
 
 /// A normalisation rule. Every rule matches nodes by the kind the grammar gives them.

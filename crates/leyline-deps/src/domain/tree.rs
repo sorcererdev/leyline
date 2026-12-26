@@ -141,7 +141,7 @@ pub struct TreePlaces {
 }
 
 /// Which of the two runs of the indexer on a tree: a commit's own, or one on the tree
-/// with a rename's edits laid over it. Each has directories of its own.
+/// with a rename's edits laid over it. Each has a place of its own in the workplace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunKind {
     /// The commit's tree as it is.
@@ -152,7 +152,7 @@ pub enum RunKind {
 
 /// What one run of the indexer is given.
 pub struct ToRun<'a> {
-    /// The tree the run is on, and so the directories it runs in.
+    /// The tree the run is on, and so the place it runs in.
     pub tree: &'a Oid,
     /// Which of the tree's two runs it is.
     pub kind: RunKind,
@@ -178,11 +178,14 @@ pub struct Ran {
     /// The index, or why there is none: the engine's own failures as `Local`. A file the
     /// run named is given by its path within the export when it is under it.
     pub result: Result<Vec<u8>, RunFailure>,
-    /// The paths of the files exported, from the tree's root.
+    /// The paths of the files the export accepted, from the tree's root: the tree's
+    /// regular files that the language's data file exports, but for those left out by
+    /// request or named by an earlier run. Empty when the run stopped before the export.
     pub exported: BTreeSet<String>,
     /// The first path of the edits that the export does not hold.
     pub unexported: Option<String>,
-    /// Whether both directories were removed afterwards.
+    /// Whether what the run made in its place was removed afterwards; `Err` says what
+    /// could not be.
     pub removed: Result<(), Unavailable>,
 }
 

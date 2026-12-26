@@ -98,8 +98,9 @@ re-exports included.
 
 ## The crates, layer by layer
 
-Six crates have layers. Each section names the files to open first; each file's first
-line says what it holds.
+Six crates have layers. Each section names the files to open first. A file in a layer
+directory starts with a `//!` line that says what it holds, but for a `mod.rs`, which
+holds only `mod` and `use` lines (and at times a `//!` note on the whole module).
 
 ### `leyline-lang`: languages and definitions
 
