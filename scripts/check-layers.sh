@@ -13,7 +13,10 @@
 # In a layered crate, every .rs file under src/ is in a layer directory or bin/, or
 # is src/lib.rs, src/main.rs or src/error.rs, or one of the two files named below.
 # Each file in a layer directory is read up to a `#[cfg(test)]` line followed by
-# `mod tests` (blank lines between are allowed); comment lines are skipped. Refused:
+# `mod tests` and a `{` on that line (blank lines between are allowed); comment lines
+# are skipped. A `#[cfg(test)]` followed by `mod tests;` is left out and the rest of
+# the file is read; the tests.rs that line names is read as layer code like any other
+# file, which errs toward refusing. Refused:
 #   - in every layer: a path to an outer layer of the same crate, written as
 #     crate::LAYER (in a `use` or an expression), as an item of a `use crate::{...}`
 #     group (on one line or several), or as a super:: chain that climbs to src/
@@ -25,8 +28,21 @@
 #   - in domain/ and usecases/: std::fs, std::process, std::env, std::net,
 #     std::time::SystemTime, Instant::now, Utc::now, Local::now, std::io::stdin,
 #     reqwest, canonicalize (also as items of a `use std::{...}` group);
-#   - in domain/, ports/ and usecases/: println!, print!, eprintln!, eprint!,
+#   - in domain/, ports/ and usecases/: println!, print!, eprintln!, eprint!, dbg!,
 #     io::stdout, io::stderr.
+#
+# The check matches text, not meanings. A refused name in a string, or in a comment
+# at the end of a line of code outside a `use`, is refused all the same. An alias
+# passes: after `use std::time;`, the line `time::SystemTime::now()` is not refused.
+# Calls that reach the disk under other names, such as `Path::exists`, and other
+# crates' libraries for git or the database, are not on its list.
+#
+# Forms it misreads, none of which the repository has: an inline `mod inner { ... }`
+# shifts the depth of a super:: chain inside it by one; a `/* ... */` comment inside
+# a one-line `use crate::{...}` group drops the items after it; `#[cfg(unix)] use ...`
+# with the attribute on the same line is not read as a `use`, so the items of its
+# group are not judged (a path written out in full still is); a line of the list
+# naming a crate directory that does not exist passes.
 #
 # Usage: scripts/check-layers.sh [ROOT]   (ROOT defaults to the repository)
 # Exit 0 when nothing is refused; otherwise exit 1 after printing each refusal as
@@ -212,13 +228,17 @@ sub check_file {
   my @lines = map { s/\r?\n\z//r } <$fh>;
   close $fh;
 
-  # Stop at #[cfg(test)] followed, after blank lines, by mod tests.
+  # Stop at #[cfg(test)] followed, after blank lines, by mod tests opening a block on
+  # that line. For mod tests; blank both lines and read on.
   my $end = @lines;
   for my $i (0 .. $#lines) {
     next unless $lines[$i] =~ /^\s*#\[cfg\(test\)\]\s*$/;
     my $k = $i + 1;
     $k++ while $k < @lines && $lines[$k] =~ /^\s*$/;
-    if ($k < @lines && $lines[$k] =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+tests\b/) { $end = $i; last }
+    next unless $k < @lines && $lines[$k] =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+tests\b(.*)/;
+    my $rest = $1;
+    if ($rest =~ /\{/) { $end = $i; last }
+    if ($rest =~ /^\s*;/) { $lines[$i] = ""; $lines[$k] = "" }
   }
 
   # Comment lines become empty lines, so line numbers stay as they are.
@@ -253,7 +273,7 @@ sub check_file {
     }
   }
   if ($inner) {
-    while ($text =~ /(?<!\w)(println|print|eprintln|eprint)!/g) { found($-[0], "$1!") }
+    while ($text =~ /(?<!\w)(println|print|eprintln|eprint|dbg)!/g) { found($-[0], "$1!") }
     while ($text =~ /\bio::(stdout|stderr)\b/g) { found($-[0], "io::$1") }
   }
 

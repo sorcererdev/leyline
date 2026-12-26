@@ -74,7 +74,8 @@ put scripts/layered-crates.txt \
   "pending leyline-pending" \
   "layered leyline-twice" \
   "pending leyline-twice" \
-  "sideways leyline-odd"
+  "sideways leyline-odd" \
+  "flat leyline-bare"
 
 # Where files may live.
 put $L/lib.rs "pub mod domain;" "pub mod ports;" "pub mod usecases;" "pub mod adapters;" "pub mod cli;" \
@@ -89,6 +90,7 @@ put crates/leyline-store/src/lib.rs "pub mod domain;"
 put crates/leyline-store/src/budget.rs "pub struct Budget;"
 put crates/leyline-history/src/lib.rs "pub mod domain;"
 put crates/leyline-history/src/tuning.rs "pub struct Tuning;"
+put crates/leyline-store/src/tuning.rs "pub struct Tuning;"
 
 # Clean code in every layer.
 put $L/domain/mod.rs "pub mod clean;"
@@ -147,8 +149,14 @@ put $L/usecases/a/b.rs "use super::super::super::adapters::x;"
 put $L/usecases/a/c.rs "use super::super::adapters::x;"
 put $L/usecases/a/d.rs "use super::super::super::{domain::x, adapters::y};"
 put $L/usecases/a/e.rs "pub fn f() { super::super::super::adapters::x::f(); }"
+put $L/usecases/a/self_super.rs "use self::super::super::super::adapters::x;"
 put $L/usecases/root_by_super.rs "use super::super::Repo;"
 put $L/usecases/near_super.rs "use super::Repo;"
+put $L/usecases/form_dollar_crate.rs 'macro_rules! m { () => { $crate::adapters::x::f() }; }'
+put $L/usecases/form_indented.rs "pub fn f() {" "    use crate::{domain::a, adapters::b};" "}"
+put $L/usecases/form_as.rs "use crate::{domain::a as b, adapters::c as d};"
+put $L/usecases/form_glob.rs "use crate::*;"
+put $L/usecases/form_group_comment.rs "use crate::{" "    domain::a, // then adapters::b" "    adapters::c," "};"
 
 # Root re-exports and other crates.
 put $L/usecases/reexport_crate.rs "use crate::Repo;"
@@ -160,6 +168,7 @@ put $L/adapters/platform_files.rs "use sorcerer_leyline_platform::files::x;"
 put $L/domain/store_usecases.rs "use sorcerer_leyline_store::usecases::x;"
 put $L/usecases/store_usecases.rs "use sorcerer_leyline_store::usecases::x;"
 put $L/ports/reexport_group.rs "use sorcerer_leyline_store::{ports::x, Store};"
+put $L/domain/other_budget.rs "use sorcerer_leyline_lang::budget::Budget;"
 
 # Each I/O name: slug, the name the check prints, and a line using it.
 io_names="fs process env net systemtime instant utc local stdin reqwest canonicalize"
@@ -197,11 +206,11 @@ put $L/domain/io_io_group.rs "use std::io::{self, stdin};"
 put $L/ports/io_fs.rs "use std::fs;"
 
 # Each terminal form: slug, the name the check prints, and a line using it.
-term_names="println print eprintln eprint stdout stderr"
+term_names="println print eprintln eprint dbg stdout stderr"
 term_what() {
   case "$1" in
     println) echo 'println!' ;; print) echo 'print!' ;; eprintln) echo 'eprintln!' ;;
-    eprint) echo 'eprint!' ;; stdout) echo 'io::stdout' ;; stderr) echo 'io::stderr' ;;
+    eprint) echo 'eprint!' ;; dbg) echo 'dbg!' ;; stdout) echo 'io::stdout' ;; stderr) echo 'io::stderr' ;;
   esac
 }
 term_line() {
@@ -242,6 +251,22 @@ put $L/usecases/with_pub_tests.rs \
   "    use crate::Repo;" \
   "    use std::time::SystemTime;" \
   "}"
+# mod tests; names a file: the two lines are left out and the rest is read, and so is
+# the tests.rs it names. mod tests { opens the module: nothing after it is read.
+put $L/domain/tests_file.rs \
+  "#[cfg(test)]" \
+  "mod tests;" \
+  "use crate::adapters::x;" \
+  "use std::fs;" \
+  "pub fn f() { println!(\"x\"); }"
+put $L/domain/tests.rs "pub fn g() { println!(\"x\"); }"
+put $L/domain/tests_block.rs \
+  "#[cfg(test)]" \
+  "mod tests {" \
+  "use crate::adapters::x;" \
+  "use std::fs;" \
+  "pub fn f() { println!(\"x\"); }" \
+  "}"
 put $L/domain/test_helper.rs \
   "#[cfg(test)]" \
   "fn helper() {" \
@@ -262,6 +287,8 @@ refused "a crate listed twice is refused" \
   "scripts/layered-crates.txt: leyline-twice is listed more than once"
 refused "a list line with an unknown word is refused" \
   "scripts/layered-crates.txt:10: is not \"layered NAME\", \"pending NAME\" or \"flat NAME REASON\""
+refused "a flat line with no reason is refused" \
+  "scripts/layered-crates.txt:11: is not \"layered NAME\", \"pending NAME\" or \"flat NAME REASON\""
 
 where="is not in a layer directory (domain, ports, usecases, adapters, cli, bin) and is not lib.rs, main.rs or error.rs"
 refused "src/helper.rs in a layered crate is refused" "$L/helper.rs: $where"
@@ -273,6 +300,7 @@ passes "src/bin/x.rs is allowed and not read" $L/bin/x.rs
 passes "budget.rs is allowed in leyline-lang" $L/budget.rs
 refused "budget.rs is refused in another crate" "crates/leyline-store/src/budget.rs: $where"
 passes "tuning.rs is allowed in leyline-history" crates/leyline-history/src/tuning.rs
+refused "tuning.rs is refused in another crate" "crates/leyline-store/src/tuning.rs: $where"
 
 for layer in $layers; do
   passes "clean code in $layer passes" $L/$layer/clean.rs
@@ -313,6 +341,14 @@ refused "form: a super chain in an expression" \
 refused "a super chain to a root name is refused" \
   "$L/usecases/root_by_super.rs:1: $u crate::Repo (written super::super::Repo)"
 passes "a super chain that stays in the layer passes" $L/usecases/near_super.rs
+refused "form: self::super::super::super from usecases/a/self_super.rs" \
+  "$L/usecases/a/self_super.rs:1: $u crate::adapters (written super::super::super::adapters)"
+refused "form: \$crate:: in a macro" "$L/usecases/form_dollar_crate.rs:1: $u crate::adapters"
+refused "form: an indented use in a function body" "$L/usecases/form_indented.rs:2: $u crate::adapters"
+refused "form: as inside a use tree" "$L/usecases/form_as.rs:1: $u crate::adapters"
+refused "form: use crate::*" "$L/usecases/form_glob.rs:1: $u crate::*"
+refused "form: a trailing // comment in a group is left out, the next item is read" \
+  "$L/usecases/form_group_comment.rs:3: $u crate::adapters"
 passes "the crate root may re-export" $L/lib.rs
 passes "cli may use a root re-export" $L/cli/clean.rs
 
@@ -329,6 +365,7 @@ refused "sorcerer_leyline_store::usecases in a domain file is refused" \
 passes "sorcerer_leyline_store::usecases in a use case passes" $L/usecases/store_usecases.rs
 refused "a root name in a group of another crate is refused" \
   "$L/ports/reexport_group.rs:1: ports may not use sorcerer_leyline_store::Store"
+passes "another crate's budget in a domain file passes" $L/domain/other_budget.rs
 
 for slug in $io_names; do
   what=$(io_what $slug)
@@ -355,6 +392,15 @@ passes "the refused forms on comment lines pass" $L/domain/commented.rs
 passes "the refused forms after #[cfg(test)] mod tests pass" $L/domain/with_tests.rs
 passes "the refused forms after #[cfg(test)], a blank line and pub mod tests pass" \
   $L/usecases/with_pub_tests.rs
+refused "after #[cfg(test)] mod tests; the use of an adapter is read" \
+  "$L/domain/tests_file.rs:3: domain may not use crate::adapters"
+refused "after #[cfg(test)] mod tests; std::fs is read" \
+  "$L/domain/tests_file.rs:4: domain may not use std::fs"
+refused "after #[cfg(test)] mod tests; println! is read" \
+  "$L/domain/tests_file.rs:5: domain may not use println!"
+refused "the tests.rs that mod tests; names is read as layer code" \
+  "$L/domain/tests.rs:1: domain may not use println!"
+passes "the same lines after #[cfg(test)] mod tests { pass" $L/domain/tests_block.rs
 refused "#[cfg(test)] on an item that is not mod tests is still read" \
   "$L/domain/test_helper.rs:3: domain may not use println!"
 

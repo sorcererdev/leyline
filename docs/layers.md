@@ -52,8 +52,8 @@ In `domain/` and `usecases/`, none of these may be named: `std::fs` (files),
 A use case that needs one of these asks a port for it.
 
 In all three inner layers, nothing may write to the terminal: `println!`, `print!`,
-`eprintln!`, `eprint!`, `io::stdout` and `io::stderr` are refused there. Only the
-command line writes to the terminal.
+`eprintln!`, `eprint!`, `dbg!`, `io::stdout` and `io::stderr` are refused there. Only
+the command line writes to the terminal.
 
 A port may name `std::fs` or a path, since what it passes may be about the disk; it may
 not do the work. The work is the adapter's.
@@ -394,8 +394,12 @@ The check reads text, not Rust. Within those limits it is strict, but it has lim
   them only the layer directories. It does not read `lib.rs`, `error.rs`, the two named
   root files, `src/bin/`, `build.rs`, or the tests under `crates/*/tests`.
 - It stops reading a file at a `#[cfg(test)]` line followed, after any blank lines, by
-  `mod tests`. Nothing after that line is read, including code below the test module.
-  A `#[cfg(test)]` on anything else is read as usual.
+  `mod tests` with a `{` on that line. Nothing after that line is read, including code
+  below the test module. When the line is `mod tests;`, the module is in a file of its
+  own: the two lines are left out, the rest of the file is read, and the `tests.rs`
+  beside it is read as layer code like any other file. That errs toward refusing: a
+  test file there is held to the layer's rule. A `#[cfg(test)]` on anything else is
+  read as usual.
 - It skips lines that are comments (`//`, `///`, `//!`, and `/* … */` blocks that start
   a line). Outside a `use` declaration, a comment at the end of a line of code is read,
   and so is a string: a line such as `let x = "println!";` in a domain file is refused,
@@ -406,6 +410,15 @@ The check reads text, not Rust. Within those limits it is strict, but it has lim
   macro from another crate that expands to such a call is not seen either.
 - It accepts `error`, `budget` and `tuning` after the root of any crate, whether or not
   that crate has such a file. The compiler catches a path to nothing.
+- It misreads a few forms, none of which the repository has today:
+  - Inside an inline module (`mod inner { … }`), a chain of `super::` needs one step
+    more to reach `src/` than the check counts. So a chain that does reach `src/` and
+    names an outer layer passes, and one a step short of it is refused.
+  - A `/* … */` comment inside a `use crate::{…}` group on one line drops the items
+    after it: they are not judged.
+  - `#[cfg(unix)] use …`, with the attribute on the same line, is not read as a `use`.
+    The items of its group are not judged; a path written out in full still is.
+  - A line of the list naming a crate directory that does not exist passes.
 - It cannot judge a port. A port whose method does the use case's work, or hands back
   the concrete type behind it, passes the check; only a reader can see it.
 
