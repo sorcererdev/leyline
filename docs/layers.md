@@ -288,7 +288,7 @@ In a sorted crate every `.rs` file is in a layer directory, but for these:
 - `main.rs`, and files under `src/bin/`: a program's entry. None of the six sorted
   crates has one.
 - `error.rs`, where a crate has one (`leyline-store`, `leyline-history`,
-  `leyline-dupes`): the crate's error types, which every layer returns. Every layer may name `crate::error`.
+  `leyline-dupes`): the crate's error types. Every layer may name `crate::error`.
 - `crates/leyline-lang/src/budget.rs`: `Budget`, a deadline that long work looks at
   between steps. It reads the clock, and it is used in the domain and the use cases of
   four crates. Handing a clock to every place a budget is made would change all those
@@ -401,12 +401,15 @@ The check reads text, not Rust. Within those limits it is strict, but it has lim
   below the test module. When the line is `mod tests;`, the module is in a file of its
   own: the two lines are left out, the rest of the file is read, and the `tests.rs`
   beside it is read as layer code like any other file. That errs toward refusing: a
-  test file there is held to the layer's rule. A `#[cfg(test)]` on anything else is
-  read as usual.
+  test file there is held to the layer's rule. The `{` is looked for anywhere on the
+  line, so `mod tests; // {`, with the brace in a comment, still stops the reading. A
+  `#[cfg(test)]` on anything else is read as usual.
 - It skips lines that are comments (`//`, `///`, `//!`, and `/* … */` blocks that start
-  a line). Outside a `use` declaration, a comment at the end of a line of code is read,
-  and so is a string: a line such as `let x = "println!";` in a domain file is refused,
-  though it prints nothing. Inside a `use` declaration, a `//` comment is left out.
+  a line). A comment at the end of a line of code is read, and so is a string: a line
+  such as `let x = "println!";` in a domain file is refused, though it prints nothing.
+  Inside a `use` declaration a `//` comment is left out when the check reads the names
+  the declaration brings in; a path written in full in such a comment (`crate::adapters`,
+  `std::fs`) is read all the same.
 - It matches names, not meanings. An alias passes it: after `use std as s;`, the line
   `s::fs::read(p)` is not refused; nor is `time::SystemTime::now()` after
   `use std::time;`; nor `h::adapters::…` after `use sorcerer_leyline_history as h;`. A

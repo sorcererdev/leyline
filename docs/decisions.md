@@ -631,6 +631,48 @@ the engine's code did not change.
   not node's version line, which would change a message on Linux and macOS.
 - The result: `docs/plans/2026-12-20-monorepo-rules-part2-three-systems-outcome.md`.
 
+## After meeting the monorepo's rules, part 3, stage A, 25 December 2026
+
+- **Six library crates are sorted into layers:** `domain`, `ports`, `usecases` and
+  `adapters` under each crate's `src/`, a crate having only the layers it needs. The
+  rule points inward, and `scripts/check-layers.sh` enforces it in CI on Linux. The
+  command-line crate is stage B; the platform crate and the testkit stay flat.
+- **The check is stricter than the monorepo's** in the four ways the design names, and
+  it reads text: an alias passes it, a name in a string is refused. `docs/layers.md`
+  says what it cannot see.
+- **Two ports were written.** `Repository`, with `Reader`, stands between the use cases
+  and git. `Workplace` stands between the dependency half's use case and the place
+  where the indexer runs. A use case takes a port as a type parameter. A port holds
+  only what a use case calls: the export of a tree and the resolving of a revision
+  stay methods of `Repo`.
+- **No public type names a type of the git library.**
+- **No answer moved.** A fixed list of 347 commands on the three corpora, the real
+  indexer's among them, prints the same bytes with the same exit codes as on `main`.
+  `scripts/record-answers.sh` makes such a recording, for the next stage and for any
+  change that promises the same.
+- **No public name of `main` changed,** and no test file of `main`. The layer modules
+  are public, so more can be named than before; none of that is promised to stay.
+- **Measured on macOS, before and after:** nothing is a tenth slower; the largest
+  difference is 5%, on a busier machine.
+- **Where the result differs from the design,** each in the outcome and each for the
+  owner: two test files were added, and they implement the ports; the dependency
+  crate's `testing.rs` is an adapter; two functions still take the store as `dyn`; the
+  export is not on the git port; the duplicates crate has an `error.rs`.
+- **Lesson: a design's list and its rule can disagree.** The design placed a file in
+  the domain by name and forbade by rule what the file does. The rule won.
+- **Lesson: a port is measured again after the last cut.** A method was on the git port
+  for a caller that a later task moved into an adapter. Only the review of the whole
+  branch looked back.
+- **Lesson: a check that stops reading must stop for one reason only.** The cut-off
+  for test modules also matched a form that hid the rest of a file.
+- **Lesson: a long proof runs on a clean, committed tree with no builder at work,** or
+  cargo builds another program than the one being proven.
+- **For the owner to confirm:** the build's rulings and the differences from the
+  design, listed in the outcome; whether the check should also refuse the git and
+  database libraries by name in the inner layers; whether CI should build the history
+  crate's `tuning` feature.
+- The result: `docs/plans/2026-12-25-monorepo-rules-part3-layers-stage-a-outcome.md`.
+
 ## Proposed, not yet confirmed
 
 - **Where Leyline sits.** It is the third pillar of the Durandal pitch ("organizational
