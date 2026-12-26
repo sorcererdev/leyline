@@ -278,7 +278,7 @@ fail.
 
 ## Files outside the layers
 
-In a sorted crate every source file is in a layer directory, but for these:
+In a sorted crate every `.rs` file is in a layer directory, but for these:
 
 - `lib.rs`: declarations of the layer modules and re-exports, nothing
   else. It keeps the crate's public names (see "Public names").
@@ -299,6 +299,12 @@ In a sorted crate every source file is in a layer directory, but for these:
 The check names `budget.rs` and `tuning.rs` one by one, each in its own crate; a file of
 another name at a crate's root is refused. The check does not read these files, so keep
 each to the job above.
+
+The rule is about `.rs` files only; the check neither places nor reads any other file.
+The city crate keeps two that are not Rust at the root of its `src/`:
+`crates/leyline-city/src/page.html`, the page's template, and
+`crates/leyline-city/src/live.js`, the script of the live page. Both are compiled into
+the program by `include_str!` in `crates/leyline-city/src/domain/page.rs`.
 
 ## The two flat crates
 
@@ -391,8 +397,9 @@ The check reads text, not Rust. Within those limits it is strict, but it has lim
   `mod tests`. Nothing after that line is read, including code below the test module.
   A `#[cfg(test)]` on anything else is read as usual.
 - It skips lines that are comments (`//`, `///`, `//!`, and `/* … */` blocks that start
-  a line). A comment at the end of a line of code is read, and so is a string: a line
-  such as `let x = "println!";` in a domain file is refused, though it prints nothing.
+  a line). Outside a `use` declaration, a comment at the end of a line of code is read,
+  and so is a string: a line such as `let x = "println!";` in a domain file is refused,
+  though it prints nothing. Inside a `use` declaration, a `//` comment is left out.
 - It matches names, not meanings. An alias passes it: after `use std as s;`, the line
   `s::fs::read(p)` is not refused; nor is `time::SystemTime::now()` after
   `use std::time;`; nor `h::adapters::…` after `use sorcerer_leyline_history as h;`. A
