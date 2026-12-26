@@ -191,8 +191,8 @@ impl Workplace for Pretend {
 
 /// The use case over the test's workplace, with a real repository and a real dependency
 /// file, gives the half `deps_at` gives over the disk for the same sources; it takes the
-/// lock once, before its one run, and releases it after; asked again, it finds the half
-/// stored and asks nothing of the workplace.
+/// lock once, calls `on_run` under it before its one run, and releases it after; asked
+/// again, it finds the half stored and asks nothing of the workplace.
 #[test]
 fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
     let (r, commit) = repo_ab();
@@ -227,11 +227,16 @@ fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
     )
     .unwrap()
     .unwrap();
-    // Over the test's workplace.
+    // Over the test's workplace, which logs the call of `on_run` with its own steps.
     let log: Log = Rc::default();
     let workplace = Pretend {
         log: Rc::clone(&log),
         index: index_ab(),
+    };
+    let on_run = || log.borrow_mut().push("on_run");
+    let ask = Ask {
+        on_run: &on_run,
+        ..ask
     };
     let store = tempfile::tempdir().unwrap();
     let mut deps = SqliteDepsStore::open(&deps_path(store.path())).unwrap();
@@ -247,7 +252,7 @@ fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
     .unwrap()
     .unwrap();
     assert_eq!(half, expected);
-    assert_eq!(*log.borrow(), ["lock", "run", "release"]);
+    assert_eq!(*log.borrow(), ["lock", "on_run", "run", "release"]);
     let again = deps_of_tree::deps_at(
         &repo,
         &mut deps,
@@ -260,7 +265,7 @@ fn the_use_case_runs_over_a_workplace_that_is_not_the_disk() {
     .unwrap()
     .unwrap();
     assert_eq!(again, expected);
-    assert_eq!(*log.borrow(), ["lock", "run", "release"]);
+    assert_eq!(*log.borrow(), ["lock", "on_run", "run", "release"]);
     // The pretend run started no program: the fake indexer ran once, over the disk.
     let logged = std::fs::read_to_string(tools.path().join("runs.log")).unwrap();
     assert_eq!(logged.lines().count(), 1);
