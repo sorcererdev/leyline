@@ -1,12 +1,10 @@
 //! The git port: a repository as the use cases read it. `Repo` implements it over git;
 //! a test may implement it over anything else.
 
-use std::path::Path;
-
 use sorcerer_leyline_store::domain::oid::Oid;
 
 use crate::domain::folder::Folder;
-use crate::domain::git::{BlobId, Change, CommitId, CommitInfo, ExportLimits, TreeListing};
+use crate::domain::git::{BlobId, Change, CommitId, CommitInfo, TreeListing};
 use crate::domain::ignore::IgnoreSet;
 use crate::error::Error;
 
@@ -54,16 +52,6 @@ pub trait Repository: Sync {
 
     /// Every commit reachable from `tips`, parents before children.
     fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error>;
-
-    /// Writes the regular files of the commit's tree whose paths `include` accepts
-    /// under `dir`, within `limits`. Returns the number of files written.
-    fn export_tree(
-        &self,
-        commit: &CommitId,
-        dir: &Path,
-        include: &dyn Fn(&str) -> bool,
-        limits: ExportLimits,
-    ) -> Result<u64, Error>;
 }
 
 /// What one thread reads through its handle.

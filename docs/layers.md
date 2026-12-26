@@ -246,12 +246,12 @@ Two ports were written for the layers:
 - **The git port**, `crates/leyline-history/src/ports/repository.rs`. The trait
   `Repository` is a git repository as the use cases read it, shared between threads: the
   files of a commit's tree, the paths that differ between two commits, a blob's bytes,
-  the walk of the commit graph, the export of a tree to a directory, and the working
-  folder when one is attached. Its `reader` method gives one thread its own handle, of
-  the trait `Reader`, for reading many blobs. `Repo` implements `Repository` in
-  `crates/leyline-history/src/adapters/repo.rs`, and its handle `Local` implements
+  the walk of the commit graph, and the working folder when one is attached. Its
+  `reader` method gives one thread its own handle, of the trait `Reader`, for reading
+  many blobs. `Repo` implements `Repository` in
+  `crates/leyline-history/src/adapters/repo.rs`, and its handle `RepoReader` implements
   `Reader`. `Repo` keeps its own methods too, so code that names only `Repo` calls them
-  as before.
+  as before: the export of a tree to a directory is one of those, and not on the port.
 - **The workplace port**, `crates/leyline-deps/src/ports/workplace.rs`. The trait
   `Workplace` is where the indexer runs on one tree: the tree's lock, held until it is
   dropped; one run (the tree exported without the files left out, edits laid over it,

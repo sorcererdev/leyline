@@ -94,7 +94,7 @@ pub struct Repo {
 }
 
 /// A handle on the repository for one thread, which reads the folder's blobs too.
-pub struct Local<'a> {
+pub(crate) struct Local<'a> {
     git: gix::Repository,
     folder: Option<&'a Folder>,
 }
@@ -568,11 +568,16 @@ impl Repo {
     }
 }
 
-impl Repository for Repo {
-    type Reader<'a> = Local<'a>;
+/// One thread's handle for reading blobs of a [`Repo`], which reads the attached working
+/// folder's blobs too: what [`Repository::reader`] gives for a `Repo`. It offers only
+/// [`Reader::read_blob`].
+pub struct RepoReader<'a>(Local<'a>);
 
-    fn reader(&self) -> Local<'_> {
-        Repo::local(self)
+impl Repository for Repo {
+    type Reader<'a> = RepoReader<'a>;
+
+    fn reader(&self) -> RepoReader<'_> {
+        RepoReader(Repo::local(self))
     }
 
     fn folder(&self) -> Option<&Folder> {
@@ -614,21 +619,11 @@ impl Repository for Repo {
     fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
         Repo::walk(self, tips)
     }
-
-    fn export_tree(
-        &self,
-        commit: &CommitId,
-        dir: &Path,
-        include: &dyn Fn(&str) -> bool,
-        limits: ExportLimits,
-    ) -> Result<u64, Error> {
-        Repo::export_tree(self, commit, dir, include, limits)
-    }
 }
 
-impl Reader for Local<'_> {
+impl Reader for RepoReader<'_> {
     fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
-        read_blob(self, blob)
+        read_blob(&self.0, blob)
     }
 }
 

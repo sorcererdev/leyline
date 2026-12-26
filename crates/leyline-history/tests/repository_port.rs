@@ -1,13 +1,12 @@
 //! The git port: history is indexed over any repository that implements it, and the
 //! parallel parse reads each blob through the handle one thread took.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sorcerer_leyline_history::ports::repository::{Reader, Repository};
 use sorcerer_leyline_history::{
-    BlobId, Change, CommitId, CommitInfo, Error, ExportLimits, Folder, IgnoreSet, Options, Repo,
-    TreeListing, index_history,
+    BlobId, Change, CommitId, CommitInfo, Error, Folder, IgnoreSet, Options, Repo, TreeListing,
+    index_history,
 };
 use sorcerer_leyline_store::Oid;
 use sorcerer_leyline_testkit::TestRepo;
@@ -155,15 +154,5 @@ impl Repository for Counted {
 
     fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
         Repository::walk(&self.repo, tips)
-    }
-
-    fn export_tree(
-        &self,
-        commit: &CommitId,
-        dir: &Path,
-        include: &dyn Fn(&str) -> bool,
-        limits: ExportLimits,
-    ) -> Result<u64, Error> {
-        Repository::export_tree(&self.repo, commit, dir, include, limits)
     }
 }
