@@ -23,13 +23,13 @@ use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
 use crate::adapters::system_clock::SystemClock;
-use crate::cli::failure::{Failure, checks_failed};
+use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::rename::answer;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
 use crate::domain::rename::bytes::{head_bytes, over_budget, within_the_limit};
-use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
+use crate::domain::rename::check::{self, CheckFailure, ReadBack};
 use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
 use crate::domain::rename::lists::Renaming;
 use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing_the_address};
@@ -284,7 +284,7 @@ fn checked<C: Clock, N: Notes>(
     let deps = r.tree.deps;
     let failed = |failures: Vec<CheckFailure>| {
         let lines = lines_named(env, commit, r, sources, &failures);
-        checks_failed(&failures, &|path, byte| lines[&(path.to_string(), byte)])
+        LeylineError::RenameChecksFailed { failures, lines }
     };
 
     // The read-back first; the indexer runs only when it passes. The time of each check
@@ -297,7 +297,7 @@ fn checked<C: Clock, N: Notes>(
         Ok(read) => read,
         Err(failure) => {
             timing.notes.checks_timed(read_back, None);
-            return Err(failed(vec![failure]));
+            return Err(failed(vec![failure]).into());
         }
     };
     let started = timing.clock.now();
@@ -315,16 +315,29 @@ fn checked<C: Clock, N: Notes>(
     )?;
     let indexed_again = timing.clock.now().duration_since(started);
     timing.notes.checks_timed(read_back, Some(indexed_again));
-    second.map_err(failed)?;
-    Ok(read_as_changed)
+    match second {
+        Second::Passed => Ok(read_as_changed),
+        Second::Failed(failures) => Err(failed(failures).into()),
+        Second::NotIndexed(why) => Err(LeylineError::EditedTreeNotIndexed { why }.into()),
+    }
+}
+
+/// How the second check went.
+enum Second {
+    /// Both "indexed again" and "resolved again" pass.
+    Passed,
+    /// Either or both failed.
+    Failed(Vec<CheckFailure>),
+    /// The indexer's run on the edited tree could not be had, for this reason.
+    NotIndexed(Box<Unavailable>),
 }
 
 /// The second check: the indexer run once on HEAD's tree with `edited` laid over, shown
 /// the files HEAD's run was shown, then "indexed again" and "resolved again" both judged
 /// from that one run; the failures of either or both. The places of files the engine
 /// does not read where HEAD's index gives one of `members`, the definitions renamed, are
-/// not compared: they are told as not updated. A run that cannot be had fails
-/// the check with its reason.
+/// not compared: they are told as not updated. A run that cannot be had is said with its
+/// reason.
 #[allow(clippy::too_many_arguments)]
 fn second_check(
     env: &Env,
@@ -337,7 +350,7 @@ fn second_check(
     tree: &Tree,
     members: &[DefId],
     (old, new): (&str, &str),
-) -> Result<Result<(), Vec<CheckFailure>>, Failure> {
+) -> Result<Second, Failure> {
     let ask = Ask {
         run: true,
         budget: Duration::from_secs(INDEXER_BUDGET),
@@ -360,15 +373,7 @@ fn second_check(
     )?;
     let run = match run {
         Ok(run) => run,
-        Err(why) => {
-            return Ok(Err(vec![CheckFailure::because(
-                Check::IndexedAgain,
-                format!(
-                    "the indexer's run on the edited tree failed: {}",
-                    why.reason()
-                ),
-            )]));
-        }
+        Err(why) => return Ok(Second::NotIndexed(Box::new(why))),
     };
     let failures: Vec<CheckFailure> = [
         check::indexed_again(
@@ -385,9 +390,9 @@ fn second_check(
     .filter_map(Result::err)
     .collect();
     Ok(if failures.is_empty() {
-        Ok(())
+        Second::Passed
     } else {
-        Err(failures)
+        Second::Failed(failures)
     })
 }
 

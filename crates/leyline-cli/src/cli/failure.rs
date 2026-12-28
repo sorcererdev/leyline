@@ -89,6 +89,14 @@ impl Failure {
             }
             Error::NotInTheTable { address } => Failure::error(not_in_the_table(address)),
             Error::RenameRefused { refusal } => rename_refused(refusal),
+            Error::RenameChecksFailed { failures, lines } => {
+                checks_failed(failures, &|path, byte| lines[&(path.to_string(), byte)])
+            }
+            Error::EditedTreeNotIndexed { why } => edited_tree_not_indexed(why),
+            Error::BrokenFileNotRead { path, why } => Failure {
+                code: 1,
+                message: format!("leyline: cannot read {}: {why}", render::clean(path)),
+            },
             Error::RenameNotWritten { failure } => Failure {
                 code: 1,
                 message: rename_not_written(failure),
@@ -702,6 +710,19 @@ fn check_failed(failure: &CheckFailure, line_of: &dyn Fn(&str, usize) -> u32) ->
         out.push_str(&format!("\n  and {} more", lines.len() - NAMED_PLACES));
     }
     out
+}
+
+/// Exit code 1: the check "indexed again" of a rename failed, the indexer's run on the
+/// edited tree not had for `why`, as a check failed for a reason says it.
+fn edited_tree_not_indexed(why: &Unavailable) -> Failure {
+    let failure = CheckFailure::because(
+        Check::IndexedAgain,
+        format!(
+            "the indexer's run on the edited tree failed: {}",
+            why.reason()
+        ),
+    );
+    checks_failed(&[failure], &|_, _| 1)
 }
 
 /// The name of a check of a rename, as its failure says it.
@@ -1390,6 +1411,74 @@ mod tests {
         assert_eq!((failure.message.as_str(), failure.code), (counted_words, 1));
         let both = checks_failed(&[at, counted], &by_byte);
         assert_eq!(both.message, format!("{at_words}\n{counted_words}"));
+    }
+
+    /// The failures of a rename's checks, as `checked` built them before with
+    /// [`checks_failed`] and the lines it had read: each place at its line.
+    #[test]
+    fn a_rename_whose_checks_failed_says_each_at_its_line_with_code_1() {
+        let mut found = said_text("implements ");
+        found.extend(said_text("the symbol defined at "));
+        found.push(Piece::At("a.x".to_string(), 10));
+        let at = CheckFailure {
+            check: Check::IndexedAgain,
+            reason: None,
+            places: vec![Mismatch {
+                path: "a.x".to_string(),
+                spot: Spot::Byte(10),
+                expected: said_text("no such relation"),
+                found,
+            }],
+        };
+        let read_back = CheckFailure {
+            check: Check::ResolvedAgain,
+            reason: None,
+            places: vec![Mismatch {
+                path: "b\n.x".to_string(),
+                spot: Spot::Byte(4),
+                expected: said_text("a.x:f"),
+                found: said_text("nothing"),
+            }],
+        };
+        let lines = [(("a.x".to_string(), 10), 3), (("b\n.x".to_string(), 4), 2)];
+        let e = Error::RenameChecksFailed {
+            failures: vec![at, read_back],
+            lines: lines.into_iter().collect(),
+        };
+        let words = "leyline: the rename fails the check indexed again; nothing written\n  \
+                     a.x:3  expected no such relation, found implements the symbol defined at \
+                     a.x:3\nleyline: the rename fails the check resolved again; nothing written\n  \
+                     b\\n.x:2  expected a.x:f, found nothing";
+        let failure = Failure::from(e);
+        assert_eq!((failure.message.as_str(), failure.code), (words, 1));
+    }
+
+    /// A run of the indexer on the edited tree that could not be had, as `second_check`
+    /// built its failure before: the check "indexed again" failed for its reason, made
+    /// safe.
+    #[test]
+    fn an_edited_tree_not_indexed_fails_the_check_indexed_again_with_code_1() {
+        let why = Unavailable::Local {
+            reason: "the indexer could not analyse \u{1b}b.py".to_string(),
+        };
+        let failure = Failure::from(Error::EditedTreeNotIndexed { why: Box::new(why) });
+        let words = "leyline: the rename fails the check indexed again: the indexer's run on the \
+                     edited tree failed: the indexer could not analyse \\u{1b}b.py; nothing \
+                     written";
+        assert_eq!((failure.message.as_str(), failure.code), (words, 1));
+    }
+
+    /// A broken file the lists read again and cannot, as `uncommitted` built its failure
+    /// before: the path made safe, the system's words as they are.
+    #[test]
+    fn a_broken_file_that_cannot_be_read_again_says_why_with_code_1() {
+        let e = Error::BrokenFileNotRead {
+            path: "pkg/bad\n.py".to_string(),
+            why: std::io::Error::new(std::io::ErrorKind::NotFound, "gone\there"),
+        };
+        let failure = Failure::from(e);
+        let words = "leyline: cannot read pkg/bad\\n.py: gone\there";
+        assert_eq!((failure.message.as_str(), failure.code), (words, 1));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! names. The words and the exit code of each are the command line's, in
 //! `cli/failure.rs`; this type has neither.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use sorcerer_leyline_deps::domain::unavailable::Unavailable;
@@ -10,6 +11,7 @@ use sorcerer_leyline_history::error::Error as HistoryError;
 use sorcerer_leyline_store::error::StoreError;
 
 use crate::domain::deps_request::Without;
+use crate::domain::rename::check::CheckFailure;
 use crate::domain::rename::edits::Refusal;
 use crate::ports::working_folder::WriteFailure;
 
@@ -101,6 +103,20 @@ pub(crate) enum Error {
     NotInTheTable { address: String },
     /// A rename refused before anything is written, for the reason its data gives.
     RenameRefused { refusal: Refusal },
+    /// The checks of a rename that failed, each once, the read-back alone or the two of
+    /// the second check, nothing written. `lines` is the line, from 1, of each byte of a
+    /// file of the edited tree that a failure names (by path and byte), read when the
+    /// checks failed.
+    RenameChecksFailed {
+        failures: Vec<CheckFailure>,
+        lines: BTreeMap<(String, usize), u32>,
+    },
+    /// The second check of a rename could not run the indexer on the edited tree, for
+    /// `why` (boxed: it is large): the check "indexed again" fails, nothing written.
+    EditedTreeNotIndexed { why: Box<Unavailable> },
+    /// A file of the working folder that a syntax error kept from being read, at `path`,
+    /// that a rename's lists read again from the disk and cannot, for `why`.
+    BrokenFileNotRead { path: String, why: std::io::Error },
     /// The write of a rename that did not happen, or did not happen whole, as `failure`
     /// says.
     RenameNotWritten { failure: WriteFailure },

@@ -10,12 +10,12 @@ use sorcerer_leyline_history::{CommitId, Folder};
 
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
-use crate::cli::render::clean;
 use crate::domain::rename::lists::{
     Lists, OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled,
     of_the_language, other_file, outside_the_family, searched, stubs, uncommitted_in, unparsed_in,
 };
 use crate::domain::reports::rename::NotSettled;
+use crate::error::Error;
 use crate::ports::working_folder::WorkingFolder;
 
 /// What the lists are drawn from; `F` is the working folder on the disk.
@@ -103,10 +103,13 @@ fn uncommitted<F: WorkingFolder>(from: &Sources<F>) -> Result<Vec<NotSettled>, F
         let bytes = match from.folder.held_bytes(path) {
             Some(bytes) if is_held => bytes.to_vec(),
             // A broken file's bytes are not kept by the folder: it is read again here.
-            _ => from.on_disk.file_bytes(path).map_err(|e| Failure {
-                code: 1,
-                message: format!("leyline: cannot read {}: {e}", clean(path)),
-            })?,
+            _ => from
+                .on_disk
+                .file_bytes(path)
+                .map_err(|why| Error::BrokenFileNotRead {
+                    path: path.clone(),
+                    why,
+                })?,
         };
         out.extend(unparsed_in(path, &bytes, words));
     }
