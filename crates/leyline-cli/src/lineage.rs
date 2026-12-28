@@ -9,8 +9,8 @@ use sorcerer_leyline_store::{Event, EventKind, LineageId, LineageStore, Oid, Sql
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{EventJson, LineageJson, clean, json};
+use crate::domain::target::pick;
 use crate::index::index_revs;
-use crate::show::pick;
 
 /// `(year, month, day)` of the day `days` after 1970-01-01 (proleptic Gregorian).
 fn civil(days: i64) -> (i64, i64, i64) {

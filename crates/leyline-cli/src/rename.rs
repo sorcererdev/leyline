@@ -30,9 +30,9 @@ use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
 use crate::domain::deps_request::{DepsArgs, Without};
+use crate::domain::target::not_one;
 use crate::ports::notes::RunReason;
 use crate::question::{Asked, Tables, find_with, no_indexer_failure, tables};
-use crate::show::not_one;
 use crate::usecases::deps_half::{
     HalfAsked, cannot_be_had, language_half, language_positions, needed,
 };

@@ -17,8 +17,8 @@ use crate::adapters::env::Env;
 use crate::answer::Answer;
 use crate::cli::failure::Failure;
 use crate::domain::folder_keys::FolderKeys;
+use crate::domain::target::{by_address_or_name, not_one};
 use crate::index::index_revs;
-use crate::show::{by_address_or_name, not_one};
 
 /// The note of every answer about the working folder.
 const FROM_HEAD: &str = "answered from the dependency half of HEAD";

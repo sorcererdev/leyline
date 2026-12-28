@@ -6,3 +6,4 @@ pub(crate) mod folder_keys;
 pub(crate) mod paths;
 pub(crate) mod reports;
 pub(crate) mod shown;
+pub(crate) mod target;

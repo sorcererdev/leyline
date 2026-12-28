@@ -26,7 +26,7 @@ use crate::cli::render::{clean, json};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::folder_keys::WORKTREE;
 use crate::domain::paths::within;
-use crate::show::{by_address_or_name, not_one};
+use crate::domain::target::{by_address_or_name, not_one};
 use crate::usecases::deps_half::{
     StoredTable, cannot_be_had, language_places, languages_at, needed,
 };
