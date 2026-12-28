@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use sorcerer_leyline_history::Repo;
 
+use crate::adapters::city_description;
 use crate::adapters::env::{Env, GlobalOptions, start_dir, store_path};
 use crate::adapters::live;
 use crate::cli::args::{Cli, Command};
@@ -93,7 +94,7 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
         };
         return city::watch(global, &watch);
     }
-    let asked = city::Asked {
+    let asked = city_description::Asked {
         path: path.as_deref(),
         deps: deps.as_ref(),
         code_limit,

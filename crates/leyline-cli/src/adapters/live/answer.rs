@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use sorcerer_leyline_city::domain::describe::Description;
 use sorcerer_leyline_history::{Change, CommitId, Unread};
 
 use super::source::Source;
+use crate::adapters::city_description::{self, described};
 use crate::adapters::env::{Env, GlobalOptions, NotesInForce};
 use crate::adapters::watch_notes::WatchNotes;
-use crate::cli::city;
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
 use crate::error::Error;
@@ -96,7 +97,7 @@ pub(crate) fn make(
         return Ok(None);
     }
     env.attach(folder);
-    let wanted = city::Asked {
+    let wanted = city_description::Asked {
         path: asked.path.as_deref(),
         deps: if with_reach {
             asked.deps.as_ref()
@@ -105,13 +106,22 @@ pub(crate) fn make(
         },
         code_limit: asked.code_limit,
     };
-    let text = city::description_json(&mut env, "HEAD", WORKTREE, &wanted)?;
+    let description = described(&mut env, "HEAD", WORKTREE, &wanted)?;
     Ok(Some(Answer {
         head,
-        text,
+        text: description_text(&description)?,
         with_reach,
         mark,
     }))
+}
+
+/// The description as `city --json` prints it: JSON indented by two spaces, then a
+/// newline.
+fn description_text(description: &Description) -> Result<String, Error> {
+    let mut text = serde_json::to_string_pretty(description)
+        .map_err(|why| Error::DescriptionNotSerialised { why })?;
+    text.push('\n');
+    Ok(text)
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! The command line's ports over the disk, stderr and the process's environment, and the
 //! wiring that opens the repository and the stores.
 
+pub(crate) mod changed_request;
+pub(crate) mod city_description;
 pub(crate) mod disk_folder;
 pub(crate) mod disk_pages;
 pub(crate) mod env;

@@ -3,17 +3,15 @@
 
 use serde::Serialize;
 
+use crate::adapters::changed_request::asked;
 use crate::adapters::env::{Env, GlobalOptions};
-use crate::adapters::typed_path::repo_path;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::write;
 use crate::cli::lineage::guess_suffix;
 use crate::cli::render::clean;
 use crate::domain::reports::changed::ChangedItem;
-use crate::domain::revision::Revision;
-use crate::error::Error;
-use crate::usecases::changed::{self, Under, changed};
+use crate::usecases::changed::changed;
 
 /// `leyline changed A B [PATH]`: opens the repository, takes the revisions and the path
 /// ([`asked`]), opens the store, asks the use case what changed between the two
@@ -33,37 +31,6 @@ pub(crate) fn run(
     let items: Vec<ChangedItemJson> = found.items.iter().map(item_json).collect();
     let answer = found.answer(env.repo.folder(), items);
     write(&answer, changed_lines(&found.items), format)
-}
-
-/// What `changed A B [PATH]` is asked, as `city` asks it too: `WORKTREE` as `a` refused,
-/// then the path made one from the root (the root is as no path), then `a` resolved, then
-/// `b` (at `WORKTREE`, the folder read and said).
-pub(crate) fn asked(
-    env: &mut Env,
-    a: &str,
-    b: &str,
-    path: Option<&str>,
-) -> Result<changed::Request, Error> {
-    Env::refuse_worktree(a)?;
-    let under = match path {
-        Some(typed) => {
-            let from_root = repo_path(env, typed)?;
-            (!from_root.is_empty()).then(|| Under {
-                typed: typed.to_string(),
-                from_root,
-            })
-        }
-        None => None,
-    };
-    let from = Revision {
-        commit: env.resolve(a)?,
-        typed: a.to_string(),
-    };
-    let to = Revision {
-        commit: env.resolve(b)?,
-        typed: b.to_string(),
-    };
-    Ok(changed::Request { from, to, under })
 }
 
 /// A definition `changed` lists, and how it changed, as its JSON writes it.
