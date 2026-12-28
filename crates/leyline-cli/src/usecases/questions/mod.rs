@@ -4,3 +4,4 @@
 pub(crate) mod folder;
 pub(crate) mod tables;
 pub(crate) mod users;
+pub(crate) mod uses;

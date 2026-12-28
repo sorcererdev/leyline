@@ -5,34 +5,27 @@
 
 use std::collections::BTreeSet;
 
-use sorcerer_leyline_deps::{Places, Reach, reached, target, uses, without_ordinals};
+use sorcerer_leyline_deps::{Places, Reach, reached, target, without_ordinals};
 
 use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::Env;
 use crate::adapters::sqlite_store_file::SqliteStoreFile;
 use crate::cli::args::QuestionArgs;
 use crate::cli::failure::Failure;
-use crate::cli::format::Format;
-use crate::cli::question::{asked, write_list};
+use crate::cli::question::asked;
 use crate::cli::render::{clean, json};
 use crate::cli::status_line::text;
 use crate::domain::answer::{Answer, Elsewhere, NOT_COVERED};
 use crate::domain::file_not_covered::files_not_covered;
 use crate::domain::questions::lists::{
-    IMPLIED_USES, Listing, ListsOf, REACH_WHOLE, USES_WHOLE, answer, chain_addresses, holds_others,
-    no_lists, no_table, places_of, reach_between, reach_from, remainder, table_of,
+    Listing, REACH_WHOLE, chain_addresses, holds_others, no_table, places_of, reach_between,
+    reach_from, remainder,
 };
-use crate::domain::questions::tables::{Found, Tables, Target};
+use crate::domain::questions::tables::{Found, Target};
 use crate::domain::questions::view::View;
 use crate::usecases::questions::tables::{answered_from, find_target};
 
-/// The question asked.
-pub enum Question<'a> {
-    Uses { target: &'a str },
-    Reach { a: &'a str, b: &'a str },
-}
-
-pub fn run(env: &mut Env, question: Question, args: &QuestionArgs) -> Result<String, Failure> {
+pub fn run(env: &mut Env, a: &str, b: &str, args: &QuestionArgs) -> Result<String, Failure> {
     let asked = asked(env, args)?;
     let env = &*env;
     let mut deps = env.dependency_half();
@@ -41,56 +34,9 @@ pub fn run(env: &mut Env, question: Question, args: &QuestionArgs) -> Result<Str
     let view = env.view();
     let from = answered_from(&view, &mut deps.asking(), &mut store, &disk, &asked)?;
     let mut find = |target: &str| find_target(&view, &mut store, &from, target);
-    match question {
-        Question::Uses { target } => uses_of(&from.tables, &find(target)?, &from.view, args),
-        Question::Reach { a, b } => {
-            let a = find(a)?;
-            let b = find(b)?;
-            reach_of(&from.tables.tables, &a, &b, &from.view, args)
-        }
-    }
-}
-
-/// `uses` of `target`.
-fn uses_of(
-    tables: &Tables,
-    target: &Target,
-    view: &View,
-    args: &QuestionArgs,
-) -> Result<String, Failure> {
-    let empty = no_table();
-    let places = table_of(tables, target, view, &empty);
-    let mut notes = Vec::new();
-    let lists = match target.found {
-        Some(f) => {
-            let whole = self::target(places, f.def);
-            let lists = uses(places, &whole);
-            if holds_others(places, &whole) {
-                notes.push(USES_WHOLE.to_string());
-            }
-            if !lists.implied.is_empty() {
-                notes.push(IMPLIED_USES.to_string());
-            }
-            lists
-        }
-        None => no_lists(),
-    };
-    let of = ListsOf {
-        question: "uses",
-        places,
-        here: &target.here,
-        view,
-        listing: listing(args),
-    };
-    let mut answer = answer(&of, &lists, None, notes);
-    if let Some(w) = &view.folder {
-        let mut edited = w.edited_of(w.within(&target.here));
-        if target.found.is_none() {
-            edited.insert(target.here.clone());
-        }
-        view.finish(&mut answer, edited);
-    }
-    write_list(&answer, args.remainder, Format::from_json_flag(args.json))
+    let a = find(a)?;
+    let b = find(b)?;
+    reach_of(&from.tables.tables, &a, &b, &from.view, args)
 }
 
 /// How many places an answer lists, as `--all` says.

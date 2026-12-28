@@ -18,6 +18,7 @@ use crate::domain::questions::lists::Listing;
 use crate::usecases::deps_half::StoredTable;
 use crate::usecases::questions::tables::{Asked, At, TablesAsked};
 use crate::usecases::questions::users::{self, users};
+use crate::usecases::questions::uses::{self, uses};
 
 /// `users TARGET [PATH]`: the definitions that use the one `target` names, in the files
 /// under `path` when one is given.
@@ -44,6 +45,31 @@ pub(crate) fn run_users(
         &mut store,
         &folder,
         &paths,
+        &request,
+    )?;
+    write_list(&answer, args.remainder, format)
+}
+
+/// `uses TARGET`: what the definition `target` names uses.
+pub(crate) fn run_uses(
+    global: &GlobalOptions,
+    target: &str,
+    args: &QuestionArgs,
+    format: Format,
+) -> Result<String, Failure> {
+    let mut env = Env::new(global)?;
+    let request = uses::Request {
+        asked: asked(&mut env, args)?,
+        target: target.to_string(),
+    };
+    let mut deps = env.dependency_half();
+    let mut store = SqliteStoreFile::new(&env);
+    let folder = DiskFolder::new(&env.repo, &env.options);
+    let answer = uses(
+        &env.view(),
+        &mut deps.asking(),
+        &mut store,
+        &folder,
         &request,
     )?;
     write_list(&answer, args.remainder, format)

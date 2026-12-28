@@ -12,7 +12,7 @@ use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::{run_changes, run_copies, run_origin};
-use crate::cli::question::run_users;
+use crate::cli::question::{run_users, run_uses};
 use crate::cli::{defs, dupes, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
@@ -219,13 +219,9 @@ fn of_a_question(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             Format::from_json_flag(asked.json),
         ),
         Command::Uses { target, asked } => {
-            let question = question::Question::Uses { target };
-            question::run(&mut Env::new(global)?, question, asked)
+            run_uses(global, target, asked, Format::from_json_flag(asked.json))
         }
-        Command::Reach { a, b, asked } => {
-            let question = question::Question::Reach { a, b };
-            question::run(&mut Env::new(global)?, question, asked)
-        }
+        Command::Reach { a, b, asked } => question::run(&mut Env::new(global)?, a, b, asked),
         Command::Changed { a, b, path, json } => history_questions::changed(
             &mut Env::new(global)?,
             a.as_deref().unwrap_or("HEAD"),
