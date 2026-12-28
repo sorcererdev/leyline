@@ -2,7 +2,7 @@
 //! testkit repository and a store in a folder of its own into what a use case reads.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -26,7 +26,7 @@ use crate::ports::reading::{Reading, RepoView};
 use crate::ports::store_file::StoreFile;
 use crate::ports::typed_paths::TypedPaths;
 use crate::ports::typed_revisions::TypedRevisions;
-use crate::ports::working_folder::WorkingFolder;
+use crate::ports::working_folder::{WorkingFolder, WriteFailure};
 
 /// The notes a use case gives, each as its method's name and the data it names, in the
 /// order given: `tree_indexed 2` for a tree of two files, `no_file_matches src`.
@@ -396,9 +396,11 @@ impl StoreFile for HeardStoreFile<'_> {
     }
 }
 
-/// A working folder for a use case's test that reads no disk: each ask of the inputs
-/// changed is said among the notes (`inputs_changed`, with the twelve first digits of the
-/// base), and answered with `changed`.
+/// A working folder for a use case's test that reads and writes no disk: each ask of the
+/// inputs changed is said among the notes (`inputs_changed`, with the twelve first digits
+/// of the base), and answered with `changed`; each file's bytes asked (`file_bytes PATH`)
+/// is not found; each link asked (`link_on_the_way PATH`) is none; each write of a rename
+/// (`write_all`, then the paths written) succeeds.
 pub(crate) struct HeardFolder<'h> {
     pub(crate) heard: &'h Heard,
     pub(crate) changed: Vec<String>,
@@ -413,6 +415,26 @@ impl WorkingFolder for HeardFolder<'_> {
         self.heard
             .hear(format!("inputs_changed {}", &base.0.to_hex()[..12]));
         Ok(self.changed.clone())
+    }
+
+    fn file_bytes(&self, path: &str) -> std::io::Result<Vec<u8>> {
+        self.heard.hear(format!("file_bytes {path}"));
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+
+    fn link_on_the_way(&self, path: &str) -> Option<String> {
+        self.heard.hear(format!("link_on_the_way {path}"));
+        None
+    }
+
+    fn write_all(
+        &self,
+        _head: &BTreeMap<String, Vec<u8>>,
+        edited: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), WriteFailure> {
+        let paths: Vec<&str> = edited.keys().map(String::as_str).collect();
+        self.heard.hear(format!("write_all {}", paths.join(" ")));
+        Ok(())
     }
 }
 

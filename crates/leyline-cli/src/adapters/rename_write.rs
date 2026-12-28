@@ -11,6 +11,8 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::ports::working_folder::WriteFailure;
+
 /// What a temporary file's name holds after its file's name: a word no file of a
 /// repository is expected to carry, that no common ignore pattern matches, so that
 /// `git status` shows a temporary file if one were ever left.
@@ -18,29 +20,6 @@ const TEMPORARY: &str = "leyline-rename";
 
 /// How many names a temporary file tries before the write gives up.
 const TRIES: u32 = 100;
-
-/// Why a write did not happen, or did not happen whole.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum WriteFailure {
-    /// The file is not the bytes the edits were made from: it changed after it was
-    /// read. Nothing was written.
-    Changed { path: String },
-    /// The file, or a directory on the way to it from the root (`link`), is a symbolic
-    /// link. Nothing was written.
-    Link { path: String, link: String },
-    /// The file could not be read again, or its new content could not be written beside
-    /// it. Nothing was written.
-    NotWritten { path: String, why: String },
-    /// The new content of `path` could not be moved into place. The files moved before
-    /// it were put back, those in `put_back`, but for those in `not_put_back`, each with
-    /// why; when both are empty, nothing written.
-    Moved {
-        path: String,
-        why: String,
-        put_back: Vec<String>,
-        not_put_back: Vec<(String, String)>,
-    },
-}
 
 /// Writes each file of `contents` under `root`, all or none. `expected` holds the bytes
 /// each file must still have. The failure names the file and says whether the others
@@ -382,7 +361,7 @@ mod tests {
             panic!("{failure:?}");
         };
         assert_eq!(path, "b.py");
-        // Its words say the files already written were put back; the words are the command line's.
+        // Its words, the command line's, say the files already written were put back.
         assert_eq!(put_back, &["a.py"]);
         assert_eq!(not_put_back, &Vec::new());
         // The first file put back, the third never moved, and no temporary file.
@@ -546,7 +525,7 @@ mod tests {
             panic!("{failure:?}");
         };
         assert_eq!(path, "a.py");
-        // Its words say nothing was written; the words are the command line's.
+        // Its words, the command line's, say nothing was written.
         assert_eq!(put_back, &Vec::<String>::new());
         assert_eq!(not_put_back, &Vec::new());
         assert_eq!(
@@ -575,7 +554,7 @@ mod tests {
         let Err(WriteFailure::NotWritten { path, .. }) = &failure else {
             panic!("{failure:?}");
         };
-        // Its words say nothing was written; the words are the command line's.
+        // Its words, the command line's, say nothing was written.
         assert_eq!(path, "locked/b.py");
         assert_eq!(
             listing(root.path()),

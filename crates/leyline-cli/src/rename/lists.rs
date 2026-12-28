@@ -6,7 +6,7 @@
 //! given, each where it was made before.
 
 use sorcerer_leyline_deps::NotCovered;
-use sorcerer_leyline_history::{CommitId, Error, Folder};
+use sorcerer_leyline_history::{CommitId, Folder};
 
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
@@ -15,9 +15,10 @@ use crate::domain::rename::lists::{
     Lists, NotSettled, OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled,
     of_the_language, other_file, outside_the_family, searched, stubs, uncommitted_in, unparsed_in,
 };
+use crate::ports::working_folder::WorkingFolder;
 
-/// What the lists are drawn from.
-pub struct Sources<'a> {
+/// What the lists are drawn from; `F` is the working folder on the disk.
+pub struct Sources<'a, F> {
     pub env: &'a Env,
     pub commit: &'a CommitId,
     /// The rename and what HEAD's index says, as the rules take them.
@@ -25,11 +26,13 @@ pub struct Sources<'a> {
     /// The files of the language the indexer was not shown, and why.
     pub not_covered: &'a [NotCovered],
     pub folder: &'a Folder,
+    /// What the folder's reading did not keep is read again from it.
+    pub on_disk: &'a F,
     pub new: &'a str,
 }
 
 /// The three lists of what renaming `from.renaming.members` does not update.
-pub fn lists(from: &Sources) -> Result<Lists, Failure> {
+pub fn lists<F: WorkingFolder>(from: &Sources<F>) -> Result<Lists, Failure> {
     let renaming = &from.renaming;
     let listing = from
         .env
@@ -68,7 +71,7 @@ pub fn lists(from: &Sources) -> Result<Lists, Failure> {
 /// no edit: in each file changed or new, each identifier leaf spelled as the old name or
 /// as the new one; each file held or broken for a syntax error that holds either word
 /// as a whole word, as one item with no line.
-fn uncommitted(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
+fn uncommitted<F: WorkingFolder>(from: &Sources<F>) -> Result<Vec<NotSettled>, Failure> {
     let language = from.renaming.tree.language;
     let seconds = from.env.options.file_budget_seconds;
     let words = [from.renaming.old, from.new];
@@ -91,7 +94,6 @@ fn uncommitted(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
             seconds,
         )?);
     }
-    let root = from.env.repo.work_dir().ok_or(Error::NoWorkingFolder)?;
     let held = from.folder.held.iter().map(|path| (path, true));
     for (path, is_held) in held.chain(from.folder.broken.iter().map(|path| (path, false))) {
         if !of_the_language(language, path) {
@@ -100,7 +102,7 @@ fn uncommitted(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
         let bytes = match from.folder.held_bytes(path) {
             Some(bytes) if is_held => bytes.to_vec(),
             // A broken file's bytes are not kept by the folder: it is read again here.
-            _ => std::fs::read(root.join(path)).map_err(|e| Failure {
+            _ => from.on_disk.file_bytes(path).map_err(|e| Failure {
                 code: 1,
                 message: format!("leyline: cannot read {}: {e}", clean(path)),
             })?,

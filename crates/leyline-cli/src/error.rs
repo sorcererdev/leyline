@@ -9,9 +9,9 @@ use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
 use sorcerer_leyline_store::error::StoreError;
 
-use crate::adapters::rename_write::WriteFailure;
 use crate::domain::deps_request::Without;
 use crate::domain::rename::edits::Refusal;
+use crate::ports::working_folder::WriteFailure;
 
 /// One failure that can end a command. A variant holds the values its message names.
 #[derive(Debug)]

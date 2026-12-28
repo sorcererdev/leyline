@@ -9,11 +9,11 @@ use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
 use sorcerer_leyline_history::error::Error as HistoryError;
 
 use crate::adapters::half_words::cannot_be_had_words;
-use crate::adapters::rename_write::WriteFailure;
 use crate::cli::render;
 use crate::domain::rename::check::{Check, CheckFailure, Piece, Spot};
 use crate::domain::rename::edits::Refusal;
 use crate::error::{Error, Unfollowed, Unwritten};
+use crate::ports::working_folder::WriteFailure;
 
 /// What a command reports besides its output.
 pub(crate) struct Failure {

@@ -9,7 +9,6 @@ mod lists;
 mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_deps::{
@@ -21,9 +20,9 @@ use sorcerer_leyline_lang::{
     Budget, Language, ParsedFile, address, analyze_within, by_name, parse_file,
 };
 
+use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
-use crate::adapters::rename_write as write;
 use crate::cli::failure::{Failure, checks_failed};
 use crate::cli::render::json;
 use crate::domain::deps_request::{DepsArgs, Without};
@@ -36,6 +35,7 @@ use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::notes::RunReason;
+use crate::ports::working_folder::WorkingFolder;
 use crate::usecases::deps_half::{
     HalfAsked, StoredTable, cannot_be_had, language_half, language_positions, needed,
 };
@@ -104,8 +104,8 @@ pub fn run(
     let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
     let edits = renamed.edits;
     let folder = Folder::read(&env.repo, &commit, &env.options)?;
-    let root = env.repo.work_dir().ok_or(Error::NoWorkingFolder)?;
-    unchanged_in_folder(&root, &folder, &edits)?;
+    let on_disk = DiskFolder::new(&env.repo, &env.options);
+    unchanged_in_folder(&on_disk, &folder, &edits)?;
 
     let members = if renamed.family.is_empty() {
         &ids
@@ -145,6 +145,7 @@ pub fn run(
         },
         not_covered: &positions.not_covered,
         folder: &folder,
+        on_disk: &on_disk,
         new,
     })?;
     let mut answer = report::dry_run(
@@ -157,7 +158,8 @@ pub fn run(
         read_as_changed,
     );
     if !dry_run {
-        write::write_all(&root, &head, &edited)
+        on_disk
+            .write_all(&head, &edited)
             .map_err(|failure| LeylineError::RenameNotWritten { failure })?;
         answer = answer.written();
     }
@@ -476,11 +478,15 @@ fn no_indexer_defs(env: &Env, commit: &CommitId) -> Result<Vec<(String, String)>
 }
 
 /// Refuses the rename when a file that holds an edit differs from HEAD in the working
-/// folder under `root`, or is missing from it, read as the working-folder step reads it:
+/// folder `on_disk`, or is missing from it, read as the working-folder step reads it:
 /// a file held at HEAD's reading, or not read, for a syntax error differs. A file the
 /// step does not read because it is a symbolic link, or is reached through one, is named
 /// as such.
-fn unchanged_in_folder(root: &Path, folder: &Folder, edits: &[Edit]) -> Result<(), Failure> {
+fn unchanged_in_folder(
+    on_disk: &impl WorkingFolder,
+    folder: &Folder,
+    edits: &[Edit],
+) -> Result<(), Failure> {
     let gone: BTreeMap<String, bool> = folder
         .changes()
         .into_iter()
@@ -494,7 +500,7 @@ fn unchanged_in_folder(root: &Path, folder: &Folder, edits: &[Edit]) -> Result<(
     for path in holding {
         match (unread.contains(path), gone.get(path)) {
             (true, _) | (false, Some(false)) => differ.push(path.clone()),
-            (false, Some(true)) if write::link_on_the_way(root, path).is_some() => {
+            (false, Some(true)) if on_disk.link_on_the_way(path).is_some() => {
                 links.push(path.clone())
             }
             (false, Some(true)) => missing.push(path.clone()),
