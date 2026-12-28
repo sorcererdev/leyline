@@ -513,3 +513,55 @@ fn without_the_indexer_the_dependency_file_is_made_only_when_the_half_is_asked_t
         got.0.stdout
     );
 }
+
+/// A dependency file that is not a database makes the half unavailable, with the store's
+/// reason, wherever it is opened: `index --deps --retry` fails on it before it would
+/// forget a failure, as `index --deps` does when it asks the half; a question fails with
+/// no line before; `show` without `--deps` says it in its answer. The file is left as it
+/// was, and nothing runs.
+#[test]
+fn a_dependency_file_that_is_not_a_database_makes_the_half_unavailable() {
+    let unusable = "leyline: the dependency half cannot be had for python at HEAD: the \
+                    dependency file cannot be used: store database error: file is not a \
+                    database.\n";
+    let garbage = |h: &History| {
+        let deps = h.store().parent().unwrap().join("s.deps.db");
+        std::fs::write(&deps, "garbage\n").unwrap();
+        deps
+    };
+    for args in [
+        &["index", "--deps", "--retry", "HEAD"][..],
+        &["index", "--deps"][..],
+    ] {
+        let h = with_the_stand_in(&[]);
+        let deps = garbage(&h);
+        let out = h.run_fake(args, 1);
+        assert_eq!(
+            out.stderr,
+            format!("{}{unusable}Leave out --deps.\n", history_of_one(true)),
+            "{args:?}"
+        );
+        assert_eq!(out.stdout, "");
+        assert_eq!(beside_store(&h), ["s.db", "s.deps.db"]);
+        assert_eq!(std::fs::read(&deps).unwrap(), b"garbage\n");
+    }
+    let h = with_the_stand_in(&[]);
+    let deps = garbage(&h);
+    let out = h.run_fake(&["users", "f"], 1);
+    assert_eq!(out.stderr, unusable);
+    assert_eq!(out.stdout, "");
+    assert_eq!(beside_store(&h), ["s.deps.db"]);
+    let out = h.run_fake(&["show", "b.py:g"], 0);
+    assert_eq!(out.stderr, indexed_three(true));
+    assert!(
+        out.stdout.ends_with(
+            "Dependencies: python: the dependency file cannot be used: store database \
+             error: file is not a database.\n"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(beside_store(&h), ["s.db", "s.deps.db"]);
+    assert_eq!(std::fs::read(&deps).unwrap(), b"garbage\n");
+    assert_eq!(h.fake_runs(), 0);
+}
