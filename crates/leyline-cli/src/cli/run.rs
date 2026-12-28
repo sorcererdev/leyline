@@ -11,6 +11,7 @@ use crate::adapters::env::{Env, GlobalOptions, start_dir, store_path};
 use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
+use crate::cli::history_questions::run_copies;
 use crate::cli::{defs, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
@@ -243,7 +244,7 @@ fn of_a_question(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             history_questions::origin(&mut Env::new(global)?, target, at, *json)
         }
         Command::Copies { target, at, json } => {
-            history_questions::copies(&mut Env::new(global)?, target, at, *json)
+            run_copies(global, target, at, Format::from_json_flag(*json))
         }
         Command::Setup
         | Command::Defs { .. }

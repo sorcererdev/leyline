@@ -1,5 +1,6 @@
 //! One module a command, taking a request and its ports and returning a report.
 
+pub(crate) mod copies;
 pub(crate) mod defs;
 pub(crate) mod deps_half;
 pub(crate) mod index;

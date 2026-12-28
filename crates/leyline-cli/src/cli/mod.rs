@@ -5,6 +5,7 @@ pub(crate) mod defs;
 pub(crate) mod deps_words;
 pub(crate) mod failure;
 pub(crate) mod format;
+pub(crate) mod history_questions;
 pub(crate) mod index;
 pub(crate) mod lineage;
 pub(crate) mod render;

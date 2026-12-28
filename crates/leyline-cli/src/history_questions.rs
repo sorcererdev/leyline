@@ -1,4 +1,4 @@
-//! `leyline changed`, `changes`, `origin` and `copies`: the four history questions, in
+//! `leyline changed`, `changes` and `origin`: three of the four history questions, in
 //! the answer's shape (design 6.3), from what `diff`, `lineage` and `defs` compute. None
 //! of them asks for the dependency half.
 
@@ -8,18 +8,19 @@ use serde::Serialize;
 use sorcerer_leyline_history::{
     CommitId, DefAt, LanguageFiles, SemanticDiff, defs_at, events_at, language_files, semantic_diff,
 };
-use sorcerer_leyline_lang::{address, for_path};
+use sorcerer_leyline_lang::address;
 use sorcerer_leyline_store::{Event, EventKind, LineageId, Oid, SqliteStore};
 
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
 use crate::cli::failure::Failure;
+use crate::cli::format::Format;
+use crate::cli::history_questions::write;
 use crate::cli::lineage::{NOT_COMMITTED, guess_suffix, stamp};
-use crate::cli::render::{clean, json};
-use crate::cli::status_line::{lines, status_line};
-use crate::domain::answer::{Answer, Elsewhere, Item, NOT_COVERED, Remainder};
+use crate::cli::render::clean;
+use crate::domain::answer::{Answer, Item, Remainder};
 use crate::domain::events::{event_address, from_address};
-use crate::domain::folder_keys::FolderKeys;
+use crate::domain::history_answer::{About, CHANGES_NOTES, SHALLOW_NOTE, history_answer, notes};
 use crate::domain::paths::within;
 use crate::domain::time::date;
 use crate::usecases::index_history::index_revs;
@@ -34,79 +35,6 @@ const CHANGED_NOTES: [&str; 4] = [
     "a class or a module that only gained or lost members is not listed: its members are",
     "formatting, comments and docstrings alone are not changes",
 ];
-
-/// The notes of `changes`.
-const CHANGES_NOTES: [&str; 2] = [
-    "created, body_changed and identifiers_changed are changes to the definition's code; \
-     references_updated differs only by names renamed in that commit; the other kinds change \
-     its address, its members or their order",
-    "a commit that only formats, comments or documents is not listed",
-];
-
-/// The note of `origin`, and of `changes` on a shallow history (with `--since`, when a
-/// listed commit holds a `created` event).
-const SHALLOW_NOTE: &str =
-    "the history is shallow: the definition may be older than its first event";
-
-/// The note of `copies`.
-const COPIES_NOTE: &str =
-    "the same apart from formatting, comments, docstrings and the definition's own name";
-
-/// The answer of a history question, with nothing elsewhere, implied or not covered.
-#[allow(clippy::too_many_arguments)]
-fn answer<T, I>(
-    env: &Env,
-    question: &'static str,
-    target: String,
-    at: &CommitId,
-    answer: T,
-    remainder: Remainder<I>,
-    within: Option<String>,
-    files_not_read: u32,
-    shallow: bool,
-    notes: Vec<String>,
-) -> Answer<T, I> {
-    let folder = env.folder_keys();
-    Answer {
-        question,
-        target,
-        at: env.shown(at),
-        answer,
-        complete: remainder.count == 0
-            && files_not_read == 0
-            && !shallow
-            && folder.as_ref().is_none_or(FolderKeys::whole),
-        remainder,
-        elsewhere: Elsewhere::none(),
-        implied: Vec::new(),
-        within,
-        files_not_read,
-        files_not_covered: Vec::new(),
-        not_covered: NOT_COVERED,
-        notes,
-        target_not_covered: false,
-        shallow,
-        folder,
-        edited: None,
-        inputs_changed: None,
-    }
-}
-
-/// `answer` in JSON, or `body` and the status line.
-fn write<T: Serialize, I: Serialize>(
-    answer: &Answer<T, I>,
-    body: String,
-    as_json: bool,
-) -> Result<String, Failure> {
-    if as_json {
-        return Ok(json(answer)?);
-    }
-    Ok(format!("{body}{}\n", status_line(answer)))
-}
-
-fn notes(notes: &[&str]) -> Vec<String> {
-    notes.iter().map(|n| n.to_string()).collect()
-}
 
 // ---- changed ----
 
@@ -289,18 +217,17 @@ pub(crate) fn changed_between(
         None => format!("{a}..{b}"),
     };
     let body = changed_lines(&items);
-    let answer = answer::<_, Item>(
-        env,
-        "changed",
+    let about = About {
+        question: "changed",
         target,
-        &to,
-        items,
-        Remainder::whole(Vec::new()),
-        under,
-        unread.len() as u32,
-        false,
-        notes(&CHANGED_NOTES),
-    );
+        at: &to,
+        within: under,
+        files_not_read: unread.len() as u32,
+        shallow: false,
+        notes: notes(&CHANGED_NOTES),
+        folder: env.repo.folder(),
+    };
+    let answer = history_answer::<_, Item>(about, items, Remainder::whole(Vec::new()));
     drop((first, second));
     Ok(Changed {
         from,
@@ -419,7 +346,7 @@ pub fn changed(
     as_json: bool,
 ) -> Result<String, Failure> {
     let found = changed_between(env, a, b, path)?;
-    write(&found.answer, found.body, as_json)
+    write(&found.answer, found.body, Format::from_json_flag(as_json))
 }
 
 // ---- changes and origin ----
@@ -586,19 +513,18 @@ pub fn changes(
     if shallow {
         notes.push(SHALLOW_NOTE.to_string());
     }
-    let answer = answer(
-        env,
-        "changes",
-        l.here,
-        &l.commit,
-        items,
-        Remainder::whole(guessed),
-        None,
-        0,
+    let about = About {
+        question: "changes",
+        target: l.here,
+        at: &l.commit,
+        within: None,
+        files_not_read: 0,
         shallow,
         notes,
-    );
-    write(&answer, body, as_json)
+        folder: env.repo.folder(),
+    };
+    let answer = history_answer(about, items, Remainder::whole(guessed));
+    write(&answer, body, Format::from_json_flag(as_json))
 }
 
 /// What `origin` answers: the first event of a definition's lineage, and each move since.
@@ -688,59 +614,18 @@ pub fn origin(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<St
         copied_from,
         moves: moves.into_iter().map(|(_, s)| s).collect(),
     };
-    let answer = answer(
-        env,
-        "origin",
-        l.here,
-        &l.commit,
-        origin,
-        Remainder::whole(guessed),
-        None,
-        0,
-        l.shallow,
+    let about = About {
+        question: "origin",
+        target: l.here,
+        at: &l.commit,
+        within: None,
+        files_not_read: 0,
+        shallow: l.shallow,
         notes,
-    );
-    write(&answer, body, as_json)
-}
-
-// ---- copies ----
-
-/// `leyline copies TARGET [--at REV]`.
-pub fn copies(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
-    let commit = env.resolve(at)?;
-    let env = &*env;
-    let mut store = env.open_store()?;
-    index_revs(&mut env.reading(&mut store), std::slice::from_ref(&commit))?;
-    let (defs, _, i) = tracked(&env.reading(&mut store), &commit, target)?;
-    let shape = defs[i].def.shape;
-    let mut found: Vec<String> = defs
-        .iter()
-        .enumerate()
-        .filter(|(j, d)| *j != i && d.def.shape == shape)
-        .map(|(_, d)| address(&d.path, &d.def.name))
-        .collect();
-    found.sort();
-    // A copy is in the target's language: the unread files of another do not count.
-    let language = defs[i].language.as_str();
-    let unread = language_files(&env.repo, &commit, &env.options)?
-        .unread
-        .iter()
-        .filter(|path| for_path(path).is_some_and(|l| l.name == language))
-        .count() as u32;
-    let body = lines(&found);
-    let answer = answer::<_, Item>(
-        env,
-        "copies",
-        address(&defs[i].path, &defs[i].def.name),
-        &commit,
-        found,
-        Remainder::whole(Vec::new()),
-        None,
-        unread,
-        false,
-        notes(&[COPIES_NOTE]),
-    );
-    write(&answer, body, as_json)
+        folder: env.repo.folder(),
+    };
+    let answer = history_answer(about, origin, Remainder::whole(guessed));
+    write(&answer, body, Format::from_json_flag(as_json))
 }
 
 #[cfg(test)]
