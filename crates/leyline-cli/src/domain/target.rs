@@ -126,6 +126,64 @@ mod tests {
         assert_eq!(found("nosuch"), Vec::<usize>::new());
     }
 
+    /// The definitions of `a.py` holding `source`, as the store gives them back: the
+    /// module first, then each definition in source order.
+    fn defs_of(source: &str) -> Vec<DefAt> {
+        use sorcerer_leyline_history::domain::git::BlobId;
+        use sorcerer_leyline_lang::domain::extract::analyze;
+        use sorcerer_leyline_lang::domain::registry::for_path;
+        use sorcerer_leyline_store::domain::oid::Oid;
+
+        let language = for_path("a.py").expect("a registered language");
+        analyze(language, source.as_bytes())
+            .defs
+            .into_iter()
+            .enumerate()
+            .map(|(i, def)| DefAt {
+                path: "a.py".to_string(),
+                blob: BlobId(Oid(vec![0; 20])),
+                index: i as u32,
+                language: language.name.to_string(),
+                def,
+            })
+            .collect()
+    }
+
+    /// A target of at least six hex digits that names no definition is matched against
+    /// the start of each definition's shape or skeleton, in either case; five digits are
+    /// too few, and a name that is also hex is a name first.
+    #[test]
+    fn a_hex_prefix_of_a_shape_or_skeleton_is_the_last_tier() {
+        let defs = defs_of("def f():\n    return 1\n\ndef g(x):\n    return [x, x]\n");
+        let g = defs.iter().position(|d| d.def.name == "g").unwrap();
+        let shape = defs[g].def.shape.to_hex();
+        let skeleton = defs[g].def.skeleton.to_hex();
+        assert_eq!(resolve(&defs, &shape[..12]), [g]);
+        assert_eq!(resolve(&defs, &shape[..12].to_ascii_uppercase()), [g]);
+        assert_eq!(resolve(&defs, &shape), [g]);
+        assert!(resolve(&defs, &skeleton[..12]).contains(&g));
+        assert_eq!(resolve(&defs, &shape[..5]), Vec::<usize>::new());
+        assert_eq!(pick(&defs, &shape[..12]).ok(), Some(g));
+        let named = defs_of("def abcdef():\n    return 1\n");
+        let by_name = named.iter().position(|d| d.def.name == "abcdef").unwrap();
+        assert_eq!(resolve(&named, "abcdef"), [by_name]);
+    }
+
+    /// A target that names several definitions fails with each of their addresses, in
+    /// the order of the definitions.
+    #[test]
+    fn pick_of_a_target_that_names_several_fails_with_their_addresses() {
+        let defs =
+            defs_of("def run():\n    return 1\n\nclass K:\n    def run(self):\n        return 2\n");
+        let e = pick(&defs, "run").expect_err("a failure");
+        assert!(
+            matches!(&e, Error::NotOne { target, found } if target == "run" && found == &["a.py:run", "a.py:K.run"]),
+            "{e:?}"
+        );
+        let method = defs.iter().position(|d| d.def.name == "K.run");
+        assert_eq!(pick(&defs, "a.py:K.run").ok(), method);
+    }
+
     #[test]
     fn not_one_holds_the_target_and_the_addresses_found() {
         let e = not_one("run", &["a.py:run".to_string()]);

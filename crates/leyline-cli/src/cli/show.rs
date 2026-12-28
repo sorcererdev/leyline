@@ -11,6 +11,7 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::render::{DefJson, DepLanguageJson, ShowJson, json, show_human};
 use crate::domain::deps_request::DepsArgs;
+use crate::domain::folder_keys::FolderKeys;
 use crate::domain::reports::deps_half::HalfOf;
 use crate::domain::reports::show::{ForDef, Shown};
 use crate::usecases::show::{Request, show};
@@ -43,7 +44,7 @@ pub(crate) fn run(
     )?;
     match format {
         Format::Text => Ok(text(at, &shown)),
-        Format::Json => Ok(json_answer(&env, &shown)?),
+        Format::Json => Ok(json_answer(env.folder_keys(), &shown)?),
     }
 }
 
@@ -76,9 +77,9 @@ fn text(revision: &str, shown: &Shown) -> String {
 }
 
 /// The definition's fields, its normalised text, its lineage, what the half says of it
-/// (null when the half does not have it), the language's entry, and the keys of the
-/// working folder at `WORKTREE`.
-fn json_answer(env: &Env, shown: &Shown) -> Result<String, serde_json::Error> {
+/// (null when the half does not have it), the language's entry, and `folder`, the keys
+/// of the working folder at `WORKTREE` (`None` at a commit).
+fn json_answer(folder: Option<FolderKeys>, shown: &Shown) -> Result<String, serde_json::Error> {
     let refs = shown.for_def.refs();
     json(&ShowJson {
         def: DefJson::new(&shown.definition),
@@ -94,7 +95,7 @@ fn json_answer(env: &Env, shown: &Shown) -> Result<String, serde_json::Error> {
         distrusted: refs.map(|r| r.distrusted),
         recovered: refs.map(|r| r.recovered),
         dependency_half: entry(shown.language, &shown.for_def),
-        folder: env.folder_keys(),
+        folder,
     })
 }
 
