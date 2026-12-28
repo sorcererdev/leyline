@@ -8,7 +8,7 @@ use sorcerer_leyline_platform::files::{held_by_another_program, open_no_link, re
 use unicode_normalization::UnicodeNormalization;
 
 use crate::adapters::repo::{Repo, Skipped, from_gix, path_component};
-use crate::domain::folder::{Folder, Unread, folder_id, git_names, looked_in};
+use crate::domain::folder::{Folder, Unread, claimed, folder_id, git_names, looked_in};
 use crate::domain::git::{BlobId, CommitId, TreeFile};
 use crate::domain::ignore::IgnoreSet;
 use crate::domain::options::{MAX_FILE_BYTES, Options};
@@ -205,11 +205,6 @@ pub fn inputs_changed(
         }
     }
     Ok(out)
-}
-
-/// Whether a language claims `path`: a file a reading of the folder reads.
-fn claimed(path: &str) -> bool {
-    for_path(path).is_some()
 }
 
 /// The id git gives `bytes` as a blob.

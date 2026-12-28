@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sorcerer_leyline_lang::domain::registry::for_path;
 use sorcerer_leyline_store::domain::oid::Oid;
 use unicode_normalization::UnicodeNormalization;
 
@@ -21,6 +22,11 @@ pub enum Unread {
     Ignored,
     /// A path with a component that is no name of the folder's: read as gone.
     Refused,
+}
+
+/// Whether a language claims `path`: a file a reading of the folder reads.
+pub(crate) fn claimed(path: &str) -> bool {
+    for_path(path).is_some()
 }
 
 /// The working folder, read once: the language files that differ from `base`'s.
