@@ -584,6 +584,52 @@ mod tests {
         );
     }
 
+    /// A file that cannot be read as a file, here a directory in its place, stops the
+    /// write with the system's words: when it is read before anything is written, and
+    /// when it is read once more after every temporary file is written, which are then
+    /// removed.
+    #[test]
+    fn a_file_that_cannot_be_read_again_stops_the_write() {
+        let expected = map(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let contents = map(&[("a.py", "g\n"), ("b.py", "g()\n")]);
+        // A directory in place of the second file's name, and the system's words for a
+        // directory read as a file, read here as the write reads it.
+        let in_its_place = |root: &Path| {
+            fs::remove_file(root.join("b.py")).unwrap();
+            fs::create_dir(root.join("b.py")).unwrap();
+            fs::read(root.join("b.py")).unwrap_err().to_string()
+        };
+
+        let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let why = in_its_place(root.path());
+        let failure = write_all(root.path(), &expected, &contents).unwrap_err();
+        assert_eq!(
+            failure,
+            WriteFailure::NotWritten {
+                path: "b.py".to_string(),
+                why
+            }
+        );
+        // Nothing written, and no temporary file.
+        assert_eq!(listing(root.path()), owned(&[("a.py", "f\n")]));
+        assert!(root.path().join("b.py").is_dir());
+
+        let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);
+        let prepared = prepare(root.path(), &expected, &contents).unwrap();
+        let why = in_its_place(root.path());
+        let failure = prepared.verify(&expected).err().expect("the write stops");
+        assert_eq!(
+            failure,
+            WriteFailure::NotWritten {
+                path: "b.py".to_string(),
+                why
+            }
+        );
+        // Nothing written, and the temporary files removed.
+        assert_eq!(listing(root.path()), owned(&[("a.py", "f\n")]));
+        assert!(root.path().join("b.py").is_dir());
+    }
+
     #[test]
     fn a_put_back_that_fails_names_the_file() {
         let root = folder(&[("a.py", "f\n"), ("b.py", "f()\n")]);

@@ -3160,10 +3160,12 @@ fn rename_says_the_indexer_then_the_checks_and_makes_no_store() {
 // `rename`'s write: each way it can fail that a test can reach without the real indexer,
 // and a success, pinned with the whole of stderr, the exit code, stdout, the files beside
 // the store and every file of the working folder afterwards. A file that changes after
-// the temporary files are written, a link put on the way after the folder was read, a
-// move into place that fails and the put-back after it happen only between two steps of
-// the write, where no program the command runs can reach: the write's own unit tests
-// cover them.
+// the temporary files are written, a move into place that fails and the put-back after
+// it happen only between two steps of the write, where no program the command runs can
+// reach. A link put on the way after the folder was read, and a file that cannot be read
+// again (a directory in its place), could be made by the indexer run during the checks,
+// but the test kit's stand-in for it has no step that makes either. The write's own unit
+// tests cover all of these.
 
 /// [`five_places`] after the rename of `a.py:f` to `start`, file by file.
 const RENAME_A_START: &str = "def start():\n    return 1\n\n\ndef g():\n    return start()\n";
