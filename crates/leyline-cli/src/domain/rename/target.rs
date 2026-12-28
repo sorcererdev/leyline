@@ -1,9 +1,11 @@
 //! The target of a rename: the definitions that share its address, and the refusals of
 //! its file.
 
-use sorcerer_leyline_deps::{DepsConfig, NotCovered, TreeDeps, without_ordinals};
-use sorcerer_leyline_history::CommitId;
-use sorcerer_leyline_lang::for_path;
+use sorcerer_leyline_deps::domain::config::DepsConfig;
+use sorcerer_leyline_deps::domain::lists::without_ordinals;
+use sorcerer_leyline_deps::domain::tree::{NotCovered, TreeDeps};
+use sorcerer_leyline_history::domain::git::CommitId;
+use sorcerer_leyline_lang::domain::registry::for_path;
 
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;

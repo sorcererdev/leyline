@@ -6,13 +6,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_deps::{
-    DefId, DefNames, FilePositions, Graph, Implements, Place, Positions, TreeDeps, TreePositions,
-    Use, What, without_ordinals,
-};
-use sorcerer_leyline_history::{Error, Matching, Origin, Side, SideFile, match_commit};
-use sorcerer_leyline_lang::{Budget, ParsedFile, address, container, parse_file};
-use sorcerer_leyline_store::{EventKind, LineageId};
+use sorcerer_leyline_deps::domain::graph::{DefId, DefNames, Graph, Use};
+use sorcerer_leyline_deps::domain::lists::without_ordinals;
+use sorcerer_leyline_deps::domain::positions::{FilePositions, Implements, Place, Positions, What};
+use sorcerer_leyline_deps::domain::tree::{TreeDeps, TreePositions};
+use sorcerer_leyline_history::domain::matching::{Matching, Origin, Side, SideFile, match_commit};
+use sorcerer_leyline_history::error::{Error, MatchError};
+use sorcerer_leyline_lang::budget::Budget;
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::members::container;
+use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_store::domain::lineage::{EventKind, LineageId};
 
 use crate::cli::render::clean;
 use crate::domain::rename::bytes::over_budget;
@@ -860,7 +864,7 @@ pub(crate) fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure
 
     let (old, new) = sides(&paths, heads, editeds);
     let matching = match_commit(&old, &new).map_err(|e| match e {
-        sorcerer_leyline_history::MatchError::OverBudget { path } => over_budget(&path, r.seconds),
+        MatchError::OverBudget { path } => over_budget(&path, r.seconds),
     })?;
 
     let (judged, changed) = judged(&matching, &old, &new, &roles);

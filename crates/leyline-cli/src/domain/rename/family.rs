@@ -5,8 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_deps::{DefId, Place, Use, What, without_ordinals};
-use sorcerer_leyline_lang::{OverBudget, ParsedFile, address, container};
+use sorcerer_leyline_deps::domain::graph::{DefId, Use};
+use sorcerer_leyline_deps::domain::lists::without_ordinals;
+use sorcerer_leyline_deps::domain::positions::{Place, What};
+use sorcerer_leyline_lang::budget::OverBudget;
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::members::container;
+use sorcerer_leyline_lang::domain::parsed::ParsedFile;
 
 use crate::domain::rename::edits::{Refusal, Tree};
 

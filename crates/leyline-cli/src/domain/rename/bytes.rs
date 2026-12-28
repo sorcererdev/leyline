@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_deps::TreeDeps;
-use sorcerer_leyline_history::{Error, MAX_FILE_BYTES};
+use sorcerer_leyline_deps::domain::tree::TreeDeps;
+use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
+use sorcerer_leyline_history::error::Error;
 
 use crate::cli::failure::Failure;
 use crate::cli::render::clean;

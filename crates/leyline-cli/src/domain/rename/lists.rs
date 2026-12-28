@@ -4,9 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
-use sorcerer_leyline_deps::{Place, Positions, What, target, users, without_ordinals};
-use sorcerer_leyline_history::MAX_FILE_BYTES;
-use sorcerer_leyline_lang::{ParsedFile, address, own_name};
+use sorcerer_leyline_deps::domain::lists::{target, users, without_ordinals};
+use sorcerer_leyline_deps::domain::positions::{Place, Positions, What};
+use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::members::own_name;
+use sorcerer_leyline_lang::domain::parsed::ParsedFile;
 
 use crate::cli::failure::Failure;
 use crate::domain::questions::worktree::whole_words;

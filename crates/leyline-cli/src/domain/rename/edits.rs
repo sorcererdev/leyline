@@ -6,13 +6,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use sorcerer_leyline_deps::{
-    DefId, DepsConfig, Place, Positions, TreeDeps, Use, What, top_level_binding, without_ordinals,
-};
-use sorcerer_leyline_lang::{
-    Definition, ImportStatement, Imported, Language, OverBudget, ParsedFile, address, container,
-    own_name,
-};
+use sorcerer_leyline_deps::domain::config::DepsConfig;
+use sorcerer_leyline_deps::domain::exports::top_level_binding;
+use sorcerer_leyline_deps::domain::graph::{DefId, Use};
+use sorcerer_leyline_deps::domain::lists::without_ordinals;
+use sorcerer_leyline_deps::domain::positions::{Place, Positions, What};
+use sorcerer_leyline_deps::domain::tree::TreeDeps;
+use sorcerer_leyline_lang::budget::OverBudget;
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::extract::Definition;
+use sorcerer_leyline_lang::domain::members::{container, own_name};
+use sorcerer_leyline_lang::domain::parsed::{ImportStatement, Imported, ParsedFile};
+use sorcerer_leyline_lang::domain::registry::Language;
 
 use crate::cli::render::clean;
 use crate::domain::rename::family::{self, Base};
