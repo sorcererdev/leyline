@@ -3289,6 +3289,145 @@ fn rename_that_cannot_write_beside_a_file_writes_nothing() {
     assert_eq!(after, before);
 }
 
+// `rename`'s answer: each exit code a rename that is not refused and does not fail ends
+// with, and what stands for it: 0 when the three lists of what was not updated are
+// empty, 3 when one holds an item, whether it is a dry run or the files are written;
+// in text and in JSON, with what a dry run leaves in the working folder and beside the
+// store (nothing changed) and what a write leaves.
+
+/// The report of [`five_places`] renamed `a.py:f` to `start`, in text, before its last
+/// line.
+const FIVE_REPORT: &str = "a.py:f  1\na.py:g  1\nb.py:h  1\nc.py:k  1\npkg/__init__.py  1\n\
+                           files:\n  a.py  2\n  b.py  1\n  c.py  1\n  pkg/__init__.py  1\n";
+
+/// [`FIVE`] with a text file that mentions `f` and a file of the language that the
+/// engine's ignore file leaves out, committed, and a file of the language not committed
+/// that writes `f`: an item in each of the three lists of what a rename of `a.py:f` does
+/// not update.
+fn listed_places() -> History {
+    let mut h = History::new();
+    for (path, text) in FIVE {
+        h.write(path, text);
+    }
+    h.write("notes.txt", "call f here\n");
+    h.write(".leyline/ignore", "skip.py\n");
+    h.write("skip.py", "f = 0\n");
+    h.fake("head", five_index().scip());
+    h.fake_edited("edited", five_index().renamed(&["a.py:f"], "start").scip());
+    h.commit("head");
+    h.write("d.py", "f = 1\n");
+    h
+}
+
+/// The report of a rename of [`FIVE`] as JSON, `lists` its three lists of what was not
+/// updated and `written` whether the files were.
+fn five_json(lists: &str, written: bool) -> String {
+    format!(
+        "{{\n  \"target\": \"a.py:f\",\n  \"new\": \"start\",\n  \"family\": [],\n  \
+         \"edits\": [\n    {{\n      \"address\": \"a.py:f\",\n      \"places\": 1\n    \
+         }},\n    {{\n      \"address\": \"a.py:g\",\n      \"places\": 1\n    }},\n    \
+         {{\n      \"address\": \"b.py:h\",\n      \"places\": 1\n    }},\n    {{\n      \
+         \"address\": \"c.py:k\",\n      \"places\": 1\n    }},\n    {{\n      \
+         \"address\": \"pkg/__init__.py\",\n      \"places\": 1\n    }}\n  ],\n  \
+         \"files\": [\n    {{\n      \"path\": \"a.py\",\n      \"places\": 2\n    }},\n    \
+         {{\n      \"path\": \"b.py\",\n      \"places\": 1\n    }},\n    {{\n      \
+         \"path\": \"c.py\",\n      \"places\": 1\n    }},\n    {{\n      \"path\": \
+         \"pkg/__init__.py\",\n      \"places\": 1\n    }}\n  ],\n  \"exports\": [],\n\
+         {lists}  \"read_as_changed\": [],\n  \"written\": {written}\n}}\n"
+    )
+}
+
+/// The three lists of [`five_json`] when they are empty.
+const NONE_LISTED: &str =
+    "  \"not_settled\": [],\n  \"mentions\": [],\n  \"files_not_read\": [],\n";
+
+/// The three lists of [`five_json`] for [`listed_places`].
+const LISTED_JSON: &str = "  \"not_settled\": [\n    {\n      \"path\": \"d.py\",\n      \
+                           \"line\": 1,\n      \"definition\": \"d.py:f\",\n      \"text\": \
+                           \"f\",\n      \"reason\": \"not committed\"\n    }\n  ],\n  \
+                           \"mentions\": [\n    {\n      \"path\": \"notes.txt\",\n      \
+                           \"line\": 1\n    }\n  ],\n  \"files_not_read\": [\n    {\n      \
+                           \"path\": \"skip.py\",\n      \"reason\": \"ignored\"\n    }\n  ],\n";
+
+/// The three lists of [`listed_places`] in text.
+const LISTED_TEXT: &str = "not settled: 1\n  d.py:1  f  d.py:f  not committed\nmentions: 1\n  \
+                           notes.txt:1\nfiles not read: 1\n  skip.py  ignored\n";
+
+/// A dry run that passes, in text and in JSON, ends with 0 when nothing is listed, and
+/// leaves every file of the working folder and every file beside the store as it was.
+#[test]
+fn rename_as_a_dry_run_ends_with_0_and_changes_nothing_in_the_folder_or_beside_the_store() {
+    let h = five_places();
+    let before = folder_of(h.r.path());
+    let program = h.fake_program();
+    let checks = "checks: read back T s, indexed again T s\n";
+    let got = rename_leaving_the_folder(&h, &program, &["f", "start", "--dry-run"], 0);
+    let dry = "not settled: 0\nmentions: 0\nfiles not read: 0\ndry run: a.py:f to start, 5 \
+               places in 4 files; nothing written\n";
+    let text = format!("{FIVE_REPORT}{dry}");
+    let stderr = format!("{}{checks}", running(&h));
+    assert_eq!(got, (text, stderr, after_a_run(&h)));
+    assert_eq!(folder_of(h.r.path()), before);
+
+    let got = rename_leaving_the_folder(&h, &program, &["f", "start", "--dry-run", "--json"], 0);
+    let json = five_json(NONE_LISTED, false);
+    assert_eq!(got, (json, checks.to_string(), after_a_run(&h)));
+    assert_eq!(folder_of(h.r.path()), before);
+    assert_eq!(h.r.git(&["status", "--porcelain"]), "");
+}
+
+/// A rename with an item in one of the three lists ends with 3, in text and in JSON: as
+/// a dry run, which changes nothing, and when it writes the files that hold an edit.
+#[test]
+fn rename_with_an_item_listed_ends_with_3_as_a_dry_run_and_when_it_writes() {
+    let h = listed_places();
+    let before = folder_of(h.r.path());
+    let program = h.fake_program();
+    let checks = "checks: read back T s, indexed again T s\n";
+    let got = rename_leaving_the_folder(&h, &program, &["f", "start", "--dry-run"], 3);
+    let dry = "dry run: a.py:f to start, 5 places in 4 files; nothing written\n";
+    let text = format!("{FIVE_REPORT}{LISTED_TEXT}{dry}");
+    let stderr = format!("{}{checks}", running(&h));
+    assert_eq!(got, (text, stderr, after_a_run(&h)));
+    assert_eq!(folder_of(h.r.path()), before);
+
+    let got = rename_leaving_the_folder(&h, &program, &["f", "start", "--dry-run", "--json"], 3);
+    let json = five_json(LISTED_JSON, false);
+    assert_eq!(got, (json, checks.to_string(), after_a_run(&h)));
+    assert_eq!(folder_of(h.r.path()), before);
+
+    let got = rename_leaving_the_folder(&h, &program, &["f", "start"], 3);
+    let renamed = "renamed a.py:f to start, 5 places in 4 files\n";
+    let text = format!("{FIVE_REPORT}{LISTED_TEXT}{renamed}");
+    assert_eq!(got, (text, checks.to_string(), after_a_run(&h)));
+    let after = with_file(&h, before, "a.py", RENAME_A_START);
+    let after = with_file(&h, after, "b.py", RENAME_B_START);
+    let after = with_file(&h, after, "c.py", RENAME_C_START);
+    let after = with_file(&h, after, "pkg/__init__.py", RENAME_PKG_START);
+    assert_eq!(folder_of(h.r.path()), after);
+}
+
+/// A rename that writes says so in JSON, with the status of its lists: 0 when they are
+/// empty, 3 when one holds an item.
+#[test]
+fn rename_that_writes_says_so_in_json_and_ends_with_0_or_3() {
+    for (h, lists, code) in [
+        (five_places(), NONE_LISTED, 0),
+        (listed_places(), LISTED_JSON, 3),
+    ] {
+        let before = folder_of(h.r.path());
+        let got = rename_leaving_the_folder(&h, &h.fake_program(), &["f", "start", "--json"], code);
+        let checks = "checks: read back T s, indexed again T s\n";
+        let stderr = format!("{}{checks}", running(&h));
+        assert_eq!(got, (five_json(lists, true), stderr, after_a_run(&h)));
+        let after = with_file(&h, before, "a.py", RENAME_A_START);
+        let after = with_file(&h, after, "b.py", RENAME_B_START);
+        let after = with_file(&h, after, "c.py", RENAME_C_START);
+        let after = with_file(&h, after, "pkg/__init__.py", RENAME_PKG_START);
+        assert_eq!(folder_of(h.r.path()), after);
+    }
+}
+
 // `city --watch`: every way it can end before it serves that a test can reach, then
 // what it says and makes while it serves. Outside a repository it fails as `city` does
 // (`tests/live.rs`); a token that cannot be made and an interrupt that cannot be caught
