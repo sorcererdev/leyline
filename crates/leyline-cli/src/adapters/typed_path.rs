@@ -6,6 +6,24 @@ use std::path::{Component, Path};
 use crate::adapters::env::Env;
 use crate::domain::paths::join;
 use crate::error::Error;
+use crate::ports::typed_paths::TypedPaths;
+
+/// [`TypedPaths`] as the environment a command runs in resolves them, by [`repo_path`].
+pub(crate) struct EnvTypedPaths<'a> {
+    env: &'a Env,
+}
+
+impl<'a> EnvTypedPaths<'a> {
+    pub(crate) fn new(env: &'a Env) -> EnvTypedPaths<'a> {
+        EnvTypedPaths { env }
+    }
+}
+
+impl TypedPaths for EnvTypedPaths<'_> {
+    fn path_from_root(&self, typed: &str) -> Result<String, Error> {
+        repo_path(self.env, typed)
+    }
+}
 
 /// Where the command runs from, as a `/`-separated path from the root of the working
 /// tree: empty at the root, in a bare repository, or outside the working tree.

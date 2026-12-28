@@ -17,8 +17,10 @@ use crate::adapters::stderr_notes::StderrNotes;
 use crate::adapters::watch_notes::WatchNotes;
 
 use crate::domain::folder_keys::{FolderKeys, WORKTREE};
+use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
 use crate::ports::notes::{IndexerRun, Notes};
+use crate::ports::reading::Reading;
 
 /// The most an ignore file may hold: more is refused, not read.
 const MAX_IGNORE_BYTES: u64 = 1_048_576;
@@ -295,10 +297,7 @@ impl Env {
 
     /// A revision as an answer names it: `WORKTREE` for the folder's id, else the full id.
     pub(crate) fn shown(&self, commit: &CommitId) -> String {
-        match self.repo.folder() {
-            Some(f) if f.id == *commit => WORKTREE.to_string(),
-            _ => commit.0.to_hex(),
-        }
+        shown(self.repo.folder(), commit)
     }
 
     /// [`Env::shown`] of a commit of the store's.
@@ -308,11 +307,7 @@ impl Env {
 
     /// The keys an answer about the folder adds; `None` for a commit.
     pub(crate) fn folder_keys(&self) -> Option<FolderKeys> {
-        self.repo.folder().map(|f| FolderKeys {
-            base: f.base.0.to_hex(),
-            held: f.held.clone(),
-            broken: f.broken.clone(),
-        })
+        folder_keys(self.repo.folder())
     }
 
     /// The store, with the folder's record, if one is attached, kept in memory only.
@@ -326,6 +321,20 @@ impl Env {
             store.keep_unwritten(&folder.id.0);
         }
         Ok(store)
+    }
+
+    /// What a use case reads through: the repository, `store` (opened by
+    /// [`Env::open_store`]), the indexing options and the notes in force.
+    pub(crate) fn reading<'a>(
+        &'a self,
+        store: &'a mut SqliteStore,
+    ) -> Reading<'a, Repo, SqliteStore, NotesInForce> {
+        Reading {
+            repo: &self.repo,
+            store,
+            options: &self.options,
+            notes: &self.notes,
+        }
     }
 
     /// The dependency file, beside the store.
@@ -353,7 +362,6 @@ pub(crate) struct Indexed {
     pub(crate) env: Env,
     pub(crate) commit: CommitId,
     pub(crate) defs: Vec<DefAt>,
-    pub(crate) summary: IndexSummary,
     /// Each definition's lineage by (path, index in its file); `None` when the history
     /// was not looked for, or has not been indexed.
     pub(crate) lineages: Option<BTreeMap<(String, u32), LineageId>>,
@@ -396,7 +404,6 @@ pub(crate) fn load(
         env,
         commit,
         defs,
-        summary,
         lineages,
     })
 }

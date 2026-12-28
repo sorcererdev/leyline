@@ -9,11 +9,12 @@ use sorcerer_leyline_history::Repo;
 
 use crate::adapters::env::{Env, GlobalOptions, load, start_dir, store_path};
 use crate::cli::args::{Cli, Command};
+use crate::cli::defs;
 use crate::cli::failure::Failure;
 use crate::domain::folder_keys::WORKTREE;
 use crate::{
-    city, defs, deps, diff, doctor, dupes, history_questions, index, lineage, live, question,
-    rename, setup, show,
+    city, deps, diff, doctor, dupes, history_questions, index, lineage, live, question, rename,
+    setup, show,
 };
 
 /// The command's output and its exit status.
@@ -102,9 +103,7 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
 /// and `dupes`.
 fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     match &cli.command {
-        Command::Defs { path, at, json } => {
-            defs::run(load(global, at, false)?, path.as_deref(), *json)
-        }
+        Command::Defs { path, at, json } => defs::run(global, path.as_deref(), at, *json),
         Command::Show {
             target,
             at,
