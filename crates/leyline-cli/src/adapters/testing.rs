@@ -4,11 +4,16 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use sorcerer_leyline_deps::domain::tree::{Ran, ToRun};
 use sorcerer_leyline_deps::ports::workplace::Workplace;
 use sorcerer_leyline_deps::{DepsConfig, Found, FoundBy, RunFailure, Unavailable};
-use sorcerer_leyline_history::{Folder, HistorySummary, IndexSummary, Repo};
+use sorcerer_leyline_history::ports::repository::Repository;
+use sorcerer_leyline_history::{
+    BlobId, Change, CommitId, CommitInfo, Error, Folder, HistorySummary, IgnoreSet, IndexSummary,
+    Repo, TreeListing,
+};
 use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
@@ -273,5 +278,70 @@ impl<'h> HeardHalf<'h> {
             workplace: &self.workplace,
             indexers: &self.indexers,
         }
+    }
+}
+
+/// The bench's repository for a use case's test that must tell which blobs a step looks
+/// up: every call is the repository's, and each `blob_at` is kept as `blob_at PATH`, in
+/// the order asked. (The notes cannot keep them: a repository is shared between threads.)
+pub(crate) struct HeardRepo<'r> {
+    repo: &'r Repo,
+    blobs: Mutex<Vec<String>>,
+}
+
+impl<'r> HeardRepo<'r> {
+    /// `repo`, with nothing looked up yet.
+    pub(crate) fn new(repo: &'r Repo) -> HeardRepo<'r> {
+        HeardRepo {
+            repo,
+            blobs: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Every `blob_at` asked so far, in order.
+    pub(crate) fn blobs_asked(&self) -> Vec<String> {
+        self.blobs.lock().unwrap().clone()
+    }
+}
+
+impl Repository for HeardRepo<'_> {
+    type Reader<'a>
+        = <Repo as Repository>::Reader<'a>
+    where
+        Self: 'a;
+
+    fn reader(&self) -> Self::Reader<'_> {
+        self.repo.reader()
+    }
+    fn folder(&self) -> Option<&Folder> {
+        Repository::folder(self.repo)
+    }
+    fn folder_of(&self, commit: &CommitId) -> Option<&Folder> {
+        Repository::folder_of(self.repo, commit)
+    }
+    fn files_at(&self, commit: &CommitId, ignore: &IgnoreSet) -> Result<TreeListing, Error> {
+        Repository::files_at(self.repo, commit, ignore)
+    }
+    fn changed_paths(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Change>, Error> {
+        Repository::changed_paths(self.repo, from, to)
+    }
+    fn tree_id(&self, commit: &CommitId) -> Result<Oid, Error> {
+        Repository::tree_id(self.repo, commit)
+    }
+    fn blob_at(&self, commit: &CommitId, path: &str) -> Result<Option<BlobId>, Error> {
+        self.blobs.lock().unwrap().push(format!("blob_at {path}"));
+        Repository::blob_at(self.repo, commit, path)
+    }
+    fn read_blob(&self, blob: &BlobId) -> Result<Vec<u8>, Error> {
+        Repository::read_blob(self.repo, blob)
+    }
+    fn within_limit(&self, blob: Option<BlobId>) -> Result<Option<BlobId>, Error> {
+        Repository::within_limit(self.repo, blob)
+    }
+    fn has_all_parents(&self, commit: &CommitId) -> Result<bool, Error> {
+        Repository::has_all_parents(self.repo, commit)
+    }
+    fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
+        Repository::walk(self.repo, tips)
     }
 }

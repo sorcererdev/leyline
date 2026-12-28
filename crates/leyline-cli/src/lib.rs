@@ -14,7 +14,6 @@ mod diff;
 mod doctor;
 mod dupes;
 mod history_questions;
-mod lineage;
 mod live;
 mod question;
 mod rename;

@@ -14,16 +14,16 @@ use sorcerer_leyline_store::{Event, EventKind, LineageId, Oid, SqliteStore};
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
 use crate::cli::failure::Failure;
+use crate::cli::lineage::{NOT_COMMITTED, guess_suffix, stamp};
 use crate::cli::render::{clean, json};
 use crate::cli::status_line::{lines, status_line};
 use crate::domain::answer::{Answer, Elsewhere, Item, NOT_COVERED, Remainder};
+use crate::domain::events::{event_address, from_address};
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::paths::within;
-use crate::lineage::{
-    NOT_COMMITTED, copy_source, date, event_address, from_address, guess_suffix, stamp, times,
-    tracked,
-};
+use crate::domain::time::date;
 use crate::usecases::index_history::index_revs;
+use crate::usecases::lineage::{copy_source, times, tracked};
 
 /// The notes of `changed`.
 const CHANGED_NOTES: [&str; 4] = [
@@ -438,7 +438,7 @@ struct Step {
 fn step(env: &Env, e: &Event, times: &BTreeMap<Oid, i64>) -> Step {
     Step {
         commit: env.shown_oid(&e.commit),
-        time: stamp(env, &e.commit, times[&e.commit]),
+        time: stamp(env.repo.folder(), &e.commit, times[&e.commit]),
         kind: e.kind.as_str(),
         address: event_address(e),
         from: from_address(e),
@@ -473,7 +473,7 @@ fn lineage_of(env: &mut Env, target: &str, at: &str, also: &[&str]) -> Result<Li
     let env = &*env;
     let mut store = env.open_store()?;
     let summary = index_revs(&mut env.reading(&mut store), &tips)?;
-    let (defs, lineages, i) = tracked(env, &store, &commit, target)?;
+    let (defs, lineages, i) = tracked(&env.reading(&mut store), &commit, target)?;
     let events = events_at(&env.repo, &store, lineages[i], &commit)?;
     let times = times(&store, &events)?;
     Ok(Lineage {
@@ -556,7 +556,7 @@ pub fn changes(
         }
         let item = CommitItem {
             commit: env.shown_oid(c),
-            time: stamp(env, c, l.times[c]),
+            time: stamp(env.repo.folder(), c, l.times[c]),
             kinds: of.iter().map(|e| e.kind.as_str()).collect(),
             address: of.last().map(|e| event_address(e)).unwrap_or_default(),
             from: of.iter().find_map(|e| from_address(e)),
@@ -626,7 +626,7 @@ fn step_line(env: &Env, s: &Step, commit: &Oid, seconds: i64) -> String {
 
 /// `leyline origin TARGET [--at REV]`.
 pub fn origin(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
-    let l = lineage_of(env, target, at, &[])?;
+    let mut l = lineage_of(env, target, at, &[])?;
     let env = &*env;
     let Some((first, rest)) = l.events.split_first() else {
         return Err(Failure::error(format!(
@@ -635,7 +635,7 @@ pub fn origin(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<St
         )));
     };
     let copied_from = match first.copied_from {
-        Some(source) => copy_source(env, &l.store, first, source)?,
+        Some(source) => copy_source(&env.reading(&mut l.store), first, source)?,
         None => None,
     };
     let moved = |e: &&Event| {
@@ -683,7 +683,7 @@ pub fn origin(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<St
     let origin = Origin {
         address: event_address(first),
         commit: env.shown_oid(&first.commit),
-        time: stamp(env, &first.commit, l.times[&first.commit]),
+        time: stamp(env.repo.folder(), &first.commit, l.times[&first.commit]),
         kind: first.kind.as_str(),
         copied_from,
         moves: moves.into_iter().map(|(_, s)| s).collect(),
@@ -711,7 +711,7 @@ pub fn copies(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<St
     let env = &*env;
     let mut store = env.open_store()?;
     index_revs(&mut env.reading(&mut store), std::slice::from_ref(&commit))?;
-    let (defs, _, i) = tracked(env, &store, &commit, target)?;
+    let (defs, _, i) = tracked(&env.reading(&mut store), &commit, target)?;
     let shape = defs[i].def.shape;
     let mut found: Vec<String> = defs
         .iter()

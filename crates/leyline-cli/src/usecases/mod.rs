@@ -4,4 +4,5 @@ pub(crate) mod defs;
 pub(crate) mod deps_half;
 pub(crate) mod index;
 pub(crate) mod index_history;
+pub(crate) mod lineage;
 pub(crate) mod show;

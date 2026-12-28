@@ -3,9 +3,11 @@
 pub(crate) mod answer;
 pub(crate) mod clean;
 pub(crate) mod deps_request;
+pub(crate) mod events;
 pub(crate) mod file_not_covered;
 pub(crate) mod folder_keys;
 pub(crate) mod paths;
 pub(crate) mod reports;
 pub(crate) mod shown;
 pub(crate) mod target;
+pub(crate) mod time;

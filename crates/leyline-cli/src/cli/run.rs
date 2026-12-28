@@ -11,10 +11,11 @@ use crate::adapters::env::{Env, GlobalOptions, start_dir, store_path};
 use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
-use crate::cli::{defs, index, show};
+use crate::cli::{defs, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
+use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
-use crate::{city, diff, doctor, dupes, history_questions, lineage, live, question, rename, setup};
+use crate::{city, diff, doctor, dupes, history_questions, live, question, rename, setup};
 
 /// The command's output and its exit status.
 fn run(cli: Cli) -> Result<(String, u8), Failure> {
@@ -147,7 +148,14 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             at,
             all,
             json,
-        } => lineage::run(&mut Env::new(global)?, target, at, *all, *json),
+        } => {
+            let listed = if *all {
+                Listed::Every
+            } else {
+                Listed::LeaveOutQuiet
+            };
+            lineage::run(global, target, at, listed, Format::from_json_flag(*json))
+        }
         Command::Diff {
             a,
             b,
