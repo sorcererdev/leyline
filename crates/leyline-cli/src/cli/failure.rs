@@ -8,6 +8,7 @@ use sorcerer_leyline_history::error::Error as HistoryError;
 
 use crate::adapters::half_words::cannot_be_had_words;
 use crate::cli::render;
+use crate::domain::rename::check::{Check, CheckFailure, Piece, Spot};
 use crate::error::{Error, Unwritten};
 
 /// What a command reports besides its output.
@@ -251,6 +252,84 @@ fn not_gathered(failed: GatherError, budget_seconds: f64) -> Failure {
     }
 }
 
+/// How many places the words of a failed check of a rename name.
+const NAMED_PLACES: usize = 10;
+
+/// Exit code 1: the checks of a rename that failed, the words of each as
+/// [`check_failed`] gives them, joined by a newline. `line_of(path, byte)` is the line,
+/// from 1, of a byte of a file of the edited tree, given for each of
+/// [`CheckFailure::bytes_named`].
+pub(crate) fn checks_failed(
+    failures: &[CheckFailure],
+    line_of: &dyn Fn(&str, usize) -> u32,
+) -> Failure {
+    Failure {
+        code: 1,
+        message: failures
+            .iter()
+            .map(|f| check_failed(f, line_of))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+/// The words of a failed check, `leyline: ` first: the check, why when there is a reason,
+/// then up to [`NAMED_PLACES`] places as `path:line`, by path then line, each with what
+/// was expected and what was found, then how many more there were.
+fn check_failed(failure: &CheckFailure, line_of: &dyn Fn(&str, usize) -> u32) -> String {
+    let said = |pieces: &[Piece]| -> String {
+        pieces
+            .iter()
+            .map(|p| match p {
+                Piece::Text(text) => render::clean(text),
+                Piece::At(path, byte) => {
+                    format!("{}:{}", render::clean(path), line_of(path, *byte))
+                }
+            })
+            .collect()
+    };
+    let mut lines: Vec<(String, u32, String, String)> = failure
+        .places
+        .iter()
+        .map(|m| {
+            let line = match m.spot {
+                Spot::Line(line) => line,
+                Spot::Byte(byte) => line_of(&m.path, byte),
+            };
+            (m.path.clone(), line, said(&m.expected), said(&m.found))
+        })
+        .collect();
+    lines.sort();
+    lines.dedup();
+    let mut out = format!(
+        "leyline: the rename fails the check {}",
+        check_name(failure.check)
+    );
+    if let Some(reason) = &failure.reason {
+        out.push_str(&format!(": {}", render::clean(reason)));
+    }
+    out.push_str("; nothing written");
+    for (path, line, expected, found) in lines.iter().take(NAMED_PLACES) {
+        out.push_str(&format!(
+            "\n  {}:{line}  expected {expected}, found {found}",
+            render::clean(path)
+        ));
+    }
+    if lines.len() > NAMED_PLACES {
+        out.push_str(&format!("\n  and {} more", lines.len() - NAMED_PLACES));
+    }
+    out
+}
+
+/// The name of a check of a rename, as its failure says it.
+fn check_name(check: Check) -> &'static str {
+    match check {
+        Check::ReadBack => "read back",
+        Check::IndexedAgain => "indexed again",
+        Check::ResolvedAgain => "resolved again",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sorcerer_leyline_deps::domain::unavailable::Unavailable;
@@ -258,6 +337,7 @@ mod tests {
 
     use super::*;
     use crate::domain::deps_request::Without;
+    use crate::domain::rename::check::{Mismatch, said as said_text};
 
     /// The message and code a failure is given.
     fn said(e: Error) -> (String, u8) {
@@ -546,5 +626,71 @@ mod tests {
         });
         let expected = "leyline: a.x: the parse does not give the definitions the store has for it";
         assert_eq!(said(e), (expected.to_string(), 1));
+    }
+
+    /// `CheckFailure::message` gave these before: the check, then the place by its line
+    /// (here the byte), what was expected and what was found; or the check and its reason
+    /// at no place; two failures one after the other. Each with code 1, as rename gave it.
+    #[test]
+    fn a_failed_check_says_which_why_and_where_with_code_1() {
+        let mut found = said_text("implements ");
+        found.extend(said_text("the symbol defined at "));
+        found.push(Piece::At("a.x".to_string(), 10));
+        let at = CheckFailure {
+            check: Check::IndexedAgain,
+            reason: None,
+            places: vec![Mismatch {
+                path: "a.x".to_string(),
+                spot: Spot::Byte(10),
+                expected: said_text("no such relation"),
+                found,
+            }],
+        };
+        let by_byte = |_: &str, byte: usize| byte as u32;
+        let failure = checks_failed(std::slice::from_ref(&at), &by_byte);
+        let at_words = "leyline: the rename fails the check indexed again; nothing written\n  \
+                        a.x:10  expected no such relation, found implements the symbol defined \
+                        at a.x:10";
+        assert_eq!((failure.message.as_str(), failure.code), (at_words, 1));
+        let counted = CheckFailure::because(
+            Check::IndexedAgain,
+            "relations from no place of the tree differ: 1".to_string(),
+        );
+        let failure = checks_failed(std::slice::from_ref(&counted), &by_byte);
+        let counted_words = "leyline: the rename fails the check indexed again: relations from no \
+                             place of the tree differ: 1; nothing written";
+        assert_eq!((failure.message.as_str(), failure.code), (counted_words, 1));
+        let both = checks_failed(&[at, counted], &by_byte);
+        assert_eq!(both.message, format!("{at_words}\n{counted_words}"));
+    }
+
+    #[test]
+    fn a_message_names_ten_places_by_path_then_line() {
+        let places = (0..12)
+            .rev()
+            .map(|i| Mismatch {
+                path: if i % 2 == 0 { "b.x" } else { "a.x" }.to_string(),
+                spot: Spot::Line(i + 1),
+                expected: said_text("this"),
+                found: said_text("that"),
+            })
+            .collect();
+        let failure = CheckFailure {
+            check: Check::ResolvedAgain,
+            reason: None,
+            places,
+        };
+        let message = checks_failed(&[failure], &|_, _| 0).message;
+        let lines: Vec<&str> = message.lines().collect();
+        assert_eq!(
+            lines[0],
+            "leyline: the rename fails the check resolved again; nothing written"
+        );
+        assert_eq!(lines[1], "  a.x:2  expected this, found that");
+        assert_eq!(lines[6], "  a.x:12  expected this, found that");
+        assert_eq!(lines[7], "  b.x:1  expected this, found that");
+        assert_eq!(lines[10], "  b.x:7  expected this, found that");
+        assert_eq!(lines[11], "  and 2 more");
+        assert_eq!(lines.len(), 12);
     }
 }

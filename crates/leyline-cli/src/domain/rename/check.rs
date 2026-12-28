@@ -18,12 +18,8 @@ use sorcerer_leyline_lang::domain::members::container;
 use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
 use sorcerer_leyline_store::domain::lineage::{EventKind, LineageId};
 
-use crate::cli::render::clean;
 use crate::domain::rename::bytes::over_budget;
 use crate::domain::rename::edits::{Edit, EditKind, Tree};
-
-/// How many places a failed check names.
-const NAMED: usize = 10;
 
 /// The edited bytes of each file that holds an edit: HEAD's bytes, `head`, with each of
 /// `edits`, sorted by path then start and none overlapping, replaced by `new`. Every
@@ -69,47 +65,38 @@ pub(crate) enum Check {
     ResolvedAgain,
 }
 
-impl Check {
-    fn name(self) -> &'static str {
-        match self {
-            Check::ReadBack => "read back",
-            Check::IndexedAgain => "indexed again",
-            Check::ResolvedAgain => "resolved again",
-        }
-    }
-}
-
 /// A piece of what a check expected or found: text, or a place of the edited tree by
 /// byte, written as `path:line` when the message is written.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Piece {
+pub(crate) enum Piece {
     Text(String),
     At(String, usize),
 }
 
 /// Where a place is: a line of its file, from 1, or a byte of the edited file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Spot {
+pub(crate) enum Spot {
     Line(u32),
     Byte(usize),
 }
 
 /// A place where a check found something other than what it expected.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Mismatch {
-    path: String,
-    spot: Spot,
-    expected: Vec<Piece>,
-    found: Vec<Piece>,
+pub(crate) struct Mismatch {
+    pub(crate) path: String,
+    pub(crate) spot: Spot,
+    pub(crate) expected: Vec<Piece>,
+    pub(crate) found: Vec<Piece>,
 }
 
 /// A failed check: which, why when it is no place, and the places with what was expected
-/// and what was found.
+/// and what was found. A place given by a byte is written with its line, which the caller
+/// gives for each of [`CheckFailure::bytes_named`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CheckFailure {
-    check: Check,
-    reason: Option<String>,
-    places: Vec<Mismatch>,
+    pub(crate) check: Check,
+    pub(crate) reason: Option<String>,
+    pub(crate) places: Vec<Mismatch>,
 }
 
 impl CheckFailure {
@@ -122,46 +109,20 @@ impl CheckFailure {
         }
     }
 
-    /// The message, `leyline: ` first: the check, why when there is a reason, then up to
-    /// [`NAMED`] places as `path:line`, by path then line, each with what was expected and
-    /// what was found, then how many more there were. `line_of(path, byte)` is the line,
-    /// from 1, of a byte of a file of the edited tree.
-    pub(crate) fn message(&self, line_of: &dyn Fn(&str, usize) -> u32) -> String {
-        let render = |pieces: &[Piece]| -> String {
-            pieces
-                .iter()
-                .map(|p| match p {
-                    Piece::Text(text) => clean(text),
-                    Piece::At(path, byte) => format!("{}:{}", clean(path), line_of(path, *byte)),
-                })
-                .collect()
-        };
-        let mut lines: Vec<(String, u32, String, String)> = self
-            .places
-            .iter()
-            .map(|m| {
-                let line = match m.spot {
-                    Spot::Line(line) => line,
-                    Spot::Byte(byte) => line_of(&m.path, byte),
-                };
-                (m.path.clone(), line, render(&m.expected), render(&m.found))
-            })
-            .collect();
-        lines.sort();
-        lines.dedup();
-        let mut out = format!("leyline: the rename fails the check {}", self.check.name());
-        if let Some(reason) = &self.reason {
-            out.push_str(&format!(": {}", clean(reason)));
-        }
-        out.push_str("; nothing written");
-        for (path, line, expected, found) in lines.iter().take(NAMED) {
-            out.push_str(&format!(
-                "\n  {}:{line}  expected {expected}, found {found}",
-                clean(path)
-            ));
-        }
-        if lines.len() > NAMED {
-            out.push_str(&format!("\n  and {} more", lines.len() - NAMED));
+    /// Each byte of a file of the edited tree that the failure names, as its path and the
+    /// byte: where a place is given by its byte, and each place in what was expected or
+    /// found.
+    pub(crate) fn bytes_named(&self) -> Vec<(&str, usize)> {
+        let mut out = Vec::new();
+        for m in &self.places {
+            if let Spot::Byte(byte) = m.spot {
+                out.push((m.path.as_str(), byte));
+            }
+            for piece in m.expected.iter().chain(&m.found) {
+                if let Piece::At(path, byte) = piece {
+                    out.push((path.as_str(), *byte));
+                }
+            }
         }
         out
     }
@@ -180,7 +141,7 @@ impl CheckFailure {
 }
 
 /// `text` as one piece.
-fn said(text: impl Into<String>) -> Vec<Piece> {
+pub(crate) fn said(text: impl Into<String>) -> Vec<Piece> {
     vec![Piece::Text(text.into())]
 }
 
@@ -1428,19 +1389,32 @@ mod tests {
         // A relation from no place, going to a place of the tree: failed there.
         let edited = positions(Vec::new(), vec![relation(Vec::new(), to.clone())]);
         let failure = indexed_again(&head, &edited, &[], "f", "g", &nothing_told()).unwrap_err();
+        let mut found = said("implements ");
+        found.extend(said("the symbol defined at "));
+        found.push(Piece::At("a.x".to_string(), 10));
         assert_eq!(
-            failure.message(&|_, byte| byte as u32),
-            "leyline: the rename fails the check indexed again; nothing written\n  \
-             a.x:10  expected no such relation, found implements the symbol defined at a.x:10"
+            failure,
+            CheckFailure {
+                check: Check::IndexedAgain,
+                reason: None,
+                places: vec![Mismatch {
+                    path: "a.x".to_string(),
+                    spot: Spot::Byte(10),
+                    expected: said("no such relation"),
+                    found,
+                }],
+            }
         );
         // Going outside: failed by its count.
         let outside = What::Outside("lib Base#".to_string());
         let edited = positions(Vec::new(), vec![relation(Vec::new(), outside)]);
         let failure = indexed_again(&head, &edited, &[], "f", "g", &nothing_told()).unwrap_err();
         assert_eq!(
-            failure.message(&|_, byte| byte as u32),
-            "leyline: the rename fails the check indexed again: relations from no place of \
-             the tree differ: 1; nothing written"
+            failure,
+            CheckFailure::because(
+                Check::IndexedAgain,
+                "relations from no place of the tree differ: 1".to_string()
+            )
         );
     }
 
@@ -1482,35 +1456,5 @@ mod tests {
         let failure = indexed_again(&head, &differs, &[], "f", "g", &told).unwrap_err();
         assert_eq!(failure.places.len(), 1, "{failure:?}");
         assert_eq!(failure.places[0].path, "s.x");
-    }
-
-    #[test]
-    fn a_message_names_ten_places_by_path_then_line() {
-        let places = (0..12)
-            .rev()
-            .map(|i| Mismatch {
-                path: if i % 2 == 0 { "b.x" } else { "a.x" }.to_string(),
-                spot: Spot::Line(i + 1),
-                expected: said("this"),
-                found: said("that"),
-            })
-            .collect();
-        let failure = CheckFailure {
-            check: Check::ResolvedAgain,
-            reason: None,
-            places,
-        };
-        let message = failure.message(&|_, _| 0);
-        let lines: Vec<&str> = message.lines().collect();
-        assert_eq!(
-            lines[0],
-            "leyline: the rename fails the check resolved again; nothing written"
-        );
-        assert_eq!(lines[1], "  a.x:2  expected this, found that");
-        assert_eq!(lines[6], "  a.x:12  expected this, found that");
-        assert_eq!(lines[7], "  b.x:1  expected this, found that");
-        assert_eq!(lines[10], "  b.x:7  expected this, found that");
-        assert_eq!(lines[11], "  and 2 more");
-        assert_eq!(lines.len(), 12);
     }
 }

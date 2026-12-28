@@ -24,7 +24,7 @@ use sorcerer_leyline_lang::{
 
 use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
-use crate::cli::failure::Failure;
+use crate::cli::failure::{Failure, checks_failed};
 use crate::cli::render::json;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
@@ -252,23 +252,9 @@ fn checked(
     r: &ReadBack,
 ) -> Result<Vec<String>, Failure> {
     let deps = r.tree.deps;
-    let line_of = |path: &str, byte: usize| -> u32 {
-        let bytes = r.edited.get(path).or_else(|| {
-            let file = deps.files.iter().position(|(p, _)| p == path)?;
-            Some(&sources[file])
-        });
-        match bytes {
-            Some(bytes) => line_at(bytes, byte),
-            None => line_in_tree(env, commit, path, byte),
-        }
-    };
-    let failed = |failures: Vec<CheckFailure>| Failure {
-        code: 1,
-        message: failures
-            .iter()
-            .map(|f| f.message(&line_of))
-            .collect::<Vec<_>>()
-            .join("\n"),
+    let failed = |failures: Vec<CheckFailure>| {
+        let lines = lines_named(env, commit, r, sources, &failures);
+        checks_failed(&failures, &|path, byte| lines[&(path.to_string(), byte)])
     };
 
     // The read-back first; the indexer runs only when it passes. The time of each check
@@ -392,6 +378,35 @@ fn second_check(
     } else {
         Err(failures)
     })
+}
+
+/// The line, from 1, of each byte `failures` name, when their words are written: of the
+/// edited bytes of a file that holds an edit, else of HEAD's bytes of a file the engine
+/// reads, else of the file in HEAD's tree, read now.
+fn lines_named(
+    env: &Env,
+    commit: &CommitId,
+    r: &ReadBack,
+    sources: &[Vec<u8>],
+    failures: &[CheckFailure],
+) -> BTreeMap<(String, usize), u32> {
+    let deps = r.tree.deps;
+    let mut lines = BTreeMap::new();
+    for (path, byte) in failures.iter().flat_map(CheckFailure::bytes_named) {
+        if lines.contains_key(&(path.to_string(), byte)) {
+            continue;
+        }
+        let bytes = r.edited.get(path).or_else(|| {
+            let file = deps.files.iter().position(|(p, _)| p == path)?;
+            Some(&sources[file])
+        });
+        let line = match bytes {
+            Some(bytes) => line_at(bytes, byte),
+            None => line_in_tree(env, commit, path, byte),
+        };
+        lines.insert((path.to_string(), byte), line);
+    }
+    lines
 }
 
 /// The line, from 1, of `byte` of `bytes`.
