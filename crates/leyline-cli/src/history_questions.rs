@@ -9,7 +9,7 @@ use sorcerer_leyline_history::{
     CommitId, DefAt, LanguageFiles, SemanticDiff, defs_at, events_at, language_files, semantic_diff,
 };
 use sorcerer_leyline_lang::address;
-use sorcerer_leyline_store::{Event, EventKind, LineageId, Oid, SqliteStore};
+use sorcerer_leyline_store::{Event, LineageId, Oid, SqliteStore};
 
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
@@ -24,7 +24,7 @@ use crate::domain::history_answer::{About, CHANGES_NOTES, SHALLOW_NOTE, history_
 use crate::domain::paths::within;
 use crate::domain::time::date;
 use crate::usecases::index_history::index_revs;
-use crate::usecases::lineage::{copy_source, times, tracked};
+use crate::usecases::lineage::{times, tracked};
 
 /// The notes of `changed`.
 const CHANGED_NOTES: [&str; 4] = [
@@ -351,28 +351,6 @@ pub fn changed(
 
 // ---- changes and origin ----
 
-/// A step of a lineage: one event.
-#[derive(Serialize, Clone)]
-struct Step {
-    commit: String,
-    time: Option<String>,
-    kind: &'static str,
-    address: String,
-    from: Option<String>,
-    guess: Option<f64>,
-}
-
-fn step(env: &Env, e: &Event, times: &BTreeMap<Oid, i64>) -> Step {
-    Step {
-        commit: env.shown_oid(&e.commit),
-        time: stamp(env.repo.folder(), &e.commit, times[&e.commit]),
-        kind: e.kind.as_str(),
-        address: event_address(e),
-        from: from_address(e),
-        guess: e.guess,
-    }
-}
-
 /// The lineage of the definition a target names at a revision.
 struct Lineage {
     /// The revision.
@@ -524,107 +502,6 @@ pub fn changes(
         folder: env.repo.folder(),
     };
     let answer = history_answer(about, items, Remainder::whole(guessed));
-    write(&answer, body, Format::from_json_flag(as_json))
-}
-
-/// What `origin` answers: the first event of a definition's lineage, and each move since.
-#[derive(Serialize)]
-struct Origin {
-    address: String,
-    commit: String,
-    time: Option<String>,
-    kind: &'static str,
-    /// For a copy, where the definition it was copied from was then.
-    copied_from: Option<String>,
-    /// Each `renamed`, `moved` and `moved_with_parent` event after the first.
-    moves: Vec<Step>,
-}
-
-/// One line of text for `s`: what it did, where to, and where from.
-fn step_line(env: &Env, s: &Step, commit: &Oid, seconds: i64) -> String {
-    let mut line = format!("{}{} to {}", dated(env, seconds, commit), s.kind, s.address);
-    if let Some(from) = &s.from {
-        line.push_str(&format!(" (was {from})"));
-    }
-    line.push_str(&guess_suffix(s.guess));
-    line
-}
-
-/// `leyline origin TARGET [--at REV]`.
-pub fn origin(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<String, Failure> {
-    let mut l = lineage_of(env, target, at, &[])?;
-    let env = &*env;
-    let Some((first, rest)) = l.events.split_first() else {
-        return Err(Failure::error(format!(
-            "no event is recorded for {}",
-            l.here
-        )));
-    };
-    let copied_from = match first.copied_from {
-        Some(source) => copy_source(&env.reading(&mut l.store), first, source)?,
-        None => None,
-    };
-    let moved = |e: &&Event| {
-        matches!(
-            e.kind,
-            EventKind::Renamed | EventKind::Moved | EventKind::MovedWithParent
-        )
-    };
-    let moves: Vec<(&Event, Step)> = rest
-        .iter()
-        .filter(moved)
-        .map(|e| (e, step(env, e, &l.times)))
-        .collect();
-    let guessed: Vec<Step> = l
-        .events
-        .iter()
-        .filter(|e| e.guess.is_some())
-        .map(|e| step(env, e, &l.times))
-        .collect();
-
-    let mut head = format!(
-        "{}{} at {}",
-        dated(env, l.times[&first.commit], &first.commit),
-        match first.kind {
-            EventKind::Created => "created",
-            kind => kind.as_str(),
-        },
-        event_address(first)
-    );
-    if let Some(source) = &copied_from {
-        head.push_str(&format!(", copied from {source}"));
-    }
-    head.push_str(&guess_suffix(first.guess));
-    let mut body = format!("{}\n", clean(&head));
-    for (e, s) in &moves {
-        body.push_str(&format!(
-            "{}\n",
-            clean(&step_line(env, s, &e.commit, l.times[&e.commit]))
-        ));
-    }
-    let mut notes = Vec::new();
-    if l.shallow {
-        notes.push(SHALLOW_NOTE.to_string());
-    }
-    let origin = Origin {
-        address: event_address(first),
-        commit: env.shown_oid(&first.commit),
-        time: stamp(env.repo.folder(), &first.commit, l.times[&first.commit]),
-        kind: first.kind.as_str(),
-        copied_from,
-        moves: moves.into_iter().map(|(_, s)| s).collect(),
-    };
-    let about = About {
-        question: "origin",
-        target: l.here,
-        at: &l.commit,
-        within: None,
-        files_not_read: 0,
-        shallow: l.shallow,
-        notes,
-        folder: env.repo.folder(),
-    };
-    let answer = history_answer(about, origin, Remainder::whole(guessed));
     write(&answer, body, Format::from_json_flag(as_json))
 }
 

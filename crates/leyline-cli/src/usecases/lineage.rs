@@ -55,24 +55,68 @@ where
     S: Store + LineageStore,
     N: Notes,
 {
-    index_revs(reading, std::slice::from_ref(&request.commit))?;
-    let (defs, lineages, at) = tracked(reading, &request.commit, &request.target)?;
-    let id = lineages[at];
-    let events = events_at(reading.view.repo, &*reading.store, id, &request.commit)?;
-    let times = times(&*reading.store, &events)?;
-    let copies = copy_sources(reading, &events)?;
+    let commit = &request.commit;
+    let traced = traced(
+        reading,
+        std::slice::from_ref(commit),
+        commit,
+        &request.target,
+    )?;
+    let copies = copy_sources(reading, &traced.events)?;
     let names = match request.names {
         Wanted::NoNames => None,
-        Wanted::OfEventsListed(listed) => Some(names_of_listed(reading, &events, listed)?),
+        Wanted::OfEventsListed(listed) => Some(names_of_listed(reading, &traced.events, listed)?),
     };
     Ok(Lineage {
-        commit: request.commit.clone(),
-        id,
-        address: address(&defs[at].path, &defs[at].def.name),
-        events,
-        times,
+        commit: commit.clone(),
+        id: traced.id,
+        address: traced.address,
+        events: traced.events,
+        times: traced.times,
         copies,
         names,
+    })
+}
+
+/// The definition a target names at a commit, its lineage's events there and the time of
+/// each of their commits: what `lineage`, `changes` and `origin` begin with.
+pub(crate) struct Traced {
+    /// The definition's address at the commit.
+    pub(crate) address: String,
+    pub(crate) id: LineageId,
+    /// Its events at the commit and its ancestors, oldest first.
+    pub(crate) events: Vec<Event>,
+    /// The author time of the commit of each event, in seconds since the epoch.
+    pub(crate) times: BTreeMap<Oid, i64>,
+    /// The history reachable from the commits indexed is shallow.
+    pub(crate) shallow: bool,
+}
+
+/// Indexes the history reachable from `tips` and says so, then finds the definition
+/// `target` names at `commit` (none or several fail, after the history is said), its
+/// events and the time of each of their commits.
+pub(crate) fn traced<R, S, N>(
+    reading: &mut Reading<'_, R, S, N>,
+    tips: &[CommitId],
+    commit: &CommitId,
+    target: &str,
+) -> Result<Traced, Error>
+where
+    R: Repository,
+    S: Store + LineageStore,
+    N: Notes,
+{
+    let summary = index_revs(reading, tips)?;
+    let (defs, lineages, at) = tracked(reading, commit, target)?;
+    let id = lineages[at];
+    let events = events_at(reading.view.repo, &*reading.store, id, commit)?;
+    let times = times(&*reading.store, &events)?;
+    Ok(Traced {
+        address: address(&defs[at].path, &defs[at].def.name),
+        id,
+        events,
+        times,
+        shallow: summary.shallow,
     })
 }
 

@@ -29,6 +29,8 @@ pub(crate) enum Error {
     UnknownLanguage,
     /// A definition read back from the store is past the last definition its file holds.
     DefinitionOutOfRange,
+    /// The lineage of the definition at `address` has no event recorded.
+    NoEventRecorded { address: String },
     /// The dependency half of `language` at `revision` (as written) is needed and cannot
     /// be had for `why` (boxed: it is large); the command would go without it as
     /// `without` says.

@@ -38,6 +38,7 @@ impl From<Error> for Failure {
             Error::DepsAtWorktree => Failure::error(DEPS_AT_WORKTREE),
             Error::UnknownLanguage => Failure::error(UNKNOWN_LANGUAGE),
             Error::DefinitionOutOfRange => Failure::error(DEFINITION_OUT_OF_RANGE),
+            Error::NoEventRecorded { address } => Failure::error(no_event_recorded(&address)),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -89,6 +90,11 @@ fn not_one(target: &str, found: &[String]) -> Failure {
 /// A path, as typed, that is not inside the working tree.
 fn path_outside(path: &str) -> String {
     format!("path is outside the repository: {path}")
+}
+
+/// A lineage with no event, by the definition's address.
+fn no_event_recorded(address: &str) -> String {
+    format!("no event is recorded for {address}")
 }
 
 #[cfg(test)]
@@ -165,6 +171,17 @@ mod tests {
             said(Error::DefinitionOutOfRange),
             ("leyline: definition is out of range".to_string(), 1)
         );
+    }
+
+    /// `history_questions::origin` built this before: `Failure::error` of its words, the
+    /// address made safe with them.
+    #[test]
+    fn a_lineage_with_no_event_says_so_with_code_1() {
+        let e = Error::NoEventRecorded {
+            address: "a.x:f\u{1b}".to_string(),
+        };
+        let expected = "leyline: no event is recorded for a.x:f\\u{1b}";
+        assert_eq!(said(e), (expected.to_string(), 1));
     }
 
     /// `deps::cannot_be_had` built this before: code 1, what and why, then what to do
