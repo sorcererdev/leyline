@@ -72,6 +72,7 @@ impl From<Error> for Failure {
             Error::PageNotWritten { what, path, why } => {
                 Failure::error(page_not_written(what, &path, &why))
             }
+            Error::NotInTheTable { address } => Failure::error(not_in_the_table(&address)),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -231,6 +232,11 @@ fn page_not_written(what: Unwritten, path: &Path, why: &std::io::Error) -> Strin
         Unwritten::Folder => format!("cannot create {path}: {why}"),
         Unwritten::File => format!("cannot write {path}: {why}"),
     }
+}
+
+/// A definition renamed that the table of names lacks, at its address as the graph has it.
+fn not_in_the_table(address: &str) -> String {
+    format!("the table of names has no definition {address}, a definition renamed")
 }
 
 /// A file of the working folder whose bytes the folder's reading did not keep.
@@ -625,6 +631,18 @@ mod tests {
             path: "a.x".to_string(),
         });
         let expected = "leyline: a.x: the parse does not give the definitions the store has for it";
+        assert_eq!(said(e), (expected.to_string(), 1));
+    }
+
+    /// `rename::lists::not_settled` built this before: `Failure::error` of the sentence,
+    /// the address made safe, code 1.
+    #[test]
+    fn a_definition_renamed_the_table_lacks_is_named_with_code_1() {
+        let e = Error::NotInTheTable {
+            address: "a.x:f\u{1b}".to_string(),
+        };
+        let expected = "leyline: the table of names has no definition a.x:f\\u{1b}, a definition \
+                        renamed";
         assert_eq!(said(e), (expected.to_string(), 1));
     }
 

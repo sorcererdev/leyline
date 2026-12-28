@@ -4,38 +4,75 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
+use sorcerer_leyline_deps::domain::graph::DefId;
 use sorcerer_leyline_deps::domain::lists::{target, users, without_ordinals};
+use sorcerer_leyline_deps::domain::places::Places;
 use sorcerer_leyline_deps::domain::positions::{Place, Positions, What};
+use sorcerer_leyline_deps::domain::tree::NotCovered;
+use sorcerer_leyline_history::domain::git::TreeFile;
+use sorcerer_leyline_history::domain::ignore::IgnoreSet;
 use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
+use sorcerer_leyline_history::error::Error as HistoryError;
+use sorcerer_leyline_lang::budget::Budget;
 use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_lang::domain::members::own_name;
-use sorcerer_leyline_lang::domain::parsed::ParsedFile;
+use sorcerer_leyline_lang::domain::parsed::{ParsedFile, parse_file};
+use sorcerer_leyline_lang::domain::registry::{Language, for_path};
 
-use crate::cli::failure::Failure;
-use crate::domain::questions::worktree::whole_words;
-use crate::domain::rename::edits::{EditKind, Left, Unedited};
-use crate::rename::lists::Sources;
+use crate::domain::questions::worktree::{whole_word, whole_words};
+use crate::domain::rename::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
+use crate::error::Error;
 
 /// The reason of an occurrence of the target in the index that is not an edit.
-pub(crate) const ANOTHER_TEXT: &str = "the index gives the target here, under another text";
+const ANOTHER_TEXT: &str = "the index gives the target here, under another text";
 /// The reason of an occurrence of the target in the index, spelled as the old name, that
 /// the engine's graph settles on another definition.
-pub(crate) const ANOTHER_DEFINITION: &str =
+const ANOTHER_DEFINITION: &str =
     "the index gives the target here; the engine reads another definition";
 /// The reason of a method of the files read whose own name is the old name of a method
 /// renamed, and that is not in its family: a call on a value that may be of either class
 /// is edited as the indexer attributes it, and the other class keeps the old name.
-pub(crate) const OUTSIDE_THE_FAMILY: &str = "a method of this name outside the family";
+const OUTSIDE_THE_FAMILY: &str = "a method of this name outside the family";
 /// The reason of a name of the working folder's uncommitted work.
-pub(crate) const NOT_COMMITTED: &str = "not committed";
+const NOT_COMMITTED: &str = "not committed";
 /// The reason of a file of the working folder that a syntax error keeps from being read.
-pub(crate) const NOT_PARSED: &str = "not committed, and not parsed for a syntax error";
+const NOT_PARSED: &str = "not committed, and not parsed for a syntax error";
 /// The reason of a file the engine does not read where the index has the target.
-pub(crate) const STUB: &str = "an occurrence of the target, in a file that is not read";
+const STUB: &str = "an occurrence of the target, in a file that is not read";
 /// The reason of a file of the language the engine's ignore set leaves out.
-pub(crate) const IGNORED: &str = "ignored";
+const IGNORED: &str = "ignored";
 /// The reason of a file of the language left out of the listing otherwise.
-pub(crate) const NOT_LISTED: &str = "a symbolic link, or a path that is not UTF-8";
+const NOT_LISTED: &str = "a symbolic link, or a path that is not UTF-8";
+/// How many bytes of a file are looked at for a NUL, which makes it no text.
+const TEXT_PROBE: usize = 8_000;
+
+/// What the lists are drawn from, as values: the rename, and what HEAD's index and table
+/// of names say.
+pub(crate) struct Renaming<'a> {
+    pub(crate) tree: &'a Tree<'a>,
+    /// The table of names of the target's language at HEAD.
+    pub(crate) places: &'a Places,
+    /// The target, or every member of its family: ids of the graph.
+    pub(crate) members: &'a [DefId],
+    /// The members of the target's family; empty when the target is no method.
+    pub(crate) family: &'a [DefId],
+    pub(crate) edits: &'a [Edit],
+    /// The places of the index's occurrences of a member that are not edits, by path.
+    pub(crate) unedited: &'a [Unedited],
+    pub(crate) old: &'a str,
+}
+
+impl Renaming<'_> {
+    /// The paths of the files the engine reads.
+    pub(crate) fn files_read(&self) -> BTreeSet<&str> {
+        self.tree
+            .deps
+            .files
+            .iter()
+            .map(|(p, _)| p.as_str())
+            .collect()
+    }
+}
 
 /// A place that writes the old name and that was not updated; in uncommitted work, one
 /// that writes the old name or the new one.
@@ -74,15 +111,199 @@ pub(crate) struct Lists {
     pub(crate) files_not_read: Vec<NotRead>,
 }
 
+impl Lists {
+    /// The three lists of these items, each sorted and each item once.
+    pub(crate) fn sorted(
+        mut not_settled: Vec<NotSettled>,
+        mut mentions: Vec<Mention>,
+        mut files_not_read: Vec<NotRead>,
+    ) -> Lists {
+        not_settled.sort_by(|a, b| {
+            (&a.path, a.line, &a.text, &a.definition, &a.reason).cmp(&(
+                &b.path,
+                b.line,
+                &b.text,
+                &b.definition,
+                &b.reason,
+            ))
+        });
+        not_settled.dedup();
+        mentions.sort();
+        mentions.dedup();
+        files_not_read.sort();
+        files_not_read.dedup();
+        Lists {
+            not_settled,
+            mentions,
+            files_not_read,
+        }
+    }
+}
+
+/// What a file of HEAD's tree asks of the lists, by its path and size alone.
+pub(crate) enum OtherFile {
+    /// The engine reads it, or it is a file of the language the engine left out: the
+    /// lists say it otherwise.
+    Left,
+    /// A file of a language over the size limit: not read, and not searched.
+    NotRead(NotRead),
+    /// Searched for mentions once its bytes are read; `over` the size limit.
+    Searched { over: bool },
+}
+
+/// What the file `path` of `size` bytes asks: [`OtherFile::Left`] when it is among
+/// `read`, the files the engine reads, or `unread`, those of the language it left out. A
+/// file of another language is text, so over the size limit it is not read; one that no
+/// language claims is probed for text first, whatever its size.
+pub(crate) fn other_file(
+    path: &str,
+    size: u64,
+    read: &BTreeSet<&str>,
+    unread: &BTreeSet<&str>,
+) -> OtherFile {
+    if read.contains(path) || unread.contains(path) {
+        return OtherFile::Left;
+    }
+    let over = size > MAX_FILE_BYTES;
+    if over && for_path(path).is_some() {
+        return OtherFile::NotRead(not_read_over_the_limit(path));
+    }
+    OtherFile::Searched { over }
+}
+
+/// What the `bytes` of the file `path` give, `over` the size limit: nothing when it is no
+/// text; the file as not read when it is over the limit; else each line with a whole
+/// word of `old` ([`hits`]).
+pub(crate) fn searched(
+    path: &str,
+    bytes: &[u8],
+    over: bool,
+    old: &str,
+) -> Result<Vec<Mention>, NotRead> {
+    if bytes[..bytes.len().min(TEXT_PROBE)].contains(&0) {
+        return Ok(Vec::new());
+    }
+    if over {
+        return Err(not_read_over_the_limit(path));
+    }
+    let lines = Lines::new(bytes);
+    Ok(hits(bytes, old)
+        .into_iter()
+        .map(|at| Mention {
+            path: path.to_string(),
+            line: lines.at(at),
+        })
+        .collect())
+}
+
+/// The file `path` as not read, over the size limit.
+fn not_read_over_the_limit(path: &str) -> NotRead {
+    NotRead {
+        path: path.to_string(),
+        reason: over_the_limit(),
+    }
+}
+
+/// Each file of the language the engine left out of `places`, with why: over the size
+/// limit, by its size among `files`, HEAD's files; ignored by `ignore`; or left out of
+/// the listing otherwise.
+pub(crate) fn not_listed(places: &Places, files: &[TreeFile], ignore: &IgnoreSet) -> Vec<NotRead> {
+    let unread: BTreeSet<&str> = places.unread.iter().map(String::as_str).collect();
+    let sizes: BTreeMap<&str, u64> = files
+        .iter()
+        .filter(|f| unread.contains(f.path.as_str()))
+        .map(|f| (f.path.as_str(), f.size))
+        .collect();
+    places
+        .unread
+        .iter()
+        .map(|path| {
+            let reason = match sizes.get(path.as_str()) {
+                Some(&size) if size > MAX_FILE_BYTES => over_the_limit(),
+                _ if ignore.is_ignored(path) => IGNORED.to_string(),
+                _ => NOT_LISTED.to_string(),
+            };
+            NotRead {
+                path: path.clone(),
+                reason,
+            }
+        })
+        .collect()
+}
+
+/// Each file of the language the indexer did not analyse, with its reason.
+pub(crate) fn not_analysed(not_covered: &[NotCovered]) -> Vec<NotRead> {
+    not_covered
+        .iter()
+        .map(|n| NotRead {
+            path: n.path.clone(),
+            reason: format!("the indexer did not analyse it: {}", n.why),
+        })
+        .collect()
+}
+
+/// Whether the file `path` is of `language`.
+pub(crate) fn of_the_language(language: &Language, path: &str) -> bool {
+    for_path(path).is_some_and(|l| l.name == language.name)
+}
+
+/// In the file `path` of the working folder's uncommitted work, changed or new, with
+/// `bytes`: each identifier leaf spelled as one of `words`, the old name and the new.
+/// The file over the file budget of `seconds` is the error.
+pub(crate) fn uncommitted_in(
+    language: &'static Language,
+    path: &str,
+    bytes: &[u8],
+    words: [&str; 2],
+    seconds: f64,
+) -> Result<Vec<NotSettled>, HistoryError> {
+    let over = || HistoryError::OverBudget {
+        path: path.to_string(),
+        seconds,
+    };
+    let parsed = parse_file(language, bytes, Budget::seconds(seconds)).map_err(|_| over())?;
+    let leaves = leaves_of(&parsed).map_err(|_| over())?;
+    let lines = Lines::new(bytes);
+    let mut out = Vec::new();
+    for (start, end) in leaves {
+        let text = &bytes[start..end];
+        if !words.iter().any(|w| w.as_bytes() == text) {
+            continue;
+        }
+        out.push(NotSettled {
+            path: path.to_string(),
+            line: Some(lines.at(start)),
+            definition: Some(holder(&parsed, path, start)),
+            text: String::from_utf8_lossy(text).into_owned(),
+            reason: NOT_COMMITTED.to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// The file `path` of the working folder, held or broken for a syntax error, with
+/// `bytes`, as one item with no line when it holds one of `words` as a whole word.
+pub(crate) fn unparsed_in(path: &str, bytes: &[u8], words: [&str; 2]) -> Option<NotSettled> {
+    let text = String::from_utf8_lossy(bytes);
+    let word = words.iter().find(|w| whole_word(&text, w))?;
+    Some(NotSettled {
+        path: path.to_string(),
+        line: None,
+        definition: None,
+        text: word.to_string(),
+        reason: NOT_PARSED.to_string(),
+    })
+}
+
 /// The reason of a file over the size limit.
-pub(crate) fn over_the_limit() -> String {
+fn over_the_limit() -> String {
     format!("over the size limit of {MAX_FILE_BYTES} bytes")
 }
 
 /// Where `bytes` holds `word` as a whole word ([`whole_words`]): each run of valid UTF-8
 /// is searched as it is, so each hit is the byte of the file at which it starts. A byte
 /// that is not UTF-8 continues no identifier.
-pub(crate) fn hits(bytes: &[u8], word: &str) -> Vec<usize> {
+fn hits(bytes: &[u8], word: &str) -> Vec<usize> {
     let mut out = Vec::new();
     let mut offset = 0;
     for chunk in bytes.utf8_chunks() {
@@ -94,10 +315,10 @@ pub(crate) fn hits(bytes: &[u8], word: &str) -> Vec<usize> {
 }
 
 /// The starts of the lines of a text, to give the line of a byte.
-pub(crate) struct Lines(Vec<usize>);
+struct Lines(Vec<usize>);
 
 impl Lines {
-    pub(crate) fn new(bytes: &[u8]) -> Lines {
+    fn new(bytes: &[u8]) -> Lines {
         let mut starts = vec![0];
         starts.extend(
             bytes
@@ -110,14 +331,14 @@ impl Lines {
     }
 
     /// The line, from 1, of the byte `at`.
-    pub(crate) fn at(&self, at: usize) -> u32 {
+    fn at(&self, at: usize) -> u32 {
         self.0.partition_point(|&start| start <= at) as u32
     }
 }
 
 /// The address, without ordinals, of the innermost definition of `file`, at `path`,
 /// whose nodes hold the byte `at`; the module's when no other does.
-pub(crate) fn holder(file: &ParsedFile, path: &str, at: usize) -> String {
+fn holder(file: &ParsedFile, path: &str, at: usize) -> String {
     let owner = file.owner_of(at).unwrap_or(0);
     without_ordinals(&address(path, &file.defs().defs[owner].name))
 }
@@ -126,7 +347,7 @@ pub(crate) fn holder(file: &ParsedFile, path: &str, at: usize) -> String {
 /// hold an edit, each with its reason; then each place of `from.unedited` not among them, under its own text. A
 /// member the table of names lacks is an internal fault: the list would leave out what
 /// it was not asked of.
-pub(crate) fn not_settled(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
+pub(crate) fn not_settled(from: &Renaming) -> Result<Vec<NotSettled>, Error> {
     let places = from.places;
     let mut seen: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut out = Vec::new();
@@ -134,9 +355,9 @@ pub(crate) fn not_settled(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
     for &member in from.members {
         let graph_address = &from.tree.deps.graph.defs[member as usize].address;
         let Some(id) = places.id(graph_address) else {
-            return Err(Failure::error(format!(
-                "the table of names has no definition {graph_address}, a definition renamed"
-            )));
+            return Err(Error::NotInTheTable {
+                address: graph_address.clone(),
+            });
         };
         for u in users(places, &target(places, id), &everywhere).remainder {
             let name = &places.names[u.name as usize];
@@ -195,7 +416,7 @@ pub(crate) fn not_settled(from: &Sources) -> Result<Vec<NotSettled>, Failure> {
 /// is the old name and that is not in the family, at the line of its name, the method
 /// itself as its holder. A call on a value that may be of its class or of a member's is
 /// edited as the indexer attributes it; this method keeps the old name.
-pub(crate) fn outside_the_family(from: &Sources) -> Vec<NotSettled> {
+pub(crate) fn outside_the_family(from: &Renaming) -> Vec<NotSettled> {
     if from.family.is_empty() {
         return Vec::new();
     }
@@ -231,7 +452,7 @@ pub(crate) fn outside_the_family(from: &Sources) -> Vec<NotSettled> {
 
 /// In each file of the language the engine reads, each line with a whole-word hit of
 /// the old name that is no identifier leaf and no export-list entry that is an edit.
-pub(crate) fn in_the_language(from: &Sources) -> Vec<Mention> {
+pub(crate) fn in_the_language(from: &Renaming) -> Vec<Mention> {
     let exported: BTreeSet<(&str, usize, usize)> = from
         .edits
         .iter()
@@ -258,7 +479,7 @@ pub(crate) fn in_the_language(from: &Sources) -> Vec<Mention> {
 
 /// Each file the engine does not read in which the index has an occurrence of a
 /// member, one item a file.
-pub(crate) fn stubs(from: &Sources, read: &BTreeSet<&str>) -> Vec<NotRead> {
+pub(crate) fn stubs(from: &Renaming, read: &BTreeSet<&str>) -> Vec<NotRead> {
     let mut own: BTreeSet<Place> = BTreeSet::new();
     for &d in from.members {
         let (file, index) = from.tree.at(d);

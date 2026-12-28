@@ -94,6 +94,9 @@ pub(crate) enum Error {
         path: PathBuf,
         why: std::io::Error,
     },
+    /// A definition renamed, at `address` as the graph has it, that the table of names
+    /// lacks: an internal fault, as the list of places not settled would leave it out.
+    NotInTheTable { address: String },
 }
 
 /// What could not be made of a page and its description.

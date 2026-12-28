@@ -31,6 +31,7 @@ use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
 use crate::domain::rename::bytes::{head_bytes, over_budget, within_the_limit};
 use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
 use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
+use crate::domain::rename::lists::Renaming;
 use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing_the_address};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
@@ -136,15 +137,17 @@ pub fn run(
     let lists = lists::lists(&Sources {
         env,
         commit: &commit,
-        tree: &tree,
-        places,
+        renaming: Renaming {
+            tree: &tree,
+            places,
+            members,
+            family: &renamed.family,
+            edits: &edits,
+            unedited: &renamed.unedited,
+            old: &renamed.old,
+        },
         not_covered: &positions.not_covered,
-        members,
-        family: &renamed.family,
-        edits: &edits,
-        unedited: &renamed.unedited,
         folder: &folder,
-        old: &renamed.old,
         new,
     })?;
     let mut answer = report::dry_run(
