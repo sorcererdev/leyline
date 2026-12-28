@@ -3,6 +3,7 @@
 //! `cli/failure.rs`; this type has neither.
 
 use sorcerer_leyline_deps::domain::unavailable::Unavailable;
+use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
 use sorcerer_leyline_store::error::StoreError;
 
@@ -31,6 +32,12 @@ pub(crate) enum Error {
     DefinitionOutOfRange,
     /// The lineage of the definition at `address` has no event recorded.
     NoEventRecorded { address: String },
+    /// The definitions of a commit could not be gathered for `dupes`, as `failed` says;
+    /// `budget_seconds` is the file budget a file over it ran over.
+    Gather {
+        failed: GatherError,
+        budget_seconds: f64,
+    },
     /// The dependency half of `language` at `revision` (as written) is needed and cannot
     /// be had for `why` (boxed: it is large); the command would go without it as
     /// `without` says.

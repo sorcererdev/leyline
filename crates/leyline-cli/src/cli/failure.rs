@@ -1,5 +1,8 @@
 //! What a command reports besides its output: the words and exit code of a failure.
 
+use sorcerer_leyline_dupes::error::GatherError;
+use sorcerer_leyline_history::error::Error as HistoryError;
+
 use crate::adapters::half_words::cannot_be_had_words;
 use crate::cli::render;
 use crate::error::Error;
@@ -39,6 +42,10 @@ impl From<Error> for Failure {
             Error::UnknownLanguage => Failure::error(UNKNOWN_LANGUAGE),
             Error::DefinitionOutOfRange => Failure::error(DEFINITION_OUT_OF_RANGE),
             Error::NoEventRecorded { address } => Failure::error(no_event_recorded(&address)),
+            Error::Gather {
+                failed,
+                budget_seconds,
+            } => not_gathered(failed, budget_seconds),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -97,10 +104,23 @@ fn no_event_recorded(address: &str) -> String {
     format!("no event is recorded for {address}")
 }
 
+/// Why the definitions could not be gathered, after `leyline: `: the history's text, a
+/// file over its budget as the index says it (with the budget's seconds), or a parse that
+/// does not give what the store has.
+fn not_gathered(failed: GatherError, budget_seconds: f64) -> Failure {
+    match failed {
+        GatherError::History(e) => Failure::error(e),
+        GatherError::OverBudget { path } => Failure::error(HistoryError::OverBudget {
+            path,
+            seconds: budget_seconds,
+        }),
+        failed @ GatherError::Differs { .. } => Failure::error(failed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sorcerer_leyline_deps::domain::unavailable::Unavailable;
-    use sorcerer_leyline_history::error::Error as HistoryError;
     use sorcerer_leyline_store::error::StoreError;
 
     use super::*;
@@ -236,5 +256,31 @@ mod tests {
         let e = StoreError::Foreign("s.db".to_string());
         let expected = "leyline: s.db is a database but not a Leyline store; refusing to touch it";
         assert_eq!(said(e.into()), (expected.to_string(), 1));
+    }
+
+    /// `dupes::gather_failure` built these before: a file over its budget in the words
+    /// of the index with the budget's seconds, the history's text, and the gather's own
+    /// text, each after `leyline: `, made safe, with code 1.
+    #[test]
+    fn definitions_that_cannot_be_gathered_say_why_with_code_1() {
+        let gather = |failed: GatherError| Error::Gather {
+            failed,
+            budget_seconds: 2.5,
+        };
+        let e = gather(GatherError::OverBudget {
+            path: "src/x\u{1b}.py".to_string(),
+        });
+        let expected = "leyline: src/x\\u{1b}.py took longer than 2.5 s to analyse; add it to \
+                        .leyline/ignore, or raise --file-budget";
+        assert_eq!(said(e), (expected.to_string(), 1));
+        let e = gather(GatherError::History(HistoryError::UnknownRevision(
+            "nope".to_string(),
+        )));
+        assert_eq!(said(e), ("leyline: unknown revision: nope".to_string(), 1));
+        let e = gather(GatherError::Differs {
+            path: "a.x".to_string(),
+        });
+        let expected = "leyline: a.x: the parse does not give the definitions the store has for it";
+        assert_eq!(said(e), (expected.to_string(), 1));
     }
 }
