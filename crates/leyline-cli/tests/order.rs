@@ -3156,3 +3156,258 @@ fn rename_says_the_indexer_then_the_checks_and_makes_no_store() {
     );
     assert!(!h.store().exists());
 }
+
+// `city --watch`: every way it can end before it serves that a test can reach, then
+// what it says and makes while it serves. Outside a repository it fails as `city` does
+// (`tests/live.rs`); a token that cannot be made and an interrupt that cannot be caught
+// cannot be reached from here.
+
+/// The most a run of `city --watch` that is expected to end at once may take.
+const ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `leyline -C <repo> --store <dir>/s.db <args>` as [`ask`] runs it, but failing when it
+/// has not ended within [`ENDS_WITHIN`]: for a `city --watch` that is expected to end
+/// before it serves.
+fn ask_ending(r: &TestRepo, args: &[&str], code: i32) -> (Out, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = tempfile::tempdir().unwrap();
+    let out = assert_cmd::Command::cargo_bin("leyline")
+        .unwrap()
+        .env("LEYLINE_HOME", home.path())
+        .env_remove("LEYLINE_SCIP_PYTHON")
+        .env_remove("LEYLINE_NODE")
+        .env("PATH", path.path())
+        .timeout(ENDS_WITHIN)
+        .arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(dir.path().join("s.db"))
+        .args(args)
+        .assert()
+        .code(code)
+        .get_output()
+        .clone();
+    let out = Out {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    };
+    let files = beside(dir.path());
+    (out, files)
+}
+
+/// What clap says under an error in the arguments of `city`, its usage line `usage`.
+fn refused_by_clap(error: &str, usage: &str) -> String {
+    format!(
+        "error: {error}\n\nUsage: leyline city {usage}\n\nFor more information, try '--help'.\n"
+    )
+}
+
+/// The arguments `--watch` cannot be given with, and `--port` without it: refused by
+/// clap with exit 2, before the repository is looked for, the address printed or the
+/// store made.
+#[test]
+fn city_watch_refuses_its_arguments_before_anything_is_looked_at() {
+    let watch_usage = "--watch [<PATH>] [A] [B] [PATH]";
+    let cases: [(&[&str], String); 6] = [
+        (
+            &["city", "--watch", "--json"],
+            refused_by_clap(
+                "the argument '--watch [<PATH>]' cannot be used with '--json'",
+                watch_usage,
+            ),
+        ),
+        (
+            &["city", "--watch", "--out", "d"],
+            refused_by_clap(
+                "the argument '--watch [<PATH>]' cannot be used with '--out <DIR>'",
+                watch_usage,
+            ),
+        ),
+        (
+            &["city", "HEAD", "HEAD", "--watch"],
+            refused_by_clap(
+                "the argument '[A]' cannot be used with '--watch [<PATH>]'",
+                "<A> <B> [PATH]",
+            ),
+        ),
+        (
+            &["city", "--watch", "a", "b"],
+            refused_by_clap(
+                "the argument '--watch [<PATH>]' cannot be used with '[A]'",
+                watch_usage,
+            ),
+        ),
+        (
+            &["city", "--port", "1"],
+            refused_by_clap(
+                "the following required arguments were not provided:\n  --watch [<PATH>]",
+                "--watch [<PATH>] --port <PORT> [A] [B] [PATH]",
+            ),
+        ),
+        (
+            &["city", "--watch", "src", "--no-code", "--code-limit", "5"],
+            refused_by_clap(
+                "the argument '--no-code' cannot be used with '--code-limit <BYTES>'",
+                "--watch [<PATH>] --no-code [A] [B] [PATH]",
+            ),
+        ),
+    ];
+    for (args, stderr) in cases {
+        let got = ask_ending(&repo(), args, 2);
+        pinned(&got, &stderr, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    assert!(!repo().path().join("d").exists());
+}
+
+/// An ignore file that cannot be read, named or in the tree, ends `city --watch` first:
+/// before the folder is watched, the port listened on or the address printed, and before
+/// the store is made.
+#[test]
+fn city_watch_fails_on_the_ignore_file_before_the_address_and_the_store() {
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    let got = ask_ending(&repo(), &["--ignore-file", file, "city", "--watch"], 1);
+    pinned(
+        &got,
+        &format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n"),
+        &[],
+    );
+    assert_eq!(got.0.stdout, "");
+
+    let r = repo();
+    std::fs::create_dir_all(r.path().join(".leyline/ignore")).unwrap();
+    let root = r.git(&["rev-parse", "--show-toplevel"]);
+    let got = ask_ending(&r, &["city", "--watch"], 1);
+    pinned(
+        &got,
+        &format!(
+            "leyline: cannot read the ignore file {}: it is not a regular file\n",
+            Path::new(root.trim())
+                .join(".leyline")
+                .join("ignore")
+                .display()
+        ),
+        &[],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// A port that cannot be listened on ends `city --watch` before the address is printed,
+/// and no store is made. The system's words are read by listening on it here too.
+#[test]
+fn city_watch_on_a_port_in_use_fails_before_the_address_and_the_store() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    let why = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap_err();
+    let port = port.to_string();
+    let got = ask_ending(&repo(), &["city", "--watch", "--port", &port], 1);
+    pinned(
+        &got,
+        &format!("leyline: cannot listen on 127.0.0.1:{port}: {why}\n"),
+        &[],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// A stdout that cannot take the address (a pipe whose reader is gone) ends
+/// `city --watch` with exit 1 after it listened: nothing is served, no store is made,
+/// and the process ends. The system's words are read by writing into such a pipe here.
+#[test]
+fn city_watch_whose_address_cannot_be_written_fails_and_ends() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let why = writer.write_all(b"x").unwrap_err();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let r = repo();
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+        .env("LEYLINE_HOME", home.path())
+        .env_remove("LEYLINE_SCIP_PYTHON")
+        .env_remove("LEYLINE_NODE")
+        .env("PATH", path.path())
+        .arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(dir.path().join("s.db"))
+        .args(["city", "--watch"])
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stderr.take().unwrap();
+    let stderr = std::thread::spawn(move || {
+        let mut text = String::new();
+        pipe.read_to_string(&mut text).unwrap();
+        text
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > ENDS_WITHIN {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("city --watch did not end within 30 s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        stderr.join().unwrap(),
+        format!("leyline: cannot write output: {why}\n")
+    );
+    assert_eq!(beside(dir.path()), Vec::<String>::new());
+}
+
+/// A store that is not a database does not end `city --watch`: the address is printed,
+/// each answer fails, said on stderr and in the state, and the store is left as it was.
+/// The interrupt ends it with exit 0 and nothing more said.
+#[test]
+fn city_watch_with_a_store_that_is_not_a_database_serves_and_says_why_its_answer_fails() {
+    let r = repo();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    std::fs::write(&store, "not a database\n").unwrap();
+    let w = common::watch_with(r.path(), &store, &[], &[]);
+    let state = w.until("a failure", |s| s["state"] == "failed");
+    let why = "leyline: store database error: file is not a database";
+    assert_eq!(state["error"], why);
+    assert_eq!(w.interrupt(), (0, format!("{why}\n")));
+    assert_eq!(beside(dir.path()), ["s.db"]);
+    assert_eq!(std::fs::read_to_string(&store).unwrap(), "not a database\n");
+}
+
+/// Served and interrupted, `city --watch` says nothing on stderr and ends with exit 0;
+/// it makes the store, and with `--deps` the dependency file too once the reach is had
+/// or failed (no indexer is found here).
+#[test]
+fn city_watch_makes_the_store_and_with_deps_the_dependency_file() {
+    let r = repo();
+    for (args, files) in [
+        (&[][..], &["s.db"][..]),
+        (&["--deps"][..], &["s.db", "s.deps.db"][..]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let w = common::watch_with(r.path(), &dir.path().join("s.db"), args, &[]);
+        let state = w.settled(0);
+        if args.is_empty() {
+            assert!(state["reach"].is_null(), "{state}");
+        } else {
+            assert_eq!(state["reach"], "failed", "{state}");
+        }
+        assert_eq!(w.interrupt(), (0, String::new()), "{args:?}");
+        assert_eq!(beside(dir.path()), files, "{args:?}");
+    }
+}
