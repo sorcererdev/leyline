@@ -13,6 +13,7 @@ use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
 use crate::adapters::env::{Env, GlobalOptions};
+use crate::ports::asking::Asking;
 use crate::ports::deps_file::DepsFile;
 use crate::ports::indexers::Indexers;
 use crate::ports::notes::{IndexerRun, Notes};
@@ -232,5 +233,45 @@ impl<'h> Workplace for PretendWorkplace<'h> {
 
     fn keep_errors(&self, _tree: &Oid, _tail: &[u8]) {
         self.heard.hear("keep_errors".to_string());
+    }
+}
+
+/// The three stand-in ports of the dependency half, kept together for a use case that is
+/// lent them for one call: [`HeardDepsFile`], [`PretendWorkplace`] and [`HeardIndexers`],
+/// each saying its calls to the same notes.
+pub(crate) struct HeardHalf<'h> {
+    pub(crate) deps: HeardDepsFile<'h>,
+    pub(crate) workplace: PretendWorkplace<'h>,
+    pub(crate) indexers: HeardIndexers<'h>,
+}
+
+impl<'h> HeardHalf<'h> {
+    /// A dependency file not yet made, and a workplace whose run gives `index` and whose
+    /// export would hold `exported`, saying their calls to `heard`.
+    pub(crate) fn new(
+        heard: &'h Heard,
+        index: Result<Vec<u8>, Unavailable>,
+        exported: &[&str],
+    ) -> HeardHalf<'h> {
+        HeardHalf {
+            deps: HeardDepsFile::new(heard),
+            workplace: PretendWorkplace {
+                heard,
+                index,
+                exported: exported.iter().map(|path| path.to_string()).collect(),
+            },
+            indexers: HeardIndexers(heard),
+        }
+    }
+
+    /// What a use case asks the half through, lent for one call.
+    pub(crate) fn asking(
+        &mut self,
+    ) -> Asking<'_, HeardDepsFile<'h>, PretendWorkplace<'h>, HeardIndexers<'h>> {
+        Asking {
+            deps: &mut self.deps,
+            workplace: &self.workplace,
+            indexers: &self.indexers,
+        }
     }
 }

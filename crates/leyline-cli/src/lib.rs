@@ -21,4 +21,3 @@ mod live;
 mod question;
 mod rename;
 mod setup;
-mod show;

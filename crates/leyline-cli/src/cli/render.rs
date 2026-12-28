@@ -7,6 +7,7 @@ use sorcerer_leyline_lang::address;
 
 pub(crate) use crate::domain::clean::clean;
 use crate::domain::folder_keys::FolderKeys;
+use crate::domain::reports::show::ShowRefs;
 
 #[derive(Serialize)]
 pub(crate) struct DefJson {
@@ -93,27 +94,6 @@ pub(crate) struct ShowJson {
     /// Only in an answer about the working folder: after every other key.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub(crate) folder: Option<FolderKeys>,
-}
-
-/// What `show` says of a definition when the dependency half is there.
-pub(crate) struct ShowRefs {
-    /// 64 hex digits.
-    pub(crate) meaning: String,
-    /// The addresses of the definitions it refers to, in byte order.
-    pub(crate) uses: Vec<String>,
-    /// The outside symbols it refers to, in byte order.
-    pub(crate) uses_outside: Vec<String>,
-    /// The addresses of the definitions that refer to it, in byte order.
-    pub(crate) used_by: Vec<String>,
-    pub(crate) names: u32,
-    pub(crate) unresolved: u32,
-    /// Of `unresolved`, how many the index said were definitions of another name.
-    pub(crate) distrusted: u32,
-    /// Of `names`, how many the engine resolved itself where the index was wrong.
-    pub(crate) recovered: u32,
-    /// Whether the indexer was shown the definition's file: when not, `uses` and
-    /// `used_by` are what was found, and may be missing some.
-    pub(crate) covered: bool,
 }
 
 #[derive(Serialize)]

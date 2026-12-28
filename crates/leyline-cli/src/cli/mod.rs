@@ -7,5 +7,6 @@ pub(crate) mod failure;
 pub(crate) mod format;
 pub(crate) mod render;
 pub(crate) mod run;
+pub(crate) mod show;
 
 pub use run::main;

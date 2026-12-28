@@ -36,6 +36,8 @@ impl From<Error> for Failure {
             Error::PathOutside { path } => Failure::error(path_outside(&path)),
             Error::WorktreeRefused => Failure::error(WORKTREE_REFUSED),
             Error::DepsAtWorktree => Failure::error(DEPS_AT_WORKTREE),
+            Error::UnknownLanguage => Failure::error(UNKNOWN_LANGUAGE),
+            Error::DefinitionOutOfRange => Failure::error(DEFINITION_OUT_OF_RANGE),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -55,6 +57,12 @@ const WORKTREE_REFUSED: &str =
 
 /// The dependency half asked of the folder.
 const DEPS_AT_WORKTREE: &str = "--deps cannot be asked of WORKTREE";
+
+/// A definition of a language that is not registered.
+const UNKNOWN_LANGUAGE: &str = "unknown language";
+
+/// A definition past the last one its file holds.
+const DEFINITION_OUT_OF_RANGE: &str = "definition is out of range";
 
 /// Exit code 2 with the candidates, without `leyline: `: `no definition matches x`, or
 /// `x matches 2 definitions:` and then each address on a line of its own, indented by
@@ -144,6 +152,19 @@ mod tests {
     fn the_dependency_half_of_worktree_is_refused_with_code_1() {
         let expected = "leyline: --deps cannot be asked of WORKTREE";
         assert_eq!(said(Error::DepsAtWorktree), (expected.to_string(), 1));
+    }
+
+    /// `show::run` built these two before: `Failure::error` of its words.
+    #[test]
+    fn a_definition_that_cannot_be_read_back_says_why_with_code_1() {
+        assert_eq!(
+            said(Error::UnknownLanguage),
+            ("leyline: unknown language".to_string(), 1)
+        );
+        assert_eq!(
+            said(Error::DefinitionOutOfRange),
+            ("leyline: definition is out of range".to_string(), 1)
+        );
     }
 
     /// `deps::cannot_be_had` built this before: code 1, what and why, then what to do

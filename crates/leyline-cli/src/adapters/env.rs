@@ -1,17 +1,15 @@
 //! Where a command runs and what it reads with: the repository, the indexing options,
-//! the store's path, and the commit's definitions indexed.
+//! the store's path, and the dependency file and the indexer's workplace beside it.
 
-use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use sorcerer_leyline_deps::{ScratchWorkplace, Unavailable};
 use sorcerer_leyline_history::HistorySummary;
 use sorcerer_leyline_history::{
-    CommitId, DefAt, Error as HistoryError, Folder, IgnoreSet, IndexSummary, Options, Repo,
-    defs_at, index_folder_step, index_tree, lineages_at,
+    CommitId, Error as HistoryError, Folder, IgnoreSet, IndexSummary, Options, Repo,
 };
-use sorcerer_leyline_store::{LineageId, Oid, SqliteDepsStore, SqliteStore};
+use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
 
 use crate::adapters::found_indexers::FoundIndexers;
 use crate::adapters::sqlite_deps_file::SqliteDepsFile;
@@ -405,55 +403,4 @@ fn deps_dir_of(store_path: &Path) -> PathBuf {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
     }
-}
-
-/// A repository with its commit's definitions, indexed.
-pub(crate) struct Indexed {
-    pub(crate) env: Env,
-    pub(crate) commit: CommitId,
-    pub(crate) defs: Vec<DefAt>,
-    /// Each definition's lineage by (path, index in its file); `None` when the history
-    /// was not looked for, or has not been indexed.
-    pub(crate) lineages: Option<BTreeMap<(String, u32), LineageId>>,
-}
-
-/// The commit's definitions, indexed. With `with_lineages`, also their lineages when the
-/// history has been indexed (`leyline index`, `leyline lineage`); this never indexes
-/// history itself.
-pub(crate) fn load(
-    global: &GlobalOptions,
-    rev: &str,
-    with_lineages: bool,
-) -> Result<Indexed, Error> {
-    let mut env = Env::new(global)?;
-    let commit = env.resolve(rev)?;
-    let mut store = env.open_store()?;
-    let summary = index_tree(&env.repo, &mut store, &commit, &env.options)?;
-    env.notes.tree_indexed(&summary);
-    let defs = defs_at(&env.repo, &store, &commit, &env.options)?;
-    // The folder's step alone, and only when HEAD's record is stored under the options in
-    // force: `show` never indexes history, at a commit or at the folder.
-    if with_lineages {
-        index_folder_step(&env.repo, &mut store, &env.options)?;
-    }
-    let lineages = if with_lineages {
-        match lineages_at(&env.repo, &store, &commit, &env.options) {
-            Ok(tracked) => Some(
-                tracked
-                    .into_iter()
-                    .map(|t| ((t.def.path, t.def.index), t.lineage))
-                    .collect(),
-            ),
-            Err(HistoryError::HistoryNotIndexed(_)) => None,
-            Err(e) => return Err(e.into()),
-        }
-    } else {
-        None
-    };
-    Ok(Indexed {
-        env,
-        commit,
-        defs,
-        lineages,
-    })
 }

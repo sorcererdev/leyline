@@ -7,16 +7,15 @@ use std::process::ExitCode;
 use clap::Parser;
 use sorcerer_leyline_history::Repo;
 
-use crate::adapters::env::{Env, GlobalOptions, load, start_dir, store_path};
+use crate::adapters::env::{Env, GlobalOptions, start_dir, store_path};
 use crate::cli::args::{Cli, Command};
-use crate::cli::defs;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
+use crate::cli::{defs, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
 use crate::{
     city, diff, doctor, dupes, history_questions, index, lineage, live, question, rename, setup,
-    show,
 };
 
 /// The command's output and its exit status.
@@ -123,7 +122,7 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: false,
             };
-            show::run(load(global, at, true)?, target, at, *json, &deps)
+            show::run(global, target, at, &deps, Format::from_json_flag(*json))
         }
         Command::Index {
             revs,
