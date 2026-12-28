@@ -9,11 +9,12 @@ use sorcerer_leyline_history::params::DUPES_MIN_SIZE;
 use sorcerer_leyline_lang::for_path;
 
 use crate::adapters::env::Env;
+use crate::adapters::typed_path::repo_path;
 use crate::cli::failure::Failure;
 use crate::cli::render::{
     DupeDefJson, DupeExactJson, DupeFamilyJson, DupeSectionJson, DupesJson, clean, json,
 };
-use crate::defs::{repo_path, within};
+use crate::domain::paths::within;
 use crate::index::index_revs;
 use crate::ports::notes::Notes;
 

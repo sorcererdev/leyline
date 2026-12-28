@@ -2,3 +2,4 @@
 
 pub(crate) mod clean;
 pub(crate) mod folder_keys;
+pub(crate) mod paths;

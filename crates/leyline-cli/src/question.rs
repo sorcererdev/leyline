@@ -16,17 +16,18 @@ use sorcerer_leyline_history::{CommitId, defs_at, index_tree, language_files};
 use sorcerer_leyline_lang::{address, by_name, for_path};
 
 use crate::adapters::env::Env;
+use crate::adapters::typed_path::repo_path;
 use crate::answer::{
     Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
 };
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
-use crate::defs::{repo_path, within};
 use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, files_not_covered, language_places, languages_at,
     needed,
 };
 use crate::domain::folder_keys::WORKTREE;
+use crate::domain::paths::within;
 use crate::show::{by_address_or_name, not_one};
 use folder::{View, Worktree, aliases, find_in_folder, leave_out_removed};
 pub(crate) use folder::{whole_word, whole_words};

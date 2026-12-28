@@ -3,4 +3,5 @@
 
 pub(crate) mod env;
 pub(crate) mod stderr_notes;
+pub(crate) mod typed_path;
 pub(crate) mod watch_notes;
