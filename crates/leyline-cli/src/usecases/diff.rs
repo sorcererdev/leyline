@@ -21,7 +21,7 @@ use sorcerer_leyline_store::ports::store::Store;
 
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::reports::deps_half::skipped;
-use crate::domain::reports::diff::{Diffed, Ends, Half, NotAsked};
+use crate::domain::reports::diff::{Diffed, Ends, Half, NotAsked, TO_MATCH};
 use crate::domain::revision::Revision;
 use crate::error::Error;
 use crate::ports::asking::Asking;
@@ -251,10 +251,6 @@ where
         })
         .collect()
 }
-
-/// The why of a file a `diff` leaves out of one end because it is not covered at the
-/// other (indexer-failures design, 6.5).
-const TO_MATCH: &str = "left out to match the other revision";
 
 /// How many times `diff` asks an end again to leave out the files of [`uneven`].
 const ASKED_AGAIN: usize = 2;

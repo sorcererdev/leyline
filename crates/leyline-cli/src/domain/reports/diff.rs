@@ -18,6 +18,10 @@ pub(crate) const NO_FILE_AT_HEAD: &str = "no file of the language at HEAD";
 /// working folder, when `--no-deps` was not given: the reason of each entry `skipped`.
 pub(crate) const ONLY_FROM_HEAD: &str = "looked for in the working folder only from HEAD";
 
+/// The why of a file a `diff` leaves out of one end because it is not covered at the
+/// other (indexer-failures design, 6.5).
+pub(crate) const TO_MATCH: &str = "left out to match the other revision";
+
 /// What a diff found.
 pub(crate) struct Diffed {
     pub(crate) from: CommitId,

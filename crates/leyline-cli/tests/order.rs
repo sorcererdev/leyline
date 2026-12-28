@@ -1957,6 +1957,101 @@ fn diff_whose_ends_cannot_be_brought_even_fails_after_the_last_ask() {
     assert_eq!(h.fake_runs(), 4);
 }
 
+/// Two commits as [`two_with_the_stand_in`] makes them, with `x.py`, `y.py`, `z.py` and
+/// `w.py` beside, none of them in the index.
+fn two_with_four_more(fails: [&[&str]; 2], then: [&str; 2]) -> History {
+    let python = sorcerer_leyline_lang::by_name("python").expect("python is registered");
+    let mut h = History::new();
+    let more = ["x.py", "y.py", "z.py", "w.py"];
+    for (i, (key, f)) in [("one", F), ("two", F_EDITED)].into_iter().enumerate() {
+        let files = [("a.py", F), ("b.py", B_CALLS)];
+        h.write("a.py", f);
+        h.write("b.py", B_CALLS);
+        h.write("bad.py", BAD);
+        for (n, path) in more.iter().enumerate() {
+            h.write(path, format!("def m{n}():\n    return {n}\n"));
+        }
+        let list: String = fails[i].iter().map(|f| format!("{f}\n")).collect();
+        h.write(".fake-fails.pyi", list);
+        h.write(".fake-then.pyi", then[i]);
+        let index = FakeIndex::new(python, &files)
+            .refer(At("b.py", "f", 2), "a.py:f")
+            .module(At("b.py", "bad", 2), "bad")
+            .scip();
+        h.fake(key, index);
+        h.commit(key);
+    }
+    h
+}
+
+/// When each end, asked again to leave out what the other does not cover, leaves out one
+/// file more, the ends are asked in turn until neither can be asked again (twice each),
+/// and `diff` ends after the last ask's lines, naming both revisions and the files, with
+/// no reason of an ask.
+#[test]
+fn diff_whose_ends_cannot_be_asked_again_fails_after_the_last_ask() {
+    let h = two_with_four_more(
+        [&[], &["bad.py"]],
+        ["bad.py x.py\ny.py z.py\n", "x.py y.py\nz.py w.py\n"],
+    );
+    let mut then = sorcerer_leyline_testkit::StandIn::new(h.tools(), "then-indexer");
+    then.version("fake 1.0");
+    let then = then
+        .log(&h.tools().join("runs.log"))
+        .fail_then(Path::new(".fake-then.pyi"))
+        .fail_if_listed(
+            Path::new(".fake-fails.pyi"),
+            sorcerer_leyline_testkit::PICKY_WHY,
+        )
+        .copy_index(h.tools())
+        .write();
+    let out = h.run_with(&then, &["diff", "HEAD~1"], 1);
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 15 events\n";
+    let running = |rev: &str| format!("running scip-python on {}…\n", short_of(&h, rev));
+    let could_not = |file: &str| {
+        format!("scip-python could not analyse {file}; running it again without that file…\n")
+    };
+    let again = |rev: &str, file: &str, other: &str| {
+        format!(
+            "running scip-python on {} again without {file}, which is not covered at {other}…\n",
+            short_of(&h, rev)
+        )
+    };
+    let expected = [
+        history.to_string(),
+        running("HEAD~1"),
+        running("HEAD"),
+        could_not("bad.py"),
+        again("HEAD~1", "bad.py", "HEAD"),
+        could_not("x.py"),
+        again("HEAD", "x.py", "HEAD~1"),
+        could_not("y.py"),
+        could_not("bad.py"),
+        again("HEAD~1", "y.py", "HEAD"),
+        could_not("x.py"),
+        could_not("z.py"),
+        again("HEAD", "z.py", "HEAD~1"),
+        could_not("y.py"),
+        could_not("w.py"),
+        could_not("bad.py"),
+        "leyline: the dependency half cannot be had for python at HEAD~1 and HEAD: the two \
+         revisions cannot be brought to leave out the same files (bad.py, w.py, x.py, y.py, \
+         z.py).\nAdd them to .leyline/ignore, or pass --no-deps to compare without it.\n"
+            .to_string(),
+    ]
+    .concat();
+    assert_eq!(out.stderr, expected);
+    assert_eq!(out.stdout, "");
+    let errors = |rev: &str| format!("errors-{}.txt", tree_of(&h, rev));
+    let files = with_the_locks(
+        &h,
+        &["HEAD~1", "HEAD"],
+        &[&errors("HEAD~1"), &errors("HEAD"), "s.db", "s.deps.db"],
+    );
+    assert_eq!(beside_store(&h), files);
+    assert_eq!(h.fake_runs(), 15);
+}
+
 /// `city`, which asks what `changed` and `diff` ask: with `--deps` it resolves both
 /// revisions first (at `WORKTREE` the folder is said before a PATH outside the repository
 /// fails), then `changed`'s steps, then the half as `diff` asks it, a half that cannot be
