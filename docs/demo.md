@@ -1,9 +1,10 @@
 # Leyline demo script: five beats on httpx
 
 About nine minutes. It is written so that someone who has never run it can give it, to
-someone who does not program. Every command and number below was run on 17 December 2026
-on a fresh clone of `encode/httpx` at tag `0.28.1`, with a release build that shows code
-on the page. That build is in `main`.
+someone who does not program. Every command below was run on 17 December 2026 on a fresh
+clone of `encode/httpx` at tag `0.28.1`. The numbers were taken again on 28 December 2026
+with the build in `main`, which also reads Markdown, TOML and JSON files; the clicks
+were not gone through again on that day.
 
 The one idea to land: **leyline knows a codebase piece by piece, so it can say what a
 change really did, what it could affect, and make a change itself.**
@@ -53,7 +54,7 @@ Do all of this once, on the machine you will present from. It removes every wait
    ```
 
 5. Warm the store. The first run reads 1,499 commits and indexes two releases, about
-   30 seconds. After it, everything in this script takes about a second.
+   40 seconds. After it, everything in this script takes about a second.
 
    ```bash
    leyline city 0.27.0 0.28.1 --deps --out ../demo-pages/release
@@ -90,12 +91,13 @@ appear, then press `fit` again.
 
 **Show:** the same page. It is already the change from `0.27.0` to `0.28.1`.
 
-**Say, reading the sentences at the top right:** "267 pieces of code differ, in 45 of 61
-files. 54 were added, 42 removed, 146 changed. 14 were only moved or renamed. 10 only
+**Say, reading the sentences at the top right:** "327 pieces of code differ, in 62 of 93
+files. 69 were added, 54 removed, 176 changed. 17 were only moved or renamed. 10 only
 had names updated."
 
 **Point at:** orange is changed, blue is added, crossed boxes are removed, yellow is
-code that did not change but uses something that did: 583 of them.
+code that did not change but uses something that did: 583 of them. Hatched grey boxes
+are documents and settings files, where the tool cannot yet say what uses them.
 
 **Say:** "This is a release in one picture. Where the work went, and how far it
 spreads."
@@ -225,7 +227,7 @@ rename."
 | What you see | What to do |
 |---|---|
 | `leyline: command not found` | Step 1 was not done in this terminal window. Run its line again from the leyline repository |
-| A command sits for 30 seconds or more | The store was not warmed. Talk through beat 1 on the open page while it runs |
+| A command sits for 40 seconds or more | The store was not warmed. Talk through beat 1 on the open page while it runs |
 | `scip-python is not installed` | Drop `--deps` for that command. The map still draws; nothing is yellow and no users are listed |
 | `rename` refuses | The file has uncommitted changes. Run the `git checkout` line first |
 | The page looks empty after a click | Press `fit` |
@@ -240,8 +242,8 @@ rename."
   decorator that first line is the decorator, so do not open a large class to read it.
 - "What it reaches" is every user at any distance. It is not a list of things that will
   break.
-- Who-uses-what is Python only today. Change, moves and history also work for Rust and
-  Haskell.
+- Who-uses-what is Python only today. Change, moves and history also work for Rust,
+  Haskell, TypeScript and JavaScript, and for the parts of TOML, JSON and Markdown files.
 - The rename updates what the index is sure of and lists the rest. On httpx's own
   history a few renames passed its checks and still failed the tests, each time with a
   list that was not empty.
