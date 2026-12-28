@@ -3328,8 +3328,11 @@ fn ask_ending(r: &TestRepo, args: &[&str], code: i32) -> (Out, Vec<String>) {
 
 /// What clap says under an error in the arguments of `city`, its usage line `usage`.
 fn refused_by_clap(error: &str, usage: &str) -> String {
+    // clap names the program by its file's name, with the system's extension for one.
+    let program = format!("leyline{}", std::env::consts::EXE_SUFFIX);
     format!(
-        "error: {error}\n\nUsage: leyline city {usage}\n\nFor more information, try '--help'.\n"
+        "error: {error}\n\nUsage: {program} city {usage}\n\nFor more information, try \
+         '--help'.\n"
     )
 }
 
@@ -3410,16 +3413,14 @@ fn city_watch_fails_on_the_ignore_file_before_the_address_and_the_store() {
 
     let r = repo();
     std::fs::create_dir_all(r.path().join(".leyline/ignore")).unwrap();
-    let root = r.git(&["rev-parse", "--show-toplevel"]);
+    // The ignore file as the program names it: under the canonical root.
+    let root = sorcerer_leyline_platform::paths::canonical(r.path()).unwrap();
     let got = ask_ending(&r, &["city", "--watch"], 1);
     pinned(
         &got,
         &format!(
             "leyline: cannot read the ignore file {}: it is not a regular file\n",
-            Path::new(root.trim())
-                .join(".leyline")
-                .join("ignore")
-                .display()
+            root.join(".leyline").join("ignore").display()
         ),
         &[],
     );
