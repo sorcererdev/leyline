@@ -7,7 +7,6 @@
 
 mod lists;
 mod report;
-mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -24,6 +23,7 @@ use sorcerer_leyline_lang::{
 
 use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
+use crate::adapters::rename_write as write;
 use crate::cli::failure::{Failure, checks_failed};
 use crate::cli::render::json;
 use crate::domain::deps_request::{DepsArgs, Without};

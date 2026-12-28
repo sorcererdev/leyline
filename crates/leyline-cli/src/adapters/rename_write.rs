@@ -23,7 +23,7 @@ const TRIES: u32 = 100;
 
 /// Why a write did not happen, or did not happen whole.
 #[derive(Debug, PartialEq, Eq)]
-pub enum WriteFailure {
+pub(crate) enum WriteFailure {
     /// The file is not the bytes the edits were made from: it changed after it was
     /// read. Nothing was written.
     Changed { path: String },
@@ -46,7 +46,7 @@ pub enum WriteFailure {
 
 impl WriteFailure {
     /// The failure's message, one line, prefixed `leyline: `.
-    pub fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             WriteFailure::Changed { path } => format!(
                 "leyline: {} changed in the working folder after it was read; nothing written",
@@ -113,7 +113,7 @@ impl WriteFailure {
 /// Writes each file of `contents` under `root`, all or none. `expected` holds the bytes
 /// each file must still have. The failure names the file and says whether the others
 /// were put back.
-pub fn write_all(
+pub(crate) fn write_all(
     root: &Path,
     expected: &BTreeMap<String, Vec<u8>>,
     contents: &BTreeMap<String, Vec<u8>>,
@@ -283,7 +283,7 @@ fn no_link(root: &Path, path: &str) -> Result<PathBuf, WriteFailure> {
 
 /// The first of `path` under `root`, the file or a directory on the way to it from the
 /// root, that is a symbolic link, from the root; none when none is.
-pub(super) fn link_on_the_way(root: &Path, path: &str) -> Option<String> {
+pub(crate) fn link_on_the_way(root: &Path, path: &str) -> Option<String> {
     let mut full = root.to_path_buf();
     let mut from_root = Vec::new();
     for part in path.split('/') {
