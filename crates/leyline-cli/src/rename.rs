@@ -100,8 +100,8 @@ pub fn run(
     let ids = sharing_the_address(&deps, &target_address);
     let renamed = edits::edits(&tree, &ids, new).map_err(refused)?;
     let edits = renamed.edits;
-    let folder = Folder::read(&env.repo, &commit, &env.options)?;
     let on_disk = DiskFolder::new(&env.repo, &env.options);
+    let folder = on_disk.read_on(&commit)?;
     unchanged_in_folder(&on_disk, &folder, &edits)?;
 
     let members = if renamed.family.is_empty() {

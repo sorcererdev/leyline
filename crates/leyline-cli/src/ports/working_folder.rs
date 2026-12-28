@@ -3,13 +3,22 @@
 
 use std::collections::BTreeMap;
 
+use sorcerer_leyline_history::domain::folder::Folder;
 use sorcerer_leyline_history::domain::git::CommitId;
 
 use crate::error::Error;
 
-/// The working folder of the repository a command runs in: what of it is read from the
-/// disk after the folder's reading, which the repository holds (`Repository::folder`).
+/// The working folder of the repository a command runs in: its reading, and what of it is
+/// read from the disk after the folder's reading, which the repository holds
+/// (`Repository::folder`) once the command line has read it.
 pub(crate) trait WorkingFolder {
+    /// The folder read on `base`, its HEAD: the files of a language that differ from
+    /// `base`, those held at `base`'s reading and those not read, under the command's
+    /// options. A rename reads it so, after its edits are found, and keeps it to itself:
+    /// nothing is said of it. Fails on a repository with no working folder, and on a file
+    /// over its budget.
+    fn read_on(&self, base: &CommitId) -> Result<Folder, Error>;
+
     /// The paths `shown` accepts and no language claims whose file in the folder differs
     /// from the one at `base`, the folder's HEAD: changed, new or gone, sorted. They are
     /// compared by the hash of their bytes, under the folder's rules (links, the size

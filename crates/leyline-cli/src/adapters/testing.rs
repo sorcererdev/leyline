@@ -400,8 +400,9 @@ impl StoreFile for HeardStoreFile<'_> {
     }
 }
 
-/// A working folder for a use case's test that reads and writes no disk: each ask of the
-/// inputs changed is said among the notes (`inputs_changed`, with the twelve first digits
+/// A working folder for a use case's test that reads and writes no disk: its reading
+/// (`read_on`, with the twelve first digits of the base) finds no working folder; each ask
+/// of the inputs changed is said among the notes (`inputs_changed`, with the twelve first digits
 /// of the base), and answered with `changed`; each file's bytes asked (`file_bytes PATH`)
 /// is not found; each link asked (`link_on_the_way PATH`) is none; each write of a rename
 /// (`write_all`, then the paths written) succeeds.
@@ -411,6 +412,12 @@ pub(crate) struct HeardFolder<'h> {
 }
 
 impl WorkingFolder for HeardFolder<'_> {
+    fn read_on(&self, base: &CommitId) -> Result<Folder, crate::error::Error> {
+        self.heard
+            .hear(format!("read_on {}", &base.0.to_hex()[..12]));
+        Err(Error::NoWorkingFolder.into())
+    }
+
     fn inputs_changed(
         &self,
         base: &CommitId,

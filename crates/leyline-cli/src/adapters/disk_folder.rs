@@ -4,7 +4,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use sorcerer_leyline_history::{CommitId, Options, Repo, inputs_changed};
+use sorcerer_leyline_history::{CommitId, Folder, Options, Repo, inputs_changed};
 
 use crate::adapters::rename_write;
 use crate::error::Error;
@@ -40,6 +40,10 @@ impl<'a> DiskFolder<'a> {
 }
 
 impl WorkingFolder for DiskFolder<'_> {
+    fn read_on(&self, base: &CommitId) -> Result<Folder, Error> {
+        Ok(Folder::read(self.repo, base, self.options)?)
+    }
+
     fn inputs_changed(
         &self,
         base: &CommitId,
