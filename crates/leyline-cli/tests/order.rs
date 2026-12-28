@@ -565,3 +565,227 @@ fn a_dependency_file_that_is_not_a_database_makes_the_half_unavailable() {
     assert_eq!(std::fs::read(&deps).unwrap(), b"garbage\n");
     assert_eq!(h.fake_runs(), 0);
 }
+
+// ---- `show` and `index`, each failure and each file made in its order ----
+
+/// `show --deps` at `WORKTREE` is refused before the repository is read, and a revision
+/// that names no commit ends `show` before any line and before the store is made, with
+/// `--deps` or without.
+#[test]
+fn show_fails_on_the_refusal_or_the_revision_before_any_line_and_the_store() {
+    let r = repo();
+    let got = ask(&r, &["show", "f", "--deps", "--at", "WORKTREE"], 1);
+    pinned(&got, "leyline: --deps cannot be asked of WORKTREE\n", &[]);
+    assert_eq!(got.0.stdout, "");
+    for args in [
+        &["show", "f", "--at", "nosuchrev"][..],
+        &["show", "f", "--deps", "--at", "nosuchrev"][..],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(&got, "leyline: unknown revision: nosuchrev\n", &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// A target that names no definition ends `show --deps` after what was indexed and
+/// before the dependency half is asked: no dependency file is made.
+#[test]
+fn show_deps_of_no_definition_fails_before_the_half_is_asked() {
+    let got = ask(&repo(), &["show", "nosuch", "--deps"], 2);
+    pinned(
+        &got,
+        &format!("{INDEXED}no definition matches nosuch\n"),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// `show` gives no lineage while the history is not indexed, and the lineage once it is;
+/// it never says it indexed history, and makes no dependency file.
+#[test]
+fn show_gives_the_lineage_only_once_the_history_is_indexed() {
+    let r = repo();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    let before = run_not_installed(&store, &r, &["show", "f"], 0, &[]);
+    assert_eq!(before.stderr, INDEXED);
+    assert!(
+        before.stdout.contains("\nlineage   -\n"),
+        "{}",
+        before.stdout
+    );
+    let index = run_not_installed(&store, &r, &["index"], 0, &[]);
+    assert_eq!(index.stderr, HISTORY);
+    let after = run_not_installed(&store, &r, &["show", "f"], 0, &[]);
+    assert_eq!(
+        after.stderr,
+        INDEXED.replace("(1 parsed, 0 cached)", "(0 parsed, 1 cached)")
+    );
+    assert!(
+        !after.stdout.contains("\nlineage   -\n"),
+        "{}",
+        after.stdout
+    );
+    assert_eq!(beside(dir.path()), ["s.db"]);
+}
+
+/// At `WORKTREE`, `show` says what the folder's reading held and left out, then what was
+/// indexed, asks no dependency half and says why in its answer; with the history indexed,
+/// the folder's step gives the lineage, and nothing more is said.
+#[test]
+fn show_at_the_folder_says_the_folder_then_the_index_and_asks_no_half() {
+    let r = repo();
+    r.write("a.py", "def f(:\n");
+    r.write("b.py", "def h(:\n");
+    let folder = "working folder: held at HEAD's reading (a syntax error): a.py\n\
+                  working folder: not read (a syntax error, and not in HEAD): b.py\n";
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    let not_asked = "Dependencies: python: not asked for the working folder: ask users and \
+                     uses.\n";
+    let out = run_not_installed(&store, &r, &["show", "f", "--at", "WORKTREE"], 0, &[]);
+    assert_eq!(out.stderr, format!("{folder}{INDEXED}"));
+    assert!(out.stdout.contains("\nlineage   -\n"), "{}", out.stdout);
+    assert!(out.stdout.ends_with(not_asked), "{}", out.stdout);
+    assert_eq!(beside(dir.path()), ["s.db"]);
+    let index = run_not_installed(&store, &r, &["index"], 0, &[]);
+    assert_eq!(index.stderr, HISTORY);
+    let out = run_not_installed(&store, &r, &["show", "f", "--at", "WORKTREE"], 0, &[]);
+    assert_eq!(
+        out.stderr,
+        format!(
+            "{folder}{}",
+            INDEXED.replace("(1 parsed, 0 cached)", "(0 parsed, 1 cached)")
+        )
+    );
+    assert!(!out.stdout.contains("\nlineage   -\n"), "{}", out.stdout);
+    assert!(out.stdout.ends_with(not_asked), "{}", out.stdout);
+    assert_eq!(beside(dir.path()), ["s.db"]);
+}
+
+/// `index` without `--deps` says the history it indexed, prints nothing, and makes no
+/// dependency file.
+#[test]
+fn index_says_the_history_and_makes_no_dependency_file() {
+    let got = ask(&repo(), &["index", "HEAD"], 0);
+    pinned(&got, HISTORY, &["s.db"]);
+    assert_eq!(got.0.stdout, "");
+}
+
+/// `index` refuses `WORKTREE` among its revisions before it resolves any of them, and a
+/// revision that names no commit ends `index --deps` before any line and before the
+/// store is made.
+#[test]
+fn index_refuses_worktree_before_resolving_and_fails_on_a_revision_before_the_store() {
+    let r = repo();
+    let refused = "leyline: WORKTREE can be read with --at, or as the second revision of \
+                   changed and diff\n";
+    for args in [
+        &["index", "WORKTREE"][..],
+        &["index", "nosuchrev", "WORKTREE"][..],
+        &["index", "--deps", "HEAD", "WORKTREE"][..],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(&got, refused, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    for args in [
+        &["index", "--deps", "nosuchrev"][..],
+        &["index", "--deps", "--retry", "HEAD", "nosuchrev"][..],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(&got, "leyline: unknown revision: nosuchrev\n", &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// `index --deps` asks a commit named twice once, under the name it was first given:
+/// the indexer runs once, and the text has one line, for that name.
+#[test]
+fn index_deps_asks_a_commit_named_twice_once_under_its_first_name() {
+    let h = with_the_stand_in(&[]);
+    let head = h.r.git(&["rev-parse", "HEAD"]);
+    let out = h.run_fake(&["index", "--deps", "HEAD", &head], 0);
+    assert_eq!(
+        out.stderr,
+        format!("{}{}", history_of_one(true), running(&h))
+    );
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert_eq!(lines.len(), 1, "{}", out.stdout);
+    assert!(
+        lines[0].starts_with("HEAD: Dependencies: python by scip-python "),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(beside_store(&h), with_the_lock(&h, &["s.db", "s.deps.db"]));
+    assert_eq!(h.fake_runs(), 1);
+}
+
+/// `index --deps --retry` forgets only what failed: after a run that left a file out
+/// and succeeded, the half stored is read again, nothing is said of the indexer, and the
+/// answer is the same.
+#[test]
+fn index_deps_retry_reads_a_half_stored_after_a_run_that_left_a_file_out() {
+    let again = "scip-python could not analyse bad.py; running it again without that file…\n";
+    let h = with_the_stand_in(&["bad.py"]);
+    let picky = h.picky();
+    let tree = head_tree(&h);
+    let kept =
+        format!("The indexer's error output is in errors-{tree}.txt beside the dependency file.\n");
+    let first = h.run_with(&picky, &["index", "--deps", "--retry"], 0);
+    assert_eq!(
+        first.stderr,
+        format!("{}{}{again}{kept}", history_of_one(true), running(&h))
+    );
+    let retried = h.run_with(&picky, &["index", "--deps", "--retry"], 0);
+    assert_eq!(retried.stderr, history_of_one(false));
+    assert_eq!(retried.stdout, first.stdout);
+    let errors = format!("errors-{tree}.txt");
+    assert_eq!(
+        beside_store(&h),
+        with_the_lock(&h, &[&errors, "s.db", "s.deps.db"])
+    );
+    assert_eq!(h.fake_runs(), 2);
+}
+
+/// `index --deps --retry` after a run that failed forgets the failure before it asks the
+/// half, so the indexer runs again, saying so after the history, and the error file is
+/// named again before the failure; without `--retry` the failure remembered fails at once.
+#[test]
+fn index_deps_retry_runs_the_indexer_again_after_a_failure() {
+    let h = with_the_stand_in(&[]);
+    let failing = h.failing("cannot read the project");
+    let first = h.run_with(&failing, &["index", "--deps"], 1);
+    let remembered = h.run_with(&failing, &["index", "--deps"], 1);
+    let retried = h.run_with(&failing, &["index", "--deps", "--retry"], 1);
+    let tree = head_tree(&h);
+    let kept =
+        format!("The indexer's error output is in errors-{tree}.txt beside the dependency file.\n");
+    let cannot = "leyline: the dependency half cannot be had for python at HEAD: scip-python";
+    let failed = format!("{cannot} failed: cannot read the project.\nLeave out --deps.\n");
+    assert_eq!(
+        first.stderr,
+        format!("{}{}{kept}{failed}", history_of_one(true), running(&h))
+    );
+    assert_eq!(
+        remembered.stderr,
+        format!(
+            "{}{cannot} failed when it last ran on this tree: cannot read the project.\n\
+             Run `leyline index --deps --retry HEAD` to run it again, or leave out --deps.\n",
+            history_of_one(false)
+        )
+    );
+    assert_eq!(
+        retried.stderr,
+        format!("{}{}{kept}{failed}", history_of_one(false), running(&h))
+    );
+    for out in [&first, &remembered, &retried] {
+        assert_eq!(out.stdout, "");
+    }
+    let errors = format!("errors-{tree}.txt");
+    assert_eq!(
+        beside_store(&h),
+        with_the_lock(&h, &[&errors, "s.db", "s.deps.db"])
+    );
+    assert_eq!(h.fake_runs(), 2);
+}
