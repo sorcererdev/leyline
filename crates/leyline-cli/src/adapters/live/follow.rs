@@ -31,10 +31,10 @@ pub(crate) type Words = fn(&Error) -> String;
 /// is kept by `source`, and a ring by the bell, so that exactly one more answer follows
 /// it. An answer is made with the reach exactly when the reach is in, on the board, for
 /// the commit HEAD names. An answer that cannot be made, the engine's panic included, is
-/// said on the board and on stderr, and the current answer stays; but not while the
-/// command is stopping. One whose reading failed on a file another program held is tried
-/// once more after [`QUIET`] before it is said, in `words`. `Ok` once the bell says the command stops; else why `source` can
-/// no longer follow the folder.
+/// said on the board and on stderr, in `words`, and the current answer stays; but not
+/// while the command is stopping. One whose reading failed on a file another program held
+/// is tried once more after [`QUIET`] before it is said. `Ok` once the bell says the
+/// command stops; else why `source` can no longer follow the folder.
 pub(crate) fn follow(
     asked: &Asked,
     words: Words,

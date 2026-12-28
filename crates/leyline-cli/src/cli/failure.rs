@@ -848,8 +848,8 @@ mod tests {
         let e = Error::InterruptNotCaught {
             why: ctrlc::Error::MultipleHandlers,
         };
-        let expected = "leyline: cannot catch the interrupt: Ctrl-C error: Ctrl-C signal handler already \
-             registered";
+        let expected = "leyline: cannot catch the interrupt: Ctrl-C error: Ctrl-C signal \
+                        handler already registered";
         assert_eq!(said(e), (expected.to_string(), 1));
         let watcher = || notify::Error::generic("no backend");
         let e = Error::FolderNotWatched { why: watcher() };
