@@ -36,7 +36,7 @@ use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::clock::Clock;
-use crate::ports::notes::RunReason;
+use crate::ports::notes::{Notes, RunReason};
 use crate::ports::working_folder::WorkingFolder;
 use crate::usecases::deps_half::{
     HalfAsked, StoredTable, cannot_be_had, language_half, language_positions, needed,
@@ -117,9 +117,13 @@ pub fn run(
     let head = head_bytes(&deps, &sources, &edits);
     let edited = check::apply(&head, &edits, &renamed.old, new);
     within_the_limit(&edited).map_err(refused)?;
+    let timing = Timing {
+        clock: &SystemClock,
+        notes: &env.notes,
+    };
     let read_as_changed = checked(
         env,
-        &SystemClock,
+        &timing,
         &commit,
         &positions,
         &sources,
@@ -260,11 +264,18 @@ fn parsed<'s>(
         .collect::<Result<Vec<ParsedFile>, _>>()?)
 }
 
+/// What rename's checks are timed with: the clock the time is read from, and the notes
+/// that say how long they took.
+struct Timing<'a, C, N> {
+    clock: &'a C,
+    notes: &'a N,
+}
+
 /// The two checks of the edited bytes: what the read-back reads as changed, or the failure.
-/// How long each took is read from `clock`.
-fn checked(
+/// How long each took is read and said through `timing`.
+fn checked<C: Clock, N: Notes>(
     env: &Env,
-    clock: &impl Clock,
+    timing: &Timing<C, N>,
     commit: &CommitId,
     positions: &TreePositions,
     sources: &[Vec<u8>],
@@ -279,17 +290,17 @@ fn checked(
     // The read-back first; the indexer runs only when it passes. The time of each check
     // run goes to stderr, pass or fail, so that the answer of one request is the same
     // bytes each time.
-    let started = clock.now();
+    let started = timing.clock.now();
     let read = check::read_back(r)?;
-    let read_back = clock.now().duration_since(started).as_secs_f64();
+    let read_back = timing.clock.now().duration_since(started);
     let read_as_changed = match read {
         Ok(read) => read,
         Err(failure) => {
-            eprintln!("checks: read back {read_back:.3} s");
+            timing.notes.checks_timed(read_back, None);
             return Err(failed(vec![failure]));
         }
     };
-    let started = clock.now();
+    let started = timing.clock.now();
     let second = second_check(
         env,
         commit,
@@ -302,8 +313,8 @@ fn checked(
         r.renamed,
         (r.old, r.new),
     )?;
-    let indexed_again = clock.now().duration_since(started).as_secs_f64();
-    eprintln!("checks: read back {read_back:.3} s, indexed again {indexed_again:.3} s");
+    let indexed_again = timing.clock.now().duration_since(started);
+    timing.notes.checks_timed(read_back, Some(indexed_again));
     second.map_err(failed)?;
     Ok(read_as_changed)
 }

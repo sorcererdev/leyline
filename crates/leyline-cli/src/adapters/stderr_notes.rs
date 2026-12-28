@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 use std::sync::Mutex;
+use std::time::Duration;
 
 use sorcerer_leyline_deps::Unavailable;
 use sorcerer_leyline_history::{Folder, HistorySummary, IndexSummary};
@@ -116,6 +117,10 @@ impl Notes for StderrNotes {
         ));
     }
 
+    fn checks_timed(&self, read_back: Duration, indexed_again: Option<Duration>) {
+        self.say(&checks_timed(read_back, indexed_again));
+    }
+
     fn half_missing(&self, language: &str, revision: &str, why: &Unavailable) {
         if let Some(said) = said_when_missing(language, revision, why) {
             self.say(&said);
@@ -151,6 +156,20 @@ impl StderrNotes {
                 kept.push_str(line);
                 kept.push('\n');
             }
+        }
+    }
+}
+
+/// The line of the time the checks of a rename took, in seconds to the millisecond:
+/// `checks: read back 0.012 s` when the read-back alone ran (it failed), else
+/// `checks: read back 0.012 s, indexed again 2.345 s`.
+fn checks_timed(read_back: Duration, indexed_again: Option<Duration>) -> String {
+    let read_back = read_back.as_secs_f64();
+    match indexed_again {
+        None => format!("checks: read back {read_back:.3} s"),
+        Some(indexed_again) => {
+            let indexed_again = indexed_again.as_secs_f64();
+            format!("checks: read back {read_back:.3} s, indexed again {indexed_again:.3} s")
         }
     }
 }
@@ -338,6 +357,24 @@ mod tests {
             notes.kept(),
             "leyline: the dependency half cannot be had for toy at HEAD: idx was not found.\n\
              Install idx or set LEYLINE_IDX.\n"
+        );
+    }
+
+    /// rename's `checked` wrote these lines before: the read-back alone, then both, each
+    /// time in seconds to the millisecond, rounded.
+    #[test]
+    fn the_times_of_the_checks_are_said_to_the_millisecond() {
+        let notes = StderrNotes::keeping();
+        notes.checks_timed(Duration::from_micros(12_345), None);
+        notes.checks_timed(
+            Duration::from_micros(500),
+            Some(Duration::from_micros(2_345_600)),
+        );
+        assert_eq!(
+            notes.kept(),
+            "checks: read back 0.012 s
+checks: read back 0.001 s, indexed again 2.346 s
+"
         );
     }
 }

@@ -1,4 +1,4 @@
-//! The system's clock: the one place the command line reads it.
+//! The system's clock, as a command reads it to time its steps.
 
 use std::time::Instant;
 

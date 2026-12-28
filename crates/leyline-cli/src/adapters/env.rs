@@ -3,6 +3,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use sorcerer_leyline_deps::{ScratchWorkplace, Unavailable};
 use sorcerer_leyline_history::HistorySummary;
@@ -186,6 +187,10 @@ impl Notes for NotesInForce {
 
     fn half_missing(&self, language: &str, revision: &str, why: &Unavailable) {
         self.in_force().half_missing(language, revision, why);
+    }
+
+    fn checks_timed(&self, read_back: Duration, indexed_again: Option<Duration>) {
+        self.in_force().checks_timed(read_back, indexed_again);
     }
 }
 

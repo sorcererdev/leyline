@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use sorcerer_leyline_deps::domain::tree::{Ran, ToRun};
 use sorcerer_leyline_deps::ports::workplace::Workplace;
@@ -76,6 +77,9 @@ impl Notes for Heard {
     }
     fn half_missing(&self, language: &str, revision: &str, _why: &Unavailable) {
         self.hear(format!("half_missing {language} {revision}"));
+    }
+    fn checks_timed(&self, read_back: Duration, indexed_again: Option<Duration>) {
+        self.hear(format!("checks_timed {read_back:?} {indexed_again:?}"));
     }
 }
 

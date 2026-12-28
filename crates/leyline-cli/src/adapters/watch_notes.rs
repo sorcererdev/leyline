@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::Path;
 #[cfg(test)]
 use std::sync::Mutex;
+use std::time::Duration;
 
 use sorcerer_leyline_deps::Unavailable;
 use sorcerer_leyline_history::{Folder, HistorySummary, IndexSummary};
@@ -62,6 +63,8 @@ impl Notes for WatchNotes {
     fn errors_kept(&self, _file_name: &str) {}
 
     fn half_missing(&self, _language: &str, _revision: &str, _why: &Unavailable) {}
+
+    fn checks_timed(&self, _read_back: Duration, _indexed_again: Option<Duration>) {}
 }
 
 impl WatchNotes {
@@ -206,6 +209,10 @@ mod tests {
             recipe: false,
         };
         notes.half_missing("toy", "HEAD", &not_found);
+        notes.checks_timed(
+            Duration::from_millis(12),
+            Some(Duration::from_millis(2_345)),
+        );
         assert_eq!(notes.kept(), "");
     }
 }

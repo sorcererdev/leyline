@@ -1,7 +1,9 @@
 //! What a command says on stderr while it works, as things that happened with their
-//! data: the working folder read, a tree or the history indexed, the indexer run.
+//! data: the working folder read, a tree or the history indexed, the indexer run, the
+//! checks of a rename timed.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use sorcerer_leyline_deps::domain::unavailable::Unavailable;
 use sorcerer_leyline_history::domain::folder::Folder;
@@ -38,6 +40,11 @@ pub(crate) trait Notes {
     /// The dependency half of `language` at `revision` (as written) cannot be had for
     /// `why`, and the command goes on without it.
     fn half_missing(&self, language: &str, revision: &str, why: &Unavailable);
+    /// The checks of a rename were run, pass or fail: the read-back took `read_back`;
+    /// the second check, run only when the read-back passed, took `indexed_again`. Said
+    /// on stderr, not in the answer, so that one request's answer is the same bytes each
+    /// time.
+    fn checks_timed(&self, read_back: Duration, indexed_again: Option<Duration>);
 }
 
 /// One run of a language's indexer on a commit's tree.
