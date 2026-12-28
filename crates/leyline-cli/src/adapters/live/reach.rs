@@ -16,6 +16,7 @@ use super::board::Board;
 use super::follow;
 use super::source::Source;
 use crate::cli::args::Cli;
+use crate::error::Unfollowed;
 
 /// The folder read from the disk, unwatched: the answering thread watches.
 struct Unwatched;
@@ -30,7 +31,7 @@ impl Source for Unwatched {
         Folder::read(repo, base, options)
     }
 
-    fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, String> {
+    fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, Unfollowed> {
         Ok(false)
     }
 }

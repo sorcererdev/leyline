@@ -27,8 +27,8 @@ use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
 use super::bell::LOOK;
 use crate::adapters::env::{Env, resolved};
-use crate::cli::failure::Failure;
 use crate::cli::render;
+use crate::error::{Error, Unfollowed};
 
 /// Where the working folder's text comes from, and what says it may have changed.
 pub(crate) trait Source {
@@ -42,13 +42,13 @@ pub(crate) trait Source {
     /// Waits until something may have changed and then `quiet` has passed with nothing
     /// more, or `ceiling` since the first thing heard, whichever comes first: `Ok(true)`.
     /// `Ok(false)` when `rung`, the bell's ring, was set first. Why this source can no
-    /// longer follow the folder, as a message without `leyline: `, when it cannot.
+    /// longer follow the folder, when it cannot.
     fn changed(
         &mut self,
         quiet: Duration,
         ceiling: Duration,
         rung: &AtomicBool,
-    ) -> Result<bool, String>;
+    ) -> Result<bool, Unfollowed>;
 }
 
 /// The suffixes of the files SQLite keeps beside a database.
@@ -89,7 +89,7 @@ pub(crate) struct Disk {
     said: bool,
     /// Why the disk can no longer follow the folder: the system's limit on watches
     /// refused a directory a good reading walked.
-    lost: Option<String>,
+    lost: Option<Unfollowed>,
 }
 
 /// The places whose changes count, and what a watch of them would hear.
@@ -266,16 +266,16 @@ impl Disk {
     /// Watches the places that count whatever the walk finds, for the repository and the
     /// store of `env`, and the engine's ignore file, `ignore_file`: the working tree once
     /// with its subdirectories where notify's backend watches a tree natively.
-    pub(crate) fn new(env: &Env, ignore_file: Option<&Path>) -> Result<Disk, Failure> {
+    pub(crate) fn new(env: &Env, ignore_file: Option<&Path>) -> Result<Disk, Error> {
         Disk::hearing(env, ignore_file, Hearing::of_backend())
     }
 
     /// [`Disk::new`], heard as `hearing` says: tests choose.
-    fn hearing(env: &Env, ignore_file: Option<&Path>, hearing: Hearing) -> Result<Disk, Failure> {
+    fn hearing(env: &Env, ignore_file: Option<&Path>, hearing: Hearing) -> Result<Disk, Error> {
         let (tx, heard) = channel();
         let config = Config::default().with_event_kinds(EventKindMask::CORE);
-        let watcher = RecommendedWatcher::new(tx, config)
-            .map_err(|e| Failure::error(format!("cannot watch the working folder: {e}")))?;
+        let watcher =
+            RecommendedWatcher::new(tx, config).map_err(|why| Error::FolderNotWatched { why })?;
         let whole = hearing == Hearing::Whole;
         let repo = &env.repo;
         let (git_dir, common) = (repo.git_dir(), repo.common_dir());
@@ -456,10 +456,7 @@ impl Disk {
         self.watched = wanted.difference(&failed.all).cloned().collect();
         if !failed.limit.is_empty() && self.lost.is_none() {
             let watching = self.kept.len() + self.watched.len();
-            self.lost = Some(format!(
-                "cannot watch the working folder: the system's limit on watches was \
-                 reached with {watching} directories watched"
-            ));
+            self.lost = Some(Unfollowed::WatchLimit { watching });
         }
     }
 
@@ -556,11 +553,11 @@ impl Source for Disk {
         quiet: Duration,
         ceiling: Duration,
         rung: &AtomicBool,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Unfollowed> {
         if let Some(lost) = &self.lost {
             return Err(lost.clone());
         }
-        let ended = || "no longer following: the watch of the working folder ended".to_string();
+        let ended = || Unfollowed::WatchEnded;
         // What was heard while the last answer was made is still in the channel.
         let mut heard = std::mem::take(&mut self.pending);
         while !heard {
@@ -604,7 +601,8 @@ mod tests {
     use super::{Disk, Failed, Hearing, LOOK, Own, Places, Source};
     use crate::adapters::env::Env;
     use crate::cli::args::Cli;
-    use crate::cli::failure::Failure;
+    use crate::cli::failure::{Failure, words};
+    use crate::error::{Error, Unfollowed};
 
     /// A repository whose files are `files`, committed, and its environment, with a
     /// store of its own.
@@ -630,7 +628,7 @@ mod tests {
 
     /// The disk for `env`, heard as `hearing` says.
     fn disk(env: &Env, hearing: Hearing) -> Disk {
-        Disk::hearing(env, None, hearing).unwrap_or_else(|f| panic!("{}", f.message))
+        Disk::hearing(env, None, hearing).unwrap_or_else(|f| panic!("{f:?}"))
     }
 
     /// Reads the folder through `disk`, which must succeed.
@@ -771,11 +769,12 @@ mod tests {
         let lost = disk
             .changed(Duration::ZERO, Duration::ZERO, &AtomicBool::new(true))
             .expect_err("the following ends");
+        assert_eq!(lost, Unfollowed::WatchLimit { watching: watched });
         assert_eq!(
-            lost,
+            words(&Error::NoLongerFollowing { why: lost }),
             format!(
-                "cannot watch the working folder: the system's limit on watches was reached \
-                 with {watched} directories watched"
+                "leyline: cannot watch the working folder: the system's limit on watches was \
+                 reached with {watched} directories watched"
             )
         );
     }

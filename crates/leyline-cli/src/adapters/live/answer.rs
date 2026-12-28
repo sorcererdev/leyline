@@ -11,9 +11,9 @@ use crate::adapters::env::{Env, NotesInForce};
 use crate::adapters::watch_notes::WatchNotes;
 use crate::cli::args::Cli;
 use crate::cli::city;
-use crate::cli::failure::Failure;
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
+use crate::error::Error;
 use crate::usecases::city::CodeLimit;
 
 /// What every answer of a run is asked, owned by the thread that makes them.
@@ -69,7 +69,7 @@ pub(crate) fn make(
     source: &mut dyn Source,
     last: Option<&Mark>,
     held: &mut bool,
-) -> Result<Option<Answer>, Failure> {
+) -> Result<Option<Answer>, Error> {
     // Read before the options are: an edit in between is heard, and asks again.
     let ignore = asked
         .ignore_file

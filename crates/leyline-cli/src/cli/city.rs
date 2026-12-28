@@ -61,9 +61,9 @@ pub(crate) fn description_json(
     a: &str,
     b: &str,
     asked: &Asked<'_>,
-) -> Result<String, Failure> {
+) -> Result<String, Error> {
     let description = described(env, a, b, asked)?;
-    Ok(json(&description)?)
+    json(&description).map_err(|why| Error::DescriptionNotSerialised { why })
 }
 
 /// What the use case is asked ([`request`]), then the store opened, then the description

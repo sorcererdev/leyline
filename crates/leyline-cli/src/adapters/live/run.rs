@@ -9,9 +9,9 @@ use std::thread::JoinHandle;
 
 use crate::adapters::env::{Env, engine_ignore_file};
 use crate::cli::args::Cli;
-use crate::cli::failure::Failure;
 use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
 use crate::domain::deps_request::DepsArgs;
+use crate::error::{Error, Unfollowed};
 
 use super::answer::Asked;
 use super::bell::Bell;
@@ -41,7 +41,7 @@ const TOKEN_BYTES: usize = 16;
 /// in for HEAD's commit. The empty string when the command is stopped, once the answer
 /// in the making is done and a run of the indexer is stopped. When the folder can no
 /// longer be followed, the command stops as it does then, and fails saying why.
-pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
+pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Error> {
     // What can never be answered fails before anything is printed.
     let env = Env::new(&cli.global_options())?;
     let asked = Asked {
@@ -59,7 +59,7 @@ pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "http://127.0.0.1:{port}/?t={token}")
         .and_then(|()| stdout.flush())
-        .map_err(|e| Failure::error(format!("cannot write output: {e}")))?;
+        .map_err(|why| Error::OutputNotWritten { why })?;
     drop(stdout);
     let board = Arc::new(Board::new(asked.deps.is_some()));
     let reaching = asked
@@ -85,7 +85,7 @@ pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     }
     served?;
     match ended {
-        Some(why) => Err(Failure::error(why)),
+        Some(why) => Err(Error::NoLongerFollowing { why }),
         None => Ok(String::new()),
     }
 }
@@ -100,9 +100,9 @@ fn without_runs(mut asked: Asked) -> Asked {
 }
 
 /// A token made for this run, from the system's randomness.
-fn token() -> Result<String, Failure> {
+fn token() -> Result<String, Error> {
     let mut bytes = [0u8; TOKEN_BYTES];
-    getrandom::fill(&mut bytes).map_err(|e| Failure::error(format!("cannot make a token: {e}")))?;
+    getrandom::fill(&mut bytes).map_err(|why| Error::NoToken { why })?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -110,7 +110,7 @@ fn token() -> Result<String, Failure> {
 /// threads are told to end and the server stops waiting for requests; on a second the
 /// process ends at once, once a run of the indexer is stopped with all it started (for
 /// [`STOP_PATIENCE`] at most).
-fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), Failure> {
+fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), Error> {
     ctrlc::set_handler(move || {
         if bell.stop() {
             sorcerer_leyline_deps::end_runs(STOP_PATIENCE);
@@ -119,21 +119,21 @@ fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), F
         sorcerer_leyline_deps::stop_runs();
         server.unblock();
     })
-    .map_err(|e| Failure::error(format!("cannot catch the interrupt: {e}")))
+    .map_err(|why| Error::InterruptNotCaught { why })
 }
 
 /// Makes the answers on a thread of its own, which owns what it needs, until the bell
 /// says the command stops. When the thread ends otherwise, because `source` can no
 /// longer follow the folder or by a panic outside an answer, it stops the command as an
 /// interrupt does: the bell, a run of the indexer, the server's wait for requests; and
-/// gives why, as a message without `leyline: `.
+/// gives why.
 fn follow_on_a_thread(
     cli: &Cli,
     asked: Asked,
     mut source: impl Source + Send + 'static,
     (board, bell): (&Arc<Board>, &Arc<Bell>),
     server: Arc<tiny_http::Server>,
-) -> JoinHandle<Option<String>> {
+) -> JoinHandle<Option<Unfollowed>> {
     let cli = cli.clone();
     let (board, bell) = (Arc::clone(board), Arc::clone(bell));
     std::thread::spawn(move || {
@@ -151,15 +151,14 @@ fn follow_on_a_thread(
 }
 
 /// Why the answering thread ended while the command was not stopping, from what `follow`
-/// gave or the panic it raised: a message without `leyline: `.
-fn why_ended(followed: std::thread::Result<Result<(), String>>) -> String {
+/// gave or the panic it raised.
+fn why_ended(followed: std::thread::Result<Result<(), Unfollowed>>) -> Unfollowed {
     match followed {
         Ok(Err(why)) => why,
-        Ok(Ok(())) => "no longer following: the answers ended".to_string(),
-        Err(payload) => format!(
-            "no longer following: the engine panicked: {}",
-            follow::panic_text(payload.as_ref())
-        ),
+        Ok(Ok(())) => Unfollowed::AnswersEnded,
+        Err(payload) => Unfollowed::Panicked {
+            text: follow::panic_text(payload.as_ref()),
+        },
     }
 }
 
@@ -179,22 +178,30 @@ fn reach_on_a_thread(
 #[cfg(test)]
 mod tests {
     use super::why_ended;
+    use crate::cli::failure::words;
+    use crate::error::{Error, Unfollowed};
+
+    /// The words of why it ended, as the command line says them.
+    fn said(why: Unfollowed) -> String {
+        words(&Error::NoLongerFollowing { why })
+    }
 
     /// The ending's own effects (the bell, a run of the indexer stopped, the server's
     /// wait) are not run here: stopping the runs holds for the whole process, and other
     /// tests of this binary run stand-in indexers.
     #[test]
     fn why_the_answers_ended_is_said() {
-        let lost = "cannot watch the working folder: the limit".to_string();
+        let lost = Unfollowed::WatchLimit { watching: 7 };
         assert_eq!(why_ended(Ok(Err(lost.clone()))), lost);
-        let panicked = std::panic::catch_unwind(|| -> Result<(), String> { panic!("in a wait") });
+        let panicked =
+            std::panic::catch_unwind(|| -> Result<(), Unfollowed> { panic!("in a wait") });
         assert_eq!(
-            why_ended(panicked),
-            "no longer following: the engine panicked: in a wait"
+            said(why_ended(panicked)),
+            "leyline: no longer following: the engine panicked: in a wait"
         );
         assert_eq!(
-            why_ended(Ok(Ok(()))),
-            "no longer following: the answers ended"
+            said(why_ended(Ok(Ok(())))),
+            "leyline: no longer following: the answers ended"
         );
     }
 }

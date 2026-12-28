@@ -12,7 +12,7 @@ use crate::adapters::half_words::cannot_be_had_words;
 use crate::cli::render;
 use crate::domain::rename::check::{Check, CheckFailure, Piece, Spot};
 use crate::domain::rename::edits::Refusal;
-use crate::error::{Error, Unwritten};
+use crate::error::{Error, Unfollowed, Unwritten};
 
 /// What a command reports besides its output.
 pub(crate) struct Failure {
@@ -39,44 +39,55 @@ impl<E: std::fmt::Display> From<E> for Failure {
 /// Each failure in the words and with the exit code the command line gives it.
 impl From<Error> for Failure {
     fn from(e: Error) -> Failure {
+        Failure::of(&e)
+    }
+}
+
+/// The words of a failure, as the command line says it: what the live city puts on its
+/// page and on stderr when an answer cannot be made.
+pub(crate) fn words(e: &Error) -> String {
+    Failure::of(e).message
+}
+
+impl Failure {
+    /// Each failure in the words and with the exit code the command line gives it.
+    fn of(e: &Error) -> Failure {
         match e {
             Error::History(e) => Failure::error(e),
             Error::Store(e) => Failure::error(e),
-            Error::NotOne { target, found } => not_one(&target, &found),
-            Error::PathOutside { path } => Failure::error(path_outside(&path)),
+            Error::NotOne { target, found } => not_one(target, found),
+            Error::PathOutside { path } => Failure::error(path_outside(path)),
             Error::WorktreeRefused => Failure::error(WORKTREE_REFUSED),
             Error::DepsAtWorktree => Failure::error(DEPS_AT_WORKTREE),
             Error::UnknownLanguage => Failure::error(UNKNOWN_LANGUAGE),
             Error::DefinitionOutOfRange => Failure::error(DEFINITION_OUT_OF_RANGE),
-            Error::NoEventRecorded { address } => Failure::error(no_event_recorded(&address)),
+            Error::NoEventRecorded { address } => Failure::error(no_event_recorded(address)),
             Error::Gather {
                 failed,
                 budget_seconds,
-            } => not_gathered(failed, budget_seconds),
-            Error::NoIndexer { address } => no_indexer(&address),
-            Error::IsAModule { target } => is_a_module(&target),
-            Error::NoFileRead { at, path } => no_file_read(&at, &path),
-            Error::NoFileReadAtEither { from, to, path } => {
-                no_file_read_at_either(&from, &to, &path)
-            }
+            } => not_gathered(failed, *budget_seconds),
+            Error::NoIndexer { address } => no_indexer(address),
+            Error::IsAModule { target } => is_a_module(target),
+            Error::NoFileRead { at, path } => no_file_read(at, path),
+            Error::NoFileReadAtEither { from, to, path } => no_file_read_at_either(from, to, path),
             Error::NoDefinitionOfEither { address } => {
-                Failure::error(no_definition_of_either(&address))
+                Failure::error(no_definition_of_either(address))
             }
             Error::FolderNotRead => Failure::error(FOLDER_NOT_READ),
-            Error::FileNotRead { path } => Failure::error(file_not_read(&path)),
+            Error::FileNotRead { path } => Failure::error(file_not_read(path)),
             Error::NeverEven {
                 language,
                 revisions,
                 not_covered,
                 why,
-            } => never_even(&language, &revisions, &not_covered, why.as_deref()),
+            } => never_even(language, revisions, not_covered, why.as_deref()),
             Error::FolderNotOn => Failure::error(FOLDER_NOT_ON),
-            Error::CodeOverLimit { size, limit } => Failure::error(code_over_limit(size, limit)),
+            Error::CodeOverLimit { size, limit } => Failure::error(code_over_limit(*size, *limit)),
             Error::PageNotWritten { what, path, why } => {
-                Failure::error(page_not_written(what, &path, &why))
+                Failure::error(page_not_written(*what, path, why))
             }
-            Error::NotInTheTable { address } => Failure::error(not_in_the_table(&address)),
-            Error::RenameRefused { refusal } => rename_refused(&refusal),
+            Error::NotInTheTable { address } => Failure::error(not_in_the_table(address)),
+            Error::RenameRefused { refusal } => rename_refused(refusal),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -84,8 +95,23 @@ impl From<Error> for Failure {
                 without,
             } => Failure {
                 code: 1,
-                message: cannot_be_had_words(&language, &revision, &why, without),
+                message: cannot_be_had_words(language, revision, why, *without),
             },
+            Error::CannotListen { port, why } => Failure::error(cannot_listen(*port, why.as_ref())),
+            Error::OutputNotWritten { why } => Failure::error(output_not_written(why)),
+            Error::NoToken { why } => Failure::error(format!("cannot make a token: {why}")),
+            Error::InterruptNotCaught { why } => {
+                Failure::error(format!("cannot catch the interrupt: {why}"))
+            }
+            Error::FolderNotWatched { why } => {
+                Failure::error(format!("cannot watch the working folder: {why}"))
+            }
+            Error::StoppedAccepting { why } => {
+                Failure::error(format!("stopped accepting connections: {why}"))
+            }
+            Error::NoLongerFollowing { why } => Failure::error(no_longer_following(why)),
+            Error::AnswerPanicked { text } => answer_panicked(text),
+            Error::DescriptionNotSerialised { why } => Failure::error(why),
         }
     }
 }
@@ -248,14 +274,50 @@ fn file_not_read(path: &str) -> String {
     format!("{path} was not read")
 }
 
+/// `city --watch` cannot listen on the loopback address at `port`, for `why`.
+fn cannot_listen(port: u16, why: &(dyn std::error::Error + Send + Sync)) -> String {
+    format!("cannot listen on 127.0.0.1:{port}: {why}")
+}
+
+/// What a command could not write on stdout, and why.
+fn output_not_written(why: &std::io::Error) -> String {
+    format!("cannot write output: {why}")
+}
+
+/// Why `city --watch` no longer follows the working folder.
+fn no_longer_following(why: &Unfollowed) -> String {
+    match why {
+        Unfollowed::WatchLimit { watching } => format!(
+            "cannot watch the working folder: the system's limit on watches was reached \
+             with {watching} directories watched"
+        ),
+        Unfollowed::WatchEnded => {
+            "no longer following: the watch of the working folder ended".to_string()
+        }
+        Unfollowed::AnswersEnded => "no longer following: the answers ended".to_string(),
+        Unfollowed::Panicked { text } => {
+            format!("no longer following: the engine panicked: {text}")
+        }
+    }
+}
+
+/// Exit code 1: an answer of `city --watch` that panicked, with the panic's text as it
+/// was raised, not made safe.
+fn answer_panicked(text: &str) -> Failure {
+    Failure {
+        code: 1,
+        message: format!("leyline: the engine panicked: {text}"),
+    }
+}
+
 /// Why the definitions could not be gathered, after `leyline: `: the history's text, a
 /// file over its budget as the index says it (with the budget's seconds), or a parse that
 /// does not give what the store has.
-fn not_gathered(failed: GatherError, budget_seconds: f64) -> Failure {
+fn not_gathered(failed: &GatherError, budget_seconds: f64) -> Failure {
     match failed {
         GatherError::History(e) => Failure::error(e),
         GatherError::OverBudget { path } => Failure::error(HistoryError::OverBudget {
-            path,
+            path: path.clone(),
             seconds: budget_seconds,
         }),
         failed @ GatherError::Differs { .. } => Failure::error(failed),
@@ -756,6 +818,101 @@ mod tests {
         };
         let expected = format!("leyline: cannot write out/city.html: {shown}");
         assert_eq!(said(e), (expected, 1));
+    }
+
+    /// `live.rs`, `live/serve.rs` and `live/source.rs` built these before: `Failure::error`
+    /// of their words, made safe as a whole; and what `run.rs::main` built for stdout.
+    #[test]
+    fn what_the_live_city_cannot_do_says_why_with_code_1() {
+        let io = || std::io::Error::from_raw_os_error(48);
+        let shown = io().to_string();
+        let e = Error::CannotListen {
+            port: 8080,
+            why: Box::new(io()),
+        };
+        let expected = format!("leyline: cannot listen on 127.0.0.1:8080: {shown}");
+        assert_eq!(said(e), (expected, 1));
+        let e = Error::CannotListen {
+            port: 0,
+            why: "in use\u{1b}".into(),
+        };
+        let expected = "leyline: cannot listen on 127.0.0.1:0: in use\\u{1b}";
+        assert_eq!(said(e), (expected.to_string(), 1));
+        let e = Error::OutputNotWritten { why: io() };
+        let expected = format!("leyline: cannot write output: {shown}");
+        assert_eq!(said(e), (expected, 1));
+        let random = getrandom::Error::UNSUPPORTED;
+        let e = Error::NoToken { why: random };
+        let expected = format!("leyline: cannot make a token: {random}");
+        assert_eq!(said(e), (expected, 1));
+        let e = Error::InterruptNotCaught {
+            why: ctrlc::Error::MultipleHandlers,
+        };
+        let expected = "leyline: cannot catch the interrupt: Ctrl-C error: Ctrl-C signal handler already \
+             registered";
+        assert_eq!(said(e), (expected.to_string(), 1));
+        let watcher = || notify::Error::generic("no backend");
+        let e = Error::FolderNotWatched { why: watcher() };
+        let expected = format!("leyline: cannot watch the working folder: {}", watcher());
+        assert_eq!(said(e), (expected, 1));
+        let e = Error::StoppedAccepting { why: io() };
+        let expected = format!("leyline: stopped accepting connections: {shown}");
+        assert_eq!(said(e), (expected, 1));
+        let json = || serde_json::from_str::<u8>("x").unwrap_err();
+        let e = Error::DescriptionNotSerialised { why: json() };
+        assert_eq!(said(e), (format!("leyline: {}", json()), 1));
+    }
+
+    /// `live.rs::why_ended` and `live/source.rs` built these before, without `leyline: `,
+    /// and `live.rs::run` gave them `Failure::error`, made safe as a whole.
+    #[test]
+    fn why_the_live_city_no_longer_follows_is_said_with_code_1() {
+        let ended = |why| said(Error::NoLongerFollowing { why });
+        let limit = "leyline: cannot watch the working folder: the system's limit on watches \
+                     was reached with 12 directories watched";
+        assert_eq!(
+            ended(Unfollowed::WatchLimit { watching: 12 }),
+            (limit.to_string(), 1)
+        );
+        assert_eq!(
+            ended(Unfollowed::WatchEnded),
+            (
+                "leyline: no longer following: the watch of the working folder ended".to_string(),
+                1
+            )
+        );
+        assert_eq!(
+            ended(Unfollowed::AnswersEnded),
+            (
+                "leyline: no longer following: the answers ended".to_string(),
+                1
+            )
+        );
+        let panicked = Unfollowed::Panicked {
+            text: "in a wait\u{1b}".to_string(),
+        };
+        assert_eq!(
+            ended(panicked),
+            (
+                "leyline: no longer following: the engine panicked: in a wait\\u{1b}".to_string(),
+                1
+            )
+        );
+    }
+
+    /// `live/follow.rs::attempt` built this before for an answer that panicked: the text
+    /// as raised, not made safe; and `follow.rs` put `failure.message` on the page.
+    #[test]
+    fn an_answer_that_panicked_is_said_as_raised_with_code_1() {
+        let e = Error::AnswerPanicked {
+            text: "read 2\u{1b}".to_string(),
+        };
+        assert_eq!(
+            said(e),
+            ("leyline: the engine panicked: read 2\u{1b}".to_string(), 1)
+        );
+        let e = Error::FolderNotOn;
+        assert_eq!(words(&e), Failure::from(Error::FolderNotOn).message);
     }
 
     /// `question/folder.rs` built these two before: `Failure::error` of its words, a

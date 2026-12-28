@@ -14,6 +14,8 @@ use super::bell::Bell;
 use super::board::Board;
 use super::source::Source;
 use crate::cli::args::Cli;
+use crate::cli::failure::words;
+use crate::error::{Error, Unfollowed};
 
 /// How long nothing more must be heard after a change before an answer is begun.
 pub(crate) const QUIET: Duration = Duration::from_millis(200);
@@ -30,14 +32,14 @@ pub(crate) const CEILING: Duration = Duration::from_secs(2);
 /// said on the board and on stderr, and the current answer stays; but not while the
 /// command is stopping. One whose reading failed on a file another program held is tried
 /// once more after [`QUIET`] before it is said. `Ok` once the bell says the command stops; else why `source` can
-/// no longer follow the folder, as a message without `leyline: `.
+/// no longer follow the folder.
 pub(crate) fn follow(
     cli: &Cli,
     asked: &Asked,
     board: &Board,
     source: &mut dyn Source,
     bell: &Bell,
-) -> Result<(), String> {
+) -> Result<(), Unfollowed> {
     // The mark of the last answer made without the reach; none after a failure, or an
     // answer with the reach, so that the next change is always tried.
     let mut last: Option<Mark> = None;
@@ -106,11 +108,10 @@ pub(crate) fn attempt(
     }));
     let message = match made {
         Ok(Ok(answer)) => return Ok(answer),
-        Ok(Err(failure)) => failure.message,
-        Err(payload) => format!(
-            "leyline: the engine panicked: {}",
-            panic_text(payload.as_ref())
-        ),
+        Ok(Err(failure)) => words(&failure),
+        Err(payload) => words(&Error::AnswerPanicked {
+            text: panic_text(payload.as_ref()),
+        }),
     };
     Err(Unmade { message, held })
 }
@@ -137,6 +138,7 @@ mod tests {
 
     use super::{Asked, Bell, Board, Source, follow, panic_text};
     use crate::cli::args::Cli;
+    use crate::error::Unfollowed;
 
     /// A source whose every reading panics, and that hears one change and then can no
     /// longer follow the folder.
@@ -156,12 +158,19 @@ mod tests {
             panic!("read {}", self.reads);
         }
 
-        fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, String> {
+        fn changed(
+            &mut self,
+            _: Duration,
+            _: Duration,
+            _: &AtomicBool,
+        ) -> Result<bool, Unfollowed> {
             self.waits += 1;
             if self.waits == 1 {
                 Ok(true)
             } else {
-                Err(format!("lost after {} waits", self.waits))
+                Err(Unfollowed::WatchLimit {
+                    watching: self.waits,
+                })
             }
         }
     }
@@ -195,7 +204,7 @@ mod tests {
         let board = Board::new(false);
         let mut source = Panicking { reads: 0, waits: 0 };
         let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
-        assert_eq!(followed, Err("lost after 2 waits".to_string()));
+        assert_eq!(followed, Err(Unfollowed::WatchLimit { watching: 2 }));
         assert_eq!((source.reads, source.waits), (2, 2));
         let (_, message) = board.message();
         let said: serde_json::Value = serde_json::from_str(&message).unwrap();
@@ -219,9 +228,14 @@ mod tests {
             Folder::read(repo, base, options)
         }
 
-        fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, String> {
+        fn changed(
+            &mut self,
+            _: Duration,
+            _: Duration,
+            _: &AtomicBool,
+        ) -> Result<bool, Unfollowed> {
             self.waits += 1;
-            Err("cannot watch the working folder: lost".to_string())
+            Err(Unfollowed::WatchEnded)
         }
     }
 
@@ -231,10 +245,7 @@ mod tests {
         let board = Board::new(false);
         let mut source = Lost { waits: 0 };
         let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
-        assert_eq!(
-            followed,
-            Err("cannot watch the working folder: lost".to_string())
-        );
+        assert_eq!(followed, Err(Unfollowed::WatchEnded));
         assert_eq!(source.waits, 1);
         // The answer made before is published.
         assert_eq!(board.answer().map(|(n, _)| n), Some(1));
@@ -265,8 +276,13 @@ mod tests {
             Folder::read(repo, base, options)
         }
 
-        fn changed(&mut self, _: Duration, _: Duration, _: &AtomicBool) -> Result<bool, String> {
-            Err("lost".to_string())
+        fn changed(
+            &mut self,
+            _: Duration,
+            _: Duration,
+            _: &AtomicBool,
+        ) -> Result<bool, Unfollowed> {
+            Err(Unfollowed::WatchEnded)
         }
     }
 
@@ -282,7 +298,7 @@ mod tests {
             states: Vec::new(),
         };
         let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
-        assert_eq!(followed, Err("lost".to_string()));
+        assert_eq!(followed, Err(Unfollowed::WatchEnded));
         // The board said the first answer was being worked out at both readings.
         assert_eq!(source.states, ["first", "first"]);
         let said: serde_json::Value = serde_json::from_str(&board.message().1).unwrap();
@@ -301,7 +317,7 @@ mod tests {
             states: Vec::new(),
         };
         let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
-        assert_eq!(followed, Err("lost".to_string()));
+        assert_eq!(followed, Err(Unfollowed::WatchEnded));
         assert_eq!(source.states.len(), 2);
         let said: serde_json::Value = serde_json::from_str(&board.message().1).unwrap();
         assert_eq!(said["state"], "failed");

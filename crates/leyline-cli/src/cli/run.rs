@@ -18,6 +18,7 @@ use crate::cli::{changed, city, defs, diff, dupes, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
+use crate::error::Error;
 use crate::usecases::city::CodeLimit;
 use crate::{doctor, rename, setup};
 
@@ -86,7 +87,7 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             deps,
             code_limit,
         };
-        return live::run(cli, &wanted);
+        return Ok(live::run(cli, &wanted)?);
     }
     let asked = city::Asked {
         path: path.as_deref(),
@@ -319,7 +320,7 @@ pub fn main() -> ExitCode {
                 Err(e) => {
                     eprintln!(
                         "{}",
-                        Failure::error(format!("cannot write output: {e}")).message
+                        Failure::from(Error::OutputNotWritten { why: e }).message
                     );
                     ExitCode::FAILURE
                 }

@@ -100,6 +100,31 @@ pub(crate) enum Error {
     NotInTheTable { address: String },
     /// A rename refused before anything is written, for the reason its data gives.
     RenameRefused { refusal: Refusal },
+    /// `city --watch` cannot listen on the loopback address at `port` (0: a free one),
+    /// for `why`.
+    CannotListen {
+        port: u16,
+        why: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// `city --watch` cannot write its address on stdout, for `why`.
+    OutputNotWritten { why: std::io::Error },
+    /// `city --watch` cannot make its token from the system's randomness, for `why`.
+    NoToken { why: getrandom::Error },
+    /// `city --watch` cannot handle the interrupt itself, for `why`.
+    InterruptNotCaught { why: ctrlc::Error },
+    /// `city --watch` cannot watch the working folder at all, for `why`.
+    FolderNotWatched { why: notify::Error },
+    /// `city --watch`'s server stopped accepting connections, for `why`: it does not
+    /// accept again.
+    StoppedAccepting { why: std::io::Error },
+    /// `city --watch` no longer follows the working folder, though it was not stopping,
+    /// for `why`.
+    NoLongerFollowing { why: Unfollowed },
+    /// An answer of `city --watch` raised a panic, with this text: said on its page and
+    /// on stderr, and the command goes on.
+    AnswerPanicked { text: String },
+    /// The description `city` gives cannot be made JSON, for `why`.
+    DescriptionNotSerialised { why: serde_json::Error },
 }
 
 /// What could not be made of a page and its description.
@@ -109,6 +134,20 @@ pub(crate) enum Unwritten {
     Folder,
     /// One of the two files.
     File,
+}
+
+/// Why `city --watch` no longer follows the working folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unfollowed {
+    /// The system's limit on watches refused a directory, with `watching` directories
+    /// watched.
+    WatchLimit { watching: usize },
+    /// The watch of the working folder ended.
+    WatchEnded,
+    /// The answers ended, though nothing stopped them.
+    AnswersEnded,
+    /// The thread that makes the answers panicked outside an answer, with this text.
+    Panicked { text: String },
 }
 
 impl From<HistoryError> for Error {

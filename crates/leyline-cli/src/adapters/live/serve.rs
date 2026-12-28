@@ -9,7 +9,7 @@ use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use super::board::Board;
-use crate::cli::failure::Failure;
+use crate::error::Error;
 
 /// The headers every response carries.
 const GUARDS: [(&str, &str); 3] = [
@@ -36,10 +36,10 @@ pub(crate) struct Guard {
 }
 
 /// Listens on the loopback address, on `port` or a free one: the server and its port.
-pub(crate) fn bind(port: Option<u16>) -> Result<(Arc<Server>, u16), Failure> {
+pub(crate) fn bind(port: Option<u16>) -> Result<(Arc<Server>, u16), Error> {
     let asked = port.unwrap_or(0);
     let server = Server::http(("127.0.0.1", asked))
-        .map_err(|e| Failure::error(format!("cannot listen on 127.0.0.1:{asked}: {e}")))?;
+        .map_err(|why| Error::CannotListen { port: asked, why })?;
     let port = server
         .server_addr()
         .to_ip()
@@ -57,7 +57,7 @@ pub(crate) fn serve(
     guard: &Arc<Guard>,
     board: &Arc<Board>,
     stopped: &AtomicBool,
-) -> Result<(), Failure> {
+) -> Result<(), Error> {
     loop {
         match server.recv() {
             Ok(request) => {
@@ -65,11 +65,7 @@ pub(crate) fn serve(
                 std::thread::spawn(move || answer(request, &guard, &board));
             }
             Err(_) if stopped.load(Ordering::SeqCst) => return Ok(()),
-            Err(e) => {
-                return Err(Failure::error(format!(
-                    "stopped accepting connections: {e}"
-                )));
-            }
+            Err(why) => return Err(Error::StoppedAccepting { why }),
         }
     }
 }
@@ -254,7 +250,7 @@ mod tests {
 
     #[test]
     fn the_listener_is_on_a_loopback_address() {
-        let (server, port) = bind(None).unwrap_or_else(|f| panic!("{}", f.message));
+        let (server, port) = bind(None).unwrap_or_else(|f| panic!("{f:?}"));
         let addr = server.server_addr().to_ip().unwrap();
         assert!(addr.ip().is_loopback(), "{addr}");
         assert_eq!(addr.port(), port);
