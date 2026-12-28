@@ -7,9 +7,8 @@ use std::path::PathBuf;
 use sorcerer_leyline_history::{Change, CommitId, Unread};
 
 use super::source::Source;
-use crate::adapters::env::{Env, NotesInForce};
+use crate::adapters::env::{Env, GlobalOptions, NotesInForce};
 use crate::adapters::watch_notes::WatchNotes;
-use crate::cli::args::Cli;
 use crate::cli::city;
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
@@ -19,12 +18,15 @@ use crate::usecases::city::CodeLimit;
 /// What every answer of a run is asked, owned by the thread that makes them.
 #[derive(Clone)]
 pub(crate) struct Asked {
+    /// The options the command runs with: `-C DIR`, `--store`, `--ignore-file` and
+    /// `--file-budget`.
+    pub(crate) global: GlobalOptions,
     /// Only definitions whose file is this file or under this directory.
     pub(crate) path: Option<String>,
     /// What uses what changed: `--deps`.
     pub(crate) deps: Option<DepsArgs>,
-    /// The most bytes of line text the code may hold; `None`: the code is left out.
-    pub(crate) code_limit: Option<u64>,
+    /// Whether the code is carried, and up to how many bytes of line text.
+    pub(crate) code_limit: CodeLimit,
     /// The engine's ignore file, whose bytes each answer's mark holds; `None` for none.
     pub(crate) ignore_file: Option<PathBuf>,
 }
@@ -63,7 +65,6 @@ pub(crate) struct Answer {
 /// `last`, that of the last answer made, which is the current one. `held` is set when
 /// the reading of the folder failed on a file another program held.
 pub(crate) fn make(
-    cli: &Cli,
     asked: &Asked,
     with_reach: &dyn Fn(&CommitId) -> bool,
     source: &mut dyn Source,
@@ -75,7 +76,7 @@ pub(crate) fn make(
         .ignore_file
         .as_ref()
         .and_then(|path| std::fs::read(path).ok());
-    let mut env = Env::new(&cli.global_options())?;
+    let mut env = Env::new(&asked.global)?;
     env.notes = NotesInForce::Watch(WatchNotes::default());
     let head = env.repo.resolve("HEAD")?;
     let with_reach = asked.deps.is_some() && with_reach(&head);
@@ -102,9 +103,7 @@ pub(crate) fn make(
         } else {
             None
         },
-        code_limit: asked
-            .code_limit
-            .map_or(CodeLimit::LeftOut, CodeLimit::Bytes),
+        code_limit: asked.code_limit,
     };
     let text = city::description_json(&mut env, "HEAD", WORKTREE, &wanted)?;
     Ok(Some(Answer {

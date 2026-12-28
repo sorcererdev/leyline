@@ -9,10 +9,12 @@ use sorcerer_leyline_city::domain::page::page;
 use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::disk_pages::{Written, pages_dir, write_both};
 use crate::adapters::env::{Env, GlobalOptions};
+use crate::adapters::live::{self, Handed, Stopping, Watch};
 use crate::cli::changed::asked;
-use crate::cli::failure::Failure;
+use crate::cli::failure::{Failure, words};
 use crate::cli::format::Format;
 use crate::cli::render::{clean, json};
+use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
 use crate::domain::deps_request::DepsArgs;
 use crate::error::Error;
 use crate::usecases::city::{self, CodeLimit, city};
@@ -52,6 +54,29 @@ pub(crate) fn run(
             Ok(wrote(&written))
         }
     }
+}
+
+/// `leyline city --watch [PATH] [--port PORT] [--deps] [--no-code | --code-limit
+/// BYTES]`: runs the live city, handing it the words it says while it runs and how a
+/// second interrupt ends the process, until it is stopped; nothing more on stdout then.
+/// The address line is printed by the live city, before it serves.
+pub(crate) fn watch(global: &GlobalOptions, watch: &Watch<'_>) -> Result<String, Failure> {
+    let handed = Handed {
+        words,
+        address_line,
+        stopping: Stopping {
+            patience: STOP_PATIENCE,
+            signalled: SIGNALLED,
+        },
+    };
+    live::run(global, watch, &handed)?;
+    Ok(String::new())
+}
+
+/// The line that gives the live city's address: on the loopback address, at `port`,
+/// with the token, `http://127.0.0.1:8123/?t=0123abcd…`.
+fn address_line(port: u16, token: &str) -> String {
+    format!("http://127.0.0.1:{port}/?t={token}")
 }
 
 /// The description's JSON text, as `city --json` prints it: what the live city's answer

@@ -14,8 +14,8 @@ use super::answer::Asked;
 use super::bell::{Bell, LOOK};
 use super::board::Board;
 use super::follow;
+use super::follow::Words;
 use super::source::Source;
-use crate::cli::args::Cli;
 use crate::error::Unfollowed;
 
 /// The folder read from the disk, unwatched: the answering thread watches.
@@ -42,7 +42,7 @@ impl Source for Unwatched {
 /// [`Board::reach_wanted`] from giving it again. An answer
 /// with the reach that fails where one without it fails too says nothing of the reach
 /// (the code over its limit, say): the reach is then tried again after the next answer.
-pub(crate) fn reach(cli: &Cli, asked: &Asked, board: &Board, bell: &Bell) {
+pub(crate) fn reach(asked: &Asked, words: Words, board: &Board, bell: &Bell) {
     let mut after = 0;
     while let Some((wanted, readings)) = board.reach_wanted(after, bell.stopped(), LOOK) {
         if bell.is_stopped() {
@@ -56,7 +56,7 @@ pub(crate) fn reach(cli: &Cli, asked: &Asked, board: &Board, bell: &Bell) {
             *head.borrow_mut() = Some(found.clone());
             true
         };
-        let made = follow::attempt(cli, asked, &with_reach, &mut Unwatched, None);
+        let made = follow::attempt(asked, words, &with_reach, &mut Unwatched, None);
         if bell.is_stopped() {
             return;
         }
@@ -66,7 +66,7 @@ pub(crate) fn reach(cli: &Cli, asked: &Asked, board: &Board, bell: &Bell) {
             // The reach failed only when an answer without it can be made. When neither
             // can, nothing is said of the reach: it is tried again after the next answer.
             Err(unmade)
-                if follow::attempt(cli, asked, &|_| false, &mut Unwatched, None).is_ok() =>
+                if follow::attempt(asked, words, &|_| false, &mut Unwatched, None).is_ok() =>
             {
                 board.reached(head, Err(reason(&unmade.message)));
             }

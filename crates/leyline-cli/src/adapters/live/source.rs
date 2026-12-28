@@ -13,7 +13,6 @@
 //! | `lost`    | why the disk can no longer follow the folder          | set once, when the system's limit refuses a walked directory |
 
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -27,7 +26,7 @@ use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
 use super::bell::LOOK;
 use crate::adapters::env::{Env, resolved};
-use crate::cli::render;
+use crate::adapters::watch_notes::WatchNotes;
 use crate::error::{Error, Unfollowed};
 
 /// Where the working folder's text comes from, and what says it may have changed.
@@ -87,6 +86,8 @@ pub(crate) struct Disk {
     pending: bool,
     /// Whether a watch that failed has been said, which is said once.
     said: bool,
+    /// What says it, on stderr.
+    notes: WatchNotes,
     /// Why the disk can no longer follow the folder: the system's limit on watches
     /// refused a directory a good reading walked.
     lost: Option<Unfollowed>,
@@ -326,6 +327,7 @@ impl Disk {
             own: Own::of(env),
             pending: false,
             said: false,
+            notes: WatchNotes::default(),
             lost: None,
         };
         disk.apply(ops, Limit::Said);
@@ -379,12 +381,7 @@ impl Disk {
     fn say(&mut self, path: &Path, error: &notify::Error) {
         if !self.said {
             self.said = true;
-            let shown = render::clean(&path.display().to_string());
-            let _ = writeln!(
-                std::io::stderr(),
-                "leyline: cannot watch {shown}: {}",
-                render::clean(&error.to_string())
-            );
+            self.notes.watch_not_made(path, error);
         }
     }
 

@@ -102,6 +102,7 @@ fn options(
 
 /// The four global options a command runs with, as the command line gives them: `-C DIR`,
 /// `--store`, `--ignore-file` and `--file-budget`.
+#[derive(Clone)]
 pub(crate) struct GlobalOptions {
     /// `-C DIR`: find the repository starting from it instead of the current directory.
     pub(crate) dir: Option<PathBuf>,

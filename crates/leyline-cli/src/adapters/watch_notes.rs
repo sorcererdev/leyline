@@ -1,7 +1,9 @@
 //! The lines `city --watch` says on stderr while it answers: one when the indexer starts
-//! and one when it has ended, and nothing of the rest.
+//! and one when it has ended, and nothing of the rest; and, once in a run, that a watch
+//! of the working folder could not be made.
 
 use std::io::Write;
+use std::path::Path;
 #[cfg(test)]
 use std::sync::Mutex;
 
@@ -63,6 +65,16 @@ impl Notes for WatchNotes {
 }
 
 impl WatchNotes {
+    /// Says that the watch of `path` could not be made, for `error`, both made safe:
+    /// `leyline: cannot watch /repo/src: too many open files`.
+    pub(crate) fn watch_not_made(&self, path: &Path, error: &notify::Error) {
+        self.say(&format!(
+            "leyline: cannot watch {}: {}",
+            clean(&path.display().to_string()),
+            clean(&error.to_string())
+        ));
+    }
+
     /// For a test: notes whose lines are kept, to be read with [`WatchNotes::kept`].
     #[cfg(test)]
     fn keeping() -> WatchNotes {
@@ -144,6 +156,22 @@ mod tests {
              indexer ended: idx\\u{1b} on 0123456789ab\n\
              indexer started: idx\\u{1b} on 0123456789ab\n\
              indexer ended: idx\\u{1b} on 0123456789ab\n"
+        );
+    }
+
+    /// What `live/source.rs::say` wrote before: `leyline: `, the path and the error, each
+    /// made safe.
+    #[test]
+    fn a_watch_not_made_is_said_with_its_path_and_why() {
+        let notes = WatchNotes::keeping();
+        let error = notify::Error::generic("refused\u{1b}");
+        notes.watch_not_made(std::path::Path::new("/r/src\u{1b}"), &error);
+        assert_eq!(
+            notes.kept(),
+            format!(
+                "leyline: cannot watch /r/src\\u{{1b}}: {}\n",
+                error.to_string().replace('\u{1b}', "\\u{1b}")
+            )
         );
     }
 

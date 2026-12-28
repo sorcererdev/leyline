@@ -7,4 +7,4 @@ mod run;
 mod serve;
 mod source;
 
-pub(crate) use run::{Wanted, run};
+pub(crate) use run::{Handed, Stopping, Watch, run};

@@ -79,20 +79,24 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
         budget_seconds: *indexer_budget,
         errors_file: false,
     });
-    let code_limit = (!no_code).then_some(*code_limit);
+    let code_limit = if *no_code {
+        CodeLimit::LeftOut
+    } else {
+        CodeLimit::Bytes(*code_limit)
+    };
     if let Some(watch) = watch {
-        let wanted = live::Wanted {
+        let watch = live::Watch {
             path: watch.as_deref(),
             port: *port,
             deps,
             code_limit,
         };
-        return Ok(live::run(cli, &wanted)?);
+        return city::watch(global, &watch);
     }
     let asked = city::Asked {
         path: path.as_deref(),
         deps: deps.as_ref(),
-        code_limit: code_limit.map_or(CodeLimit::LeftOut, CodeLimit::Bytes),
+        code_limit,
     };
     city::run(
         global,

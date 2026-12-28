@@ -6,29 +6,51 @@ use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
-use crate::adapters::env::{Env, engine_ignore_file};
-use crate::cli::args::Cli;
-use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
+use crate::adapters::env::{Env, GlobalOptions, engine_ignore_file};
 use crate::domain::deps_request::DepsArgs;
 use crate::error::{Error, Unfollowed};
+use crate::usecases::city::CodeLimit;
 
 use super::answer::Asked;
 use super::bell::Bell;
 use super::board::Board;
+use super::follow::Words;
 use super::source::Source;
 use super::{follow, reach, serve, source};
 
-/// What the command line asks of `city --watch`.
-pub(crate) struct Wanted<'a> {
+/// What the command line asks of `city --watch`, beside the global options.
+pub(crate) struct Watch<'a> {
     /// Only definitions whose file is this file or under this directory.
     pub(crate) path: Option<&'a str>,
     /// The port to listen on; a free one when `None`.
     pub(crate) port: Option<u16>,
     /// What uses what changed is also asked: `--deps`.
     pub(crate) deps: Option<DepsArgs>,
-    /// The most bytes of line text the code may hold; `None`: the code is left out.
-    pub(crate) code_limit: Option<u64>,
+    /// Whether the code is carried (`--no-code`), and up to how many bytes of line text.
+    pub(crate) code_limit: CodeLimit,
+}
+
+/// What the command line hands `city --watch` besides what is asked: the words it says
+/// while it runs, and how a second interrupt ends the process.
+pub(crate) struct Handed {
+    /// The words of a failure, said on the page and on stderr when an answer cannot be
+    /// made.
+    pub(crate) words: Words,
+    /// The line printed on stdout before anything is served, from the port listened on
+    /// and the token: `http://127.0.0.1:PORT/?t=TOKEN`.
+    pub(crate) address_line: fn(u16, &str) -> String,
+    /// How a second interrupt ends the process.
+    pub(crate) stopping: Stopping,
+}
+
+/// How a second interrupt ends the process: once a run of the indexer is stopped with
+/// all it started, for `patience` at most, with the exit status `signalled`.
+#[derive(Clone, Copy)]
+pub(crate) struct Stopping {
+    pub(crate) patience: Duration,
+    pub(crate) signalled: i32,
 }
 
 /// The digits of the token: 16 bytes, 32 hexadecimal digits.
@@ -38,26 +60,28 @@ const TOKEN_BYTES: usize = 16;
 /// the address with its token, works out the answer and a new one after each change to
 /// the folder or to HEAD, and serves the current one until interrupted. With `--deps`
 /// the indexer runs on a thread of its own, and the answers carry the reach once it is
-/// in for HEAD's commit. The empty string when the command is stopped, once the answer
-/// in the making is done and a run of the indexer is stopped. When the folder can no
-/// longer be followed, the command stops as it does then, and fails saying why.
-pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Error> {
+/// in for HEAD's commit. `Ok` when the command is stopped, once the answer in the making
+/// is done and a run of the indexer is stopped. When the folder can no longer be
+/// followed, the command stops as it does then, and fails saying why. What it says and
+/// how a second interrupt ends it are `handed`.
+pub(crate) fn run(global: &GlobalOptions, watch: &Watch, handed: &Handed) -> Result<(), Error> {
     // What can never be answered fails before anything is printed.
-    let env = Env::new(&cli.global_options())?;
+    let env = Env::new(global)?;
     let asked = Asked {
-        path: wanted.path.map(str::to_string),
-        deps: wanted.deps.clone(),
-        code_limit: wanted.code_limit,
-        ignore_file: engine_ignore_file(&env.repo, cli.ignore_file.as_deref()),
+        global: global.clone(),
+        path: watch.path.map(str::to_string),
+        deps: watch.deps.clone(),
+        code_limit: watch.code_limit,
+        ignore_file: engine_ignore_file(&env.repo, global.ignore_file.as_deref()),
     };
     let source = source::Disk::new(&env, asked.ignore_file.as_deref())?;
     drop(env);
     let token = token()?;
-    let (server, port) = serve::bind(wanted.port)?;
+    let (server, port) = serve::bind(watch.port)?;
     let bell = Arc::new(Bell::default());
-    on_interrupt(Arc::clone(&server), Arc::clone(&bell))?;
+    on_interrupt(Arc::clone(&server), Arc::clone(&bell), handed.stopping)?;
     let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "http://127.0.0.1:{port}/?t={token}")
+    writeln!(stdout, "{}", (handed.address_line)(port, &token))
         .and_then(|()| stdout.flush())
         .map_err(|why| Error::OutputNotWritten { why })?;
     drop(stdout);
@@ -65,10 +89,10 @@ pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Error> {
     let reaching = asked
         .deps
         .is_some()
-        .then(|| reach_on_a_thread(cli, asked.clone(), &board, &bell));
+        .then(|| reach_on_a_thread(asked.clone(), handed.words, &board, &bell));
     let following = follow_on_a_thread(
-        cli,
         without_runs(asked),
+        handed.words,
         source,
         (&board, &bell),
         Arc::clone(&server),
@@ -86,7 +110,7 @@ pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Error> {
     served?;
     match ended {
         Some(why) => Err(Error::NoLongerFollowing { why }),
-        None => Ok(String::new()),
+        None => Ok(()),
     }
 }
 
@@ -108,13 +132,17 @@ fn token() -> Result<String, Error> {
 
 /// On the first interrupt, `SIGTERM` or `SIGHUP`, a run of the indexer is stopped, the
 /// threads are told to end and the server stops waiting for requests; on a second the
-/// process ends at once, once a run of the indexer is stopped with all it started (for
-/// [`STOP_PATIENCE`] at most).
-fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), Error> {
+/// process ends at once, as `stopping` says: once a run of the indexer is stopped with
+/// all it started (for its patience at most), with its exit status.
+fn on_interrupt(
+    server: Arc<tiny_http::Server>,
+    bell: Arc<Bell>,
+    stopping: Stopping,
+) -> Result<(), Error> {
     ctrlc::set_handler(move || {
         if bell.stop() {
-            sorcerer_leyline_deps::end_runs(STOP_PATIENCE);
-            std::process::exit(SIGNALLED);
+            sorcerer_leyline_deps::end_runs(stopping.patience);
+            std::process::exit(stopping.signalled);
         }
         sorcerer_leyline_deps::stop_runs();
         server.unblock();
@@ -128,17 +156,16 @@ fn on_interrupt(server: Arc<tiny_http::Server>, bell: Arc<Bell>) -> Result<(), E
 /// interrupt does: the bell, a run of the indexer, the server's wait for requests; and
 /// gives why.
 fn follow_on_a_thread(
-    cli: &Cli,
     asked: Asked,
+    words: Words,
     mut source: impl Source + Send + 'static,
     (board, bell): (&Arc<Board>, &Arc<Bell>),
     server: Arc<tiny_http::Server>,
 ) -> JoinHandle<Option<Unfollowed>> {
-    let cli = cli.clone();
     let (board, bell) = (Arc::clone(board), Arc::clone(bell));
     std::thread::spawn(move || {
         let followed = catch_unwind(AssertUnwindSafe(|| {
-            follow::follow(&cli, &asked, &board, &mut source, &bell)
+            follow::follow(&asked, words, &board, &mut source, &bell)
         }));
         // Stopping already: the end is the stop's.
         if bell.stop() {
@@ -165,14 +192,13 @@ fn why_ended(followed: std::thread::Result<Result<(), Unfollowed>>) -> Unfollowe
 /// Has the indexer run on a thread of its own, which owns what it needs, until the bell
 /// says the command stops.
 fn reach_on_a_thread(
-    cli: &Cli,
     asked: Asked,
+    words: Words,
     board: &Arc<Board>,
     bell: &Arc<Bell>,
 ) -> JoinHandle<()> {
-    let cli = cli.clone();
     let (board, bell) = (Arc::clone(board), Arc::clone(bell));
-    std::thread::spawn(move || reach::reach(&cli, &asked, &board, &bell))
+    std::thread::spawn(move || reach::reach(&asked, words, &board, &bell))
 }
 
 #[cfg(test)]

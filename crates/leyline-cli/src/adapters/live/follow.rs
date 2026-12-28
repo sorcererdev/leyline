@@ -13,8 +13,6 @@ use super::answer::{self, Answer, Asked, Mark};
 use super::bell::Bell;
 use super::board::Board;
 use super::source::Source;
-use crate::cli::args::Cli;
-use crate::cli::failure::words;
 use crate::error::{Error, Unfollowed};
 
 /// How long nothing more must be heard after a change before an answer is begun.
@@ -24,6 +22,10 @@ pub(crate) const QUIET: Duration = Duration::from_millis(200);
 /// written without pause does not hold the answers back.
 pub(crate) const CEILING: Duration = Duration::from_secs(2);
 
+/// The words of a failure, as the command line says them, `leyline: ` and all: what is
+/// said on the board and on stderr when an answer cannot be made.
+pub(crate) type Words = fn(&Error) -> String;
+
 /// Makes an answer, and one more after each change `source` hears and each ring of
 /// `bell`, until the bell says the command stops. What is heard while an answer is made
 /// is kept by `source`, and a ring by the bell, so that exactly one more answer follows
@@ -31,11 +33,11 @@ pub(crate) const CEILING: Duration = Duration::from_secs(2);
 /// the commit HEAD names. An answer that cannot be made, the engine's panic included, is
 /// said on the board and on stderr, and the current answer stays; but not while the
 /// command is stopping. One whose reading failed on a file another program held is tried
-/// once more after [`QUIET`] before it is said. `Ok` once the bell says the command stops; else why `source` can
+/// once more after [`QUIET`] before it is said, in `words`. `Ok` once the bell says the command stops; else why `source` can
 /// no longer follow the folder.
 pub(crate) fn follow(
-    cli: &Cli,
     asked: &Asked,
+    words: Words,
     board: &Board,
     source: &mut dyn Source,
     bell: &Bell,
@@ -46,7 +48,7 @@ pub(crate) fn follow(
     let with_reach = |head: &CommitId| board.reach_in(head);
     loop {
         board.working();
-        let mut made = attempt(cli, asked, &with_reach, source, last.as_ref());
+        let mut made = attempt(asked, words, &with_reach, source, last.as_ref());
         // A file that refuses to be read while another program saves it is read again
         // after the quiet time, and is no error unless it still refuses then.
         if made.as_ref().is_err_and(|unmade| unmade.held) && !bell.is_stopped() {
@@ -54,7 +56,7 @@ pub(crate) fn follow(
             // A stop heard during the wait ends it here, with no second reading: the
             // failure is then not said (below), as for any failure while stopping.
             if !bell.is_stopped() {
-                made = attempt(cli, asked, &with_reach, source, last.as_ref());
+                made = attempt(asked, words, &with_reach, source, last.as_ref());
             }
         }
         match made {
@@ -94,17 +96,17 @@ pub(crate) struct Unmade {
 }
 
 /// One answer, with the reach when `with_reach` is true of HEAD, or why it could not be
-/// made.
+/// made, in `words`.
 pub(crate) fn attempt(
-    cli: &Cli,
     asked: &Asked,
+    words: Words,
     with_reach: &dyn Fn(&CommitId) -> bool,
     source: &mut dyn Source,
     last: Option<&Mark>,
 ) -> Result<Option<Answer>, Unmade> {
     let mut held = false;
     let made = catch_unwind(AssertUnwindSafe(|| {
-        answer::make(cli, asked, with_reach, source, last, &mut held)
+        answer::make(asked, with_reach, source, last, &mut held)
     }));
     let message = match made {
         Ok(Ok(answer)) => return Ok(answer),
@@ -138,7 +140,9 @@ mod tests {
 
     use super::{Asked, Bell, Board, Source, follow, panic_text};
     use crate::cli::args::Cli;
+    use crate::cli::failure::words;
     use crate::error::Unfollowed;
+    use crate::usecases::city::CodeLimit;
 
     /// A source whose every reading panics, and that hears one change and then can no
     /// longer follow the folder.
@@ -175,12 +179,14 @@ mod tests {
         }
     }
 
-    /// What every answer of these tests is asked: the whole folder, nothing more.
-    fn asked() -> Asked {
+    /// What every answer of these tests is asked, with the options of `cli`: the whole
+    /// folder, nothing more.
+    fn asked(cli: &Cli) -> Asked {
         Asked {
+            global: cli.global_options(),
             path: None,
             deps: None,
-            code_limit: None,
+            code_limit: CodeLimit::LeftOut,
             ignore_file: None,
         }
     }
@@ -203,7 +209,7 @@ mod tests {
         let (_r, _store, cli) = repository();
         let board = Board::new(false);
         let mut source = Panicking { reads: 0, waits: 0 };
-        let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
+        let followed = follow(&asked(&cli), words, &board, &mut source, &Bell::default());
         assert_eq!(followed, Err(Unfollowed::WatchLimit { watching: 2 }));
         assert_eq!((source.reads, source.waits), (2, 2));
         let (_, message) = board.message();
@@ -244,7 +250,7 @@ mod tests {
         let (_r, _store, cli) = repository();
         let board = Board::new(false);
         let mut source = Lost { waits: 0 };
-        let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
+        let followed = follow(&asked(&cli), words, &board, &mut source, &Bell::default());
         assert_eq!(followed, Err(Unfollowed::WatchEnded));
         assert_eq!(source.waits, 1);
         // The answer made before is published.
@@ -297,7 +303,7 @@ mod tests {
             board: &board,
             states: Vec::new(),
         };
-        let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
+        let followed = follow(&asked(&cli), words, &board, &mut source, &Bell::default());
         assert_eq!(followed, Err(Unfollowed::WatchEnded));
         // The board said the first answer was being worked out at both readings.
         assert_eq!(source.states, ["first", "first"]);
@@ -316,7 +322,7 @@ mod tests {
             board: &board,
             states: Vec::new(),
         };
-        let followed = follow(&cli, &asked(), &board, &mut source, &Bell::default());
+        let followed = follow(&asked(&cli), words, &board, &mut source, &Bell::default());
         assert_eq!(followed, Err(Unfollowed::WatchEnded));
         assert_eq!(source.states.len(), 2);
         let said: serde_json::Value = serde_json::from_str(&board.message().1).unwrap();
@@ -335,7 +341,10 @@ mod tests {
         let bell = Bell::default();
         bell.stop();
         let mut source = Lost { waits: 0 };
-        assert_eq!(follow(&cli, &asked(), &board, &mut source, &bell), Ok(()));
+        assert_eq!(
+            follow(&asked(&cli), words, &board, &mut source, &bell),
+            Ok(())
+        );
     }
 
     #[test]
