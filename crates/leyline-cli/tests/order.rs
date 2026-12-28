@@ -1184,3 +1184,311 @@ fn dupes_as_json_says_the_history_and_makes_only_the_store() {
         format!("{{\n  \"commit\": \"{head}\",\n  \"code\": {empty},\n  \"tests\": {empty}\n}}\n")
     );
 }
+
+// ---- `users`, `uses` and `reach`, each failure and each file made in its order ----
+
+/// `b.py`: `g` calls `f`.
+const G_CALLS: &str = "from a import f\n\n\ndef g():\n    return f()\n";
+/// A file of a language with no indexer.
+const NO_INDEXER: &str = "module Q where\n\nqq :: Int\nqq = 1\n";
+/// What the folder's reading says of a new Python file that does not parse.
+const NOT_PARSED: &str = "working folder: not read (a syntax error, and not in HEAD): bad.py\n";
+
+/// One commit of `a.py` and `b.py`, where `g` calls `f`, with `python` more Python files
+/// in the index the fake indexer gives, and `others` beside them in no index.
+fn questioned(python: &[(&str, &str)], others: &[(&str, &str)]) -> History {
+    let language = sorcerer_leyline_lang::by_name("python").expect("python is registered");
+    let mut h = History::new();
+    let mut files = vec![("a.py", F), ("b.py", G_CALLS)];
+    files.extend_from_slice(python);
+    for (path, text) in files.iter().chain(others) {
+        h.write(path, text);
+    }
+    let index = FakeIndex::new(language, &files)
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .scip();
+    h.fake("one", index);
+    h.commit("one");
+    h
+}
+
+/// Runs `args` with the fake indexer, expecting `code`, and checks the whole of stderr
+/// and the files beside the store; gives stdout.
+fn asked_of(h: &History, args: &[&str], code: i32, stderr: &str, files: &[String]) -> String {
+    let out = h.run_fake(args, code);
+    assert_eq!(out.stderr, stderr, "{args:?}");
+    assert_eq!(beside_store(h), files, "{args:?}");
+    out.stdout
+}
+
+/// A revision that names no commit, a repository with none and an ignore file that cannot
+/// be read each end the three questions before any line, the dependency file and the
+/// store; at `WORKTREE` too.
+#[test]
+fn the_questions_fail_on_the_revision_or_the_ignore_file_before_any_line_and_the_files() {
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    let unreadable = format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n");
+    for question in [&["users", "f"][..], &["uses", "g"], &["reach", "g", "f"]] {
+        let at = |rev: &'static str| [question, &["--at", rev]].concat();
+        let got = ask(&repo(), &at("nosuchrev"), 1);
+        pinned(&got, "leyline: unknown revision: nosuchrev\n", &[]);
+        assert_eq!(got.0.stdout, "");
+        for rev in ["HEAD", "WORKTREE"] {
+            let got = ask(&TestRepo::new(), &at(rev), 1);
+            pinned(&got, "leyline: the repository has no commits\n", &[]);
+            assert_eq!(got.0.stdout, "");
+            let got = ask(
+                &repo(),
+                &[&["--ignore-file", file][..], &at(rev)].concat(),
+                1,
+            );
+            pinned(&got, &unreadable, &[]);
+            assert_eq!(got.0.stdout, "");
+        }
+    }
+}
+
+/// With no indexer to be found, at `WORKTREE` the folder's reading is said, then HEAD's
+/// half cannot be had: only the dependency file is made. A dependency file that is not a
+/// database fails each question at a commit with no line before, and at `WORKTREE` after
+/// the folder's reading; nothing runs, and the file is left as it was.
+#[test]
+fn the_questions_without_a_half_fail_before_the_store_is_made() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    let cannot = "leyline: the dependency half cannot be had for python at HEAD: \
+                  scip-python is not installed.\nRun `leyline setup`.\n";
+    for question in [&["users", "f"][..], &["uses", "g"], &["reach", "g", "f"]] {
+        let got = ask(&r, &[question, &["--at", "WORKTREE"]].concat(), 1);
+        pinned(&got, &format!("{NOT_PARSED}{cannot}"), &["s.deps.db"]);
+        assert_eq!(got.0.stdout, "");
+    }
+    let unusable = "leyline: the dependency half cannot be had for python at HEAD: the \
+                    dependency file cannot be used: store database error: file is not a \
+                    database.\n";
+    let h = questioned(&[], &[]);
+    let deps = h.store().parent().unwrap().join("s.deps.db");
+    std::fs::write(&deps, "garbage\n").unwrap();
+    h.write("bad.py", "def (:\n");
+    let files = ["s.deps.db".to_string()];
+    for question in [&["users", "f"][..], &["uses", "g"], &["reach", "g", "f"]] {
+        asked_of(&h, question, 1, unusable, &files);
+        let at_folder = [question, &["--at", "WORKTREE"]].concat();
+        asked_of(
+            &h,
+            &at_folder,
+            1,
+            &format!("{NOT_PARSED}{unusable}"),
+            &files,
+        );
+    }
+    assert_eq!(std::fs::read(&deps).unwrap(), b"garbage\n");
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// At a commit, each question runs the indexer once, saying only that, then finds its
+/// targets: one that names no definition or several fails, exit 2, `reach`'s first target
+/// before its second; `users` of a module is refused; `uses` and `reach` of one answer.
+/// No store is made, in text or in JSON.
+#[test]
+fn the_questions_at_a_commit_find_their_targets_after_the_indexer_and_make_no_store() {
+    let h = questioned(&[("c.py", F)], &[]);
+    let files = with_the_lock(&h, &["s.deps.db"]);
+    let none = "no definition matches nosuch\n";
+    asked_of(
+        &h,
+        &["users", "nosuch"],
+        2,
+        &format!("{}{none}", running(&h)),
+        &files,
+    );
+    asked_of(&h, &["uses", "nosuch"], 2, none, &files);
+    asked_of(&h, &["reach", "nosuch", "nowhere"], 2, none, &files);
+    let nowhere = "no definition matches nowhere\n";
+    asked_of(&h, &["reach", "g", "nowhere"], 2, nowhere, &files);
+    let several = "f matches 2 definitions:\n  a.py:f\n  c.py:f\n";
+    for question in [&["users", "f"][..], &["uses", "f"], &["reach", "g", "f"]] {
+        asked_of(&h, question, 2, several, &files);
+    }
+    let module = "leyline: b.py is a module; users answers for a definition, not for a module\n";
+    asked_of(&h, &["users", "b.py"], 2, module, &files);
+    asked_of(&h, &["users", "b.py", "../elsewhere"], 2, module, &files);
+    asked_of(&h, &["users", "nosuch", "../elsewhere"], 2, none, &files);
+    for question in [
+        &["users", "b.py:g"][..],
+        &["users", "b.py:g", "--json"],
+        &["uses", "b.py"],
+        &["uses", "b.py:g", "--json"],
+        &["reach", "b.py:g", "a.py:f"],
+        &["reach", "b.py:g", "a.py:f", "--json"],
+    ] {
+        assert_ne!(asked_of(&h, question, 0, "", &files), "", "{question:?}");
+    }
+    assert_eq!(h.fake_runs(), 1);
+}
+
+/// `users` makes its PATH a path from the repository's root after it has found its
+/// target: a PATH outside the repository fails then, and one under which no file is read
+/// fails after, exit 2, naming the revision as typed; the root is as no PATH. At a commit
+/// no store is made; at `WORKTREE` the folder's reading, the indexer and the history are
+/// said first, and the store is made.
+#[test]
+fn users_makes_its_path_from_the_root_after_finding_its_target() {
+    let h = questioned(&[], &[]);
+    let files = with_the_lock(&h, &["s.deps.db"]);
+    let outside = "leyline: path is outside the repository: ../elsewhere\n";
+    let first = format!("{}{outside}", running(&h));
+    asked_of(&h, &["users", "a.py:f", "../elsewhere"], 1, &first, &files);
+    let at = |rev: &str| format!("leyline: no file read at {rev} matches no/such\n");
+    asked_of(&h, &["users", "a.py:f", "no/such"], 2, &at("HEAD"), &files);
+    let head = h.r.git(&["rev-parse", "HEAD"]);
+    let typed = [
+        &["users", "a.py:f", "no/such", "--at"][..],
+        &[head.as_str()],
+    ]
+    .concat();
+    asked_of(&h, &typed, 2, &at(&head), &files);
+    assert_ne!(asked_of(&h, &["users", "a.py:f", "."], 0, "", &files), "");
+
+    h.write("bad.py", "def (:\n");
+    let files = with_the_lock(&h, &["s.db", "s.deps.db"]);
+    let history = "indexed history: 1 commits (1 processed, 0 already done), 4 events\n";
+    let folder = |args: &[&str], code: i32, then: &str, history: &str| {
+        let args = [args, &["--at", "WORKTREE"]].concat();
+        asked_of(
+            &h,
+            &args,
+            code,
+            &format!("{NOT_PARSED}{history}{then}"),
+            &files,
+        )
+    };
+    folder(&["users", "a.py:f", "../elsewhere"], 1, outside, history);
+    let history = "indexed history: 1 commits (0 processed, 1 already done), 0 events\n";
+    folder(&["users", "a.py:f", "no/such"], 2, &at("WORKTREE"), history);
+    assert_ne!(folder(&["users", "a.py:f", "."], 0, "", history), "");
+}
+
+/// At a commit, a target that no table holds when a language with no indexer has a file
+/// is looked for among that language's definitions, read from the store, which is made
+/// then and only then: one found there fails saying it has no indexer, none fails as
+/// `show` would; a store that is not a database, or a file over its budget, fails in its
+/// place.
+#[test]
+fn the_questions_at_a_commit_make_the_store_only_to_say_a_language_has_no_indexer() {
+    let h = questioned(&[], &[("q.hs", NO_INDEXER)]);
+    let files = with_the_lock(&h, &["s.deps.db"]);
+    asked_of(&h, &["users", "a.py:f"], 0, &running(&h), &files);
+    let files = with_the_lock(&h, &["s.db", "s.deps.db"]);
+    let qq = "leyline: q.hs:qq is in a language with no indexer; this question needs the \
+              dependency half\n";
+    asked_of(&h, &["users", "qq"], 2, qq, &files);
+    asked_of(&h, &["uses", "q.hs:qq"], 2, qq, &files);
+    asked_of(&h, &["reach", "qq", "f"], 2, qq, &files);
+    asked_of(&h, &["reach", "f", "qq"], 2, qq, &files);
+    let none = "no definition matches nosuch\n";
+    asked_of(&h, &["users", "nosuch"], 2, none, &files);
+
+    let h = questioned(&[], &[("q.hs", NO_INDEXER)]);
+    std::fs::write(h.store(), "garbage\n").unwrap();
+    let foreign = "leyline: store database error: file is not a database\n";
+    let files = with_the_lock(&h, &["s.db", "s.deps.db"]);
+    asked_of(
+        &h,
+        &["users", "qq"],
+        1,
+        &format!("{}{foreign}", running(&h)),
+        &files,
+    );
+    asked_of(&h, &["reach", "f", "nosuch"], 1, foreign, &files);
+    assert_eq!(std::fs::read(h.store()).unwrap(), b"garbage\n");
+
+    // A file over its budget makes HEAD's half one that cannot be had before any target
+    // is looked for.
+    let h = questioned(&[], &[("q.hs", NO_INDEXER)]);
+    let over = "leyline: the dependency half cannot be had for python at HEAD: a.py took \
+                longer than 0.000000001 s to analyse; add it to .leyline/ignore, or raise \
+                --file-budget.\n";
+    let args = ["--file-budget", "0.000000001", "uses", "qq"];
+    let files = with_the_lock(&h, &["s.deps.db"]);
+    asked_of(&h, &args, 1, &format!("{}{over}", running(&h)), &files);
+}
+
+/// At `WORKTREE`, each question says the folder's reading, runs the indexer on HEAD, then
+/// makes the store and says the history, then finds its targets among the folder's
+/// definitions (a definition of a language with no indexer is said so from the folder,
+/// with no more read); a store that is not a database fails after the indexer. A file of
+/// the folder over its budget fails as the folder is read, before any line and file.
+#[test]
+fn the_questions_at_the_folder_say_the_folder_the_indexer_then_the_history() {
+    let h = questioned(&[("c.py", F)], &[("q.hs", NO_INDEXER)]);
+    h.write("bad.py", "def (:\n");
+    let files = with_the_lock(&h, &["s.db", "s.deps.db"]);
+    let first = "indexed history: 1 commits (1 processed, 0 already done), 8 events\n";
+    let again = "indexed history: 1 commits (0 processed, 1 already done), 0 events\n";
+    let folder = |args: &[&str], code: i32, before: &str, then: &str| {
+        let args = [args, &["--at", "WORKTREE"]].concat();
+        asked_of(
+            &h,
+            &args,
+            code,
+            &format!("{NOT_PARSED}{before}{then}"),
+            &files,
+        )
+    };
+    let none = "no definition matches nosuch\n";
+    let indexer_then_history = format!("{}{first}", running(&h));
+    folder(&["users", "nosuch"], 2, &indexer_then_history, none);
+    folder(&["uses", "nosuch"], 2, again, none);
+    folder(&["reach", "g", "nosuch"], 2, again, none);
+    let several = "f matches 2 definitions:\n  a.py:f\n  c.py:f\n";
+    folder(&["reach", "f", "g"], 2, again, several);
+    let module = "leyline: b.py is a module; users answers for a definition, not for a module\n";
+    folder(&["users", "b.py"], 2, again, module);
+    let qq = "leyline: q.hs:qq is in a language with no indexer; this question needs the \
+              dependency half\n";
+    folder(&["users", "qq"], 2, again, qq);
+    for question in [
+        &["users", "b.py:g"][..],
+        &["users", "a.py:f", "--json"],
+        &["uses", "b.py:g"],
+        &["uses", "b.py", "--json"],
+        &["reach", "b.py:g", "a.py:f"],
+        &["reach", "b.py:g", "a.py:f", "--json"],
+    ] {
+        assert_ne!(folder(question, 0, again, ""), "", "{question:?}");
+    }
+    assert_eq!(h.fake_runs(), 1);
+
+    let h = questioned(&[], &[]);
+    h.write("bad.py", "def (:\n");
+    std::fs::write(h.store(), "garbage\n").unwrap();
+    let foreign = "leyline: store database error: file is not a database\n";
+    let args = ["users", "f", "--at", "WORKTREE"];
+    let stderr = format!("{NOT_PARSED}{}{foreign}", running(&h));
+    asked_of(
+        &h,
+        &args,
+        1,
+        &stderr,
+        &with_the_lock(&h, &["s.db", "s.deps.db"]),
+    );
+    assert_eq!(std::fs::read(h.store()).unwrap(), b"garbage\n");
+
+    let h = questioned(&[], &[]);
+    h.write("a.py", "def f():\n    return 3\n");
+    let over = "leyline: a.py took longer than 0.000000001 s to analyse; add it to \
+                .leyline/ignore, or raise --file-budget\n";
+    let args = [
+        "--file-budget",
+        "0.000000001",
+        "uses",
+        "f",
+        "--at",
+        "WORKTREE",
+    ];
+    asked_of(&h, &args, 1, over, &[]);
+}
