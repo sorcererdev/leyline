@@ -3157,6 +3157,136 @@ fn rename_says_the_indexer_then_the_checks_and_makes_no_store() {
     assert!(!h.store().exists());
 }
 
+// `rename`'s write: each way it can fail that a test can reach without the real indexer,
+// and a success, pinned with the whole of stderr, the exit code, stdout, the files beside
+// the store and every file of the working folder afterwards. A file that changes after
+// the temporary files are written, a link put on the way after the folder was read, a
+// move into place that fails and the put-back after it happen only between two steps of
+// the write, where no program the command runs can reach: the write's own unit tests
+// cover them.
+
+/// [`five_places`] after the rename of `a.py:f` to `start`, file by file.
+const RENAME_A_START: &str = "def start():\n    return 1\n\n\ndef g():\n    return start()\n";
+const RENAME_PKG_START: &str = "from a import start\n";
+const RENAME_B_START: &str = "import a\n\n\ndef h():\n    return a.start()\n";
+const RENAME_C_START: &str = "import pkg\n\n\ndef k():\n    return pkg.start()\n";
+
+/// `folder`, a working folder by path, with the file `path` of the repository `h` holding
+/// `bytes`.
+fn with_file(
+    h: &History,
+    mut folder: std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+    path: &str,
+    bytes: &str,
+) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let full = path
+        .split('/')
+        .fold(h.r.path().to_path_buf(), |full, part| full.join(part));
+    assert!(folder.contains_key(&full), "{path} is in the folder");
+    folder.insert(full, bytes.as_bytes().to_vec());
+    folder
+}
+
+/// `rename` with `args` and the indexer `program` found, expecting `code`, as
+/// [`rename_with`] runs it, but leaving the working folder to the caller. Gives stdout,
+/// stderr with the times of the checks written `T`, and the files beside the store.
+fn rename_leaving_the_folder(
+    h: &History,
+    program: &Path,
+    args: &[&str],
+    code: i32,
+) -> (String, String, Vec<String>) {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = vec![
+        ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
+        ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
+    ];
+    env.extend(common::no_machine_config(home.path()));
+    let args = [&["rename"][..], args].concat();
+    let out = common::run_in_env(&h.store(), &h.r, &args, code, &env);
+    (out.stdout, untimed(&out.stderr), beside_store(h))
+}
+
+/// A rename that passes writes each file that holds an edit, after the times of the
+/// checks, and nothing else: every other file as it was, no temporary file left.
+#[test]
+fn rename_writes_each_file_that_holds_an_edit_and_nothing_else() {
+    let h = five_places();
+    let before = folder_of(h.r.path());
+    let (stdout, stderr, files) =
+        rename_leaving_the_folder(&h, &h.fake_program(), &["f", "start"], 0);
+    let report = "a.py:f  1\na.py:g  1\nb.py:h  1\nc.py:k  1\npkg/__init__.py  1\nfiles:\n  \
+                  a.py  2\n  b.py  1\n  c.py  1\n  pkg/__init__.py  1\nnot settled: 0\n\
+                  mentions: 0\nfiles not read: 0\n";
+    let renamed = "renamed a.py:f to start, 5 places in 4 files\n";
+    assert_eq!(stdout, format!("{report}{renamed}"));
+    let checks = "checks: read back T s, indexed again T s\n";
+    assert_eq!(stderr, format!("{}{checks}", running(&h)));
+    assert_eq!(files, after_a_run(&h));
+    let after = with_file(&h, before, "a.py", RENAME_A_START);
+    let after = with_file(&h, after, "b.py", RENAME_B_START);
+    let after = with_file(&h, after, "c.py", RENAME_C_START);
+    let after = with_file(&h, after, "pkg/__init__.py", RENAME_PKG_START);
+    assert_eq!(folder_of(h.r.path()), after);
+}
+
+/// A file to be edited that is saved while the indexer runs on the edited tree, after
+/// the folder was read, stops the write when it is read again: the times of the checks,
+/// then the failure, exit 1, and every file as it was but the one saved, as saved.
+#[test]
+fn rename_whose_file_is_saved_during_the_checks_writes_nothing() {
+    let h = five_places();
+    // HEAD's half is stored by a run of the fake indexer; the saving one runs only on the
+    // edited tree.
+    rename_with(&h, &h.fake_program(), &["f", "start", "--dry-run"], 0);
+    let saved = "import a\n\n\ndef h():\n    return a.f()  # saved\n";
+    let program = sorcerer_leyline_testkit::StandIn::new(h.tools(), "saving-indexer")
+        .version("fake 1.0")
+        .log(&h.tools().join("runs.log"))
+        .save_holding(&h.r.path().join("b.py"), saved, 0)
+        .copy_index(h.tools())
+        .write();
+    let before = folder_of(h.r.path());
+    let got = rename_leaving_the_folder(&h, &program, &["f", "start"], 1);
+    let changed = "checks: read back T s, indexed again T s\nleyline: b.py changed in the \
+                   working folder after it was read; nothing written\n";
+    assert_eq!(got, (String::new(), changed.to_string(), after_a_run(&h)));
+    assert_eq!(folder_of(h.r.path()), with_file(&h, before, "b.py", saved));
+}
+
+/// A file to be edited in a folder where no file can be made stops the write when its
+/// new content cannot be written beside it, after the temporary files of the files
+/// before it in path order were: the times of the checks, then the failure with the
+/// system's words, exit 1, every file as it was and no temporary file left.
+#[test]
+fn rename_that_cannot_write_beside_a_file_writes_nothing() {
+    let test = "rename_that_cannot_write_beside_a_file_writes_nothing";
+    let h = five_places();
+    let locked = h.r.path().join("pkg");
+    if let Err(e) = sorcerer_leyline_platform::testing::forbid_writing(&locked) {
+        assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
+        let why = format!("a folder cannot be closed to writing ({e})");
+        sorcerer_leyline_platform::testing::cannot_here(test, &why);
+        return;
+    }
+    // The system's words for a file that cannot be made there, as the write makes one.
+    let probe = sorcerer_leyline_platform::files::create_new_private(&locked.join("probe"));
+    let why = probe
+        .expect_err("no file can be made in the folder")
+        .to_string();
+    let before = folder_of(h.r.path());
+    let got = rename_leaving_the_folder(&h, &h.fake_program(), &["f", "start"], 1);
+    let after = folder_of(h.r.path());
+    sorcerer_leyline_platform::testing::allow_writing(&locked).unwrap();
+    let not_written = format!(
+        "{}checks: read back T s, indexed again T s\nleyline: cannot write pkg/__init__.py: \
+         {why}; nothing written\n",
+        running(&h)
+    );
+    assert_eq!(got, (String::new(), not_written, after_a_run(&h)));
+    assert_eq!(after, before);
+}
+
 // `city --watch`: every way it can end before it serves that a test can reach, then
 // what it says and makes while it serves. Outside a repository it fails as `city` does
 // (`tests/live.rs`); a token that cannot be made and an interrupt that cannot be caught
