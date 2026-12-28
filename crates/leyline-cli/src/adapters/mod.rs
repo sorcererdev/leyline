@@ -13,6 +13,7 @@ pub(crate) mod rename_write;
 pub(crate) mod sqlite_deps_file;
 pub(crate) mod sqlite_store_file;
 pub(crate) mod stderr_notes;
+pub(crate) mod system_clock;
 #[cfg(test)]
 pub(crate) mod testing;
 pub(crate) mod typed_path;

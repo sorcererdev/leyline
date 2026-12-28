@@ -9,7 +9,7 @@ mod lists;
 mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sorcerer_leyline_deps::{
     Ask, DefId, DepsConfig, NotCovered, TreeDeps, TreePositions, Unavailable, config_of,
@@ -23,6 +23,7 @@ use sorcerer_leyline_lang::{
 use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
+use crate::adapters::system_clock::SystemClock;
 use crate::cli::failure::{Failure, checks_failed};
 use crate::cli::render::json;
 use crate::domain::deps_request::{DepsArgs, Without};
@@ -34,6 +35,7 @@ use crate::domain::rename::lists::Renaming;
 use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing_the_address};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
+use crate::ports::clock::Clock;
 use crate::ports::notes::RunReason;
 use crate::ports::working_folder::WorkingFolder;
 use crate::usecases::deps_half::{
@@ -117,6 +119,7 @@ pub fn run(
     within_the_limit(&edited).map_err(refused)?;
     let read_as_changed = checked(
         env,
+        &SystemClock,
         &commit,
         &positions,
         &sources,
@@ -258,8 +261,10 @@ fn parsed<'s>(
 }
 
 /// The two checks of the edited bytes: what the read-back reads as changed, or the failure.
+/// How long each took is read from `clock`.
 fn checked(
     env: &Env,
+    clock: &impl Clock,
     commit: &CommitId,
     positions: &TreePositions,
     sources: &[Vec<u8>],
@@ -274,9 +279,9 @@ fn checked(
     // The read-back first; the indexer runs only when it passes. The time of each check
     // run goes to stderr, pass or fail, so that the answer of one request is the same
     // bytes each time.
-    let started = Instant::now();
+    let started = clock.now();
     let read = check::read_back(r)?;
-    let read_back = started.elapsed().as_secs_f64();
+    let read_back = clock.now().duration_since(started).as_secs_f64();
     let read_as_changed = match read {
         Ok(read) => read,
         Err(failure) => {
@@ -284,7 +289,7 @@ fn checked(
             return Err(failed(vec![failure]));
         }
     };
-    let started = Instant::now();
+    let started = clock.now();
     let second = second_check(
         env,
         commit,
@@ -297,7 +302,7 @@ fn checked(
         r.renamed,
         (r.old, r.new),
     )?;
-    let indexed_again = started.elapsed().as_secs_f64();
+    let indexed_again = clock.now().duration_since(started).as_secs_f64();
     eprintln!("checks: read back {read_back:.3} s, indexed again {indexed_again:.3} s");
     second.map_err(failed)?;
     Ok(read_as_changed)
