@@ -13,10 +13,10 @@ use sorcerer_leyline_lang::{
 use sorcerer_leyline_store::SqliteStore;
 
 use super::{Found, Tables, Target, distinct, no_indexer, no_indexer_failure};
+use crate::adapters::env::Env;
 use crate::answer::Answer;
 use crate::cli::failure::Failure;
 use crate::domain::folder_keys::FolderKeys;
-use crate::env::Env;
 use crate::index::index_revs;
 use crate::show::{by_address_or_name, not_one};
 

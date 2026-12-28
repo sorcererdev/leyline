@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use sorcerer_leyline_history::{Change, CommitId, Unread};
 
 use super::source::Source;
+use crate::adapters::env::Env;
 use crate::city;
 use crate::cli::args::Cli;
 use crate::cli::failure::Failure;
 use crate::deps::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
-use crate::env::Env;
 
 /// What every answer of a run is asked, owned by the thread that makes them.
 #[derive(Clone)]
@@ -119,8 +119,8 @@ mod tests {
     use sorcerer_leyline_history::Folder;
     use sorcerer_leyline_testkit::TestRepo;
 
+    use crate::adapters::env::Env;
     use crate::cli::args::Cli;
-    use crate::env::Env;
 
     /// One reading of HEAD decides the answer: once the folder read on it is attached,
     /// `HEAD` names that commit, though a commit is made meanwhile.

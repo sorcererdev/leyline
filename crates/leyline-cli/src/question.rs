@@ -15,6 +15,7 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::{CommitId, defs_at, index_tree, language_files};
 use sorcerer_leyline_lang::{address, by_name, for_path};
 
+use crate::adapters::env::Env;
 use crate::answer::{
     Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
 };
@@ -26,7 +27,6 @@ use crate::deps::{
     needed,
 };
 use crate::domain::folder_keys::WORKTREE;
-use crate::env::Env;
 use crate::show::{by_address_or_name, not_one};
 use folder::{View, Worktree, aliases, find_in_folder, leave_out_removed};
 pub(crate) use folder::{whole_word, whole_words};

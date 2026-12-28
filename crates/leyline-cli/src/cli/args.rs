@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::env::GlobalOptions;
+use crate::adapters::env::GlobalOptions;
 use crate::{dupes, question};
 
 #[derive(Parser, Clone)]

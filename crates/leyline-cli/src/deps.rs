@@ -15,9 +15,9 @@ use sorcerer_leyline_history::{CommitId, Error, language_files};
 use sorcerer_leyline_lang::{Language, Renames};
 use sorcerer_leyline_store::{DepsStore, SqliteDepsStore};
 
+use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, NotCoveredJson, clean, thousands};
-use crate::env::Env;
 
 /// How the dependency half is asked for.
 #[derive(Clone)]

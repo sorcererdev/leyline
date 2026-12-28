@@ -13,9 +13,9 @@ use sorcerer_leyline_history::{CommitId, Error, Folder, MAX_FILE_BYTES};
 use sorcerer_leyline_lang::{Budget, ParsedFile, address, for_path, own_name, parse_file};
 
 use super::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
+use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::clean;
-use crate::env::Env;
 use crate::question::{whole_word, whole_words};
 
 /// The reason of an occurrence of the target in the index that is not an edit.

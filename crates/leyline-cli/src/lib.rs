@@ -8,7 +8,7 @@ mod error;
 pub mod ports;
 pub mod usecases;
 
-// The commands not yet sorted into the layers, and the environment they run in.
+// The commands not yet sorted into the layers.
 mod answer;
 mod city;
 mod defs;
@@ -16,7 +16,6 @@ mod deps;
 mod diff;
 mod doctor;
 mod dupes;
-mod env;
 mod history_questions;
 mod index;
 mod lineage;

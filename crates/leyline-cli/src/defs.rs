@@ -2,9 +2,9 @@
 
 use std::path::{Component, Path};
 
+use crate::adapters::env::{Env, Indexed};
 use crate::cli::failure::Failure;
 use crate::cli::render::{DefJson, DefsJson, Skipped, clean, defs_table, json};
-use crate::env::{Env, Indexed};
 use crate::error::Error;
 
 /// `path` itself, or a file below it; every file when `path` is empty (the root).

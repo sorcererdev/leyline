@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 use sorcerer_leyline_history::{CommitId, HistorySummary, index_history};
 use sorcerer_leyline_store::SqliteStore;
 
+use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
 use crate::deps::{
     DepsArgs, DepsFile, Without, forget_failures, half, human_line, language_json, note,
 };
-use crate::env::Env;
 
 /// Indexes the history reachable from `tips`, and says what it did on stderr unless
 /// `env.quiet`. When the working folder is among them, its step is run in memory after

@@ -6,9 +6,9 @@ use sorcerer_leyline_history::{CommitId, DefAt, Error, events_at, lineages_at, n
 use sorcerer_leyline_lang::address;
 use sorcerer_leyline_store::{Event, EventKind, LineageId, LineageStore, Oid, SqliteStore};
 
+use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{EventJson, LineageJson, clean, json};
-use crate::env::Env;
 use crate::index::index_revs;
 use crate::show::pick;
 

@@ -26,9 +26,9 @@ use notify::{
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
 use super::bell::LOOK;
+use crate::adapters::env::{Env, resolved};
 use crate::cli::failure::Failure;
 use crate::cli::render;
-use crate::env::{Env, resolved};
 
 /// Where the working folder's text comes from, and what says it may have changed.
 pub(crate) trait Source {
@@ -602,8 +602,8 @@ mod tests {
     use notify::Watcher;
 
     use super::{Disk, Failed, Hearing, LOOK, Own, Places, Source};
+    use crate::adapters::env::Env;
     use crate::cli::args::Cli;
-    use crate::env::Env;
 
     /// A repository whose files are `files`, committed, and its environment, with a
     /// store of its own.

@@ -5,13 +5,13 @@ use sorcerer_leyline_history::DefAt;
 use sorcerer_leyline_lang::{Idents, address, by_name, normalized_text};
 use sorcerer_leyline_store::LineageId;
 
+use crate::adapters::env::Indexed;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DefJson, DepLanguageJson, ShowJson, ShowRefs, json, show_human};
 use crate::deps::{
     DepsArgs, DepsFile, Without, human_line, language_half, needed, note, ok_json,
     unavailable_json, without_json,
 };
-use crate::env::Indexed;
 use crate::error::Error;
 
 fn is_hex_prefix(s: &str) -> bool {

@@ -25,12 +25,12 @@ use sorcerer_leyline_lang::{
     Budget, Language, ParsedFile, address, analyze_within, by_name, for_path, parse_file,
 };
 
+use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
 use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, language_half, language_positions, needed,
 };
-use crate::env::Env;
 use crate::question::{Asked, Tables, find_with, no_indexer_failure, tables};
 use crate::show::not_one;
 use check::{Check, CheckFailure, ReadBack};

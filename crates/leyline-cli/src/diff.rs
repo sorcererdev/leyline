@@ -10,6 +10,7 @@ use sorcerer_leyline_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff
 use sorcerer_leyline_lang::{Language, Renames};
 use sorcerer_leyline_store::{EventKind, SqliteStore};
 
+use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson,
@@ -20,7 +21,6 @@ use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, human_line, language_half, languages_at, needed,
     note, ok_json, skipped, unavailable_json,
 };
-use crate::env::Env;
 use crate::index::index_revs;
 use crate::question::{AtFolder, FolderThrough, diff_at_folder};
 

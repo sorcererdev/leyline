@@ -15,11 +15,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use crate::adapters::env::{Env, engine_ignore_file};
 use crate::cli::args::Cli;
 use crate::cli::failure::Failure;
 use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
 use crate::deps::DepsArgs;
-use crate::env::{Env, engine_ignore_file};
 
 use answer::Asked;
 use bell::Bell;
