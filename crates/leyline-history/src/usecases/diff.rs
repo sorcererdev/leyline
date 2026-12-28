@@ -163,7 +163,7 @@ impl<S: LineageStore> Carriers<'_, S> {
 }
 
 /// What differs from `a` to `b`. Indexes the history reachable from both first.
-pub fn semantic_diff<S: Store + LineageStore, R: Repository>(
+pub fn semantic_diff<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &mut S,
     a: &CommitId,
