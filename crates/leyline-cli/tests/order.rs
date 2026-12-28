@@ -2512,3 +2512,647 @@ fn city_writes_the_page_then_its_description_and_says_where() {
     assert_eq!(beside_store(&h), files);
     assert_eq!(h.fake_runs(), 2);
 }
+
+// `rename`: each refusal, and each other failure that can end it, pinned with the whole of
+// stderr, the exit code, stdout, the files beside the store and the working folder.
+
+/// `a.py` of a rename: `f`, and `g`, which calls it.
+const RENAME_A: &str = "def f():\n    return 1\n\n\ndef g():\n    return f()\n";
+/// `pkg/__init__.py`: imports `f`.
+const RENAME_PKG: &str = "from a import f\n";
+/// `b.py`: `h` calls `a.f`.
+const RENAME_B: &str = "import a\n\n\ndef h():\n    return a.f()\n";
+/// `c.py`: `k` calls `pkg.f`.
+const RENAME_C: &str = "import pkg\n\n\ndef k():\n    return pkg.f()\n";
+
+/// The files of [`five_places`].
+const FIVE: [(&str, &str); 4] = [
+    ("a.py", RENAME_A),
+    ("pkg/__init__.py", RENAME_PKG),
+    ("b.py", RENAME_B),
+    ("c.py", RENAME_C),
+];
+
+/// The index of `files` with no reference but those the caller adds.
+fn rename_index(files: &[(&str, &str)]) -> FakeIndex {
+    FakeIndex::new(
+        sorcerer_leyline_lang::by_name("python").expect("python is registered"),
+        files,
+    )
+}
+
+/// One commit of `files`, the fake indexer serving `index` for its tree and `edited` for
+/// its tree with a rename's edits laid over it.
+fn for_rename(files: &[(&str, &str)], index: FakeIndex, edited: FakeIndex) -> History {
+    let mut h = History::new();
+    for (path, text) in files {
+        h.write(path, text);
+    }
+    h.fake("head", index.scip());
+    h.fake_edited("edited", edited.scip());
+    h.commit("head");
+    h
+}
+
+/// The index of [`FIVE`]: `a.py:f` used in its own file, imported by `pkg`, used as
+/// `a.f` in `b.py` and as `pkg.f` in `c.py`.
+fn five_index() -> FakeIndex {
+    rename_index(&FIVE)
+        .refer(At("a.py", "f", 2), "a.py:f")
+        .refer(At("pkg/__init__.py", "f", 1), "a.py:f")
+        .refer(At("b.py", "f", 1), "a.py:f")
+        .refer(At("c.py", "f", 1), "a.py:f")
+}
+
+/// [`FIVE`], whose edited tree's index is HEAD's carried through renaming `a.py:f` to
+/// `start`.
+fn five_places() -> History {
+    for_rename(
+        &FIVE,
+        five_index(),
+        five_index().renamed(&["a.py:f"], "start"),
+    )
+}
+
+/// One commit of `files` whose edited tree's index is HEAD's as it is.
+fn for_rename_alone(files: &[(&str, &str)], index: FakeIndex) -> History {
+    let edited = index.renamed(&[], "");
+    for_rename(files, index, edited)
+}
+
+/// Every file of the working folder outside the git directory, by path, with its bytes.
+fn folder_of(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// `text` with each time a check took, `N.NNN s`, written `T s`.
+fn untimed(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.strip_prefix("checks: ") {
+            Some(rest) => {
+                let words: Vec<String> = rest
+                    .split(' ')
+                    .map(|w| {
+                        let n = w.trim_end_matches(',');
+                        if n.contains('.') && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+                            w.replacen(n, "T", 1)
+                        } else {
+                            w.to_string()
+                        }
+                    })
+                    .collect();
+                format!("checks: {}\n", words.join(" "))
+            }
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
+/// `rename` with `args`, the indexer `program` found and the machine's git configuration
+/// kept from it, expecting `code`; checks that the working folder and git's status are
+/// as they were. Gives stdout, stderr with the times of the checks written `T`, and the
+/// files beside the store.
+fn rename_with(
+    h: &History,
+    program: &Path,
+    args: &[&str],
+    code: i32,
+) -> (String, String, Vec<String>) {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = vec![
+        ("LEYLINE_SCIP_PYTHON", program.as_os_str().to_owned()),
+        ("LEYLINE_NODE", h.node().as_os_str().to_owned()),
+    ];
+    env.extend(common::no_machine_config(home.path()));
+    let before = folder_of(h.r.path());
+    let status = h.r.git(&["status", "--porcelain"]);
+    let args = [&["rename"][..], args].concat();
+    let out = common::run_in_env(&h.store(), &h.r, &args, code, &env);
+    if code != 0 {
+        assert_eq!(folder_of(h.r.path()), before, "{}", out.stderr);
+        assert_eq!(h.r.git(&["status", "--porcelain"]), status);
+    }
+    (out.stdout, untimed(&out.stderr), beside_store(h))
+}
+
+/// [`rename_with`] the fake indexer, for a failure: stdout is empty. Gives stderr and the
+/// files beside the store.
+fn rename_fails(h: &History, args: &[&str], code: i32) -> (String, Vec<String>) {
+    let (stdout, stderr, files) = rename_with(h, &h.fake_program(), args, code);
+    assert_eq!(stdout, "", "{stderr}");
+    (stderr, files)
+}
+
+/// The files beside the store after the indexer ran on HEAD: the dependency file and the
+/// tree's lock.
+fn after_a_run(h: &History) -> Vec<String> {
+    with_the_lock(h, &["s.deps.db"])
+}
+
+/// The words of a half that cannot be had for python at HEAD, for `why`.
+fn rename_cannot(why: &str) -> String {
+    format!("leyline: the dependency half cannot be had for python at HEAD: {why}\n")
+}
+
+/// No commit, and an ignore file that cannot be read, end `rename` before any line and
+/// any file; with no indexer to be found, HEAD's half cannot be had, and only the
+/// dependency file is made; a dependency file that is not a database fails it before any
+/// line, left as it was.
+#[test]
+fn rename_fails_on_the_repository_the_ignore_file_or_the_half_before_any_line() {
+    let got = ask(&TestRepo::new(), &["rename", "f", "start"], 1);
+    pinned(&got, "leyline: the repository has no commits\n", &[]);
+    assert_eq!(got.0.stdout, "");
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    let got = ask(&repo(), &["--ignore-file", file, "rename", "f", "start"], 1);
+    let unreadable = format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n");
+    pinned(&got, &unreadable, &[]);
+    assert_eq!(got.0.stdout, "");
+    let got = ask(&repo(), &["rename", "f", "start"], 1);
+    let missing = rename_cannot("scip-python is not installed.\nRun `leyline setup`.");
+    pinned(&got, &missing, &["s.deps.db"]);
+    assert_eq!(got.0.stdout, "");
+
+    let h = five_places();
+    let deps = h.store().parent().unwrap().join("s.deps.db");
+    std::fs::write(&deps, "garbage\n").unwrap();
+    let got = rename_fails(&h, &["f", "start"], 1);
+    let unusable = rename_cannot(
+        "the dependency file cannot be used: store database error: file is not a database.",
+    );
+    assert_eq!(got, (unusable, vec!["s.deps.db".to_string()]));
+    assert_eq!(std::fs::read(&deps).unwrap(), b"garbage\n");
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// After the indexer's run, a target that names no definition, or several, fails with
+/// exit 2, before a new name that is no identifier is looked at, and one only a language
+/// with no indexer holds is said so; no store is made. A file over its budget makes
+/// HEAD's half one that cannot be had.
+#[test]
+fn rename_finds_its_target_after_the_indexer_and_makes_no_store() {
+    let none = "no definition matches nothing\n";
+    let h = five_places();
+    let got = rename_fails(&h, &["nothing", "start"], 2);
+    assert_eq!(got, (format!("{}{none}", running(&h)), after_a_run(&h)));
+    let got = rename_fails(&h, &["nothing", "2f"], 2);
+    assert_eq!(got, (none.to_string(), after_a_run(&h)));
+
+    let files = [
+        ("a.py", "def f():\n    return 1\n"),
+        ("b.py", "def f():\n    return 2\n"),
+    ];
+    let h = for_rename_alone(&files, rename_index(&files));
+    let got = rename_fails(&h, &["f", "start"], 2);
+    let several = "f matches 2 definitions:\n  a.py:f\n  b.py:f\n";
+    assert_eq!(got, (format!("{}{several}", running(&h)), after_a_run(&h)));
+
+    let sources = [("a.py", "def f():\n    return 1\n")];
+    let files = [sources[0], ("q.hs", NO_INDEXER)];
+    let h = for_rename_alone(&files, rename_index(&sources));
+    let got = rename_fails(&h, &["qq", "start"], 2);
+    let qq = "leyline: q.hs:qq is in a language with no indexer; this question needs the \
+              dependency half\n";
+    assert_eq!(got, (format!("{}{qq}", running(&h)), after_a_run(&h)));
+    let got = rename_fails(&h, &["nothing", "start"], 2);
+    assert_eq!(got, (none.to_string(), after_a_run(&h)));
+    assert!(!h.store().exists());
+
+    let h = five_places();
+    let got = rename_fails(&h, &["--file-budget", "0.000000001", "f", "start"], 1);
+    let over = rename_cannot(
+        "a.py took longer than 0.000000001 s to analyse; add it to .leyline/ignore, or raise \
+         --file-budget.",
+    );
+    assert_eq!(got, (format!("{}{over}", running(&h)), after_a_run(&h)));
+}
+
+/// The refusals of the target and of the names, after the indexer's run: a module, a new
+/// name that is no identifier, the old name as the new, a name the language calls, old or
+/// new; the clashes: the own name of another definition in the container, a name bound
+/// at the top of the module, a file that imports the new name.
+#[test]
+fn rename_refuses_the_target_the_names_and_the_clashes_after_the_indexer() {
+    let h = five_places();
+    let module = format!(
+        "{}leyline: a.py is a module; rename renames a function, a class, a constant or a \
+         method\n",
+        running(&h)
+    );
+    for (args, stderr) in [
+        (["a.py", "start"], module.as_str()),
+        (["f", "2f"], "leyline: \"2f\" is not an identifier\n"),
+        (["f", "f"], "leyline: a.py:f is already named f\n"),
+        (
+            ["f", "g"],
+            "leyline: g is already the own name of a.py:g, in the container of a.py:f\n",
+        ),
+    ] {
+        let got = rename_fails(&h, &args, 1);
+        assert_eq!(got, (stderr.to_string(), after_a_run(&h)), "{args:?}");
+    }
+
+    let files = [(
+        "a.py",
+        "def f():\n    return 1\n\n\ndef __getattr__(name):\n    return name\n",
+    )];
+    let h = for_rename_alone(&files, rename_index(&files));
+    let old = format!(
+        "{}leyline: __getattr__ is a name the language itself calls: a definition of that \
+         name is not renamed\n",
+        running(&h)
+    );
+    let new = "leyline: __call__ is a name the language itself calls: no definition is renamed \
+               to it\n";
+    for (args, stderr) in [
+        (["__getattr__", "lookup"], old.as_str()),
+        (["f", "__call__"], new),
+    ] {
+        let got = rename_fails(&h, &args, 1);
+        assert_eq!(got, (stderr.to_string(), after_a_run(&h)), "{args:?}");
+    }
+
+    let files = [
+        ("pkg/a.py", "from .b import *\n\n\ndef f():\n    return 1\n"),
+        ("pkg/b.py", "def g():\n    return 2\n"),
+    ];
+    let h = for_rename_alone(&files, rename_index(&files));
+    let got = rename_fails(&h, &["f", "g"], 1);
+    let bound = "leyline: g is already bound at the top of pkg/a.py\n";
+    assert_eq!(got, (format!("{}{bound}", running(&h)), after_a_run(&h)));
+
+    let files = [
+        ("a.py", "def f():\n    return 1\n"),
+        (
+            "b.py",
+            "from a import f\nfrom c import g\n\n\ndef h():\n    return f(), g()\n",
+        ),
+        ("c.py", "def g():\n    return 2\n"),
+    ];
+    let index = rename_index(&files)
+        .refer(At("b.py", "f", 1), "a.py:f")
+        .refer(At("b.py", "f", 2), "a.py:f")
+        .refer(At("b.py", "g", 1), "c.py:g")
+        .refer(At("b.py", "g", 2), "c.py:g");
+    let h = for_rename_alone(&files, index);
+    let got = rename_fails(&h, &["f", "g"], 1);
+    let imports = "leyline: b.py imports something under g\n";
+    assert_eq!(got, (format!("{}{imports}", running(&h)), after_a_run(&h)));
+}
+
+/// `a.py` of a family: `Base.run`, overridden by `Child.run` and `Other.run`.
+const RENAME_FAMILY_A: &str = "class Base:\n    def run(self):\n        return 1\n\n\n\
+                               class Child(Base):\n    def run(self):\n        return 2\n\n\n\
+                               class Other(Base):\n    def run(self):\n        return 3\n";
+
+/// The refusals of a family, after the indexer's run: one that reaches outside the
+/// repository; a symbol related where the engine reads no definition; a base that is not
+/// settled, or settled on no class; the new name in a member's class.
+#[test]
+fn rename_refuses_a_family_that_cannot_be_worked_out_after_the_indexer() {
+    let err = "class Err(Exception):\n    def with_traceback(self, tb):\n        return \
+               self\n\n    def mine(self):\n        return 0\n";
+    let files = [("a.py", err)];
+    let index = rename_index(&files)
+        .outside(At("a.py", "Exception", 1), "builtins/Exception#")
+        .implements_outside("a.py:Err", "builtins/Exception#")
+        .implements_outside(
+            "a.py:Err.with_traceback",
+            "builtins/BaseException#with_traceback().",
+        );
+    let h = for_rename_alone(&files, index);
+    let got = rename_fails(&h, &["Err.with_traceback", "again"], 1);
+    let outside = "leyline: a.py:Err.with_traceback implements elsewhere \
+                   builtins/BaseException#with_traceback()., outside the repository: its \
+                   family is not renamed\n";
+    assert_eq!(got, (format!("{}{outside}", running(&h)), after_a_run(&h)));
+
+    let nested = "def test():\n    class Pedantic(Base):\n        def run(self):\n            \
+                  return 0\n";
+    let files = [("a.py", RENAME_FAMILY_A), ("tests/t.py", nested)];
+    let index = rename_index(&files)
+        .implements("a.py:Child.run", "a.py:Base.run")
+        .implements("a.py:Other.run", "a.py:Base.run")
+        .define(At("tests/t.py", "run", 1), "tests/t.py:test.Pedantic.run")
+        .implements("tests/t.py:test.Pedantic.run", "a.py:Base.run");
+    let h = for_rename_alone(&files, index);
+    let got = rename_fails(&h, &["a.py:Child.run", "go"], 1);
+    let unplaced = "leyline: the index relates a.py:Base.run to a symbol at tests/t.py:3, where \
+                    the engine reads no definition: its family cannot be worked out\n";
+    assert_eq!(got, (format!("{}{unplaced}", running(&h)), after_a_run(&h)));
+
+    let files = [(
+        "a.py",
+        "from lib import Thing\n\n\nclass C(Thing):\n    def run(self):\n        return 1\n",
+    )];
+    let h = for_rename_alone(&files, rename_index(&files));
+    let got = rename_fails(&h, &["C.run", "go"], 1);
+    let unsettled = "leyline: a.py:C names the base Thing, which is not settled: what a.py:C.run \
+                     implements cannot be worked out\n";
+    assert_eq!(
+        got,
+        (format!("{}{unsettled}", running(&h)), after_a_run(&h))
+    );
+
+    let files = [(
+        "a.py",
+        "def make():\n    return object\n\n\nclass C(make):\n    def run(self):\n        \
+         return 1\n",
+    )];
+    let index = rename_index(&files).refer(At("a.py", "make", 2), "a.py:make");
+    let h = for_rename_alone(&files, index);
+    let got = rename_fails(&h, &["C.run", "go"], 1);
+    let no_class = "leyline: a.py:C names the base make, which is settled on a.py:make, no \
+                    class: what a.py:C.run implements cannot be worked out\n";
+    assert_eq!(got, (format!("{}{no_class}", running(&h)), after_a_run(&h)));
+
+    let files = [(
+        "a.py",
+        "class Base:\n    def run(self):\n        return 1\n\n\n\
+         class Child(Base):\n    def run(self):\n        return 2\n\n    \
+         def go(self):\n        return 3\n",
+    )];
+    let index = rename_index(&files)
+        .refer(At("a.py", "Base", 2), "a.py:Base")
+        .implements("a.py:Child", "a.py:Base")
+        .implements("a.py:Child.run", "a.py:Base.run");
+    let h = for_rename_alone(&files, index);
+    let got = rename_fails(&h, &["Base.run", "go"], 1);
+    let taken = "leyline: go is already the own name of a.py:Child.go, in the container of \
+                 a.py:Child.run\n";
+    assert_eq!(got, (format!("{}{taken}", running(&h)), after_a_run(&h)));
+}
+
+/// The refusals of the target's file, after the indexer's run: a stub beside it (before
+/// a file to be edited that differs from HEAD), and the indexer not reading it, which the
+/// picky stand-in gives: it runs twice, the second time leaving the file out, and its
+/// error output is kept beside the dependency file.
+#[test]
+fn rename_refuses_a_target_file_with_a_stub_or_not_read_after_the_indexer() {
+    let files = [
+        ("pkg/a.py", "def f():\n    return 1\n"),
+        ("pkg/a.pyi", "def f() -> int: ...\n"),
+    ];
+    let h = for_rename_alone(&files, rename_index(&files[..1]));
+    let stub = "leyline: pkg/a.pyi is a stub beside pkg/a.py: the index resolves its names \
+                through the stub, which the engine does not read\n";
+    let got = rename_fails(&h, &["f", "start"], 1);
+    assert_eq!(got, (format!("{}{stub}", running(&h)), after_a_run(&h)));
+    h.write("pkg/a.py", "def f():\n    return 2\n");
+    let got = rename_fails(&h, &["f", "start"], 1);
+    assert_eq!(got, (stub.to_string(), after_a_run(&h)));
+
+    let sources = [
+        ("a.py", "def f():\n    return 1\n"),
+        ("b.py", "from a import f\n"),
+    ];
+    let files = [sources[0], sources[1], (".fake-fails.pyi", "a.py\n")];
+    let index = rename_index(&sources).refer(At("b.py", "f", 1), "a.py:f");
+    let h = for_rename_alone(&files, index);
+    let (stdout, stderr, files) = rename_with(&h, &h.picky(), &["f", "start"], 1);
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        format!(
+            "{}scip-python could not analyse a.py; running it again without that file…\n\
+             leyline: the indexer did not read a.py, the target's file ({}): the index says \
+             nothing of it\n",
+            running(&h),
+            sorcerer_leyline_testkit::PICKY_WHY
+        )
+    );
+    let errors = format!("errors-{}.txt", head_tree(&h));
+    assert_eq!(files, with_the_lock(&h, &[&errors, "s.deps.db"]));
+}
+
+/// Files to be edited that differ from HEAD in the working folder, changed, held for a
+/// syntax error, or missing from it, are refused after the indexer's run, one line a
+/// kind; so is an edit that takes a file past the size limit.
+#[test]
+fn rename_refuses_a_working_folder_that_differs_or_a_file_past_the_limit() {
+    let h = five_places();
+    h.write("b.py", format!("{RENAME_B}# more\n"));
+    h.remove("c.py");
+    h.write("pkg/__init__.py", "from a import f\ndef (:\n");
+    h.write("d.py", "x = 1\n");
+    let got = rename_fails(&h, &["f", "start"], 1);
+    let differ = "leyline: these files to be edited differ from HEAD in the working folder: \
+                  b.py, pkg/__init__.py\nleyline: these files to be edited are missing from \
+                  the working folder: c.py\n";
+    assert_eq!(got, (format!("{}{differ}", running(&h)), after_a_run(&h)));
+
+    let mut a = String::from("def f():\n    return 1\n");
+    a.push_str(&"#".repeat(1_048_576 - a.len()));
+    let files = [("a.py", a.as_str())];
+    let index = rename_index(&files);
+    let edited = index.renamed(&["a.py:f"], "start");
+    let h = for_rename(&files, index, edited);
+    let got = rename_fails(&h, &["f", "start"], 1);
+    let past = "leyline: renaming makes a.py 1048580 bytes long, over the size limit of 1048576 \
+                bytes on a file the engine reads: a commit of it would not be read\n";
+    assert_eq!(got, (format!("{}{past}", running(&h)), after_a_run(&h)));
+}
+
+/// A file to be edited that is a symbolic link is refused after the indexer's run.
+#[test]
+fn rename_refuses_a_file_to_be_edited_that_is_a_link() {
+    let test = "rename_refuses_a_file_to_be_edited_that_is_a_link";
+    let h = five_places();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("b.py"), RENAME_B).unwrap();
+    std::fs::remove_file(h.r.path().join("b.py")).unwrap();
+    let made = sorcerer_leyline_platform::testing::link_to(
+        &outside.path().join("b.py"),
+        &h.r.path().join("b.py"),
+    );
+    if let Err(e) = made {
+        let why = format!("this machine cannot make a link: {e}");
+        sorcerer_leyline_platform::testing::not_run(test, &why);
+        return;
+    }
+    let got = rename_fails(&h, &["f", "start"], 1);
+    let link = "leyline: these files to be edited are symbolic links, or are reached through \
+                one, in the working folder: b.py\n";
+    assert_eq!(got, (format!("{}{link}", running(&h)), after_a_run(&h)));
+}
+
+/// A failed check says the times of the checks run, then fails, after the indexer's run:
+/// the read-back alone; "indexed again" and "resolved again" both.
+#[test]
+fn rename_says_the_time_of_the_checks_then_fails_one() {
+    let edited = five_index().renamed(&["a.py:f"], "class");
+    let h = for_rename(&FIVE, five_index(), edited);
+    let got = rename_fails(&h, &["f", "class"], 1);
+    let parses = |at: &str| format!("  {at}  expected a file that parses, found a syntax error\n");
+    let read_back = format!(
+        "{}checks: read back T s\nleyline: the rename fails the check read back; nothing \
+         written\n{}{}{}{}",
+        running(&h),
+        parses("a.py:1"),
+        parses("b.py:5"),
+        parses("c.py:5"),
+        parses("pkg/__init__.py:1")
+    );
+    assert_eq!(got, (read_back, after_a_run(&h)));
+
+    let edited = five_index()
+        .renamed(&["a.py:f"], "start")
+        .without(At("b.py", "start", 1));
+    let h = for_rename(&FIVE, five_index(), edited);
+    let got = rename_fails(&h, &["f", "start"], 1);
+    let both = "checks: read back T s, indexed again T s\nleyline: the rename fails the check \
+                indexed again; nothing written\n  b.py:5  expected the symbol defined at \
+                a.py:1, found nothing\nleyline: the rename fails the check resolved again; \
+                nothing written\n  b.py:5  expected a.py:f, found nothing\n";
+    assert_eq!(got, (format!("{}{both}", running(&h)), after_a_run(&h)));
+}
+
+/// "indexed again" fails at a place of a file the engine does not read, whose line is
+/// read from HEAD's tree, and when the indexer cannot analyse a file of the edited tree.
+#[test]
+fn rename_fails_a_check_in_a_file_not_read_or_on_a_run_that_fails() {
+    let fetch_a = "def fetch():\n    return 1\n";
+    let fetch_b = "from a import fetch\n\n\ndef use():\n    return fetch()\n";
+    let other = "def other():\n    return 0\n";
+    let stub_b = "from a import fetch\nfrom c import other\n\n\ndef use() -> int:\n    return \
+                  fetch() + other()\n";
+    let files = [
+        ("a.py", fetch_a),
+        ("b.py", fetch_b),
+        ("c.py", other),
+        ("lib/b.pyi", stub_b),
+    ];
+    let head = || {
+        rename_index(&files)
+            .refer(At("b.py", "fetch", 1), "a.py:fetch")
+            .refer(At("b.py", "fetch", 2), "a.py:fetch")
+            .refer(At("lib/b.pyi", "fetch", 1), "a.py:fetch")
+            .refer(At("lib/b.pyi", "fetch", 2), "a.py:fetch")
+            .refer(At("lib/b.pyi", "other", 1), "c.py:other")
+            .refer(At("lib/b.pyi", "other", 2), "c.py:other")
+    };
+    let edited = head()
+        .renamed(&["a.py:fetch"], "retrieve")
+        .without(At("lib/b.pyi", "other", 2))
+        .local(At("lib/b.pyi", "other", 2), 1);
+    let h = for_rename(&files, head(), edited);
+    let got = rename_fails(&h, &["fetch", "retrieve"], 1);
+    let in_the_stub = "checks: read back T s, indexed again T s\nleyline: the rename fails the \
+                       check indexed again; nothing written\n  lib/b.pyi:6  expected the \
+                       symbol defined at c.py:1, found a local\n";
+    assert_eq!(
+        got,
+        (format!("{}{in_the_stub}", running(&h)), after_a_run(&h))
+    );
+
+    let sources = [("a.py", fetch_a), ("b.py", fetch_b)];
+    let files = [sources[0], sources[1], (".fake-fails.pyi", "b.py\n")];
+    let index = rename_index(&sources)
+        .refer(At("b.py", "fetch", 1), "a.py:fetch")
+        .refer(At("b.py", "fetch", 2), "a.py:fetch");
+    let edited = index.renamed(&["a.py:fetch"], "retrieve");
+    let h = for_rename(&files, index, edited);
+    // HEAD's half is stored by a run of the fake indexer; the picky one runs only on the
+    // edited tree, and fails without a word on stderr.
+    rename_with(
+        &h,
+        &h.fake_program(),
+        &["fetch", "retrieve", "--dry-run"],
+        0,
+    );
+    let (stdout, stderr, files) = rename_with(&h, &h.picky(), &["fetch", "retrieve"], 1);
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "checks: read back T s, indexed again T s\nleyline: the rename fails the check indexed \
+         again: the indexer's run on the edited tree failed: scip-python could not analyse \
+         more than 5 files (b.py); nothing written\n"
+    );
+    assert_eq!(files, after_a_run(&h));
+}
+
+/// A failed check names each place, by path then line, the two checks in turn.
+#[test]
+fn rename_fails_both_checks_at_several_places() {
+    let elsewhere = "class Base:\n    def run(self):\n        return 1\n\n\n\
+                     class Child(Base):\n    def run(self):\n        return 2\n\n\n\
+                     def use(obj):\n    return obj.run()\n";
+    let files = [("a.py", elsewhere)];
+    let head = || {
+        rename_index(&files)
+            .refer(At("a.py", "Base", 2), "a.py:Base")
+            .define(At("a.py", "run", 2), "a.py:Base.run")
+            .refer(At("a.py", "run", 3), "a.py:Base.run")
+            .implements("a.py:Child", "a.py:Base")
+            .implements("a.py:Child.run", "a.py:Base.run")
+    };
+    let edited = head()
+        .renamed(&["a.py:Base.run", "a.py:Child.run"], "go")
+        .without(At("a.py", "go", 2))
+        .define(At("a.py", "go", 2), "a.py:Child.run");
+    let h = for_rename(&files, head(), edited);
+    let got = rename_fails(&h, &["Base.run", "go"], 1);
+    let several = "checks: read back T s, indexed again T s\n\
+                   leyline: the rename fails the check indexed again; nothing written\n  \
+                   a.py:2  expected a definition of the symbol defined at a.py:2, a.py:7, found \
+                   a definition of the symbol defined at a.py:2\n  \
+                   a.py:7  expected a definition of the symbol defined at a.py:2, a.py:7 and a \
+                   definition of the symbol defined at a.py:7, found a definition of the symbol \
+                   defined at a.py:7\n  \
+                   a.py:7  expected implements the symbol defined at a.py:2, a.py:7, found no \
+                   such relation\n  \
+                   a.py:7  expected no such relation, found implements the symbol defined at \
+                   a.py:2\n  \
+                   a.py:12  expected the symbol defined at a.py:2, a.py:7, found the symbol \
+                   defined at a.py:2\n\
+                   leyline: the rename fails the check resolved again; nothing written\n  \
+                   a.py:12  expected a.py:Base.run and a.py:Child.run, found a.py:Base.go\n";
+    assert_eq!(got, (format!("{}{several}", running(&h)), after_a_run(&h)));
+}
+
+/// A rename that passes says the indexer's run, then the times of both checks, and makes
+/// no store: as a dry run it writes nothing; otherwise it writes the files that hold an
+/// edit.
+#[test]
+fn rename_says_the_indexer_then_the_checks_and_makes_no_store() {
+    let h = five_places();
+    let program = h.fake_program();
+    let (stdout, stderr, files) = rename_with(&h, &program, &["f", "start", "--dry-run"], 0);
+    let checks = "checks: read back T s, indexed again T s\n";
+    assert_eq!(stderr, format!("{}{checks}", running(&h)));
+    assert_eq!(files, after_a_run(&h));
+    let report = "a.py:f  1\na.py:g  1\nb.py:h  1\nc.py:k  1\npkg/__init__.py  1\nfiles:\n  \
+                  a.py  2\n  b.py  1\n  c.py  1\n  pkg/__init__.py  1\nnot settled: 0\n\
+                  mentions: 0\nfiles not read: 0\n";
+    let dry = "dry run: a.py:f to start, 5 places in 4 files; nothing written\n";
+    assert_eq!(stdout, format!("{report}{dry}"));
+    assert_eq!(h.r.git(&["status", "--porcelain"]), "");
+    let (stdout, stderr, files) = rename_with(&h, &program, &["f", "start"], 0);
+    assert_eq!(stderr, checks);
+    assert_eq!(files, after_a_run(&h));
+    let renamed = "renamed a.py:f to start, 5 places in 4 files\n";
+    assert_eq!(stdout, format!("{report}{renamed}"));
+    assert_eq!(
+        h.r.git(&["status", "--porcelain"]),
+        "M a.py\n M b.py\n M c.py\n M pkg/__init__.py"
+    );
+    assert!(!h.store().exists());
+}
