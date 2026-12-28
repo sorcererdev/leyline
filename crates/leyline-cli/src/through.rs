@@ -11,13 +11,13 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::{CommitId, SemanticDiff};
 use sorcerer_leyline_store::SqliteStore;
 
-use super::Tables;
-use super::folder::Worktree;
 use crate::adapters::env::Env;
 use crate::cli::deps_words::{half_json, head_json, unavailable_json};
 use crate::cli::failure::Failure;
 use crate::cli::render::DepLanguageJson;
 use crate::domain::deps_request::{DepsArgs, Without};
+use crate::domain::questions::tables::Tables;
+use crate::domain::questions::worktree::Worktree;
 use crate::domain::reports::deps_half::HalfOf;
 use crate::ports::notes::Notes;
 use crate::usecases::deps_half::{StoredTable, language_places, languages_at};

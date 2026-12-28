@@ -8,6 +8,7 @@ pub(crate) mod file_not_covered;
 pub(crate) mod folder_keys;
 pub(crate) mod history_answer;
 pub(crate) mod paths;
+pub(crate) mod questions;
 pub(crate) mod reports;
 pub(crate) mod shown;
 pub(crate) mod target;

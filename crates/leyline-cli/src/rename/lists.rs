@@ -16,7 +16,7 @@ use super::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::clean;
-use crate::question::{whole_word, whole_words};
+use crate::domain::questions::worktree::{whole_word, whole_words};
 
 /// The reason of an occurrence of the target in the index that is not an edit.
 const ANOTHER_TEXT: &str = "the index gives the target here, under another text";

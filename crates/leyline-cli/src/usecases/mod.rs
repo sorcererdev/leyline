@@ -9,4 +9,5 @@ pub(crate) mod index;
 pub(crate) mod index_history;
 pub(crate) mod lineage;
 pub(crate) mod origin;
+pub(crate) mod questions;
 pub(crate) mod show;

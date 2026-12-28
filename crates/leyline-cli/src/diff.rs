@@ -23,7 +23,7 @@ use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::reports::deps_half::skipped;
 use crate::ports::notes::RunReason;
-use crate::question::{AtFolder, FolderThrough, diff_at_folder};
+use crate::through::{AtFolder, FolderThrough, diff_at_folder};
 use crate::usecases::deps_half::{HalfAsked, cannot_be_had, language_half, languages_at, needed};
 use crate::usecases::index_history::index_revs;
 
