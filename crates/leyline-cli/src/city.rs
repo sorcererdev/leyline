@@ -14,7 +14,7 @@ use crate::adapters::env::Env;
 use crate::cli::changed::asked;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, clean, json};
-use crate::diff::{Found, found};
+use crate::diff::{Found, folder_languages, found};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::paths::within;
@@ -126,6 +126,7 @@ fn reach_of(found: Found) -> city::Reach {
             }
         }
         Found::Folder(folder) => {
+            let languages = folder_languages(&folder);
             let (causes, unattributed, cannot_speak_for) = match folder.through {
                 Some(through) => (
                     through.causes,
@@ -142,8 +143,7 @@ fn reach_of(found: Found) -> city::Reach {
                     .collect(),
                 unattributed: addresses(unattributed),
                 cannot_speak_for,
-                languages: folder
-                    .languages
+                languages: languages
                     .into_iter()
                     .map(|entry| reach_language(entry, true))
                     .collect(),

@@ -15,4 +15,3 @@ mod doctor;
 mod live;
 mod rename;
 mod setup;
-mod through;

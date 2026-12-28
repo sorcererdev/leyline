@@ -10,9 +10,10 @@ use sorcerer_leyline_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff
 use sorcerer_leyline_lang::{Language, Renames};
 use sorcerer_leyline_store::{EventKind, SqliteStore};
 
+use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
-use crate::cli::deps_words::{human_line, note, ok_json, unavailable_json};
+use crate::cli::deps_words::{half_json, human_line, note, ok_json, unavailable_json};
 use crate::cli::failure::Failure;
 use crate::cli::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson,
@@ -22,11 +23,12 @@ use crate::cli::render::{
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::reports::deps_half::skipped;
+use crate::domain::reports::diff::AtFolder;
 use crate::domain::through_folder::FolderThrough;
 use crate::ports::notes::RunReason;
-use crate::through::{AtFolder, diff_at_folder};
 use crate::usecases::deps_half::{HalfAsked, cannot_be_had, language_half, languages_at, needed};
 use crate::usecases::index_history::index_revs;
+use crate::usecases::through_folder::{self, diff_at_folder};
 
 /// `  (guess 0.74)` for a guess, else nothing.
 fn guess_suffix(guess: Option<f64>) -> String {
@@ -606,6 +608,14 @@ fn folder_through_json(t: FolderThrough) -> FolderThroughJson {
     }
 }
 
+/// The JSON entry of each language of a diff from HEAD to the working folder.
+pub(crate) fn folder_languages(at: &AtFolder) -> Vec<DepLanguageJson> {
+    at.languages
+        .iter()
+        .map(|(language, at_head)| half_json(language, &at_head.half()))
+        .collect()
+}
+
 /// What a diff found about the dependency half, before it is written.
 pub(crate) enum Found {
     /// Between two commits; or to the folder when the half is not asked there.
@@ -643,9 +653,21 @@ pub(crate) fn found(
     if let Some(args) = deps
         && base.as_ref() == Some(from)
     {
-        let needed = strict.then_some(without);
+        let mut half = env.dependency_half();
+        let disk = DiskFolder::new(&env.repo, &env.options);
+        let asked = through_folder::Request {
+            base: from,
+            folder: to,
+            diff: d,
+            args,
+            needed: strict.then_some(without),
+        };
         return Ok(Found::Folder(diff_at_folder(
-            env, store, from, to, d, args, needed,
+            &env.view(),
+            &mut half.asking(),
+            store,
+            &disk,
+            &asked,
         )?));
     }
     // Otherwise the dependency half is not asked of the folder, whose first revision is
@@ -714,11 +736,12 @@ pub fn run(
                     None => FOLDER_LINE,
                 };
                 let overlay = Overlay::Folder(found.through.as_ref(), &found.inputs_changed);
-                return Ok(human(&d, all, first, &found.languages, overlay));
+                return Ok(human(&d, all, first, &folder_languages(&found), overlay));
             }
+            let languages = folder_languages(&found);
             let through = found.through.map(folder_through_json);
             let inputs = Some(found.inputs_changed);
-            (found.languages, through.map(ThroughKey::Folder), inputs)
+            (languages, through.map(ThroughKey::Folder), inputs)
         }
         Found::Commit {
             languages,

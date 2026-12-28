@@ -1,7 +1,7 @@
 //! The text of a language's dependency half: the note of the files it does not cover,
 //! the `Dependencies:` line, and its JSON entry, made from [`HalfOf`].
 
-use sorcerer_leyline_deps::{Places, TreeDeps, Unavailable};
+use sorcerer_leyline_deps::{TreeDeps, Unavailable};
 
 use crate::cli::render::{DepLanguageJson, clean, thousands};
 use crate::domain::file_not_covered::{FileNotCovered, files_not_covered};
@@ -102,12 +102,6 @@ pub(crate) fn half_json(language: &str, half: &HalfOf<'_>) -> DepLanguageJson {
 /// The JSON entry of a language that has the half.
 pub(crate) fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
     half_json(language, &HalfOf::Had(deps))
-}
-
-/// The JSON entry of a language at the working folder whose table `places` at HEAD was
-/// had: the status `head`, and HEAD's files not covered, in path order.
-pub(crate) fn head_json(language: &str, places: &Places) -> DepLanguageJson {
-    half_json(language, &HalfOf::AtHead(places))
 }
 
 /// The JSON entry of a language that has not the half, and why.
