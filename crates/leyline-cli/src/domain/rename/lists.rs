@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
 use sorcerer_leyline_deps::domain::graph::DefId;
 use sorcerer_leyline_deps::domain::lists::{target, users, without_ordinals};
 use sorcerer_leyline_deps::domain::places::Places;
@@ -21,6 +20,7 @@ use sorcerer_leyline_lang::domain::registry::{Language, for_path};
 
 use crate::domain::questions::worktree::{whole_word, whole_words};
 use crate::domain::rename::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
+use crate::domain::reports::rename::{Mention, NotRead, NotSettled};
 use crate::error::Error;
 
 /// The reason of an occurrence of the target in the index that is not an edit.
@@ -72,36 +72,6 @@ impl Renaming<'_> {
             .map(|(p, _)| p.as_str())
             .collect()
     }
-}
-
-/// A place that writes the old name and that was not updated; in uncommitted work, one
-/// that writes the old name or the new one.
-#[derive(Serialize, Clone, PartialEq, Eq)]
-pub(crate) struct NotSettled {
-    pub(crate) path: String,
-    /// From 1; none for a file listed whole.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) line: Option<u32>,
-    /// The address, without ordinals, of the definition that holds the place.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) definition: Option<String>,
-    pub(crate) text: String,
-    pub(crate) reason: String,
-}
-
-/// A line that holds the old name as a whole word that is no identifier.
-#[derive(Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Mention {
-    pub(crate) path: String,
-    /// From 1.
-    pub(crate) line: u32,
-}
-
-/// A file that was not read, and why.
-#[derive(Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct NotRead {
-    pub(crate) path: String,
-    pub(crate) reason: String,
 }
 
 /// The three lists, each sorted by path, then line, then text, each item once.

@@ -12,9 +12,10 @@ use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::clean;
 use crate::domain::rename::lists::{
-    Lists, NotSettled, OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled,
+    Lists, OtherFile, Renaming, in_the_language, not_analysed, not_listed, not_settled,
     of_the_language, other_file, outside_the_family, searched, stubs, uncommitted_in, unparsed_in,
 };
+use crate::domain::reports::rename::NotSettled;
 use crate::ports::working_folder::WorkingFolder;
 
 /// What the lists are drawn from; `F` is the working folder on the disk.

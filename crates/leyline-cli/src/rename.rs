@@ -6,7 +6,6 @@
 //! folder; nothing goes into the lineage store.
 
 mod lists;
-mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -25,6 +24,7 @@ use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
 use crate::adapters::system_clock::SystemClock;
 use crate::cli::failure::{Failure, checks_failed};
+use crate::cli::rename as report;
 use crate::cli::render::json;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
@@ -33,6 +33,7 @@ use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
 use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
 use crate::domain::rename::lists::Renaming;
 use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing_the_address};
+use crate::domain::reports::rename::{self, Report};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::clock::Clock;
@@ -43,7 +44,6 @@ use crate::usecases::deps_half::{
 };
 use crate::usecases::questions::tables::{TablesAsked, tables};
 use lists::Sources;
-use report::Report;
 
 /// The revision a rename reads.
 const HEAD: &str = "HEAD";
@@ -155,7 +155,7 @@ pub fn run(
         on_disk: &on_disk,
         new,
     })?;
-    let mut answer = report::dry_run(
+    let mut answer = rename::dry_run(
         &tree,
         target_address,
         new,

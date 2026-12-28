@@ -13,6 +13,7 @@ pub(crate) mod history_questions;
 pub(crate) mod index;
 pub(crate) mod lineage;
 pub(crate) mod question;
+pub(crate) mod rename;
 pub(crate) mod render;
 pub(crate) mod run;
 pub(crate) mod show;

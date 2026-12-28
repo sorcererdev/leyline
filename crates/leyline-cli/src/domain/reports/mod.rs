@@ -11,4 +11,5 @@ pub(crate) mod dupes;
 pub(crate) mod index;
 pub(crate) mod lineage;
 pub(crate) mod origin;
+pub(crate) mod rename;
 pub(crate) mod show;
