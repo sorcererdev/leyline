@@ -861,3 +861,175 @@ fn show_and_index_with_an_unreadable_ignore_file_fail_before_any_line_and_the_st
         assert_eq!(got.0.stdout, "", "{args:?}");
     }
 }
+
+// ---- `lineage`, `changes`, `origin` and `copies`, each failure and each file made in its order ----
+
+/// The four commands that answer from the indexed history, each asked of `f`.
+const OF_THE_HISTORY: [&str; 4] = ["lineage", "changes", "origin", "copies"];
+
+/// A revision that names no commit ends each of the four before any line and before the
+/// store is made; `changes --since WORKTREE` is refused before `--at` is resolved.
+#[test]
+fn the_history_commands_fail_on_the_refusal_or_the_revision_before_any_line_and_the_store() {
+    let r = repo();
+    for command in OF_THE_HISTORY {
+        let got = ask(&r, &[command, "f", "--at", "nosuchrev"], 1);
+        pinned(&got, "leyline: unknown revision: nosuchrev\n", &[]);
+        assert_eq!(got.0.stdout, "", "{command}");
+    }
+    for args in [
+        &["changes", "f", "--since", "WORKTREE"][..],
+        &["changes", "f", "--since", "WORKTREE", "--at", "nosuchrev"][..],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(
+            &got,
+            "leyline: WORKTREE can be read with --at, or as the second revision of changed \
+             and diff\n",
+            &[],
+        );
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// A target that names no definition, or several, ends each of the four with code 2
+/// after the history is said, with the store made.
+#[test]
+fn the_history_commands_of_no_definition_or_several_fail_after_the_history() {
+    let r = repo();
+    for command in OF_THE_HISTORY {
+        let got = ask(&r, &[command, "nosuch"], 2);
+        pinned(
+            &got,
+            &format!("{HISTORY}no definition matches nosuch\n"),
+            &["s.db"],
+        );
+        assert_eq!(got.0.stdout, "", "{command}");
+    }
+    let two = TestRepo::new();
+    two.write("a.py", "def f():\n    return 1\n")
+        .write("b.py", "def f():\n    return 3\n");
+    two.commit("one");
+    for command in OF_THE_HISTORY {
+        let got = ask(&two, &[command, "f"], 2);
+        pinned(
+            &got,
+            "indexed history: 1 commits (1 processed, 0 already done), 4 events\n\
+             f matches 2 definitions:\n  a.py:f\n  b.py:f\n",
+            &["s.db"],
+        );
+        assert_eq!(got.0.stdout, "", "{command}");
+    }
+}
+
+/// Each of the four, answered, says only the history it indexed and makes only the
+/// store, as text or JSON.
+#[test]
+fn the_history_commands_say_the_history_and_make_only_the_store() {
+    let r = repo();
+    for args in [
+        &["lineage", "f", "--json"][..],
+        &["changes", "f"][..],
+        &["changes", "f", "--json"][..],
+        &["changes", "f", "--since", "HEAD~1"][..],
+        &["origin", "f"][..],
+        &["origin", "f", "--json"][..],
+        &["copies", "f"][..],
+        &["copies", "f", "--json"][..],
+    ] {
+        let got = ask(&r, args, 0);
+        pinned(&got, HISTORY, &["s.db"]);
+        assert_ne!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// A store file that is not a database ends each of the four before any line, and is
+/// left as it was.
+#[test]
+fn the_history_commands_with_a_store_that_is_not_a_database_fail_before_any_line() {
+    let r = repo();
+    for command in OF_THE_HISTORY {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("s.db");
+        std::fs::write(&store, "garbage\n").unwrap();
+        let out = run_not_installed(&store, &r, &[command, "f"], 1, &[]);
+        assert_eq!(
+            out.stderr, "leyline: store database error: file is not a database\n",
+            "{command}"
+        );
+        assert_eq!(out.stdout, "", "{command}");
+        assert_eq!(beside(dir.path()), ["s.db"], "{command}");
+        assert_eq!(std::fs::read(&store).unwrap(), b"garbage\n", "{command}");
+    }
+}
+
+/// A file over its budget ends each of the four after the store is made and before the
+/// history is said.
+#[test]
+fn the_history_commands_with_a_file_over_its_budget_fail_after_the_store_is_made() {
+    let r = repo();
+    for command in OF_THE_HISTORY {
+        let got = ask(&r, &["--file-budget", "0.000000001", command, "f"], 1);
+        pinned(
+            &got,
+            "leyline: a.py took longer than 0.000000001 s to analyse; add it to \
+             .leyline/ignore, or raise --file-budget\n",
+            &["s.db"],
+        );
+        assert_eq!(got.0.stdout, "", "{command}");
+    }
+}
+
+/// An ignore file that cannot be read ends each of the four before any line and before
+/// the store is made.
+#[test]
+fn the_history_commands_with_an_unreadable_ignore_file_fail_before_any_line_and_the_store() {
+    let r = repo();
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    for command in OF_THE_HISTORY {
+        let got = ask(&r, &["--ignore-file", file, command, "f"], 1);
+        pinned(
+            &got,
+            &format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n"),
+            &[],
+        );
+        assert_eq!(got.0.stdout, "", "{command}");
+    }
+}
+
+/// At `WORKTREE`, each of the four says first what the folder's reading left out, then
+/// the history; `changes --since` resolves `--at` first, so the folder is said before a
+/// `--since` that names no commit fails, with no store; and a target that names nothing
+/// fails after both lines.
+#[test]
+fn the_history_commands_at_the_folder_say_the_folder_then_the_history() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    let folder = "working folder: not read (a syntax error, and not in HEAD): bad.py\n";
+    for command in OF_THE_HISTORY {
+        let got = ask(&r, &[command, "f", "--at", "WORKTREE"], 0);
+        pinned(&got, &format!("{folder}{HISTORY}"), &["s.db"]);
+        assert_ne!(got.0.stdout, "", "{command}");
+    }
+    let got = ask(
+        &r,
+        &["changes", "f", "--at", "WORKTREE", "--since", "nosuchrev"],
+        1,
+    );
+    pinned(
+        &got,
+        &format!("{folder}leyline: unknown revision: nosuchrev\n"),
+        &[],
+    );
+    assert_eq!(got.0.stdout, "");
+    let got = ask(&r, &["lineage", "nosuch", "--at", "WORKTREE"], 2);
+    pinned(
+        &got,
+        &format!("{folder}{HISTORY}no definition matches nosuch\n"),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
