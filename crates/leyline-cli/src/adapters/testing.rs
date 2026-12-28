@@ -23,6 +23,7 @@ use crate::ports::deps_file::DepsFile;
 use crate::ports::indexers::Indexers;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
+use crate::ports::typed_revisions::TypedRevisions;
 
 /// The notes a use case gives, each as its method's name and the data it names, in the
 /// order given: `tree_indexed 2` for a tree of two files, `no_file_matches src`.
@@ -343,5 +344,19 @@ impl Repository for HeardRepo<'_> {
     }
     fn walk(&self, tips: &[CommitId]) -> Result<Vec<CommitInfo>, Error> {
         Repository::walk(self.repo, tips)
+    }
+}
+
+/// Revisions for a use case's test, resolved in the bench's repository as the command
+/// line resolves them, each ask said among the notes (`commit_of REV`).
+pub(crate) struct HeardRevisions<'h> {
+    pub(crate) heard: &'h Heard,
+    pub(crate) repo: &'h Repo,
+}
+
+impl TypedRevisions for HeardRevisions<'_> {
+    fn commit_of(&self, typed: &str) -> Result<CommitId, crate::error::Error> {
+        self.heard.hear(format!("commit_of {typed}"));
+        Ok(self.repo.resolve(typed)?)
     }
 }

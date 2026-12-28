@@ -8,6 +8,7 @@ use sorcerer_leyline_history::Folder;
 use sorcerer_leyline_store::{Event, EventKind, Oid};
 
 use crate::adapters::env::{Env, GlobalOptions};
+use crate::adapters::typed_revision::EnvTypedRevisions;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::lineage::{NOT_COMMITTED, guess_suffix, is_folder, shown_oid, stamp};
@@ -15,10 +16,62 @@ use crate::cli::render::{clean, json};
 use crate::cli::status_line::{lines, status_line};
 use crate::domain::answer::{Answer, Remainder};
 use crate::domain::events::{event_address, from_address};
+use crate::domain::reports::changes::{Changes, CommitEvents};
 use crate::domain::reports::origin::Origin;
 use crate::domain::time::date;
+use crate::usecases::changes::{self, Since, changes};
 use crate::usecases::copies::{self, copies};
 use crate::usecases::origin::{self, origin};
+
+/// `leyline changes TARGET [--since REV] [--at REV]`: refuses `WORKTREE` as `since`,
+/// opens the repository at the revision `at` (as typed), resolves `since`, opens the
+/// store, asks the use case for each commit that changed the definition `target` names,
+/// and gives them in `format`; the commits that rest on a guess are the remainder.
+pub(crate) fn run_changes(
+    global: &GlobalOptions,
+    target: &str,
+    since: Option<&str>,
+    at: &str,
+    format: Format,
+) -> Result<String, Failure> {
+    let mut env = Env::new(global)?;
+    if let Some(typed) = since {
+        Env::refuse_worktree(typed)?;
+    }
+    let commit = env.resolve(at)?;
+    let since = match since {
+        Some(typed) => Some(Since {
+            commit: env.resolve(typed)?,
+            typed: typed.to_string(),
+        }),
+        None => None,
+    };
+    let mut store = env.open_store()?;
+    let request = changes::Request {
+        commit,
+        since,
+        target: target.to_string(),
+    };
+    let found = changes(
+        &mut env.reading(&mut store),
+        &EnvTypedRevisions::new(&env),
+        &request,
+    )?;
+    let folder = env.repo.folder();
+    let items: Vec<CommitItemJson> = found
+        .commits
+        .iter()
+        .map(|c| commit_item(folder, c))
+        .collect();
+    let guessed = items
+        .iter()
+        .filter(|i| i.guess.is_some())
+        .cloned()
+        .collect();
+    let body = changes_lines(folder, &found);
+    let answer = found.answer(folder, items, Remainder::whole(guessed));
+    write(&answer, body, format)
+}
 
 /// `leyline origin TARGET [--at REV]`: opens the repository at the revision `at` (as
 /// typed) and the store, asks the use case where the lineage of the definition `target`
@@ -92,6 +145,52 @@ fn dated(folder: Option<&Folder>, seconds: i64, commit: &Oid) -> String {
     }
     let hex = commit.to_hex();
     format!("{}  {}  ", date(seconds), &hex[..12.min(hex.len())])
+}
+
+// ---- changes ----
+
+/// What one commit did to a definition.
+#[derive(Serialize, Clone)]
+struct CommitItemJson {
+    commit: String,
+    time: Option<String>,
+    /// The kinds of its events, in the order recorded.
+    kinds: Vec<&'static str>,
+    /// Where the definition is after the commit.
+    address: String,
+    /// Where it was before, when the commit renamed or moved it.
+    from: Option<String>,
+    /// The lowest score among its events that rest on a guess.
+    guess: Option<f64>,
+}
+
+fn commit_item(folder: Option<&Folder>, c: &CommitEvents) -> CommitItemJson {
+    CommitItemJson {
+        commit: shown_oid(folder, &c.commit),
+        time: stamp(folder, &c.commit, c.seconds),
+        kinds: c.kinds(),
+        address: c.address(),
+        from: c.from(),
+        guess: c.guess(),
+    }
+}
+
+/// One line for each commit: its date and commit, the kinds of its events, and the
+/// lowest guess among them; `-` for none.
+fn changes_lines(folder: Option<&Folder>, changes: &Changes) -> String {
+    let mut body = String::new();
+    for c in &changes.commits {
+        body.push_str(&format!(
+            "{}{}{}\n",
+            dated(folder, c.seconds, &c.commit),
+            c.kinds().join(", "),
+            guess_suffix(c.guess())
+        ));
+    }
+    if changes.commits.is_empty() {
+        body.push_str("-\n");
+    }
+    body
 }
 
 // ---- origin ----

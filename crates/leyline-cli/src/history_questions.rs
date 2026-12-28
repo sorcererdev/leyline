@@ -1,30 +1,26 @@
-//! `leyline changed`, `changes` and `origin`: three of the four history questions, in
-//! the answer's shape (design 6.3), from what `diff`, `lineage` and `defs` compute. None
-//! of them asks for the dependency half.
+//! `leyline changed`: the fourth history question, in the answer's shape (design 6.3),
+//! from what `diff` and `defs` compute. It does not ask for the dependency half.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use sorcerer_leyline_history::{
-    CommitId, DefAt, LanguageFiles, SemanticDiff, defs_at, events_at, language_files, semantic_diff,
+    CommitId, DefAt, LanguageFiles, SemanticDiff, defs_at, language_files, semantic_diff,
 };
 use sorcerer_leyline_lang::address;
-use sorcerer_leyline_store::{Event, LineageId, Oid, SqliteStore};
+use sorcerer_leyline_store::SqliteStore;
 
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::write;
-use crate::cli::lineage::{NOT_COMMITTED, guess_suffix, stamp};
+use crate::cli::lineage::guess_suffix;
 use crate::cli::render::clean;
 use crate::domain::answer::{Answer, Item, Remainder};
-use crate::domain::events::{event_address, from_address};
-use crate::domain::history_answer::{About, CHANGES_NOTES, SHALLOW_NOTE, history_answer, notes};
+use crate::domain::history_answer::{About, history_answer, notes};
 use crate::domain::paths::within;
-use crate::domain::time::date;
 use crate::usecases::index_history::index_revs;
-use crate::usecases::lineage::{times, tracked};
 
 /// The notes of `changed`.
 const CHANGED_NOTES: [&str; 4] = [
@@ -347,162 +343,6 @@ pub fn changed(
 ) -> Result<String, Failure> {
     let found = changed_between(env, a, b, path)?;
     write(&found.answer, found.body, Format::from_json_flag(as_json))
-}
-
-// ---- changes and origin ----
-
-/// The lineage of the definition a target names at a revision.
-struct Lineage {
-    /// The revision.
-    commit: CommitId,
-    /// The definition's address there.
-    here: String,
-    id: LineageId,
-    /// Its events at the revision, in `events_at`'s order.
-    events: Vec<Event>,
-    /// The author time of each of their commits.
-    times: BTreeMap<Oid, i64>,
-    store: SqliteStore,
-    /// The history reachable from the revisions indexed is shallow.
-    shallow: bool,
-}
-
-/// The [`Lineage`] of the definition `target` names at `at`, resolved as `lineage`
-/// resolves it, once the history reachable from `at` and each of `also` is indexed.
-fn lineage_of(env: &mut Env, target: &str, at: &str, also: &[&str]) -> Result<Lineage, Failure> {
-    let commit = env.resolve(at)?;
-    let mut tips = vec![commit.clone()];
-    for rev in also {
-        tips.push(env.resolve(rev)?);
-    }
-    let env = &*env;
-    let mut store = env.open_store()?;
-    let summary = index_revs(&mut env.reading(&mut store), &tips)?;
-    let (defs, lineages, i) = tracked(&env.reading(&mut store), &commit, target)?;
-    let events = events_at(&env.repo, &store, lineages[i], &commit)?;
-    let times = times(&store, &events)?;
-    Ok(Lineage {
-        here: address(&defs[i].path, &defs[i].def.name),
-        id: lineages[i],
-        commit,
-        events,
-        times,
-        store,
-        shallow: summary.shallow,
-    })
-}
-
-/// The commits of `events`, each with its events, in the order of the events.
-fn by_commit(events: &[Event]) -> Vec<(&Oid, Vec<&Event>)> {
-    let mut order: Vec<(&Oid, Vec<&Event>)> = Vec::new();
-    for e in events {
-        match order.iter_mut().find(|(c, _)| **c == e.commit) {
-            Some((_, of)) => of.push(e),
-            None => order.push((&e.commit, vec![e])),
-        }
-    }
-    order
-}
-
-/// What one commit did to a definition.
-#[derive(Serialize, Clone)]
-struct CommitItem {
-    commit: String,
-    time: Option<String>,
-    /// The kinds of its events, in the order recorded.
-    kinds: Vec<&'static str>,
-    /// Where the definition is after the commit.
-    address: String,
-    /// Where it was before, when the commit renamed or moved it.
-    from: Option<String>,
-    /// The lowest score among its events that rest on a guess.
-    guess: Option<f64>,
-}
-
-/// `{date}  {12 hex}  ` of a commit; `not committed  ` for the working folder.
-fn dated(env: &Env, seconds: i64, commit: &Oid) -> String {
-    if env.is_folder(commit) {
-        return format!("{NOT_COMMITTED}  ");
-    }
-    let hex = commit.to_hex();
-    format!("{}  {}  ", date(seconds), &hex[..12.min(hex.len())])
-}
-
-/// `leyline changes TARGET [--since REV] [--at REV]`.
-pub fn changes(
-    env: &mut Env,
-    target: &str,
-    since: Option<&str>,
-    at: &str,
-    as_json: bool,
-) -> Result<String, Failure> {
-    if let Some(rev) = since {
-        Env::refuse_worktree(rev)?;
-    }
-    let also: Vec<&str> = since.into_iter().collect();
-    let l = lineage_of(env, target, at, &also)?;
-    let env = &*env;
-    // The commits with an event of the lineage at `--since`, left out.
-    let before: BTreeSet<Oid> = match since {
-        Some(rev) => {
-            let since = env.repo.resolve(rev)?;
-            events_at(&env.repo, &l.store, l.id, &since)?
-                .into_iter()
-                .map(|e| e.commit)
-                .collect()
-        }
-        None => BTreeSet::new(),
-    };
-    let mut body = String::new();
-    let mut items: Vec<CommitItem> = Vec::new();
-    for (c, of) in by_commit(&l.events) {
-        if before.contains(c) {
-            continue;
-        }
-        let item = CommitItem {
-            commit: env.shown_oid(c),
-            time: stamp(env.repo.folder(), c, l.times[c]),
-            kinds: of.iter().map(|e| e.kind.as_str()).collect(),
-            address: of.last().map(|e| event_address(e)).unwrap_or_default(),
-            from: of.iter().find_map(|e| from_address(e)),
-            guess: of.iter().filter_map(|e| e.guess).reduce(f64::min),
-        };
-        body.push_str(&format!(
-            "{}{}{}\n",
-            dated(env, l.times[c], c),
-            item.kinds.join(", "),
-            guess_suffix(item.guess)
-        ));
-        items.push(item);
-    }
-    if items.is_empty() {
-        body.push_str("-\n");
-    }
-    let guessed: Vec<CommitItem> = items
-        .iter()
-        .filter(|i| i.guess.is_some())
-        .cloned()
-        .collect();
-    // On a shallow history the first event may not be the first: without `--since`, or
-    // when a listed commit creates the definition, the answer depends on it.
-    let creates = items.iter().any(|i| i.kinds.contains(&"created"));
-    let shallow = l.shallow && (since.is_none() || creates);
-    let mut notes = notes(&CHANGES_NOTES);
-    if shallow {
-        notes.push(SHALLOW_NOTE.to_string());
-    }
-    let about = About {
-        question: "changes",
-        target: l.here,
-        at: &l.commit,
-        within: None,
-        files_not_read: 0,
-        shallow,
-        notes,
-        folder: env.repo.folder(),
-    };
-    let answer = history_answer(about, items, Remainder::whole(guessed));
-    write(&answer, body, Format::from_json_flag(as_json))
 }
 
 #[cfg(test)]

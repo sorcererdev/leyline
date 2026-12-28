@@ -9,7 +9,7 @@ use sorcerer_leyline_history::HistorySummary;
 use sorcerer_leyline_history::{
     CommitId, Error as HistoryError, Folder, IgnoreSet, IndexSummary, Options, Repo,
 };
-use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
+use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore};
 
 use crate::adapters::found_indexers::FoundIndexers;
 use crate::adapters::sqlite_deps_file::SqliteDepsFile;
@@ -299,19 +299,9 @@ impl Env {
         Ok(())
     }
 
-    /// Whether `commit` is the working folder's id.
-    pub(crate) fn is_folder(&self, commit: &Oid) -> bool {
-        self.repo.folder().is_some_and(|f| &f.id.0 == commit)
-    }
-
     /// A revision as an answer names it: `WORKTREE` for the folder's id, else the full id.
     pub(crate) fn shown(&self, commit: &CommitId) -> String {
         shown(self.repo.folder(), commit)
-    }
-
-    /// [`Env::shown`] of a commit of the store's.
-    pub(crate) fn shown_oid(&self, commit: &Oid) -> String {
-        self.shown(&CommitId(commit.clone()))
     }
 
     /// The keys an answer about the folder adds; `None` for a commit.
