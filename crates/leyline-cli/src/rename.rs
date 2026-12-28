@@ -14,22 +14,24 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_deps::{
-    Ask, DefId, DepsConfig, NotCovered, TreeDeps, TreePositions, Unavailable, config_of,
-    edited_tree, without_ordinals,
+    Ask, DefId, NotCovered, TreeDeps, TreePositions, Unavailable, config_of, edited_tree,
+    without_ordinals,
 };
-use sorcerer_leyline_history::{CommitId, Error, Folder, MAX_FILE_BYTES, language_files};
+use sorcerer_leyline_history::{CommitId, Error, Folder, language_files};
 use sorcerer_leyline_lang::{
-    Budget, Language, ParsedFile, address, analyze_within, by_name, for_path, parse_file,
+    Budget, Language, ParsedFile, address, analyze_within, by_name, parse_file,
 };
 
 use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
-use crate::cli::render::{clean, json};
+use crate::cli::render::json;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
+use crate::domain::rename::bytes::{head_bytes, over_budget, within_the_limit};
 use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
 use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
+use crate::domain::rename::target::{sharing_the_address, target_file_is_read};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::notes::RunReason;
@@ -214,29 +216,6 @@ fn halves(
     Ok((deps, positions))
 }
 
-/// Refuses the rename when the indexer did not read the target's file or a stub is beside it.
-fn target_file_is_read(
-    env: &Env,
-    commit: &CommitId,
-    config: &DepsConfig,
-    not_covered: &[NotCovered],
-    target_path: String,
-) -> Result<(), Failure> {
-    if let Some(n) = not_covered.iter().find(|n| n.path == target_path) {
-        return Err(refused(Refusal::NotCovered {
-            path: n.path.clone(),
-            why: n.why.clone(),
-        }));
-    }
-    if let Some(stub) = stub_beside(env, commit, config, &target_path)? {
-        return Err(refused(Refusal::Stub {
-            stub,
-            path: target_path,
-        }));
-    }
-    Ok(())
-}
-
 /// HEAD's bytes of each file of the dependency half, in its order.
 fn sources_of(env: &Env, deps: &TreeDeps) -> Result<Vec<Vec<u8>>, Failure> {
     Ok(deps
@@ -262,36 +241,6 @@ fn parsed<'s>(
                 .map_err(|_| over_budget(path, seconds))
         })
         .collect::<Result<Vec<ParsedFile>, _>>()?)
-}
-
-/// The error of the file `path` read past the file budget of `seconds`.
-pub(crate) fn over_budget(path: &str, seconds: f64) -> Error {
-    Error::OverBudget {
-        path: path.to_string(),
-        seconds,
-    }
-}
-
-/// Every definition of the graph that shares the target's address.
-fn sharing_the_address(deps: &TreeDeps, target_address: &str) -> Vec<u32> {
-    (0..deps.graph.defs.len() as u32)
-        .filter(|&d| without_ordinals(&deps.graph.defs[d as usize].address) == target_address)
-        .collect()
-}
-
-/// HEAD's bytes of each file that holds an edit, by path.
-fn head_bytes(deps: &TreeDeps, sources: &[Vec<u8>], edits: &[Edit]) -> BTreeMap<String, Vec<u8>> {
-    edits
-        .iter()
-        .map(|e| &e.path)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|path| {
-            let file = deps.files.iter().position(|(p, _)| p == path);
-            let file = file.expect("a file that holds an edit is read");
-            (path.clone(), sources[file].clone())
-        })
-        .collect()
 }
 
 /// The two checks of the edited bytes: what the read-back reads as changed, or the failure.
@@ -371,28 +320,6 @@ fn answer_and_status(
         report::text(answer, edits)
     };
     Ok((out, status))
-}
-
-/// Refuses the rename when the edited bytes take a file past the size limit the engine
-/// applies to a file it reads: a commit of that text would not be read, so no check of
-/// it would mean anything. The first such file, by path, is named.
-fn within_the_limit(edited: &BTreeMap<String, Vec<u8>>) -> Result<(), Failure> {
-    match edited
-        .iter()
-        .find(|(_, bytes)| bytes.len() as u64 > MAX_FILE_BYTES)
-    {
-        Some((path, bytes)) => Err(Failure {
-            code: 1,
-            message: format!(
-                "leyline: renaming makes {} {} bytes long, over the size limit of \
-                 {MAX_FILE_BYTES} bytes on a file the engine reads: a commit of it would \
-                 not be read",
-                clean(path),
-                bytes.len()
-            ),
-        }),
-        None => Ok(()),
-    }
 }
 
 /// The second check: the indexer run once on HEAD's tree with `edited` laid over, shown
@@ -519,32 +446,6 @@ fn no_indexer_defs(env: &Env, commit: &CommitId) -> Result<Vec<(String, String)>
         }
     }
     Ok(out)
-}
-
-/// The path of a stub beside `path` at `commit`: a file of the tree with the same path
-/// but for its extension, that the indexer is shown and that the engine does not read.
-fn stub_beside(
-    env: &Env,
-    commit: &CommitId,
-    config: &DepsConfig,
-    path: &str,
-) -> Result<Option<String>, Failure> {
-    let shown = config.export_set();
-    let listing = env.repo.files_at(commit, &env.options.ignore)?;
-    Ok(listing
-        .files
-        .into_iter()
-        .map(|f| f.path)
-        .find(|p| p != path && stem(p) == stem(path) && shown.is_match(p) && for_path(p).is_none()))
-}
-
-/// `path` without the extension of its last component, if it has one.
-fn stem(path: &str) -> &str {
-    let name = path.rfind('/').map_or(0, |i| i + 1);
-    match path[name..].rfind('.') {
-        Some(dot) if dot > 0 => &path[..name + dot],
-        _ => path,
-    }
 }
 
 /// Refuses the rename when a file that holds an edit differs from HEAD in the working
