@@ -26,6 +26,34 @@ pub(crate) enum HalfOf<'a> {
     LeftOut(&'a str),
 }
 
+/// The reason of a language's entry at the working folder when HEAD's table was had.
+const HEAD_REASON: &str = "the working folder is not indexed: the uses of HEAD are followed";
+
+impl HalfOf<'_> {
+    /// The status of the language's entry, as its JSON carries it: `ok` when had, `head`
+    /// when HEAD's table was, `skipped` when left out, else what `why` says (`none`,
+    /// `skipped` or `unavailable`).
+    pub(crate) fn status(&self) -> &'static str {
+        match self {
+            HalfOf::Had(_) => "ok",
+            HalfOf::AtHead(_) => "head",
+            HalfOf::NotHad(why) => why.status(),
+            HalfOf::NotHadFor(_) => "unavailable",
+            HalfOf::LeftOut(_) => "skipped",
+        }
+    }
+
+    /// The reason of the language's entry, as its JSON carries it: none when had.
+    pub(crate) fn reason(&self) -> Option<String> {
+        match self {
+            HalfOf::Had(_) => None,
+            HalfOf::AtHead(_) => Some(HEAD_REASON.to_string()),
+            HalfOf::NotHad(why) => Some(why.reason()),
+            HalfOf::NotHadFor(why) | HalfOf::LeftOut(why) => Some(why.to_string()),
+        }
+    }
+}
+
 /// What a language has instead of the dependency half under `--no-deps`.
 pub(crate) fn skipped(language: &Language) -> Unavailable {
     match config_of(language) {

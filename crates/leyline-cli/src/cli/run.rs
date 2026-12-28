@@ -13,11 +13,12 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::{run_changes, run_copies, run_origin};
 use crate::cli::question::{run_reach, run_users, run_uses};
-use crate::cli::{changed, defs, diff, dupes, index, lineage, show};
+use crate::cli::{changed, city, defs, diff, dupes, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
-use crate::{city, doctor, live, rename, setup};
+use crate::usecases::city::CodeLimit;
+use crate::{doctor, live, rename, setup};
 
 /// The command's output and its exit status.
 fn run(cli: Cli) -> Result<(String, u8), Failure> {
@@ -86,18 +87,18 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
         };
         return live::run(cli, &wanted);
     }
-    let wanted = city::Wanted {
+    let asked = city::Asked {
         path: path.as_deref(),
-        out: out.as_deref(),
-        as_json: *json,
         deps: deps.as_ref(),
-        code_limit,
+        code_limit: code_limit.map_or(CodeLimit::LeftOut, CodeLimit::Bytes),
     };
     city::run(
-        &mut Env::new(global)?,
+        global,
         a.as_deref().unwrap_or("HEAD"),
         b.as_deref().unwrap_or(WORKTREE),
-        &wanted,
+        &asked,
+        out.as_deref(),
+        Format::from_json_flag(*json),
     )
 }
 

@@ -1,12 +1,14 @@
 //! What a command reports besides its output: the words and exit code of a failure.
 
+use std::path::Path;
+
 use sorcerer_leyline_deps::{Unavailable, without_ordinals};
 use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
 
 use crate::adapters::half_words::cannot_be_had_words;
 use crate::cli::render;
-use crate::error::Error;
+use crate::error::{Error, Unwritten};
 
 /// What a command reports besides its output.
 pub(crate) struct Failure {
@@ -64,6 +66,11 @@ impl From<Error> for Failure {
                 not_covered,
                 why,
             } => never_even(&language, &revisions, &not_covered, why.as_deref()),
+            Error::FolderNotOn => Failure::error(FOLDER_NOT_ON),
+            Error::CodeOverLimit { size, limit } => Failure::error(code_over_limit(size, limit)),
+            Error::PageNotWritten { what, path, why } => {
+                Failure::error(page_not_written(what, &path, &why))
+            }
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -203,6 +210,25 @@ fn never_even(
             render::clean(b),
             paths.join(", "),
         ),
+    }
+}
+
+/// `city --deps` asked of the working folder from another revision than HEAD.
+const FOLDER_NOT_ON: &str = "--deps at the working folder is answered only from HEAD";
+
+/// The code of a change over the limit, and the two ways out.
+fn code_over_limit(size: u64, limit: u64) -> String {
+    format!(
+        "the code of this change is {size} bytes, over the limit of {limit}: --code-limit BYTES allows more, --no-code leaves the code out"
+    )
+}
+
+/// What of a page could not be made, at `path` (made safe), and why.
+fn page_not_written(what: Unwritten, path: &Path, why: &std::io::Error) -> String {
+    let path = render::clean(&path.display().to_string());
+    match what {
+        Unwritten::Folder => format!("cannot create {path}: {why}"),
+        Unwritten::File => format!("cannot write {path}: {why}"),
     }
 }
 
@@ -366,6 +392,39 @@ mod tests {
             )
         );
         assert!(!message.contains('\n'));
+    }
+
+    /// `city.rs` built these three before: `Failure::error` of its words, a path made
+    /// safe in them before the whole was.
+    #[test]
+    fn what_city_cannot_do_says_why_with_code_1() {
+        assert_eq!(
+            said(Error::FolderNotOn),
+            (
+                "leyline: --deps at the working folder is answered only from HEAD".to_string(),
+                1
+            )
+        );
+        let e = Error::CodeOverLimit { size: 54, limit: 1 };
+        let expected = "leyline: the code of this change is 54 bytes, over the limit of 1: \
+                        --code-limit BYTES allows more, --no-code leaves the code out";
+        assert_eq!(said(e), (expected.to_string(), 1));
+        let why = || std::io::Error::from_raw_os_error(17);
+        let shown = why().to_string();
+        let e = Error::PageNotWritten {
+            what: Unwritten::Folder,
+            path: "out\u{1b}/x".into(),
+            why: why(),
+        };
+        let expected = format!("leyline: cannot create out\\u{{1b}}/x: {shown}");
+        assert_eq!(said(e), (expected, 1));
+        let e = Error::PageNotWritten {
+            what: Unwritten::File,
+            path: "out/city.html".into(),
+            why: why(),
+        };
+        let expected = format!("leyline: cannot write out/city.html: {shown}");
+        assert_eq!(said(e), (expected, 1));
     }
 
     /// `question/folder.rs` built these two before: `Failure::error` of its words, a

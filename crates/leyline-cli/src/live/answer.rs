@@ -9,11 +9,12 @@ use sorcerer_leyline_history::{Change, CommitId, Unread};
 use super::source::Source;
 use crate::adapters::env::{Env, NotesInForce};
 use crate::adapters::watch_notes::WatchNotes;
-use crate::city;
 use crate::cli::args::Cli;
+use crate::cli::city;
 use crate::cli::failure::Failure;
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
+use crate::usecases::city::CodeLimit;
 
 /// What every answer of a run is asked, owned by the thread that makes them.
 #[derive(Clone)]
@@ -94,18 +95,18 @@ pub(crate) fn make(
         return Ok(None);
     }
     env.attach(folder);
-    let wanted = city::Wanted {
+    let wanted = city::Asked {
         path: asked.path.as_deref(),
-        out: None,
-        as_json: true,
         deps: if with_reach {
             asked.deps.as_ref()
         } else {
             None
         },
-        code_limit: asked.code_limit,
+        code_limit: asked
+            .code_limit
+            .map_or(CodeLimit::LeftOut, CodeLimit::Bytes),
     };
-    let text = city::run(&mut env, "HEAD", WORKTREE, &wanted)?;
+    let text = city::description_json(&mut env, "HEAD", WORKTREE, &wanted)?;
     Ok(Some(Answer {
         head,
         text,

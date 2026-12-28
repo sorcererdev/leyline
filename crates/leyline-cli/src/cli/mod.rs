@@ -2,6 +2,7 @@
 
 pub(crate) mod args;
 pub(crate) mod changed;
+pub(crate) mod city;
 pub(crate) mod defs;
 pub(crate) mod deps_words;
 pub(crate) mod diff;

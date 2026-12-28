@@ -2,6 +2,8 @@
 //! names. The words and the exit code of each are the command line's, in
 //! `cli/failure.rs`; this type has neither.
 
+use std::path::PathBuf;
+
 use sorcerer_leyline_deps::domain::unavailable::Unavailable;
 use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
@@ -80,6 +82,27 @@ pub(crate) enum Error {
         not_covered: Vec<String>,
         why: Option<Box<Unavailable>>,
     },
+    /// `city --deps` asked of the working folder from another revision than the commit
+    /// the folder stands on.
+    FolderNotOn,
+    /// The code `city` would carry is `size` bytes of line text, over `limit`.
+    CodeOverLimit { size: u64, limit: u64 },
+    /// `city`'s page or its description cannot be written: `what` at `path` failed, for
+    /// `why`.
+    PageNotWritten {
+        what: Unwritten,
+        path: PathBuf,
+        why: std::io::Error,
+    },
+}
+
+/// What could not be made of a page and its description.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Unwritten {
+    /// The folder they go in.
+    Folder,
+    /// One of the two files.
+    File,
 }
 
 impl From<HistoryError> for Error {

@@ -2,6 +2,7 @@
 //! wiring that opens the repository and the stores.
 
 pub(crate) mod disk_folder;
+pub(crate) mod disk_pages;
 pub(crate) mod env;
 pub(crate) mod found_indexers;
 pub(crate) mod half_words;

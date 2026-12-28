@@ -88,27 +88,24 @@ pub(crate) fn human_line(entry: &DepLanguageJson) -> String {
 /// status and reason.
 pub(crate) fn half_json(language: &str, half: &HalfOf<'_>) -> DepLanguageJson {
     match half {
-        HalfOf::Had(deps) => had_json(language, deps),
+        HalfOf::Had(deps) => had_json(language, half, deps),
         HalfOf::AtHead(places) => DepLanguageJson {
             files_not_covered_from: Some(files_not_covered(places)),
-            ..without_json(language, "head", HEAD_REASON.to_string())
+            ..without_json(language, half)
         },
-        HalfOf::NotHad(why) => without_json(language, why.status(), why.reason()),
-        HalfOf::NotHadFor(why) => without_json(language, "unavailable", why.to_string()),
-        HalfOf::LeftOut(why) => without_json(language, "skipped", why.to_string()),
+        HalfOf::NotHad(_) | HalfOf::NotHadFor(_) | HalfOf::LeftOut(_) => {
+            without_json(language, half)
+        }
     }
 }
 
-/// The reason of a language's entry at the working folder when HEAD's table was had.
-const HEAD_REASON: &str = "the working folder is not indexed: the uses of HEAD are followed";
-
-/// The JSON entry of a language that has the half.
-fn had_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
+/// The JSON entry of a language that has the half, `half` being [`HalfOf::Had`] of it.
+fn had_json(language: &str, half: &HalfOf<'_>, deps: &TreeDeps) -> DepLanguageJson {
     let (names, unresolved) = deps.graph.totals();
     DepLanguageJson {
         language: language.to_string(),
-        status: "ok".to_string(),
-        reason: None,
+        status: half.status().to_string(),
+        reason: half.reason(),
         indexer: Some(deps.indexer.name.clone()),
         version: Some(deps.indexer.version.clone()),
         mode: Some(deps.indexer.mode.clone()),
@@ -122,11 +119,11 @@ fn had_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
 }
 
 /// The JSON entry of a language that has not the half, with its status and reason.
-fn without_json(language: &str, status: &str, reason: String) -> DepLanguageJson {
+fn without_json(language: &str, half: &HalfOf<'_>) -> DepLanguageJson {
     DepLanguageJson {
         language: language.to_string(),
-        status: status.to_string(),
-        reason: Some(reason),
+        status: half.status().to_string(),
+        reason: half.reason(),
         indexer: None,
         version: None,
         mode: None,
