@@ -3,5 +3,7 @@
 
 pub(crate) mod env;
 pub(crate) mod stderr_notes;
+#[cfg(test)]
+pub(crate) mod testing;
 pub(crate) mod typed_path;
 pub(crate) mod watch_notes;

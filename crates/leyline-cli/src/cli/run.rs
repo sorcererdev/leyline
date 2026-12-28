@@ -11,6 +11,7 @@ use crate::adapters::env::{Env, GlobalOptions, load, start_dir, store_path};
 use crate::cli::args::{Cli, Command};
 use crate::cli::defs;
 use crate::cli::failure::Failure;
+use crate::cli::format::Format;
 use crate::domain::folder_keys::WORKTREE;
 use crate::{
     city, deps, diff, doctor, dupes, history_questions, index, lineage, live, question, rename,
@@ -103,7 +104,9 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
 /// and `dupes`.
 fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     match &cli.command {
-        Command::Defs { path, at, json } => defs::run(global, path.as_deref(), at, *json),
+        Command::Defs { path, at, json } => {
+            defs::run(global, path.as_deref(), at, Format::from_json_flag(*json))
+        }
         Command::Show {
             target,
             at,

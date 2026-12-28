@@ -18,9 +18,8 @@ use crate::ports::typed_paths::TypedPaths;
 pub(crate) struct Request {
     /// The commit, already resolved: the working folder's id at `WORKTREE`.
     pub(crate) commit: CommitId,
-    /// The PATH as typed: only the definitions of the files at or under it are kept.
-    /// `None` keeps every one.
-    pub(crate) under: Option<String>,
+    /// The PATH as typed, whose files' definitions alone are kept; `None` keeps every one.
+    pub(crate) typed_path: Option<String>,
 }
 
 /// Indexes the commit's tree into the store and says so, reads its definitions back, and
@@ -45,7 +44,7 @@ pub(crate) fn defs<R: Repository, S: Store, N: Notes, P: TypedPaths>(
         &request.commit,
         reading.options,
     )?;
-    let definitions = match &request.under {
+    let definitions = match &request.typed_path {
         Some(typed) => under_the_path(reading.notes, typed_paths, typed, definitions)?,
         None => definitions,
     };
@@ -77,66 +76,14 @@ fn under_the_path<N: Notes, P: TypedPaths>(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
-    use sorcerer_leyline_deps::Unavailable;
-    use sorcerer_leyline_history::{Folder, HistorySummary, IndexSummary};
     use sorcerer_leyline_testkit::TestRepo;
 
     use super::*;
-    use crate::adapters::env::{Env, GlobalOptions};
+    use crate::adapters::testing::{Bench, Heard};
     use crate::adapters::typed_path::EnvTypedPaths;
-    use crate::ports::notes::{IndexerRun, Notes};
-    use crate::ports::reading::Reading;
 
-    /// The notes a use case gives, each as a word and its data, in the order given.
-    #[derive(Default)]
-    struct Heard(RefCell<Vec<String>>);
-
-    impl Heard {
-        fn hear(&self, note: String) {
-            self.0.borrow_mut().push(note);
-        }
-    }
-
-    impl Notes for Heard {
-        fn folder_read(&self, folder: &Folder) {
-            self.hear(format!("folder_read {:?} {:?}", folder.held, folder.broken));
-        }
-        fn tree_indexed(&self, summary: &IndexSummary) {
-            self.hear(format!("tree_indexed {}", summary.files));
-        }
-        fn history_indexed(&self, summary: &HistorySummary) {
-            self.hear(format!("history_indexed {}", summary.commits));
-        }
-        fn no_file_matches(&self, path: &str) {
-            self.hear(format!("no_file_matches {path}"));
-        }
-        fn indexer_starts(&self, run: &IndexerRun<'_>) {
-            self.hear(format!("indexer_starts {}", run.indexer));
-        }
-        fn indexer_starts_again(&self, run: &IndexerRun<'_>, without: &str) {
-            self.hear(format!("indexer_starts_again {} {without}", run.indexer));
-        }
-        fn indexer_ended(&self, run: &IndexerRun<'_>) {
-            self.hear(format!("indexer_ended {}", run.indexer));
-        }
-        fn errors_kept(&self, file_name: &str) {
-            self.hear(format!("errors_kept {file_name}"));
-        }
-        fn half_missing(&self, language: &str, revision: &str, _why: &Unavailable) {
-            self.hear(format!("half_missing {language} {revision}"));
-        }
-    }
-
-    /// A repository of two files, one under `src/`, and a store in a folder of its own.
-    struct Bench {
-        _repo: TestRepo,
-        _store_dir: tempfile::TempDir,
-        env: Env,
-    }
-
-    fn bench() -> Bench {
+    /// A repository of two files, one under `src/`.
+    fn two_files() -> TestRepo {
         let repo = TestRepo::new();
         repo.write(
             "src/shop.py",
@@ -144,38 +91,25 @@ mod tests {
         );
         repo.write("top.py", "def main():\n    return 0\n");
         repo.commit("two files");
-        let store_dir = tempfile::tempdir().unwrap();
-        let global = GlobalOptions {
-            dir: Some(repo.path().to_path_buf()),
-            store: Some(store_dir.path().join("s.db")),
-            ignore_file: None,
-            file_budget: 0.0,
-        };
-        let env = Env::new(&global).unwrap();
-        Bench {
-            _repo: repo,
-            _store_dir: store_dir,
-            env,
-        }
+        repo
     }
 
-    /// `defs` at HEAD of `bench`, with `under` as typed: what it gave and the notes heard.
-    fn defs_under(bench: &mut Bench, under: Option<&str>) -> (Result<Defs, Error>, Vec<String>) {
+    /// `defs` at HEAD of [`two_files`], with `typed_path`: what it gave and the notes heard.
+    fn defs_under(typed_path: Option<&str>) -> (Result<Defs, Error>, Vec<String>) {
+        let mut bench = Bench::new(two_files());
         let commit = bench.env.resolve("HEAD").unwrap();
         let mut store = bench.env.open_store().unwrap();
         let heard = Heard::default();
-        let mut reading = Reading {
-            repo: &bench.env.repo,
-            store: &mut store,
-            options: &bench.env.options,
-            notes: &heard,
-        };
         let request = Request {
             commit,
-            under: under.map(str::to_string),
+            typed_path: typed_path.map(str::to_string),
         };
-        let given = defs(&mut reading, &EnvTypedPaths::new(&bench.env), &request);
-        (given, heard.0.into_inner())
+        let given = defs(
+            &mut bench.reading(&mut store, &heard),
+            &EnvTypedPaths::new(&bench.env),
+            &request,
+        );
+        (given, heard.notes())
     }
 
     /// Each definition kept, as `path:name`.
@@ -189,8 +123,7 @@ mod tests {
 
     #[test]
     fn the_definitions_under_a_path_are_those_of_its_files_and_nothing_else_is_said() {
-        let mut bench = bench();
-        let (report, heard) = defs_under(&mut bench, Some("src"));
+        let (report, heard) = defs_under(Some("src"));
         let report = report.unwrap();
         // The file's module is a definition too, with no name.
         assert_eq!(
@@ -203,8 +136,7 @@ mod tests {
 
     #[test]
     fn without_a_path_every_definition_is_kept() {
-        let mut bench = bench();
-        let (report, heard) = defs_under(&mut bench, None);
+        let (report, heard) = defs_under(None);
         let report = report.unwrap();
         assert_eq!(
             addresses(&report),
@@ -221,8 +153,7 @@ mod tests {
 
     #[test]
     fn a_path_matching_no_file_is_said_once_as_typed_after_the_index() {
-        let mut bench = bench();
-        let (report, heard) = defs_under(&mut bench, Some("./no/such/"));
+        let (report, heard) = defs_under(Some("./no/such/"));
         let report = report.unwrap();
         assert!(report.definitions.is_empty());
         assert_eq!(heard, ["tree_indexed 2", "no_file_matches ./no/such/"]);
@@ -230,8 +161,7 @@ mod tests {
 
     #[test]
     fn a_path_outside_the_repository_fails_after_the_index_is_said() {
-        let mut bench = bench();
-        let (failed, heard) = defs_under(&mut bench, Some("../elsewhere"));
+        let (failed, heard) = defs_under(Some("../elsewhere"));
         assert!(
             matches!(failed, Err(Error::PathOutside { ref path }) if path == "../elsewhere"),
             "{:?}",

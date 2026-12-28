@@ -4,35 +4,36 @@
 use crate::adapters::env::{Env, GlobalOptions};
 use crate::adapters::typed_path::EnvTypedPaths;
 use crate::cli::failure::Failure;
+use crate::cli::format::Format;
 use crate::cli::render::{DefJson, DefsJson, Skipped, defs_table, json};
 use crate::domain::reports::defs::Defs;
 use crate::usecases::defs::{Request, defs};
 
 /// Opens the repository at the revision `at` and the store, asks the use case for the
-/// definitions under `path` (as typed), and gives them as a table, or as JSON with
-/// `as_json`.
+/// definitions under `path` (as typed), and gives them in `format`: a table of
+/// addresses and kinds, or JSON.
 pub(crate) fn run(
     global: &GlobalOptions,
     path: Option<&str>,
     at: &str,
-    as_json: bool,
+    format: Format,
 ) -> Result<String, Failure> {
     let mut env = Env::new(global)?;
     let commit = env.resolve(at)?;
     let mut store = env.open_store()?;
     let request = Request {
         commit,
-        under: path.map(str::to_string),
+        typed_path: path.map(str::to_string),
     };
     let report = defs(
         &mut env.reading(&mut store),
         &EnvTypedPaths::new(&env),
         &request,
     )?;
-    if as_json {
-        return Ok(json_answer(&env, &report)?);
+    match format {
+        Format::Text => Ok(table(&report)),
+        Format::Json => Ok(json_answer(&env, &report)?),
     }
-    Ok(table(&report))
 }
 
 // ---- the answer's text ----

@@ -3,6 +3,7 @@
 pub(crate) mod args;
 pub(crate) mod defs;
 pub(crate) mod failure;
+pub(crate) mod format;
 pub(crate) mod render;
 pub(crate) mod run;
 
