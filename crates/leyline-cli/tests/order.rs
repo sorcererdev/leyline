@@ -184,3 +184,92 @@ fn a_question_without_the_indexer_makes_only_the_dependency_file() {
         assert_eq!(got.0.stdout, "", "{args:?}");
     }
 }
+
+/// `defs` makes the typed PATH a path from the repository's root only after it has
+/// indexed the tree and said so: a PATH outside the repository fails after that line, with
+/// the store made.
+#[test]
+fn defs_outside_the_repository_says_what_it_indexed_then_fails() {
+    let got = ask(&repo(), &["defs", "../elsewhere"], 1);
+    pinned(
+        &got,
+        &format!("{INDEXED}leyline: path is outside the repository: ../elsewhere\n"),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// At `WORKTREE`, what the folder's reading held and left out is said first, then what
+/// was indexed, then that the PATH is outside the repository.
+#[test]
+fn defs_of_the_folder_outside_the_repository_says_the_folder_then_the_index_then_fails() {
+    let r = repo();
+    r.write("a.py", "def f(:\n");
+    r.write("b.py", "def h(:\n");
+    let got = ask(&r, &["defs", "--at", "WORKTREE", "../elsewhere"], 1);
+    pinned(
+        &got,
+        &format!(
+            "working folder: held at HEAD's reading (a syntax error): a.py\n\
+             working folder: not read (a syntax error, and not in HEAD): b.py\n\
+             {INDEXED}leyline: path is outside the repository: ../elsewhere\n"
+        ),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// A revision that names no commit, a repository with none, and an ignore file that
+/// cannot be read each end `defs` before any line and before the store is made.
+#[test]
+fn defs_fails_on_the_revision_or_the_ignore_file_before_any_line_and_the_store() {
+    let got = ask(&repo(), &["defs", "--at", "nosuchrev"], 1);
+    pinned(&got, "leyline: unknown revision: nosuchrev\n", &[]);
+    assert_eq!(got.0.stdout, "");
+
+    let got = ask(&TestRepo::new(), &["defs"], 1);
+    pinned(&got, "leyline: the repository has no commits\n", &[]);
+    assert_eq!(got.0.stdout, "");
+
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    let got = ask(&repo(), &["--ignore-file", file, "defs"], 1);
+    pinned(
+        &got,
+        &format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n"),
+        &[],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// A store file that is not a database ends `defs` before any line, and is left as it was.
+#[test]
+fn defs_with_a_store_that_is_not_a_database_fails_before_any_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    std::fs::write(&store, "garbage\n").unwrap();
+    let out = run_not_installed(&store, &repo(), &["defs"], 1, &[]);
+    assert_eq!(
+        out.stderr,
+        "leyline: store database error: file is not a database\n"
+    );
+    assert_eq!(out.stdout, "");
+    assert_eq!(beside(dir.path()), ["s.db"]);
+    assert_eq!(std::fs::read(&store).unwrap(), b"garbage\n");
+}
+
+/// A file over its budget ends `defs` after the store is made and before the line that
+/// says what was indexed.
+#[test]
+fn defs_with_a_file_over_its_budget_fails_after_the_store_is_made_before_any_line() {
+    let got = ask(&repo(), &["--file-budget", "0.000000001", "defs"], 1);
+    pinned(
+        &got,
+        "leyline: a.py took longer than 0.000000001 s to analyse; add it to .leyline/ignore, \
+         or raise --file-budget\n",
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
