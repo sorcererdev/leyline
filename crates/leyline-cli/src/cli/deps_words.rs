@@ -3,7 +3,8 @@
 
 use sorcerer_leyline_deps::{Places, TreeDeps, Unavailable};
 
-use crate::cli::render::{DepLanguageJson, NotCoveredJson, clean, thousands};
+use crate::cli::render::{DepLanguageJson, clean, thousands};
+use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::reports::deps_half::HalfOf;
 
 /// The note that begins the text output showing the half `deps` of `revision` (as
@@ -115,12 +116,12 @@ pub(crate) fn unavailable_json(language: &str, why: &Unavailable) -> DepLanguage
 }
 
 /// The files of `places` the indexer was not shown, and why.
-pub(crate) fn files_not_covered(places: &Places) -> Vec<NotCoveredJson> {
+pub(crate) fn files_not_covered(places: &Places) -> Vec<FileNotCovered> {
     places
         .files
         .iter()
         .filter_map(|f| {
-            f.not_covered.as_ref().map(|why| NotCoveredJson {
+            f.not_covered.as_ref().map(|why| FileNotCovered {
                 path: f.path.clone(),
                 why: why.clone(),
             })
@@ -145,7 +146,7 @@ fn had_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
         unresolved: Some(unresolved),
         distrusted: Some(u64::from(deps.graph.distrusted)),
         recovered: Some(u64::from(deps.graph.recovered)),
-        files_not_covered: Some(deps.not_covered.iter().map(NotCoveredJson::from).collect()),
+        files_not_covered: Some(deps.not_covered.iter().map(FileNotCovered::from).collect()),
         files_not_covered_from: None,
     }
 }

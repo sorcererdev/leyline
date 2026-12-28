@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
-use crate::cli::render::{NotCoveredJson, clean};
+use crate::cli::render::clean;
+use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::folder_keys::FolderKeys;
 
 /// What no answer covers, as every answer says it.
@@ -44,7 +45,7 @@ pub struct Answer<T, I = Item> {
     /// The path from the root the answer is cut to, when one was given.
     pub within: Option<String>,
     pub files_not_read: u32,
-    pub files_not_covered: Vec<NotCoveredJson>,
+    pub files_not_covered: Vec<FileNotCovered>,
     pub not_covered: [&'static str; 2],
     pub notes: Vec<String>,
     /// A definition of the target is in a file the indexer was not shown: the status

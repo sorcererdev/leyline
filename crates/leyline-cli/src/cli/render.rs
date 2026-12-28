@@ -1,11 +1,11 @@
 //! The shapes written to stdout: JSON structs (field order is the contract) and human lines.
 
 use serde::Serialize;
-use sorcerer_leyline_deps::NotCovered;
 use sorcerer_leyline_history::DefAt;
 use sorcerer_leyline_lang::address;
 
 pub(crate) use crate::domain::clean::clean;
+use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::reports::show::ShowRefs;
 
@@ -224,27 +224,11 @@ pub(crate) struct DepLanguageJson {
     /// The files the indexer was not shown, in the order recorded: present only when
     /// `ok`, and then empty when the tree is covered whole.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) files_not_covered: Option<Vec<NotCoveredJson>>,
+    pub(crate) files_not_covered: Option<Vec<FileNotCovered>>,
     /// In `diff`, whose entry describes the revision compared to, the same for the
     /// revision compared from: present only when `ok`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) files_not_covered_from: Option<Vec<NotCoveredJson>>,
-}
-
-/// A file the engine reads that the indexer was not shown, and why.
-#[derive(Serialize)]
-pub(crate) struct NotCoveredJson {
-    pub(crate) path: String,
-    pub(crate) why: String,
-}
-
-impl From<&NotCovered> for NotCoveredJson {
-    fn from(file: &NotCovered) -> NotCoveredJson {
-        NotCoveredJson {
-            path: file.path.clone(),
-            why: file.why.clone(),
-        }
-    }
+    pub(crate) files_not_covered_from: Option<Vec<FileNotCovered>>,
 }
 
 /// What changed through a dependency: between two commits, or from HEAD to the working

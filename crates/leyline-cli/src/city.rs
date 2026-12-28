@@ -11,9 +11,10 @@ use sorcerer_leyline_lang::{address, parse_address};
 
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
-use crate::cli::render::{DepLanguageJson, NotCoveredJson, clean, json};
+use crate::cli::render::{DepLanguageJson, clean, json};
 use crate::diff::{Found, found};
 use crate::domain::deps_request::{DepsArgs, Without};
+use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::paths::within;
 use crate::history_questions::{Changed, changed_between};
 
@@ -65,7 +66,7 @@ const USES_AT_HEAD: &str = "uses_at_head";
 /// A language's entry of the dependency half, as the city takes it.
 fn reach_language(entry: DepLanguageJson, at_folder: bool) -> city::ReachLanguage {
     // At the folder, the files HEAD's indexer was not shown.
-    let files: Option<Vec<NotCoveredJson>> = if at_folder {
+    let files: Option<Vec<FileNotCovered>> = if at_folder {
         entry.files_not_covered_from
     } else {
         entry.files_not_covered

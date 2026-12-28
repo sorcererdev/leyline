@@ -16,10 +16,11 @@ use crate::cli::deps_words::{human_line, note, ok_json, unavailable_json};
 use crate::cli::failure::Failure;
 use crate::cli::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson,
-    FolderThroughJson, MovedJson, NotCoveredJson, ReorderedJson, ThroughJson, ThroughKey,
-    UnattributedJson, UpdatedJson, clean, json,
+    FolderThroughJson, MovedJson, ReorderedJson, ThroughJson, ThroughKey, UnattributedJson,
+    UpdatedJson, clean, json,
 };
 use crate::domain::deps_request::{DepsArgs, Without};
+use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::reports::deps_half::skipped;
 use crate::ports::notes::RunReason;
 use crate::question::{AtFolder, FolderThrough, diff_at_folder};
@@ -515,7 +516,7 @@ fn diff_language_json(
                 at_from
                     .not_covered
                     .iter()
-                    .map(NotCoveredJson::from)
+                    .map(FileNotCovered::from)
                     .collect(),
             ),
             ..ok_json(language, at_to)
