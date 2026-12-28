@@ -14,8 +14,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sorcerer_leyline_deps::{
-    Ask, DefId, NotCovered, TreeDeps, TreePositions, Unavailable, config_of, edited_tree,
-    without_ordinals,
+    Ask, DefId, DepsConfig, NotCovered, TreeDeps, TreePositions, Unavailable, config_of,
+    edited_tree, without_ordinals,
 };
 use sorcerer_leyline_history::{CommitId, Error, Folder, language_files};
 use sorcerer_leyline_lang::{
@@ -31,7 +31,7 @@ use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
 use crate::domain::rename::bytes::{head_bytes, over_budget, within_the_limit};
 use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
 use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
-use crate::domain::rename::target::{sharing_the_address, target_file_is_read};
+use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing_the_address};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::notes::RunReason;
@@ -95,7 +95,7 @@ pub fn run(
 
     let mut file = env.dependency_half();
     let (deps, positions) = halves(env, &mut file, &commit, language)?;
-    target_file_is_read(env, &commit, config, &positions.not_covered, target_path)?;
+    target_file_is_read(env, &commit, config, &positions.not_covered, &target_path)?;
 
     let seconds = env.options.file_budget_seconds;
     let sources = sources_of(env, &deps)?;
@@ -214,6 +214,20 @@ fn halves(
         language_positions(&env.view(), &mut file.asking(), commit, language, &args)?,
     )?;
     Ok((deps, positions))
+}
+
+/// Refuses the rename when the indexer did not read the target's file, `target_path`, or
+/// a stub is beside it; HEAD's files are listed between the two, for the second.
+fn target_file_is_read(
+    env: &Env,
+    commit: &CommitId,
+    config: &DepsConfig,
+    not_covered: &[NotCovered],
+    target_path: &str,
+) -> Result<(), Failure> {
+    read_by_the_indexer(not_covered, target_path).map_err(refused)?;
+    let listing = env.repo.files_at(commit, &env.options.ignore)?;
+    no_stub_beside(&listing.files, config, target_path).map_err(refused)
 }
 
 /// HEAD's bytes of each file of the dependency half, in its order.
