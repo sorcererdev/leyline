@@ -3,12 +3,14 @@
 
 use std::collections::BTreeSet;
 
-use sorcerer_leyline_deps::{DefId, Places, config_of, without_ordinals};
-use sorcerer_leyline_lang::by_name;
+use sorcerer_leyline_deps::domain::config::config_of;
+use sorcerer_leyline_deps::domain::graph::DefId;
+use sorcerer_leyline_deps::domain::lists::without_ordinals;
+use sorcerer_leyline_deps::domain::places::Places;
+use sorcerer_leyline_lang::domain::registry::by_name;
 
-use crate::cli::failure::Failure;
-use crate::cli::render::clean;
 use crate::domain::target::{by_address_or_name, not_one};
+use crate::error::Error;
 
 /// The table of names of each language with an indexer and a file at the revision.
 pub(crate) struct Tables {
@@ -74,13 +76,15 @@ pub(crate) fn distinct<T: Copy>(found: impl Iterator<Item = (T, String)>) -> Vec
     out
 }
 
-/// [`find`], `none` giving the failure of a `target` that no table holds when a
-/// language with no indexer has a file.
+/// The definition `target` names, an address or a name, resolved as `show` resolves it
+/// by its first two tiers among the definitions of every table. None or several fail
+/// ([`Error::NotOne`]); but none, when a language with no indexer has a file, fails as
+/// `none` gives it.
 pub(crate) fn find_with(
     tables: &Tables,
     target: &str,
-    none: &dyn Fn() -> Failure,
-) -> Result<Found, Failure> {
+    none: &mut dyn FnMut() -> Error,
+) -> Result<Found, Error> {
     let all: Vec<Found> = tables
         .tables
         .iter()
@@ -104,8 +108,7 @@ pub(crate) fn find_with(
         many => Err(not_one(
             target,
             &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
-        )
-        .into()),
+        )),
     }
 }
 
@@ -115,8 +118,9 @@ pub(crate) fn no_indexer(language: &str) -> bool {
 }
 
 /// The failure of a `target` that no table holds, of `defs`, the addresses and names of
-/// the definitions of the languages with no indexer.
-pub(crate) fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failure {
+/// the definitions of the languages with no indexer: [`Error::NoIndexer`] for the one it
+/// names, else [`Error::NotOne`] as `show` would fail.
+pub(crate) fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Error {
     let pairs = defs.iter().map(|(a, n)| (a.as_str(), *n));
     let found = distinct(
         by_address_or_name(pairs, target)
@@ -124,18 +128,12 @@ pub(crate) fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failu
             .map(|i| ((), defs[i].0.clone())),
     );
     match found.as_slice() {
-        [(_, address)] => Failure {
-            code: 2,
-            message: format!(
-                "leyline: {} is in a language with no indexer; this question needs the \
-                 dependency half",
-                clean(address)
-            ),
+        [(_, address)] => Error::NoIndexer {
+            address: address.clone(),
         },
         many => not_one(
             target,
             &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
-        )
-        .into(),
+        ),
     }
 }

@@ -6,7 +6,6 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::adapters::env::GlobalOptions;
 use crate::cli::dupes;
-use crate::question;
 
 #[derive(Parser, Clone)]
 #[command(
@@ -336,19 +335,6 @@ pub(crate) struct QuestionArgs {
     #[arg(long, value_name = "SECONDS", default_value_t = 600,
           value_parser = clap::value_parser!(u64).range(1..))]
     pub(crate) indexer_budget: u64,
-}
-
-impl QuestionArgs {
-    pub(crate) fn asked(&self) -> question::Asked {
-        question::Asked {
-            at: self.at.clone(),
-            json: self.json,
-            all: self.all,
-            remainder: self.remainder,
-            fresh: self.fresh,
-            indexer_budget: self.indexer_budget,
-        }
-    }
 }
 
 /// A number of seconds, finite and not negative.

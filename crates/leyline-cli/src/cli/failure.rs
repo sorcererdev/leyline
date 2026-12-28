@@ -1,5 +1,6 @@
 //! What a command reports besides its output: the words and exit code of a failure.
 
+use sorcerer_leyline_deps::without_ordinals;
 use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
 
@@ -46,6 +47,9 @@ impl From<Error> for Failure {
                 failed,
                 budget_seconds,
             } => not_gathered(failed, budget_seconds),
+            Error::NoIndexer { address } => no_indexer(&address),
+            Error::IsAModule { target } => is_a_module(&target),
+            Error::NoFileRead { at, path } => no_file_read(&at, &path),
             Error::FolderNotRead => Failure::error(FOLDER_NOT_READ),
             Error::FileNotRead { path } => Failure::error(file_not_read(&path)),
             Error::HalfCannotBeHad {
@@ -107,6 +111,41 @@ fn path_outside(path: &str) -> String {
 /// A lineage with no event, by the definition's address.
 fn no_event_recorded(address: &str) -> String {
     format!("no event is recorded for {address}")
+}
+
+/// Exit code 2: the definition a target names is in a language with no indexer.
+fn no_indexer(address: &str) -> Failure {
+    Failure {
+        code: 2,
+        message: format!(
+            "leyline: {} is in a language with no indexer; this question needs the \
+             dependency half",
+            render::clean(address)
+        ),
+    }
+}
+
+/// Exit code 2: `users` of a module, named without its ordinals.
+fn is_a_module(target: &str) -> Failure {
+    Failure {
+        code: 2,
+        message: format!(
+            "leyline: {} is a module; users answers for a definition, not for a module",
+            render::clean(&without_ordinals(target))
+        ),
+    }
+}
+
+/// Exit code 2: no file read at the revision is under the path, both as typed.
+fn no_file_read(at: &str, path: &str) -> Failure {
+    Failure {
+        code: 2,
+        message: format!(
+            "leyline: no file read at {} matches {}",
+            render::clean(at),
+            render::clean(path)
+        ),
+    }
 }
 
 /// A file of the working folder whose bytes the folder's reading did not keep.
@@ -212,6 +251,37 @@ mod tests {
         };
         let expected = "leyline: no event is recorded for a.x:f\\u{1b}";
         assert_eq!(said(e), (expected.to_string(), 1));
+    }
+
+    /// `question.rs` built these three before, code 2, each name made safe: a
+    /// definition in a language with no indexer, `users` of a module (without its
+    /// ordinals), and a path under which no file is read at the revision.
+    #[test]
+    fn what_a_question_cannot_answer_says_why_with_code_2() {
+        let e = Error::NoIndexer {
+            address: "q.x:qq\u{1b}".to_string(),
+        };
+        let expected = "leyline: q.x:qq\\u{1b} is in a language with no indexer; this \
+                        question needs the dependency half";
+        assert_eq!(said(e), (expected.to_string(), 2));
+        let e = Error::IsAModule {
+            target: "a\u{1b}.x".to_string(),
+        };
+        let expected =
+            "leyline: a\\u{1b}.x is a module; users answers for a definition, not for a module";
+        assert_eq!(said(e), (expected.to_string(), 2));
+        let e = Error::IsAModule {
+            target: "d/a.x#2".to_string(),
+        };
+        let expected =
+            "leyline: d/a.x is a module; users answers for a definition, not for a module";
+        assert_eq!(said(e), (expected.to_string(), 2));
+        let e = Error::NoFileRead {
+            at: "WORKTREE".to_string(),
+            path: "no/such\u{1b}".to_string(),
+        };
+        let expected = "leyline: no file read at WORKTREE matches no/such\\u{1b}";
+        assert_eq!(said(e), (expected.to_string(), 2));
     }
 
     /// `question/folder.rs` built these two before: `Failure::error` of its words, a

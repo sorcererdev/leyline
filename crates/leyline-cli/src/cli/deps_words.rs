@@ -4,7 +4,7 @@
 use sorcerer_leyline_deps::{Places, TreeDeps, Unavailable};
 
 use crate::cli::render::{DepLanguageJson, clean, thousands};
-use crate::domain::file_not_covered::FileNotCovered;
+use crate::domain::file_not_covered::{FileNotCovered, files_not_covered};
 use crate::domain::reports::deps_half::HalfOf;
 
 /// The note that begins the text output showing the half `deps` of `revision` (as
@@ -113,20 +113,6 @@ pub(crate) fn head_json(language: &str, places: &Places) -> DepLanguageJson {
 /// The JSON entry of a language that has not the half, and why.
 pub(crate) fn unavailable_json(language: &str, why: &Unavailable) -> DepLanguageJson {
     half_json(language, &HalfOf::NotHad(why))
-}
-
-/// The files of `places` the indexer was not shown, and why.
-pub(crate) fn files_not_covered(places: &Places) -> Vec<FileNotCovered> {
-    places
-        .files
-        .iter()
-        .filter_map(|f| {
-            f.not_covered.as_ref().map(|why| FileNotCovered {
-                path: f.path.clone(),
-                why: why.clone(),
-            })
-        })
-        .collect()
 }
 
 /// The reason of a language's entry at the working folder when HEAD's table was had.

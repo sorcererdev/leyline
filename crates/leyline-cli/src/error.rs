@@ -38,6 +38,13 @@ pub(crate) enum Error {
         failed: GatherError,
         budget_seconds: f64,
     },
+    /// A target found only among the definitions of the languages with no indexer: the
+    /// address of the one it names, which a question of the dependency half cannot answer.
+    NoIndexer { address: String },
+    /// `users` of a module: the target's address as the answer writes it, ordinals kept.
+    IsAModule { target: String },
+    /// No file read at the revision `at` is under the path `path`, both as typed.
+    NoFileRead { at: String, path: String },
     /// The working folder is not held by the repository where a question asked of it
     /// needs it.
     FolderNotRead,

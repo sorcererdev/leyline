@@ -24,6 +24,7 @@ use crate::ports::indexers::Indexers;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
 use crate::ports::store_file::StoreFile;
+use crate::ports::typed_paths::TypedPaths;
 use crate::ports::typed_revisions::TypedRevisions;
 use crate::ports::working_folder::WorkingFolder;
 
@@ -412,5 +413,23 @@ impl WorkingFolder for HeardFolder<'_> {
         self.heard
             .hear(format!("inputs_changed {}", &base.0.to_hex()[..12]));
         Ok(self.changed.clone())
+    }
+}
+
+/// PATHs as typed for a use case's test, each ask said among the notes
+/// (`path_from_root PATH`): one that begins with `..` is outside the repository, any other
+/// is its own path from the root, `.` the root.
+pub(crate) struct HeardPaths<'h>(pub(crate) &'h Heard);
+
+impl TypedPaths for HeardPaths<'_> {
+    fn path_from_root(&self, typed: &str) -> Result<String, crate::error::Error> {
+        self.0.hear(format!("path_from_root {typed}"));
+        match typed {
+            "." => Ok(String::new()),
+            outside if outside.starts_with("..") => Err(crate::error::Error::PathOutside {
+                path: typed.to_string(),
+            }),
+            path => Ok(path.to_string()),
+        }
     }
 }

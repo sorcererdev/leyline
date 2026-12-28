@@ -14,12 +14,12 @@ use sorcerer_leyline_lang::domain::extract::Definition;
 use sorcerer_leyline_lang::domain::members::{container, own_name};
 use sorcerer_leyline_lang::domain::registry::{Language, by_name};
 
-use crate::cli::failure::Failure;
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::questions::tables::{
     Found, Tables, Target, distinct, no_indexer, no_indexer_failure,
 };
 use crate::domain::target::{by_address_or_name, not_one};
+use crate::error::Error;
 
 /// A file of the working folder.
 pub(crate) struct FolderFile {
@@ -258,11 +258,7 @@ pub(crate) fn leave_out_removed(places: &mut Places, w: &Worktree) {
 /// The definition `target` names among those of the working folder, resolved as
 /// [`find`] resolves it at a commit, with the definition of `tables` at HEAD it
 /// continues.
-pub(crate) fn find_in_folder(
-    w: &Worktree,
-    tables: &Tables,
-    target: &str,
-) -> Result<Target, Failure> {
+pub(crate) fn find_in_folder(w: &Worktree, tables: &Tables, target: &str) -> Result<Target, Error> {
     let mut with = Vec::new();
     let mut without = Vec::new();
     for here in &w.order {
@@ -288,8 +284,7 @@ pub(crate) fn find_in_folder(
             return Err(not_one(
                 target,
                 &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
-            )
-            .into());
+            ));
         }
     };
     let here = with[i].0.to_string();

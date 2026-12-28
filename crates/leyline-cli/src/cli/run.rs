@@ -12,6 +12,7 @@ use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::{run_changes, run_copies, run_origin};
+use crate::cli::question::run_users;
 use crate::cli::{defs, dupes, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
@@ -210,20 +211,20 @@ fn of_a_question(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             target,
             path,
             asked,
-        } => {
-            let question = question::Question::Users {
-                target,
-                path: path.as_deref(),
-            };
-            question::run(&mut Env::new(global)?, question, &asked.asked())
-        }
+        } => run_users(
+            global,
+            target,
+            path.as_deref(),
+            asked,
+            Format::from_json_flag(asked.json),
+        ),
         Command::Uses { target, asked } => {
             let question = question::Question::Uses { target };
-            question::run(&mut Env::new(global)?, question, &asked.asked())
+            question::run(&mut Env::new(global)?, question, asked)
         }
         Command::Reach { a, b, asked } => {
             let question = question::Question::Reach { a, b };
-            question::run(&mut Env::new(global)?, question, &asked.asked())
+            question::run(&mut Env::new(global)?, question, asked)
         }
         Command::Changed { a, b, path, json } => history_questions::changed(
             &mut Env::new(global)?,

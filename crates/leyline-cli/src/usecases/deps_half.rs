@@ -43,6 +43,7 @@ pub(crate) struct HalfAsked<'a> {
 }
 
 /// Whether a table of names stored may answer, or the table is derived again (`--fresh`).
+#[derive(Clone, Copy)]
 pub(crate) enum StoredTable {
     MayAnswer,
     Ignored,

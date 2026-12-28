@@ -3,17 +3,27 @@
 
 use std::collections::BTreeMap;
 
-use sorcerer_leyline_deps::{
-    DefId, Elsewhere as To, Lists, Places, Reach, Unsettled, reach, target, whole, without_ordinals,
+use sorcerer_leyline_deps::domain::graph::DefId;
+use sorcerer_leyline_deps::domain::lists::{
+    Elsewhere as To, Lists, Reach, Unsettled, reach, target, whole, without_ordinals,
 };
+use sorcerer_leyline_deps::domain::places::Places;
 
-use crate::cli::deps_words::files_not_covered;
 use crate::domain::answer::{
     Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED,
 };
+use crate::domain::file_not_covered::files_not_covered;
 use crate::domain::questions::tables::{Found, Tables, Target};
 use crate::domain::questions::view::View;
-use crate::question::Asked;
+
+/// How many of the places not settled, and of their directories, an answer lists.
+#[derive(Clone, Copy)]
+pub(crate) enum Listing {
+    /// The first [`crate::domain::answer::LIMIT`] of each.
+    UpToTheLimit,
+    /// Every one (`--all`).
+    Every,
+}
 
 /// The note of `users` of an implied member.
 pub(crate) const IMPLIED_USERS: &str = "implied lists the definitions that write the name of the target's \
@@ -120,14 +130,14 @@ pub(crate) fn places_of(
         .collect()
 }
 
-/// The remainder of `count` places of which `placed` are listed.
-pub(crate) fn remainder(count: u32, placed: Vec<(Item, String)>, all: bool) -> Remainder {
+/// The remainder of `count` places of which `placed` are listed, as `listing` says.
+pub(crate) fn remainder(count: u32, placed: Vec<(Item, String)>, listing: Listing) -> Remainder {
     let (items, paths): (Vec<Item>, Vec<String>) = placed.into_iter().unzip();
     let placed = items
         .into_iter()
         .zip(paths.iter().map(String::as_str))
         .collect();
-    Remainder::new(count, placed, all)
+    Remainder::new(count, placed, matches!(listing, Listing::Every))
 }
 
 /// What resolved to something else, by address without ordinals as `view` writes it,
@@ -156,19 +166,32 @@ pub(crate) fn elsewhere(places: &Places, lists: &Lists, view: &View) -> Elsewher
     }
 }
 
-/// The answer of `users` or `uses` of the definition written `here`, from `lists` of
-/// `places`.
-#[allow(clippy::too_many_arguments)]
+/// What the answer of `users` or `uses` is made from besides its lists: the question,
+/// the table, the target as the answer writes it, the view and how many places it lists.
+pub(crate) struct ListsOf<'a> {
+    pub(crate) question: &'static str,
+    pub(crate) places: &'a Places,
+    pub(crate) here: &'a str,
+    pub(crate) view: &'a View,
+    pub(crate) listing: Listing,
+}
+
+/// The answer of `users` or `uses` of the definition `of` names, from `lists` of its
+/// table: cut to the path `within` when one is given, with `notes` and the notes of the
+/// lists after them.
 pub(crate) fn answer(
-    question: &'static str,
-    places: &Places,
-    here: &str,
+    of: &ListsOf<'_>,
     lists: &Lists,
     within: Option<String>,
     mut notes: Vec<String>,
-    view: &View,
-    asked: &Asked,
 ) -> Answer<Vec<String>> {
+    let ListsOf {
+        question,
+        places,
+        here,
+        view,
+        listing,
+    } = *of;
     let answer = addresses(places, &lists.answer, view);
     let mut implied = addresses(places, &lists.implied, view);
     implied.retain(|a| !answer.contains(a));
@@ -185,7 +208,7 @@ pub(crate) fn answer(
         at: view.at.clone(),
         answer,
         complete: lists.complete,
-        remainder: remainder(placed.len() as u32, placed, asked.all),
+        remainder: remainder(placed.len() as u32, placed, listing),
         elsewhere: elsewhere(places, lists, view),
         implied,
         within,

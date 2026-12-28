@@ -32,12 +32,12 @@ use crate::cli::render::{clean, json};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
 use crate::domain::target::not_one;
+use crate::error::Error as LeylineError;
 use crate::ports::notes::RunReason;
-use crate::question::Asked;
 use crate::usecases::deps_half::{
-    HalfAsked, cannot_be_had, language_half, language_positions, needed,
+    HalfAsked, StoredTable, cannot_be_had, language_half, language_positions, needed,
 };
-use crate::usecases::questions::tables::tables;
+use crate::usecases::questions::tables::{TablesAsked, tables};
 use check::{Check, CheckFailure, ReadBack};
 use edits::{Edit, Refusal, Tree};
 use lists::Sources;
@@ -82,8 +82,10 @@ pub fn run(
     json_out: bool,
 ) -> Result<(String, u8), Failure> {
     let commit = env.repo.resolve(HEAD)?;
-    let tables = head_tables(env, &commit, json_out)?;
-    let found = find_with(&tables, target, &|| without_indexer(env, &commit, target))?;
+    let tables = head_tables(env, &commit)?;
+    let found = find_with(&tables, target, &mut || {
+        without_indexer(env, &commit, target)
+    })?;
     let places = &tables.tables[found.table];
     let language =
         by_name(tables.languages[found.table]).expect("a table's language is registered");
@@ -166,16 +168,19 @@ pub fn run(
 }
 
 /// HEAD's tables, read as a question asked at HEAD reads them.
-fn head_tables(env: &Env, commit: &CommitId, json_out: bool) -> Result<Tables, Failure> {
-    let asked = Asked {
-        at: HEAD.to_string(),
-        json: json_out,
-        all: false,
-        remainder: false,
-        fresh: false,
+fn head_tables(env: &Env, commit: &CommitId) -> Result<Tables, Failure> {
+    let asked = TablesAsked {
+        stored: StoredTable::MayAnswer,
         indexer_budget: INDEXER_BUDGET,
     };
-    tables(env, commit, HEAD, &asked)
+    let mut deps = env.dependency_half();
+    Ok(tables(
+        &env.view(),
+        &mut deps.asking(),
+        commit,
+        HEAD,
+        &asked,
+    )?)
 }
 
 /// The dependency half and the positions of `language` at HEAD, or why they cannot be had.
@@ -485,14 +490,14 @@ fn line_in_tree(env: &Env, commit: &CommitId, path: &str, byte: usize) -> u32 {
 /// The failure of a `target` that no table holds when a language with no indexer has a
 /// file, as `users` gives it, from the definitions of those languages read from the
 /// commit's files without the lineage store; `show`'s message when they cannot be read.
-fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
+fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> LeylineError {
     match no_indexer_defs(env, commit) {
         Ok(defs) => {
             let defs: Vec<(String, &str)> =
                 defs.iter().map(|(a, n)| (a.clone(), n.as_str())).collect();
             no_indexer_failure(&defs, target)
         }
-        Err(_) => not_one(target, &[]).into(),
+        Err(_) => not_one(target, &[]),
     }
 }
 
