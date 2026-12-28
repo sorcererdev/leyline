@@ -12,10 +12,11 @@ use crate::cli::args::{Cli, Command};
 use crate::cli::defs;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
+use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
 use crate::{
-    city, deps, diff, doctor, dupes, history_questions, index, lineage, live, question, rename,
-    setup, show,
+    city, diff, doctor, dupes, history_questions, index, lineage, live, question, rename, setup,
+    show,
 };
 
 /// The command's output and its exit status.
@@ -70,7 +71,7 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     else {
         unreachable!("`run` sends this function the command it answers")
     };
-    let deps = deps.then_some(deps::DepsArgs {
+    let deps = deps.then_some(DepsArgs {
         run: true,
         budget_seconds: *indexer_budget,
         errors_file: false,
@@ -117,7 +118,7 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             if *deps {
                 Env::refuse_deps_at_worktree(at)?;
             }
-            let deps = deps::DepsArgs {
+            let deps = DepsArgs {
                 run: *deps,
                 budget_seconds: *indexer_budget,
                 errors_file: false,
@@ -131,7 +132,7 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             retry,
             indexer_budget,
         } => {
-            let deps = deps.then_some(deps::DepsArgs {
+            let deps = deps.then_some(DepsArgs {
                 run: true,
                 budget_seconds: *indexer_budget,
                 errors_file: true,
@@ -152,7 +153,7 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             no_deps,
             indexer_budget,
         } => {
-            let deps = (!no_deps).then_some(deps::DepsArgs {
+            let deps = (!no_deps).then_some(DepsArgs {
                 run: true,
                 budget_seconds: *indexer_budget,
                 errors_file: false,

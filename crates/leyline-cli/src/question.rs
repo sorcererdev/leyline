@@ -23,9 +23,9 @@ use crate::answer::{
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
 use crate::deps::{
-    DepsArgs, DepsFile, Without, cannot_be_had, files_not_covered, language_places, languages_at,
-    needed,
+    DepsFile, cannot_be_had, files_not_covered, language_places, languages_at, needed,
 };
+use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::folder_keys::WORKTREE;
 use crate::domain::paths::within;
 use crate::show::{by_address_or_name, not_one};

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use sorcerer_leyline_deps::Unavailable;
 use sorcerer_leyline_history::{Folder, HistorySummary, IndexSummary};
 
-use crate::deps::said_when_missing;
+use crate::adapters::half_words::said_when_missing;
 use crate::domain::clean::clean;
 use crate::ports::notes::{IndexerRun, Notes, RunReason};
 

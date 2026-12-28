@@ -9,9 +9,9 @@ use crate::adapters::env::Indexed;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DefJson, DepLanguageJson, ShowJson, ShowRefs, json, show_human};
 use crate::deps::{
-    DepsArgs, DepsFile, Without, human_line, language_half, needed, note, ok_json,
-    unavailable_json, without_json,
+    DepsFile, human_line, language_half, needed, note, ok_json, unavailable_json, without_json,
 };
+use crate::domain::deps_request::{DepsArgs, Without};
 use crate::error::Error;
 use crate::ports::notes::RunReason;
 

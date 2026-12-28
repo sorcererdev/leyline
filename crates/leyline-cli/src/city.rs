@@ -12,8 +12,8 @@ use sorcerer_leyline_lang::{address, parse_address};
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, NotCoveredJson, clean, json};
-use crate::deps::{DepsArgs, Without};
 use crate::diff::{Found, found};
+use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::paths::within;
 use crate::history_questions::{Changed, changed_between};
 

@@ -8,9 +8,8 @@ use sorcerer_leyline_store::SqliteStore;
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
-use crate::deps::{
-    DepsArgs, DepsFile, Without, forget_failures, half, human_line, language_json, note,
-};
+use crate::deps::{DepsFile, forget_failures, half, human_line, language_json, note};
+use crate::domain::deps_request::{DepsArgs, Without};
 use crate::ports::notes::Notes;
 
 /// Indexes the history reachable from `tips`, and says what it did through `env.notes`.

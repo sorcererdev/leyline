@@ -17,9 +17,9 @@ use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::DepLanguageJson;
 use crate::deps::{
-    DepsArgs, DepsFile, Without, head_json, language_places, languages_at, unavailable_json,
-    without_json,
+    DepsFile, head_json, language_places, languages_at, unavailable_json, without_json,
 };
+use crate::domain::deps_request::{DepsArgs, Without};
 use crate::ports::notes::Notes;
 
 /// The reason of a language's entry that has a file in the folder and none at HEAD.

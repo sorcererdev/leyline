@@ -12,7 +12,7 @@ use crate::adapters::watch_notes::WatchNotes;
 use crate::city;
 use crate::cli::args::Cli;
 use crate::cli::failure::Failure;
-use crate::deps::DepsArgs;
+use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
 
 /// What every answer of a run is asked, owned by the thread that makes them.

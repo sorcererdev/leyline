@@ -19,7 +19,7 @@ use crate::adapters::env::{Env, engine_ignore_file};
 use crate::cli::args::Cli;
 use crate::cli::failure::Failure;
 use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
-use crate::deps::DepsArgs;
+use crate::domain::deps_request::DepsArgs;
 
 use answer::Asked;
 use bell::Bell;

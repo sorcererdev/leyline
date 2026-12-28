@@ -15,21 +15,11 @@ use sorcerer_leyline_lang::{Language, Renames};
 use sorcerer_leyline_store::{DepsStore, SqliteDepsStore};
 
 use crate::adapters::env::Env;
+use crate::adapters::half_words::cannot_be_had_words;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, NotCoveredJson, clean, thousands};
+use crate::domain::deps_request::{DepsArgs, Without};
 use crate::ports::notes::{IndexerRun, Notes, RunReason};
-
-/// How the dependency half is asked for.
-#[derive(Clone)]
-pub struct DepsArgs {
-    /// Whether the indexer may run when nothing is stored for the tree.
-    pub run: bool,
-    /// How long one run of the indexer may take: `--indexer-budget`.
-    pub budget_seconds: u64,
-    /// Whether to name on stderr the file that keeps the indexer's error output, after
-    /// a run that failed or left a file out: `index --deps` does.
-    pub errors_file: bool,
-}
 
 /// A language's name and its dependency half at a commit, or why it has none.
 pub type LanguageHalf = (&'static str, Result<TreeDeps, Unavailable>);
@@ -137,38 +127,6 @@ pub fn half(
         .collect()
 }
 
-/// How a command goes without the dependency half, which ends the advice of a failure.
-#[derive(Clone, Copy)]
-pub enum Without {
-    /// `diff`: `--no-deps`.
-    NoDeps,
-    /// `show` and `index`: leaving out `--deps`.
-    LeaveOutDeps,
-    /// The questions (`users`, `uses`, `reach`): there is no way to go without it.
-    NoWay,
-}
-
-impl Without {
-    /// The way to go without, after what would supply the half; none when there is
-    /// none.
-    fn words(self) -> Option<&'static str> {
-        match self {
-            Without::NoDeps => Some("pass --no-deps to compare without it"),
-            Without::LeaveOutDeps => Some("leave out --deps"),
-            Without::NoWay => None,
-        }
-    }
-
-    /// The way to go without, as the whole advice; none when there is none.
-    fn alone(self) -> Option<&'static str> {
-        match self {
-            Without::NoDeps => Some("Pass --no-deps to compare without it."),
-            Without::LeaveOutDeps => Some("Leave out --deps."),
-            Without::NoWay => None,
-        }
-    }
-}
-
 /// Whether a half that was needed and is missing for `why` fails the command: every
 /// reason does but a language with no indexer, `--no-deps` and, when not asked to run,
 /// nothing stored.
@@ -206,75 +164,6 @@ pub fn cannot_be_had(
         code: 1,
         message: cannot_be_had_words(language, revision, why, without),
     }
-}
-
-/// The words of [`cannot_be_had`].
-fn cannot_be_had_words(
-    language: &str,
-    revision: &str,
-    why: &Unavailable,
-    without: Without,
-) -> String {
-    let mut message = format!(
-        "leyline: the dependency half cannot be had for {} at {}: {}.",
-        clean(language),
-        clean(revision),
-        clean(&why.reason()),
-    );
-    if let Some(advice) = advice(why, revision, without) {
-        message.push('\n');
-        message.push_str(&clean(&advice));
-    }
-    message
-}
-
-/// What [`cannot_be_had`] says of the half of `language` at `revision` (as written), for
-/// a command that goes on without it: none when it has no line of what to do.
-pub fn said_when_missing(language: &str, revision: &str, why: &Unavailable) -> Option<String> {
-    advice(why, revision, Without::NoWay)?;
-    Some(cannot_be_had_words(language, revision, why, Without::NoWay))
-}
-
-/// What would supply the half of `revision` (as written), when something would, then the
-/// way to go without, when there is one. None when neither is.
-fn advice(why: &Unavailable, revision: &str, without: Without) -> Option<String> {
-    let retry = format!("Run `leyline index --deps --retry {revision}` to run it again");
-    let supply = match why {
-        Unavailable::NotFound {
-            helper: false,
-            recipe: true,
-            ..
-        } => "Run `leyline setup`".to_string(),
-        Unavailable::Unusable { program_env, .. } => format!("Correct or unset {program_env}"),
-        Unavailable::NotFound {
-            program,
-            program_env,
-            ..
-        } => format!("Install {program} or set {program_env}"),
-        Unavailable::OverBudget { .. }
-        | Unavailable::Remembered {
-            over_budget: Some(_),
-            ..
-        } => "Raise --indexer-budget".to_string(),
-        // Running again would name the same files: they are to be ignored.
-        Unavailable::CannotAnalyse { files, .. } | Unavailable::Remembered { files, .. }
-            if !files.is_empty() =>
-        {
-            format!(
-                "Add {} to .leyline/ignore",
-                if files.len() == 1 { "it" } else { "them" }
-            )
-        }
-        Unavailable::Remembered { .. } => retry,
-        // With no way to go without, running it again is all there is to say: the
-        // failure is remembered, and only `--retry` runs it again.
-        Unavailable::Failed { .. } if without.words().is_none() => retry,
-        _ => return without.alone().map(str::to_string),
-    };
-    Some(match without.words() {
-        Some(words) => format!("{supply}, or {words}."),
-        None => format!("{supply}."),
-    })
 }
 
 /// The dependency half of `commit` for one language, `leave_out` left out by request
@@ -628,6 +517,7 @@ pub fn human_line(entry: &DepLanguageJson) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::half_words::advice;
     use sorcerer_leyline_deps::NotCovered;
 
     fn ok_entry(names: u64, unresolved: u64, distrusted: u64, recovered: u64) -> DepLanguageJson {
