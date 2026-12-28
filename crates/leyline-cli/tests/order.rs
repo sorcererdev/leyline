@@ -1451,6 +1451,9 @@ fn the_questions_at_the_folder_say_the_folder_the_indexer_then_the_history() {
     let qq = "leyline: q.hs:qq is in a language with no indexer; this question needs the \
               dependency half\n";
     folder(&["users", "qq"], 2, again, qq);
+    folder(&["uses", "q.hs:qq"], 2, again, qq);
+    folder(&["reach", "qq", "f"], 2, again, qq);
+    folder(&["reach", "b.py:g", "qq"], 2, again, qq);
     for question in [
         &["users", "b.py:g"][..],
         &["users", "a.py:f", "--json"],
@@ -1476,6 +1479,17 @@ fn the_questions_at_the_folder_say_the_folder_the_indexer_then_the_history() {
         &stderr,
         &with_the_lock(&h, &["s.db", "s.deps.db"]),
     );
+    // The indexer ran once: each question after says only the store's failure.
+    for question in [&["uses", "g"][..], &["reach", "g", "f"]] {
+        let args = [question, &["--at", "WORKTREE"]].concat();
+        asked_of(
+            &h,
+            &args,
+            1,
+            &format!("{NOT_PARSED}{foreign}"),
+            &with_the_lock(&h, &["s.db", "s.deps.db"]),
+        );
+    }
     assert_eq!(std::fs::read(h.store()).unwrap(), b"garbage\n");
 
     let h = questioned(&[], &[]);

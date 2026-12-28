@@ -33,13 +33,13 @@ pub(crate) struct Worktree {
     pub(crate) keys: FolderKeys,
     /// HEAD's address of each definition of a file that differs, with the folder's
     /// address of the one that continues it, none when it is removed.
-    pub(crate) forth: BTreeMap<String, Option<String>>,
+    forth: BTreeMap<String, Option<String>>,
     /// The folder's address of each definition of a file that differs, with HEAD's
     /// address of the one it continues, none when it is new.
-    pub(crate) back: BTreeMap<String, Option<String>>,
+    back: BTreeMap<String, Option<String>>,
     /// The folder's address of each definition whose pairing with HEAD's rests on a
     /// guess, with its score.
-    pub(crate) guesses: BTreeMap<String, f64>,
+    guesses: BTreeMap<String, f64>,
     /// Each file of the folder, by path.
     pub(crate) files: BTreeMap<String, FolderFile>,
     /// Each definition of the folder by address: its path and its index in its file.
