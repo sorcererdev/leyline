@@ -401,8 +401,9 @@ The check reads text, not Rust. Within those limits it is strict, but it has lim
   below the test module. When the line is `mod tests;`, the module is in a file of its
   own: the two lines are left out, the rest of the file is read, and the `tests.rs`
   beside it is read as layer code like any other file. That errs toward refusing: a
-  test file there is held to the layer's rule. The `{` is looked for anywhere on the
-  line, so `mod tests; // {`, with the brace in a comment, still stops the reading. A
+  test file there is held to the layer's rule. The `{` is looked for on the line
+  before any `//`, so `mod tests; // {`, with the brace in a comment, does not stop the
+  reading, and `mod tests { // x` still does. A
   `#[cfg(test)]` on anything else is read as usual.
 - It skips lines that are comments (`//`, `///`, `//!`, and `/* … */` blocks that start
   a line). A comment at the end of a line of code is read, and so is a string: a line

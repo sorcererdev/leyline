@@ -237,6 +237,7 @@ sub check_file {
     $k++ while $k < @lines && $lines[$k] =~ /^\s*$/;
     next unless $k < @lines && $lines[$k] =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+tests\b(.*)/;
     my $rest = $1;
+    $rest =~ s{//.*}{};
     if ($rest =~ /\{/) { $end = $i; last }
     if ($rest =~ /^\s*;/) { $lines[$i] = ""; $lines[$k] = "" }
   }
