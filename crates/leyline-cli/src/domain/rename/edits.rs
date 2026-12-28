@@ -813,8 +813,9 @@ mod tests {
     }
 
     /// No language with an indexer has a definition of a kind a rename does not take,
-    /// so the refusal is checked here by its rule (its words in `cli/failure.rs`): the kinds a rename
-    /// takes are the language's, and a kind that is not one of them is refused.
+    /// so the refusal is checked here by its rule (its words in `cli/failure.rs`): the
+    /// kinds a rename takes are the language's, and a kind that is not one of them is
+    /// refused.
     #[test]
     fn a_definition_that_is_no_function_class_constant_or_method_is_refused() {
         // Kinds of a made-up language's data.

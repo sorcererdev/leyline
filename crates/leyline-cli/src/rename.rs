@@ -5,7 +5,7 @@
 //! all or none, once both checks pass. The one command that writes in the working
 //! folder; nothing goes into the lineage store.
 
-pub(crate) mod lists;
+mod lists;
 mod report;
 mod write;
 
