@@ -1506,3 +1506,510 @@ fn the_questions_at_the_folder_say_the_folder_the_indexer_then_the_history() {
     ];
     asked_of(&h, &args, 1, over, &[]);
 }
+
+// ---- `changed` and `diff`, each failure and each file made in its order ----
+
+/// What `WORKTREE` given as the first revision of `changed` or `diff` is refused with.
+const REFUSED: &str = "leyline: WORKTREE can be read with --at, or as the second revision of \
+                       changed and diff\n";
+/// A PATH outside the repository, as typed.
+const OUTSIDE: &str = "leyline: path is outside the repository: ../elsewhere\n";
+/// An unknown revision.
+const UNKNOWN: &str = "leyline: unknown revision: nosuchrev\n";
+/// What a store file that is not a database ends a command with.
+const FOREIGN: &str = "leyline: store database error: file is not a database\n";
+/// A file over a budget of a nanosecond.
+const OVER: &str = "leyline: a.py took longer than 0.000000001 s to analyse; add it to \
+                    .leyline/ignore, or raise --file-budget\n";
+
+/// `WORKTREE` as the first revision is refused first, before the PATH and the revisions
+/// are looked at; then `changed` makes its PATH a path from the root, before either
+/// revision is resolved (so before the folder is read); then the first revision is
+/// resolved, then the second. Each ends the command before any line and the store; on a
+/// repository with no commits too.
+#[test]
+fn changed_and_diff_fail_on_the_refusal_the_path_or_the_revision_before_any_line_and_the_store() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    for (args, stderr) in [
+        (&["changed", "WORKTREE", "HEAD"][..], REFUSED),
+        (
+            &["changed", "WORKTREE", "nosuchrev", "../elsewhere"],
+            REFUSED,
+        ),
+        (&["changed", "WORKTREE", "HEAD", "--json"], REFUSED),
+        (&["diff", "WORKTREE"], REFUSED),
+        (&["diff", "WORKTREE", "HEAD", "--no-deps"], REFUSED),
+        (&["diff", "WORKTREE", "nosuchrev", "--json"], REFUSED),
+        (&["changed", "HEAD", "nosuchrev", "../elsewhere"], OUTSIDE),
+        (&["changed", "nosuchrev", "HEAD", "../elsewhere"], OUTSIDE),
+        (&["changed", "HEAD~1", "HEAD", "../elsewhere"], OUTSIDE),
+        (&["changed", "HEAD", "WORKTREE", "../elsewhere"], OUTSIDE),
+        (
+            &["changed", "HEAD", "WORKTREE", "../elsewhere", "--json"],
+            OUTSIDE,
+        ),
+        (&["changed", "nosuchrev", "HEAD"], UNKNOWN),
+        (&["changed", "HEAD", "nosuchrev"], UNKNOWN),
+        (&["changed", "nosuchrev", "WORKTREE", "a.py"], UNKNOWN),
+        (&["diff", "HEAD", "nosuchrev"], UNKNOWN),
+        (&["diff", "HEAD~1", "nosuchrev", "--json"], UNKNOWN),
+        (&["diff", "nosuchrev", "WORKTREE", "--no-deps"], UNKNOWN),
+        (&["diff", "nosuchrev", "WORKTREE"], UNKNOWN),
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(&got, stderr, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    for args in [
+        &["changed"][..],
+        &["changed", "HEAD", "HEAD"],
+        &["diff", "HEAD"],
+        &["diff", "HEAD", "WORKTREE"],
+        &["diff", "HEAD", "WORKTREE", "--no-deps"],
+    ] {
+        let got = ask(&TestRepo::new(), args, 1);
+        pinned(&got, "leyline: the repository has no commits\n", &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// An ignore file that cannot be read ends `changed` and `diff` before anything else is
+/// looked at: before the refusal of `WORKTREE` and the PATH.
+#[test]
+fn changed_and_diff_with_an_unreadable_ignore_file_fail_before_any_line_and_the_store() {
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    let unreadable = format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n");
+    for args in [
+        &["changed"][..],
+        &["changed", "HEAD~1", "HEAD", "../elsewhere"],
+        &["changed", "WORKTREE", "HEAD"],
+        &["diff", "HEAD~1"],
+        &["diff", "HEAD~1", "--no-deps"],
+        &["diff", "HEAD", "WORKTREE", "--json"],
+        &["diff", "WORKTREE"],
+    ] {
+        let got = ask(&repo(), &[&["--ignore-file", file][..], args].concat(), 1);
+        pinned(&got, &unreadable, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// A store file that is not a database ends `changed` and `diff` before any line, with
+/// the dependency half or without; at `WORKTREE`, after the folder's reading is said. It
+/// is left as it was, and no dependency file is made.
+#[test]
+fn changed_and_diff_with_a_store_that_is_not_a_database_fail_after_the_folder_is_said() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    for (args, before) in [
+        (&["changed", "HEAD~1", "HEAD"][..], ""),
+        (&["changed", "HEAD~1", "HEAD", "a.py", "--json"], ""),
+        (&["diff", "HEAD~1"], ""),
+        (&["diff", "HEAD~1", "--no-deps"], ""),
+        (&["diff", "HEAD~1", "HEAD", "--json"], ""),
+        (&["changed"], NOT_PARSED),
+        (&["diff", "HEAD", "WORKTREE"], NOT_PARSED),
+        (&["diff", "HEAD", "WORKTREE", "--no-deps"], NOT_PARSED),
+        (&["diff", "HEAD~1", "WORKTREE", "--json"], NOT_PARSED),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("s.db");
+        std::fs::write(&store, "garbage\n").unwrap();
+        let out = run_not_installed(&store, &r, args, 1, &[]);
+        assert_eq!(out.stderr, format!("{before}{FOREIGN}"), "{args:?}");
+        assert_eq!(out.stdout, "", "{args:?}");
+        assert_eq!(beside(dir.path()), ["s.db"], "{args:?}");
+        assert_eq!(std::fs::read(&store).unwrap(), b"garbage\n", "{args:?}");
+    }
+}
+
+/// A file over its budget ends `changed` and `diff` after the store is made and before
+/// the history is said, with the dependency half or without; a file of the folder over
+/// its budget ends them as the folder is read, before any line and file.
+#[test]
+fn changed_and_diff_with_a_file_over_its_budget_fail_after_the_store_is_made() {
+    let r = repo();
+    for args in [
+        &["changed", "HEAD~1", "HEAD"][..],
+        &["changed", "HEAD~1", "HEAD", "--json"],
+        &["diff", "HEAD~1"],
+        &["diff", "HEAD~1", "--no-deps"],
+        &["diff", "HEAD~1", "HEAD", "--json"],
+    ] {
+        let got = ask(
+            &r,
+            &[&["--file-budget", "0.000000001"][..], args].concat(),
+            1,
+        );
+        pinned(&got, OVER, &["s.db"]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    r.write("a.py", "def f():\n    return 3\n");
+    for args in [
+        &["changed"][..],
+        &["changed", "HEAD~1", "WORKTREE", "a.py"],
+        &["diff", "HEAD", "WORKTREE"],
+        &["diff", "HEAD~1", "WORKTREE", "--no-deps"],
+    ] {
+        let got = ask(
+            &r,
+            &[&["--file-budget", "0.000000001"][..], args].concat(),
+            1,
+        );
+        pinned(&got, OVER, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// `changed` with a PATH under which no file is read at either revision fails, exit 2,
+/// after the history is said, naming both revisions and the PATH as typed; the root is as
+/// no PATH. At `WORKTREE` the folder's reading is said first. Only the store is made.
+#[test]
+fn changed_of_a_path_that_reads_nothing_fails_after_the_history() {
+    let r = repo();
+    let got = ask(&r, &["changed", "HEAD~1", "HEAD", "no/such"], 2);
+    pinned(
+        &got,
+        &format!("{HISTORY}leyline: no file read at HEAD~1 or HEAD matches no/such\n"),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+    let got = ask(&r, &["changed", "HEAD~1", "HEAD", ".", "--json"], 0);
+    pinned(&got, HISTORY, &["s.db"]);
+    assert_ne!(got.0.stdout, "");
+    r.write("bad.py", "def (:\n");
+    let got = ask(&r, &["changed", "HEAD", "WORKTREE", "no/such", "--json"], 2);
+    pinned(
+        &got,
+        &format!(
+            "{NOT_PARSED}{HISTORY}leyline: no file read at HEAD or WORKTREE matches no/such\n"
+        ),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// With no indexer to be found: `changed`, and `diff` with `--no-deps` or to the folder
+/// from another revision than HEAD, say only the folder and the history and make only the
+/// store; `diff` from HEAD to the folder says that HEAD's half cannot be had and goes on,
+/// making the dependency file; `diff` between two commits fails after the history, in
+/// text or JSON.
+#[test]
+fn changed_and_diff_without_the_indexer_say_the_folder_the_history_then_the_half() {
+    let r = repo();
+    for args in [
+        &["changed", "HEAD~1", "HEAD", "--json"][..],
+        &["changed", "HEAD~1", "HEAD", "a.py"],
+        &["diff", "HEAD~1", "--no-deps"],
+        &["diff", "HEAD~1", "HEAD", "--no-deps", "--json"],
+    ] {
+        let got = ask(&r, args, 0);
+        pinned(&got, HISTORY, &["s.db"]);
+        assert_ne!(got.0.stdout, "", "{args:?}");
+    }
+    let got = ask(&r, &["diff", "HEAD~1", "HEAD", "--json"], 1);
+    pinned(
+        &got,
+        &format!(
+            "{HISTORY}leyline: the dependency half cannot be had for python at HEAD~1: \
+             scip-python is not installed.\nRun `leyline setup`, or pass --no-deps to \
+             compare without it.\n"
+        ),
+        &["s.db", "s.deps.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+    r.write("bad.py", "def (:\n");
+    for args in [
+        &["changed"][..],
+        &["changed", "HEAD~1", "WORKTREE", "--json"],
+        &["diff", "HEAD", "WORKTREE", "--no-deps"],
+        &["diff", "HEAD~1", "WORKTREE"],
+        &["diff", "HEAD~1", "WORKTREE", "--json"],
+    ] {
+        let got = ask(&r, args, 0);
+        pinned(&got, &format!("{NOT_PARSED}{HISTORY}"), &["s.db"]);
+        assert_ne!(got.0.stdout, "", "{args:?}");
+    }
+    let missing = "leyline: the dependency half cannot be had for python at HEAD: \
+                   scip-python is not installed.\nRun `leyline setup`.\n";
+    for args in [
+        &["diff", "HEAD", "WORKTREE"][..],
+        &["diff", "HEAD", "WORKTREE", "--json"],
+    ] {
+        let got = ask(&r, args, 0);
+        pinned(
+            &got,
+            &format!("{NOT_PARSED}{HISTORY}{missing}"),
+            &["s.db", "s.deps.db"],
+        );
+        assert_ne!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// The first 12 digits of the commit `rev`, as the line before a run names it.
+fn short_of(h: &History, rev: &str) -> String {
+    h.r.git(&["rev-parse", rev])[..12].to_string()
+}
+
+/// The tree of the commit `rev`, as the files beside the dependency file name it.
+fn tree_of(h: &History, rev: &str) -> String {
+    h.r.git(&["rev-parse", &format!("{rev}^{{tree}}")])
+}
+
+/// `f` as the second commit of [`two_with_the_stand_in`] has it.
+const F_EDITED: &str = "def f():\n    return 2\n";
+
+/// Two commits of `a.py`, `b.py` and `bad.py`, each indexed as [`with_the_stand_in`]
+/// indexes its one, the second editing `f`. Each commit's `.fake-fails.pyi` lists its
+/// entry of `fails`, and its `.fake-then.pyi` its entry of `then`.
+fn two_with_the_stand_in(fails: [&[&str]; 2], then: [&str; 2]) -> History {
+    let python = sorcerer_leyline_lang::by_name("python").expect("python is registered");
+    let mut h = History::new();
+    for (i, (key, f)) in [("one", F), ("two", F_EDITED)].into_iter().enumerate() {
+        let files = [("a.py", f), ("b.py", B_CALLS)];
+        for (path, text) in files.iter().chain(&[("bad.py", BAD)]) {
+            h.write(path, text);
+        }
+        let list: String = fails[i].iter().map(|f| format!("{f}\n")).collect();
+        h.write(".fake-fails.pyi", list);
+        h.write(".fake-then.pyi", then[i]);
+        let index = FakeIndex::new(python, &files)
+            .refer(At("b.py", "f", 2), "a.py:f")
+            .module(At("b.py", "bad", 2), "bad")
+            .scip();
+        h.fake(key, index);
+        h.commit(key);
+    }
+    h
+}
+
+/// The files beside the store after runs on the trees of `revs`: their locks, then
+/// `others`, sorted.
+fn with_the_locks(h: &History, revs: &[&str], others: &[&str]) -> Vec<String> {
+    let mut files: Vec<String> = others.iter().map(|f| f.to_string()).collect();
+    files.extend(revs.iter().map(|rev| format!("lock-{}", tree_of(h, rev))));
+    files.sort();
+    files
+}
+
+/// `diff` between two commits with the indexer found runs it on the first end, then on
+/// the second, saying each after the history, and makes the dependency file and both
+/// trees' locks; asked again, in JSON, it says only the history.
+#[test]
+fn diff_between_commits_with_the_indexer_runs_it_on_each_end_in_turn() {
+    let h = two_with_the_stand_in([&[], &[]], ["", ""]);
+    let out = h.run_fake(&["diff", "HEAD~1"], 0);
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 7 events\n";
+    let running = |rev: &str| format!("running scip-python on {}…\n", short_of(&h, rev));
+    assert_eq!(
+        out.stderr,
+        format!("{history}{}{}", running("HEAD~1"), running("HEAD"))
+    );
+    let files = with_the_locks(&h, &["HEAD~1", "HEAD"], &["s.db", "s.deps.db"]);
+    assert_eq!(beside_store(&h), files);
+    let again = h.run_fake(&["diff", "HEAD~1", "HEAD", "--json"], 0);
+    assert_eq!(
+        again.stderr,
+        "indexed history: 2 commits (0 processed, 2 already done), 0 events\n"
+    );
+    assert_ne!(again.stdout, "");
+    assert_eq!(beside_store(&h), files);
+    assert_eq!(h.fake_runs(), 2);
+}
+
+/// `diff` from HEAD to the folder with the indexer found says the folder's reading, the
+/// history, then runs the indexer on HEAD's tree only; it makes the store, the dependency
+/// file and HEAD's lock. Asked again, in JSON, it says the folder and the history only.
+#[test]
+fn diff_to_the_folder_with_the_indexer_runs_it_on_head_after_the_history() {
+    let h = with_the_stand_in(&[]);
+    h.write("a.py", "def f():\n    return 3\n");
+    h.write("new.py", "def (:\n");
+    let folder = "working folder: not read (a syntax error, and not in HEAD): new.py\n";
+    let out = h.run_fake(&["diff", "HEAD", "WORKTREE"], 0);
+    let history = "indexed history: 1 commits (1 processed, 0 already done), 6 events\n";
+    assert_eq!(out.stderr, format!("{folder}{history}{}", running(&h)));
+    let files = with_the_lock(&h, &["s.db", "s.deps.db"]);
+    assert_eq!(beside_store(&h), files);
+    let again = h.run_fake(&["diff", "HEAD", "WORKTREE", "--json"], 0);
+    assert_eq!(again.stderr, format!("{folder}{}", history_of_one(false)));
+    assert_ne!(again.stdout, "");
+    assert_eq!(beside_store(&h), files);
+    let other = h.run_fake(&["diff", "HEAD", "WORKTREE", "--no-deps"], 0);
+    assert_eq!(other.stderr, format!("{folder}{}", history_of_one(false)));
+    assert_eq!(h.fake_runs(), 1);
+}
+
+/// A dependency file that is not a database ends `diff` between two commits after the
+/// history, naming the first revision; from HEAD to the folder, `diff` says the folder
+/// and the history and answers, saying nothing of the half on stderr (there is nothing to
+/// do but mend the file). Nothing runs, and the file is left as it was.
+#[test]
+fn diff_with_a_dependency_file_that_is_not_a_database() {
+    let unusable = |rev: &str| {
+        format!(
+            "leyline: the dependency half cannot be had for python at {rev}: the dependency \
+             file cannot be used: store database error: file is not a database.\n"
+        )
+    };
+    let h = two_with_the_stand_in([&[], &[]], ["", ""]);
+    let deps = h.store().parent().unwrap().join("s.deps.db");
+    std::fs::write(&deps, "garbage\n").unwrap();
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 7 events\n";
+    let out = h.run_fake(&["diff", "HEAD~1"], 1);
+    assert_eq!(
+        out.stderr,
+        format!(
+            "{history}{}Pass --no-deps to compare without it.\n",
+            unusable("HEAD~1")
+        )
+    );
+    assert_eq!(out.stdout, "");
+    assert_eq!(beside_store(&h), ["s.db", "s.deps.db"]);
+    h.write("new.py", "def (:\n");
+    let folder = "working folder: not read (a syntax error, and not in HEAD): new.py\n";
+    let history = "indexed history: 2 commits (0 processed, 2 already done), 0 events\n";
+    for args in [
+        &["diff", "HEAD", "WORKTREE"][..],
+        &["diff", "HEAD", "WORKTREE", "--json"],
+    ] {
+        let out = h.run_fake(args, 0);
+        assert_eq!(out.stderr, format!("{folder}{history}"), "{args:?}");
+        assert_ne!(out.stdout, "");
+        assert_eq!(beside_store(&h), ["s.db", "s.deps.db"]);
+    }
+    assert_eq!(std::fs::read(&deps).unwrap(), b"garbage\n");
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// When the second end leaves out a file the first covers, the first is asked again
+/// without it, after the second's runs, with a line saying so; the error file of the
+/// second's tree is made beside the dependency file.
+#[test]
+fn diff_asks_the_first_end_again_to_leave_out_what_the_second_does_not_cover() {
+    let h = two_with_the_stand_in([&[], &["bad.py"]], ["", ""]);
+    let picky = h.picky();
+    let out = h.run_with(&picky, &["diff", "HEAD~1"], 0);
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 7 events\n";
+    let running = |rev: &str| format!("running scip-python on {}…\n", short_of(&h, rev));
+    assert_eq!(
+        out.stderr,
+        format!(
+            "{history}{}{}scip-python could not analyse bad.py; running it again without \
+             that file…\nrunning scip-python on {} again without bad.py, which is not \
+             covered at HEAD…\n",
+            running("HEAD~1"),
+            running("HEAD"),
+            short_of(&h, "HEAD~1"),
+        )
+    );
+    let errors = format!("errors-{}.txt", tree_of(&h, "HEAD"));
+    let files = with_the_locks(&h, &["HEAD~1", "HEAD"], &[&errors, "s.db", "s.deps.db"]);
+    assert_eq!(beside_store(&h), files);
+    assert_eq!(h.fake_runs(), 4);
+}
+
+/// When the first end, asked again without what the second does not cover, fails, `diff`
+/// ends after that ask's lines, naming both revisions, the files and the reason.
+#[test]
+fn diff_whose_ends_cannot_be_brought_even_fails_after_the_last_ask() {
+    let h = two_with_the_stand_in([&[], &["bad.py"]], ["bad.py -\n", ""]);
+    let mut then = sorcerer_leyline_testkit::StandIn::new(h.tools(), "then-indexer");
+    then.version("fake 1.0");
+    let then = then
+        .log(&h.tools().join("runs.log"))
+        .fail_then(Path::new(".fake-then.pyi"))
+        .fail_if_listed(
+            Path::new(".fake-fails.pyi"),
+            sorcerer_leyline_testkit::PICKY_WHY,
+        )
+        .copy_index(h.tools())
+        .write();
+    let out = h.run_with(&then, &["diff", "HEAD~1"], 1);
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 7 events\n";
+    let running = |rev: &str| format!("running scip-python on {}…\n", short_of(&h, rev));
+    assert_eq!(
+        out.stderr,
+        format!(
+            "{history}{}{}scip-python could not analyse bad.py; running it again without \
+             that file…\nrunning scip-python on {} again without bad.py, which is not \
+             covered at HEAD…\nleyline: the dependency half cannot be had for python at \
+             HEAD~1 and HEAD: the two revisions cannot be brought to leave out the same \
+             files (bad.py): scip-python failed: cannot read the project.\nAdd them to \
+             .leyline/ignore, or pass --no-deps to compare without it.\n",
+            running("HEAD~1"),
+            running("HEAD"),
+            short_of(&h, "HEAD~1"),
+        )
+    );
+    assert_eq!(out.stdout, "");
+    let errors = |rev: &str| format!("errors-{}.txt", tree_of(&h, rev));
+    let files = with_the_locks(
+        &h,
+        &["HEAD~1", "HEAD"],
+        &[&errors("HEAD~1"), &errors("HEAD"), "s.db", "s.deps.db"],
+    );
+    assert_eq!(beside_store(&h), files);
+    assert_eq!(h.fake_runs(), 4);
+}
+
+/// `city`, which asks what `changed` and `diff` ask: with `--deps` it resolves both
+/// revisions first (at `WORKTREE` the folder is said before a PATH outside the repository
+/// fails), then `changed`'s steps, then the half as `diff` asks it, a half that cannot be
+/// had failing as `--deps` says, between two commits and from HEAD to the folder alike.
+#[test]
+fn city_asks_the_revisions_then_changed_then_the_half_of_diff() {
+    let r = repo();
+    let leave_out = |rev: &str| {
+        format!(
+            "leyline: the dependency half cannot be had for python at {rev}: scip-python is \
+             not installed.\nRun `leyline setup`, or leave out --deps.\n"
+        )
+    };
+    let got = ask(&r, &["city", "HEAD~1", "HEAD", "--deps", "--json"], 1);
+    pinned(
+        &got,
+        &format!("{HISTORY}{}", leave_out("HEAD~1")),
+        &["s.db", "s.deps.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+    r.write("bad.py", "def (:\n");
+    let got = ask(&r, &["city", "--deps", "--json"], 1);
+    pinned(
+        &got,
+        &format!("{NOT_PARSED}{HISTORY}{}", leave_out("HEAD")),
+        &["s.db", "s.deps.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+    let got = ask(&r, &["city", "--json"], 0);
+    pinned(&got, &format!("{NOT_PARSED}{HISTORY}"), &["s.db"]);
+    assert_ne!(got.0.stdout, "");
+    let args = ["city", "HEAD", "WORKTREE", "../elsewhere", "--json"];
+    let got = ask(&r, &args, 1);
+    pinned(&got, OUTSIDE, &[]);
+    let args = [
+        "city",
+        "HEAD",
+        "WORKTREE",
+        "../elsewhere",
+        "--deps",
+        "--json",
+    ];
+    let got = ask(&r, &args, 1);
+    pinned(&got, &format!("{NOT_PARSED}{OUTSIDE}"), &[]);
+
+    let h = with_the_stand_in(&[]);
+    h.write("new.py", "def (:\n");
+    let folder = "working folder: not read (a syntax error, and not in HEAD): new.py\n";
+    let out = h.run_fake(&["city", "--deps", "--json"], 0);
+    assert_eq!(
+        out.stderr,
+        format!("{folder}{}{}", history_of_one(true), running(&h))
+    );
+    assert_eq!(beside_store(&h), with_the_lock(&h, &["s.db", "s.deps.db"]));
+    assert_eq!(h.fake_runs(), 1);
+}
