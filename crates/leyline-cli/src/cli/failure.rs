@@ -1,5 +1,6 @@
 //! What a command reports besides its output: the words and exit code of a failure.
 
+use crate::adapters::half_words::cannot_be_had_words;
 use crate::cli::render;
 use crate::error::Error;
 
@@ -35,6 +36,15 @@ impl From<Error> for Failure {
             Error::PathOutside { path } => Failure::error(path_outside(&path)),
             Error::WorktreeRefused => Failure::error(WORKTREE_REFUSED),
             Error::DepsAtWorktree => Failure::error(DEPS_AT_WORKTREE),
+            Error::HalfCannotBeHad {
+                language,
+                revision,
+                why,
+                without,
+            } => Failure {
+                code: 1,
+                message: cannot_be_had_words(&language, &revision, &why, without),
+            },
         }
     }
 }
@@ -75,10 +85,12 @@ fn path_outside(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use sorcerer_leyline_deps::domain::unavailable::Unavailable;
     use sorcerer_leyline_history::error::Error as HistoryError;
     use sorcerer_leyline_store::error::StoreError;
 
     use super::*;
+    use crate::domain::deps_request::Without;
 
     /// The message and code a failure is given.
     fn said(e: Error) -> (String, u8) {
@@ -132,6 +144,38 @@ mod tests {
     fn the_dependency_half_of_worktree_is_refused_with_code_1() {
         let expected = "leyline: --deps cannot be asked of WORKTREE";
         assert_eq!(said(Error::DepsAtWorktree), (expected.to_string(), 1));
+    }
+
+    /// `deps::cannot_be_had` built this before: code 1, what and why, then what to do
+    /// and the way to go without, each made safe.
+    #[test]
+    fn a_half_that_cannot_be_had_says_what_to_do_with_code_1() {
+        let e = Error::HalfCannotBeHad {
+            language: "toy".to_string(),
+            revision: "v1\u{1b}".to_string(),
+            why: Box::new(Unavailable::NotFound {
+                program: "idx".to_string(),
+                program_env: "LEYLINE_IDX".to_string(),
+                helper: false,
+                recipe: true,
+            }),
+            without: Without::NoDeps,
+        };
+        let expected = "leyline: the dependency half cannot be had for toy at v1\\u{1b}: idx is \
+                        not installed.\nRun `leyline setup`, or pass --no-deps to compare \
+                        without it.";
+        assert_eq!(said(e), (expected.to_string(), 1));
+        let e = Error::HalfCannotBeHad {
+            language: "toy".to_string(),
+            revision: "HEAD".to_string(),
+            why: Box::new(Unavailable::Store {
+                reason: "locked".to_string(),
+            }),
+            without: Without::NoWay,
+        };
+        let expected = "leyline: the dependency half cannot be had for toy at HEAD: the \
+                        dependency file cannot be used: locked.";
+        assert_eq!(said(e), (expected.to_string(), 1));
     }
 
     /// The history library's error went through the blanket `From` before:

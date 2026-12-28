@@ -14,13 +14,13 @@ use sorcerer_leyline_store::SqliteStore;
 use super::Tables;
 use super::folder::Worktree;
 use crate::adapters::env::Env;
+use crate::cli::deps_words::{half_json, head_json, unavailable_json};
 use crate::cli::failure::Failure;
 use crate::cli::render::DepLanguageJson;
-use crate::deps::{
-    DepsFile, head_json, language_places, languages_at, unavailable_json, without_json,
-};
 use crate::domain::deps_request::{DepsArgs, Without};
+use crate::domain::reports::deps_half::HalfOf;
 use crate::ports::notes::Notes;
+use crate::usecases::deps_half::{StoredTable, language_places, languages_at};
 
 /// The reason of a language's entry that has a file in the folder and none at HEAD.
 const NO_FILE_AT_HEAD: &str = "no file of the language at HEAD";
@@ -53,8 +53,9 @@ pub(crate) struct AtFolder {
 /// each table had are followed back from the definitions the folder added or changed,
 /// and, apart, from those the answer cannot speak for. With `needed` (`Some(without)`),
 /// a half that cannot be had fails the command for the reasons that fail one
-/// ([`crate::deps::needed`]); a reason that does not fail goes on, said in its language's
-/// entry only: with `needed` set nothing is said on stderr, whatever the reason.
+/// ([`crate::usecases::deps_half::needed`]); a reason that does not fail goes on, said
+/// in its language's entry only: with `needed` set nothing is said on stderr, whatever
+/// the reason.
 pub(crate) fn diff_at_folder(
     env: &Env,
     store: &SqliteStore,
@@ -64,10 +65,10 @@ pub(crate) fn diff_at_folder(
     args: &DepsArgs,
     needed: Option<Without>,
 ) -> Result<AtFolder, Failure> {
-    let at_head = languages_at(env, base)?;
+    let at_head = languages_at(&env.view(), base)?;
     let mut all = at_head.clone();
-    all.extend(languages_at(env, folder)?);
-    let mut deps = DepsFile::new(env);
+    all.extend(languages_at(&env.view(), folder)?);
+    let mut deps = env.dependency_half();
     // Built here, not by `tables`, which fails on a half that cannot be had. No target is
     // found in these tables, so `without_indexer`, which only `find` reads, means nothing.
     let mut tables = Tables {
@@ -78,13 +79,21 @@ pub(crate) fn diff_at_folder(
     let mut languages = Vec::new();
     for language in all.into_values() {
         if !at_head.contains_key(language.name) {
-            let reason = NO_FILE_AT_HEAD.to_string();
-            languages.push(without_json(language.name, "skipped", reason));
+            languages.push(half_json(language.name, &HalfOf::LeftOut(NO_FILE_AT_HEAD)));
             continue;
         }
-        let half = language_places(env, &mut deps, base, language, args, false)?;
+        let half = language_places(
+            &env.view(),
+            &mut deps.asking(),
+            base,
+            language,
+            args,
+            StoredTable::MayAnswer,
+        )?;
         let half = match needed {
-            Some(without) => crate::deps::needed(language.name, "HEAD", without, half)?,
+            Some(without) => {
+                crate::usecases::deps_half::needed(language.name, "HEAD", without, half)?
+            }
             None => half,
         };
         match half {

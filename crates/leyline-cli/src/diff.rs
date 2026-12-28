@@ -10,21 +10,21 @@ use sorcerer_leyline_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff
 use sorcerer_leyline_lang::{Language, Renames};
 use sorcerer_leyline_store::{EventKind, SqliteStore};
 
+use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
+use crate::cli::deps_words::{human_line, note, ok_json, unavailable_json};
 use crate::cli::failure::Failure;
 use crate::cli::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson,
     FolderThroughJson, MovedJson, NotCoveredJson, ReorderedJson, ThroughJson, ThroughKey,
     UnattributedJson, UpdatedJson, clean, json,
 };
-use crate::deps::{
-    DepsFile, cannot_be_had, human_line, language_half, languages_at, needed, note, ok_json,
-    skipped, unavailable_json,
-};
 use crate::domain::deps_request::{DepsArgs, Without};
+use crate::domain::reports::deps_half::skipped;
 use crate::index::index_revs;
 use crate::ports::notes::RunReason;
 use crate::question::{AtFolder, FolderThrough, diff_at_folder};
+use crate::usecases::deps_half::{HalfAsked, cannot_be_had, language_half, languages_at, needed};
 
 /// `  (guess 0.74)` for a guess, else nothing.
 fn guess_suffix(guess: Option<f64>) -> String {
@@ -317,8 +317,8 @@ fn ends(
     args: Option<&DepsArgs>,
     without: Without,
 ) -> Result<Ends, Failure> {
-    let at_from = languages_at(env, from)?;
-    let at_to = languages_at(env, to)?;
+    let at_from = languages_at(&env.view(), from)?;
+    let at_to = languages_at(&env.view(), to)?;
     let mut languages = at_from.clone();
     languages.extend(&at_to);
     let Some(args) = args else {
@@ -327,7 +327,7 @@ fn ends(
             .map(|l| (l.name, Err(skipped(l))))
             .collect());
     };
-    let mut deps = DepsFile::new(env);
+    let mut deps = env.dependency_half();
     let renames = Some(&d.renames);
     let empty = |half: &TreeDeps| TreeDeps::empty(half.language, half.indexer.clone());
     languages
@@ -335,14 +335,16 @@ fn ends(
         .map(|l| {
             let mut ask = |commit, revision| {
                 let half = language_half(
-                    env,
-                    &mut deps,
-                    commit,
-                    l,
-                    args,
-                    renames,
-                    &[],
-                    RunReason::Asked,
+                    &env.view(),
+                    &mut deps.asking(),
+                    HalfAsked {
+                        commit,
+                        language: l,
+                        args,
+                        renames,
+                        leave_out: &[],
+                        reason: RunReason::Asked,
+                    },
                 )?;
                 needed(l.name, revision, without, half)
             };
@@ -401,7 +403,7 @@ fn uneven(covers: &TreeDeps, other: &TreeDeps) -> BTreeSet<String> {
 /// for the first ask), likewise, with that ask's reason.
 fn even(
     env: &Env,
-    deps: &mut DepsFile,
+    deps: &mut DependencyHalf,
     language: &'static Language,
     args: &DepsArgs,
     renames: Option<&Renames>,
@@ -442,19 +444,21 @@ fn even(
                 other_end: revisions[1 - end],
             };
             let again = language_half(
-                env,
-                deps,
-                commit,
-                language,
-                args,
-                renames,
-                &leave_out[end],
-                reason,
+                &env.view(),
+                &mut deps.asking(),
+                HalfAsked {
+                    commit,
+                    language,
+                    args,
+                    renames,
+                    leave_out: &leave_out[end],
+                    reason,
+                },
             )?;
             match again {
                 Ok(again) => *half = again,
                 Err(why @ (Unavailable::Local { .. } | Unavailable::Store { .. })) => {
-                    return Err(cannot_be_had(language.name, revisions[end], &why, without));
+                    return Err(cannot_be_had(language.name, revisions[end], &why, without).into());
                 }
                 Err(why) => return Err(never_even(language, revisions, &halves, Some(&why))),
             }

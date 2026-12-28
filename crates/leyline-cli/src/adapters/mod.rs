@@ -2,7 +2,9 @@
 //! wiring that opens the repository and the stores.
 
 pub(crate) mod env;
+pub(crate) mod found_indexers;
 pub(crate) mod half_words;
+pub(crate) mod sqlite_deps_file;
 pub(crate) mod stderr_notes;
 #[cfg(test)]
 pub(crate) mod testing;

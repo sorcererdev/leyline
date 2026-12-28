@@ -6,14 +6,14 @@ use sorcerer_leyline_lang::{Idents, address, by_name, normalized_text};
 use sorcerer_leyline_store::LineageId;
 
 use crate::adapters::env::Indexed;
+use crate::cli::deps_words::{half_json, human_line, note, ok_json, unavailable_json};
 use crate::cli::failure::Failure;
 use crate::cli::render::{DefJson, DepLanguageJson, ShowJson, ShowRefs, json, show_human};
-use crate::deps::{
-    DepsFile, human_line, language_half, needed, note, ok_json, unavailable_json, without_json,
-};
 use crate::domain::deps_request::{DepsArgs, Without};
+use crate::domain::reports::deps_half::HalfOf;
 use crate::error::Error;
 use crate::ports::notes::RunReason;
+use crate::usecases::deps_half::{HalfAsked, language_half, needed};
 
 fn is_hex_prefix(s: &str) -> bool {
     s.len() >= 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -139,8 +139,8 @@ impl ForDef {
         match self {
             ForDef::Has(tree) => ok_json(language, tree),
             ForDef::Without(why) => unavailable_json(language, why),
-            ForDef::NotHeld => without_json(language, "unavailable", NOT_HELD.to_string()),
-            ForDef::NotAsked => without_json(language, "unavailable", NOT_ASKED.to_string()),
+            ForDef::NotHeld => half_json(language, &HalfOf::NotHadFor(NOT_HELD)),
+            ForDef::NotAsked => half_json(language, &HalfOf::NotHadFor(NOT_ASKED)),
         }
     }
 
@@ -188,14 +188,16 @@ pub fn run(
         ForDef::NotAsked
     } else {
         let half = language_half(
-            &ix.env,
-            &mut DepsFile::new(&ix.env),
-            &ix.commit,
-            lang,
-            deps,
-            None,
-            &[],
-            RunReason::Asked,
+            &ix.env.view(),
+            &mut ix.env.dependency_half().asking(),
+            HalfAsked {
+                commit: &ix.commit,
+                language: lang,
+                args: deps,
+                renames: None,
+                leave_out: &[],
+                reason: RunReason::Asked,
+            },
         )?;
         let half = if deps.run {
             needed(lang.name, at, Without::LeaveOutDeps, half)?
@@ -289,7 +291,7 @@ mod tests {
         // Needed (`--deps`), a half that was had is never a failure.
         let half = match needed("lang", "HEAD", Without::LeaveOutDeps, had) {
             Ok(half) => half,
-            Err(f) => panic!("a failure: {}", f.message),
+            Err(e) => panic!("a failure: {e:?}"),
         };
         let for_def = ForDef::of(half, "a.x:f");
         assert!(matches!(for_def, ForDef::NotHeld));

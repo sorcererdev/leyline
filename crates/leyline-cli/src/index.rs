@@ -6,11 +6,12 @@ use sorcerer_leyline_history::{CommitId, HistorySummary, index_history};
 use sorcerer_leyline_store::SqliteStore;
 
 use crate::adapters::env::Env;
+use crate::cli::deps_words::{human_line, language_json, note};
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
-use crate::deps::{DepsFile, forget_failures, half, human_line, language_json, note};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::ports::notes::Notes;
+use crate::usecases::deps_half::{self, forget_failures};
 
 /// Indexes the history reachable from `tips`, and says what it did through `env.notes`.
 /// When the working folder is among them, its step is run in memory after
@@ -93,7 +94,7 @@ fn halves<'r>(
     args: &DepsArgs,
     retry: bool,
 ) -> Result<Vec<RevHalf<'r>>, Failure> {
-    let mut deps = DepsFile::new(env);
+    let mut deps = env.dependency_half();
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for rev in revs {
@@ -103,9 +104,16 @@ fn halves<'r>(
             continue;
         }
         if retry {
-            forget_failures(env, &mut deps, &commit, rev)?;
+            forget_failures(&env.view(), &mut deps.asking(), &commit, rev)?;
         }
-        let halves = half(env, &mut deps, &commit, rev, args, Without::LeaveOutDeps)?;
+        let halves = deps_half::halves(
+            &env.view(),
+            &mut deps.asking(),
+            &commit,
+            rev,
+            args,
+            Without::LeaveOutDeps,
+        )?;
         let languages = halves
             .iter()
             .map(|(language, half)| language_json(language, half))

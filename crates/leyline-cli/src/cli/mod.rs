@@ -2,6 +2,7 @@
 
 pub(crate) mod args;
 pub(crate) mod defs;
+pub(crate) mod deps_words;
 pub(crate) mod failure;
 pub(crate) mod format;
 pub(crate) mod render;

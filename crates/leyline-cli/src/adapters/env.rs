@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use sorcerer_leyline_deps::Unavailable;
+use sorcerer_leyline_deps::{ScratchWorkplace, Unavailable};
 use sorcerer_leyline_history::HistorySummary;
 use sorcerer_leyline_history::{
     CommitId, DefAt, Error as HistoryError, Folder, IgnoreSet, IndexSummary, Options, Repo,
@@ -13,12 +13,15 @@ use sorcerer_leyline_history::{
 };
 use sorcerer_leyline_store::{LineageId, Oid, SqliteDepsStore, SqliteStore};
 
+use crate::adapters::found_indexers::FoundIndexers;
+use crate::adapters::sqlite_deps_file::SqliteDepsFile;
 use crate::adapters::stderr_notes::StderrNotes;
 use crate::adapters::watch_notes::WatchNotes;
 
 use crate::domain::folder_keys::{FolderKeys, WORKTREE};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
+use crate::ports::asking::Asking;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
 
@@ -120,6 +123,8 @@ pub(crate) struct Env {
     pub(crate) repo: Repo,
     pub(crate) options: Options,
     pub(crate) store_path: PathBuf,
+    /// The directory of the dependency file beside the store.
+    deps_dir: PathBuf,
     /// What says the lines of what is being done: on stderr as the commands say them,
     /// unless `city --watch` sets its own.
     pub(crate) notes: NotesInForce,
@@ -233,11 +238,13 @@ impl Env {
         let mut options = options(&repo, global.ignore_file.as_deref(), global.file_budget)?;
         let store_path = store_path(global, &repo);
         options.engine_made = engine_made(&repo, &store_path);
+        let deps_dir = deps_dir_of(&store_path);
         Ok(Env {
             start,
             repo,
             options,
             store_path,
+            deps_dir,
             notes: NotesInForce::Stderr(StderrNotes::default()),
         })
     }
@@ -353,7 +360,38 @@ impl Env {
     /// The directory that holds the dependency file, where trees are exported for the
     /// indexer.
     pub(crate) fn deps_dir(&self) -> PathBuf {
-        deps_dir_of(&self.store_path)
+        self.deps_dir.clone()
+    }
+
+    /// What the dependency half is asked through for one command (one answer under
+    /// `city --watch`): the dependency file, opened at the first need, and the indexer's
+    /// workplace in its directory; [`DependencyHalf::asking`] lends them to a use case.
+    pub(crate) fn dependency_half(&self) -> DependencyHalf<'_> {
+        DependencyHalf {
+            file: SqliteDepsFile::new(self.deps_path(), self.deps_dir()),
+            workplace: ScratchWorkplace::new(&self.deps_dir, &self.repo),
+        }
+    }
+}
+
+/// The dependency file and the indexer's workplace of one command, kept for its calls:
+/// the file is opened once, and the workplace keeps the place of the runs on a tree.
+pub(crate) struct DependencyHalf<'a> {
+    file: SqliteDepsFile,
+    workplace: ScratchWorkplace<'a>,
+}
+
+impl<'a> DependencyHalf<'a> {
+    /// What a use case asks the dependency half through: the file, the workplace and the
+    /// indexers found from the process's environment.
+    pub(crate) fn asking(
+        &mut self,
+    ) -> Asking<'_, SqliteDepsFile, ScratchWorkplace<'a>, FoundIndexers> {
+        Asking {
+            deps: &mut self.file,
+            workplace: &self.workplace,
+            indexers: &FoundIndexers,
+        }
     }
 }
 

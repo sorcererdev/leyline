@@ -20,15 +20,16 @@ use crate::adapters::typed_path::repo_path;
 use crate::answer::{
     Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
 };
+use crate::cli::deps_words::files_not_covered;
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
-use crate::deps::{
-    DepsFile, cannot_be_had, files_not_covered, language_places, languages_at, needed,
-};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::folder_keys::WORKTREE;
 use crate::domain::paths::within;
 use crate::show::{by_address_or_name, not_one};
+use crate::usecases::deps_half::{
+    StoredTable, cannot_be_had, language_places, languages_at, needed,
+};
 use folder::{View, Worktree, aliases, find_in_folder, leave_out_removed};
 pub(crate) use folder::{whole_word, whole_words};
 pub(crate) use through::{AtFolder, FolderThrough, diff_at_folder};
@@ -206,23 +207,35 @@ pub(crate) fn tables(
         budget_seconds: asked.indexer_budget,
         errors_file: false,
     };
-    let mut deps = DepsFile::new(env);
+    let mut deps = env.dependency_half();
     let mut tables = Vec::new();
     let mut languages = Vec::new();
     let mut without_indexer = false;
-    for language in languages_at(env, commit)?.into_values() {
+    for language in languages_at(&env.view(), commit)?.into_values() {
         if config_of(language).is_none() {
             without_indexer = true;
             continue;
         }
-        let had = language_places(env, &mut deps, commit, language, &args, asked.fresh)?;
+        let stored = if asked.fresh {
+            StoredTable::Ignored
+        } else {
+            StoredTable::MayAnswer
+        };
+        let had = language_places(
+            &env.view(),
+            &mut deps.asking(),
+            commit,
+            language,
+            &args,
+            stored,
+        )?;
         match needed(language.name, revision, Without::NoWay, had)? {
             Ok(table) => {
                 tables.push(table.places);
                 languages.push(language.name);
             }
             Err(why) => {
-                return Err(cannot_be_had(language.name, revision, &why, Without::NoWay));
+                return Err(cannot_be_had(language.name, revision, &why, Without::NoWay).into());
             }
         }
     }

@@ -11,7 +11,6 @@ pub mod usecases;
 // The commands not yet sorted into the layers.
 mod answer;
 mod city;
-mod deps;
 mod diff;
 mod doctor;
 mod dupes;

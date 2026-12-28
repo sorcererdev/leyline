@@ -25,14 +25,17 @@ use sorcerer_leyline_lang::{
     Budget, Language, ParsedFile, address, analyze_within, by_name, for_path, parse_file,
 };
 
+use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
-use crate::deps::{DepsFile, cannot_be_had, language_half, language_positions, needed};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::ports::notes::RunReason;
 use crate::question::{Asked, Tables, find_with, no_indexer_failure, tables};
 use crate::show::not_one;
+use crate::usecases::deps_half::{
+    HalfAsked, cannot_be_had, language_half, language_positions, needed,
+};
 use check::{Check, CheckFailure, ReadBack};
 use edits::{Edit, Refusal, Tree};
 use lists::Sources;
@@ -55,7 +58,7 @@ fn refused(refusal: Refusal) -> Failure {
 fn had<T>(language: &'static Language, half: Result<T, Unavailable>) -> Result<T, Failure> {
     match needed(language.name, HEAD, Without::NoWay, half)? {
         Ok(half) => Ok(half),
-        Err(why) => Err(cannot_be_had(language.name, HEAD, &why, Without::NoWay)),
+        Err(why) => Err(cannot_be_had(language.name, HEAD, &why, Without::NoWay).into()),
     }
 }
 
@@ -87,7 +90,7 @@ pub fn run(
     let target_address = without_ordinals(&def.address);
     let target_path = places.files[def.file as usize].path.clone();
 
-    let mut file = DepsFile::new(env);
+    let mut file = env.dependency_half();
     let (deps, positions) = halves(env, &mut file, &commit, language)?;
     target_file_is_read(env, &commit, config, &positions.not_covered, target_path)?;
 
@@ -176,7 +179,7 @@ fn head_tables(env: &Env, commit: &CommitId, json_out: bool) -> Result<Tables, F
 /// The dependency half and the positions of `language` at HEAD, or why they cannot be had.
 fn halves(
     env: &Env,
-    file: &mut DepsFile,
+    file: &mut DependencyHalf,
     commit: &CommitId,
     language: &'static Language,
 ) -> Result<(TreeDeps, TreePositions), Failure> {
@@ -188,19 +191,21 @@ fn halves(
     let deps = had(
         language,
         language_half(
-            env,
-            file,
-            commit,
-            language,
-            &args,
-            None,
-            &[],
-            RunReason::Asked,
+            &env.view(),
+            &mut file.asking(),
+            HalfAsked {
+                commit,
+                language,
+                args: &args,
+                renames: None,
+                leave_out: &[],
+                reason: RunReason::Asked,
+            },
         )?,
     )?;
     let positions = had(
         language,
-        language_positions(env, file, commit, language, &args)?,
+        language_positions(&env.view(), &mut file.asking(), commit, language, &args)?,
     )?;
     Ok((deps, positions))
 }

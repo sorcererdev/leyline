@@ -2,13 +2,19 @@
 //! testkit repository and a store in a folder of its own into what a use case reads.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
-use sorcerer_leyline_deps::Unavailable;
+use sorcerer_leyline_deps::domain::tree::{Ran, ToRun};
+use sorcerer_leyline_deps::ports::workplace::Workplace;
+use sorcerer_leyline_deps::{DepsConfig, Found, FoundBy, RunFailure, Unavailable};
 use sorcerer_leyline_history::{Folder, HistorySummary, IndexSummary, Repo};
-use sorcerer_leyline_store::SqliteStore;
+use sorcerer_leyline_store::{Oid, SqliteDepsStore, SqliteStore};
 use sorcerer_leyline_testkit::TestRepo;
 
 use crate::adapters::env::{Env, GlobalOptions};
+use crate::ports::deps_file::DepsFile;
+use crate::ports::indexers::Indexers;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
 
@@ -23,7 +29,9 @@ impl Heard {
         self.0.into_inner()
     }
 
-    fn hear(&self, note: String) {
+    /// Keeps `note` after those heard so far: a stand-in port of a test says its own
+    /// calls here, among the notes.
+    pub(crate) fn hear(&self, note: String) {
         self.0.borrow_mut().push(note);
     }
 }
@@ -106,5 +114,120 @@ impl Bench {
             options: &self.env.options,
             notes,
         }
+    }
+}
+
+/// A dependency file for a use case's test: a real one, in a folder of its own, that says
+/// among the notes each time it is asked whether it is there (`deps_exists`), when it is
+/// opened (`deps_opened`, the first time only), and each file asked for beside it
+/// (`has_beside NAME`), which is there when [`HeardDepsFile::beside`] names it.
+pub(crate) struct HeardDepsFile<'h> {
+    heard: &'h Heard,
+    dir: tempfile::TempDir,
+    store: Option<SqliteDepsStore>,
+    pub(crate) beside: Vec<String>,
+}
+
+impl<'h> HeardDepsFile<'h> {
+    /// A dependency file not yet made, that says its calls to `heard`.
+    pub(crate) fn new(heard: &'h Heard) -> HeardDepsFile<'h> {
+        HeardDepsFile {
+            heard,
+            dir: tempfile::tempdir().unwrap(),
+            store: None,
+            beside: Vec::new(),
+        }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.path().join("s.deps.db")
+    }
+}
+
+impl DepsFile for HeardDepsFile<'_> {
+    type Store = SqliteDepsStore;
+
+    fn exists(&self) -> bool {
+        self.heard.hear("deps_exists".to_string());
+        self.path().exists()
+    }
+
+    fn open(&mut self) -> Result<&mut SqliteDepsStore, Unavailable> {
+        if self.store.is_none() {
+            self.heard.hear("deps_opened".to_string());
+            self.store = Some(SqliteDepsStore::open(&self.path()).unwrap());
+        }
+        Ok(self.store.as_mut().unwrap())
+    }
+
+    fn has_beside(&self, file_name: &str) -> bool {
+        self.heard.hear(format!("has_beside {file_name}"));
+        self.beside.iter().any(|name| name == file_name)
+    }
+}
+
+/// Indexers for a use case's test: every indexer is found, with the version `fake 1.0`,
+/// and each ask is said among the notes (`find`). Nothing is run to find it.
+pub(crate) struct HeardIndexers<'h>(pub(crate) &'h Heard);
+
+impl Indexers for HeardIndexers<'_> {
+    fn find(&self, _config: &DepsConfig) -> Result<Found, Unavailable> {
+        self.0.hear("find".to_string());
+        Ok(Found {
+            program: PathBuf::from("pretend-indexer"),
+            version: "fake 1.0".to_string(),
+            helpers: Vec::new(),
+            by: FoundBy::Variable,
+        })
+    }
+}
+
+/// A workplace for a use case's test that touches no disk and starts no program: it says
+/// among the notes when its lock is taken (`lock`) and dropped (`release`), each run
+/// (`run`) and each error output kept (`keep_errors`). A run hands back `index` when it
+/// is `Ok`, else fails for its reason with an error output, naming no file.
+pub(crate) struct PretendWorkplace<'h> {
+    pub(crate) heard: &'h Heard,
+    pub(crate) index: Result<Vec<u8>, Unavailable>,
+    /// The paths the export would hold.
+    pub(crate) exported: BTreeSet<String>,
+}
+
+/// The lock of [`PretendWorkplace`]: says `release` when dropped.
+pub(crate) struct PretendLock<'h>(&'h Heard);
+
+impl Drop for PretendLock<'_> {
+    fn drop(&mut self) {
+        self.0.hear("release".to_string());
+    }
+}
+
+impl<'h> Workplace for PretendWorkplace<'h> {
+    type Lock = PretendLock<'h>;
+
+    fn lock(&self, _tree: &Oid) -> Result<PretendLock<'h>, Unavailable> {
+        self.heard.hear("lock".to_string());
+        Ok(PretendLock(self.heard))
+    }
+
+    fn run(&self, _run: &ToRun<'_>) -> Result<Ran, Unavailable> {
+        self.heard.hear("run".to_string());
+        let result = self.index.clone().map_err(|why| RunFailure {
+            why,
+            named: None,
+            tail: b"it failed\n".to_vec(),
+            signalled: false,
+            engine: false,
+        });
+        Ok(Ran {
+            result,
+            exported: self.exported.clone(),
+            unexported: None,
+            removed: Ok(()),
+        })
+    }
+
+    fn keep_errors(&self, _tree: &Oid, _tail: &[u8]) {
+        self.heard.hear("keep_errors".to_string());
     }
 }

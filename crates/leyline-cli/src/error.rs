@@ -2,8 +2,11 @@
 //! names. The words and the exit code of each are the command line's, in
 //! `cli/failure.rs`; this type has neither.
 
+use sorcerer_leyline_deps::domain::unavailable::Unavailable;
 use sorcerer_leyline_history::error::Error as HistoryError;
 use sorcerer_leyline_store::error::StoreError;
+
+use crate::domain::deps_request::Without;
 
 /// One failure that can end a command. A variant holds the values its message names.
 #[derive(Debug)]
@@ -22,6 +25,15 @@ pub(crate) enum Error {
     WorktreeRefused,
     /// The dependency half asked of `WORKTREE`.
     DepsAtWorktree,
+    /// The dependency half of `language` at `revision` (as written) is needed and cannot
+    /// be had for `why` (boxed: it is large); the command would go without it as
+    /// `without` says.
+    HalfCannotBeHad {
+        language: String,
+        revision: String,
+        why: Box<Unavailable>,
+        without: Without,
+    },
 }
 
 impl From<HistoryError> for Error {
