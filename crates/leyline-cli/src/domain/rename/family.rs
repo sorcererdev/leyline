@@ -24,15 +24,15 @@ fn line_of(tree: &Tree, place: &Place) -> (String, Option<u32>) {
 /// An element of the list of bases a class names: its range, and the range of the name
 /// it designates when it designates one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Base {
-    pub range: Range<usize>,
-    pub name: Option<Range<usize>>,
+pub(crate) struct Base {
+    pub(crate) range: Range<usize>,
+    pub(crate) name: Option<Range<usize>>,
 }
 
 /// The bases every class of `file` names, by start, as the language's `query` captures
 /// them: each `base` that is not also a `not_base`, with the `name` inside it; the three
 /// from one run of the query over the file.
-pub fn bases_of(file: &ParsedFile, query: &str) -> Result<Vec<Base>, OverBudget> {
+pub(crate) fn bases_of(file: &ParsedFile, query: &str) -> Result<Vec<Base>, OverBudget> {
     let mut found = file
         .captures(query, &["base", "name", "not_base"])?
         .into_iter();
@@ -62,7 +62,7 @@ pub fn bases_of(file: &ParsedFile, query: &str) -> Result<Vec<Base>, OverBudget>
 /// member where the graph has no definition; a class that holds a member, or a class of
 /// the repository its bases are settled on, names a base that is not known; the language
 /// gives no way to read a class's bases.
-pub fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
+pub(crate) fn family(tree: &Tree, target: &[DefId]) -> Result<Vec<DefId>, Refusal> {
     if !target.iter().any(|&d| {
         let (file, index) = tree.at(d);
         tree.is_method(file, index)
