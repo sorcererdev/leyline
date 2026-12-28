@@ -1422,6 +1422,22 @@ mod tests {
         assert_eq!(lines.len(), 12);
     }
 
+    /// Moved whole from the write of a rename, where `message` gave these words.
+    #[test]
+    fn a_failure_that_could_not_put_back_names_each_file() {
+        let failure = WriteFailure::Moved {
+            path: "b.py".to_string(),
+            why: "denied".to_string(),
+            put_back: Vec::new(),
+            not_put_back: vec![("a.py".to_string(), "gone".to_string())],
+        };
+        assert_eq!(
+            rename_not_written(&failure),
+            "leyline: cannot move the new content of b.py into place: denied; these files \
+             hold the new content and could not be put back: a.py (gone)"
+        );
+    }
+
     /// `WriteFailure::message` gave these before, and rename made each a failure of code 1:
     /// a file changed since it was read; a link at the file or on the way to it; a file
     /// that cannot be read again or whose new content cannot be written beside it; a move
