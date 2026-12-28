@@ -1033,3 +1033,154 @@ fn the_history_commands_at_the_folder_say_the_folder_then_the_history() {
     );
     assert_eq!(got.0.stdout, "");
 }
+
+// ---- `dupes`, each failure and each file made in its order ----
+
+/// What `dupes` prints of a repository with no family, as text.
+const NO_FAMILY: &str = "Outside tests: 0 families, 0 definitions, 0 lines repeated\n\
+                         Tests: 0 families, 0 definitions, 0 lines repeated\n";
+
+/// `dupes` makes the typed PATH a path from the repository's root first: a PATH outside
+/// the repository fails before the revision is resolved, before the folder is read, and
+/// before any line and the store.
+#[test]
+fn dupes_outside_the_repository_fails_before_the_revision_any_line_and_the_store() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    for args in [
+        &["dupes", "../elsewhere"][..],
+        &["dupes", "--at", "nosuchrev", "../elsewhere"][..],
+        &["dupes", "--at", "WORKTREE", "../elsewhere"][..],
+        &["dupes", "--json", "../elsewhere"][..],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(
+            &got,
+            "leyline: path is outside the repository: ../elsewhere\n",
+            &[],
+        );
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// A revision that names no commit, a repository with none, and an ignore file that
+/// cannot be read each end `dupes` before any line and before the store is made; the
+/// ignore file is read before the PATH is looked at.
+#[test]
+fn dupes_fails_on_the_revision_or_the_ignore_file_before_any_line_and_the_store() {
+    let got = ask(&repo(), &["dupes", "--at", "nosuchrev"], 1);
+    pinned(&got, "leyline: unknown revision: nosuchrev\n", &[]);
+    assert_eq!(got.0.stdout, "");
+
+    let got = ask(&TestRepo::new(), &["dupes"], 1);
+    pinned(&got, "leyline: the repository has no commits\n", &[]);
+    assert_eq!(got.0.stdout, "");
+
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    for args in [
+        &["--ignore-file", file, "dupes"][..],
+        &["--ignore-file", file, "dupes", "../elsewhere"][..],
+    ] {
+        let got = ask(&repo(), args, 1);
+        pinned(
+            &got,
+            &format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n"),
+            &[],
+        );
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// A store file that is not a database ends `dupes` before any line, and is left as it
+/// was.
+#[test]
+fn dupes_with_a_store_that_is_not_a_database_fails_before_any_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    std::fs::write(&store, "garbage\n").unwrap();
+    let out = run_not_installed(&store, &repo(), &["dupes"], 1, &[]);
+    assert_eq!(
+        out.stderr,
+        "leyline: store database error: file is not a database\n"
+    );
+    assert_eq!(out.stdout, "");
+    assert_eq!(beside(dir.path()), ["s.db"]);
+    assert_eq!(std::fs::read(&store).unwrap(), b"garbage\n");
+}
+
+/// A file over its budget while the history is indexed ends `dupes` after the store is
+/// made and before the history is said.
+#[test]
+fn dupes_with_a_file_over_its_budget_in_the_index_fails_before_the_history_is_said() {
+    let got = ask(&repo(), &["--file-budget", "0.000000001", "dupes"], 1);
+    pinned(
+        &got,
+        "leyline: a.py took longer than 0.000000001 s to analyse; add it to \
+         .leyline/ignore, or raise --file-budget\n",
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// With the history already indexed, a file over its budget while the definitions are
+/// gathered (each file is parsed again there) ends `dupes` after the history is said, in
+/// the words the index uses, as text or JSON. A budget of a nanosecond is spent before
+/// any file is parsed.
+#[test]
+fn dupes_with_a_file_over_its_budget_in_the_gathering_fails_after_the_history_is_said() {
+    let r = repo();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("s.db");
+    run_not_installed(&store, &r, &["dupes"], 0, &[]);
+    for args in [
+        &["--file-budget", "0.000000001", "dupes"][..],
+        &["--file-budget", "0.000000001", "dupes", "--json"][..],
+    ] {
+        let out = run_not_installed(&store, &r, args, 1, &[]);
+        assert_eq!(
+            out.stderr,
+            "indexed history: 2 commits (0 processed, 2 already done), 0 events\n\
+             leyline: a.py took longer than 0.000000001 s to analyse; add it to \
+             .leyline/ignore, or raise --file-budget\n",
+            "{args:?}"
+        );
+        assert_eq!(out.stdout, "", "{args:?}");
+        assert_eq!(beside(dir.path()), ["s.db"], "{args:?}");
+    }
+}
+
+/// At `WORKTREE`, `dupes` says first what the folder's reading left out, then the
+/// history, then that no file matches the PATH; it makes only the store.
+#[test]
+fn dupes_at_the_folder_says_the_folder_then_the_history_then_no_file() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    let folder = "working folder: not read (a syntax error, and not in HEAD): bad.py\n";
+    let got = ask(&r, &["dupes", "--at", "WORKTREE"], 0);
+    pinned(&got, &format!("{folder}{HISTORY}"), &["s.db"]);
+    assert_eq!(got.0.stdout, NO_FAMILY);
+    let got = ask(&r, &["dupes", "--at", "WORKTREE", "no/such"], 0);
+    pinned(
+        &got,
+        &format!("{folder}{HISTORY}leyline: no indexed file matches no/such\n"),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, NO_FAMILY);
+}
+
+/// `dupes --json` says only the history and makes only the store.
+#[test]
+fn dupes_as_json_says_the_history_and_makes_only_the_store() {
+    let r = repo();
+    let got = ask(&r, &["dupes", "--json"], 0);
+    pinned(&got, HISTORY, &["s.db"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let empty = "{\n    \"families\": [],\n    \"definitions\": 0,\n    \"lines_repeated\": 0\n  }";
+    assert_eq!(
+        got.0.stdout,
+        format!("{{\n  \"commit\": \"{head}\",\n  \"code\": {empty},\n  \"tests\": {empty}\n}}\n")
+    );
+}
