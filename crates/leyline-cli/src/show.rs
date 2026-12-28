@@ -13,6 +13,7 @@ use crate::deps::{
     unavailable_json, without_json,
 };
 use crate::error::Error;
+use crate::ports::notes::RunReason;
 
 fn is_hex_prefix(s: &str) -> bool {
     s.len() >= 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -194,7 +195,7 @@ pub fn run(
             deps,
             None,
             &[],
-            None,
+            RunReason::Asked,
         )?;
         let half = if deps.run {
             needed(lang.name, at, Without::LeaveOutDeps, half)?

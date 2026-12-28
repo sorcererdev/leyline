@@ -31,6 +31,7 @@ use crate::cli::render::{clean, json};
 use crate::deps::{
     DepsArgs, DepsFile, Without, cannot_be_had, language_half, language_positions, needed,
 };
+use crate::ports::notes::RunReason;
 use crate::question::{Asked, Tables, find_with, no_indexer_failure, tables};
 use crate::show::not_one;
 use check::{Check, CheckFailure, ReadBack};
@@ -187,7 +188,16 @@ fn halves(
     };
     let deps = had(
         language,
-        language_half(env, file, commit, language, &args, None, &[], None)?,
+        language_half(
+            env,
+            file,
+            commit,
+            language,
+            &args,
+            None,
+            &[],
+            RunReason::Asked,
+        )?,
     )?;
     let positions = had(
         language,

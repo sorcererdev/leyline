@@ -22,6 +22,7 @@ use crate::deps::{
     note, ok_json, skipped, unavailable_json,
 };
 use crate::index::index_revs;
+use crate::ports::notes::RunReason;
 use crate::question::{AtFolder, FolderThrough, diff_at_folder};
 
 /// `  (guess 0.74)` for a guess, else nothing.
@@ -332,7 +333,16 @@ fn ends(
         .into_values()
         .map(|l| {
             let mut ask = |commit, revision| {
-                let half = language_half(env, &mut deps, commit, l, args, renames, &[], None)?;
+                let half = language_half(
+                    env,
+                    &mut deps,
+                    commit,
+                    l,
+                    args,
+                    renames,
+                    &[],
+                    RunReason::Asked,
+                )?;
                 needed(l.name, revision, without, half)
             };
             let both = match (at_from.contains_key(l.name), at_to.contains_key(l.name)) {
@@ -397,10 +407,10 @@ fn even(
     ends: [(&CommitId, &str, TreeDeps); 2],
     without: Without,
 ) -> Result<(TreeDeps, TreeDeps), Failure> {
-    let Some(config) = config_of(language) else {
+    if config_of(language).is_none() {
         let [(_, _, at_from), (_, _, at_to)] = ends;
         return Ok((at_from, at_to));
-    };
+    }
     let revisions = [ends[0].1, ends[1].1];
     let mut halves = ends.map(|(commit, _, half)| (commit, half));
     let mut leave_out: [Vec<(String, String)>; 2] = [Vec::new(), Vec::new()];
@@ -426,14 +436,10 @@ fn even(
                     .map(|path| (path.clone(), TO_MATCH.to_string())),
             );
             let (commit, half) = &mut halves[end];
-            let hex = commit.0.to_hex();
-            let running = format!(
-                "running {} on {} again without {}, which is not covered at {}…",
-                config.indexer,
-                &hex[..12.min(hex.len())],
-                uneven.iter().cloned().collect::<Vec<_>>().join(", "),
-                revisions[1 - end],
-            );
+            let reason = RunReason::ToMatch {
+                without: &uneven,
+                other_end: revisions[1 - end],
+            };
             let again = language_half(
                 env,
                 deps,
@@ -442,7 +448,7 @@ fn even(
                 args,
                 renames,
                 &leave_out[end],
-                Some(&running),
+                reason,
             )?;
             match again {
                 Ok(again) => *half = again,

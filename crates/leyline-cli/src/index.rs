@@ -11,38 +11,19 @@ use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json}
 use crate::deps::{
     DepsArgs, DepsFile, Without, forget_failures, half, human_line, language_json, note,
 };
+use crate::ports::notes::Notes;
 
-/// Indexes the history reachable from `tips`, and says what it did on stderr unless
-/// `env.quiet`. When the working folder is among them, its step is run in memory after
+/// Indexes the history reachable from `tips`, and says what it did through `env.notes`.
+/// When the working folder is among them, its step is run in memory after
 /// HEAD's history.
 pub fn index_revs(
     env: &Env,
     store: &mut SqliteStore,
     tips: &[CommitId],
 ) -> Result<HistorySummary, Failure> {
-    let s = index_history(&env.repo, store, tips, &env.options)?;
-    if env.quiet {
-        return Ok(s);
-    }
-    if s.rebuilt {
-        eprintln!(
-            "leyline: the history is deeper than when it was indexed (a shallow clone was \
-             deepened); the stored lineages were cleared and computed again"
-        );
-    }
-    eprintln!(
-        "indexed history: {} commits ({} processed, {} already done), {} events{}",
-        s.commits,
-        s.processed,
-        s.already_done,
-        s.events,
-        if s.shallow {
-            "; the history is shallow"
-        } else {
-            ""
-        },
-    );
-    Ok(s)
+    let summary = index_history(&env.repo, store, tips, &env.options)?;
+    env.notes.history_indexed(&summary);
+    Ok(summary)
 }
 
 /// Indexes the history reachable from `revs` (`HEAD` when none); with `deps`

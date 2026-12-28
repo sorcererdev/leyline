@@ -4,8 +4,9 @@ use std::path::{Component, Path};
 
 use crate::adapters::env::{Env, Indexed};
 use crate::cli::failure::Failure;
-use crate::cli::render::{DefJson, DefsJson, Skipped, clean, defs_table, json};
+use crate::cli::render::{DefJson, DefsJson, Skipped, defs_table, json};
 use crate::error::Error;
+use crate::ports::notes::Notes;
 
 /// `path` itself, or a file below it; every file when `path` is empty (the root).
 pub fn within(file: &str, path: &str) -> bool {
@@ -108,7 +109,7 @@ pub fn run(ix: Indexed, path: Option<&str>, as_json: bool) -> Result<String, Fai
     if let Some(path) = path
         && defs.is_empty()
     {
-        eprintln!("leyline: no indexed file matches {}", clean(path));
+        ix.env.notes.no_file_matches(path);
     }
     if !as_json {
         return Ok(defs_table(&defs));

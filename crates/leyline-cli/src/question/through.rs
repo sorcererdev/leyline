@@ -17,9 +17,10 @@ use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::DepLanguageJson;
 use crate::deps::{
-    DepsArgs, DepsFile, Without, head_json, language_places, languages_at, said_when_missing,
-    unavailable_json, without_json,
+    DepsArgs, DepsFile, Without, head_json, language_places, languages_at, unavailable_json,
+    without_json,
 };
+use crate::ports::notes::Notes;
 
 /// The reason of a language's entry that has a file in the folder and none at HEAD.
 const NO_FILE_AT_HEAD: &str = "no file of the language at HEAD";
@@ -94,10 +95,8 @@ pub(crate) fn diff_at_folder(
             }
             Err(why) => {
                 // What a question at the folder would fail with, and its advice.
-                if needed.is_none()
-                    && let Some(said) = said_when_missing(language.name, "HEAD", &why)
-                {
-                    eprintln!("{said}");
+                if needed.is_none() {
+                    env.notes.half_missing(language.name, "HEAD", &why);
                 }
                 languages.push(unavailable_json(language.name, &why));
             }

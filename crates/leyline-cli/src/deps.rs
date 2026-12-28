@@ -4,7 +4,6 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::{
@@ -18,6 +17,7 @@ use sorcerer_leyline_store::{DepsStore, SqliteDepsStore};
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, NotCoveredJson, clean, thousands};
+use crate::ports::notes::{IndexerRun, Notes, RunReason};
 
 /// How the dependency half is asked for.
 #[derive(Clone)]
@@ -119,7 +119,16 @@ pub fn half(
     languages_at(env, commit)?
         .into_values()
         .map(|language| {
-            let half = language_half(env, deps, commit, language, args, None, &[], None)?;
+            let half = language_half(
+                env,
+                deps,
+                commit,
+                language,
+                args,
+                None,
+                &[],
+                RunReason::Asked,
+            )?;
             Ok((
                 language.name,
                 needed(language.name, revision, without, half)?,
@@ -193,6 +202,19 @@ pub fn cannot_be_had(
     why: &Unavailable,
     without: Without,
 ) -> Failure {
+    Failure {
+        code: 1,
+        message: cannot_be_had_words(language, revision, why, without),
+    }
+}
+
+/// The words of [`cannot_be_had`].
+fn cannot_be_had_words(
+    language: &str,
+    revision: &str,
+    why: &Unavailable,
+    without: Without,
+) -> String {
     let mut message = format!(
         "leyline: the dependency half cannot be had for {} at {}: {}.",
         clean(language),
@@ -203,14 +225,14 @@ pub fn cannot_be_had(
         message.push('\n');
         message.push_str(&clean(&advice));
     }
-    Failure { code: 1, message }
+    message
 }
 
 /// What [`cannot_be_had`] says of the half of `language` at `revision` (as written), for
 /// a command that goes on without it: none when it has no line of what to do.
 pub fn said_when_missing(language: &str, revision: &str, why: &Unavailable) -> Option<String> {
     advice(why, revision, Without::NoWay)?;
-    Some(cannot_be_had(language, revision, why, Without::NoWay).message)
+    Some(cannot_be_had_words(language, revision, why, Without::NoWay))
 }
 
 /// What would supply the half of `revision` (as written), when something would, then the
@@ -257,10 +279,10 @@ fn advice(why: &Unavailable, revision: &str, without: Without) -> Option<String>
 
 /// The dependency half of `commit` for one language, `leave_out` left out by request
 /// (each path with the why to record). A line goes to stderr just before the indexer
-/// runs, `running` when given, else `running <indexer> on <short commit>…`; nothing when
-/// what it said is stored. Before each further run, without a file it could not
-/// analyse, another says so; after a run that failed or left a file out, with
-/// `args.errors_file`, one more names the file that keeps its error output. A
+/// runs, saying why for `reason`; nothing when what it said is stored. Before each
+/// further run, without a file it could not analyse, another says so; after a run that
+/// failed or left a file out, with `args.errors_file`, one more names the file that keeps
+/// its error output. The lines go through `env.notes`. A
 /// dependency file that cannot be opened, read or written makes the half unavailable
 /// ([`Unavailable::Store`]); a
 /// command that needs the half fails for it through [`needed`]. Not asked to run, with
@@ -276,7 +298,7 @@ pub fn language_half(
     args: &DepsArgs,
     renames: Option<&Renames>,
     leave_out: &[(String, String)],
-    running: Option<&str>,
+    reason: RunReason<'_>,
 ) -> Result<Result<TreeDeps, Unavailable>, Failure> {
     asked(
         env,
@@ -286,7 +308,7 @@ pub fn language_half(
         args,
         renames,
         leave_out,
-        running,
+        reason,
         |store, ask| {
             deps_at(
                 &env.repo,
@@ -320,7 +342,7 @@ pub fn language_places(
         args,
         None,
         &[],
-        None,
+        RunReason::Asked,
         |store, ask| {
             places_at(
                 &env.repo,
@@ -354,7 +376,7 @@ pub fn language_positions(
         args,
         None,
         &[],
-        None,
+        RunReason::Asked,
         |store, ask| {
             positions_at(
                 &env.repo,
@@ -370,9 +392,8 @@ pub fn language_positions(
 }
 
 /// What `call` gives with the dependency file and the [`Ask`] that [`language_half`]
-/// describes, and the lines it says on stderr unless `env.quiet`. With `env.quiet`
-/// (`city --watch`), one line says instead that the indexer starts, and one that it
-/// has ended.
+/// describes, and what it says through `env.notes`: that the indexer starts, runs again
+/// without a file, has ended, and kept its error output.
 #[allow(clippy::too_many_arguments)]
 fn asked<T>(
     env: &Env,
@@ -382,7 +403,7 @@ fn asked<T>(
     args: &DepsArgs,
     renames: Option<&Renames>,
     leave_out: &[(String, String)],
-    running: Option<&str>,
+    reason: RunReason<'_>,
     call: impl FnOnce(&mut SqliteDepsStore, &Ask) -> Result<Result<T, Unavailable>, Error>,
 ) -> Result<Result<T, Unavailable>, Failure> {
     let Some(config) = config_of(language) else {
@@ -398,36 +419,20 @@ fn asked<T>(
         Ok(store) => store,
         Err(reason) => return Ok(Err(Unavailable::Store { reason })),
     };
-    let hex = commit.0.to_hex();
-    let short = &hex[..12.min(hex.len())];
+    let run = IndexerRun {
+        indexer: &config.indexer,
+        commit,
+        reason,
+    };
     let ran = Cell::new(false);
     let left_out = Cell::new(false);
     let on_run = || {
         ran.set(true);
-        if env.quiet {
-            // Under `city --watch`: a stderr that is closed is no reason to fail.
-            let _ = writeln!(
-                std::io::stderr(),
-                "indexer started: {} on {short}",
-                clean(&config.indexer)
-            );
-            return;
-        }
-        match running {
-            Some(line) => eprintln!("{}", clean(line)),
-            None => eprintln!("running {} on {short}…", clean(&config.indexer)),
-        }
+        env.notes.indexer_starts(&run);
     };
     let on_again = |path: &str| {
         left_out.set(true);
-        if env.quiet {
-            return;
-        }
-        eprintln!(
-            "{} could not analyse {}; running it again without that file…",
-            clean(&config.indexer),
-            clean(path)
-        );
+        env.notes.indexer_starts_again(&run, path);
     };
     let ask = Ask {
         run: args.run,
@@ -439,12 +444,8 @@ fn asked<T>(
         leave_out,
     };
     let half = call(store, &ask);
-    if env.quiet && ran.get() {
-        let _ = writeln!(
-            std::io::stderr(),
-            "indexer ended: {} on {short}",
-            clean(&config.indexer)
-        );
+    if ran.get() {
+        env.notes.indexer_ended(&run);
     }
     let half = half?;
     let failed = matches!(
@@ -456,7 +457,7 @@ fn asked<T>(
     if args.errors_file && ran.get() && (left_out.get() || failed) {
         let name = sorcerer_leyline_deps::errors_file_name(&env.repo.tree_id(commit)?);
         if env.deps_dir().join(&name).is_file() {
-            eprintln!("The indexer's error output is in {name} beside the dependency file.");
+            env.notes.errors_kept(&name);
         }
     }
     Ok(half)

@@ -15,6 +15,7 @@ use crate::cli::render::{
 };
 use crate::defs::{repo_path, within};
 use crate::index::index_revs;
+use crate::ports::notes::Notes;
 
 /// `--level`: the loosest level reported.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -120,7 +121,7 @@ pub fn run(
     if let Some(path) = path
         && !paths.iter().any(|p| under(p))
     {
-        eprintln!("leyline: no indexed file matches {}", clean(path));
+        env.notes.no_file_matches(path);
     }
     // Files of a data or prose language (`data` in its `language.toml`) are left out
     // whole, before any family is formed, unless `--data` asks for them.

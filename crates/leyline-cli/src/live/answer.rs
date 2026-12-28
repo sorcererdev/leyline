@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use sorcerer_leyline_history::{Change, CommitId, Unread};
 
 use super::source::Source;
-use crate::adapters::env::Env;
+use crate::adapters::env::{Env, NotesInForce};
+use crate::adapters::watch_notes::WatchNotes;
 use crate::city;
 use crate::cli::args::Cli;
 use crate::cli::failure::Failure;
@@ -74,7 +75,7 @@ pub(crate) fn make(
         .as_ref()
         .and_then(|path| std::fs::read(path).ok());
     let mut env = Env::new(&cli.global_options())?;
-    env.quiet = true;
+    env.notes = NotesInForce::Watch(WatchNotes::default());
     let head = env.repo.resolve("HEAD")?;
     let with_reach = asked.deps.is_some() && with_reach(&head);
     let folder = source
@@ -119,7 +120,8 @@ mod tests {
     use sorcerer_leyline_history::Folder;
     use sorcerer_leyline_testkit::TestRepo;
 
-    use crate::adapters::env::Env;
+    use crate::adapters::env::{Env, NotesInForce};
+    use crate::adapters::watch_notes::WatchNotes;
     use crate::cli::args::Cli;
 
     /// One reading of HEAD decides the answer: once the folder read on it is attached,
@@ -136,7 +138,7 @@ mod tests {
         let Ok(mut env) = Env::new(&cli.global_options()) else {
             panic!("no environment")
         };
-        env.quiet = true;
+        env.notes = NotesInForce::Watch(WatchNotes::default());
         let head = env.repo.resolve("HEAD").unwrap();
         let folder = Folder::read(&env.repo, &head, &env.options).unwrap();
         env.attach(folder);

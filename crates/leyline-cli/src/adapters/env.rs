@@ -5,15 +5,20 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use sorcerer_leyline_deps::Unavailable;
+use sorcerer_leyline_history::HistorySummary;
 use sorcerer_leyline_history::{
     CommitId, DefAt, Error as HistoryError, Folder, IgnoreSet, IndexSummary, Options, Repo,
     defs_at, index_folder_step, index_tree, lineages_at,
 };
 use sorcerer_leyline_store::{LineageId, Oid, SqliteDepsStore, SqliteStore};
 
-use crate::domain::clean::clean;
+use crate::adapters::stderr_notes::StderrNotes;
+use crate::adapters::watch_notes::WatchNotes;
+
 use crate::domain::folder_keys::{FolderKeys, WORKTREE};
 use crate::error::Error;
+use crate::ports::notes::{IndexerRun, Notes};
 
 /// The most an ignore file may hold: more is refused, not read.
 const MAX_IGNORE_BYTES: u64 = 1_048_576;
@@ -113,10 +118,65 @@ pub(crate) struct Env {
     pub(crate) repo: Repo,
     pub(crate) options: Options,
     pub(crate) store_path: PathBuf,
-    /// Whether the lines that say what is being done are left unwritten: the working
-    /// folder's, the history indexed, the indexer run; for the indexer, one line says
-    /// when it starts and one when it has ended. `city --watch` sets it.
-    pub(crate) quiet: bool,
+    /// What says the lines of what is being done: on stderr as the commands say them,
+    /// unless `city --watch` sets its own.
+    pub(crate) notes: NotesInForce,
+}
+
+/// The notes a command runs with: one of the two adapters of [`Notes`].
+pub(crate) enum NotesInForce {
+    /// Every command's lines, as they are written on stderr.
+    Stderr(StderrNotes),
+    /// `city --watch`: only that the indexer starts and that it has ended.
+    Watch(WatchNotes),
+}
+
+impl NotesInForce {
+    /// The adapter in force.
+    fn in_force(&self) -> &dyn Notes {
+        match self {
+            NotesInForce::Stderr(notes) => notes,
+            NotesInForce::Watch(notes) => notes,
+        }
+    }
+}
+
+impl Notes for NotesInForce {
+    fn folder_read(&self, folder: &Folder) {
+        self.in_force().folder_read(folder);
+    }
+
+    fn tree_indexed(&self, summary: &IndexSummary) {
+        self.in_force().tree_indexed(summary);
+    }
+
+    fn history_indexed(&self, summary: &HistorySummary) {
+        self.in_force().history_indexed(summary);
+    }
+
+    fn no_file_matches(&self, path: &str) {
+        self.in_force().no_file_matches(path);
+    }
+
+    fn indexer_starts(&self, run: &IndexerRun<'_>) {
+        self.in_force().indexer_starts(run);
+    }
+
+    fn indexer_starts_again(&self, run: &IndexerRun<'_>, without: &str) {
+        self.in_force().indexer_starts_again(run, without);
+    }
+
+    fn indexer_ended(&self, run: &IndexerRun<'_>) {
+        self.in_force().indexer_ended(run);
+    }
+
+    fn errors_kept(&self, file_name: &str) {
+        self.in_force().errors_kept(file_name);
+    }
+
+    fn half_missing(&self, language: &str, revision: &str, why: &Unavailable) {
+        self.in_force().half_missing(language, revision, why);
+    }
 }
 
 /// The directory a command runs from: `-C DIR`, or the current directory.
@@ -176,7 +236,7 @@ impl Env {
             repo,
             options,
             store_path,
-            quiet: false,
+            notes: NotesInForce::Stderr(StderrNotes::default()),
         })
     }
 
@@ -204,28 +264,10 @@ impl Env {
     }
 
     /// Gives the environment the folder that `resolve(WORKTREE)` would otherwise read,
-    /// read on HEAD with `self.options`, and says what `resolve` says of it.
+    /// read on HEAD with `self.options`, and says what `resolve` says of it: the files
+    /// held and not read, which text output would not say.
     pub(crate) fn attach(&mut self, folder: Folder) {
-        // What text output would not say: one line for each list that is not empty.
-        let named = |paths: &[String]| {
-            paths
-                .iter()
-                .map(|p| clean(p))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        if !folder.held.is_empty() && !self.quiet {
-            eprintln!(
-                "working folder: held at HEAD's reading (a syntax error): {}",
-                named(&folder.held)
-            );
-        }
-        if !folder.broken.is_empty() && !self.quiet {
-            eprintln!(
-                "working folder: not read (a syntax error, and not in HEAD): {}",
-                named(&folder.broken)
-            );
-        }
+        self.notes.folder_read(&folder);
         self.repo.set_folder(folder);
     }
 
@@ -329,18 +371,7 @@ pub(crate) fn load(
     let commit = env.resolve(rev)?;
     let mut store = env.open_store()?;
     let summary = index_tree(&env.repo, &mut store, &commit, &env.options)?;
-    eprintln!(
-        "indexed {} files ({} parsed, {} cached); skipped {} large, {} with non-UTF-8 paths, \
-         {} symlinks, {} submodules, {} ignored",
-        summary.files,
-        summary.parsed,
-        summary.cached,
-        summary.skipped_large,
-        summary.skipped_non_utf8,
-        summary.skipped_symlinks,
-        summary.skipped_submodules,
-        summary.skipped_ignored,
-    );
+    env.notes.tree_indexed(&summary);
     let defs = defs_at(&env.repo, &store, &commit, &env.options)?;
     // The folder's step alone, and only when HEAD's record is stored under the options in
     // force: `show` never indexes history, at a commit or at the folder.
