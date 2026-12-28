@@ -125,7 +125,8 @@ pub struct CommitRecord {
     /// lineages were computed without it, and are stale once it is present.
     pub missing_parents: bool,
     pub author_time: i64,
-    /// One per language file whose blob differs from the first parent's at that path (all of them, for a root).
+    /// One per language file whose blob differs from the first parent's at that path (all of
+    /// them, for a root).
     pub states: Vec<FileState>,
     pub events: Vec<Event>,
 }

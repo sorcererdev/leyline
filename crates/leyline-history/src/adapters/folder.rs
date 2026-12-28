@@ -212,14 +212,13 @@ fn blob_id(kind: gix::hash::Kind, bytes: &[u8]) -> Result<gix::ObjectId, Error> 
     gix::objs::compute_hash(kind, gix::objs::Kind::Blob, bytes).map_err(git_err)
 }
 
-/// What is at `path`, opened by `name` under `root` (the name the disk has for it, which
-/// is `path` but for letter case or composed characters): the bytes of a regular file; or why it is not read
-/// (a link, over the size limit, matched by `ignore`, or a component that is no name of
-/// the folder's: empty, `.`, `..`, `.git` in any letter case, which could lead the read
-/// out of the folder); or nothing (gone, a directory, under a linked directory or
-/// another repository). The file is opened first, refusing a link where the system
-/// can, and what it is is taken from the open handle, so it is the file read that is
-/// checked.
+/// What is at `path`, opened by `name` under `root` (the name the disk has for it, which is `path`
+/// but for letter case or composed characters): the bytes of a regular file; or why it is not read
+/// (a link, over the size limit, matched by `ignore`, or a component that is no name of the
+/// folder's: empty, `.`, `..`, `.git` in any letter case, which could lead the read out of the
+/// folder); or nothing (gone, a directory, under a linked directory or another repository). The
+/// file is opened first, refusing a link where the system can, and what it is is taken from the
+/// open handle, so it is the file read that is checked.
 fn look(
     root: &Path,
     path: &str,

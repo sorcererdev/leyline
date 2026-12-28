@@ -311,16 +311,16 @@ fn version(
 /// wrote. `scratch` is a directory the runner may fill and must empty: it must be
 /// empty or absent, and it is emptied whatever happens.
 ///
-/// A spawn error, a non-zero exit, or a missing or empty index is `Failed`, with the
-/// last line of the program's error output that holds a letter or a digit and that the
-/// language's `skip` expression does not match, its paths from the root given by their
-/// last part ([`reason_line`]), when it has one. After `budget` the program is killed and the result is `OverBudget`. A scratch
-/// directory that is not empty, or cannot be emptied, is `Local`, naming it by its own
-/// name. The program is started as the system starts it: a command file through the
-/// system's command interpreter, which refuses an argument it cannot be given safely (one
-/// that holds a line break), and that refusal is a spawn error. A failure carries the end
-/// of the error output, whether a signal ended the program, and, when it ended with a
-/// failure status, the file the language's pattern finds in that end ([`RunFailure`]).
+/// A spawn error, a non-zero exit, or a missing or empty index is `Failed`, with the last line of
+/// the program's error output that holds a letter or a digit and that the language's `skip`
+/// expression does not match, its paths from the root given by their last part ([`reason_line`]),
+/// when it has one. After `budget` the program is killed and the result is `OverBudget`. A scratch
+/// directory that is not empty, or cannot be emptied, is `Local`, naming it by its own name. The
+/// program is started as the system starts it: a command file through the system's command
+/// interpreter, which refuses an argument it cannot be given safely (one that holds a line break),
+/// and that refusal is a spawn error. A failure carries the end of the error output, whether a
+/// signal ended the program, and, when it ended with a failure status, the file the language's
+/// pattern finds in that end ([`RunFailure`]).
 // A failure is rare and follows a whole run of the indexer: its size does not matter.
 #[allow(clippy::result_large_err)]
 pub fn run(
