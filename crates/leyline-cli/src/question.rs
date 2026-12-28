@@ -11,7 +11,9 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::language_files;
 use sorcerer_leyline_lang::for_path;
 
+use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::Env;
+use crate::adapters::sqlite_store_file::SqliteStoreFile;
 use crate::adapters::typed_path::repo_path;
 use crate::cli::deps_words::files_not_covered;
 use crate::cli::failure::Failure;
@@ -27,6 +29,8 @@ use crate::domain::questions::lists::{
 use crate::domain::questions::tables::{Found, Tables, Target};
 use crate::domain::questions::view::View;
 use crate::domain::questions::worktree::{Worktree, aliases, find_in_folder, leave_out_removed};
+use crate::error::Error;
+use crate::usecases::questions::folder::{compare_inputs, read_folder, widen, writers};
 use crate::usecases::questions::tables::{find, tables};
 
 /// What every question takes besides its targets.
@@ -85,11 +89,12 @@ fn at_folder(env: &mut Env, question: Question, asked: &Asked) -> Result<String,
         .repo
         .folder()
         .map(|f| f.base.clone())
-        .ok_or_else(|| Failure::error("the working folder was not read"))?;
+        .ok_or(Error::FolderNotRead)?;
     let mut tables = tables(env, &base, "HEAD", asked)?;
-    let mut w = Worktree::read(env, &base, &folder)?;
-    w.widen(env, &tables)?;
-    w.compare_inputs(env, &tables.languages)?;
+    let mut w = read_folder(&env.view(), &mut SqliteStoreFile::new(env), &base, &folder)?;
+    widen(&env.view(), &mut w, &tables)?;
+    let disk = DiskFolder::new(&env.repo, &env.options);
+    compare_inputs(&env.view(), &disk, &mut w, &tables.languages)?;
     // The files of each language not read are those of the commit the folder becomes.
     let unread = language_files(&env.repo, &folder, &env.options)?.unread;
     for (places, language) in tables.tables.iter_mut().zip(&tables.languages) {
@@ -309,7 +314,7 @@ impl UsersOf<'_> {
         let names_in = |_: &str| names.clone();
         let edited_here =
             |here: &str, path: &str| w.edited.contains(here) && self.inside_here(path);
-        edited.extend(w.writers(self.env, &names_in, &edited_here)?);
+        edited.extend(writers(&self.env.view(), w, &names_in, &edited_here)?);
         if let (Some(new), Some(old)) = (&own_here, &own_at_head)
             && new != old
         {
@@ -347,7 +352,12 @@ impl UsersOf<'_> {
         let not_a_user = |here: &str, path: &str| {
             !were.contains(here) && !renamed(here) && self.inside_here(path)
         };
-        edited.extend(w.writers(self.env, &|_| new.to_vec(), &not_a_user)?);
+        edited.extend(writers(
+            &self.env.view(),
+            w,
+            &|_| new.to_vec(),
+            &not_a_user,
+        )?);
         Ok(())
     }
 }

@@ -5,5 +5,7 @@ pub(crate) mod deps_file;
 pub(crate) mod indexers;
 pub(crate) mod notes;
 pub(crate) mod reading;
+pub(crate) mod store_file;
 pub(crate) mod typed_paths;
 pub(crate) mod typed_revisions;
+pub(crate) mod working_folder;

@@ -38,6 +38,12 @@ pub(crate) enum Error {
         failed: GatherError,
         budget_seconds: f64,
     },
+    /// The working folder is not held by the repository where a question asked of it
+    /// needs it.
+    FolderNotRead,
+    /// The bytes of the working folder's file at `path`, held at HEAD's reading, are not
+    /// among those the folder's reading kept.
+    FileNotRead { path: String },
     /// The dependency half of `language` at `revision` (as written) is needed and cannot
     /// be had for `why` (boxed: it is large); the command would go without it as
     /// `without` says.

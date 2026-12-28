@@ -11,6 +11,7 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::{CommitId, SemanticDiff};
 use sorcerer_leyline_store::SqliteStore;
 
+use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::Env;
 use crate::cli::deps_words::{half_json, head_json, unavailable_json};
 use crate::cli::failure::Failure;
@@ -21,6 +22,7 @@ use crate::domain::questions::worktree::Worktree;
 use crate::domain::reports::deps_half::HalfOf;
 use crate::ports::notes::Notes;
 use crate::usecases::deps_half::{StoredTable, language_places, languages_at};
+use crate::usecases::questions::folder::{compare_inputs, widen, worktree_of};
 
 /// The reason of a language's entry that has a file in the folder and none at HEAD.
 const NO_FILE_AT_HEAD: &str = "no file of the language at HEAD";
@@ -111,9 +113,10 @@ pub(crate) fn diff_at_folder(
             }
         }
     }
-    let mut w = Worktree::of(env, store, folder, diff)?;
-    w.widen(env, &tables)?;
-    w.compare_inputs(env, &tables.languages)?;
+    let mut w = worktree_of(&env.view(), store, folder, diff)?;
+    widen(&env.view(), &mut w, &tables)?;
+    let disk = DiskFolder::new(&env.repo, &env.options);
+    compare_inputs(&env.view(), &disk, &mut w, &tables.languages)?;
     let through = (!tables.tables.is_empty()).then(|| reached(&w, &tables, diff));
     Ok(AtFolder {
         languages,

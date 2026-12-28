@@ -23,7 +23,9 @@ use crate::ports::deps_file::DepsFile;
 use crate::ports::indexers::Indexers;
 use crate::ports::notes::{IndexerRun, Notes};
 use crate::ports::reading::{Reading, RepoView};
+use crate::ports::store_file::StoreFile;
 use crate::ports::typed_revisions::TypedRevisions;
+use crate::ports::working_folder::WorkingFolder;
 
 /// The notes a use case gives, each as its method's name and the data it names, in the
 /// order given: `tree_indexed 2` for a tree of two files, `no_file_matches src`.
@@ -358,5 +360,57 @@ impl TypedRevisions for HeardRevisions<'_> {
     fn commit_of(&self, typed: &str) -> Result<CommitId, crate::error::Error> {
         self.heard.hear(format!("commit_of {typed}"));
         Ok(self.repo.resolve(typed)?)
+    }
+}
+
+/// The store of a bench for a use case's test that opens it at its first need: the
+/// bench's own store, opened the first time it is asked for, which is said among the
+/// notes (`store_opened`).
+pub(crate) struct HeardStoreFile<'h> {
+    pub(crate) heard: &'h Heard,
+    pub(crate) env: &'h Env,
+    store: Option<SqliteStore>,
+}
+
+impl<'h> HeardStoreFile<'h> {
+    /// The store of `env`, not yet opened, that says its opening to `heard`.
+    pub(crate) fn new(heard: &'h Heard, env: &'h Env) -> HeardStoreFile<'h> {
+        HeardStoreFile {
+            heard,
+            env,
+            store: None,
+        }
+    }
+}
+
+impl StoreFile for HeardStoreFile<'_> {
+    type Store = SqliteStore;
+
+    fn open(&mut self) -> Result<&mut SqliteStore, crate::error::Error> {
+        if self.store.is_none() {
+            self.heard.hear("store_opened".to_string());
+            self.store = Some(self.env.open_store()?);
+        }
+        Ok(self.store.as_mut().unwrap())
+    }
+}
+
+/// A working folder for a use case's test that reads no disk: each ask of the inputs
+/// changed is said among the notes (`inputs_changed`, with the twelve first digits of the
+/// base), and answered with `changed`.
+pub(crate) struct HeardFolder<'h> {
+    pub(crate) heard: &'h Heard,
+    pub(crate) changed: Vec<String>,
+}
+
+impl WorkingFolder for HeardFolder<'_> {
+    fn inputs_changed(
+        &self,
+        base: &CommitId,
+        _shown: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<String>, crate::error::Error> {
+        self.heard
+            .hear(format!("inputs_changed {}", &base.0.to_hex()[..12]));
+        Ok(self.changed.clone())
     }
 }

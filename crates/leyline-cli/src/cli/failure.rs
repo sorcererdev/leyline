@@ -46,6 +46,8 @@ impl From<Error> for Failure {
                 failed,
                 budget_seconds,
             } => not_gathered(failed, budget_seconds),
+            Error::FolderNotRead => Failure::error(FOLDER_NOT_READ),
+            Error::FileNotRead { path } => Failure::error(file_not_read(&path)),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -71,6 +73,9 @@ const UNKNOWN_LANGUAGE: &str = "unknown language";
 
 /// A definition past the last one its file holds.
 const DEFINITION_OUT_OF_RANGE: &str = "definition is out of range";
+
+/// The working folder not held where a question asked of it needs it.
+const FOLDER_NOT_READ: &str = "the working folder was not read";
 
 /// Exit code 2 with the candidates, without `leyline: `: `no definition matches x`, or
 /// `x matches 2 definitions:` and then each address on a line of its own, indented by
@@ -102,6 +107,11 @@ fn path_outside(path: &str) -> String {
 /// A lineage with no event, by the definition's address.
 fn no_event_recorded(address: &str) -> String {
     format!("no event is recorded for {address}")
+}
+
+/// A file of the working folder whose bytes the folder's reading did not keep.
+fn file_not_read(path: &str) -> String {
+    format!("{path} was not read")
 }
 
 /// Why the definitions could not be gathered, after `leyline: `: the history's text, a
@@ -202,6 +212,20 @@ mod tests {
         };
         let expected = "leyline: no event is recorded for a.x:f\\u{1b}";
         assert_eq!(said(e), (expected.to_string(), 1));
+    }
+
+    /// `question/folder.rs` built these two before: `Failure::error` of its words, a
+    /// path made safe with them.
+    #[test]
+    fn a_folder_or_a_file_of_it_not_read_says_so_with_code_1() {
+        assert_eq!(
+            said(Error::FolderNotRead),
+            ("leyline: the working folder was not read".to_string(), 1)
+        );
+        let e = Error::FileNotRead {
+            path: "a\u{1b}.x".to_string(),
+        };
+        assert_eq!(said(e), ("leyline: a\\u{1b}.x was not read".to_string(), 1));
     }
 
     /// `deps::cannot_be_had` built this before: code 1, what and why, then what to do

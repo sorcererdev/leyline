@@ -3,9 +3,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sorcerer_leyline_deps::{DefId, Places, Settled, TextId, without_ordinals};
-use sorcerer_leyline_history::BlobId;
-use sorcerer_leyline_lang::{Definition, Language, address, container, own_name};
+use sorcerer_leyline_deps::domain::graph::DefId;
+use sorcerer_leyline_deps::domain::lists::without_ordinals;
+use sorcerer_leyline_deps::domain::places::{Places, Settled, TextId};
+use sorcerer_leyline_history::domain::def_at::DefAt;
+use sorcerer_leyline_history::domain::git::BlobId;
+use sorcerer_leyline_history::domain::semantic_diff::SemanticDiff;
+use sorcerer_leyline_lang::domain::address::address;
+use sorcerer_leyline_lang::domain::extract::Definition;
+use sorcerer_leyline_lang::domain::members::{container, own_name};
+use sorcerer_leyline_lang::domain::registry::{Language, by_name};
 
 use crate::cli::failure::Failure;
 use crate::domain::folder_keys::FolderKeys;
@@ -41,7 +48,7 @@ pub(crate) struct Worktree {
     pub(crate) order: Vec<String>,
     /// The definitions that count as edited, by address, ordinals kept: as read, those
     /// the diff gives as added, or changed in their body or identifiers, or in a file
-    /// held at HEAD's reading; [`Worktree::widen`] adds the rest of the rule.
+    /// held at HEAD's reading; the use case's `widen` adds the rest of the rule.
     pub(crate) edited: BTreeSet<String>,
     /// The definitions the diff gives as having only their references updated (moved or
     /// not): every name they write that differs from HEAD's is a rename.
@@ -52,6 +59,77 @@ pub(crate) struct Worktree {
 }
 
 impl Worktree {
+    /// The folder with `keys`, of the definitions `defs` (each of its files', as the
+    /// store gives them back, sorted by path and index), read with `diff`, the semantic
+    /// diff from its base. A definition in a file that does not differ continues the one
+    /// at its address; one of a language that is not registered is left out.
+    pub(crate) fn of(keys: FolderKeys, defs: Vec<DefAt>, diff: &SemanticDiff) -> Worktree {
+        let mut forth = BTreeMap::new();
+        let mut back = BTreeMap::new();
+        let mut guesses = BTreeMap::new();
+        for p in &diff.pairs {
+            forth.insert(p.from.clone(), Some(p.to.clone()));
+            back.insert(p.to.clone(), Some(p.from.clone()));
+            if let Some(g) = p.guess {
+                guesses.insert(p.to.clone(), g);
+            }
+        }
+        for removed in &diff.removed {
+            forth.insert(removed.clone(), None);
+        }
+        for added in &diff.added {
+            back.insert(added.clone(), None);
+        }
+        let mut files: BTreeMap<String, FolderFile> = BTreeMap::new();
+        let mut by_address = BTreeMap::new();
+        let mut order = Vec::new();
+        for d in defs {
+            let here = address(&d.path, &d.def.name);
+            let Some(language) = by_name(&d.language) else {
+                continue;
+            };
+            let file = files.entry(d.path.clone()).or_insert_with(|| FolderFile {
+                language,
+                blob: d.blob.clone(),
+                defs: Vec::new(),
+            });
+            by_address.insert(here.clone(), (d.path.clone(), file.defs.len()));
+            file.defs.push(d.def);
+            order.push(here);
+        }
+        let mut edited: BTreeSet<String> = diff.added.iter().cloned().collect();
+        edited.extend(diff.changed.iter().map(|c| c.address.clone()));
+        edited.extend(
+            by_address
+                .iter()
+                .filter(|(_, (path, _))| keys.held.contains(path))
+                .map(|(here, _)| here.clone()),
+        );
+        let renamed_only = diff
+            .references_updated
+            .iter()
+            .map(|u| u.address.clone())
+            .chain(
+                diff.moved
+                    .iter()
+                    .filter(|m| m.references_updated)
+                    .map(|m| m.to.clone()),
+            )
+            .collect();
+        Worktree {
+            inputs_changed: Vec::new(),
+            renamed_only,
+            keys,
+            forth,
+            back,
+            guesses,
+            files,
+            defs: by_address,
+            order,
+            edited,
+        }
+    }
+
     /// The folder's address of HEAD's definition at `address`; none when it is removed.
     pub(crate) fn here(&self, address: &str) -> Option<String> {
         match self.forth.get(address) {
