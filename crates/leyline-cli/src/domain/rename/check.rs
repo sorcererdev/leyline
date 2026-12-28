@@ -14,9 +14,9 @@ use sorcerer_leyline_history::{Error, Matching, Origin, Side, SideFile, match_co
 use sorcerer_leyline_lang::{Budget, ParsedFile, address, container, parse_file};
 use sorcerer_leyline_store::{EventKind, LineageId};
 
-use super::edits::{Edit, EditKind, Tree};
-use super::over_budget;
 use crate::cli::render::clean;
+use crate::rename::edits::{Edit, EditKind, Tree};
+use crate::rename::over_budget;
 
 /// How many places a failed check names.
 const NAMED: usize = 10;
@@ -25,7 +25,7 @@ const NAMED: usize = 10;
 /// `edits`, sorted by path then start and none overlapping, replaced by `new`. Every
 /// edit's range holds exactly `old` at HEAD: anything else is a fault of what found it,
 /// and stops the command before any byte is used.
-pub fn apply(
+pub(crate) fn apply(
     head: &BTreeMap<String, Vec<u8>>,
     edits: &[Edit],
     old: &str,
@@ -59,7 +59,7 @@ pub fn apply(
 
 /// Which check failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Check {
+pub(crate) enum Check {
     ReadBack,
     IndexedAgain,
     ResolvedAgain,
@@ -102,7 +102,7 @@ struct Mismatch {
 /// A failed check: which, why when it is no place, and the places with what was expected
 /// and what was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckFailure {
+pub(crate) struct CheckFailure {
     check: Check,
     reason: Option<String>,
     places: Vec<Mismatch>,
@@ -110,7 +110,7 @@ pub struct CheckFailure {
 
 impl CheckFailure {
     /// The failure of `check` for `reason`, at no place.
-    pub fn because(check: Check, reason: String) -> CheckFailure {
+    pub(crate) fn because(check: Check, reason: String) -> CheckFailure {
         CheckFailure {
             check,
             reason: Some(reason),
@@ -122,7 +122,7 @@ impl CheckFailure {
     /// [`NAMED`] places as `path:line`, by path then line, each with what was expected and
     /// what was found, then how many more there were. `line_of(path, byte)` is the line,
     /// from 1, of a byte of a file of the edited tree.
-    pub fn message(&self, line_of: &dyn Fn(&str, usize) -> u32) -> String {
+    pub(crate) fn message(&self, line_of: &dyn Fn(&str, usize) -> u32) -> String {
         let render = |pieces: &[Piece]| -> String {
             pieces
                 .iter()
@@ -251,7 +251,7 @@ fn same_local(what: &What) -> What {
 /// ignored file), each place where the index gives one of the definitions renamed. Such
 /// a place is told to the user as not updated, and on the edited tree the indexer no
 /// longer resolves it.
-pub struct Told {
+pub(crate) struct Told {
     /// The places.
     places: BTreeSet<Place>,
     /// The places of the own names of the definitions renamed: a name of the index gives
@@ -268,7 +268,7 @@ impl Told {
 }
 
 /// The places [`Told`] holds, for `members`, the definitions renamed.
-pub fn told(tree: &Tree, members: &[DefId]) -> Told {
+pub(crate) fn told(tree: &Tree, members: &[DefId]) -> Told {
     let read: BTreeSet<&str> = tree.deps.files.iter().map(|(p, _)| p.as_str()).collect();
     let own: BTreeSet<Place> = members
         .iter()
@@ -314,7 +314,7 @@ pub fn told(tree: &Tree, members: &[DefId]) -> Told {
 /// HEAD that gives a definition renamed is not compared: on the edited tree, as many
 /// names at that place as were so left out, beside HEAD's other names there, are not
 /// compared either. Every other name at such a place is.
-pub fn indexed_again(
+pub(crate) fn indexed_again(
     head: &TreePositions,
     edited: &Positions,
     edits: &[Edit],
@@ -621,7 +621,7 @@ impl Refers {
 /// written or hidden, its range carried through the edits, is a name of its pair at that
 /// range that refers to the same thing, and no name is added; the names turned away and
 /// those the index says are a module's symbol are the same, carried.
-pub fn resolved_again(
+pub(crate) fn resolved_again(
     head: &TreeDeps,
     edited: &Graph,
     edits: &[Edit],
@@ -794,18 +794,18 @@ fn module_symbols_compared(carry: &Carry, path: &str, b: &DefNames, a: &DefNames
 }
 
 /// What the read-back is given.
-pub struct ReadBack<'a> {
-    pub tree: &'a Tree<'a>,
+pub(crate) struct ReadBack<'a> {
+    pub(crate) tree: &'a Tree<'a>,
     /// The edited bytes of each file that holds an edit.
-    pub edited: &'a BTreeMap<String, Vec<u8>>,
+    pub(crate) edited: &'a BTreeMap<String, Vec<u8>>,
     /// Sorted by path then start.
-    pub edits: &'a [Edit],
+    pub(crate) edits: &'a [Edit],
     /// The definitions renamed: the target, or each member of its family.
-    pub renamed: &'a [DefId],
-    pub old: &'a str,
-    pub new: &'a str,
+    pub(crate) renamed: &'a [DefId],
+    pub(crate) old: &'a str,
+    pub(crate) new: &'a str,
     /// The file budget, in seconds.
-    pub seconds: f64,
+    pub(crate) seconds: f64,
 }
 
 /// What a definition of a file that holds an edit is to the read-back.
@@ -835,7 +835,7 @@ enum Role {
 /// that read as changed under the first exception: at HEAD they hold an identifier leaf
 /// spelled as the old name that is no edit, or one spelled as the new name. A file or a
 /// match over the file budget is the error.
-pub fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Error> {
+pub(crate) fn read_back(r: &ReadBack) -> Result<Result<Vec<String>, CheckFailure>, Error> {
     let mut by_path: BTreeMap<&str, Vec<&Edit>> = BTreeMap::new();
     for edit in r.edits {
         by_path.entry(&edit.path).or_default().push(edit);

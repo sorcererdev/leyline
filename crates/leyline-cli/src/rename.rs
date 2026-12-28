@@ -5,8 +5,7 @@
 //! all or none, once both checks pass. The one command that writes in the working
 //! folder; nothing goes into the lineage store.
 
-mod check;
-mod edits;
+pub(crate) mod edits;
 mod family;
 mod lists;
 mod report;
@@ -31,6 +30,7 @@ use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
+use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::notes::RunReason;
@@ -38,7 +38,6 @@ use crate::usecases::deps_half::{
     HalfAsked, StoredTable, cannot_be_had, language_half, language_positions, needed,
 };
 use crate::usecases::questions::tables::{TablesAsked, tables};
-use check::{Check, CheckFailure, ReadBack};
 use edits::{Edit, Refusal, Tree};
 use lists::Sources;
 use report::Report;
@@ -268,7 +267,7 @@ fn parsed<'s>(
 }
 
 /// The error of the file `path` read past the file budget of `seconds`.
-fn over_budget(path: &str, seconds: f64) -> Error {
+pub(crate) fn over_budget(path: &str, seconds: f64) -> Error {
     Error::OverBudget {
         path: path.to_string(),
         seconds,

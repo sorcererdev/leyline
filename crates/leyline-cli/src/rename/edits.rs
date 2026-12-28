@@ -414,7 +414,7 @@ impl<'a> Tree<'a> {
     }
 
     /// The identifier leaves of the file `file`, by start then end.
-    pub(super) fn leaves_in(&self, file: usize) -> &BTreeSet<(usize, usize)> {
+    pub(crate) fn leaves_in(&self, file: usize) -> &BTreeSet<(usize, usize)> {
         &self.leaves[file]
     }
 
@@ -424,7 +424,7 @@ impl<'a> Tree<'a> {
     }
 
     /// The file and the index in it of the definition `def` of the graph.
-    pub(super) fn at(&self, def: DefId) -> (usize, usize) {
+    pub(crate) fn at(&self, def: DefId) -> (usize, usize) {
         let d = &self.deps.graph.defs[def as usize];
         (d.file as usize, d.index as usize)
     }

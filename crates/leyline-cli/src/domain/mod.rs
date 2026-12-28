@@ -9,6 +9,7 @@ pub(crate) mod folder_keys;
 pub(crate) mod history_answer;
 pub(crate) mod paths;
 pub(crate) mod questions;
+pub(crate) mod rename;
 pub(crate) mod reports;
 pub(crate) mod revision;
 pub(crate) mod shown;
