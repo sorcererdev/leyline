@@ -1,11 +1,12 @@
 //! What a rename says (structural rename design, decision 8), as data: the family, the
 //! edits by definition and by file, the export-list entries edited, the three lists of
-//! what was not updated, the users that read as changed and whether the files were
-//! written. The command line makes its text and its JSON.
+//! what was not updated and the users that read as changed; and whether the files were
+//! written. The command line makes its text, its JSON and its status. The reasons of the
+//! lists' items are values of the JSON: they are the domain's
+//! (`domain/rename/lists.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
 use sorcerer_leyline_deps::domain::graph::DefId;
 use sorcerer_leyline_deps::domain::lists::without_ordinals;
 use sorcerer_leyline_lang::domain::address::address;
@@ -13,8 +14,22 @@ use sorcerer_leyline_lang::domain::address::address;
 use crate::domain::rename::edits::{Edit, EditKind, Tree};
 use crate::domain::rename::lists::Lists;
 
+/// A rename that passed its checks: what it says, and whether its files were written.
+pub(crate) struct Renamed {
+    pub(crate) report: Report,
+    pub(crate) written: Writing,
+}
+
+/// Whether a rename writes the files that hold an edit in the working folder.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Writing {
+    /// `--dry-run`: nothing is written.
+    DryRun,
+    /// The files are written, all or none, once both checks pass.
+    InTheFolder,
+}
+
 /// What a rename says, in this order.
-#[derive(Serialize)]
 pub(crate) struct Report {
     /// The target's address, without ordinals.
     pub(crate) target: String,
@@ -39,8 +54,9 @@ pub(crate) struct Report {
     /// The addresses, sorted, of the users that read as changed under the read-back's
     /// first exception.
     pub(crate) read_as_changed: Vec<String>,
-    /// Whether the files were written: never, in a dry run.
-    pub(crate) written: bool,
+    /// How many edits there are, in all: the places renamed. The text says it; the JSON
+    /// does not.
+    pub(crate) places: usize,
 }
 
 impl Report {
@@ -48,41 +64,30 @@ impl Report {
     pub(crate) fn a_list_is_not_empty(&self) -> bool {
         !(self.not_settled.is_empty() && self.mentions.is_empty() && self.files_not_read.is_empty())
     }
-
-    /// The same report, saying that the files were written.
-    pub(crate) fn written(self) -> Report {
-        Report {
-            written: true,
-            ..self
-        }
-    }
 }
 
 /// A definition that holds edits, and how many.
-#[derive(Serialize)]
 pub(crate) struct Held {
     pub(crate) address: String,
     pub(crate) places: u32,
 }
 
 /// A file that holds edits, and how many.
-#[derive(Serialize)]
 pub(crate) struct InFile {
     pub(crate) path: String,
     pub(crate) places: u32,
 }
 
 /// An export-list entry that is an edit: its file and its line, from 1.
-#[derive(Serialize)]
 pub(crate) struct ExportAt {
     pub(crate) path: String,
     pub(crate) line: u32,
 }
 
 /// What the rename of `edits` says, with `lists` and the users that `read_as_changed`,
-/// before anything is written. An edit belongs to the innermost definition that holds
+/// written or not. An edit belongs to the innermost definition that holds
 /// it; one at a module's top level that no definition holds, to the module.
-pub(crate) fn dry_run(
+pub(crate) fn report_of(
     tree: &Tree,
     target: String,
     new: &str,
@@ -142,27 +147,25 @@ pub(crate) fn dry_run(
         mentions: lists.mentions,
         files_not_read: lists.files_not_read,
         read_as_changed,
-        written: false,
+        places: edits.len(),
     }
 }
 
 /// A place that writes the old name and that was not updated; in uncommitted work, one
 /// that writes the old name or the new one.
-#[derive(Serialize, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct NotSettled {
     pub(crate) path: String,
     /// From 1; none for a file listed whole.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) line: Option<u32>,
     /// The address, without ordinals, of the definition that holds the place.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) definition: Option<String>,
     pub(crate) text: String,
     pub(crate) reason: String,
 }
 
 /// A line that holds the old name as a whole word that is no identifier.
-#[derive(Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Mention {
     pub(crate) path: String,
     /// From 1.
@@ -170,7 +173,7 @@ pub(crate) struct Mention {
 }
 
 /// A file that was not read, and why.
-#[derive(Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct NotRead {
     pub(crate) path: String,
     pub(crate) reason: String,

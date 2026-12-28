@@ -24,8 +24,8 @@ use crate::adapters::env::DependencyHalf;
 use crate::adapters::env::Env;
 use crate::adapters::system_clock::SystemClock;
 use crate::cli::failure::{Failure, checks_failed};
-use crate::cli::rename as report;
-use crate::cli::render::json;
+use crate::cli::format::Format;
+use crate::cli::rename::answer;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
 use crate::domain::rename::bytes::{head_bytes, over_budget, within_the_limit};
@@ -33,7 +33,7 @@ use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
 use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
 use crate::domain::rename::lists::Renaming;
 use crate::domain::rename::target::{no_stub_beside, read_by_the_indexer, sharing_the_address};
-use crate::domain::reports::rename::{self, Report};
+use crate::domain::reports::rename::{Renamed, Writing, report_of};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::clock::Clock;
@@ -62,11 +62,6 @@ fn had<T>(language: &'static Language, half: Result<T, Unavailable>) -> Result<T
         Err(why) => Err(cannot_be_had(language.name, HEAD, &why, Without::NoWay).into()),
     }
 }
-
-/// The status of a rename whose three lists of what was not updated are empty.
-const SETTLED: u8 = 0;
-/// The status of a rename with an item in one of the three lists.
-const LISTED: u8 = 3;
 
 /// `rename TARGET NEW`: the edits renaming `target` to `new`, written in the working
 /// folder unless `dry_run`, and the report, in JSON or in text, with its status: 0, or 3
@@ -155,7 +150,7 @@ pub fn run(
         on_disk: &on_disk,
         new,
     })?;
-    let mut answer = rename::dry_run(
+    let report = report_of(
         &tree,
         target_address,
         new,
@@ -164,13 +159,18 @@ pub fn run(
         lists,
         read_as_changed,
     );
-    if !dry_run {
+    let written = if dry_run {
+        Writing::DryRun
+    } else {
         on_disk
             .write_all(&head, &edited)
             .map_err(|failure| LeylineError::RenameNotWritten { failure })?;
-        answer = answer.written();
-    }
-    answer_and_status(&answer, json_out, edits.len())
+        Writing::InTheFolder
+    };
+    answer(
+        &Renamed { report, written },
+        Format::from_json_flag(json_out),
+    )
 }
 
 /// HEAD's tables, read as a question asked at HEAD reads them.
@@ -317,25 +317,6 @@ fn checked<C: Clock, N: Notes>(
     timing.notes.checks_timed(read_back, Some(indexed_again));
     second.map_err(failed)?;
     Ok(read_as_changed)
-}
-
-/// The report, in JSON or in text, and the status it gives the rename.
-fn answer_and_status(
-    answer: &Report,
-    json_out: bool,
-    edits: usize,
-) -> Result<(String, u8), Failure> {
-    let status = if answer.a_list_is_not_empty() {
-        LISTED
-    } else {
-        SETTLED
-    };
-    let out = if json_out {
-        json(answer)?
-    } else {
-        report::text(answer, edits)
-    };
-    Ok((out, status))
 }
 
 /// The second check: the indexer run once on HEAD's tree with `edited` laid over, shown
