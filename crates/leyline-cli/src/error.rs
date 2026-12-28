@@ -9,6 +9,7 @@ use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
 use sorcerer_leyline_store::error::StoreError;
 
+use crate::adapters::rename_write::WriteFailure;
 use crate::domain::deps_request::Without;
 use crate::domain::rename::edits::Refusal;
 
@@ -100,6 +101,9 @@ pub(crate) enum Error {
     NotInTheTable { address: String },
     /// A rename refused before anything is written, for the reason its data gives.
     RenameRefused { refusal: Refusal },
+    /// The write of a rename that did not happen, or did not happen whole, as `failure`
+    /// says.
+    RenameNotWritten { failure: WriteFailure },
     /// `city --watch` cannot listen on the loopback address at `port` (0: a free one),
     /// for `why`.
     CannotListen {

@@ -9,6 +9,7 @@ use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
 use sorcerer_leyline_history::error::Error as HistoryError;
 
 use crate::adapters::half_words::cannot_be_had_words;
+use crate::adapters::rename_write::WriteFailure;
 use crate::cli::render;
 use crate::domain::rename::check::{Check, CheckFailure, Piece, Spot};
 use crate::domain::rename::edits::Refusal;
@@ -88,6 +89,10 @@ impl Failure {
             }
             Error::NotInTheTable { address } => Failure::error(not_in_the_table(address)),
             Error::RenameRefused { refusal } => rename_refused(refusal),
+            Error::RenameNotWritten { failure } => Failure {
+                code: 1,
+                message: rename_not_written(failure),
+            },
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -321,6 +326,71 @@ fn not_gathered(failed: &GatherError, budget_seconds: f64) -> Failure {
             seconds: budget_seconds,
         }),
         failed @ GatherError::Differs { .. } => Failure::error(failed),
+    }
+}
+
+/// The words of a rename's write that did not happen, or did not happen whole: one line,
+/// `leyline: ` before it, each path and each error of the system made safe.
+fn rename_not_written(failure: &WriteFailure) -> String {
+    match failure {
+        WriteFailure::Changed { path } => format!(
+            "leyline: {} changed in the working folder after it was read; nothing written",
+            render::clean(path)
+        ),
+        WriteFailure::Link { path, link } if path == link => format!(
+            "leyline: {} is a symbolic link, and a rename never writes through a link; \
+             nothing written",
+            render::clean(path)
+        ),
+        WriteFailure::Link { path, link } => format!(
+            "leyline: {} is reached through {}, a symbolic link, and a rename never \
+             writes through a link; nothing written",
+            render::clean(path),
+            render::clean(link)
+        ),
+        WriteFailure::NotWritten { path, why } => format!(
+            "leyline: cannot write {}: {}; nothing written",
+            render::clean(path),
+            render::clean(why)
+        ),
+        WriteFailure::Moved {
+            path,
+            why,
+            put_back,
+            not_put_back,
+        } if put_back.is_empty() && not_put_back.is_empty() => format!(
+            "leyline: cannot move the new content of {} into place: {}; nothing \
+             written",
+            render::clean(path),
+            render::clean(why)
+        ),
+        WriteFailure::Moved {
+            path,
+            why,
+            not_put_back,
+            ..
+        } if not_put_back.is_empty() => format!(
+            "leyline: cannot move the new content of {} into place: {}; the files \
+             already written were put back, and nothing is changed",
+            render::clean(path),
+            render::clean(why)
+        ),
+        WriteFailure::Moved {
+            path,
+            why,
+            not_put_back,
+            ..
+        } => format!(
+            "leyline: cannot move the new content of {} into place: {}; these files \
+             hold the new content and could not be put back: {}",
+            render::clean(path),
+            render::clean(why),
+            not_put_back
+                .iter()
+                .map(|(p, why)| format!("{} ({})", render::clean(p), render::clean(why)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -1350,5 +1420,84 @@ mod tests {
         assert_eq!(lines[10], "  b.x:7  expected this, found that");
         assert_eq!(lines[11], "  and 2 more");
         assert_eq!(lines.len(), 12);
+    }
+
+    /// `WriteFailure::message` gave these before, and rename made each a failure of code 1:
+    /// a file changed since it was read; a link at the file or on the way to it; a file
+    /// that cannot be read again or whose new content cannot be written beside it; a move
+    /// into place that failed first, after files were moved and put back, and with files
+    /// that could not be put back. Paths and the system's words made safe.
+    #[test]
+    fn each_write_of_a_rename_that_did_not_happen_says_why_with_code_1() {
+        let moved = |put_back: &[&str], not_put_back: &[(&str, &str)]| WriteFailure::Moved {
+            path: "b.py".to_string(),
+            why: "denied".to_string(),
+            put_back: put_back.iter().map(|p| p.to_string()).collect(),
+            not_put_back: not_put_back
+                .iter()
+                .map(|(p, why)| (p.to_string(), why.to_string()))
+                .collect(),
+        };
+        let link = |path: &str, link: &str| WriteFailure::Link {
+            path: path.to_string(),
+            link: link.to_string(),
+        };
+        let cases = [
+            (
+                WriteFailure::Changed {
+                    path: "b.py".to_string(),
+                },
+                "leyline: b.py changed in the working folder after it was read; nothing written",
+            ),
+            (
+                link("b.py", "b.py"),
+                "leyline: b.py is a symbolic link, and a rename never writes through a link; \
+                 nothing written",
+            ),
+            (
+                link("pkg/c.py", "pkg"),
+                "leyline: pkg/c.py is reached through pkg, a symbolic link, and a rename never \
+                 writes through a link; nothing written",
+            ),
+            (
+                WriteFailure::NotWritten {
+                    path: "locked/b.py".to_string(),
+                    why: "Permission denied (os error 13)".to_string(),
+                },
+                "leyline: cannot write locked/b.py: Permission denied (os error 13); nothing \
+                 written",
+            ),
+            (
+                moved(&[], &[]),
+                "leyline: cannot move the new content of b.py into place: denied; nothing \
+                 written",
+            ),
+            (
+                moved(&["a.py"], &[]),
+                "leyline: cannot move the new content of b.py into place: denied; the files \
+                 already written were put back, and nothing is changed",
+            ),
+            (
+                moved(&[], &[("a.py", "gone")]),
+                "leyline: cannot move the new content of b.py into place: denied; these files \
+                 hold the new content and could not be put back: a.py (gone)",
+            ),
+            (
+                moved(&["a.py"], &[("c.py", "gone"), ("d.py", "lost")]),
+                "leyline: cannot move the new content of b.py into place: denied; these files \
+                 hold the new content and could not be put back: c.py (gone), d.py (lost)",
+            ),
+            (
+                WriteFailure::NotWritten {
+                    path: "a\u{1b}.py".to_string(),
+                    why: "no\nway".to_string(),
+                },
+                "leyline: cannot write a\\u{1b}.py: no\\nway; nothing written",
+            ),
+        ];
+        for (failure, words) in cases {
+            let e = Error::RenameNotWritten { failure };
+            assert_eq!(said(e), (words.to_string(), 1));
+        }
     }
 }

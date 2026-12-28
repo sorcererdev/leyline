@@ -11,8 +11,6 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::cli::render::clean;
-
 /// What a temporary file's name holds after its file's name: a word no file of a
 /// repository is expected to carry, that no common ignore pattern matches, so that
 /// `git status` shows a temporary file if one were ever left.
@@ -42,72 +40,6 @@ pub(crate) enum WriteFailure {
         put_back: Vec<String>,
         not_put_back: Vec<(String, String)>,
     },
-}
-
-impl WriteFailure {
-    /// The failure's message, one line, prefixed `leyline: `.
-    pub(crate) fn message(&self) -> String {
-        match self {
-            WriteFailure::Changed { path } => format!(
-                "leyline: {} changed in the working folder after it was read; nothing written",
-                clean(path)
-            ),
-            WriteFailure::Link { path, link } if path == link => format!(
-                "leyline: {} is a symbolic link, and a rename never writes through a link; \
-                 nothing written",
-                clean(path)
-            ),
-            WriteFailure::Link { path, link } => format!(
-                "leyline: {} is reached through {}, a symbolic link, and a rename never \
-                 writes through a link; nothing written",
-                clean(path),
-                clean(link)
-            ),
-            WriteFailure::NotWritten { path, why } => format!(
-                "leyline: cannot write {}: {}; nothing written",
-                clean(path),
-                clean(why)
-            ),
-            WriteFailure::Moved {
-                path,
-                why,
-                put_back,
-                not_put_back,
-            } if put_back.is_empty() && not_put_back.is_empty() => format!(
-                "leyline: cannot move the new content of {} into place: {}; nothing \
-                 written",
-                clean(path),
-                clean(why)
-            ),
-            WriteFailure::Moved {
-                path,
-                why,
-                not_put_back,
-                ..
-            } if not_put_back.is_empty() => format!(
-                "leyline: cannot move the new content of {} into place: {}; the files \
-                 already written were put back, and nothing is changed",
-                clean(path),
-                clean(why)
-            ),
-            WriteFailure::Moved {
-                path,
-                why,
-                not_put_back,
-                ..
-            } => format!(
-                "leyline: cannot move the new content of {} into place: {}; these files \
-                 hold the new content and could not be put back: {}",
-                clean(path),
-                clean(why),
-                not_put_back
-                    .iter()
-                    .map(|(p, why)| format!("{} ({})", clean(p), clean(why)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        }
-    }
 }
 
 /// Writes each file of `contents` under `root`, all or none. `expected` holds the bytes
@@ -422,10 +354,6 @@ mod tests {
                 path: "b.py".to_string()
             }
         );
-        assert_eq!(
-            failure.message(),
-            "leyline: b.py changed in the working folder after it was read; nothing written"
-        );
         // Nothing written, and no temporary file.
         assert_eq!(
             listing(root.path()),
@@ -445,46 +373,22 @@ mod tests {
         fs::write(root.path().join("b.py/inside"), "x\n").unwrap();
         let failure = prepared.place(&expected).unwrap_err();
         let WriteFailure::Moved {
-            path, not_put_back, ..
+            path,
+            put_back,
+            not_put_back,
+            ..
         } = &failure
         else {
             panic!("{failure:?}");
         };
         assert_eq!(path, "b.py");
+        // Its words say the files already written were put back; the words are the command line's.
+        assert_eq!(put_back, &["a.py"]);
         assert_eq!(not_put_back, &Vec::new());
-        assert!(
-            failure
-                .message()
-                .starts_with("leyline: cannot move the new content of b.py into place: "),
-            "{}",
-            failure.message()
-        );
-        assert!(
-            failure
-                .message()
-                .ends_with("; the files already written were put back, and nothing is changed"),
-            "{}",
-            failure.message()
-        );
         // The first file put back, the third never moved, and no temporary file.
         assert_eq!(
             listing(root.path()),
             owned(&[("a.py", "f\n"), ("b.py/inside", "x\n"), ("c.py", "f\n")])
-        );
-    }
-
-    #[test]
-    fn a_failure_that_could_not_put_back_names_each_file() {
-        let failure = WriteFailure::Moved {
-            path: "b.py".to_string(),
-            why: "denied".to_string(),
-            put_back: Vec::new(),
-            not_put_back: vec![("a.py".to_string(), "gone".to_string())],
-        };
-        assert_eq!(
-            failure.message(),
-            "leyline: cannot move the new content of b.py into place: denied; these files \
-             hold the new content and could not be put back: a.py (gone)"
         );
     }
 
@@ -510,11 +414,12 @@ mod tests {
         );
         let expected = map(&[("a.py", "f\n"), ("pkg/c.py", "f\n")]);
         let contents = map(&[("a.py", "g\n"), ("pkg/c.py", "g\n")]);
-        let failure = write_all(root.path(), &expected, &contents).unwrap_err();
         assert_eq!(
-            failure.message(),
-            "leyline: pkg/c.py is reached through pkg, a symbolic link, and a rename never \
-             writes through a link; nothing written"
+            write_all(root.path(), &expected, &contents),
+            Err(WriteFailure::Link {
+                path: "pkg/c.py".to_string(),
+                link: "pkg".to_string()
+            })
         );
         assert_eq!(listing(root.path()), owned(&[("a.py", "f\n")]));
         assert_eq!(
@@ -630,12 +535,20 @@ mod tests {
         fs::remove_file(root.path().join("a.py")).unwrap();
         fs::create_dir(root.path().join("a.py")).unwrap();
         fs::write(root.path().join("a.py/inside"), "x\n").unwrap();
-        let message = prepared.place(&expected).unwrap_err().message();
-        assert!(
-            message.starts_with("leyline: cannot move the new content of a.py into place: "),
-            "{message}"
-        );
-        assert!(message.ends_with("; nothing written"), "{message}");
+        let failure = prepared.place(&expected).unwrap_err();
+        let WriteFailure::Moved {
+            path,
+            put_back,
+            not_put_back,
+            ..
+        } = &failure
+        else {
+            panic!("{failure:?}");
+        };
+        assert_eq!(path, "a.py");
+        // Its words say nothing was written; the words are the command line's.
+        assert_eq!(put_back, &Vec::<String>::new());
+        assert_eq!(not_put_back, &Vec::new());
         assert_eq!(
             listing(root.path()),
             owned(&[("a.py/inside", "x\n"), ("b.py", "f()\n")])
@@ -662,14 +575,8 @@ mod tests {
         let Err(WriteFailure::NotWritten { path, .. }) = &failure else {
             panic!("{failure:?}");
         };
+        // Its words say nothing was written; the words are the command line's.
         assert_eq!(path, "locked/b.py");
-        assert!(
-            failure
-                .unwrap_err()
-                .message()
-                .ends_with("; nothing written"),
-            "the message says nothing written"
-        );
         assert_eq!(
             listing(root.path()),
             owned(&[("a.py", "f\n"), ("locked/b.py", "f\n"), ("z.py", "f\n")])
@@ -742,11 +649,6 @@ mod tests {
                 .map(|(p, _)| p.as_str())
                 .collect::<Vec<_>>(),
             ["a.py"]
-        );
-        let message = failure.message();
-        assert!(
-            message.contains("could not be put back: a.py ("),
-            "{message}"
         );
         assert_eq!(fs::read_to_string(root.path().join("a.py")).unwrap(), "g\n");
         assert!(!root.path().join("b.py.staged").exists());

@@ -157,10 +157,8 @@ pub fn run(
         read_as_changed,
     );
     if !dry_run {
-        write::write_all(&root, &head, &edited).map_err(|failure| Failure {
-            code: 1,
-            message: failure.message(),
-        })?;
+        write::write_all(&root, &head, &edited)
+            .map_err(|failure| LeylineError::RenameNotWritten { failure })?;
         answer = answer.written();
     }
     answer_and_status(&answer, json_out, edits.len())
