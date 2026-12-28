@@ -9,9 +9,9 @@ use serde::Serialize;
 use sorcerer_leyline_deps::{DefId, without_ordinals};
 use sorcerer_leyline_lang::address;
 
-use super::lists::{Lists, Mention, NotRead, NotSettled};
 use crate::cli::render::clean;
 use crate::domain::rename::edits::{Edit, EditKind, Tree};
+use crate::domain::rename::lists::{Lists, Mention, NotRead, NotSettled};
 
 /// What a rename says, in this order.
 #[derive(Serialize)]
