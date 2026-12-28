@@ -12,11 +12,11 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::{CommitId, Error, Folder, MAX_FILE_BYTES};
 use sorcerer_leyline_lang::{Budget, ParsedFile, address, for_path, own_name, parse_file};
 
-use super::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
 use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::clean;
 use crate::domain::questions::worktree::{whole_word, whole_words};
+use crate::domain::rename::edits::{Edit, EditKind, Left, Tree, Unedited, leaves_of};
 
 /// The reason of an occurrence of the target in the index that is not an edit.
 const ANOTHER_TEXT: &str = "the index gives the target here, under another text";

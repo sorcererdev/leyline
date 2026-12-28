@@ -15,7 +15,7 @@ use sorcerer_leyline_lang::{Budget, ParsedFile, address, container, parse_file};
 use sorcerer_leyline_store::{EventKind, LineageId};
 
 use crate::cli::render::clean;
-use crate::rename::edits::{Edit, EditKind, Tree};
+use crate::domain::rename::edits::{Edit, EditKind, Tree};
 use crate::rename::over_budget;
 
 /// How many places a failed check names.

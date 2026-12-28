@@ -8,7 +8,7 @@ use std::ops::Range;
 use sorcerer_leyline_deps::{DefId, Place, Use, What, without_ordinals};
 use sorcerer_leyline_lang::{OverBudget, ParsedFile, address, container};
 
-use super::edits::{Refusal, Tree};
+use crate::domain::rename::edits::{Refusal, Tree};
 
 /// `place`'s path and, when the engine reads its file, its line, from 1.
 fn line_of(tree: &Tree, place: &Place) -> (String, Option<u32>) {

@@ -5,8 +5,7 @@
 //! all or none, once both checks pass. The one command that writes in the working
 //! folder; nothing goes into the lineage store.
 
-pub(crate) mod edits;
-mod family;
+pub(crate) mod family;
 mod lists;
 mod report;
 mod write;
@@ -31,6 +30,7 @@ use crate::cli::render::{clean, json};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::questions::tables::{Tables, find_with, no_indexer_failure};
 use crate::domain::rename::check::{self, Check, CheckFailure, ReadBack};
+use crate::domain::rename::edits::{self, Edit, Refusal, Tree};
 use crate::domain::target::not_one;
 use crate::error::Error as LeylineError;
 use crate::ports::notes::RunReason;
@@ -38,7 +38,6 @@ use crate::usecases::deps_half::{
     HalfAsked, StoredTable, cannot_be_had, language_half, language_positions, needed,
 };
 use crate::usecases::questions::tables::{TablesAsked, tables};
-use edits::{Edit, Refusal, Tree};
 use lists::Sources;
 use report::Report;
 
@@ -48,7 +47,7 @@ const HEAD: &str = "HEAD";
 const INDEXER_BUDGET: u64 = 600;
 
 /// The failure of a refused rename: status 1 and the refusal's message.
-fn refused(refusal: Refusal) -> Failure {
+pub(crate) fn refused(refusal: Refusal) -> Failure {
     Failure {
         code: 1,
         message: refusal.message(),

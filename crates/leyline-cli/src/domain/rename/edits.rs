@@ -14,8 +14,8 @@ use sorcerer_leyline_lang::{
     own_name,
 };
 
-use super::family::{self, Base};
 use crate::cli::render::clean;
+use crate::rename::family::{self, Base};
 
 /// The most places a refusal names, each on a line of its own.
 const NAMED: usize = 10;
@@ -25,17 +25,17 @@ type InFile = (usize, Range<usize>);
 
 /// One place to rewrite: `range` of `path` at HEAD, whose bytes are the old name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Edit {
-    pub path: String,
-    pub range: Range<usize>,
-    pub kind: EditKind,
+pub(crate) struct Edit {
+    pub(crate) path: String,
+    pub(crate) range: Range<usize>,
+    pub(crate) kind: EditKind,
 }
 
 /// What an edit is: a definition's own name; a use, or an occurrence the index calls a
 /// definition that is none of the engine's; a name an import statement imports; the
 /// alias of an import clause spelled as the old name; an entry of an export list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum EditKind {
+pub(crate) enum EditKind {
     OwnName,
     Use,
     Import,
@@ -45,7 +45,7 @@ pub enum EditKind {
 
 /// Why a rename is refused. Each carries what its message names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Refusal {
+pub(crate) enum Refusal {
     /// The target is a module.
     Module { address: String },
     /// The target is of a kind a rename does not take.
@@ -115,7 +115,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// The message of the refusal, `leyline: ` first.
-    pub fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         let text = match self {
             Refusal::Module { address } => format!(
                 "{} is a module; rename renames a function, a class, a constant or a method",
@@ -334,16 +334,16 @@ fn listed(paths: &[String]) -> String {
 }
 
 /// HEAD's files of one language, as the edits read them.
-pub struct Tree<'a> {
-    pub language: &'static Language,
-    pub config: &'a DepsConfig,
+pub(crate) struct Tree<'a> {
+    pub(crate) language: &'static Language,
+    pub(crate) config: &'a DepsConfig,
     /// The language's dependency half at HEAD: the files the engine reads, by path, and
     /// the graph.
-    pub deps: &'a TreeDeps,
+    pub(crate) deps: &'a TreeDeps,
     /// Index for index with `deps.files`.
-    pub parsed: &'a [ParsedFile<'a>],
+    pub(crate) parsed: &'a [ParsedFile<'a>],
     /// What the index says by position.
-    pub positions: &'a Positions,
+    pub(crate) positions: &'a Positions,
     /// Each file's import statements, index for index with `deps.files`.
     imports: Vec<Vec<ImportStatement>>,
     /// Each file's export-list entries, by start; none when the language gives no
@@ -354,14 +354,14 @@ pub struct Tree<'a> {
     leaves: Vec<BTreeSet<(usize, usize)>>,
     /// Each file's bases of classes, by start; none when the language gives no query of
     /// them.
-    pub(super) bases: Vec<Vec<Base>>,
+    pub(crate) bases: Vec<Vec<Base>>,
 }
 
 impl<'a> Tree<'a> {
     /// The tree, with each file's import statements, export-list entries, identifier
     /// leaves and bases of classes found. The path of a file that takes longer than its
     /// budget to search fails it.
-    pub fn new(
+    pub(crate) fn new(
         language: &'static Language,
         config: &'a DepsConfig,
         deps: &'a TreeDeps,
@@ -419,7 +419,7 @@ impl<'a> Tree<'a> {
     }
 
     /// Whether `start..end` of the file `file` is one of its identifier leaves.
-    pub(super) fn is_leaf(&self, file: usize, start: usize, end: usize) -> bool {
+    pub(crate) fn is_leaf(&self, file: usize, start: usize, end: usize) -> bool {
         self.leaves[file].contains(&(start, end))
     }
 
@@ -464,7 +464,7 @@ impl<'a> Tree<'a> {
 
     /// Whether the definition at `index` of the file `file` is of a container kind, by
     /// the language's data: a class.
-    pub(super) fn is_container(&self, file: usize, index: usize) -> bool {
+    pub(crate) fn is_container(&self, file: usize, index: usize) -> bool {
         index > 0
             && self
                 .language
@@ -476,7 +476,7 @@ impl<'a> Tree<'a> {
     /// Whether the definition at `index` of the file `file` is a method, by the kinds the
     /// language's data gives a rename: of the kind of one, or of the kind of a function
     /// with a container of a container kind.
-    pub(super) fn is_method(&self, file: usize, index: usize) -> bool {
+    pub(crate) fn is_method(&self, file: usize, index: usize) -> bool {
         let defs = self.defs(file);
         let kind = Some(&defs[index].kind);
         let kinds = &self.config.rename;
@@ -488,7 +488,7 @@ impl<'a> Tree<'a> {
 
 /// The identifier leaves of `file`, by start then end: the names of every definition's
 /// nodes, import statements included, and every own name.
-pub(super) fn leaves_of(file: &ParsedFile) -> Result<BTreeSet<(usize, usize)>, OverBudget> {
+pub(crate) fn leaves_of(file: &ParsedFile) -> Result<BTreeSet<(usize, usize)>, OverBudget> {
     let mut found = BTreeSet::new();
     for index in 0..file.defs().defs.len() {
         let names = file.names(index, &[])?;
@@ -521,30 +521,30 @@ fn is_identifier(name: &str) -> bool {
 
 /// What renaming a target does: the family renamed with it, empty when it is no method;
 /// the old name; and the edits.
-pub struct Renamed {
+pub(crate) struct Renamed {
     /// The target's own name, without its ordinal.
-    pub old: String,
+    pub(crate) old: String,
     /// Sorted by address, then by id.
-    pub family: Vec<DefId>,
+    pub(crate) family: Vec<DefId>,
     /// Sorted by path then start, none overlapping.
-    pub edits: Vec<Edit>,
+    pub(crate) edits: Vec<Edit>,
     /// The places of the index's occurrences of the target, or of a member of its
     /// family, that are not edits and are listed, and those found that are no whole
     /// name; by path then range, each once.
-    pub unedited: Vec<Unedited>,
+    pub(crate) unedited: Vec<Unedited>,
 }
 
 /// A place the index gives the target, or a member of its family, that is no edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unedited {
-    pub path: String,
-    pub range: Range<usize>,
-    pub left: Left,
+pub(crate) struct Unedited {
+    pub(crate) path: String,
+    pub(crate) range: Range<usize>,
+    pub(crate) left: Left,
 }
 
 /// Why such a place is no edit, as the lists give it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Left {
+pub(crate) enum Left {
     /// Its bytes are not the old name, or it is no whole name.
     AnotherText,
     /// Its bytes are the old name, and the graph settles it on other definitions.
@@ -569,7 +569,7 @@ fn left_as(is_old: bool, graph: Option<&Use>, members: &BTreeSet<DefId>) -> Opti
 /// does; or why the rename is refused. The refusals of the target and of the names come
 /// first, then the family, then the edits are found, of the target or of each member of
 /// its family, then the clashes are looked for among them.
-pub fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Renamed, Refusal> {
+pub(crate) fn edits(tree: &Tree, target: &[DefId], new: &str) -> Result<Renamed, Refusal> {
     let first = *target.first().expect("a target has a definition");
     let address = without_ordinals(&tree.deps.graph.defs[first as usize].address);
     for &d in target {
