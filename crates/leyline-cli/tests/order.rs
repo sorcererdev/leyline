@@ -789,3 +789,75 @@ fn index_deps_retry_runs_the_indexer_again_after_a_failure() {
     );
     assert_eq!(h.fake_runs(), 2);
 }
+
+/// A store file that is not a database ends `show` and `index` before any line, with
+/// `--deps` or without, and is left as it was: no dependency file is made.
+#[test]
+fn show_and_index_with_a_store_that_is_not_a_database_fail_before_any_line() {
+    let r = repo();
+    for args in [
+        &["show", "f"][..],
+        &["show", "f", "--deps"][..],
+        &["index"][..],
+        &["index", "--deps"][..],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("s.db");
+        std::fs::write(&store, "garbage\n").unwrap();
+        let out = run_not_installed(&store, &r, args, 1, &[]);
+        assert_eq!(
+            out.stderr, "leyline: store database error: file is not a database\n",
+            "{args:?}"
+        );
+        assert_eq!(out.stdout, "", "{args:?}");
+        assert_eq!(beside(dir.path()), ["s.db"], "{args:?}");
+        assert_eq!(std::fs::read(&store).unwrap(), b"garbage\n", "{args:?}");
+    }
+}
+
+/// A file over its budget ends `show` (with `--deps` or without) and `index` after the
+/// store is made and before any line: neither what was indexed nor the history is said.
+#[test]
+fn show_and_index_with_a_file_over_its_budget_fail_after_the_store_is_made_before_any_line() {
+    let r = repo();
+    for args in [
+        &["--file-budget", "0.000000001", "show", "f"][..],
+        &["--file-budget", "0.000000001", "show", "f", "--deps"][..],
+        &["--file-budget", "0.000000001", "index"][..],
+        &["--file-budget", "0.000000001", "index", "--deps"][..],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(
+            &got,
+            "leyline: a.py took longer than 0.000000001 s to analyse; add it to \
+             .leyline/ignore, or raise --file-budget\n",
+            &["s.db"],
+        );
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// An ignore file that cannot be read ends `show` and `index` before any line and before
+/// the store is made, with `--deps` or without.
+#[test]
+fn show_and_index_with_an_unreadable_ignore_file_fail_before_any_line_and_the_store() {
+    let r = repo();
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    for args in [
+        &["--ignore-file", file, "show", "f"][..],
+        &["--ignore-file", file, "show", "f", "--deps"][..],
+        &["--ignore-file", file, "index"][..],
+        &["--ignore-file", file, "index", "--deps"][..],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(
+            &got,
+            &format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n"),
+            &[],
+        );
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
