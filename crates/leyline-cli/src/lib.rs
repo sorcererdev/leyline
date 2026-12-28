@@ -9,7 +9,6 @@ pub mod ports;
 pub mod usecases;
 
 // The commands not yet sorted into the layers.
-mod answer;
 mod city;
 mod diff;
 mod doctor;

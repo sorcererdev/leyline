@@ -14,8 +14,8 @@ use sorcerer_leyline_store::SqliteStore;
 
 use super::{Found, Tables, Target, distinct, no_indexer, no_indexer_failure};
 use crate::adapters::env::Env;
-use crate::answer::Answer;
 use crate::cli::failure::Failure;
+use crate::domain::answer::Answer;
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::target::{by_address_or_name, not_one};
 use crate::usecases::index_history::index_revs;

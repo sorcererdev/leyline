@@ -9,5 +9,6 @@ pub(crate) mod index;
 pub(crate) mod render;
 pub(crate) mod run;
 pub(crate) mod show;
+pub(crate) mod status_line;
 
 pub use run::main;

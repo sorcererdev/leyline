@@ -1,5 +1,6 @@
 //! The data of the command line's answers and the rules over it.
 
+pub(crate) mod answer;
 pub(crate) mod clean;
 pub(crate) mod deps_request;
 pub(crate) mod file_not_covered;

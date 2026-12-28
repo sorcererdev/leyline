@@ -13,9 +13,10 @@ use sorcerer_leyline_store::{Event, EventKind, LineageId, Oid, SqliteStore};
 
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
-use crate::answer::{Answer, Elsewhere, Item, NOT_COVERED, Remainder, lines, status_line};
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
+use crate::cli::status_line::{lines, status_line};
+use crate::domain::answer::{Answer, Elsewhere, Item, NOT_COVERED, Remainder};
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::paths::within;
 use crate::lineage::{

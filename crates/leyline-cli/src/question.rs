@@ -17,12 +17,13 @@ use sorcerer_leyline_lang::{address, by_name, for_path};
 
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
-use crate::answer::{
-    Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED, lines, text,
-};
 use crate::cli::deps_words::files_not_covered;
 use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
+use crate::cli::status_line::{lines, text};
+use crate::domain::answer::{
+    Answer, Counts, Elsewhere, Item, NOT_COVERED, Remainder, TARGET_NOT_COVERED,
+};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::folder_keys::WORKTREE;
 use crate::domain::paths::within;

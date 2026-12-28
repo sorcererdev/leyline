@@ -1,183 +1,15 @@
-//! The answer every question command writes (design 6.3): one JSON shape, and in text
-//! the answer, what was not settled when asked, and a last line that says whether the
-//! answer is complete.
-
-use std::collections::{BTreeMap, BTreeSet};
-
-use serde::Serialize;
-use serde::ser::{SerializeMap, Serializer};
+//! The text of the answer every question command writes (design 6.3): the answer, what
+//! was not settled when asked, and a last line that says whether the answer is complete.
 
 use crate::cli::render::clean;
-use crate::domain::file_not_covered::FileNotCovered;
-use crate::domain::folder_keys::FolderKeys;
-
-/// What no answer covers, as every answer says it.
-pub const NOT_COVERED: [&str; 2] = [
-    "names not written (getattr, a value bound to another name by assignment)",
-    "calls that reach an override at run time",
-];
-
-/// The note of an answer whose target is in a file the indexer was not shown; also the
-/// last part of its status line.
-pub const TARGET_NOT_COVERED: &str = "the target's file is not covered by the dependency half";
+use crate::domain::answer::{Answer, TARGET_NOT_COVERED};
 
 /// The last part of the status line of an answer that depends on how far back a
 /// shallow history goes.
-pub const SHALLOW: &str = "the history is shallow";
-
-/// How many places and directories an answer lists unless `--all` is given.
-pub const LIMIT: usize = 50;
-
-/// The answer of a question. `answer` is what the question asks for: a list of
-/// addresses, or an object. `I` is what the remainder lists: a place not settled, or for
-/// `changes` and `origin` a step that rests on a guess.
-#[derive(Serialize)]
-pub struct Answer<T, I = Item> {
-    pub question: &'static str,
-    pub target: String,
-    /// The full commit id.
-    pub at: String,
-    pub answer: T,
-    pub complete: bool,
-    pub remainder: Remainder<I>,
-    pub elsewhere: Elsewhere,
-    pub implied: Vec<String>,
-    /// The path from the root the answer is cut to, when one was given.
-    pub within: Option<String>,
-    pub files_not_read: u32,
-    pub files_not_covered: Vec<FileNotCovered>,
-    pub not_covered: [&'static str; 2],
-    pub notes: Vec<String>,
-    /// A definition of the target is in a file the indexer was not shown: the status
-    /// line says so. Set together with the note [`TARGET_NOT_COVERED`].
-    #[serde(skip)]
-    pub target_not_covered: bool,
-    /// The history is shallow and the answer depends on how far back it goes: the
-    /// status line says so.
-    #[serde(skip)]
-    pub shallow: bool,
-    /// Only in an answer about the working folder: after every other key. An answer
-    /// with a file held or not read is not complete.
-    #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<FolderKeys>,
-    /// Only in the answer of a dependency question about the working folder, after
-    /// `broken`: the definitions edited since HEAD that the answer, from HEAD's half,
-    /// cannot speak for, sorted. An answer with any is not complete.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub edited: Option<Vec<String>>,
-    /// Only in the answer of a dependency question about the working folder, after
-    /// `edited`: the paths of the files the indexer would be shown that no language
-    /// claims and that differ from HEAD's (changed, new or gone), sorted. An answer with
-    /// any is not complete.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inputs_changed: Option<Vec<String>>,
-}
-
-/// The places the engine did not settle, or the steps it guessed.
-#[derive(Serialize)]
-pub struct Remainder<I = Item> {
-    /// All of them, however many are listed.
-    pub count: u32,
-    /// How many files the places listed are in.
-    pub files: u32,
-    /// How many places listed each directory holds, by the directory that holds the
-    /// file (`.` at the root): largest first, then by name.
-    pub by_directory: Counts,
-    pub items: Vec<I>,
-    /// How many places there were to list, before the limit.
-    #[serde(skip)]
-    pub listed: usize,
-}
-
-/// One place not settled.
-#[derive(Serialize)]
-pub struct Item {
-    /// The address of the definition the place is in.
-    #[serde(rename = "in")]
-    pub in_def: String,
-    pub line: u32,
-    /// The name as written.
-    pub text: String,
-    pub why: &'static str,
-}
-
-impl Remainder {
-    /// `count` places not settled, of which `places` are listed, each with the path of
-    /// its file; at most [`LIMIT`] of them and of the directories unless `all`.
-    pub fn new(count: u32, places: Vec<(Item, &str)>, all: bool) -> Remainder {
-        let files: BTreeSet<&str> = places.iter().map(|(_, path)| *path).collect();
-        let mut by_directory: BTreeMap<&str, u32> = BTreeMap::new();
-        for (_, path) in &places {
-            let directory = path.rsplit_once('/').map_or(".", |(d, _)| d);
-            *by_directory.entry(directory).or_default() += 1;
-        }
-        let mut by_directory: Vec<(String, u32)> = by_directory
-            .into_iter()
-            .map(|(d, n)| (d.to_string(), n))
-            .collect();
-        // Stable: equal counts stay in name order.
-        by_directory.sort_by(|(_, a), (_, b)| b.cmp(a));
-        let listed = places.len();
-        let mut items: Vec<Item> = places.into_iter().map(|(item, _)| item).collect();
-        if !all {
-            items.truncate(LIMIT);
-            by_directory.truncate(LIMIT);
-        }
-        Remainder {
-            count,
-            files: files.len() as u32,
-            by_directory: Counts(by_directory),
-            items,
-            listed,
-        }
-    }
-}
-
-impl<I> Remainder<I> {
-    /// Every one of `items`, in no file: the remainder of a history question.
-    pub fn whole(items: Vec<I>) -> Remainder<I> {
-        Remainder {
-            count: items.len() as u32,
-            files: 0,
-            by_directory: Counts(Vec::new()),
-            listed: items.len(),
-            items,
-        }
-    }
-}
-
-/// What the places that were settled to something else resolved to.
-#[derive(Serialize)]
-pub struct Elsewhere {
-    pub count: u32,
-    /// By address, `local` and `outside`.
-    pub by: Counts,
-}
-
-impl Elsewhere {
-    pub fn none() -> Elsewhere {
-        Elsewhere {
-            count: 0,
-            by: Counts(Vec::new()),
-        }
-    }
-}
-
-/// Counts by name, written as a JSON object in this order.
-pub struct Counts(pub Vec<(String, u32)>);
-
-impl Serialize for Counts {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (key, n) in &self.0 {
-            map.serialize_entry(key, n)?;
-        }
-        map.end()
-    }
-}
+pub(crate) const SHALLOW: &str = "the history is shallow";
 
 /// Addresses one a line, `-` alone when there is none.
-pub fn lines(addresses: &[String]) -> String {
+pub(crate) fn lines(addresses: &[String]) -> String {
     if addresses.is_empty() {
         return "-\n".to_string();
     }
@@ -190,7 +22,7 @@ pub fn lines(addresses: &[String]) -> String {
 /// The text of an answer whose answer is `body`, already written: `body`; then the
 /// implied definitions when there are any; with `remainder` (`--remainder`), the places
 /// listed and how many more there are; then the status line.
-pub fn text<T>(answer: &Answer<T>, body: &str, remainder: bool) -> String {
+pub(crate) fn text<T>(answer: &Answer<T>, body: &str, remainder: bool) -> String {
     let mut out = body.to_string();
     if !answer.implied.is_empty() {
         out.push_str("implied:\n");
@@ -225,7 +57,7 @@ pub fn text<T>(answer: &Answer<T>, body: &str, remainder: bool) -> String {
 /// resolved to something else, how many files were not read, that the target's file is
 /// not covered, and that the history is shallow. After `complete` the first of these is
 /// in parentheses.
-pub fn status_line<T, I>(answer: &Answer<T, I>) -> String {
+pub(crate) fn status_line<T, I>(answer: &Answer<T, I>) -> String {
     let mut parts: Vec<String> = Vec::new();
     match (answer.elsewhere.count, answer.question) {
         (0, _) => {}
@@ -311,6 +143,8 @@ pub fn status_line<T, I>(answer: &Answer<T, I>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::answer::{Counts, Elsewhere, Item, NOT_COVERED, Remainder};
+    use crate::domain::folder_keys::FolderKeys;
 
     fn answer(complete: bool, unsettled: u32, elsewhere: u32, not_read: u32) -> Answer<()> {
         Answer {
