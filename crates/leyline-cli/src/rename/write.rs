@@ -11,7 +11,7 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::render::clean;
+use crate::cli::render::clean;
 
 /// What a temporary file's name holds after its file's name: a word no file of a
 /// repository is expected to carry, that no common ignore pattern matches, so that

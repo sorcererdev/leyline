@@ -10,18 +10,19 @@ use sorcerer_leyline_history::{ChangedDef, CommitId, SemanticDiff, semantic_diff
 use sorcerer_leyline_lang::{Language, Renames};
 use sorcerer_leyline_store::{EventKind, SqliteStore};
 
-use crate::deps::{
-    DepsArgs, DepsFile, Without, cannot_be_had, human_line, language_half, languages_at, needed,
-    note, ok_json, skipped, unavailable_json,
-};
-use crate::index::index_revs;
-use crate::question::{AtFolder, FolderThrough, diff_at_folder};
-use crate::render::{
+use crate::cli::failure::Failure;
+use crate::cli::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson,
     FolderThroughJson, MovedJson, NotCoveredJson, ReorderedJson, ThroughJson, ThroughKey,
     UnattributedJson, UpdatedJson, clean, json,
 };
-use crate::{Env, Failure};
+use crate::deps::{
+    DepsArgs, DepsFile, Without, cannot_be_had, human_line, language_half, languages_at, needed,
+    note, ok_json, skipped, unavailable_json,
+};
+use crate::env::Env;
+use crate::index::index_revs;
+use crate::question::{AtFolder, FolderThrough, diff_at_folder};
 
 /// `  (guess 0.74)` for a guess, else nothing.
 fn guess_suffix(guess: Option<f64>) -> String {

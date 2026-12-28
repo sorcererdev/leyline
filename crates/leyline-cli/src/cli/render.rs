@@ -5,28 +5,28 @@ use sorcerer_leyline_deps::NotCovered;
 use sorcerer_leyline_history::DefAt;
 use sorcerer_leyline_lang::address;
 
-use crate::FolderKeys;
+use crate::domain::folder_keys::FolderKeys;
 
 #[derive(Serialize)]
-pub struct DefJson {
-    pub address: String,
-    pub path: String,
-    pub name: String,
-    pub kind: String,
-    pub language: String,
-    pub start_line: u32,
-    pub end_line: u32,
-    pub start_byte: u32,
-    pub end_byte: u32,
-    pub shape: String,
-    pub skeleton: String,
-    pub partial: bool,
-    pub tree: String,
-    pub size: u32,
+pub(crate) struct DefJson {
+    pub(crate) address: String,
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) language: String,
+    pub(crate) start_line: u32,
+    pub(crate) end_line: u32,
+    pub(crate) start_byte: u32,
+    pub(crate) end_byte: u32,
+    pub(crate) shape: String,
+    pub(crate) skeleton: String,
+    pub(crate) partial: bool,
+    pub(crate) tree: String,
+    pub(crate) size: u32,
 }
 
 impl DefJson {
-    pub fn new(d: &DefAt) -> DefJson {
+    pub(crate) fn new(d: &DefAt) -> DefJson {
         DefJson {
             address: address(&d.path, &d.def.name),
             path: d.path.clone(),
@@ -47,177 +47,177 @@ impl DefJson {
 }
 
 #[derive(Serialize)]
-pub struct Skipped {
-    pub large: u32,
-    pub non_utf8_paths: u32,
-    pub symlinks: u32,
-    pub submodules: u32,
-    pub ignored: u32,
+pub(crate) struct Skipped {
+    pub(crate) large: u32,
+    pub(crate) non_utf8_paths: u32,
+    pub(crate) symlinks: u32,
+    pub(crate) submodules: u32,
+    pub(crate) ignored: u32,
 }
 
 #[derive(Serialize)]
-pub struct DefsJson {
-    pub commit: String,
-    pub definitions: Vec<DefJson>,
-    pub skipped: Skipped,
+pub(crate) struct DefsJson {
+    pub(crate) commit: String,
+    pub(crate) definitions: Vec<DefJson>,
+    pub(crate) skipped: Skipped,
     /// Only in an answer about the working folder: after every other key.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<FolderKeys>,
+    pub(crate) folder: Option<FolderKeys>,
 }
 
 #[derive(Serialize)]
-pub struct ShowJson {
+pub(crate) struct ShowJson {
     #[serde(flatten)]
-    pub def: DefJson,
-    pub normalized: String,
+    pub(crate) def: DefJson,
+    pub(crate) normalized: String,
     /// The lineage's 32 hex digits; null when the history is not indexed.
-    pub lineage: Option<String>,
+    pub(crate) lineage: Option<String>,
     /// Whether the indexer was shown the definition's file: present only when the
     /// dependency half is there.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub covered: Option<bool>,
+    pub(crate) covered: Option<bool>,
     /// From here to `recovered`: null unless the dependency half is there.
-    pub meaning: Option<String>,
-    pub uses: Option<Vec<String>>,
-    pub uses_outside: Option<Vec<String>>,
-    pub used_by: Option<Vec<String>>,
-    pub names: Option<u32>,
-    pub unresolved: Option<u32>,
+    pub(crate) meaning: Option<String>,
+    pub(crate) uses: Option<Vec<String>>,
+    pub(crate) uses_outside: Option<Vec<String>>,
+    pub(crate) used_by: Option<Vec<String>>,
+    pub(crate) names: Option<u32>,
+    pub(crate) unresolved: Option<u32>,
     /// Of `unresolved`, how many the index said were definitions of another name.
-    pub distrusted: Option<u32>,
+    pub(crate) distrusted: Option<u32>,
     /// Of `names`, how many the engine resolved itself where the index was wrong.
-    pub recovered: Option<u32>,
+    pub(crate) recovered: Option<u32>,
     /// The definition's language: its entry.
-    pub dependency_half: DepLanguageJson,
+    pub(crate) dependency_half: DepLanguageJson,
     /// Only in an answer about the working folder: after every other key.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<FolderKeys>,
+    pub(crate) folder: Option<FolderKeys>,
 }
 
 /// What `show` says of a definition when the dependency half is there.
-pub struct ShowRefs {
+pub(crate) struct ShowRefs {
     /// 64 hex digits.
-    pub meaning: String,
+    pub(crate) meaning: String,
     /// The addresses of the definitions it refers to, in byte order.
-    pub uses: Vec<String>,
+    pub(crate) uses: Vec<String>,
     /// The outside symbols it refers to, in byte order.
-    pub uses_outside: Vec<String>,
+    pub(crate) uses_outside: Vec<String>,
     /// The addresses of the definitions that refer to it, in byte order.
-    pub used_by: Vec<String>,
-    pub names: u32,
-    pub unresolved: u32,
+    pub(crate) used_by: Vec<String>,
+    pub(crate) names: u32,
+    pub(crate) unresolved: u32,
     /// Of `unresolved`, how many the index said were definitions of another name.
-    pub distrusted: u32,
+    pub(crate) distrusted: u32,
     /// Of `names`, how many the engine resolved itself where the index was wrong.
-    pub recovered: u32,
+    pub(crate) recovered: u32,
     /// Whether the indexer was shown the definition's file: when not, `uses` and
     /// `used_by` are what was found, and may be missing some.
-    pub covered: bool,
+    pub(crate) covered: bool,
 }
 
 #[derive(Serialize)]
-pub struct IndexJson {
-    pub commits: u32,
-    pub processed: u32,
-    pub already_done: u32,
-    pub events: u32,
-    pub shallow: bool,
+pub(crate) struct IndexJson {
+    pub(crate) commits: u32,
+    pub(crate) processed: u32,
+    pub(crate) already_done: u32,
+    pub(crate) events: u32,
+    pub(crate) shallow: bool,
     /// With `--deps` only: one entry per revision named.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dependency_half: Option<Vec<IndexDepsJson>>,
+    pub(crate) dependency_half: Option<Vec<IndexDepsJson>>,
 }
 
 /// The dependency half of one revision `index --deps` named: one entry per language
 /// with a file at it, in name order.
 #[derive(Serialize)]
-pub struct IndexDepsJson {
-    pub commit: String,
-    pub languages: Vec<DepLanguageJson>,
+pub(crate) struct IndexDepsJson {
+    pub(crate) commit: String,
+    pub(crate) languages: Vec<DepLanguageJson>,
 }
 
 #[derive(Serialize)]
-pub struct EventJson {
-    pub commit: String,
+pub(crate) struct EventJson {
+    pub(crate) commit: String,
     /// Null for the step of the working folder, which is not committed.
-    pub time: Option<String>,
-    pub kind: String,
-    pub address: String,
-    pub from: Option<String>,
-    pub renaming: Vec<[String; 2]>,
-    pub copied_from: Option<String>,
-    pub guess: Option<f64>,
+    pub(crate) time: Option<String>,
+    pub(crate) kind: String,
+    pub(crate) address: String,
+    pub(crate) from: Option<String>,
+    pub(crate) renaming: Vec<[String; 2]>,
+    pub(crate) copied_from: Option<String>,
+    pub(crate) guess: Option<f64>,
 }
 
 #[derive(Serialize)]
-pub struct LineageJson {
-    pub lineage: String,
-    pub address: String,
-    pub commit: String,
-    pub events: Vec<EventJson>,
+pub(crate) struct LineageJson {
+    pub(crate) lineage: String,
+    pub(crate) address: String,
+    pub(crate) commit: String,
+    pub(crate) events: Vec<EventJson>,
     /// Only in an answer about the working folder: after every other key.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<FolderKeys>,
+    pub(crate) folder: Option<FolderKeys>,
 }
 
 #[derive(Serialize)]
-pub struct ChangedJson {
-    pub address: String,
-    pub from: Option<String>,
-    pub kind: String,
-    pub renaming: Vec<[String; 2]>,
-    pub guess: Option<f64>,
+pub(crate) struct ChangedJson {
+    pub(crate) address: String,
+    pub(crate) from: Option<String>,
+    pub(crate) kind: String,
+    pub(crate) renaming: Vec<[String; 2]>,
+    pub(crate) guess: Option<f64>,
 }
 
 #[derive(Serialize)]
-pub struct ReorderedJson {
-    pub address: String,
-    pub from: Option<String>,
-    pub guess: Option<f64>,
+pub(crate) struct ReorderedJson {
+    pub(crate) address: String,
+    pub(crate) from: Option<String>,
+    pub(crate) guess: Option<f64>,
 }
 
 #[derive(Serialize)]
-pub struct MovedJson {
-    pub from: String,
-    pub to: String,
-    pub references_updated: bool,
-    pub guess: Option<f64>,
+pub(crate) struct MovedJson {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) references_updated: bool,
+    pub(crate) guess: Option<f64>,
 }
 
 #[derive(Serialize)]
-pub struct UpdatedJson {
-    pub address: String,
-    pub guess: Option<f64>,
+pub(crate) struct UpdatedJson {
+    pub(crate) address: String,
+    pub(crate) guess: Option<f64>,
 }
 
 #[derive(Serialize)]
-pub struct DiffJson {
-    pub from: String,
-    pub to: String,
-    pub added: Vec<String>,
-    pub removed: Vec<String>,
-    pub changed: Vec<ChangedJson>,
-    pub reordered: Vec<ReorderedJson>,
-    pub moved: Vec<MovedJson>,
-    pub references_updated: Vec<UpdatedJson>,
-    pub formatting_only_files: u32,
-    pub dependency_half: DepsHalfJson,
+pub(crate) struct DiffJson {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) added: Vec<String>,
+    pub(crate) removed: Vec<String>,
+    pub(crate) changed: Vec<ChangedJson>,
+    pub(crate) reordered: Vec<ReorderedJson>,
+    pub(crate) moved: Vec<MovedJson>,
+    pub(crate) references_updated: Vec<UpdatedJson>,
+    pub(crate) formatting_only_files: u32,
+    pub(crate) dependency_half: DepsHalfJson,
     /// Null unless some language has the dependency half at both ends, or, from HEAD to
     /// the working folder, its table at HEAD.
-    pub through_dependency: Option<ThroughKey>,
+    pub(crate) through_dependency: Option<ThroughKey>,
     /// Only in an answer about the working folder: after every other key.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<FolderKeys>,
+    pub(crate) folder: Option<FolderKeys>,
     /// Only from HEAD to the working folder, when the dependency half was asked: the
     /// files shown to the indexer that no language claims and that differ from HEAD's.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub inputs_changed: Option<Vec<String>>,
+    pub(crate) inputs_changed: Option<Vec<String>>,
 }
 
 /// The dependency half of a diff: one entry per language with a file at either end, in
 /// name order.
 #[derive(Serialize)]
-pub struct DepsHalfJson {
-    pub languages: Vec<DepLanguageJson>,
+pub(crate) struct DepsHalfJson {
+    pub(crate) languages: Vec<DepLanguageJson>,
 }
 
 /// Whether a language has the dependency half, and when it has, by which indexer and
@@ -225,36 +225,36 @@ pub struct DepsHalfJson {
 /// index said they were definitions of another name, and how many the engine resolved
 /// itself where the index was wrong.
 #[derive(Serialize)]
-pub struct DepLanguageJson {
-    pub language: String,
+pub(crate) struct DepLanguageJson {
+    pub(crate) language: String,
     /// `ok`, `skipped`, `unavailable` or `none`.
-    pub status: String,
+    pub(crate) status: String,
     /// Null when `ok`.
-    pub reason: Option<String>,
+    pub(crate) reason: Option<String>,
     /// The indexer's name, version and mode: null unless `ok`.
-    pub indexer: Option<String>,
-    pub version: Option<String>,
-    pub mode: Option<String>,
+    pub(crate) indexer: Option<String>,
+    pub(crate) version: Option<String>,
+    pub(crate) mode: Option<String>,
     /// Null unless `ok`.
-    pub names: Option<u64>,
-    pub unresolved: Option<u64>,
-    pub distrusted: Option<u64>,
-    pub recovered: Option<u64>,
+    pub(crate) names: Option<u64>,
+    pub(crate) unresolved: Option<u64>,
+    pub(crate) distrusted: Option<u64>,
+    pub(crate) recovered: Option<u64>,
     /// The files the indexer was not shown, in the order recorded: present only when
     /// `ok`, and then empty when the tree is covered whole.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub files_not_covered: Option<Vec<NotCoveredJson>>,
+    pub(crate) files_not_covered: Option<Vec<NotCoveredJson>>,
     /// In `diff`, whose entry describes the revision compared to, the same for the
     /// revision compared from: present only when `ok`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub files_not_covered_from: Option<Vec<NotCoveredJson>>,
+    pub(crate) files_not_covered_from: Option<Vec<NotCoveredJson>>,
 }
 
 /// A file the engine reads that the indexer was not shown, and why.
 #[derive(Serialize)]
-pub struct NotCoveredJson {
-    pub path: String,
-    pub why: String,
+pub(crate) struct NotCoveredJson {
+    pub(crate) path: String,
+    pub(crate) why: String,
 }
 
 impl From<&NotCovered> for NotCoveredJson {
@@ -270,161 +270,161 @@ impl From<&NotCovered> for NotCoveredJson {
 /// folder. Written as the one it holds, so that a commit's answer is what it was.
 #[derive(Serialize)]
 #[serde(untagged)]
-pub enum ThroughKey {
+pub(crate) enum ThroughKey {
     Commit(ThroughJson),
     Folder(FolderThroughJson),
 }
 
 /// What the working folder's edits reach, found along the uses of HEAD.
 #[derive(Serialize)]
-pub struct FolderThroughJson {
-    pub total: u32,
-    pub causes: Vec<CauseJson>,
+pub(crate) struct FolderThroughJson {
+    pub(crate) total: u32,
+    pub(crate) causes: Vec<CauseJson>,
     /// What is reached only from the definitions this answer cannot speak for.
-    pub unattributed: Vec<AffectedJson>,
+    pub(crate) unattributed: Vec<AffectedJson>,
     /// How the answer was made: always `uses_at_head`.
-    pub basis: &'static str,
+    pub(crate) basis: &'static str,
     /// The definitions of the folder this answer cannot speak for, sorted: those that
     /// count as edited, and those that write a name a definition the folder added may
     /// take, leaving out in both every definition in `changed` or `added`.
-    pub cannot_speak_for: Vec<String>,
+    pub(crate) cannot_speak_for: Vec<String>,
 }
 
 #[derive(Serialize)]
-pub struct ThroughJson {
-    pub total: u32,
-    pub causes: Vec<CauseJson>,
-    pub unattributed: Vec<UnattributedJson>,
+pub(crate) struct ThroughJson {
+    pub(crate) total: u32,
+    pub(crate) causes: Vec<CauseJson>,
+    pub(crate) unattributed: Vec<UnattributedJson>,
 }
 
 #[derive(Serialize)]
-pub struct CauseJson {
-    pub cause: String,
-    pub affected: u32,
-    pub direct: u32,
-    pub definitions: Vec<AffectedJson>,
+pub(crate) struct CauseJson {
+    pub(crate) cause: String,
+    pub(crate) affected: u32,
+    pub(crate) direct: u32,
+    pub(crate) definitions: Vec<AffectedJson>,
 }
 
 #[derive(Serialize)]
-pub struct AffectedJson {
-    pub address: String,
-    pub from: Option<String>,
-    pub direct: bool,
-    pub guess: Option<f64>,
+pub(crate) struct AffectedJson {
+    pub(crate) address: String,
+    pub(crate) from: Option<String>,
+    pub(crate) direct: bool,
+    pub(crate) guess: Option<f64>,
 }
 
 /// An entry of `unattributed`: an affected definition, and whether a name of it resolves
 /// differently at the two ends.
 #[derive(Serialize)]
-pub struct UnattributedJson {
+pub(crate) struct UnattributedJson {
     #[serde(flatten)]
-    pub affected: AffectedJson,
-    pub resolves_differently: bool,
+    pub(crate) affected: AffectedJson,
+    pub(crate) resolves_differently: bool,
 }
 
 /// `dupes --json` (design 6.7).
 #[derive(Serialize)]
-pub struct DupesJson {
-    pub commit: String,
-    pub code: DupeSectionJson,
-    pub tests: DupeSectionJson,
+pub(crate) struct DupesJson {
+    pub(crate) commit: String,
+    pub(crate) code: DupeSectionJson,
+    pub(crate) tests: DupeSectionJson,
     /// Only in an answer about the working folder: after every other key.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<FolderKeys>,
+    pub(crate) folder: Option<FolderKeys>,
 }
 
 /// The families under one heading.
 #[derive(Serialize)]
-pub struct DupeSectionJson {
-    pub families: Vec<DupeFamilyJson>,
-    pub definitions: usize,
-    pub lines_repeated: u64,
+pub(crate) struct DupeSectionJson {
+    pub(crate) families: Vec<DupeFamilyJson>,
+    pub(crate) definitions: usize,
+    pub(crate) lines_repeated: u64,
 }
 
 #[derive(Serialize)]
-pub struct DupeFamilyJson {
+pub(crate) struct DupeFamilyJson {
     /// `identical`, `names`, `values` or `alike`.
-    pub level: &'static str,
+    pub(crate) level: &'static str,
     /// For an alike family only.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub likeness: Option<f64>,
-    pub lines_repeated: u64,
-    pub definitions: Vec<DupeDefJson>,
+    pub(crate) likeness: Option<f64>,
+    pub(crate) lines_repeated: u64,
+    pub(crate) definitions: Vec<DupeDefJson>,
 }
 
 #[derive(Serialize)]
-pub struct DupeDefJson {
-    pub address: String,
-    pub lines: u32,
+pub(crate) struct DupeDefJson {
+    pub(crate) address: String,
+    pub(crate) lines: u32,
     /// The whole size, in items.
-    pub size: u64,
+    pub(crate) size: u64,
     /// In an alike family, for a member of an exact set with others of the family.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub exact: Option<DupeExactJson>,
+    pub(crate) exact: Option<DupeExactJson>,
 }
 
 #[derive(Serialize)]
-pub struct DupeExactJson {
+pub(crate) struct DupeExactJson {
     /// The same for the members of one set, from 1.
-    pub set: u32,
-    pub level: &'static str,
+    pub(crate) set: u32,
+    pub(crate) level: &'static str,
 }
 
 #[derive(Serialize)]
-pub struct DoctorJson {
+pub(crate) struct DoctorJson {
     /// The git common directory.
-    pub repository: String,
-    pub store: FileStateJson,
-    pub dependency_file: FileStateJson,
+    pub(crate) repository: String,
+    pub(crate) store: FileStateJson,
+    pub(crate) dependency_file: FileStateJson,
     /// Every language, in name order.
-    pub languages: Vec<DoctorLanguageJson>,
+    pub(crate) languages: Vec<DoctorLanguageJson>,
 }
 
 /// A file's path and what is there: `absent`, `schema N` or `not a Leyline store`.
 #[derive(Serialize)]
-pub struct FileStateJson {
-    pub path: String,
-    pub state: String,
+pub(crate) struct FileStateJson {
+    pub(crate) path: String,
+    pub(crate) state: String,
 }
 
 /// A language's indexer, as found: where, which way and its version, else why not
 /// (`reason`); `setup`'s copy; and each helper.
 #[derive(Serialize)]
-pub struct DoctorLanguageJson {
-    pub language: String,
+pub(crate) struct DoctorLanguageJson {
+    pub(crate) language: String,
     /// Null when the language has no indexer.
-    pub indexer: Option<String>,
+    pub(crate) indexer: Option<String>,
     /// The program's path; null unless found.
-    pub found: Option<String>,
+    pub(crate) found: Option<String>,
     /// Which way it was found: `variable`, `setup` or `path`; null unless found.
-    pub found_by: Option<&'static str>,
-    pub version: Option<String>,
+    pub(crate) found_by: Option<&'static str>,
+    pub(crate) version: Option<String>,
     /// The version `setup` installs; null when the language has no recipe.
-    pub pinned: Option<String>,
+    pub(crate) pinned: Option<String>,
     /// Null when found: `no indexer`; `unavailable: REASON` when it or a helper was not
     /// found or its variable names what cannot be run; or `failed: REASON` when it was
     /// found but did not give its version.
-    pub reason: Option<String>,
+    pub(crate) reason: Option<String>,
     /// `setup`'s copy: null when the language has no recipe or no user's folder can be
     /// told.
-    pub setup: Option<DoctorSetupJson>,
+    pub(crate) setup: Option<DoctorSetupJson>,
     /// Each helper, in the order of the data file; null when the language has no
     /// indexer.
-    pub helpers: Option<Vec<DoctorHelperJson>>,
+    pub(crate) helpers: Option<Vec<DoctorHelperJson>>,
 }
 
 /// Where `setup`'s copy goes, and whether a whole copy is there.
 #[derive(Serialize)]
-pub struct DoctorSetupJson {
-    pub folder: String,
-    pub installed: bool,
+pub(crate) struct DoctorSetupJson {
+    pub(crate) folder: String,
+    pub(crate) installed: bool,
 }
 
 /// A helper and where it was found; `found` is null when it was not.
 #[derive(Serialize)]
-pub struct DoctorHelperJson {
-    pub program: String,
-    pub found: Option<String>,
+pub(crate) struct DoctorHelperJson {
+    pub(crate) program: String,
+    pub(crate) found: Option<String>,
 }
 
 /// Whether `c` is a Unicode format character that can hide text or change the order it
@@ -448,7 +448,7 @@ fn hides_or_reorders(c: char) -> bool {
 /// `\u{1b}` or `\u{202e}`, so that no value can start a line of its own, send an
 /// escape sequence, or show other than it is. Every string written in human output and
 /// every stderr message passes through here.
-pub fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if c.is_control() || hides_or_reorders(c) {
@@ -461,7 +461,7 @@ pub fn clean(s: &str) -> String {
 }
 
 /// `n` with `,` between each group of three digits: `1,234,567`.
-pub fn thousands(n: u64) -> String {
+pub(crate) fn thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, d) in digits.chars().enumerate() {
@@ -474,14 +474,14 @@ pub fn thousands(n: u64) -> String {
 }
 
 /// Two-space indented JSON with a trailing newline.
-pub fn json<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
+pub(crate) fn json<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
     let mut s = serde_json::to_string_pretty(value)?;
     s.push('\n');
     Ok(s)
 }
 
 /// One line per definition: address, kind, short shape, `partial`; columns padded.
-pub fn defs_table(defs: &[&DefAt]) -> String {
+pub(crate) fn defs_table(defs: &[&DefAt]) -> String {
     let rows: Vec<(String, String)> = defs
         .iter()
         .map(|d| (clean(&address(&d.path, &d.def.name)), clean(&d.def.kind)))
@@ -508,7 +508,7 @@ const INCOMPLETE: &str = "incomplete: the file is not covered by the dependency 
 /// then outside symbols), what uses it, one per line, `-` when none, each headed by
 /// [`INCOMPLETE`] when its file is not covered, and its names, when `refs` holds them,
 /// else the one line it holds; then the normalised text indented two spaces.
-pub fn show_human(
+pub(crate) fn show_human(
     d: &DefJson,
     normalized: &str,
     lineage: Option<&str>,

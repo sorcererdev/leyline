@@ -14,9 +14,11 @@ use sorcerer_leyline_store::SqliteStore;
 
 use super::{Found, Tables, Target, distinct, no_indexer, no_indexer_failure};
 use crate::answer::Answer;
+use crate::cli::failure::Failure;
+use crate::domain::folder_keys::FolderKeys;
+use crate::env::Env;
 use crate::index::index_revs;
 use crate::show::{by_address_or_name, not_one};
-use crate::{Env, Failure, FolderKeys};
 
 /// The note of every answer about the working folder.
 const FROM_HEAD: &str = "answered from the dependency half of HEAD";

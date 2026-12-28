@@ -15,7 +15,7 @@ use super::bell::{Bell, LOOK};
 use super::board::Board;
 use super::follow;
 use super::source::Source;
-use crate::Cli;
+use crate::cli::args::Cli;
 
 /// The folder read from the disk, unwatched: the answering thread watches.
 struct Unwatched;

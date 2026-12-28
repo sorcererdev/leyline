@@ -13,7 +13,7 @@ use super::answer::{self, Answer, Asked, Mark};
 use super::bell::Bell;
 use super::board::Board;
 use super::source::Source;
-use crate::Cli;
+use crate::cli::args::Cli;
 
 /// How long nothing more must be heard after a change before an answer is begun.
 pub(crate) const QUIET: Duration = Duration::from_millis(200);
@@ -136,7 +136,7 @@ mod tests {
     use sorcerer_leyline_testkit::TestRepo;
 
     use super::{Asked, Bell, Board, Source, follow, panic_text};
-    use crate::Cli;
+    use crate::cli::args::Cli;
 
     /// A source whose every reading panics, and that hears one change and then can no
     /// longer follow the folder.

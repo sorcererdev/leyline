@@ -9,7 +9,7 @@ use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use super::board::Board;
-use crate::Failure;
+use crate::cli::failure::Failure;
 
 /// The headers every response carries.
 const GUARDS: [(&str, &str); 3] = [

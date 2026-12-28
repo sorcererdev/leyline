@@ -8,12 +8,13 @@ use sorcerer_leyline_history::Error;
 use sorcerer_leyline_history::params::DUPES_MIN_SIZE;
 use sorcerer_leyline_lang::for_path;
 
-use crate::defs::{repo_path, within};
-use crate::index::index_revs;
-use crate::render::{
+use crate::cli::failure::Failure;
+use crate::cli::render::{
     DupeDefJson, DupeExactJson, DupeFamilyJson, DupeSectionJson, DupesJson, clean, json,
 };
-use crate::{Env, Failure};
+use crate::defs::{repo_path, within};
+use crate::env::Env;
+use crate::index::index_revs;
 
 /// `--level`: the loosest level reported.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]

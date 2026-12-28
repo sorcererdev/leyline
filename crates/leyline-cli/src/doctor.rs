@@ -8,8 +8,8 @@ use sorcerer_leyline_deps::{
 use sorcerer_leyline_history::Repo;
 use sorcerer_leyline_store::{SqliteDepsStore, SqliteStore, StoreState};
 
-use crate::Failure;
-use crate::render::{
+use crate::cli::failure::Failure;
+use crate::cli::render::{
     DoctorHelperJson, DoctorJson, DoctorLanguageJson, DoctorSetupJson, FileStateJson, clean, json,
 };
 

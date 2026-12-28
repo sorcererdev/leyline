@@ -15,8 +15,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use crate::cli::args::Cli;
+use crate::cli::failure::Failure;
+use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
 use crate::deps::DepsArgs;
-use crate::{Cli, Env, Failure, SIGNALLED, STOP_PATIENCE, engine_ignore_file};
+use crate::env::{Env, engine_ignore_file};
 
 use answer::Asked;
 use bell::Bell;
@@ -47,7 +50,7 @@ const TOKEN_BYTES: usize = 16;
 /// longer be followed, the command stops as it does then, and fails saying why.
 pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     // What can never be answered fails before anything is printed.
-    let env = Env::new(cli)?;
+    let env = Env::new(&cli.global_options())?;
     let asked = Asked {
         path: wanted.path.map(str::to_string),
         deps: wanted.deps.clone(),

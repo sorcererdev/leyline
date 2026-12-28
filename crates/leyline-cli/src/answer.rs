@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
-use crate::FolderKeys;
-use crate::render::{NotCoveredJson, clean};
+use crate::cli::render::{NotCoveredJson, clean};
+use crate::domain::folder_keys::FolderKeys;
 
 /// What no answer covers, as every answer says it.
 pub const NOT_COVERED: [&str; 2] = [

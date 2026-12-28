@@ -13,12 +13,13 @@ use sorcerer_leyline_store::SqliteStore;
 
 use super::Tables;
 use super::folder::Worktree;
+use crate::cli::failure::Failure;
+use crate::cli::render::DepLanguageJson;
 use crate::deps::{
     DepsArgs, DepsFile, Without, head_json, language_places, languages_at, said_when_missing,
     unavailable_json, without_json,
 };
-use crate::render::DepLanguageJson;
-use crate::{Env, Failure};
+use crate::env::Env;
 
 /// The reason of a language's entry that has a file in the folder and none at HEAD.
 const NO_FILE_AT_HEAD: &str = "no file of the language at HEAD";

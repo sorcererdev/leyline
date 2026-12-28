@@ -1,0 +1,3 @@
+//! The data of the command line's answers and the rules over it.
+
+pub(crate) mod folder_keys;

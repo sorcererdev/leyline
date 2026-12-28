@@ -7,8 +7,12 @@ use std::path::PathBuf;
 use sorcerer_leyline_history::{Change, CommitId, Unread};
 
 use super::source::Source;
+use crate::city;
+use crate::cli::args::Cli;
+use crate::cli::failure::Failure;
 use crate::deps::DepsArgs;
-use crate::{Cli, Env, Failure, WORKTREE, city};
+use crate::domain::folder_keys::WORKTREE;
+use crate::env::Env;
 
 /// What every answer of a run is asked, owned by the thread that makes them.
 #[derive(Clone)]
@@ -69,7 +73,7 @@ pub(crate) fn make(
         .ignore_file
         .as_ref()
         .and_then(|path| std::fs::read(path).ok());
-    let mut env = Env::new(cli)?;
+    let mut env = Env::new(&cli.global_options())?;
     env.quiet = true;
     let head = env.repo.resolve("HEAD")?;
     let with_reach = asked.deps.is_some() && with_reach(&head);
@@ -115,7 +119,8 @@ mod tests {
     use sorcerer_leyline_history::Folder;
     use sorcerer_leyline_testkit::TestRepo;
 
-    use crate::{Cli, Env};
+    use crate::cli::args::Cli;
+    use crate::env::Env;
 
     /// One reading of HEAD decides the answer: once the folder read on it is attached,
     /// `HEAD` names that commit, though a commit is made meanwhile.
@@ -128,7 +133,7 @@ mod tests {
         let store = store.path().join("s.db");
         let (dir, store) = (r.path().to_str().unwrap(), store.to_str().unwrap());
         let cli = Cli::try_parse_from(["leyline", "-C", dir, "--store", store, "city"]).unwrap();
-        let Ok(mut env) = Env::new(&cli) else {
+        let Ok(mut env) = Env::new(&cli.global_options()) else {
             panic!("no environment")
         };
         env.quiet = true;

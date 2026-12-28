@@ -11,7 +11,7 @@ use sorcerer_leyline_lang::address;
 
 use super::edits::{Edit, EditKind, Tree};
 use super::lists::{Lists, Mention, NotRead, NotSettled};
-use crate::render::clean;
+use crate::cli::render::clean;
 
 /// What a rename says, in this order.
 #[derive(Serialize)]

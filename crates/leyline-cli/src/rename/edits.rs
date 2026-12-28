@@ -15,7 +15,7 @@ use sorcerer_leyline_lang::{
 };
 
 use super::family::{self, Base};
-use crate::render::clean;
+use crate::cli::render::clean;
 
 /// The most places a refusal names, each on a line of its own.
 const NAMED: usize = 10;

@@ -16,7 +16,7 @@ use sorcerer_leyline_store::{EventKind, LineageId};
 
 use super::edits::{Edit, EditKind, Tree};
 use super::over_budget;
-use crate::render::clean;
+use crate::cli::render::clean;
 
 /// How many places a failed check names.
 const NAMED: usize = 10;

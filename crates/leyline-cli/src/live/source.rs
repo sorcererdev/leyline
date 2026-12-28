@@ -26,7 +26,9 @@ use notify::{
 use sorcerer_leyline_history::{CommitId, Folder, Options, Repo};
 
 use super::bell::LOOK;
-use crate::{Env, Failure, render, resolved};
+use crate::cli::failure::Failure;
+use crate::cli::render;
+use crate::env::{Env, resolved};
 
 /// Where the working folder's text comes from, and what says it may have changed.
 pub(crate) trait Source {
@@ -600,7 +602,8 @@ mod tests {
     use notify::Watcher;
 
     use super::{Disk, Failed, Hearing, LOOK, Own, Places, Source};
-    use crate::{Cli, Env};
+    use crate::cli::args::Cli;
+    use crate::env::Env;
 
     /// A repository whose files are `files`, committed, and its environment, with a
     /// store of its own.
@@ -619,7 +622,7 @@ mod tests {
                     .chain(["--store", at.to_str().unwrap(), "city"]),
             )
             .unwrap();
-        let env = Env::new(&cli).unwrap_or_else(|f| panic!("{}", f.message));
+        let env = Env::new(&cli.global_options()).unwrap_or_else(|f| panic!("{}", f.message));
         (r, store, env)
     }
 

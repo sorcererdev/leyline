@@ -2,8 +2,9 @@
 
 use std::path::{Component, Path};
 
-use crate::render::{DefJson, DefsJson, Skipped, clean, defs_table, json};
-use crate::{Env, Failure, Indexed};
+use crate::cli::failure::Failure;
+use crate::cli::render::{DefJson, DefsJson, Skipped, clean, defs_table, json};
+use crate::env::{Env, Indexed};
 
 /// `path` itself, or a file below it; every file when `path` is empty (the root).
 pub fn within(file: &str, path: &str) -> bool {

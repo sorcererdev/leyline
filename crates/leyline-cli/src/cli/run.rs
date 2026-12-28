@@ -1,0 +1,309 @@
+//! The program: parses the arguments, installs the stop handler, sends each command to
+//! what answers it, and writes its output.
+
+use std::io::Write;
+use std::process::ExitCode;
+
+use clap::Parser;
+use sorcerer_leyline_history::Repo;
+
+use crate::cli::args::{Cli, Command};
+use crate::cli::failure::Failure;
+use crate::domain::folder_keys::WORKTREE;
+use crate::env::{Env, load, start_dir, store_path};
+use crate::{
+    city, defs, deps, diff, doctor, dupes, history_questions, index, lineage, live, question,
+    rename, setup, show,
+};
+
+/// The command's output and its exit status.
+fn run(cli: Cli) -> Result<(String, u8), Failure> {
+    let global = cli.global_options();
+    let out = match &cli.command {
+        // Before anything looks for a repository: `setup` runs anywhere.
+        Command::Setup => setup::run(),
+        Command::Defs { .. }
+        | Command::Show { .. }
+        | Command::Index { .. }
+        | Command::Lineage { .. }
+        | Command::Diff { .. }
+        | Command::Dupes { .. } => of_a_revision(&cli),
+        Command::Users { .. }
+        | Command::Uses { .. }
+        | Command::Reach { .. }
+        | Command::Changed { .. }
+        | Command::Changes { .. }
+        | Command::Origin { .. }
+        | Command::Copies { .. } => of_a_question(&cli),
+        Command::City { .. } => of_a_city(&cli),
+        Command::Rename {
+            target,
+            new,
+            dry_run,
+            json,
+        } => return rename::run(&Env::new(&global)?, target, new, *dry_run, *json),
+        Command::Doctor { json } => {
+            let repo = Repo::discover(&start_dir(&global))?;
+            doctor::run(&repo, &store_path(&global, &repo), *json)
+        }
+    };
+    out.map(|out| (out, 0))
+}
+
+/// `city`, and with `--watch` the command that keeps running and serves its answer.
+fn of_a_city(cli: &Cli) -> Result<String, Failure> {
+    let Command::City {
+        a,
+        b,
+        path,
+        out,
+        json,
+        deps,
+        indexer_budget,
+        no_code,
+        code_limit,
+        watch,
+        port,
+    } = &cli.command
+    else {
+        unreachable!("`run` sends this function the command it answers")
+    };
+    let deps = deps.then_some(deps::DepsArgs {
+        run: true,
+        budget_seconds: *indexer_budget,
+        errors_file: false,
+    });
+    let code_limit = (!no_code).then_some(*code_limit);
+    if let Some(watch) = watch {
+        let wanted = live::Wanted {
+            path: watch.as_deref(),
+            port: *port,
+            deps,
+            code_limit,
+        };
+        return live::run(cli, &wanted);
+    }
+    let wanted = city::Wanted {
+        path: path.as_deref(),
+        out: out.as_deref(),
+        as_json: *json,
+        deps: deps.as_ref(),
+        code_limit,
+    };
+    city::run(
+        &mut Env::new(&cli.global_options())?,
+        a.as_deref().unwrap_or("HEAD"),
+        b.as_deref().unwrap_or(WORKTREE),
+        &wanted,
+    )
+}
+
+/// The commands that answer for one revision: `defs`, `show`, `index`, `lineage`, `diff`
+/// and `dupes`.
+fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
+    let global = cli.global_options();
+    match &cli.command {
+        Command::Defs { path, at, json } => {
+            defs::run(load(&global, at, false)?, path.as_deref(), *json)
+        }
+        Command::Show {
+            target,
+            at,
+            json,
+            deps,
+            indexer_budget,
+        } => {
+            if *deps {
+                Env::refuse_deps_at_worktree(at)?;
+            }
+            let deps = deps::DepsArgs {
+                run: *deps,
+                budget_seconds: *indexer_budget,
+                errors_file: false,
+            };
+            show::run(load(&global, at, true)?, target, at, *json, &deps)
+        }
+        Command::Index {
+            revs,
+            json,
+            deps,
+            retry,
+            indexer_budget,
+        } => {
+            let deps = deps.then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+                errors_file: true,
+            });
+            index::run(&mut Env::new(&global)?, revs, *json, deps.as_ref(), *retry)
+        }
+        Command::Lineage {
+            target,
+            at,
+            all,
+            json,
+        } => lineage::run(&mut Env::new(&global)?, target, at, *all, *json),
+        Command::Diff {
+            a,
+            b,
+            all,
+            json,
+            no_deps,
+            indexer_budget,
+        } => {
+            let deps = (!no_deps).then_some(deps::DepsArgs {
+                run: true,
+                budget_seconds: *indexer_budget,
+                errors_file: false,
+            });
+            diff::run(&mut Env::new(&global)?, a, b, *all, *json, deps.as_ref())
+        }
+        Command::Dupes {
+            path,
+            at,
+            level,
+            data,
+            json,
+        } => dupes::run(
+            &mut Env::new(&global)?,
+            path.as_deref(),
+            at,
+            *level,
+            *data,
+            *json,
+        ),
+        Command::Setup
+        | Command::Users { .. }
+        | Command::Uses { .. }
+        | Command::Reach { .. }
+        | Command::Changed { .. }
+        | Command::Changes { .. }
+        | Command::Origin { .. }
+        | Command::Copies { .. }
+        | Command::City { .. }
+        | Command::Rename { .. }
+        | Command::Doctor { .. } => {
+            unreachable!("`run` sends this function the commands it answers")
+        }
+    }
+}
+
+/// The commands that ask a question: `users`, `uses`, `reach`, `changed`, `changes`,
+/// `origin` and `copies`.
+fn of_a_question(cli: &Cli) -> Result<String, Failure> {
+    let global = cli.global_options();
+    match &cli.command {
+        Command::Users {
+            target,
+            path,
+            asked,
+        } => {
+            let question = question::Question::Users {
+                target,
+                path: path.as_deref(),
+            };
+            question::run(&mut Env::new(&global)?, question, &asked.asked())
+        }
+        Command::Uses { target, asked } => {
+            let question = question::Question::Uses { target };
+            question::run(&mut Env::new(&global)?, question, &asked.asked())
+        }
+        Command::Reach { a, b, asked } => {
+            let question = question::Question::Reach { a, b };
+            question::run(&mut Env::new(&global)?, question, &asked.asked())
+        }
+        Command::Changed { a, b, path, json } => history_questions::changed(
+            &mut Env::new(&global)?,
+            a.as_deref().unwrap_or("HEAD"),
+            b.as_deref().unwrap_or(WORKTREE),
+            path.as_deref(),
+            *json,
+        ),
+        Command::Changes {
+            target,
+            since,
+            at,
+            json,
+        } => {
+            history_questions::changes(&mut Env::new(&global)?, target, since.as_deref(), at, *json)
+        }
+        Command::Origin { target, at, json } => {
+            history_questions::origin(&mut Env::new(&global)?, target, at, *json)
+        }
+        Command::Copies { target, at, json } => {
+            history_questions::copies(&mut Env::new(&global)?, target, at, *json)
+        }
+        Command::Setup
+        | Command::Defs { .. }
+        | Command::Show { .. }
+        | Command::Index { .. }
+        | Command::Lineage { .. }
+        | Command::Diff { .. }
+        | Command::Dupes { .. }
+        | Command::City { .. }
+        | Command::Rename { .. }
+        | Command::Doctor { .. } => {
+            unreachable!("`run` sends this function the commands it answers")
+        }
+    }
+}
+
+/// How long a signal's handler waits for the runner to stop what it started before the
+/// command exits all the same: a stop that does not end must not hold the command.
+pub(crate) const STOP_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The exit status `city --watch` ends with when a signal ends it at once, as a shell
+/// gives one an interrupt ended.
+pub(crate) const SIGNALLED: i32 = 130;
+
+/// For every command but `city --watch`, which handles the signals itself: when the
+/// command is asked to stop from outside (an interrupt, terminate, hangup or quit signal;
+/// on Windows a console's event), the indexer or installer it runs is stopped with all it
+/// started, for [`STOP_PATIENCE`] at most, and the command then ends as a program so
+/// stopped ends on its system (by that signal; on Windows with 130), printing nothing more
+/// and doing nothing more of its work. Installed here, once, for all of them: any of them
+/// may run the indexer, its version question or the installer.
+///
+/// A signal the command was started with ignored (a hangup under `nohup`, an interrupt in
+/// the background of a script) stays ignored, and the others are handled all the same.
+/// When the system refuses, nothing is handled and the signals end the command as they
+/// did before any was.
+fn on_signal_stop_and_end(cli: &Cli) {
+    // The one test of which command handles the signals itself: `city` runs the live
+    // command exactly when `watch` is given, and only the live command sets its own.
+    if matches!(cli.command, Command::City { watch: Some(_), .. }) {
+        return;
+    }
+    let _ = sorcerer_leyline_platform::process::on_stop_signal(|| {
+        sorcerer_leyline_deps::end_runs(STOP_PATIENCE);
+    });
+}
+
+pub fn main() -> ExitCode {
+    let cli = Cli::parse();
+    on_signal_stop_and_end(&cli);
+    match run(cli) {
+        Ok((out, code)) => {
+            let mut stdout = std::io::stdout().lock();
+            match stdout
+                .write_all(out.as_bytes())
+                .and_then(|()| stdout.flush())
+            {
+                Ok(()) => ExitCode::from(code),
+                // A reader that stops early (`| head -1`) is not an error worth a message.
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::from(code),
+                Err(e) => {
+                    eprintln!(
+                        "{}",
+                        Failure::error(format!("cannot write output: {e}")).message
+                    );
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Err(f) => {
+            eprintln!("{}", f.message);
+            ExitCode::from(f.code)
+        }
+    }
+}

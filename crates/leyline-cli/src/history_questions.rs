@@ -12,14 +12,16 @@ use sorcerer_leyline_lang::{address, for_path};
 use sorcerer_leyline_store::{Event, EventKind, LineageId, Oid, SqliteStore};
 
 use crate::answer::{Answer, Elsewhere, Item, NOT_COVERED, Remainder, lines, status_line};
+use crate::cli::failure::Failure;
+use crate::cli::render::{clean, json};
 use crate::defs::{repo_path, within};
+use crate::domain::folder_keys::FolderKeys;
+use crate::env::Env;
 use crate::index::index_revs;
 use crate::lineage::{
     NOT_COMMITTED, copy_source, date, event_address, from_address, guess_suffix, stamp, times,
     tracked,
 };
-use crate::render::{clean, json};
-use crate::{Env, Failure, FolderKeys};
 
 /// The notes of `changed`.
 const CHANGED_NOTES: [&str; 4] = [

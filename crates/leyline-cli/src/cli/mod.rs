@@ -1,0 +1,8 @@
+//! The command line: the arguments, the dispatch, the failures and the text of answers.
+
+pub(crate) mod args;
+pub(crate) mod failure;
+pub(crate) mod render;
+pub(crate) mod run;
+
+pub use run::main;

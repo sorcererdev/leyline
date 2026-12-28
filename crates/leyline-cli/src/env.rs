@@ -1,0 +1,369 @@
+//! Where a command runs and what it reads with: the repository, the indexing options,
+//! the store's path, and the commit's definitions indexed.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use sorcerer_leyline_history::{
+    CommitId, DefAt, Error, Folder, IgnoreSet, IndexSummary, Options, Repo, defs_at,
+    index_folder_step, index_tree, lineages_at,
+};
+use sorcerer_leyline_store::{LineageId, Oid, SqliteDepsStore, SqliteStore};
+
+use crate::cli::failure::Failure;
+use crate::cli::render;
+use crate::domain::folder_keys::{FolderKeys, WORKTREE};
+
+/// The most an ignore file may hold: more is refused, not read.
+const MAX_IGNORE_BYTES: u64 = 1_048_576;
+
+/// The ignore set at `path`, which is named as given in an error. At most
+/// [`MAX_IGNORE_BYTES`] are read, whatever the file is. The file a repository carries
+/// (`in_tree`) is read only when it is a regular file: a repository can commit a
+/// symbolic link to anything on the machine, and it is not followed. `Ok(None)` when
+/// `in_tree` and nothing is there.
+fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, Error> {
+    let shown = path.display().to_string();
+    let refuse = |why: String| Error::IgnoreFile(shown.clone(), why);
+    if in_tree {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(refuse(e.to_string())),
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(refuse(
+                    "it is a symbolic link, which is not followed".to_string(),
+                ));
+            }
+            Ok(m) if !m.is_file() => return Err(refuse("it is not a regular file".to_string())),
+            Ok(_) => {}
+        }
+    }
+    let file = std::fs::File::open(path).map_err(|e| refuse(e.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IGNORE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| refuse(e.to_string()))?;
+    if bytes.len() as u64 > MAX_IGNORE_BYTES {
+        return Err(refuse(format!(
+            "it is larger than {MAX_IGNORE_BYTES} bytes"
+        )));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| refuse("it is not UTF-8".to_string()))?;
+    IgnoreSet::parse(&text).map(Some).map_err(|e| match e {
+        Error::IgnoreFile(_, why) => Error::IgnoreFile(shown, why),
+        e => e,
+    })
+}
+
+/// The engine's ignore file: `ignore_file` (`--ignore-file`), else `.leyline/ignore` at
+/// the root of the working tree; `None` for a bare repository without the option.
+pub(crate) fn engine_ignore_file(repo: &Repo, ignore_file: Option<&Path>) -> Option<PathBuf> {
+    match ignore_file {
+        Some(path) => Some(path.to_path_buf()),
+        None => repo.work_dir().map(|w| w.join(".leyline").join("ignore")),
+    }
+}
+
+/// The indexing options: `--ignore-file`, else `.leyline/ignore` at the root of the
+/// working tree when there is one; and `--file-budget`, where 0 is no limit.
+fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<Options, Error> {
+    let ignore = match ignore_file {
+        Some(path) => read_ignore(path, false)?,
+        None => match engine_ignore_file(repo, None) {
+            Some(path) => read_ignore(&path, true)?,
+            None => None,
+        },
+    }
+    .unwrap_or_else(IgnoreSet::empty);
+    let file_budget_seconds = if file_budget == 0.0 {
+        f64::INFINITY
+    } else {
+        file_budget
+    };
+    Ok(Options {
+        ignore,
+        file_budget_seconds,
+        engine_made: None,
+    })
+}
+
+/// The four global options a command runs with, as the command line gives them: `-C DIR`,
+/// `--store`, `--ignore-file` and `--file-budget`.
+pub(crate) struct GlobalOptions {
+    /// `-C DIR`: find the repository starting from it instead of the current directory.
+    pub(crate) dir: Option<PathBuf>,
+    /// `--store`: the store file instead of `leyline/store.db` in the git directory.
+    pub(crate) store: Option<PathBuf>,
+    /// `--ignore-file`: the ignore file instead of `.leyline/ignore` in the working tree.
+    pub(crate) ignore_file: Option<PathBuf>,
+    /// `--file-budget`: the seconds one file may take to analyse; 0 is no limit.
+    pub(crate) file_budget: f64,
+}
+
+/// Where a command runs and what it reads with: the repository, the indexing options and
+/// the store's path.
+pub(crate) struct Env {
+    /// The directory the command runs from: `-C DIR`, or the current directory.
+    pub(crate) start: PathBuf,
+    pub(crate) repo: Repo,
+    pub(crate) options: Options,
+    pub(crate) store_path: PathBuf,
+    /// Whether the lines that say what is being done are left unwritten: the working
+    /// folder's, the history indexed, the indexer run; for the indexer, one line says
+    /// when it starts and one when it has ended. `city --watch` sets it.
+    pub(crate) quiet: bool,
+}
+
+/// The directory a command runs from: `-C DIR`, or the current directory.
+pub(crate) fn start_dir(global: &GlobalOptions) -> PathBuf {
+    global
+        .dir
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The store's path: `--store`, else its place in the repository's git directory.
+pub(crate) fn store_path(global: &GlobalOptions, repo: &Repo) -> PathBuf {
+    global
+        .store
+        .clone()
+        .unwrap_or_else(|| repo.default_store_path())
+}
+
+/// `path` made absolute, with the links of the nearest of it and its ancestors that is
+/// there resolved, the rest as given: the path events will name it by, once what is
+/// missing is made.
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    for ancestor in absolute.ancestors() {
+        if let Ok(real) = sorcerer_leyline_platform::paths::canonical(ancestor) {
+            let rest = absolute
+                .strip_prefix(ancestor)
+                .expect("an ancestor of the path");
+            return real.join(rest);
+        }
+    }
+    absolute
+}
+
+/// What the dependency half makes for a tree in the directory of the dependency file
+/// beside `store_path`, for a reading of the working folder of `repo` to pass over
+/// (the plan's call 14): `None` when that directory is not inside the working tree.
+fn engine_made(repo: &Repo, store_path: &Path) -> Option<sorcerer_leyline_history::EngineMade> {
+    let dir = resolved(&deps_dir_of(store_path));
+    let root = sorcerer_leyline_platform::paths::canonical(&repo.work_dir()?).ok()?;
+    dir.starts_with(&root).then_some((
+        dir,
+        sorcerer_leyline_deps::made_for_a_tree as fn(&str) -> bool,
+    ))
+}
+
+impl Env {
+    pub(crate) fn new(global: &GlobalOptions) -> Result<Env, Failure> {
+        let start = start_dir(global);
+        let repo = Repo::discover(&start)?;
+        let mut options = options(&repo, global.ignore_file.as_deref(), global.file_budget)?;
+        let store_path = store_path(global, &repo);
+        options.engine_made = engine_made(&repo, &store_path);
+        Ok(Env {
+            start,
+            repo,
+            options,
+            store_path,
+            quiet: false,
+        })
+    }
+
+    /// The commit a revision names. `WORKTREE` reads the folder on HEAD, once, and
+    /// attaches it to `self.repo`; the id returned is the folder's. Once a folder is
+    /// attached, `HEAD` names the commit it was read on: one reading of HEAD decides
+    /// both, though HEAD moves meanwhile.
+    pub(crate) fn resolve(&mut self, rev: &str) -> Result<CommitId, Failure> {
+        if rev == "HEAD"
+            && let Some(folder) = self.repo.folder()
+        {
+            return Ok(folder.base.clone());
+        }
+        if rev != WORKTREE {
+            return Ok(self.repo.resolve(rev)?);
+        }
+        if let Some(folder) = self.repo.folder() {
+            return Ok(folder.id.clone());
+        }
+        let head = self.repo.resolve("HEAD")?;
+        let folder = Folder::read(&self.repo, &head, &self.options)?;
+        let id = folder.id.clone();
+        self.attach(folder);
+        Ok(id)
+    }
+
+    /// Gives the environment the folder that `resolve(WORKTREE)` would otherwise read,
+    /// read on HEAD with `self.options`, and says what `resolve` says of it.
+    pub(crate) fn attach(&mut self, folder: Folder) {
+        // What text output would not say: one line for each list that is not empty.
+        let named = |paths: &[String]| {
+            paths
+                .iter()
+                .map(|p| render::clean(p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if !folder.held.is_empty() && !self.quiet {
+            eprintln!(
+                "working folder: held at HEAD's reading (a syntax error): {}",
+                named(&folder.held)
+            );
+        }
+        if !folder.broken.is_empty() && !self.quiet {
+            eprintln!(
+                "working folder: not read (a syntax error, and not in HEAD): {}",
+                named(&folder.broken)
+            );
+        }
+        self.repo.set_folder(folder);
+    }
+
+    /// Fails, as every place that does not read the folder does, when `rev` is the word
+    /// that names it.
+    pub(crate) fn refuse_worktree(rev: &str) -> Result<(), Failure> {
+        if rev == WORKTREE {
+            return Err(Failure::error(
+                "WORKTREE can be read with --at, or as the second revision of changed and diff",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Fails when the dependency half is asked of the word that names the folder.
+    pub(crate) fn refuse_deps_at_worktree(rev: &str) -> Result<(), Failure> {
+        if rev == WORKTREE {
+            return Err(Failure::error("--deps cannot be asked of WORKTREE"));
+        }
+        Ok(())
+    }
+
+    /// Whether `commit` is the working folder's id.
+    pub(crate) fn is_folder(&self, commit: &Oid) -> bool {
+        self.repo.folder().is_some_and(|f| &f.id.0 == commit)
+    }
+
+    /// A revision as an answer names it: `WORKTREE` for the folder's id, else the full id.
+    pub(crate) fn shown(&self, commit: &CommitId) -> String {
+        match self.repo.folder() {
+            Some(f) if f.id == *commit => WORKTREE.to_string(),
+            _ => commit.0.to_hex(),
+        }
+    }
+
+    /// [`Env::shown`] of a commit of the store's.
+    pub(crate) fn shown_oid(&self, commit: &Oid) -> String {
+        self.shown(&CommitId(commit.clone()))
+    }
+
+    /// The keys an answer about the folder adds; `None` for a commit.
+    pub(crate) fn folder_keys(&self) -> Option<FolderKeys> {
+        self.repo.folder().map(|f| FolderKeys {
+            base: f.base.0.to_hex(),
+            held: f.held.clone(),
+            broken: f.broken.clone(),
+        })
+    }
+
+    /// The store, with the folder's record, if one is attached, kept in memory only.
+    pub(crate) fn open_store(&self) -> Result<SqliteStore, Failure> {
+        let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
+            .iter()
+            .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
+            .collect();
+        let mut store = SqliteStore::open(&self.store_path, &languages)?;
+        if let Some(folder) = self.repo.folder() {
+            store.keep_unwritten(&folder.id.0);
+        }
+        Ok(store)
+    }
+
+    /// The dependency file, beside the store.
+    pub(crate) fn deps_path(&self) -> PathBuf {
+        SqliteDepsStore::path_beside(&self.store_path)
+    }
+
+    /// The directory that holds the dependency file, where trees are exported for the
+    /// indexer.
+    pub(crate) fn deps_dir(&self) -> PathBuf {
+        deps_dir_of(&self.store_path)
+    }
+}
+
+/// The directory that holds the dependency file beside the store at `store_path`.
+fn deps_dir_of(store_path: &Path) -> PathBuf {
+    match SqliteDepsStore::path_beside(store_path).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// A repository with its commit's definitions, indexed.
+pub(crate) struct Indexed {
+    pub(crate) env: Env,
+    pub(crate) commit: CommitId,
+    pub(crate) defs: Vec<DefAt>,
+    pub(crate) summary: IndexSummary,
+    /// Each definition's lineage by (path, index in its file); `None` when the history
+    /// was not looked for, or has not been indexed.
+    pub(crate) lineages: Option<BTreeMap<(String, u32), LineageId>>,
+}
+
+/// The commit's definitions, indexed. With `with_lineages`, also their lineages when the
+/// history has been indexed (`leyline index`, `leyline lineage`); this never indexes
+/// history itself.
+pub(crate) fn load(
+    global: &GlobalOptions,
+    rev: &str,
+    with_lineages: bool,
+) -> Result<Indexed, Failure> {
+    let mut env = Env::new(global)?;
+    let commit = env.resolve(rev)?;
+    let mut store = env.open_store()?;
+    let summary = index_tree(&env.repo, &mut store, &commit, &env.options)?;
+    eprintln!(
+        "indexed {} files ({} parsed, {} cached); skipped {} large, {} with non-UTF-8 paths, \
+         {} symlinks, {} submodules, {} ignored",
+        summary.files,
+        summary.parsed,
+        summary.cached,
+        summary.skipped_large,
+        summary.skipped_non_utf8,
+        summary.skipped_symlinks,
+        summary.skipped_submodules,
+        summary.skipped_ignored,
+    );
+    let defs = defs_at(&env.repo, &store, &commit, &env.options)?;
+    // The folder's step alone, and only when HEAD's record is stored under the options in
+    // force: `show` never indexes history, at a commit or at the folder.
+    if with_lineages {
+        index_folder_step(&env.repo, &mut store, &env.options)?;
+    }
+    let lineages = if with_lineages {
+        match lineages_at(&env.repo, &store, &commit, &env.options) {
+            Ok(tracked) => Some(
+                tracked
+                    .into_iter()
+                    .map(|t| ((t.def.path, t.def.index), t.lineage))
+                    .collect(),
+            ),
+            Err(Error::HistoryNotIndexed(_)) => None,
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        None
+    };
+    Ok(Indexed {
+        env,
+        commit,
+        defs,
+        summary,
+        lineages,
+    })
+}

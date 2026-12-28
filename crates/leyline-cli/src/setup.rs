@@ -7,8 +7,8 @@ use std::io::Write;
 
 use sorcerer_leyline_deps::{SetupDone, SetupError, config_of, copy_dir, home, setup, setup_of};
 
-use crate::Failure;
-use crate::render::clean;
+use crate::cli::failure::Failure;
+use crate::cli::render::clean;
 
 /// Standard output, written a line at a time and flushed, so that each line is out
 /// before the step it describes. The first error is kept and nothing more is written.
