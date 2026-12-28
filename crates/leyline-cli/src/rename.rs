@@ -476,7 +476,7 @@ fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
                 defs.iter().map(|(a, n)| (a.clone(), n.as_str())).collect();
             no_indexer_failure(&defs, target)
         }
-        Err(_) => not_one(target, &[]),
+        Err(_) => not_one(target, &[]).into(),
     }
 }
 

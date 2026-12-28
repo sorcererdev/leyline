@@ -6,12 +6,13 @@ use sorcerer_leyline_lang::{Idents, address, by_name, normalized_text};
 use sorcerer_leyline_store::LineageId;
 
 use crate::cli::failure::Failure;
-use crate::cli::render::{DefJson, DepLanguageJson, ShowJson, ShowRefs, clean, json, show_human};
+use crate::cli::render::{DefJson, DepLanguageJson, ShowJson, ShowRefs, json, show_human};
 use crate::deps::{
     DepsArgs, DepsFile, Without, human_line, language_half, needed, note, ok_json,
     unavailable_json, without_json,
 };
 use crate::env::Indexed;
+use crate::error::Error;
 
 fn is_hex_prefix(s: &str) -> bool {
     s.len() >= 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -79,20 +80,12 @@ fn resolve(defs: &[DefAt], target: &str) -> Vec<usize> {
 }
 
 /// The failure of a `target` that names none of the definitions or several, these
-/// addresses: exit code 2 with the candidates.
-pub fn not_one(target: &str, found: &[String]) -> Failure {
-    if found.is_empty() {
-        return Failure {
-            code: 2,
-            message: format!("no definition matches {}", clean(target)),
-        };
+/// addresses.
+pub fn not_one(target: &str, found: &[String]) -> Error {
+    Error::NotOne {
+        target: target.to_string(),
+        found: found.to_vec(),
     }
-    let mut message = format!("{} matches {} definitions:", clean(target), found.len());
-    for address in found {
-        message.push_str("\n  ");
-        message.push_str(&clean(address));
-    }
-    Failure { code: 2, message }
 }
 
 /// The one definition `target` names; exit code 2 with the candidates when it names none
@@ -106,7 +99,8 @@ pub fn pick(defs: &[DefAt], target: &str) -> Result<usize, Failure> {
                 .iter()
                 .map(|&m| address(&defs[m].path, &defs[m].def.name))
                 .collect::<Vec<_>>(),
-        )),
+        )
+        .into()),
     }
 }
 

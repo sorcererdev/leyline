@@ -5,6 +5,7 @@ use std::path::{Component, Path};
 use crate::cli::failure::Failure;
 use crate::cli::render::{DefJson, DefsJson, Skipped, clean, defs_table, json};
 use crate::env::{Env, Indexed};
+use crate::error::Error;
 
 /// `path` itself, or a file below it; every file when `path` is empty (the root).
 pub fn within(file: &str, path: &str) -> bool {
@@ -76,8 +77,10 @@ fn canonical(path: &Path) -> std::path::PathBuf {
 /// PATH as typed, resolved to a path from the root of the repository: relative to the
 /// directory the command runs from when that is inside the working tree, else to the
 /// root. An absolute PATH must be inside the working tree.
-pub fn repo_path(env: &Env, path: &str) -> Result<String, Failure> {
-    let outside = || Failure::error(format!("path is outside the repository: {path}"));
+pub fn repo_path(env: &Env, path: &str) -> Result<String, Error> {
+    let outside = || Error::PathOutside {
+        path: path.to_string(),
+    };
     let as_path = Path::new(path);
     if as_path.is_absolute() {
         let work = env.repo.work_dir().ok_or_else(outside)?;

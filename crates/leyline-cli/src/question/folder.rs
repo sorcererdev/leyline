@@ -539,7 +539,8 @@ pub(super) fn find_in_folder(
             return Err(not_one(
                 target,
                 &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
-            ));
+            )
+            .into());
         }
     };
     let here = with[i].0.to_string();

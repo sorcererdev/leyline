@@ -4,6 +4,7 @@
 pub mod adapters;
 pub mod cli;
 pub mod domain;
+mod error;
 pub mod ports;
 pub mod usecases;
 

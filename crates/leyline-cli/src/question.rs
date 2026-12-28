@@ -300,7 +300,8 @@ pub(crate) fn find_with(
         many => Err(not_one(
             target,
             &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
-        )),
+        )
+        .into()),
     }
 }
 
@@ -349,7 +350,8 @@ pub(crate) fn no_indexer_failure(defs: &[(String, &str)], target: &str) -> Failu
         many => not_one(
             target,
             &many.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
-        ),
+        )
+        .into(),
     }
 }
 
