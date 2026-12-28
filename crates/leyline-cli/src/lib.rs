@@ -14,7 +14,6 @@ mod diff;
 mod doctor;
 mod history_questions;
 mod live;
-mod question;
 mod rename;
 mod setup;
 mod through;

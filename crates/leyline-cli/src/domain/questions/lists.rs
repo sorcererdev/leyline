@@ -224,6 +224,75 @@ pub(crate) fn answer(
     }
 }
 
+/// What `reach` answers.
+pub(crate) struct Reaches {
+    /// Whether `a` reaches `b`.
+    pub(crate) reaches: bool,
+    /// From `a` to `b`, consecutive equal addresses once; empty when it does not reach.
+    pub(crate) chain: Vec<String>,
+    /// How many definitions were reached: every one when it does not reach; when it does,
+    /// those reached when the chain was found.
+    pub(crate) reached: u32,
+}
+
+/// What the answer of `reach` is made from besides its search: the table searched, the
+/// two targets, the view and how many places it lists.
+pub(crate) struct ReachOf<'a> {
+    pub(crate) places: &'a Places,
+    pub(crate) a: &'a Target,
+    pub(crate) b: &'a Target,
+    pub(crate) view: &'a View,
+    pub(crate) listing: Listing,
+}
+
+/// The answer of `reach` of the two targets `of` names, from `searched`, the search of
+/// its table, with `notes`; the places named on the way that the view leaves out are not
+/// counted.
+pub(crate) fn reach_answer(
+    of: &ReachOf<'_>,
+    searched: &Reach,
+    notes: Vec<String>,
+) -> Answer<Reaches> {
+    let ReachOf {
+        places,
+        a,
+        b,
+        view,
+        listing,
+    } = *of;
+    let chain = chain_addresses(places, searched.chain.as_deref().unwrap_or_default(), view);
+    let placed = places_of(places, &searched.named, view);
+    let named_left_out = (searched.named.len() - placed.len()) as u32;
+    Answer {
+        question: "reach",
+        target: format!(
+            "{} -> {}",
+            without_ordinals(&a.here),
+            without_ordinals(&b.here)
+        ),
+        at: view.at.clone(),
+        answer: Reaches {
+            reaches: searched.chain.is_some(),
+            chain,
+            reached: searched.reached,
+        },
+        complete: searched.complete,
+        remainder: remainder(searched.unsettled - named_left_out, placed, listing),
+        elsewhere: Elsewhere::none(),
+        implied: Vec::new(),
+        within: None,
+        files_not_read: searched.files_not_read,
+        files_not_covered: files_not_covered(places),
+        not_covered: NOT_COVERED,
+        notes,
+        target_not_covered: false,
+        shallow: false,
+        folder: None,
+        edited: None,
+        inputs_changed: None,
+    }
+}
+
 /// The search from `a` alone, with no end: a complete `no`, with `reached` as the
 /// search from `a` gives it.
 pub(crate) fn reach_from(places: &Places, a: DefId) -> Reach {

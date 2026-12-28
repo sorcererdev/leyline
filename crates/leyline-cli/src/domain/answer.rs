@@ -69,6 +69,33 @@ pub(crate) struct Answer<T, I = Item> {
     pub(crate) inputs_changed: Option<Vec<String>>,
 }
 
+impl<T, I> Answer<T, I> {
+    /// The same answer with what the question asks for made `f` of it: the shape its JSON
+    /// writes, say.
+    pub(crate) fn map<U>(self, f: impl FnOnce(T) -> U) -> Answer<U, I> {
+        Answer {
+            question: self.question,
+            target: self.target,
+            at: self.at,
+            answer: f(self.answer),
+            complete: self.complete,
+            remainder: self.remainder,
+            elsewhere: self.elsewhere,
+            implied: self.implied,
+            within: self.within,
+            files_not_read: self.files_not_read,
+            files_not_covered: self.files_not_covered,
+            not_covered: self.not_covered,
+            notes: self.notes,
+            target_not_covered: self.target_not_covered,
+            shallow: self.shallow,
+            folder: self.folder,
+            edited: self.edited,
+            inputs_changed: self.inputs_changed,
+        }
+    }
+}
+
 /// The places the engine did not settle, or the steps it guessed.
 #[derive(Serialize)]
 pub(crate) struct Remainder<I = Item> {
