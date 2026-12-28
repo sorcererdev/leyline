@@ -33,6 +33,8 @@ impl Notes for WatchNotes {
 
     fn tree_indexed(&self, _summary: &IndexSummary) {}
 
+    fn history_rebuilt(&self) {}
+
     fn history_indexed(&self, _summary: &HistorySummary) {}
 
     fn no_file_matches(&self, _path: &str) {}
@@ -164,6 +166,7 @@ mod tests {
             rebuilt: true,
             ..HistorySummary::default()
         };
+        notes.history_rebuilt();
         notes.history_indexed(&summary);
         notes.no_file_matches("src");
         notes.indexer_starts_again(&run(&commit, RunReason::Asked), "c.py");

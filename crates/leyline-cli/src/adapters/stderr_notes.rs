@@ -58,13 +58,14 @@ impl Notes for StderrNotes {
         ));
     }
 
+    fn history_rebuilt(&self) {
+        self.say(
+            "leyline: the history is deeper than when it was indexed (a shallow clone was \
+             deepened); the stored lineages were cleared and computed again",
+        );
+    }
+
     fn history_indexed(&self, summary: &HistorySummary) {
-        if summary.rebuilt {
-            self.say(
-                "leyline: the history is deeper than when it was indexed (a shallow clone was \
-                 deepened); the stored lineages were cleared and computed again",
-            );
-        }
         self.say(&format!(
             "indexed history: {} commits ({} processed, {} already done), {} events{}",
             summary.commits,
@@ -248,6 +249,7 @@ mod tests {
         notes.history_indexed(&summary);
         summary.shallow = true;
         summary.rebuilt = true;
+        notes.history_rebuilt();
         notes.history_indexed(&summary);
         assert_eq!(
             notes.kept(),

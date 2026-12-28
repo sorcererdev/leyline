@@ -18,7 +18,7 @@ use crate::answer::Answer;
 use crate::cli::failure::Failure;
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::target::{by_address_or_name, not_one};
-use crate::index::index_revs;
+use crate::usecases::index_history::index_revs;
 
 /// The note of every answer about the working folder.
 const FROM_HEAD: &str = "answered from the dependency half of HEAD";
@@ -112,7 +112,7 @@ impl Worktree {
     /// the semantic diff from `base`, then [`Worktree::of`].
     pub(super) fn read(env: &Env, base: &CommitId, folder: &CommitId) -> Result<Worktree, Failure> {
         let mut store = env.open_store()?;
-        index_revs(env, &mut store, std::slice::from_ref(folder))?;
+        index_revs(&mut env.reading(&mut store), std::slice::from_ref(folder))?;
         let diff = semantic_diff(&env.repo, &mut store, base, folder, &env.options)?;
         Worktree::of(env, &store, folder, &diff)
     }

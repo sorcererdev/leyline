@@ -21,10 +21,10 @@ use crate::cli::render::{
 };
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::reports::deps_half::skipped;
-use crate::index::index_revs;
 use crate::ports::notes::RunReason;
 use crate::question::{AtFolder, FolderThrough, diff_at_folder};
 use crate::usecases::deps_half::{HalfAsked, cannot_be_had, language_half, languages_at, needed};
+use crate::usecases::index_history::index_revs;
 
 /// `  (guess 0.74)` for a guess, else nothing.
 fn guess_suffix(guess: Option<f64>) -> String {
@@ -692,7 +692,7 @@ pub fn run(
     let to = env.resolve(b)?;
     let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, &[from.clone(), to.clone()])?;
+    index_revs(&mut env.reading(&mut store), &[from.clone(), to.clone()])?;
     let d = semantic_diff(&env.repo, &mut store, &from, &to, &env.options)?;
     let found = found(
         env,

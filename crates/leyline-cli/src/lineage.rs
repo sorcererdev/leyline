@@ -10,7 +10,7 @@ use crate::adapters::env::Env;
 use crate::cli::failure::Failure;
 use crate::cli::render::{EventJson, LineageJson, clean, json};
 use crate::domain::target::pick;
-use crate::index::index_revs;
+use crate::usecases::index_history::index_revs;
 
 /// `(year, month, day)` of the day `days` after 1970-01-01 (proleptic Gregorian).
 fn civil(days: i64) -> (i64, i64, i64) {
@@ -203,7 +203,7 @@ pub fn run(
     let commit = env.resolve(at)?;
     let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, std::slice::from_ref(&commit))?;
+    index_revs(&mut env.reading(&mut store), std::slice::from_ref(&commit))?;
     let (defs, lineages, at_index) = tracked(env, &store, &commit, target)?;
     let chosen = &defs[at_index];
     let lineage = lineages[at_index];

@@ -157,6 +157,10 @@ impl Notes for NotesInForce {
         self.in_force().tree_indexed(summary);
     }
 
+    fn history_rebuilt(&self) {
+        self.in_force().history_rebuilt();
+    }
+
     fn history_indexed(&self, summary: &HistorySummary) {
         self.in_force().history_indexed(summary);
     }

@@ -2,29 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use sorcerer_leyline_history::{CommitId, HistorySummary, index_history};
-use sorcerer_leyline_store::SqliteStore;
-
 use crate::adapters::env::Env;
 use crate::cli::deps_words::{human_line, language_json, note};
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
 use crate::domain::deps_request::{DepsArgs, Without};
-use crate::ports::notes::Notes;
 use crate::usecases::deps_half::{self, forget_failures};
-
-/// Indexes the history reachable from `tips`, and says what it did through `env.notes`.
-/// When the working folder is among them, its step is run in memory after
-/// HEAD's history.
-pub fn index_revs(
-    env: &Env,
-    store: &mut SqliteStore,
-    tips: &[CommitId],
-) -> Result<HistorySummary, Failure> {
-    let summary = index_history(&env.repo, store, tips, &env.options)?;
-    env.notes.history_indexed(&summary);
-    Ok(summary)
-}
+use crate::usecases::index_history::index_revs;
 
 /// Indexes the history reachable from `revs` (`HEAD` when none); with `deps`
 /// (`--deps`), then asks the dependency half of each revision itself, once each, in the
@@ -52,7 +36,7 @@ pub fn run(
         .map(|r| env.resolve(r))
         .collect::<Result<Vec<_>, _>>()?;
     let mut store = env.open_store()?;
-    let s = index_revs(env, &mut store, &tips)?;
+    let s = index_revs(&mut env.reading(&mut store), &tips)?;
     let halves = match deps {
         Some(args) => Some(halves(env, &revs, args, retry)?),
         None => None,

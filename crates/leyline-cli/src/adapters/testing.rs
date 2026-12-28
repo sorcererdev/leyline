@@ -43,6 +43,9 @@ impl Notes for Heard {
     fn tree_indexed(&self, summary: &IndexSummary) {
         self.hear(format!("tree_indexed {}", summary.files));
     }
+    fn history_rebuilt(&self) {
+        self.hear("history_rebuilt".to_string());
+    }
     fn history_indexed(&self, summary: &HistorySummary) {
         self.hear(format!("history_indexed {}", summary.commits));
     }

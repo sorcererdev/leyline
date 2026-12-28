@@ -15,8 +15,8 @@ use crate::cli::render::{
     DupeDefJson, DupeExactJson, DupeFamilyJson, DupeSectionJson, DupesJson, clean, json,
 };
 use crate::domain::paths::within;
-use crate::index::index_revs;
 use crate::ports::notes::Notes;
+use crate::usecases::index_history::index_revs;
 
 /// `--level`: the loosest level reported.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -109,7 +109,7 @@ pub fn run(
     let commit = env.resolve(at)?;
     let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, std::slice::from_ref(&commit))?;
+    index_revs(&mut env.reading(&mut store), std::slice::from_ref(&commit))?;
     let mut defs = definitions(&env.repo, &store, &commit, &env.options, ALIKE_RUN)
         .map_err(|e| gather_failure(e, env))?;
     // The path of each file is the address of its module, its first definition.

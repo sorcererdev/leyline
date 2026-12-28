@@ -18,11 +18,11 @@ use crate::cli::failure::Failure;
 use crate::cli::render::{clean, json};
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::paths::within;
-use crate::index::index_revs;
 use crate::lineage::{
     NOT_COMMITTED, copy_source, date, event_address, from_address, guess_suffix, stamp, times,
     tracked,
 };
+use crate::usecases::index_history::index_revs;
 
 /// The notes of `changed`.
 const CHANGED_NOTES: [&str; 4] = [
@@ -251,7 +251,7 @@ pub(crate) fn changed_between(
     let (under, from, to) = revisions_under(env, a, b, path)?;
     let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, &[from.clone(), to.clone()])?;
+    index_revs(&mut env.reading(&mut store), &[from.clone(), to.clone()])?;
     let inside = |file: &str| under.as_deref().is_none_or(|u| within(file, u));
     let (files_a, files_b) = (
         language_files(&env.repo, &from, &env.options)?,
@@ -471,7 +471,7 @@ fn lineage_of(env: &mut Env, target: &str, at: &str, also: &[&str]) -> Result<Li
     }
     let env = &*env;
     let mut store = env.open_store()?;
-    let summary = index_revs(env, &mut store, &tips)?;
+    let summary = index_revs(&mut env.reading(&mut store), &tips)?;
     let (defs, lineages, i) = tracked(env, &store, &commit, target)?;
     let events = events_at(&env.repo, &store, lineages[i], &commit)?;
     let times = times(&store, &events)?;
@@ -709,7 +709,7 @@ pub fn copies(env: &mut Env, target: &str, at: &str, as_json: bool) -> Result<St
     let commit = env.resolve(at)?;
     let env = &*env;
     let mut store = env.open_store()?;
-    index_revs(env, &mut store, std::slice::from_ref(&commit))?;
+    index_revs(&mut env.reading(&mut store), std::slice::from_ref(&commit))?;
     let (defs, _, i) = tracked(env, &store, &commit, target)?;
     let shape = defs[i].def.shape;
     let mut found: Vec<String> = defs

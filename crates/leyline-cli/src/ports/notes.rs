@@ -18,8 +18,10 @@ pub(crate) trait Notes {
     fn folder_read(&self, folder: &Folder);
     /// A commit's tree was indexed into the store.
     fn tree_indexed(&self, summary: &IndexSummary);
-    /// The history reachable from the revisions asked was indexed (and, when
-    /// `summary.rebuilt`, cleared and computed again first).
+    /// The history was deeper than when it was indexed (a shallow clone was deepened): the
+    /// lineages stored were cleared and computed again.
+    fn history_rebuilt(&self);
+    /// The history reachable from the revisions asked was indexed.
     fn history_indexed(&self, summary: &HistorySummary);
     /// No file indexed is at or under `path`, the path as typed.
     fn no_file_matches(&self, path: &str);
