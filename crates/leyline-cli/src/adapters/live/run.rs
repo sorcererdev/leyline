@@ -2,14 +2,6 @@
 //! only and to whoever holds the address it printed, the description of what changed
 //! between HEAD and the working folder.
 
-mod answer;
-mod bell;
-mod board;
-mod follow;
-mod reach;
-mod serve;
-mod source;
-
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -21,21 +13,22 @@ use crate::cli::failure::Failure;
 use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
 use crate::domain::deps_request::DepsArgs;
 
-use answer::Asked;
-use bell::Bell;
-use board::Board;
-use source::Source;
+use super::answer::Asked;
+use super::bell::Bell;
+use super::board::Board;
+use super::source::Source;
+use super::{follow, reach, serve, source};
 
 /// What the command line asks of `city --watch`.
-pub struct Wanted<'a> {
+pub(crate) struct Wanted<'a> {
     /// Only definitions whose file is this file or under this directory.
-    pub path: Option<&'a str>,
+    pub(crate) path: Option<&'a str>,
     /// The port to listen on; a free one when `None`.
-    pub port: Option<u16>,
+    pub(crate) port: Option<u16>,
     /// What uses what changed is also asked: `--deps`.
-    pub deps: Option<DepsArgs>,
+    pub(crate) deps: Option<DepsArgs>,
     /// The most bytes of line text the code may hold; `None`: the code is left out.
-    pub code_limit: Option<u64>,
+    pub(crate) code_limit: Option<u64>,
 }
 
 /// The digits of the token: 16 bytes, 32 hexadecimal digits.
@@ -48,7 +41,7 @@ const TOKEN_BYTES: usize = 16;
 /// in for HEAD's commit. The empty string when the command is stopped, once the answer
 /// in the making is done and a run of the indexer is stopped. When the folder can no
 /// longer be followed, the command stops as it does then, and fails saying why.
-pub fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
+pub(crate) fn run(cli: &Cli, wanted: &Wanted) -> Result<String, Failure> {
     // What can never be answered fails before anything is printed.
     let env = Env::new(&cli.global_options())?;
     let asked = Asked {

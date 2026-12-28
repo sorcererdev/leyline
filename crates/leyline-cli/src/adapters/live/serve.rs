@@ -31,8 +31,8 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// What a request must match: the port in its host and origin, and the token.
 pub(crate) struct Guard {
-    pub port: u16,
-    pub token: String,
+    pub(crate) port: u16,
+    pub(crate) token: String,
 }
 
 /// Listens on the loopback address, on `port` or a free one: the server and its port.

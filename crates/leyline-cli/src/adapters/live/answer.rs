@@ -20,13 +20,13 @@ use crate::usecases::city::CodeLimit;
 #[derive(Clone)]
 pub(crate) struct Asked {
     /// Only definitions whose file is this file or under this directory.
-    pub path: Option<String>,
+    pub(crate) path: Option<String>,
     /// What uses what changed: `--deps`.
-    pub deps: Option<DepsArgs>,
+    pub(crate) deps: Option<DepsArgs>,
     /// The most bytes of line text the code may hold; `None`: the code is left out.
-    pub code_limit: Option<u64>,
+    pub(crate) code_limit: Option<u64>,
     /// The engine's ignore file, whose bytes each answer's mark holds; `None` for none.
-    pub ignore_file: Option<PathBuf>,
+    pub(crate) ignore_file: Option<PathBuf>,
 }
 
 /// What an answer without the reach is a function of, the path asked aside, which does
@@ -49,11 +49,11 @@ pub(crate) struct Mark {
 /// An answer, the commit the folder stood on when it was made, whether the reach was
 /// asked, and its mark.
 pub(crate) struct Answer {
-    pub head: CommitId,
+    pub(crate) head: CommitId,
     /// The description, as `city --json` prints it.
-    pub text: String,
-    pub with_reach: bool,
-    pub mark: Mark,
+    pub(crate) text: String,
+    pub(crate) with_reach: bool,
+    pub(crate) mark: Mark,
 }
 
 /// The answer for the folder as `source` has it now. Each answer reads the repository

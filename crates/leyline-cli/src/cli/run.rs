@@ -8,6 +8,7 @@ use clap::Parser;
 use sorcerer_leyline_history::Repo;
 
 use crate::adapters::env::{Env, GlobalOptions, start_dir, store_path};
+use crate::adapters::live;
 use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
@@ -18,7 +19,7 @@ use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
 use crate::usecases::city::CodeLimit;
-use crate::{doctor, live, rename, setup};
+use crate::{doctor, rename, setup};
 
 /// The command's output and its exit status.
 fn run(cli: Cli) -> Result<(String, u8), Failure> {
