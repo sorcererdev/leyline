@@ -1,6 +1,7 @@
 //! The command line: the arguments, the dispatch, the failures and the text of answers.
 
 pub(crate) mod args;
+pub(crate) mod changed;
 pub(crate) mod defs;
 pub(crate) mod deps_words;
 pub(crate) mod dupes;

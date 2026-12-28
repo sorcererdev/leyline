@@ -45,6 +45,16 @@ pub(crate) enum Error {
     IsAModule { target: String },
     /// No file read at the revision `at` is under the path `path`, both as typed.
     NoFileRead { at: String, path: String },
+    /// No file read at either revision of `changed`, `from` or `to`, is under the path
+    /// `path`, the three as typed.
+    NoFileReadAtEither {
+        from: String,
+        to: String,
+        path: String,
+    },
+    /// The semantic diff names `address`, which is no definition of either revision: an
+    /// internal fault.
+    NoDefinitionOfEither { address: String },
     /// The working folder is not held by the repository where a question asked of it
     /// needs it.
     FolderNotRead,

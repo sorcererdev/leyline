@@ -8,15 +8,18 @@ use std::path::{Path, PathBuf};
 use sorcerer_leyline_city as city;
 use sorcerer_leyline_history::{BlobId, DefAt};
 use sorcerer_leyline_lang::{address, parse_address};
+use sorcerer_leyline_store::SqliteStore;
 
 use crate::adapters::env::Env;
+use crate::cli::changed::asked;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, clean, json};
 use crate::diff::{Found, found};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::paths::within;
-use crate::history_questions::{Changed, changed_between};
+use crate::domain::reports::changed::Changed;
+use crate::usecases::changed::changed;
 
 /// The directory the files go to when `--out` names none, beside the store file.
 const DEFAULT_DIR: &str = "city";
@@ -150,9 +153,10 @@ fn reach_of(found: Found) -> city::Reach {
     }
 }
 
-/// What the dependency half of the change found, from the store `changed` opened.
+/// What the dependency half of the change found, from `store`, which `changed` read.
 fn found_for(
     env: &Env,
+    store: &SqliteStore,
     changed: &Changed,
     a: &str,
     b: &str,
@@ -160,7 +164,7 @@ fn found_for(
 ) -> Result<Found, Failure> {
     found(
         env,
-        &changed.store,
+        store,
         (&changed.from, a),
         (&changed.to, b),
         &changed.diff,
@@ -277,21 +281,22 @@ pub fn run(env: &mut Env, a: &str, b: &str, wanted: &Wanted) -> Result<String, F
             ));
         }
     }
-    let found = changed_between(env, a, b, path)?;
+    let request = asked(env, a, b, path)?;
+    let mut store = env.open_store()?;
+    let found = changed(&mut env.reading(&mut store), &request)?;
     let reach = match deps {
-        Some(args) => Some(reach_of(found_for(env, &found, a, b, args)?)),
+        Some(args) => Some(reach_of(found_for(env, &store, &found, a, b, args)?)),
         None => None,
     };
-    let under = found.answer.within.clone();
+    let under = found.under.clone();
     let items: Vec<city::Item> = found
-        .answer
-        .answer
+        .items
         .iter()
         .map(|i| city::Item {
             address: i.address.clone(),
             from: i.from.clone(),
             kind: i.kind.clone(),
-            change: i.change.to_string(),
+            change: i.change.as_str().to_string(),
             guess: i.guess,
         })
         .collect();
@@ -319,7 +324,7 @@ pub fn run(env: &mut Env, a: &str, b: &str, wanted: &Wanted) -> Result<String, F
         b: defs_of(&found.defs_b),
         carried,
         files: found.files + outside.len() as u32,
-        files_not_read: found.answer.files_not_read,
+        files_not_read: found.unread,
         folder: env.folder_keys().map(|k| city::Folder {
             base: k.base,
             held: k.held,

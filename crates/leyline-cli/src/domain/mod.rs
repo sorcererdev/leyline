@@ -10,6 +10,7 @@ pub(crate) mod history_answer;
 pub(crate) mod paths;
 pub(crate) mod questions;
 pub(crate) mod reports;
+pub(crate) mod revision;
 pub(crate) mod shown;
 pub(crate) mod target;
 pub(crate) mod through_folder;

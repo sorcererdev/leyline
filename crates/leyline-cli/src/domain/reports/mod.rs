@@ -1,5 +1,6 @@
 //! What each command answers, as data: the command line makes its text and its JSON.
 
+pub(crate) mod changed;
 pub(crate) mod changes;
 pub(crate) mod copies;
 pub(crate) mod defs;

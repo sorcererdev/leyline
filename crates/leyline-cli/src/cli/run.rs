@@ -13,11 +13,11 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::{run_changes, run_copies, run_origin};
 use crate::cli::question::{run_reach, run_users, run_uses};
-use crate::cli::{defs, dupes, index, lineage, show};
+use crate::cli::{changed, defs, dupes, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
-use crate::{city, diff, doctor, history_questions, live, rename, setup};
+use crate::{city, diff, doctor, live, rename, setup};
 
 /// The command's output and its exit status.
 fn run(cli: Cli) -> Result<(String, u8), Failure> {
@@ -224,12 +224,12 @@ fn of_a_question(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
         Command::Reach { a, b, asked } => {
             run_reach(global, a, b, asked, Format::from_json_flag(asked.json))
         }
-        Command::Changed { a, b, path, json } => history_questions::changed(
-            &mut Env::new(global)?,
+        Command::Changed { a, b, path, json } => changed::run(
+            global,
             a.as_deref().unwrap_or("HEAD"),
             b.as_deref().unwrap_or(WORKTREE),
             path.as_deref(),
-            *json,
+            Format::from_json_flag(*json),
         ),
         Command::Changes {
             target,

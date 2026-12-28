@@ -50,6 +50,12 @@ impl From<Error> for Failure {
             Error::NoIndexer { address } => no_indexer(&address),
             Error::IsAModule { target } => is_a_module(&target),
             Error::NoFileRead { at, path } => no_file_read(&at, &path),
+            Error::NoFileReadAtEither { from, to, path } => {
+                no_file_read_at_either(&from, &to, &path)
+            }
+            Error::NoDefinitionOfEither { address } => {
+                Failure::error(no_definition_of_either(&address))
+            }
             Error::FolderNotRead => Failure::error(FOLDER_NOT_READ),
             Error::FileNotRead { path } => Failure::error(file_not_read(&path)),
             Error::HalfCannotBeHad {
@@ -146,6 +152,25 @@ fn no_file_read(at: &str, path: &str) -> Failure {
             render::clean(path)
         ),
     }
+}
+
+/// Exit code 2: no file read at either revision of `changed` is under the path, the three
+/// as typed.
+fn no_file_read_at_either(from: &str, to: &str, path: &str) -> Failure {
+    Failure {
+        code: 2,
+        message: format!(
+            "leyline: no file read at {} or {} matches {}",
+            render::clean(from),
+            render::clean(to),
+            render::clean(path)
+        ),
+    }
+}
+
+/// An address of the semantic diff that is no definition of either revision.
+fn no_definition_of_either(address: &str) -> String {
+    format!("the diff names {address}, which is no definition of either revision")
 }
 
 /// A file of the working folder whose bytes the folder's reading did not keep.
@@ -282,6 +307,32 @@ mod tests {
         };
         let expected = "leyline: no file read at WORKTREE matches no/such\\u{1b}";
         assert_eq!(said(e), (expected.to_string(), 2));
+    }
+
+    /// `history_questions::changed` built these two before: a path under which no file
+    /// is read at either revision, code 2, each name made safe; and an address of the
+    /// diff in neither revision, `Failure::error` of its words, on one line.
+    #[test]
+    fn what_changed_cannot_answer_says_why() {
+        let e = Error::NoFileReadAtEither {
+            from: "v1\u{1b}".to_string(),
+            to: "WORKTREE".to_string(),
+            path: "no/such\u{202e}".to_string(),
+        };
+        let expected = "leyline: no file read at v1\\u{1b} or WORKTREE matches no/such\\u{202e}";
+        assert_eq!(said(e), (expected.to_string(), 2));
+        let e = Error::NoDefinitionOfEither {
+            address: "a.x:gone".to_string(),
+        };
+        let (message, code) = said(e);
+        assert_eq!(
+            (message.as_str(), code),
+            (
+                "leyline: the diff names a.x:gone, which is no definition of either revision",
+                1
+            )
+        );
+        assert!(!message.contains('\n'));
     }
 
     /// `question/folder.rs` built these two before: `Failure::error` of its words, a

@@ -12,7 +12,6 @@ pub mod usecases;
 mod city;
 mod diff;
 mod doctor;
-mod history_questions;
 mod live;
 mod rename;
 mod setup;
