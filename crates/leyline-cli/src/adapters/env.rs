@@ -20,7 +20,7 @@ use crate::domain::folder_keys::{FolderKeys, WORKTREE};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;
 use crate::ports::notes::{IndexerRun, Notes};
-use crate::ports::reading::Reading;
+use crate::ports::reading::{Reading, RepoView};
 
 /// The most an ignore file may hold: more is refused, not read.
 const MAX_IGNORE_BYTES: u64 = 1_048_576;
@@ -330,8 +330,16 @@ impl Env {
         store: &'a mut SqliteStore,
     ) -> Reading<'a, Repo, SqliteStore, NotesInForce> {
         Reading {
-            repo: &self.repo,
+            view: self.view(),
             store,
+        }
+    }
+
+    /// What a use case reads through when it opens no store: the repository, the
+    /// indexing options and the notes in force.
+    pub(crate) fn view(&self) -> RepoView<'_, Repo, NotesInForce> {
+        RepoView {
+            repo: &self.repo,
             options: &self.options,
             notes: &self.notes,
         }

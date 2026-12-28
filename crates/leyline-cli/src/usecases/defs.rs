@@ -31,21 +31,17 @@ pub(crate) fn defs<R: Repository, S: Store, N: Notes, P: TypedPaths>(
     typed_paths: &P,
     request: &Request,
 ) -> Result<Defs, Error> {
+    let view = &reading.view;
     let summary = index_tree(
-        reading.repo,
+        view.repo,
         &mut *reading.store,
         &request.commit,
-        reading.options,
+        view.options,
     )?;
-    reading.notes.tree_indexed(&summary);
-    let definitions = defs_at(
-        reading.repo,
-        &*reading.store,
-        &request.commit,
-        reading.options,
-    )?;
+    view.notes.tree_indexed(&summary);
+    let definitions = defs_at(view.repo, &*reading.store, &request.commit, view.options)?;
     let definitions = match &request.typed_path {
-        Some(typed) => under_the_path(reading.notes, typed_paths, typed, definitions)?,
+        Some(typed) => under_the_path(view.notes, typed_paths, typed, definitions)?,
         None => definitions,
     };
     Ok(Defs {

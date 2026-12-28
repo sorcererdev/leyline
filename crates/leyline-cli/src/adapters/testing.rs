@@ -10,7 +10,7 @@ use sorcerer_leyline_testkit::TestRepo;
 
 use crate::adapters::env::{Env, GlobalOptions};
 use crate::ports::notes::{IndexerRun, Notes};
-use crate::ports::reading::Reading;
+use crate::ports::reading::{Reading, RepoView};
 
 /// The notes a use case gives, each as its method's name and the data it names, in the
 /// order given: `tree_indexed 2` for a tree of two files, `no_file_matches src`.
@@ -93,8 +93,16 @@ impl Bench {
         notes: &'a N,
     ) -> Reading<'a, Repo, SqliteStore, N> {
         Reading {
-            repo: &self.env.repo,
+            view: self.view(notes),
             store,
+        }
+    }
+
+    /// What a use case reads through when it opens no store: the bench's repository and
+    /// options, and `notes`.
+    pub(crate) fn view<'a, N>(&'a self, notes: &'a N) -> RepoView<'a, Repo, N> {
+        RepoView {
+            repo: &self.env.repo,
             options: &self.env.options,
             notes,
         }
