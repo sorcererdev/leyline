@@ -98,17 +98,6 @@ pub(crate) fn half_json(language: &str, half: &HalfOf<'_>) -> DepLanguageJson {
     }
 }
 
-/// The JSON entry of one language's half when it has it, else its status and reason.
-pub(crate) fn language_json(
-    language: &str,
-    half: &Result<TreeDeps, Unavailable>,
-) -> DepLanguageJson {
-    match half {
-        Ok(deps) => ok_json(language, deps),
-        Err(why) => unavailable_json(language, why),
-    }
-}
-
 /// The JSON entry of a language that has the half.
 pub(crate) fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
     half_json(language, &HalfOf::Had(deps))

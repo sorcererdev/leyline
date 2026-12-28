@@ -2,4 +2,5 @@
 
 pub(crate) mod defs;
 pub(crate) mod deps_half;
+pub(crate) mod index;
 pub(crate) mod show;

@@ -11,12 +11,10 @@ use crate::adapters::env::{Env, GlobalOptions, start_dir, store_path};
 use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
-use crate::cli::{defs, show};
+use crate::cli::{defs, index, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::WORKTREE;
-use crate::{
-    city, diff, doctor, dupes, history_questions, index, lineage, live, question, rename, setup,
-};
+use crate::{city, diff, doctor, dupes, history_questions, lineage, live, question, rename, setup};
 
 /// The command's output and its exit status.
 fn run(cli: Cli) -> Result<(String, u8), Failure> {
@@ -136,7 +134,13 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: true,
             });
-            index::run(&mut Env::new(global)?, revs, *json, deps.as_ref(), *retry)
+            index::run(
+                global,
+                revs,
+                deps.as_ref(),
+                *retry,
+                Format::from_json_flag(*json),
+            )
         }
         Command::Lineage {
             target,
