@@ -2,12 +2,36 @@
 //! names. The words and the exit code of each are the command line's, in
 //! `cli/failure.rs`; this type has neither.
 
+use sorcerer_leyline_history::error::Error as HistoryError;
+use sorcerer_leyline_store::error::StoreError;
+
 /// One failure that can end a command. A variant holds the values its message names.
 #[derive(Debug)]
 pub(crate) enum Error {
+    /// What the history library could not do: find or read the repository, a revision,
+    /// the ignore file, a file over its budget, the folder.
+    History(HistoryError),
+    /// What the store could not do: open, read or write the store file.
+    Store(StoreError),
     /// A target that names no definition (`found` empty) or several: the addresses of
     /// those it names, in the order found.
     NotOne { target: String, found: Vec<String> },
     /// A path given to a command that is not inside the working tree, as typed.
     PathOutside { path: String },
+    /// `WORKTREE` given where the working folder is not read.
+    WorktreeRefused,
+    /// The dependency half asked of `WORKTREE`.
+    DepsAtWorktree,
+}
+
+impl From<HistoryError> for Error {
+    fn from(e: HistoryError) -> Error {
+        Error::History(e)
+    }
+}
+
+impl From<StoreError> for Error {
+    fn from(e: StoreError) -> Error {
+        Error::Store(e)
+    }
 }

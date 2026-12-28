@@ -604,6 +604,7 @@ mod tests {
     use super::{Disk, Failed, Hearing, LOOK, Own, Places, Source};
     use crate::adapters::env::Env;
     use crate::cli::args::Cli;
+    use crate::cli::failure::Failure;
 
     /// A repository whose files are `files`, committed, and its environment, with a
     /// store of its own.
@@ -622,7 +623,8 @@ mod tests {
                     .chain(["--store", at.to_str().unwrap(), "city"]),
             )
             .unwrap();
-        let env = Env::new(&cli.global_options()).unwrap_or_else(|f| panic!("{}", f.message));
+        let env = Env::new(&cli.global_options())
+            .unwrap_or_else(|e| panic!("{}", Failure::from(e).message));
         (r, store, env)
     }
 

@@ -6,14 +6,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use sorcerer_leyline_history::{
-    CommitId, DefAt, Error, Folder, IgnoreSet, IndexSummary, Options, Repo, defs_at,
-    index_folder_step, index_tree, lineages_at,
+    CommitId, DefAt, Error as HistoryError, Folder, IgnoreSet, IndexSummary, Options, Repo,
+    defs_at, index_folder_step, index_tree, lineages_at,
 };
 use sorcerer_leyline_store::{LineageId, Oid, SqliteDepsStore, SqliteStore};
 
-use crate::cli::failure::Failure;
-use crate::cli::render;
+use crate::domain::clean::clean;
 use crate::domain::folder_keys::{FolderKeys, WORKTREE};
+use crate::error::Error;
 
 /// The most an ignore file may hold: more is refused, not read.
 const MAX_IGNORE_BYTES: u64 = 1_048_576;
@@ -23,9 +23,9 @@ const MAX_IGNORE_BYTES: u64 = 1_048_576;
 /// (`in_tree`) is read only when it is a regular file: a repository can commit a
 /// symbolic link to anything on the machine, and it is not followed. `Ok(None)` when
 /// `in_tree` and nothing is there.
-fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, Error> {
+fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, HistoryError> {
     let shown = path.display().to_string();
-    let refuse = |why: String| Error::IgnoreFile(shown.clone(), why);
+    let refuse = |why: String| HistoryError::IgnoreFile(shown.clone(), why);
     if in_tree {
         match std::fs::symlink_metadata(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -51,7 +51,7 @@ fn read_ignore(path: &Path, in_tree: bool) -> Result<Option<IgnoreSet>, Error> {
     }
     let text = String::from_utf8(bytes).map_err(|_| refuse("it is not UTF-8".to_string()))?;
     IgnoreSet::parse(&text).map(Some).map_err(|e| match e {
-        Error::IgnoreFile(_, why) => Error::IgnoreFile(shown, why),
+        HistoryError::IgnoreFile(_, why) => HistoryError::IgnoreFile(shown, why),
         e => e,
     })
 }
@@ -67,7 +67,11 @@ pub(crate) fn engine_ignore_file(repo: &Repo, ignore_file: Option<&Path>) -> Opt
 
 /// The indexing options: `--ignore-file`, else `.leyline/ignore` at the root of the
 /// working tree when there is one; and `--file-budget`, where 0 is no limit.
-fn options(repo: &Repo, ignore_file: Option<&Path>, file_budget: f64) -> Result<Options, Error> {
+fn options(
+    repo: &Repo,
+    ignore_file: Option<&Path>,
+    file_budget: f64,
+) -> Result<Options, HistoryError> {
     let ignore = match ignore_file {
         Some(path) => read_ignore(path, false)?,
         None => match engine_ignore_file(repo, None) {
@@ -161,7 +165,7 @@ fn engine_made(repo: &Repo, store_path: &Path) -> Option<sorcerer_leyline_histor
 }
 
 impl Env {
-    pub(crate) fn new(global: &GlobalOptions) -> Result<Env, Failure> {
+    pub(crate) fn new(global: &GlobalOptions) -> Result<Env, Error> {
         let start = start_dir(global);
         let repo = Repo::discover(&start)?;
         let mut options = options(&repo, global.ignore_file.as_deref(), global.file_budget)?;
@@ -180,7 +184,7 @@ impl Env {
     /// attaches it to `self.repo`; the id returned is the folder's. Once a folder is
     /// attached, `HEAD` names the commit it was read on: one reading of HEAD decides
     /// both, though HEAD moves meanwhile.
-    pub(crate) fn resolve(&mut self, rev: &str) -> Result<CommitId, Failure> {
+    pub(crate) fn resolve(&mut self, rev: &str) -> Result<CommitId, Error> {
         if rev == "HEAD"
             && let Some(folder) = self.repo.folder()
         {
@@ -206,7 +210,7 @@ impl Env {
         let named = |paths: &[String]| {
             paths
                 .iter()
-                .map(|p| render::clean(p))
+                .map(|p| clean(p))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -227,19 +231,17 @@ impl Env {
 
     /// Fails, as every place that does not read the folder does, when `rev` is the word
     /// that names it.
-    pub(crate) fn refuse_worktree(rev: &str) -> Result<(), Failure> {
+    pub(crate) fn refuse_worktree(rev: &str) -> Result<(), Error> {
         if rev == WORKTREE {
-            return Err(Failure::error(
-                "WORKTREE can be read with --at, or as the second revision of changed and diff",
-            ));
+            return Err(Error::WorktreeRefused);
         }
         Ok(())
     }
 
     /// Fails when the dependency half is asked of the word that names the folder.
-    pub(crate) fn refuse_deps_at_worktree(rev: &str) -> Result<(), Failure> {
+    pub(crate) fn refuse_deps_at_worktree(rev: &str) -> Result<(), Error> {
         if rev == WORKTREE {
-            return Err(Failure::error("--deps cannot be asked of WORKTREE"));
+            return Err(Error::DepsAtWorktree);
         }
         Ok(())
     }
@@ -272,7 +274,7 @@ impl Env {
     }
 
     /// The store, with the folder's record, if one is attached, kept in memory only.
-    pub(crate) fn open_store(&self) -> Result<SqliteStore, Failure> {
+    pub(crate) fn open_store(&self) -> Result<SqliteStore, Error> {
         let languages: Vec<(&str, u32, [u8; 32])> = sorcerer_leyline_lang::all()
             .iter()
             .map(|l| (l.name, l.config.normalization_version, l.data_fingerprint()))
@@ -322,7 +324,7 @@ pub(crate) fn load(
     global: &GlobalOptions,
     rev: &str,
     with_lineages: bool,
-) -> Result<Indexed, Failure> {
+) -> Result<Indexed, Error> {
     let mut env = Env::new(global)?;
     let commit = env.resolve(rev)?;
     let mut store = env.open_store()?;
@@ -353,7 +355,7 @@ pub(crate) fn load(
                     .map(|t| ((t.def.path, t.def.index), t.lineage))
                     .collect(),
             ),
-            Err(Error::HistoryNotIndexed(_)) => None,
+            Err(HistoryError::HistoryNotIndexed(_)) => None,
             Err(e) => return Err(e.into()),
         }
     } else {

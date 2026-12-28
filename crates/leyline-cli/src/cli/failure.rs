@@ -29,11 +29,22 @@ impl<E: std::fmt::Display> From<E> for Failure {
 impl From<Error> for Failure {
     fn from(e: Error) -> Failure {
         match e {
+            Error::History(e) => Failure::error(e),
+            Error::Store(e) => Failure::error(e),
             Error::NotOne { target, found } => not_one(&target, &found),
             Error::PathOutside { path } => Failure::error(path_outside(&path)),
+            Error::WorktreeRefused => Failure::error(WORKTREE_REFUSED),
+            Error::DepsAtWorktree => Failure::error(DEPS_AT_WORKTREE),
         }
     }
 }
+
+/// Where `WORKTREE` may be given, to a command that does not read the folder.
+const WORKTREE_REFUSED: &str =
+    "WORKTREE can be read with --at, or as the second revision of changed and diff";
+
+/// The dependency half asked of the folder.
+const DEPS_AT_WORKTREE: &str = "--deps cannot be asked of WORKTREE";
 
 /// Exit code 2 with the candidates, without `leyline: `: `no definition matches x`, or
 /// `x matches 2 definitions:` and then each address on a line of its own, indented by
@@ -64,6 +75,9 @@ fn path_outside(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use sorcerer_leyline_history::error::Error as HistoryError;
+    use sorcerer_leyline_store::error::StoreError;
+
     use super::*;
 
     /// The message and code a failure is given.
@@ -104,5 +118,41 @@ mod tests {
         };
         let expected = "leyline: path is outside the repository: /elsewhere/x\\u{202e}.py";
         assert_eq!(said(e), (expected.to_string(), 1));
+    }
+    /// `Env::refuse_worktree` built this before: `Failure::error` of its sentence.
+    #[test]
+    fn worktree_where_the_folder_is_not_read_is_refused_with_code_1() {
+        let expected = "leyline: WORKTREE can be read with --at, or as the second revision \
+                        of changed and diff";
+        assert_eq!(said(Error::WorktreeRefused), (expected.to_string(), 1));
+    }
+
+    /// `Env::refuse_deps_at_worktree` built this before.
+    #[test]
+    fn the_dependency_half_of_worktree_is_refused_with_code_1() {
+        let expected = "leyline: --deps cannot be asked of WORKTREE";
+        assert_eq!(said(Error::DepsAtWorktree), (expected.to_string(), 1));
+    }
+
+    /// The history library's error went through the blanket `From` before:
+    /// `Failure::error` of its text, made safe.
+    #[test]
+    fn a_history_error_is_its_text_after_leyline_with_code_1() {
+        let e = HistoryError::IgnoreFile("x\n".to_string(), "it is not UTF-8".to_string());
+        let expected = "leyline: cannot read the ignore file x\\n: it is not UTF-8";
+        assert_eq!(said(e.into()), (expected.to_string(), 1));
+        let e = HistoryError::UnknownRevision("nope".to_string());
+        assert_eq!(
+            said(e.into()),
+            ("leyline: unknown revision: nope".to_string(), 1)
+        );
+    }
+
+    /// The store's error went through the blanket `From` before, as the history's did.
+    #[test]
+    fn a_store_error_is_its_text_after_leyline_with_code_1() {
+        let e = StoreError::Foreign("s.db".to_string());
+        let expected = "leyline: s.db is a database but not a Leyline store; refusing to touch it";
+        assert_eq!(said(e.into()), (expected.to_string(), 1));
     }
 }

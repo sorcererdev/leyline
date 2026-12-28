@@ -319,7 +319,7 @@ fn without_indexer(env: &Env, commit: &CommitId, target: &str) -> Failure {
         Ok(defs_at(&env.repo, &store, commit, &env.options)?)
     }) {
         Ok(defs) => defs,
-        Err(failure) => return failure,
+        Err(e) => return e.into(),
     };
     let defs: Vec<(String, &str)> = defs
         .iter()
