@@ -13,11 +13,11 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::{run_changes, run_copies, run_origin};
 use crate::cli::question::{run_reach, run_users, run_uses};
-use crate::cli::{changed, defs, dupes, index, lineage, show};
+use crate::cli::{changed, defs, diff, dupes, index, lineage, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
-use crate::{city, diff, doctor, live, rename, setup};
+use crate::{city, doctor, live, rename, setup};
 
 /// The command's output and its exit status.
 fn run(cli: Cli) -> Result<(String, u8), Failure> {
@@ -171,7 +171,8 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: false,
             });
-            diff::run(&mut Env::new(global)?, a, b, *all, *json, deps.as_ref())
+            let format = Format::from_json_flag(*json);
+            diff::run(global, a, b, *all, format, deps.as_ref())
         }
         Command::Dupes {
             path,

@@ -4,6 +4,7 @@ pub(crate) mod args;
 pub(crate) mod changed;
 pub(crate) mod defs;
 pub(crate) mod deps_words;
+pub(crate) mod diff;
 pub(crate) mod dupes;
 pub(crate) mod failure;
 pub(crate) mod format;

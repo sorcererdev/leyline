@@ -1,6 +1,6 @@
 //! What a command reports besides its output: the words and exit code of a failure.
 
-use sorcerer_leyline_deps::without_ordinals;
+use sorcerer_leyline_deps::{Unavailable, without_ordinals};
 use sorcerer_leyline_dupes::error::GatherError;
 use sorcerer_leyline_history::error::Error as HistoryError;
 
@@ -58,6 +58,12 @@ impl From<Error> for Failure {
             }
             Error::FolderNotRead => Failure::error(FOLDER_NOT_READ),
             Error::FileNotRead { path } => Failure::error(file_not_read(&path)),
+            Error::NeverEven {
+                language,
+                revisions,
+                not_covered,
+                why,
+            } => never_even(&language, &revisions, &not_covered, why.as_deref()),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -171,6 +177,33 @@ fn no_file_read_at_either(from: &str, to: &str, path: &str) -> Failure {
 /// An address of the semantic diff that is no definition of either revision.
 fn no_definition_of_either(address: &str) -> String {
     format!("the diff names {address}, which is no definition of either revision")
+}
+
+/// The two ends of a `diff` that cannot be brought to leave out the same files of
+/// `language`: the revisions as written, the files not covered at either, then, when an
+/// ask failed, why; and what to do. Each made safe.
+fn never_even(
+    language: &str,
+    [a, b]: &[String; 2],
+    not_covered: &[String],
+    why: Option<&Unavailable>,
+) -> Failure {
+    let paths: Vec<String> = not_covered.iter().map(|p| render::clean(p)).collect();
+    let reason = why.map_or(String::new(), |why| {
+        format!(": {}", render::clean(&why.reason()))
+    });
+    Failure {
+        code: 1,
+        message: format!(
+            "leyline: the dependency half cannot be had for {} at {} and {}: the two \
+             revisions cannot be brought to leave out the same files ({}){reason}.\n\
+             Add them to .leyline/ignore, or pass --no-deps to compare without it.",
+            render::clean(language),
+            render::clean(a),
+            render::clean(b),
+            paths.join(", "),
+        ),
+    }
 }
 
 /// A file of the working folder whose bytes the folder's reading did not keep.
@@ -379,6 +412,33 @@ mod tests {
         let expected = "leyline: the dependency half cannot be had for toy at HEAD: the \
                         dependency file cannot be used: locked.";
         assert_eq!(said(e), (expected.to_string(), 1));
+    }
+
+    /// `diff::never_even` built this before: code 1, the revisions as written, the files
+    /// not covered at either end, the reason of the ask that failed when one did, then
+    /// what to do, each made safe.
+    #[test]
+    fn ends_that_cannot_be_brought_even_say_which_files_with_code_1() {
+        let e = |why: Option<Unavailable>| Error::NeverEven {
+            language: "toy".to_string(),
+            revisions: ["v1\u{1b}".to_string(), "HEAD".to_string()],
+            not_covered: vec!["a.x".to_string(), "b\u{1b}.x".to_string()],
+            why: why.map(Box::new),
+        };
+        let expected = "leyline: the dependency half cannot be had for toy at v1\\u{1b} and \
+                        HEAD: the two revisions cannot be brought to leave out the same files \
+                        (a.x, b\\u{1b}.x).\nAdd them to .leyline/ignore, or pass --no-deps to \
+                        compare without it.";
+        assert_eq!(said(e(None)), (expected.to_string(), 1));
+        let why = Unavailable::Failed {
+            indexer: "idx".to_string(),
+            reason: "cannot read\u{1b}".to_string(),
+        };
+        let expected = "leyline: the dependency half cannot be had for toy at v1\\u{1b} and \
+                        HEAD: the two revisions cannot be brought to leave out the same files \
+                        (a.x, b\\u{1b}.x): idx failed: cannot read\\u{1b}.\nAdd them to \
+                        .leyline/ignore, or pass --no-deps to compare without it.";
+        assert_eq!(said(e(Some(why))), (expected.to_string(), 1));
     }
 
     /// The history library's error went through the blanket `From` before:

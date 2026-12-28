@@ -70,6 +70,16 @@ pub(crate) enum Error {
         why: Box<Unavailable>,
         without: Without,
     },
+    /// The two ends of a `diff`, `revisions` as written, cannot be brought to leave out
+    /// the same files of `language`: `not_covered` are the files not covered at either,
+    /// each once, sorted; `why` is the reason of the ask that failed, when one did
+    /// (boxed: it is large).
+    NeverEven {
+        language: String,
+        revisions: [String; 2],
+        not_covered: Vec<String>,
+        why: Option<Box<Unavailable>>,
+    },
 }
 
 impl From<HistoryError> for Error {

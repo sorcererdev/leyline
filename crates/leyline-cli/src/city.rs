@@ -10,16 +10,20 @@ use sorcerer_leyline_history::{BlobId, DefAt};
 use sorcerer_leyline_lang::{address, parse_address};
 use sorcerer_leyline_store::SqliteStore;
 
+use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::Env;
 use crate::cli::changed::asked;
+use crate::cli::diff::language_entries;
 use crate::cli::failure::Failure;
 use crate::cli::render::{DepLanguageJson, clean, json};
-use crate::diff::{Found, folder_languages, found};
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::paths::within;
 use crate::domain::reports::changed::Changed;
+use crate::domain::reports::diff::Half;
+use crate::domain::revision::Revision;
 use crate::usecases::changed::changed;
+use crate::usecases::diff::{self, Strict, found};
 
 /// The directory the files go to when `--out` names none, beside the store file.
 const DEFAULT_DIR: &str = "city";
@@ -90,7 +94,7 @@ fn reach_language(entry: DepLanguageJson, at_folder: bool) -> city::ReachLanguag
 
 /// What the dependency half found, as the city takes it: the causes and the lists as
 /// `diff` writes them.
-fn reach_of(found: Found) -> city::Reach {
+fn reach_of(half: Half) -> city::Reach {
     let addresses = |list: Vec<sorcerer_leyline_deps::Affected>| -> Vec<String> {
         list.into_iter().map(|a| a.address).collect()
     };
@@ -102,10 +106,13 @@ fn reach_of(found: Found) -> city::Reach {
             })
             .collect()
     };
-    match found {
-        Found::Commit {
-            languages, through, ..
-        } => {
+    let languages = language_entries(&half);
+    match half {
+        Half::NotAsked { .. } | Half::Commits { .. } => {
+            let through = match half {
+                Half::Commits { through, .. } => through,
+                _ => None,
+            };
             let (causes, unattributed) = match through {
                 Some(through) => (through.causes, through.unattributed),
                 None => (Vec::new(), Vec::new()),
@@ -125,8 +132,7 @@ fn reach_of(found: Found) -> city::Reach {
                 inputs_changed: Vec::new(),
             }
         }
-        Found::Folder(folder) => {
-            let languages = folder_languages(&folder);
+        Half::Folder(folder) => {
             let (causes, unattributed, cannot_speak_for) = match folder.through {
                 Some(through) => (
                     through.causes,
@@ -153,25 +159,40 @@ fn reach_of(found: Found) -> city::Reach {
     }
 }
 
-/// What the dependency half of the change found, from `store`, which `changed` read.
+/// What the dependency half of the change found, from `store`, which `changed` read: a
+/// half that cannot be had fails, pointing at leaving out `--deps`, at the working folder
+/// too.
 fn found_for(
     env: &Env,
     store: &SqliteStore,
     changed: &Changed,
-    a: &str,
-    b: &str,
+    [a, b]: [&str; 2],
     args: &DepsArgs,
-) -> Result<Found, Failure> {
-    found(
-        env,
+) -> Result<Half, Failure> {
+    let request = diff::Request {
+        from: Revision {
+            commit: changed.from.clone(),
+            typed: a.to_string(),
+        },
+        to: Revision {
+            commit: changed.to.clone(),
+            typed: b.to_string(),
+        },
+        deps: Some(args),
+        without: Without::LeaveOutDeps,
+        strict: Strict::Fail,
+    };
+    let mut half = env.dependency_half();
+    let folder = DiskFolder::new(&env.repo, &env.options);
+    let view = env.view();
+    Ok(found(
+        &view,
+        &mut half.asking(),
         store,
-        (&changed.from, a),
-        (&changed.to, b),
+        &folder,
+        &request,
         &changed.diff,
-        Some(args),
-        Without::LeaveOutDeps,
-        true,
-    )
+    )?)
 }
 
 /// Writes `bytes` to `path` under a temporary name beside it, then renames it onto
@@ -285,7 +306,7 @@ pub fn run(env: &mut Env, a: &str, b: &str, wanted: &Wanted) -> Result<String, F
     let mut store = env.open_store()?;
     let found = changed(&mut env.reading(&mut store), &request)?;
     let reach = match deps {
-        Some(args) => Some(reach_of(found_for(env, &store, &found, a, b, args)?)),
+        Some(args) => Some(reach_of(found_for(env, &store, &found, [a, b], args)?)),
         None => None,
     };
     let under = found.under.clone();

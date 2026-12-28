@@ -10,7 +10,6 @@ pub mod usecases;
 
 // The commands not yet sorted into the layers.
 mod city;
-mod diff;
 mod doctor;
 mod live;
 mod rename;

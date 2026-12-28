@@ -1,7 +1,7 @@
 //! The text of a language's dependency half: the note of the files it does not cover,
 //! the `Dependencies:` line, and its JSON entry, made from [`HalfOf`].
 
-use sorcerer_leyline_deps::{TreeDeps, Unavailable};
+use sorcerer_leyline_deps::TreeDeps;
 
 use crate::cli::render::{DepLanguageJson, clean, thousands};
 use crate::domain::file_not_covered::{FileNotCovered, files_not_covered};
@@ -97,16 +97,6 @@ pub(crate) fn half_json(language: &str, half: &HalfOf<'_>) -> DepLanguageJson {
         HalfOf::NotHadFor(why) => without_json(language, "unavailable", why.to_string()),
         HalfOf::LeftOut(why) => without_json(language, "skipped", why.to_string()),
     }
-}
-
-/// The JSON entry of a language that has the half.
-pub(crate) fn ok_json(language: &str, deps: &TreeDeps) -> DepLanguageJson {
-    half_json(language, &HalfOf::Had(deps))
-}
-
-/// The JSON entry of a language that has not the half, and why.
-pub(crate) fn unavailable_json(language: &str, why: &Unavailable) -> DepLanguageJson {
-    half_json(language, &HalfOf::NotHad(why))
 }
 
 /// The reason of a language's entry at the working folder when HEAD's table was had.
