@@ -2108,3 +2108,407 @@ fn city_asks_the_revisions_then_changed_then_the_half_of_diff() {
     assert_eq!(beside_store(&h), with_the_lock(&h, &["s.db", "s.deps.db"]));
     assert_eq!(h.fake_runs(), 1);
 }
+
+// ---- `city`, each failure and each file made in its order ----
+
+/// What `--deps` asked of the working folder from another revision than HEAD is refused
+/// with.
+const NOT_FROM_HEAD: &str = "leyline: --deps at the working folder is answered only from HEAD\n";
+
+/// The code of [`repo`]'s change from its first commit to its second, over a limit of 1.
+const OVER_THE_LIMIT: &str = "leyline: the code of this change is 54 bytes, over the limit of \
+                              1: --code-limit BYTES allows more, --no-code leaves the code out\n";
+
+/// `leyline -C <repo> --store <dir>/s.db <args>` as on a machine where no indexer is
+/// installed, expecting `code`: the output and the files in `dir` afterwards.
+fn ask_in(dir: &Path, r: &TestRepo, args: &[&str], code: i32) -> (Out, Vec<String>) {
+    let out = run_not_installed(&dir.join("s.db"), r, args, code, &[]);
+    let files = beside(dir);
+    (out, files)
+}
+
+/// The two lines a page written in `dir` ends with: the page, then its description.
+fn wrote(dir: &Path) -> String {
+    format!(
+        "wrote {}\nwrote {}\n",
+        dir.join("city.html").display(),
+        dir.join("city.json").display()
+    )
+}
+
+/// An ignore file that cannot be read ends `city` before anything else is looked at.
+/// Then `WORKTREE` as the first revision is refused. Without `--deps` the PATH is made one
+/// from the root before either revision is resolved; with `--deps` both revisions are
+/// resolved first. Each ends `city` before any line and the store, and no page is written;
+/// on a repository with no commits too.
+#[test]
+fn city_fails_on_the_ignore_file_the_refusal_the_revision_or_the_path_before_any_line() {
+    let ignore = tempfile::tempdir().unwrap();
+    let file = ignore.path().join("ignore");
+    std::fs::write(&file, b"\xff\xfe").unwrap();
+    let file = file.to_str().unwrap();
+    let unreadable = format!("leyline: cannot read the ignore file {file}: it is not UTF-8\n");
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    for args in [
+        &["city"][..],
+        &["city", "HEAD~1", "HEAD", "--deps"],
+        &["city", "WORKTREE", "HEAD"],
+        &["city", "WORKTREE", "HEAD", "--deps", "--json"],
+        &["city", "HEAD~1", "HEAD", "../elsewhere"],
+    ] {
+        let got = ask(&r, &[&["--ignore-file", file][..], args].concat(), 1);
+        pinned(&got, &unreadable, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    for (args, stderr) in [
+        (&["city", "WORKTREE", "HEAD"][..], REFUSED),
+        (&["city", "WORKTREE", "nosuchrev", "../elsewhere"], REFUSED),
+        (&["city", "WORKTREE", "HEAD", "--deps"], REFUSED),
+        (
+            &["city", "WORKTREE", "nosuchrev", "--deps", "--json"],
+            REFUSED,
+        ),
+        (&["city", "HEAD~1", "nosuchrev", "../elsewhere"], OUTSIDE),
+        (
+            &["city", "nosuchrev", "HEAD", "../elsewhere", "--json"],
+            OUTSIDE,
+        ),
+        (&["city", "HEAD~1", "HEAD", "../elsewhere"], OUTSIDE),
+        (
+            &["city", "HEAD~1", "nosuchrev", "../elsewhere", "--deps"],
+            UNKNOWN,
+        ),
+        (
+            &[
+                "city",
+                "nosuchrev",
+                "HEAD",
+                "../elsewhere",
+                "--deps",
+                "--json",
+            ],
+            UNKNOWN,
+        ),
+        (
+            &["city", "HEAD~1", "HEAD", "../elsewhere", "--deps"],
+            OUTSIDE,
+        ),
+        (&["city", "nosuchrev", "HEAD"], UNKNOWN),
+        (&["city", "HEAD", "nosuchrev", "--json"], UNKNOWN),
+        (&["city", "nosuchrev", "WORKTREE", "--deps"], UNKNOWN),
+        (&["city", "nosuchrev", "WORKTREE"], UNKNOWN),
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(&got, stderr, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    for args in [
+        &["city"][..],
+        &["city", "--deps"],
+        &["city", "HEAD", "HEAD", "--json"],
+        &["city", "--deps", "--json"],
+    ] {
+        let got = ask(&TestRepo::new(), args, 1);
+        pinned(&got, "leyline: the repository has no commits\n", &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// `--deps` to the working folder from another revision than HEAD is refused after both
+/// revisions are resolved (the folder said), before the PATH is looked at and the store
+/// made; without `--deps` the description is made.
+#[test]
+fn city_deps_to_the_folder_from_another_revision_is_refused_after_the_folder_is_said() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    for args in [
+        &["city", "HEAD~1", "WORKTREE", "--deps"][..],
+        &[
+            "city",
+            "HEAD~1",
+            "WORKTREE",
+            "../elsewhere",
+            "--deps",
+            "--json",
+        ],
+        &["city", "HEAD~1", "WORKTREE", "no/such", "--deps"],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(&got, &format!("{NOT_PARSED}{NOT_FROM_HEAD}"), &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    let got = ask(&r, &["city", "HEAD~1", "WORKTREE", "--json"], 0);
+    pinned(&got, &format!("{NOT_PARSED}{HISTORY}"), &["s.db"]);
+    assert_ne!(got.0.stdout, "");
+}
+
+/// A store file that is not a database ends `city` before any line, with `--deps` or
+/// without, as a page or JSON; at `WORKTREE`, after the folder's reading is said. It is
+/// left as it was, and nothing else is made.
+#[test]
+fn city_with_a_store_that_is_not_a_database_fails_after_the_folder_is_said() {
+    let r = repo();
+    r.write("bad.py", "def (:\n");
+    for (args, before) in [
+        (&["city", "HEAD~1", "HEAD"][..], ""),
+        (&["city", "HEAD~1", "HEAD", "--json", "--deps"], ""),
+        (&["city", "HEAD~1", "HEAD", "a.py"], ""),
+        (&["city"], NOT_PARSED),
+        (&["city", "--deps", "--json"], NOT_PARSED),
+        (&["city", "HEAD~1", "WORKTREE", "--json"], NOT_PARSED),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("s.db");
+        std::fs::write(&store, "garbage\n").unwrap();
+        let out = run_not_installed(&store, &r, args, 1, &[]);
+        assert_eq!(out.stderr, format!("{before}{FOREIGN}"), "{args:?}");
+        assert_eq!(out.stdout, "", "{args:?}");
+        assert_eq!(beside(dir.path()), ["s.db"], "{args:?}");
+        assert_eq!(std::fs::read(&store).unwrap(), b"garbage\n", "{args:?}");
+    }
+}
+
+/// A file over its budget ends `city` after the store is made and before the history is
+/// said, with `--deps` or without; a file of the folder over its budget ends it as the
+/// folder is read, before any line and file.
+#[test]
+fn city_with_a_file_over_its_budget_fails_after_the_store_is_made() {
+    let r = repo();
+    for args in [
+        &["city", "HEAD~1", "HEAD"][..],
+        &["city", "HEAD~1", "HEAD", "--json", "--deps"],
+        &["city", "HEAD~1", "HEAD", "a.py"],
+    ] {
+        let got = ask(
+            &r,
+            &[&["--file-budget", "0.000000001"][..], args].concat(),
+            1,
+        );
+        pinned(&got, OVER, &["s.db"]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    r.write("a.py", "def f():\n    return 3\n");
+    for args in [
+        &["city"][..],
+        &["city", "--deps", "--json"],
+        &["city", "HEAD~1", "WORKTREE", "a.py", "--json"],
+    ] {
+        let got = ask(
+            &r,
+            &[&["--file-budget", "0.000000001"][..], args].concat(),
+            1,
+        );
+        pinned(&got, OVER, &[]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+}
+
+/// `city` with a PATH under which no file is read at either revision fails, exit 2,
+/// after the history is said and before the dependency half is asked: only the store is
+/// made.
+#[test]
+fn city_of_a_path_that_reads_nothing_fails_after_the_history_before_the_half() {
+    let r = repo();
+    let nothing = format!("{HISTORY}leyline: no file read at HEAD~1 or HEAD matches no/such\n");
+    for args in [
+        &["city", "HEAD~1", "HEAD", "no/such"][..],
+        &["city", "HEAD~1", "HEAD", "no/such", "--deps", "--json"],
+    ] {
+        let got = ask(&r, args, 2);
+        pinned(&got, &nothing, &["s.db"]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+    }
+    r.write("bad.py", "def (:\n");
+    let got = ask(&r, &["city", "HEAD", "WORKTREE", "no/such", "--deps"], 2);
+    pinned(
+        &got,
+        &format!(
+            "{NOT_PARSED}{HISTORY}leyline: no file read at HEAD or WORKTREE matches no/such\n"
+        ),
+        &["s.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// Without the indexer, `city --deps` as a page fails as it does in JSON, after the
+/// history, and writes no page.
+#[test]
+fn city_deps_without_the_indexer_writes_no_page() {
+    let r = repo();
+    let got = ask(&r, &["city", "HEAD~1", "HEAD", "--deps"], 1);
+    pinned(
+        &got,
+        &format!(
+            "{HISTORY}leyline: the dependency half cannot be had for python at HEAD~1: \
+             scip-python is not installed.\nRun `leyline setup`, or leave out --deps.\n"
+        ),
+        &["s.db", "s.deps.db"],
+    );
+    assert_eq!(got.0.stdout, "");
+}
+
+/// A dependency file that is not a database ends `city --deps` after the history, between
+/// two commits naming the first revision and from HEAD to the folder naming HEAD. Nothing
+/// runs, and the file is left as it was.
+#[test]
+fn city_deps_with_a_dependency_file_that_is_not_a_database() {
+    let h = two_with_the_stand_in([&[], &[]], ["", ""]);
+    let deps = h.store().parent().unwrap().join("s.deps.db");
+    std::fs::write(&deps, "garbage\n").unwrap();
+    let unusable = |rev: &str| {
+        format!(
+            "leyline: the dependency half cannot be had for python at {rev}: the dependency \
+             file cannot be used: store database error: file is not a database.\nLeave out \
+             --deps.\n"
+        )
+    };
+    let out = h.run_fake(&["city", "HEAD~1", "HEAD", "--deps", "--json"], 1);
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 7 events\n";
+    assert_eq!(out.stderr, format!("{history}{}", unusable("HEAD~1")));
+    assert_eq!(out.stdout, "");
+    assert_eq!(beside_store(&h), ["s.db", "s.deps.db"]);
+    h.write("new.py", "def (:\n");
+    let out = h.run_fake(&["city", "--deps"], 1);
+    let folder = "working folder: not read (a syntax error, and not in HEAD): new.py\n";
+    let history = "indexed history: 2 commits (0 processed, 2 already done), 0 events\n";
+    assert_eq!(out.stderr, format!("{folder}{history}{}", unusable("HEAD")));
+    assert_eq!(out.stdout, "");
+    assert_eq!(beside_store(&h), ["s.db", "s.deps.db"]);
+    assert_eq!(std::fs::read(&deps).unwrap(), b"garbage\n");
+    assert_eq!(h.fake_runs(), 0);
+}
+
+/// Code over its limit ends `city` after the history and, with `--deps`, after the
+/// dependency half; as a page or JSON, nothing is written.
+#[test]
+fn city_with_code_over_its_limit_fails_after_the_half_and_writes_nothing() {
+    let r = repo();
+    let out = tempfile::tempdir().unwrap();
+    let pages = out.path().join("pages");
+    for args in [
+        &["city", "HEAD~1", "HEAD", "--code-limit", "1"][..],
+        &["city", "HEAD~1", "HEAD", "--code-limit", "1", "--json"],
+        &[
+            "city",
+            "HEAD~1",
+            "HEAD",
+            "--code-limit",
+            "1",
+            "--out",
+            pages.to_str().unwrap(),
+        ],
+    ] {
+        let got = ask(&r, args, 1);
+        pinned(&got, &format!("{HISTORY}{OVER_THE_LIMIT}"), &["s.db"]);
+        assert_eq!(got.0.stdout, "", "{args:?}");
+        assert!(!pages.exists(), "{args:?}");
+    }
+    let h = two_with_the_stand_in([&[], &[]], ["", ""]);
+    let out = h.run_fake(
+        &["city", "HEAD~1", "HEAD", "--deps", "--code-limit", "1"],
+        1,
+    );
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 7 events\n";
+    let running = |rev: &str| format!("running scip-python on {}…\n", short_of(&h, rev));
+    assert_eq!(
+        out.stderr,
+        format!(
+            "{history}{}{}leyline: the code of this change is 32 bytes, over the limit of 1: \
+             --code-limit BYTES allows more, --no-code leaves the code out\n",
+            running("HEAD~1"),
+            running("HEAD")
+        )
+    );
+    assert_eq!(out.stdout, "");
+    let files = with_the_locks(&h, &["HEAD~1", "HEAD"], &["s.db", "s.deps.db"]);
+    assert_eq!(beside_store(&h), files);
+}
+
+/// A page that cannot be written ends `city` after the description is made: a folder
+/// that cannot be made, then the page, then its description, each written under a
+/// temporary name that is taken away when the rename fails. What was written before
+/// stays.
+#[test]
+fn city_whose_page_cannot_be_written_fails_after_the_history() {
+    let r = repo();
+    let scratch = tempfile::tempdir().unwrap();
+    // What the system says of each step, read here as the program will meet it.
+    let file = scratch.path().join("a-file");
+    std::fs::write(&file, "x\n").unwrap();
+    let cannot_make = std::fs::create_dir_all(&file).unwrap_err().to_string();
+    let onto_a_folder = {
+        let (from, onto) = (scratch.path().join("from"), scratch.path().join("onto"));
+        std::fs::write(&from, "x\n").unwrap();
+        std::fs::create_dir(&onto).unwrap();
+        std::fs::rename(&from, &onto).unwrap_err().to_string()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["city", "HEAD~1", "HEAD", "--out", file.to_str().unwrap()];
+    let got = ask_in(dir.path(), &r, &args, 1);
+    let said = format!("leyline: cannot create {}: {cannot_make}\n", file.display());
+    pinned(&got, &format!("{HISTORY}{said}"), &["s.db"]);
+    assert_eq!(got.0.stdout, "");
+    assert_eq!(std::fs::read(&file).unwrap(), b"x\n");
+
+    for (blocked, left) in [
+        ("city.html", &["city.html"][..]),
+        ("city.json", &["city.html", "city.json"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let pages = dir.path().join("pages");
+        std::fs::create_dir_all(pages.join(blocked)).unwrap();
+        let args = ["city", "HEAD~1", "HEAD", "--out", pages.to_str().unwrap()];
+        let got = ask_in(dir.path(), &r, &args, 1);
+        let path = pages.join(blocked);
+        let said = format!(
+            "leyline: cannot write {}: {onto_a_folder}\n",
+            path.display()
+        );
+        pinned(&got, &format!("{HISTORY}{said}"), &["pages", "s.db"]);
+        assert_eq!(got.0.stdout, "");
+        assert_eq!(beside(&pages), left, "{blocked}");
+        assert!(pages.join(blocked).is_dir());
+    }
+}
+
+/// `city` as a page says only the history, then writes the page and its description in
+/// `city` beside the store, or in `--out`, and prints the two lines that say where; as
+/// JSON it writes no file. With `--deps` between two commits, the indexer's lines come
+/// after the history.
+#[test]
+fn city_writes_the_page_then_its_description_and_says_where() {
+    let r = repo();
+    let dir = tempfile::tempdir().unwrap();
+    let got = ask_in(dir.path(), &r, &["city", "HEAD~1", "HEAD"], 0);
+    pinned(&got, HISTORY, &["city", "s.db"]);
+    assert_eq!(got.0.stdout, wrote(&dir.path().join("city")));
+    assert_eq!(beside(&dir.path().join("city")), ["city.html", "city.json"]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let pages = dir.path().join("some").join("pages");
+    let args = ["city", "HEAD~1", "HEAD", "--out", pages.to_str().unwrap()];
+    let got = ask_in(dir.path(), &r, &args, 0);
+    pinned(&got, HISTORY, &["s.db", "some"]);
+    assert_eq!(got.0.stdout, wrote(&pages));
+    assert_eq!(beside(&pages), ["city.html", "city.json"]);
+
+    let got = ask(&r, &["city", "HEAD~1", "HEAD", "--json"], 0);
+    pinned(&got, HISTORY, &["s.db"]);
+    assert!(got.0.stdout.starts_with('{'));
+
+    let h = two_with_the_stand_in([&[], &[]], ["", ""]);
+    let out = h.run_fake(&["city", "HEAD~1", "HEAD", "--deps"], 0);
+    let history = "indexed history: 2 commits (2 processed, 0 already done), 7 events\n";
+    let running = |rev: &str| format!("running scip-python on {}…\n", short_of(&h, rev));
+    assert_eq!(
+        out.stderr,
+        format!("{history}{}{}", running("HEAD~1"), running("HEAD"))
+    );
+    let city = h.store().parent().unwrap().join("city");
+    assert_eq!(out.stdout, wrote(&city));
+    let files = with_the_locks(&h, &["HEAD~1", "HEAD"], &["city", "s.db", "s.deps.db"]);
+    assert_eq!(beside_store(&h), files);
+    assert_eq!(h.fake_runs(), 2);
+}
