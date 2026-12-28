@@ -1,14 +1,17 @@
 //! What a command reports besides its output: the words and exit code of a failure.
 
+use std::ops::Range;
 use std::path::Path;
 
 use sorcerer_leyline_deps::{Unavailable, without_ordinals};
 use sorcerer_leyline_dupes::error::GatherError;
+use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
 use sorcerer_leyline_history::error::Error as HistoryError;
 
 use crate::adapters::half_words::cannot_be_had_words;
 use crate::cli::render;
 use crate::domain::rename::check::{Check, CheckFailure, Piece, Spot};
+use crate::domain::rename::edits::Refusal;
 use crate::error::{Error, Unwritten};
 
 /// What a command reports besides its output.
@@ -73,6 +76,7 @@ impl From<Error> for Failure {
                 Failure::error(page_not_written(what, &path, &why))
             }
             Error::NotInTheTable { address } => Failure::error(not_in_the_table(&address)),
+            Error::RenameRefused { refusal } => rename_refused(&refusal),
             Error::HalfCannotBeHad {
                 language,
                 revision,
@@ -256,6 +260,247 @@ fn not_gathered(failed: GatherError, budget_seconds: f64) -> Failure {
         }),
         failed @ GatherError::Differs { .. } => Failure::error(failed),
     }
+}
+
+/// Exit code 1: the words of a refused rename, `leyline: ` before each line.
+fn rename_refused(refusal: &Refusal) -> Failure {
+    let text = match refusal {
+        Refusal::Module { address } => format!(
+            "{} is a module; rename renames a function, a class, a constant or a method",
+            render::clean(address)
+        ),
+        Refusal::Kind { address, kind } => format!(
+            "{} is a {}; rename renames a function, a class, a constant or a method",
+            render::clean(address),
+            render::clean(kind)
+        ),
+        Refusal::NotIdentifier { new } => {
+            format!(
+                "{} is not an identifier",
+                render::clean(&format!("{new:?}"))
+            )
+        }
+        Refusal::SameName { address, new } => {
+            format!(
+                "{} is already named {}",
+                render::clean(address),
+                render::clean(new)
+            )
+        }
+        Refusal::Called { name, old } => refusal_called(name, *old),
+        Refusal::NoBases { address, language } => refusal_no_bases(address, language),
+        Refusal::Outside { member, symbol } => format!(
+            "{} implements {}, outside the repository: its family is not renamed",
+            render::clean(member),
+            render::clean(symbol)
+        ),
+        Refusal::Unplaced { member, at } => refusal_unplaced(member, at),
+        Refusal::Unsettled {
+            class,
+            base,
+            member,
+        } => refusal_unsettled(class, base, member),
+        Refusal::NoClass {
+            class,
+            base,
+            on,
+            member,
+        } => refusal_no_class(class, base, on, member),
+        Refusal::Stub { stub, path } => format!(
+            "{} is a stub beside {}: the index resolves its names through the stub, \
+                 which the engine does not read",
+            render::clean(stub),
+            render::clean(path)
+        ),
+        Refusal::NotCovered { path, why } => format!(
+            "the indexer did not read {}, the target's file ({}): the index says \
+                 nothing of it",
+            render::clean(path),
+            render::clean(why)
+        ),
+        Refusal::Folder {
+            differ,
+            missing,
+            links,
+        } => refusal_folder(differ, missing, links),
+        Refusal::Taken { new, other, beside } => format!(
+            "{} is already the own name of {}, in the container of {}",
+            render::clean(new),
+            render::clean(other),
+            render::clean(beside)
+        ),
+        Refusal::Bound { new, path } => format!(
+            "{} is already bound at the top of {}",
+            render::clean(new),
+            render::clean(path)
+        ),
+        Refusal::Imported { new, paths } => refusal_imported(new, paths),
+        Refusal::Overlap {
+            path,
+            first,
+            second,
+        } => refusal_overlap(path, first, second),
+        Refusal::PastTheLimit { path, length } => format!(
+            "renaming makes {} {length} bytes long, over the size limit of \
+             {MAX_FILE_BYTES} bytes on a file the engine reads: a commit of it would not \
+             be read",
+            render::clean(path)
+        ),
+    };
+    // A refusal of several lines prefixes each, as every other message does.
+    Failure {
+        code: 1,
+        message: text
+            .lines()
+            .map(|line| format!("leyline: {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+/// The text of a refusal for a name the language itself calls, old or new.
+fn refusal_called(name: &str, old: bool) -> String {
+    if old {
+        format!(
+            "{} is a name the language itself calls: a definition of that name is not \
+                 renamed",
+            render::clean(name)
+        )
+    } else {
+        format!(
+            "{} is a name the language itself calls: no definition is renamed to it",
+            render::clean(name)
+        )
+    }
+}
+
+/// The text of a refusal for a method whose language cannot read a class's bases.
+fn refusal_no_bases(address: &str, language: &str) -> String {
+    format!(
+        "{} is a method, and the {} language data gives no way to read a class's \
+             bases: its family cannot be worked out, and no method of the language is \
+             renamed",
+        render::clean(address),
+        render::clean(language)
+    )
+}
+
+/// The lines of a refusal for related symbols where the engine reads no definition.
+fn refusal_unplaced(member: &str, at: &[(String, Option<u32>)]) -> String {
+    if at.is_empty() {
+        return format!(
+            "the index relates {} to a symbol where the engine reads no definition: its \
+                 family cannot be worked out",
+            render::clean(member)
+        );
+    }
+    let mut lines: Vec<String> = at
+        .iter()
+        .take(NAMED_PLACES)
+        .map(|(path, line)| {
+            let place = match line {
+                Some(line) => format!("{}:{line}", render::clean(path)),
+                None => render::clean(path),
+            };
+            format!(
+                "the index relates {} to a symbol at {place}, where the engine \
+                     reads no definition: its family cannot be worked out",
+                render::clean(member)
+            )
+        })
+        .collect();
+    if at.len() > NAMED_PLACES {
+        lines.push(format!("and {} more", at.len() - NAMED_PLACES));
+    }
+    lines.join("\n")
+}
+
+/// The text of a refusal for a base `class` names that is not settled.
+fn refusal_unsettled(class: &str, base: &str, member: &str) -> String {
+    format!(
+        "{} names the base {}, which is not settled: what {} implements cannot be \
+             worked out",
+        render::clean(class),
+        render::clean(base),
+        render::clean(member)
+    )
+}
+
+/// The text of a refusal for a base `class` names that is settled on no class.
+fn refusal_no_class(class: &str, base: &str, on: &[String], member: &str) -> String {
+    format!(
+        "{} names the base {}, which is settled on {}, no class: what {} implements \
+             cannot be worked out",
+        render::clean(class),
+        render::clean(base),
+        if on.is_empty() {
+            "nothing".to_string()
+        } else {
+            listed(on)
+        },
+        render::clean(member)
+    )
+}
+
+/// The lines of a refusal for files to be edited that differ from HEAD in the folder.
+fn refusal_folder(differ: &[String], missing: &[String], links: &[String]) -> String {
+    let mut lines = Vec::new();
+    if !differ.is_empty() {
+        lines.push(format!(
+            "these files to be edited differ from HEAD in the working folder: {}",
+            listed(differ)
+        ));
+    }
+    if !missing.is_empty() {
+        lines.push(format!(
+            "these files to be edited are missing from the working folder: {}",
+            listed(missing)
+        ));
+    }
+    if !links.is_empty() {
+        lines.push(format!(
+            "these files to be edited are symbolic links, or are reached \
+                 through one, in the working folder: {}",
+            listed(links)
+        ));
+    }
+    lines.join("\n")
+}
+
+/// The lines of a refusal for files to be edited that import something under `new`.
+fn refusal_imported(new: &str, paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|path| {
+            format!(
+                "{} imports something under {}",
+                render::clean(path),
+                render::clean(new)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The text of a refusal for two edits of `path` that overlap.
+fn refusal_overlap(path: &str, first: &Range<usize>, second: &Range<usize>) -> String {
+    format!(
+        "two edits overlap in {}, at bytes {}..{} and {}..{}: nothing is edited",
+        render::clean(path),
+        first.start,
+        first.end,
+        second.start,
+        second.end
+    )
+}
+
+/// `paths`, made safe, joined with `, `.
+fn listed(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|p| render::clean(p))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// How many places the words of a failed check of a rename name.
@@ -632,6 +877,244 @@ mod tests {
         });
         let expected = "leyline: a.x: the parse does not give the definitions the store has for it";
         assert_eq!(said(e), (expected.to_string(), 1));
+    }
+
+    /// Each refusal's words, as said, with code 1.
+    fn says_each(refusals: Vec<(Refusal, &str)>) {
+        for (refusal, words) in refusals {
+            let e = Error::RenameRefused { refusal };
+            assert_eq!(said(e), (words.to_string(), 1));
+        }
+    }
+
+    /// `Refusal::message`, through `rename::refused`, gave each of these before, with
+    /// code 1: the refusals of the target, the names and the family.
+    #[test]
+    fn each_refusal_of_the_target_or_its_family_says_what_it_said_with_code_1() {
+        let s = |t: &str| t.to_string();
+        says_each(vec![
+            (
+                Refusal::Module {
+                    address: s("a.x\u{1b}"),
+                },
+                "leyline: a.x\\u{1b} is a module; rename renames a function, a class, a constant or a method",
+            ),
+            (
+                Refusal::Kind {
+                    address: s("a.x:T"),
+                    kind: s("struct"),
+                },
+                "leyline: a.x:T is a struct; rename renames a function, a class, a constant or a method",
+            ),
+            (
+                Refusal::NotIdentifier { new: s("a-b") },
+                "leyline: \"a-b\" is not an identifier",
+            ),
+            (
+                Refusal::SameName {
+                    address: s("a.x:f"),
+                    new: s("f"),
+                },
+                "leyline: a.x:f is already named f",
+            ),
+            (
+                Refusal::Called {
+                    name: s("print"),
+                    old: true,
+                },
+                "leyline: print is a name the language itself calls: a definition of that name is not renamed",
+            ),
+            (
+                Refusal::Called {
+                    name: s("print"),
+                    old: false,
+                },
+                "leyline: print is a name the language itself calls: no definition is renamed to it",
+            ),
+            (
+                Refusal::NoBases {
+                    address: s("a.x:C.f"),
+                    language: s("lang"),
+                },
+                "leyline: a.x:C.f is a method, and the lang language data gives no way to read a class's bases: its family cannot be worked out, and no method of the language is renamed",
+            ),
+            (
+                Refusal::Outside {
+                    member: s("a.x:C.f"),
+                    symbol: s("lib Base#f()."),
+                },
+                "leyline: a.x:C.f implements lib Base#f()., outside the repository: its family is not renamed",
+            ),
+            (
+                Refusal::Unplaced {
+                    member: s("a.x:C.f"),
+                    at: Vec::new(),
+                },
+                "leyline: the index relates a.x:C.f to a symbol where the engine reads no definition: its family cannot be worked out",
+            ),
+            (
+                Refusal::Unplaced {
+                    member: s("a.x:C.f"),
+                    at: vec![(s("b.x"), Some(3)), (s("b.y"), None)],
+                },
+                "leyline: the index relates a.x:C.f to a symbol at b.x:3, where the engine reads no definition: its family cannot be worked out\nleyline: the index relates a.x:C.f to a symbol at b.y, where the engine reads no definition: its family cannot be worked out",
+            ),
+            (
+                Refusal::Unsettled {
+                    class: s("a.x:C"),
+                    base: s("B"),
+                    member: s("a.x:C.f"),
+                },
+                "leyline: a.x:C names the base B, which is not settled: what a.x:C.f implements cannot be worked out",
+            ),
+            (
+                Refusal::NoClass {
+                    class: s("a.x:C"),
+                    base: s("B"),
+                    on: vec![s("b.x:B"), s("c.x:B")],
+                    member: s("a.x:C.f"),
+                },
+                "leyline: a.x:C names the base B, which is settled on b.x:B, c.x:B, no class: what a.x:C.f implements cannot be worked out",
+            ),
+            (
+                Refusal::NoClass {
+                    class: s("a.x:C"),
+                    base: s("B"),
+                    on: Vec::new(),
+                    member: s("a.x:C.f"),
+                },
+                "leyline: a.x:C names the base B, which is settled on nothing, no class: what a.x:C.f implements cannot be worked out",
+            ),
+        ]);
+    }
+
+    /// `Refusal::message`, through `rename::refused`, gave each of these before, with
+    /// code 1: the refusals of the files and the edits; renaming past the size limit was
+    /// `within_the_limit`'s own failure, the same words with code 1.
+    #[test]
+    fn each_refusal_of_the_files_or_the_edits_says_what_it_said_with_code_1() {
+        let s = |t: &str| t.to_string();
+        says_each(vec![
+            (
+                Refusal::Stub {
+                    stub: s("a.xi"),
+                    path: s("a.x"),
+                },
+                "leyline: a.xi is a stub beside a.x: the index resolves its names through the stub, which the engine does not read",
+            ),
+            (
+                Refusal::NotCovered {
+                    path: s("a.x"),
+                    why: s("too big"),
+                },
+                "leyline: the indexer did not read a.x, the target's file (too big): the index says nothing of it",
+            ),
+            (
+                Refusal::Folder {
+                    differ: vec![s("a.x"), s("b.x")],
+                    missing: vec![s("c.x")],
+                    links: vec![s("d.x")],
+                },
+                "leyline: these files to be edited differ from HEAD in the working folder: a.x, b.x\nleyline: these files to be edited are missing from the working folder: c.x\nleyline: these files to be edited are symbolic links, or are reached through one, in the working folder: d.x",
+            ),
+            (
+                Refusal::Folder {
+                    differ: Vec::new(),
+                    missing: Vec::new(),
+                    links: vec![s("d.x")],
+                },
+                "leyline: these files to be edited are symbolic links, or are reached through one, in the working folder: d.x",
+            ),
+            (
+                Refusal::Taken {
+                    new: s("g"),
+                    other: s("a.x:C.g"),
+                    beside: s("a.x:C.f"),
+                },
+                "leyline: g is already the own name of a.x:C.g, in the container of a.x:C.f",
+            ),
+            (
+                Refusal::Bound {
+                    new: s("g"),
+                    path: s("a.x"),
+                },
+                "leyline: g is already bound at the top of a.x",
+            ),
+            (
+                Refusal::Imported {
+                    new: s("g"),
+                    paths: vec![s("a.x"), s("b.x")],
+                },
+                "leyline: a.x imports something under g\nleyline: b.x imports something under g",
+            ),
+            (
+                Refusal::Overlap {
+                    path: s("a.x"),
+                    first: 0..2,
+                    second: 1..3,
+                },
+                "leyline: two edits overlap in a.x, at bytes 0..2 and 1..3: nothing is edited",
+            ),
+            (
+                Refusal::PastTheLimit {
+                    path: s("a.x"),
+                    length: 1_048_577,
+                },
+                "leyline: renaming makes a.x 1048577 bytes long, over the size limit of \
+                 1048576 bytes on a file the engine reads: a commit of it would not be read",
+            ),
+        ]);
+    }
+
+    /// A symbol the index relates to a member with no place (no command reaches it:
+    /// `positions` keeps no such relation) leaves the message as it was; at most
+    /// [`NAMED_PLACES`] places are named, then how many more.
+    #[test]
+    fn a_symbol_related_with_no_place_is_named_nowhere_and_places_are_counted_past_ten() {
+        let nowhere = Refusal::Unplaced {
+            member: "a.x:C.f".to_string(),
+            at: Vec::new(),
+        };
+        assert_eq!(
+            rename_refused(&nowhere).message,
+            "leyline: the index relates a.x:C.f to a symbol where the engine reads no \
+             definition: its family cannot be worked out"
+        );
+        let many = Refusal::Unplaced {
+            member: "a.x:C.f".to_string(),
+            at: (1..=12).map(|n| ("b.x".to_string(), Some(n))).collect(),
+        };
+        let message = rename_refused(&many).message;
+        let lines: Vec<&str> = message.lines().collect();
+        assert_eq!(lines.len(), 11, "{message}");
+        assert_eq!(
+            lines[9],
+            "leyline: the index relates a.x:C.f to a symbol at b.x:10, where the engine \
+             reads no definition: its family cannot be worked out"
+        );
+        assert_eq!(lines[10], "leyline: and 2 more");
+        // A place in a file the engine does not read is named by its path alone.
+        let unread = Refusal::Unplaced {
+            member: "a.x:C.f".to_string(),
+            at: vec![("b.y".to_string(), None)],
+        };
+        assert!(
+            rename_refused(&unread).message.contains(" at b.y, where"),
+            "{}",
+            rename_refused(&unread).message
+        );
+    }
+
+    #[test]
+    fn a_refusal_that_names_several_files_prefixes_each_line() {
+        let refusal = Refusal::Imported {
+            new: "g".to_string(),
+            paths: vec!["a.x".to_string(), "b.x".to_string()],
+        };
+        assert_eq!(
+            rename_refused(&refusal).message,
+            "leyline: a.x imports something under g\nleyline: b.x imports something under g"
+        );
     }
 
     /// `rename::lists::not_settled` built this before: `Failure::error` of the sentence,

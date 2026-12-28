@@ -7,9 +7,7 @@ use sorcerer_leyline_deps::domain::tree::TreeDeps;
 use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
 use sorcerer_leyline_history::error::Error;
 
-use crate::cli::failure::Failure;
-use crate::cli::render::clean;
-use crate::domain::rename::edits::Edit;
+use crate::domain::rename::edits::{Edit, Refusal};
 
 /// The error of the file `path` read past the file budget of `seconds`.
 pub(crate) fn over_budget(path: &str, seconds: f64) -> Error {
@@ -41,20 +39,14 @@ pub(crate) fn head_bytes(
 /// Refuses the rename when the edited bytes take a file past the size limit the engine
 /// applies to a file it reads: a commit of that text would not be read, so no check of
 /// it would mean anything. The first such file, by path, is named.
-pub(crate) fn within_the_limit(edited: &BTreeMap<String, Vec<u8>>) -> Result<(), Failure> {
+pub(crate) fn within_the_limit(edited: &BTreeMap<String, Vec<u8>>) -> Result<(), Refusal> {
     match edited
         .iter()
         .find(|(_, bytes)| bytes.len() as u64 > MAX_FILE_BYTES)
     {
-        Some((path, bytes)) => Err(Failure {
-            code: 1,
-            message: format!(
-                "leyline: renaming makes {} {} bytes long, over the size limit of \
-                 {MAX_FILE_BYTES} bytes on a file the engine reads: a commit of it would \
-                 not be read",
-                clean(path),
-                bytes.len()
-            ),
+        Some((path, bytes)) => Err(Refusal::PastTheLimit {
+            path: path.clone(),
+            length: bytes.len(),
         }),
         None => Ok(()),
     }

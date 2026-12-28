@@ -19,11 +19,7 @@ use sorcerer_leyline_lang::domain::members::{container, own_name};
 use sorcerer_leyline_lang::domain::parsed::{ImportStatement, Imported, ParsedFile};
 use sorcerer_leyline_lang::domain::registry::Language;
 
-use crate::cli::render::clean;
 use crate::domain::rename::family::{self, Base};
-
-/// The most places a refusal names, each on a line of its own.
-const NAMED: usize = 10;
 
 /// A range of a file of the tree, by the file's index in its files.
 type InFile = (usize, Range<usize>);
@@ -48,7 +44,7 @@ pub(crate) enum EditKind {
     Export,
 }
 
-/// Why a rename is refused. Each carries what its message names.
+/// Why a rename is refused. Each carries what its words name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
     /// The target is a module.
@@ -116,226 +112,9 @@ pub(crate) enum Refusal {
         first: Range<usize>,
         second: Range<usize>,
     },
-}
-
-impl Refusal {
-    /// The message of the refusal, `leyline: ` first.
-    pub(crate) fn message(&self) -> String {
-        let text = match self {
-            Refusal::Module { address } => format!(
-                "{} is a module; rename renames a function, a class, a constant or a method",
-                clean(address)
-            ),
-            Refusal::Kind { address, kind } => format!(
-                "{} is a {}; rename renames a function, a class, a constant or a method",
-                clean(address),
-                clean(kind)
-            ),
-            Refusal::NotIdentifier { new } => {
-                format!("{} is not an identifier", clean(&format!("{new:?}")))
-            }
-            Refusal::SameName { address, new } => {
-                format!("{} is already named {}", clean(address), clean(new))
-            }
-            Refusal::Called { name, old } => Self::called(name, *old),
-            Refusal::NoBases { address, language } => Self::no_bases(address, language),
-            Refusal::Outside { member, symbol } => format!(
-                "{} implements {}, outside the repository: its family is not renamed",
-                clean(member),
-                clean(symbol)
-            ),
-            Refusal::Unplaced { member, at } => Self::unplaced(member, at),
-            Refusal::Unsettled {
-                class,
-                base,
-                member,
-            } => Self::unsettled(class, base, member),
-            Refusal::NoClass {
-                class,
-                base,
-                on,
-                member,
-            } => Self::no_class(class, base, on, member),
-            Refusal::Stub { stub, path } => format!(
-                "{} is a stub beside {}: the index resolves its names through the stub, \
-                 which the engine does not read",
-                clean(stub),
-                clean(path)
-            ),
-            Refusal::NotCovered { path, why } => format!(
-                "the indexer did not read {}, the target's file ({}): the index says \
-                 nothing of it",
-                clean(path),
-                clean(why)
-            ),
-            Refusal::Folder {
-                differ,
-                missing,
-                links,
-            } => Self::folder(differ, missing, links),
-            Refusal::Taken { new, other, beside } => format!(
-                "{} is already the own name of {}, in the container of {}",
-                clean(new),
-                clean(other),
-                clean(beside)
-            ),
-            Refusal::Bound { new, path } => format!(
-                "{} is already bound at the top of {}",
-                clean(new),
-                clean(path)
-            ),
-            Refusal::Imported { new, paths } => Self::imported(new, paths),
-            Refusal::Overlap {
-                path,
-                first,
-                second,
-            } => Self::overlap(path, first, second),
-        };
-        // A refusal of several lines prefixes each, as every other message does.
-        text.lines()
-            .map(|line| format!("leyline: {line}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    /// The text of a refusal for a name the language itself calls, old or new.
-    fn called(name: &str, old: bool) -> String {
-        if old {
-            format!(
-                "{} is a name the language itself calls: a definition of that name is not \
-                 renamed",
-                clean(name)
-            )
-        } else {
-            format!(
-                "{} is a name the language itself calls: no definition is renamed to it",
-                clean(name)
-            )
-        }
-    }
-
-    /// The text of a refusal for a method whose language cannot read a class's bases.
-    fn no_bases(address: &str, language: &str) -> String {
-        format!(
-            "{} is a method, and the {} language data gives no way to read a class's \
-             bases: its family cannot be worked out, and no method of the language is \
-             renamed",
-            clean(address),
-            clean(language)
-        )
-    }
-
-    /// The lines of a refusal for related symbols where the engine reads no definition.
-    fn unplaced(member: &str, at: &[(String, Option<u32>)]) -> String {
-        if at.is_empty() {
-            return format!(
-                "the index relates {} to a symbol where the engine reads no definition: its \
-                 family cannot be worked out",
-                clean(member)
-            );
-        }
-        let mut lines: Vec<String> = at
-            .iter()
-            .take(NAMED)
-            .map(|(path, line)| {
-                let place = match line {
-                    Some(line) => format!("{}:{line}", clean(path)),
-                    None => clean(path),
-                };
-                format!(
-                    "the index relates {} to a symbol at {place}, where the engine \
-                     reads no definition: its family cannot be worked out",
-                    clean(member)
-                )
-            })
-            .collect();
-        if at.len() > NAMED {
-            lines.push(format!("and {} more", at.len() - NAMED));
-        }
-        lines.join("\n")
-    }
-
-    /// The text of a refusal for a base `class` names that is not settled.
-    fn unsettled(class: &str, base: &str, member: &str) -> String {
-        format!(
-            "{} names the base {}, which is not settled: what {} implements cannot be \
-             worked out",
-            clean(class),
-            clean(base),
-            clean(member)
-        )
-    }
-
-    /// The text of a refusal for a base `class` names that is settled on no class.
-    fn no_class(class: &str, base: &str, on: &[String], member: &str) -> String {
-        format!(
-            "{} names the base {}, which is settled on {}, no class: what {} implements \
-             cannot be worked out",
-            clean(class),
-            clean(base),
-            if on.is_empty() {
-                "nothing".to_string()
-            } else {
-                listed(on)
-            },
-            clean(member)
-        )
-    }
-
-    /// The lines of a refusal for files to be edited that differ from HEAD in the folder.
-    fn folder(differ: &[String], missing: &[String], links: &[String]) -> String {
-        let mut lines = Vec::new();
-        if !differ.is_empty() {
-            lines.push(format!(
-                "these files to be edited differ from HEAD in the working folder: {}",
-                listed(differ)
-            ));
-        }
-        if !missing.is_empty() {
-            lines.push(format!(
-                "these files to be edited are missing from the working folder: {}",
-                listed(missing)
-            ));
-        }
-        if !links.is_empty() {
-            lines.push(format!(
-                "these files to be edited are symbolic links, or are reached \
-                 through one, in the working folder: {}",
-                listed(links)
-            ));
-        }
-        lines.join("\n")
-    }
-
-    /// The lines of a refusal for files to be edited that import something under `new`.
-    fn imported(new: &str, paths: &[String]) -> String {
-        paths
-            .iter()
-            .map(|path| format!("{} imports something under {}", clean(path), clean(new)))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    /// The text of a refusal for two edits of `path` that overlap.
-    fn overlap(path: &str, first: &Range<usize>, second: &Range<usize>) -> String {
-        format!(
-            "two edits overlap in {}, at bytes {}..{} and {}..{}: nothing is edited",
-            clean(path),
-            first.start,
-            first.end,
-            second.start,
-            second.end
-        )
-    }
-}
-
-/// `paths`, made safe, joined with `, `.
-fn listed(paths: &[String]) -> String {
-    paths
-        .iter()
-        .map(|p| clean(p))
-        .collect::<Vec<_>>()
-        .join(", ")
+    /// The edited bytes take the file `path` to `length` bytes, past the size limit the
+    /// engine applies to a file it reads.
+    PastTheLimit { path: String, length: usize },
 }
 
 /// HEAD's files of one language, as the edits read them.
@@ -988,63 +767,6 @@ mod tests {
                 second: 1..3,
             }
         );
-        assert_eq!(
-            refusal.message(),
-            "leyline: two edits overlap in a.x, at bytes 0..2 and 1..3: nothing is edited"
-        );
-        // A refusal, status 1.
-        assert_eq!(crate::rename::refused(refusal).code, 1);
-    }
-
-    /// A symbol the index relates to a member with no place (no command reaches it:
-    /// `positions` keeps no such relation) leaves the message as it was; at most
-    /// [`NAMED`] places are named, then how many more.
-    #[test]
-    fn a_symbol_related_with_no_place_is_named_nowhere_and_places_are_counted_past_ten() {
-        let nowhere = Refusal::Unplaced {
-            member: "a.x:C.f".to_string(),
-            at: Vec::new(),
-        };
-        assert_eq!(
-            nowhere.message(),
-            "leyline: the index relates a.x:C.f to a symbol where the engine reads no \
-             definition: its family cannot be worked out"
-        );
-        let many = Refusal::Unplaced {
-            member: "a.x:C.f".to_string(),
-            at: (1..=12).map(|n| ("b.x".to_string(), Some(n))).collect(),
-        };
-        let message = many.message();
-        let lines: Vec<&str> = message.lines().collect();
-        assert_eq!(lines.len(), 11, "{message}");
-        assert_eq!(
-            lines[9],
-            "leyline: the index relates a.x:C.f to a symbol at b.x:10, where the engine \
-             reads no definition: its family cannot be worked out"
-        );
-        assert_eq!(lines[10], "leyline: and 2 more");
-        // A place in a file the engine does not read is named by its path alone.
-        let unread = Refusal::Unplaced {
-            member: "a.x:C.f".to_string(),
-            at: vec![("b.y".to_string(), None)],
-        };
-        assert!(
-            unread.message().contains(" at b.y, where"),
-            "{}",
-            unread.message()
-        );
-    }
-
-    #[test]
-    fn a_refusal_that_names_several_files_prefixes_each_line() {
-        let refusal = Refusal::Imported {
-            new: "g".to_string(),
-            paths: vec!["a.x".to_string(), "b.x".to_string()],
-        };
-        assert_eq!(
-            refusal.message(),
-            "leyline: a.x imports something under g\nleyline: b.x imports something under g"
-        );
     }
 
     /// The rule that lists an occurrence of the target that is no edit. The graph keeps
@@ -1091,7 +813,7 @@ mod tests {
     }
 
     /// No language with an indexer has a definition of a kind a rename does not take,
-    /// so the refusal is checked here, by its rule and its message: the kinds a rename
+    /// so the refusal is checked here by its rule (its words in `cli/failure.rs`): the kinds a rename
     /// takes are the language's, and a kind that is not one of them is refused.
     #[test]
     fn a_definition_that_is_no_function_class_constant_or_method_is_refused() {
@@ -1109,14 +831,5 @@ mod tests {
         }
         // A language that gives no kinds has none a rename takes.
         assert!(!sorcerer_leyline_deps::RenameKinds::default().takes("routine"));
-        let refusal = Refusal::Kind {
-            address: "a.x:T".to_string(),
-            kind: "struct".to_string(),
-        };
-        assert_eq!(
-            refusal.message(),
-            "leyline: a.x:T is a struct; rename renames a function, a class, a constant or \
-             a method"
-        );
     }
 }

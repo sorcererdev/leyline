@@ -48,12 +48,9 @@ const HEAD: &str = "HEAD";
 /// How long one run of the indexer may take, in seconds: the questions' default.
 const INDEXER_BUDGET: u64 = 600;
 
-/// The failure of a refused rename: status 1 and the refusal's message.
-pub(crate) fn refused(refusal: Refusal) -> Failure {
-    Failure {
-        code: 1,
-        message: refusal.message(),
-    }
+/// The error of a rename refused for `refusal`.
+fn refused(refusal: Refusal) -> LeylineError {
+    LeylineError::RenameRefused { refusal }
 }
 
 /// The half of `language` at HEAD, the command's failure when it cannot be had.
@@ -117,7 +114,7 @@ pub fn run(
     };
     let head = head_bytes(&deps, &sources, &edits);
     let edited = check::apply(&head, &edits, &renamed.old, new);
-    within_the_limit(&edited)?;
+    within_the_limit(&edited).map_err(refused)?;
     let read_as_changed = checked(
         env,
         &commit,
@@ -230,7 +227,7 @@ fn target_file_is_read(
 ) -> Result<(), Failure> {
     read_by_the_indexer(not_covered, target_path).map_err(refused)?;
     let listing = env.repo.files_at(commit, &env.options.ignore)?;
-    no_stub_beside(&listing.files, config, target_path).map_err(refused)
+    Ok(no_stub_beside(&listing.files, config, target_path).map_err(refused)?)
 }
 
 /// HEAD's bytes of each file of the dependency half, in its order.
@@ -513,5 +510,6 @@ fn unchanged_in_folder(root: &Path, folder: &Folder, edits: &[Edit]) -> Result<(
         differ,
         missing,
         links,
-    }))
+    })
+    .into())
 }

@@ -10,6 +10,7 @@ use sorcerer_leyline_history::error::Error as HistoryError;
 use sorcerer_leyline_store::error::StoreError;
 
 use crate::domain::deps_request::Without;
+use crate::domain::rename::edits::Refusal;
 
 /// One failure that can end a command. A variant holds the values its message names.
 #[derive(Debug)]
@@ -97,6 +98,8 @@ pub(crate) enum Error {
     /// A definition renamed, at `address` as the graph has it, that the table of names
     /// lacks: an internal fault, as the list of places not settled would leave it out.
     NotInTheTable { address: String },
+    /// A rename refused before anything is written, for the reason its data gives.
+    RenameRefused { refusal: Refusal },
 }
 
 /// What could not be made of a page and its description.
