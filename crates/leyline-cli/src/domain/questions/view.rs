@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use sorcerer_leyline_deps::without_ordinals;
+use sorcerer_leyline_deps::domain::lists::without_ordinals;
 
 use crate::domain::answer::Answer;
 use crate::domain::questions::worktree::Worktree;
