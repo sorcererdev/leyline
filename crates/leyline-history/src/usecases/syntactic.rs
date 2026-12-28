@@ -62,20 +62,20 @@ const BATCH: usize = 256;
 /// the next, so that work finished before a failure or an interruption is kept. When an
 /// item fails, the other results of its batch are still put, and the first failure in
 /// item order is returned. Otherwise returns how many results were put.
-fn in_batches<T, R, S>(
+fn in_batches<T, Out, S>(
     items: &[T],
     batch: usize,
     init: impl Fn() -> S + Sync + Send,
-    work: impl Fn(&mut S, &T) -> Result<R, Error> + Sync + Send,
-    mut put: impl FnMut(&[R]) -> Result<(), Error>,
+    work: impl Fn(&mut S, &T) -> Result<Out, Error> + Sync + Send,
+    mut put: impl FnMut(&[Out]) -> Result<(), Error>,
 ) -> Result<u32, Error>
 where
     T: Sync,
-    R: Send,
+    Out: Send,
 {
     let mut done = 0;
     for chunk in items.chunks(batch.max(1)) {
-        let outcomes: Vec<Result<R, Error>> = chunk.par_iter().map_init(&init, &work).collect();
+        let outcomes: Vec<Result<Out, Error>> = chunk.par_iter().map_init(&init, &work).collect();
         let mut results = Vec::with_capacity(outcomes.len());
         let mut failure = None;
         for outcome in outcomes {
