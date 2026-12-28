@@ -98,9 +98,11 @@ export LC_ALL=C
 printf 'this is a text file, not a store\n' > "$OUT/.work/not-a-store.txt"
 
 # The sed program that makes what is written the same in two OUT folders: the longest
-# paths first, each in the form given and the form with its links resolved.
+# paths first, each in the form given and the form with its links resolved. A path is
+# replaced when a slash, a colon, a quote or a space follows it, or when it ends the line.
 escape() { printf '%s' "$1" | sed 's/[][\|.*^$&]/\\&/g'; }
 sedfile=$WORK/paths.sed
+after="[/:\"' ]"
 : > "$sedfile"
 {
   for c in httpx olifant django; do
@@ -109,7 +111,7 @@ sedfile=$WORK/paths.sed
   done
   echo "$CORPORA|<CORPORA>"
 } | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2- | while IFS='|' read -r from to; do
-  printf 's|%s\\(/\\)|%s\\1|g\ns|%s$|%s|g\n' "$(escape "$from")" "$to" "$(escape "$from")" "$to" >> "$sedfile"
+  printf 's|%s\\(%s\\)|%s\\1|g\ns|%s$|%s|g\n' "$(escape "$from")" "$after" "$to" "$(escape "$from")" "$to" >> "$sedfile"
 done
 {
   echo "$(cd "$OUT" && pwd -P)"
