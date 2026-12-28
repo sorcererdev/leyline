@@ -47,3 +47,27 @@ impl DepsFile for SqliteDepsFile {
         self.dir.join(file_name).is_file()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file that is not a database fails the first open with the store's reason; the
+    /// file is not opened again, so the same failure comes back though the file is gone,
+    /// and nothing is made in its place.
+    #[test]
+    fn a_file_that_is_not_a_database_is_opened_once_and_its_failure_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.deps.db");
+        std::fs::write(&path, "garbage\n").unwrap();
+        let mut file = SqliteDepsFile::new(path.clone(), dir.path().to_path_buf());
+        let reason = "store database error: file is not a database".to_string();
+        let first = file.open().map(|_| ()).unwrap_err();
+        assert_eq!(first, Unavailable::Store { reason });
+        assert_eq!(std::fs::read(&path).unwrap(), b"garbage\n");
+        std::fs::remove_file(&path).unwrap();
+        let second = file.open().map(|_| ()).unwrap_err();
+        assert_eq!(second, first);
+        assert!(!path.exists());
+    }
+}

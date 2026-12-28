@@ -372,9 +372,7 @@ fn say_errors_kept<R: Repository, N: Notes, D: DepsFile>(
 mod tests {
     use std::collections::BTreeSet;
 
-    use sorcerer_leyline_deps::config_of;
     use sorcerer_leyline_deps::testing::{At, FakeIndex};
-    use sorcerer_leyline_lang::Language;
     use sorcerer_leyline_testkit::TestRepo;
 
     use super::*;
@@ -385,7 +383,7 @@ mod tests {
 
     /// The language of `a.py`, which has an indexer.
     fn language() -> &'static Language {
-        sorcerer_leyline_lang::for_path("a.py").expect("a registered language")
+        sorcerer_leyline_lang::domain::registry::for_path("a.py").expect("a registered language")
     }
 
     /// A repository whose one commit holds `a.py` and `b.py`, `caller` calling `target`.
