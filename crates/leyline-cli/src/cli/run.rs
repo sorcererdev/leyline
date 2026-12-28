@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use sorcerer_leyline_history::Repo;
 
-use crate::adapters::env::{Env, load, start_dir, store_path};
+use crate::adapters::env::{Env, GlobalOptions, load, start_dir, store_path};
 use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
 use crate::domain::folder_keys::WORKTREE;
@@ -27,15 +27,15 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
         | Command::Index { .. }
         | Command::Lineage { .. }
         | Command::Diff { .. }
-        | Command::Dupes { .. } => of_a_revision(&cli),
+        | Command::Dupes { .. } => of_a_revision(&cli, &global),
         Command::Users { .. }
         | Command::Uses { .. }
         | Command::Reach { .. }
         | Command::Changed { .. }
         | Command::Changes { .. }
         | Command::Origin { .. }
-        | Command::Copies { .. } => of_a_question(&cli),
-        Command::City { .. } => of_a_city(&cli),
+        | Command::Copies { .. } => of_a_question(&cli, &global),
+        Command::City { .. } => of_a_city(&cli, &global),
         Command::Rename {
             target,
             new,
@@ -51,7 +51,7 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
 }
 
 /// `city`, and with `--watch` the command that keeps running and serves its answer.
-fn of_a_city(cli: &Cli) -> Result<String, Failure> {
+fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     let Command::City {
         a,
         b,
@@ -91,7 +91,7 @@ fn of_a_city(cli: &Cli) -> Result<String, Failure> {
         code_limit,
     };
     city::run(
-        &mut Env::new(&cli.global_options())?,
+        &mut Env::new(global)?,
         a.as_deref().unwrap_or("HEAD"),
         b.as_deref().unwrap_or(WORKTREE),
         &wanted,
@@ -100,11 +100,10 @@ fn of_a_city(cli: &Cli) -> Result<String, Failure> {
 
 /// The commands that answer for one revision: `defs`, `show`, `index`, `lineage`, `diff`
 /// and `dupes`.
-fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
-    let global = cli.global_options();
+fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     match &cli.command {
         Command::Defs { path, at, json } => {
-            defs::run(load(&global, at, false)?, path.as_deref(), *json)
+            defs::run(load(global, at, false)?, path.as_deref(), *json)
         }
         Command::Show {
             target,
@@ -121,7 +120,7 @@ fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: false,
             };
-            show::run(load(&global, at, true)?, target, at, *json, &deps)
+            show::run(load(global, at, true)?, target, at, *json, &deps)
         }
         Command::Index {
             revs,
@@ -135,14 +134,14 @@ fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: true,
             });
-            index::run(&mut Env::new(&global)?, revs, *json, deps.as_ref(), *retry)
+            index::run(&mut Env::new(global)?, revs, *json, deps.as_ref(), *retry)
         }
         Command::Lineage {
             target,
             at,
             all,
             json,
-        } => lineage::run(&mut Env::new(&global)?, target, at, *all, *json),
+        } => lineage::run(&mut Env::new(global)?, target, at, *all, *json),
         Command::Diff {
             a,
             b,
@@ -156,7 +155,7 @@ fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
                 budget_seconds: *indexer_budget,
                 errors_file: false,
             });
-            diff::run(&mut Env::new(&global)?, a, b, *all, *json, deps.as_ref())
+            diff::run(&mut Env::new(global)?, a, b, *all, *json, deps.as_ref())
         }
         Command::Dupes {
             path,
@@ -165,7 +164,7 @@ fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
             data,
             json,
         } => dupes::run(
-            &mut Env::new(&global)?,
+            &mut Env::new(global)?,
             path.as_deref(),
             at,
             *level,
@@ -190,8 +189,7 @@ fn of_a_revision(cli: &Cli) -> Result<String, Failure> {
 
 /// The commands that ask a question: `users`, `uses`, `reach`, `changed`, `changes`,
 /// `origin` and `copies`.
-fn of_a_question(cli: &Cli) -> Result<String, Failure> {
-    let global = cli.global_options();
+fn of_a_question(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     match &cli.command {
         Command::Users {
             target,
@@ -202,18 +200,18 @@ fn of_a_question(cli: &Cli) -> Result<String, Failure> {
                 target,
                 path: path.as_deref(),
             };
-            question::run(&mut Env::new(&global)?, question, &asked.asked())
+            question::run(&mut Env::new(global)?, question, &asked.asked())
         }
         Command::Uses { target, asked } => {
             let question = question::Question::Uses { target };
-            question::run(&mut Env::new(&global)?, question, &asked.asked())
+            question::run(&mut Env::new(global)?, question, &asked.asked())
         }
         Command::Reach { a, b, asked } => {
             let question = question::Question::Reach { a, b };
-            question::run(&mut Env::new(&global)?, question, &asked.asked())
+            question::run(&mut Env::new(global)?, question, &asked.asked())
         }
         Command::Changed { a, b, path, json } => history_questions::changed(
-            &mut Env::new(&global)?,
+            &mut Env::new(global)?,
             a.as_deref().unwrap_or("HEAD"),
             b.as_deref().unwrap_or(WORKTREE),
             path.as_deref(),
@@ -225,13 +223,13 @@ fn of_a_question(cli: &Cli) -> Result<String, Failure> {
             at,
             json,
         } => {
-            history_questions::changes(&mut Env::new(&global)?, target, since.as_deref(), at, *json)
+            history_questions::changes(&mut Env::new(global)?, target, since.as_deref(), at, *json)
         }
         Command::Origin { target, at, json } => {
-            history_questions::origin(&mut Env::new(&global)?, target, at, *json)
+            history_questions::origin(&mut Env::new(global)?, target, at, *json)
         }
         Command::Copies { target, at, json } => {
-            history_questions::copies(&mut Env::new(&global)?, target, at, *json)
+            history_questions::copies(&mut Env::new(global)?, target, at, *json)
         }
         Command::Setup
         | Command::Defs { .. }
@@ -279,6 +277,11 @@ fn on_signal_stop_and_end(cli: &Cli) {
     });
 }
 
+/// The `leyline` program: parses the arguments (an error in them is clap's to say),
+/// installs the stop handler, runs the command, writes its output to stdout and exits
+/// with its status. A command's failure is written to stderr, its message on a line, and
+/// the program exits with its code. A reader of stdout that stops early (`| head -1`) is
+/// no failure; any other write to stdout that fails is said, with exit code 1.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
     on_signal_stop_and_end(&cli);
