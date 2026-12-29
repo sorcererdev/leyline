@@ -1,14 +1,63 @@
-//! `leyline rename TARGET NEW`: the report of a rename in text or in JSON, and the
-//! status it gives the command.
+//! `leyline rename TARGET NEW`: the rename asked of the use case over the repository,
+//! the dependency half, the working folder on the disk and the system's clock; its report
+//! in text or in JSON, and the status it gives the command.
 
 use serde::Serialize;
 
+use crate::adapters::disk_folder::DiskFolder;
+use crate::adapters::env::{Env, GlobalOptions};
+use crate::adapters::system_clock::SystemClock;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::render::{clean, json};
 use crate::domain::reports::rename::{
     ExportAt, Held, InFile, Mention, NotRead, NotSettled, Renamed, Report, Writing,
 };
+use crate::domain::revision::Revision;
+use crate::usecases::rename::{Request, rename};
+
+/// The revision a rename reads.
+const HEAD: &str = "HEAD";
+
+/// `rename TARGET NEW`: opens the repository, resolves HEAD, and asks the use case to
+/// rename `target` to `new`, writing in the working folder unless `dry_run`; the report
+/// in `format`, with its status: 0, or 3 when a list of what was not updated holds an
+/// item, whether or not the files were written. A rename refused, a check failed or a
+/// write that did not happen is a failure, status 1, with nothing written.
+pub(crate) fn run(
+    global: &GlobalOptions,
+    target: &str,
+    new: &str,
+    dry_run: bool,
+    format: Format,
+) -> Result<(String, u8), Failure> {
+    let env = Env::new(global)?;
+    let head = Revision {
+        commit: env.repo.resolve(HEAD)?,
+        typed: HEAD.to_string(),
+    };
+    let writing = if dry_run {
+        Writing::DryRun
+    } else {
+        Writing::InTheFolder
+    };
+    let mut half = env.dependency_half();
+    let folder = DiskFolder::new(&env.repo, &env.options);
+    let request = Request {
+        head,
+        target,
+        new,
+        writing,
+    };
+    let renamed = rename(
+        &env.view(),
+        &mut half.asking(),
+        &folder,
+        &SystemClock,
+        &request,
+    )?;
+    answer(&renamed, format)
+}
 
 /// The status of a rename whose three lists of what was not updated are empty.
 const SETTLED: u8 = 0;
@@ -17,7 +66,7 @@ const LISTED: u8 = 3;
 
 /// The answer of `renamed` in `format`, and its status: 0, or 3 when a list of what was
 /// not updated holds an item, whether or not the files were written.
-pub(crate) fn answer(renamed: &Renamed, format: Format) -> Result<(String, u8), Failure> {
+fn answer(renamed: &Renamed, format: Format) -> Result<(String, u8), Failure> {
     let status = if renamed.report.a_list_is_not_empty() {
         LISTED
     } else {

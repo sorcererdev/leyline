@@ -10,5 +10,4 @@ pub mod usecases;
 
 // The commands not yet sorted into the layers.
 mod doctor;
-mod rename;
 mod setup;

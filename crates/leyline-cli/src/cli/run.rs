@@ -15,13 +15,13 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::{run_changes, run_copies, run_origin};
 use crate::cli::question::{run_reach, run_users, run_uses};
-use crate::cli::{changed, city, defs, diff, dupes, index, lineage, show};
+use crate::cli::{changed, city, defs, diff, dupes, index, lineage, rename, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
 use crate::domain::folder_keys::WORKTREE;
 use crate::error::Error;
 use crate::usecases::city::CodeLimit;
-use crate::{doctor, rename, setup};
+use crate::{doctor, setup};
 
 /// The command's output and its exit status.
 fn run(cli: Cli) -> Result<(String, u8), Failure> {
@@ -48,7 +48,10 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
             new,
             dry_run,
             json,
-        } => return rename::run(&Env::new(&global)?, target, new, *dry_run, *json),
+        } => {
+            let format = Format::from_json_flag(*json);
+            return rename::run(&global, target, new, *dry_run, format);
+        }
         Command::Doctor { json } => {
             let repo = Repo::discover(&start_dir(&global))?;
             doctor::run(&repo, &store_path(&global, &repo), *json)
