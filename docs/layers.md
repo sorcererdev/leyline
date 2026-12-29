@@ -226,15 +226,16 @@ What an outside indexer says each name of a tree refers to.
 
 ### `leyline-cli`: the command line
 
-The package `sorcerer-leyline`. It has a library beside the program: `src/main.rs` calls
-`sorcerer_leyline::cli::main`, the one name the library exports. The five layer modules
-are public paths, but every item in them but `main` is `pub(crate)` or narrower, so the
-compiler still says when nothing calls a function.
+The package `sorcerer-leyline`. It has a library beside the program, `leyline`:
+`src/main.rs` calls `sorcerer_leyline::cli::main`, the one name the library exports. The
+five layer modules are public paths, but every item in them but `main` is `pub(crate)` or
+narrower, so the compiler still says when nothing calls a function.
 
 - `domain/`:
-  - `reports/`: what each command answers, as data, one file a command.
-    `reports/defs.rs` holds `Defs`. The command line makes the text and the JSON of
-    each.
+  - `reports/`: what each command answers, as data, one file for each command that
+    has a report. `reports/defs.rs` holds `Defs`. The three questions return `Answer`
+    and `setup` returns none; `reports/deps_half.rs` is shared. The command line makes
+    the text and the JSON of each.
   - `answer.rs`: the answer every question command writes (`users`, `uses`, `reach`,
     `changed`, `changes`, `origin`, `copies`), with what was not settled when asked and
     what no answer covers.
@@ -245,6 +246,12 @@ compiler still says when nothing calls a function.
     text, `lists.rs` what was not updated.
   - `target.rs`: which definitions a target names, and the failure of one that names not
     one.
+  - `folder_keys.rs`: what an answer about the working folder adds to its keys, the word
+    that names the folder (`WORKTREE`), the refusals of that word where the folder is
+    not read (`refuse_worktree`, `refuse_deps_at_worktree`), and the rule that the
+    folder is answered only from the commit it stands on (`refuse_a_folder_not_on`).
+  - `paths.rs`: paths of a tree from its root, and `PathAsked`, a PATH as typed beside
+    the same from the root; `PathAsked::narrowing` says the root is as no path.
   - `clean.rs`: text made safe to write to a terminal.
 - `ports/`: what the use cases need that no library's port gives, one file a port, and
   two files of structs that lend ports to a use case (see "The ports").
@@ -254,18 +261,22 @@ compiler still says when nothing calls a function.
   `questions/uses.rs`, `questions/reach.rs`. Each has a request type and a function
   named for the command, which takes its ports as type parameters, the repository
   first where it reads one. It returns data (a report of `domain/reports/`, an answer,
-  the city crate's description) or an error of `src/error.rs`; `setup` returns nothing
-  but its lines, said through a port, and `doctor` returns its report with no error.
-  The steps several commands share have
-  modules of their own: `index_history.rs` indexes the history into the store,
-  `deps_half.rs` asks the dependency half of a commit through the dependency crate's
-  use cases, `through_folder.rs` follows what the working folder's edits reach, and
+  the city crate's description) or an error of `src/error.rs`. `setup` returns no data:
+  its lines are said through a port, or it returns an error. `doctor` returns its report
+  with no error. The steps several commands share have modules of their own:
+  `index_history.rs` indexes the history into the store, `deps_half.rs` asks the
+  dependency half of a commit through the dependency crate's use cases,
+  `through_folder.rs` follows what the working folder's edits reach, and
   `questions/tables.rs` and `questions/folder.rs` read what the three questions are
   answered from. `lineage.rs` also holds the steps the history questions share with it.
 - `adapters/`:
   - `env.rs`: `Env`, the wiring. It opens the repository, resolves a revision, opens the
     store, and lends them to a use case: `Env::reading` gives the `Reading` a use case
     reads through, and `Env::dependency_half` what the dependency half is asked through.
+    The refusals of `WORKTREE`, the rule of the folder's commit and the root as no path
+    are the domain's; the command line and the wiring call them where a command decides
+    them, before the store is made (`changed_request.rs` and `city_description.rs` for
+    `changed` and `city`).
   - one file a port's adapter, named in "The ports".
   - `live/`: `city --watch` (see below).
   - `disk_pages.rs`: `city`'s page and its description written to the disk.
@@ -417,7 +428,7 @@ through the libraries' ports, and the rest through ports of their own, one file 
 |---|---|---|
 | `Notes` (`notes.rs`) | the lines a command says while it works: a method a thing that happened, with its data | `StderrNotes` (`stderr_notes.rs`); `WatchNotes` (`watch_notes.rs`) for `city --watch`; `NotesInForce` (`env.rs`) hands each call to the one in force |
 | `TypedPaths` (`typed_paths.rs`) | a PATH as typed, made a path from the repository's root | `EnvTypedPaths` (`typed_path.rs`) |
-| `TypedRevisions` (`typed_revisions.rs`) | a revision as typed, made a commit, for a use case that resolves it after something a user can observe (`index --deps`) | `EnvTypedRevisions` (`typed_revision.rs`) |
+| `TypedRevisions` (`typed_revisions.rs`) | a revision as typed, made a commit, for a use case that resolves it after something a user can observe (`index --deps`, `changes --since`); `HEAD` through it is git's | `EnvTypedRevisions` (`typed_revision.rs`) |
 | `StoreFile` (`store_file.rs`) | the lineage store, opened at the first need | `SqliteStoreFile` (`sqlite_store_file.rs`) |
 | `DepsFile` (`deps_file.rs`) | the dependency file beside the store, opened at the first need, and whether a file is beside it | `SqliteDepsFile` (`sqlite_deps_file.rs`) |
 | `Indexers` (`indexers.rs`) | where a language's indexer and its helpers are, and `setup`'s copy of it | `FoundIndexers` (`found_indexers.rs`) |
@@ -447,8 +458,8 @@ In a sorted crate every `.rs` file is in a layer directory, but for these:
 
 - `lib.rs`: declarations of the layer modules and re-exports, nothing
   else. It keeps the crate's public names (see "Public names").
-- `main.rs`, and files under `src/bin/`: a program's entry. Only the command-line
-  crate has one, `crates/leyline-cli/src/main.rs`, which calls
+- `main.rs`, and files under `src/bin/`: a program's entry. Of the sorted crates, only
+  the command-line crate has one, `crates/leyline-cli/src/main.rs`, which calls
   `sorcerer_leyline::cli::main` and does nothing else.
 - `error.rs`, where a crate has one (`leyline-store`, `leyline-history`,
   `leyline-dupes`, `leyline-cli`): the crate's error types. Every layer may name
