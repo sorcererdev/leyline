@@ -4486,3 +4486,59 @@ fn setup_whose_reader_is_gone_installs_and_ends_as_a_failed_write_ends() {
     assert_eq!(common::installs(&m.bin), 1);
     assert_eq!(m.user_folder(), INSTALLED);
 }
+
+/// `defs` whose stdout is a pipe whose reader is gone: what was indexed is said and the
+/// store is made, as the answer is written only at the end; then `defs` ends as a write
+/// that failed so ends a command: quietly with exit 0 when the system calls it a broken
+/// pipe, else saying so with exit 1. The system's words and kind are read by writing into
+/// such a pipe here.
+#[test]
+fn defs_whose_reader_is_gone_indexes_and_ends_as_a_failed_write_ends() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let why = writer.write_all(b"x").unwrap_err();
+    let r = repo();
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("leyline"))
+        .env("LEYLINE_HOME", home.path())
+        .env_remove("LEYLINE_SCIP_PYTHON")
+        .env_remove("LEYLINE_NODE")
+        .env("PATH", path.path())
+        .arg("-C")
+        .arg(r.path())
+        .arg("--store")
+        .arg(dir.path().join("s.db"))
+        .arg("defs")
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = child.wait().unwrap();
+    if why.kind() == std::io::ErrorKind::BrokenPipe {
+        assert_eq!((status.code(), stderr.as_str()), (Some(0), INDEXED));
+    } else {
+        assert_eq!(
+            (status.code(), stderr),
+            (
+                Some(1),
+                format!("{INDEXED}leyline: cannot write output: {why}\n")
+            )
+        );
+    }
+    assert_eq!(beside(dir.path()), ["s.db"]);
+}
