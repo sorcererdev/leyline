@@ -12,9 +12,10 @@ use crate::cli::render::{
     DupeDefJson, DupeExactJson, DupeFamilyJson, DupeSectionJson, DupesJson, json,
 };
 use crate::domain::clean::clean;
+use crate::domain::paths::PathAsked;
 use crate::domain::reports::dupes::Dupes;
 use crate::error::Error;
-use crate::usecases::dupes::{DataLanguages, PathAsked, Request, WholeSizes, dupes};
+use crate::usecases::dupes::{DataLanguages, Request, WholeSizes, dupes};
 
 /// `--level`: the loosest level reported.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]

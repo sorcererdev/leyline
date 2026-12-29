@@ -4,9 +4,10 @@
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
 use crate::domain::folder_keys::refuse_worktree;
+use crate::domain::paths::PathAsked;
 use crate::domain::revision::Revision;
 use crate::error::Error;
-use crate::usecases::changed::{self, Under};
+use crate::usecases::changed;
 
 /// What `changed A B [PATH]` is asked, as `city` asks it too: `WORKTREE` as `a` refused,
 /// then the path made one from the root (the root is as no path), then `a` resolved, then
@@ -19,13 +20,7 @@ pub(crate) fn asked(
 ) -> Result<changed::Request, Error> {
     refuse_worktree(a)?;
     let under = match path {
-        Some(typed) => {
-            let from_root = repo_path(env, typed)?;
-            (!from_root.is_empty()).then(|| Under {
-                typed: typed.to_string(),
-                from_root,
-            })
-        }
+        Some(typed) => PathAsked::narrowing(typed, repo_path(env, typed)?),
         None => None,
     };
     let from = Revision {

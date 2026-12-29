@@ -14,7 +14,7 @@ use sorcerer_leyline_lang::domain::address::address;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
-use crate::domain::paths::within;
+use crate::domain::paths::{PathAsked, within};
 use crate::domain::reports::changed::{Change, Changed, ChangedItem};
 use crate::domain::revision::Revision;
 use crate::error::Error;
@@ -26,14 +26,9 @@ use crate::usecases::index_history::index_revs;
 pub(crate) struct Request {
     pub(crate) from: Revision,
     pub(crate) to: Revision,
-    /// The path the items are looked for under; none for every file, as for the root.
-    pub(crate) under: Option<Under>,
-}
-
-/// A path as typed, and as the repository names it, from its root: never the root.
-pub(crate) struct Under {
-    pub(crate) typed: String,
-    pub(crate) from_root: String,
+    /// The path the items are looked for under, never the root
+    /// ([`PathAsked::narrowing`]); none for every file, as for the root.
+    pub(crate) under: Option<PathAsked>,
 }
 
 /// Each definition of a revision by its address: its path and its kind.
@@ -120,7 +115,7 @@ fn files_read<R: Repository, N>(
 /// Fails (status 2) when no file read at either revision is inside the path.
 fn refuse_a_path_that_reads_nothing(
     request: &Request,
-    under: &Under,
+    under: &PathAsked,
     inside: &impl Fn(&str) -> bool,
     files_a: &LanguageFiles,
     files_b: &LanguageFiles,
@@ -321,7 +316,7 @@ mod tests {
         let request = Request {
             from: revision(&mut bench, "HEAD~1"),
             to: revision(&mut bench, "HEAD"),
-            under: path.map(|p| Under {
+            under: path.map(|p| PathAsked {
                 typed: format!("./{p}"),
                 from_root: p.to_string(),
             }),

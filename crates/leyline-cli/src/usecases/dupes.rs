@@ -14,7 +14,7 @@ use sorcerer_leyline_lang::domain::registry::for_path;
 use sorcerer_leyline_store::ports::lineage_store::LineageStore;
 use sorcerer_leyline_store::ports::store::Store;
 
-use crate::domain::paths::within;
+use crate::domain::paths::{PathAsked, within};
 use crate::domain::reports::dupes::Dupes;
 use crate::error::Error;
 use crate::ports::notes::Notes;
@@ -32,15 +32,6 @@ pub(crate) struct Request {
     pub(crate) level: Level,
     pub(crate) data: DataLanguages,
     pub(crate) sizes: WholeSizes,
-}
-
-/// A PATH as typed, and the same made a path from the repository's root (`src/shop` for
-/// `shop` typed in `src/`).
-pub(crate) struct PathAsked {
-    /// As typed: a PATH that matches no file is said so.
-    pub(crate) typed: String,
-    /// From the repository's root: what the files are kept by.
-    pub(crate) from_root: String,
 }
 
 /// Whether the files of data and prose languages (`data` in their `language.toml`) are
