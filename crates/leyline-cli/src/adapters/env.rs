@@ -16,7 +16,6 @@ use crate::adapters::found_indexers::FoundIndexers;
 use crate::adapters::sqlite_deps_file::SqliteDepsFile;
 use crate::adapters::stderr_notes::StderrNotes;
 use crate::adapters::watch_notes::WatchNotes;
-
 use crate::domain::folder_keys::{FolderKeys, WORKTREE};
 use crate::domain::shown::{folder_keys, shown};
 use crate::error::Error;

@@ -800,6 +800,7 @@ mod tests {
         let expected = "leyline: path is outside the repository: /elsewhere/x\\u{202e}.py";
         assert_eq!(said(e), (expected.to_string(), 1));
     }
+
     /// `Env::refuse_worktree` built this before: `Failure::error` of its sentence.
     #[test]
     fn worktree_where_the_folder_is_not_read_is_refused_with_code_1() {
