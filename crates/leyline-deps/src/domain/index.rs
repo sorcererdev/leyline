@@ -152,7 +152,8 @@ fn one_line(
     }
 }
 
-/// The byte range in `source` of columns `start..end` on `line`; None when the line or a column is not there.
+/// The byte range in `source` of columns `start..end` on `line`; None when the line or a
+/// column is not there.
 ///
 /// Lines end at `\n`. A column is there when it falls between two characters of the
 /// line or at its end. Invalid UTF-8 counts one unit for each byte of it. For many

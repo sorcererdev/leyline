@@ -46,7 +46,7 @@ fn lineage_params(options: &Options) -> [u8; 32] {
 /// run with `Error::OverBudget`, and the commit it is in is not written. With the working
 /// folder among `tips`, a store not told to keep its record unwritten is refused with
 /// `Error::FolderNotKept` before anything is done.
-pub fn index_history<S: Store + LineageStore, R: Repository>(
+pub fn index_history<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &mut S,
     tips: &[CommitId],
@@ -111,13 +111,13 @@ pub fn index_history<S: Store + LineageStore, R: Repository>(
     Ok(summary)
 }
 
-/// Runs, for the working folder attached to `repo`, the one step that processes it as
-/// a commit on top of its base, and holds the record (a store not told to keep it
-/// unwritten is refused with `Error::FolderNotKept`). It does so only when the base's record is stored under the parameters
-/// of `options`; then it reads the store and writes nothing but definitions cached by
-/// content. It never clears a lineage, changes the recorded parameters, walks history
-/// or puts a commit into the file. Says whether the folder's record is now held.
-pub fn index_folder_step<S: Store + LineageStore, R: Repository>(
+/// Runs, for the working folder attached to `repo`, the one step that processes it as a commit on
+/// top of its base, and holds the record (a store not told to keep it unwritten is refused with
+/// `Error::FolderNotKept`). It does so only when the base's record is stored under the parameters
+/// of `options`; then it reads the store and writes nothing but definitions cached by content. It
+/// never clears a lineage, changes the recorded parameters, walks history or puts a commit into the
+/// file. Says whether the folder's record is now held.
+pub fn index_folder_step<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &mut S,
     options: &Options,

@@ -267,6 +267,15 @@ put $L/domain/tests_block.rs \
   "use std::fs;" \
   "pub fn f() { println!(\"x\"); }" \
   "}"
+put $L/domain/tests_file_comment.rs \
+  "#[cfg(test)]" \
+  "mod tests; // see {" \
+  "use crate::adapters::x;"
+put $L/domain/tests_block_comment.rs \
+  "#[cfg(test)]" \
+  "mod tests { // x" \
+  "use crate::adapters::x;" \
+  "}"
 put $L/domain/test_helper.rs \
   "#[cfg(test)]" \
   "fn helper() {" \
@@ -401,6 +410,10 @@ refused "after #[cfg(test)] mod tests; println! is read" \
 refused "the tests.rs that mod tests; names is read as layer code" \
   "$L/domain/tests.rs:1: domain may not use println!"
 passes "the same lines after #[cfg(test)] mod tests { pass" $L/domain/tests_block.rs
+refused "a { in a comment after mod tests; does not stop the reading" \
+  "$L/domain/tests_file_comment.rs:3: domain may not use crate::adapters"
+passes "a comment after mod tests { does not stop it from stopping the reading" \
+  $L/domain/tests_block_comment.rs
 refused "#[cfg(test)] on an item that is not mod tests is still read" \
   "$L/domain/test_helper.rs:3: domain may not use println!"
 

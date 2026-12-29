@@ -95,7 +95,7 @@ impl Events {
     }
 }
 
-pub(crate) fn process<S: Store + LineageStore, R: Repository>(
+pub(crate) fn process<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     graph: &mut Graph,
@@ -128,7 +128,7 @@ fn over_budget(path: &str, seconds: f64) -> Error {
 }
 
 /// Every language file of the commit is a state; every definition is created.
-fn root<S: Store, R: Repository>(
+fn root<R: Repository, S: Store>(
     repo: &R,
     store: &S,
     info: &CommitInfo,
@@ -163,7 +163,7 @@ fn root<S: Store, R: Repository>(
 /// Each file's definitions, index for index, from the cache or parsed (in parallel,
 /// each blob once); and the parsed ones, for the cache. The first file over budget in
 /// path order fails the call.
-fn cached_or_parsed<S: Store, R: Repository>(
+fn cached_or_parsed<R: Repository, S: Store>(
     repo: &R,
     store: &S,
     files: &[(TreeFile, &'static Language)],
@@ -247,7 +247,7 @@ struct Changed {
     paths: BTreeSet<String>,
 }
 
-fn classify<S: LineageStore, R: Repository>(
+fn classify<R: Repository, S: LineageStore>(
     repo: &R,
     store: &S,
     graph: &mut Graph,
@@ -371,7 +371,7 @@ fn written<S: Store>(
 /// index) order. `created` events for the entries of a taken file that are refused go
 /// into `events`.
 #[allow(clippy::too_many_arguments)]
-fn merge_takes<S: Store + LineageStore, R: Repository>(
+fn merge_takes<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     graph: &mut Graph,
@@ -458,7 +458,7 @@ fn by_path<'a>(side: &'a Side) -> BTreeMap<&'a str, usize> {
 
 /// What [`merge_takes`] decides with: the match's sides and outcomes by file, what is
 /// placed so far, and each definition's take.
-struct Takes<'t, 's, 'v, S, R> {
+struct Takes<'t, 's, 'v, R, S> {
     repo: &'t R,
     store: &'t S,
     graph: &'t mut Graph,
@@ -472,7 +472,7 @@ struct Takes<'t, 's, 'v, S, R> {
     takes: FileTakes,
 }
 
-impl<'t, S: Store + LineageStore, R: Repository> Takes<'t, '_, '_, S, R> {
+impl<'t, R: Repository, S: Store + LineageStore> Takes<'t, '_, '_, R, S> {
     /// The first parent's definitions at new file `n`'s path, if it had the file.
     fn first_defs(&self, n: usize) -> Option<&'t FileDefs> {
         let old = self.old;
@@ -622,7 +622,7 @@ impl<'t, S: Store + LineageStore, R: Repository> Takes<'t, '_, '_, S, R> {
 /// parent's history deleted it. The first parent's are those of the files the merge
 /// changes; the other parents' those of the files their side changed.
 #[allow(clippy::too_many_arguments)]
-fn merge_deletions<S: Store + LineageStore, R: Repository>(
+fn merge_deletions<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     graph: &mut Graph,
@@ -706,7 +706,7 @@ fn merge_deletions<S: Store + LineageStore, R: Repository>(
 /// the merge takes whole from another parent, which is read when a container is not in
 /// a matched file.
 #[allow(clippy::too_many_arguments)]
-fn merge_reorders<S: Store + LineageStore, R: Repository>(
+fn merge_reorders<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     graph: &mut Graph,
@@ -804,7 +804,7 @@ fn merge_reorders<S: Store + LineageStore, R: Repository>(
 
 /// A commit with parents: matched against the first; at a merge, the rules of
 /// [`merge`] apply on top.
-fn descendant<S: Store + LineageStore, R: Repository>(
+fn descendant<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     graph: &mut Graph,
@@ -873,7 +873,7 @@ fn first_view<'a>(old: &'a Side, f: usize) -> merge::View<'a> {
 
 /// What [`descendant`] decides with once both sides are matched: the commit, its
 /// sides, and what deciding its definitions' lineages adds to.
-struct Descent<'d, 's, S, R> {
+struct Descent<'d, 's, R, S> {
     repo: &'d R,
     store: &'d S,
     graph: &'d mut Graph,
@@ -891,7 +891,7 @@ struct Descent<'d, 's, S, R> {
     matched_reordered: BTreeSet<(usize, usize)>,
 }
 
-impl<'d, S: Store + LineageStore, R: Repository> Descent<'d, '_, S, R> {
+impl<'d, R: Repository, S: Store + LineageStore> Descent<'d, '_, R, S> {
     /// At a merge, the states of the files taken whole and each definition's take, by
     /// [`merge_takes`]; otherwise none.
     fn takes(&mut self, matching: &Matching) -> Result<(Vec<FileState>, FileTakes), Error> {

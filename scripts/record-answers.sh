@@ -36,8 +36,9 @@
 #     the end of the line (a longer name that merely starts with it is left alone);
 #   - a line that holds a time is dropped. There is one kind: on stderr, the line
 #       checks: read back N.NNN s[, indexed again N.NNN s]
-#     which `leyline rename --dry-run` writes (crates/leyline-cli/src/rename.rs), and so
-#     only with --with-indexer. Nothing else the program writes holds a time.
+#     which `leyline rename --dry-run` writes (its words are in
+#     crates/leyline-cli/src/adapters/stderr_notes.rs), and so only with --with-indexer.
+#     Nothing else the program writes holds a time.
 #
 # Nothing is written into a corpus clone: every store, the home folder and every page
 # are under OUT, and `rename` is only run with --dry-run. The script checks that
@@ -98,9 +99,11 @@ export LC_ALL=C
 printf 'this is a text file, not a store\n' > "$OUT/.work/not-a-store.txt"
 
 # The sed program that makes what is written the same in two OUT folders: the longest
-# paths first, each in the form given and the form with its links resolved.
+# paths first, each in the form given and the form with its links resolved. A path is
+# replaced when a slash, a colon, a quote or a space follows it, or when it ends the line.
 escape() { printf '%s' "$1" | sed 's/[][\|.*^$&]/\\&/g'; }
 sedfile=$WORK/paths.sed
+after="[/:\"' ]"
 : > "$sedfile"
 {
   for c in httpx olifant django; do
@@ -109,7 +112,7 @@ sedfile=$WORK/paths.sed
   done
   echo "$CORPORA|<CORPORA>"
 } | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2- | while IFS='|' read -r from to; do
-  printf 's|%s\\(/\\)|%s\\1|g\ns|%s$|%s|g\n' "$(escape "$from")" "$to" "$(escape "$from")" "$to" >> "$sedfile"
+  printf 's|%s\\(%s\\)|%s\\1|g\ns|%s$|%s|g\n' "$(escape "$from")" "$after" "$to" "$(escape "$from")" "$to" >> "$sedfile"
 done
 {
   echo "$(cd "$OUT" && pwd -P)"

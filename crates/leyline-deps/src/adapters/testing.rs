@@ -60,7 +60,8 @@ const DEFINITION: i32 = 1;
 const READ: i32 = 8;
 
 impl FakeIndex {
-    /// Every definition's own name and every file's module get a definition occurrence, with a symbol made from the address.
+    /// Every definition's own name and every file's module get a definition occurrence, with a
+    /// symbol made from the address.
     ///
     /// A definition's symbol is its address with the `#<n>` that tells apart
     /// definitions of the same name removed, so that they share it. A module's is the
@@ -176,7 +177,8 @@ impl FakeIndex {
         self.with(at, format!("{ELSEWHERE} {descriptors}"), false)
     }
 
-    /// A repository symbol that is not a definition: `at` refers to the symbol defined at the leaf `defined_at`.
+    /// A repository symbol that is not a definition: `at` refers to the symbol defined at the
+    /// leaf `defined_at`.
     pub fn other(mut self, at: At, defined_at: At) -> Self {
         self.others += 1;
         let symbol = format!("{HERE} `other {}`.", self.others);

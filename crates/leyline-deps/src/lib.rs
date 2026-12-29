@@ -7,6 +7,7 @@ pub mod usecases;
 
 pub use adapters::home::{copy_dir, home};
 pub use adapters::runner::{end_runs, find, find_helper, find_in, run, setup_program, stop_runs};
+pub use adapters::scratch_workplace::ScratchWorkplace;
 pub use adapters::setup::{SetupDone, SetupError, installed, setup};
 #[cfg(feature = "testing")]
 pub use adapters::testing;

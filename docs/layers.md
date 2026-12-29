@@ -52,8 +52,9 @@ In `domain/` and `usecases/`, none of these may be named: `std::fs` (files),
 A use case that needs one of these asks a port for it.
 
 In all three inner layers, nothing may write to the terminal: `println!`, `print!`,
-`eprintln!`, `eprint!`, `dbg!`, `io::stdout` and `io::stderr` are refused there. Only
-the command line writes to the terminal.
+`eprintln!`, `eprint!`, `dbg!`, `io::stdout` and `io::stderr` are refused there. Of
+the sorted crates, only the command-line crate's `cli/` and `adapters/` write to the
+terminal.
 
 A port may name `std::fs` or a path, since what it passes may be about the disk; it may
 not do the work. The work is the adapter's.
@@ -98,9 +99,10 @@ re-exports included.
 
 ## The crates, layer by layer
 
-Six crates have layers. Each section names the files to open first. A file in a layer
-directory starts with a `//!` line that says what it holds, but for a `mod.rs`, which
-holds only `mod` and `use` lines (and at times a `//!` note on the whole module).
+Seven crates have layers: the six libraries and the command-line crate. Each section
+names the files to open first. A file in a layer directory starts with a `//!` line that
+says what it holds, but for a `mod.rs`, which holds only `mod` and `use` lines (and at
+times a `//!` note on the whole module).
 
 ### `leyline-lang`: languages and definitions
 
@@ -222,11 +224,143 @@ What an outside indexer says each name of a tree refers to.
     is an adapter because its `resume_runs` reaches the runner's switch that stops runs,
     which holds for the whole process.
 
-### The command-line crate
+### `leyline-cli`: the command line
 
-`crates/leyline-cli` (the package `sorcerer-leyline`, the `leyline` program) is not
-sorted yet. Sorting it into the five layers is the next stage of this work; until then
-the check does not read it.
+The package `sorcerer-leyline`. It has a library beside the program, `leyline`:
+`src/main.rs` calls `sorcerer_leyline::cli::main`, the one name the library exports. The
+five layer modules are public paths, but every item in them but `main` is `pub(crate)` or
+narrower, so the compiler still says when nothing calls a function.
+
+- `domain/`:
+  - `reports/`: what each command answers, as data, one file for each command that
+    has a report. `reports/defs.rs` holds `Defs`. The three questions return `Answer`
+    and `setup` returns none; `reports/deps_half.rs` is shared. The command line makes
+    the text and the JSON of each.
+  - `answer.rs`: the answer every question command writes (`users`, `uses`, `reach`,
+    `changed`, `changes`, `origin`, `copies`), with what was not settled when asked and
+    what no answer covers.
+  - `questions/`: the rules of `users`, `uses` and `reach`: the tables they are answered
+    from, the working folder's definitions, and what an answer makes of a table's lists.
+  - `rename/`: the rules of a rename, as functions over values. `edits.rs` finds the
+    edits, `family.rs` a method's family, `check.rs` holds the two checks of the edited
+    text, `lists.rs` what was not updated.
+  - `target.rs`: which definitions a target names, and the failure of one that names not
+    one.
+  - `folder_keys.rs`: what an answer about the working folder adds to its keys, the word
+    that names the folder (`WORKTREE`), the refusals of that word where the folder is
+    not read (`refuse_worktree`, `refuse_deps_at_worktree`), and the rule that the
+    folder is answered only from the commit it stands on (`refuse_a_folder_not_on`).
+  - `paths.rs`: paths of a tree from its root, and `PathAsked`, a PATH as typed beside
+    the same from the root; `PathAsked::narrowing` says the root is as no path.
+  - `clean.rs`: text made safe to write to a terminal.
+- `ports/`: what the use cases need that no library's port gives, one file a port, and
+  two files of structs that lend ports to a use case (see "The ports").
+- `usecases/`: one module a command: `defs.rs`, `show.rs`, `index.rs`, `lineage.rs`,
+  `diff.rs`, `dupes.rs`, `changed.rs`, `changes.rs`, `origin.rs`, `copies.rs`,
+  `city.rs`, `rename.rs`, `doctor.rs`, `setup.rs`, and `questions/users.rs`,
+  `questions/uses.rs`, `questions/reach.rs`. Each has a request type and a function
+  named for the command, which takes its ports as type parameters, the repository
+  first where it reads one. It returns data (a report of `domain/reports/`, an answer,
+  the city crate's description) or an error of `src/error.rs`. `setup` returns no data:
+  its lines are said through a port, or it returns an error. `doctor` returns its report
+  with no error. The steps several commands share have modules of their own:
+  `index_history.rs` indexes the history into the store, `deps_half.rs` asks the
+  dependency half of a commit through the dependency crate's use cases,
+  `through_folder.rs` follows what the working folder's edits reach, and
+  `questions/tables.rs` and `questions/folder.rs` read what the three questions are
+  answered from. `lineage.rs` also holds the steps the history questions share with it.
+- `adapters/`:
+  - `env.rs`: `Env`, the wiring. It opens the repository, resolves a revision, opens the
+    store, and lends them to a use case: `Env::reading` gives the `Reading` a use case
+    reads through, and `Env::dependency_half` what the dependency half is asked through.
+    The refusals of `WORKTREE`, the rule of the folder's commit and the root as no path
+    are the domain's; the command line and the wiring call them where a command decides
+    them, before the store is made (`changed_request.rs` and `city_description.rs` for
+    `changed` and `city`).
+  - one file a port's adapter, named in "The ports".
+  - `live/`: `city --watch` (see below).
+  - `disk_pages.rs`: `city`'s page and its description written to the disk.
+  - `half_words.rs`: the words of a dependency half that cannot be had (see "What is
+    text").
+  - `testing.rs`: support for the use cases' tests, compiled only for tests (see "The
+    ports").
+- `cli/`:
+  - `run.rs`: `main`. It parses the arguments, installs the stop handler, sends each
+    command to what answers it, and writes its output.
+  - `args.rs`: the arguments, the subcommands and what each takes.
+  - one file a command: `defs.rs`, `show.rs`, and so on; `question.rs` holds `users`,
+    `uses` and `reach`, and `history_questions.rs` holds `changes`, `origin` and
+    `copies`.
+  - `render.rs`: most of the JSON shapes (`DefsJson` among them) and lines of text;
+    `status_line.rs`: the text of the question commands' answer.
+  - `failure.rs`: the words and the exit code of each failure.
+
+`crates/leyline-cli/src/error.rs` holds `Error`, every failure that can end a command.
+
+#### How a command is cut
+
+A command is cut in three: the use case, its report in the domain, and its words in the
+command line. `defs` is the example.
+
+- `crates/leyline-cli/src/usecases/defs.rs`: the request (`Request`: the commit,
+  already resolved, and the PATH as typed) and the function `defs`. It takes its ports
+  as type parameters (`R: Repository, S: Store, N: Notes, P: TypedPaths`): it indexes
+  the commit's tree into the store, says so through `Notes`, reads the definitions back
+  and keeps those under the PATH. It holds no sentence and no JSON.
+- `crates/leyline-cli/src/domain/reports/defs.rs`: the report, `Defs`: the commit, its
+  definitions and what indexing reported.
+- `crates/leyline-cli/src/cli/defs.rs`: `run`. It makes an `Env`, resolves the
+  revision, opens the store, asks the use case through `Env::reading` and the adapter
+  `EnvTypedPaths`, and gives the report as a table or as JSON (`DefsJson`, in
+  `cli/render.rs`), as the `Format` asked says.
+
+The use case's own test, in the same file, runs it over a small real repository and a
+real store in a folder of its own, with the bench and the recorder of
+`adapters/testing.rs`.
+
+#### `city --watch` is an adapter
+
+`crates/leyline-cli/src/adapters/live/` is the live city: a server on the loopback
+address (`serve.rs`), a watch of the working folder (`source.rs`), and the threads that
+make an answer after each change and run the indexer (`follow.rs`, `reach.rs`). It is
+the thing that serves, and it reaches the network, the disk and threads, so it is an
+adapter. Each answer is made as `city` makes its own, through
+`adapters/city_description.rs` and the use case `usecases/city.rs`.
+
+The words of a failure are the command line's, and an adapter may not use `cli/`. So
+`cli/city.rs::watch` hands the live city what it needs of the command line (`Handed`,
+in `live/run.rs`): the function that gives a failure its words
+(`cli::failure::words`), the function that makes the line of its address, and how a
+second interrupt ends the process.
+
+The live city has a trait of its own, `Source`, in `live/source.rs`: where the folder's
+text comes from and what says it may have changed. It is not a port: it names `Repo`.
+`Disk` reads and watches the folder, the thread that has the indexer run reads it
+unwatched (`Unwatched`, in `reach.rs`), and the tests have their own.
+
+#### What is text, and where it lives
+
+- A sentence that is a value in the JSON a user reads stays in the domain: a question's
+  `notes` (`domain/answer.rs`, `domain/questions/lists.rs`, `domain/history_answer.rs`),
+  a rename's `reason` (`domain/rename/lists.rs`), and what a check of a rename expected
+  and found (`domain/rename/check.rs`). The domain's `Answer` derives `Serialize`: it
+  is the one shape the JSON of every question command takes.
+- A sentence of an answer that is only printed is the command line's: every table,
+  line and status line of an answer, and every `*Json` shape, are in `cli/`.
+- The lines a command says while it works are the notes adapter's: the use case says
+  what happened through the port `Notes`, and `adapters/stderr_notes.rs` (every command
+  but `city --watch`) or `adapters/watch_notes.rs` (`city --watch`) gives it words on
+  stderr. `setup`'s lines go to stdout through the port `Said`: the line before each
+  step is the dependency crate's, and the line of what was done of each language is
+  `adapters/stdout_lines.rs`'s.
+- A failure is data: a variant of `Error` in `src/error.rs`, which holds the values its
+  message names and has no `Display`. Its words and its exit code are in
+  `cli/failure.rs`. The words of a dependency half that cannot be had are in
+  `adapters/half_words.rs`, because two places say them: the failure of a command that
+  needs the half, and the line on stderr of a command that goes on without it.
+
+A use case holds no sentence: no line for a person, no `*Json` type and no
+`serde_json`.
 
 ## The ports
 
@@ -244,7 +378,8 @@ pub fn lineages_at<S: Store + LineageStore, R: Repository>(
 
 So a call through a port is as direct as a call on the type behind it.
 
-Two ports were written for the layers:
+Two ports were written for the layers of the libraries, and eleven for the command
+line's (see "The command line's ports" below). The libraries' two:
 
 - **The git port**, `crates/leyline-history/src/ports/repository.rs`. The trait
   `Repository` is a git repository as the use cases read it, shared between threads: the
@@ -260,10 +395,13 @@ Two ports were written for the layers:
   dropped; one run (the tree exported without the files left out, edits laid over it,
   the program run within its budget, the index it wrote or why there is none); and
   keeping a failed run's error output. `ScratchWorkplace` implements it in
-  `crates/leyline-deps/src/adapters/scratch_workplace.rs`. It is private to the crate:
-  callers use the four calls of `crates/leyline-deps/src/adapters/tree.rs`. The order of
-  the steps (read the cache, take the lock, read again, run, run again, keep) is the
-  use case's, in `usecases/deps_of_tree/`.
+  `crates/leyline-deps/src/adapters/scratch_workplace.rs`. It is a public name of the
+  crate, so that the command line can hand it to the dependency crate's use cases
+  (`crates/leyline-cli/src/adapters/env.rs` makes it). The four calls of
+  `crates/leyline-deps/src/adapters/tree.rs` stay, each making a `ScratchWorkplace`;
+  the command line's source does not call them, and tests do. The order of the steps
+  (read the cache, take the lock, read again, run, run again, keep) is the use case's,
+  in `usecases/deps_of_tree/`.
 
 The store's `ports/` holds three more traits, `Store`, `LineageStore` and `DepsStore`,
 which existed as traits before the layers and are implemented in its `adapters/`. They
@@ -271,13 +409,48 @@ are type parameters too, but for two functions of
 `crates/leyline-history/src/usecases/syntactic.rs`: `index_tree` takes `&mut dyn Store`
 and `defs_at` takes `&dyn Store`.
 
-In the crates' source each port has one implementation, over the real thing. Most tests
-run against real repositories, the real stores and the testkit's stand-in indexer. A
-test implements a port of its own only to watch or bend one step: a repository that
+In the libraries' source each port has one implementation, over the real thing. Most
+tests run against real repositories, the real stores and the testkit's stand-in indexer.
+A test implements a port of its own only to watch or bend one step: a repository that
 answers as the `Repo` it wraps and counts its reads
 (`crates/leyline-history/tests/repository_port.rs`), a workplace that touches no disk
 and starts no program (`crates/leyline-deps/tests/workplace.rs`), a store whose writes
 fail.
+
+### The command line's ports
+
+The command-line crate's use cases read git, the store and the indexer's workplace
+through the libraries' ports, and the rest through ports of their own, one file each in
+`crates/leyline-cli/src/ports/`. Each trait, what it gives, and what implements it in
+`crates/leyline-cli/src/adapters/`:
+
+| port | gives | adapter |
+|---|---|---|
+| `Notes` (`notes.rs`) | the lines a command says while it works: a method a thing that happened, with its data | `StderrNotes` (`stderr_notes.rs`); `WatchNotes` (`watch_notes.rs`) for `city --watch`; `NotesInForce` (`env.rs`) hands each call to the one in force |
+| `TypedPaths` (`typed_paths.rs`) | a PATH as typed, made a path from the repository's root | `EnvTypedPaths` (`typed_path.rs`) |
+| `TypedRevisions` (`typed_revisions.rs`) | a revision as typed, made a commit, for a use case that resolves it after something a user can observe (`index --deps`, `changes --since`); `HEAD` through it is git's | `EnvTypedRevisions` (`typed_revision.rs`) |
+| `StoreFile` (`store_file.rs`) | the lineage store, opened at the first need | `SqliteStoreFile` (`sqlite_store_file.rs`) |
+| `DepsFile` (`deps_file.rs`) | the dependency file beside the store, opened at the first need, and whether a file is beside it | `SqliteDepsFile` (`sqlite_deps_file.rs`) |
+| `Indexers` (`indexers.rs`) | where a language's indexer and its helpers are, and `setup`'s copy of it | `FoundIndexers` (`found_indexers.rs`) |
+| `WorkingFolder` (`working_folder.rs`) | the working folder read on a commit, a file of it as the disk holds it now, and the write of a rename, all or none | `DiskFolder` (`disk_folder.rs`), whose write is in `rename_write.rs` |
+| `Clock` (`clock.rs`) | now, to time the two checks of a rename | `SystemClock` (`system_clock.rs`) |
+| `Environment` (`environment.rs`) | the process's variables and the user's folder, for `doctor` and `setup` | `ProcessEnvironment` (`process_environment.rs`) |
+| `Installer` (`installer.rs`) | a language's indexer installed and proved, for `setup` | `DepsInstaller` (`deps_installer.rs`), over the dependency crate's `setup` |
+| `Said` (`said.rs`) | `setup`'s lines, each out before the step it describes | `StdoutLines` (`stdout_lines.rs`) |
+
+Two more files hold structs that lend ports to a use case, and no trait:
+`reading.rs` (`Reading` and `RepoView`: the repository, the indexing options, the notes
+and the store, borrowed for one command, made by `Env::reading` and `Env::view`) and
+`asking.rs` (`Asking`: the dependency file, the workplace and the indexers, lent for one
+call, made from the `DependencyHalf` of `adapters/env.rs`).
+
+For the use cases' tests, `crates/leyline-cli/src/adapters/testing.rs`, compiled only
+for tests, holds a stand-in for each of these ports, and for the git port and the
+workplace port. All but the repository's say each call they are given to one recorder,
+`Heard`, which also takes what the use case says through `Notes`, so that a test reads
+in one list what was asked and said, in order. `Bench` wires a testkit repository and a
+real store in a folder of its own into what a use case reads. A test may still use a
+real adapter where it needs one, as the test of `defs` uses `EnvTypedPaths`.
 
 ## Files outside the layers
 
@@ -285,10 +458,12 @@ In a sorted crate every `.rs` file is in a layer directory, but for these:
 
 - `lib.rs`: declarations of the layer modules and re-exports, nothing
   else. It keeps the crate's public names (see "Public names").
-- `main.rs`, and files under `src/bin/`: a program's entry. None of the six sorted
-  crates has one.
+- `main.rs`, and files under `src/bin/`: a program's entry. Of the sorted crates, only
+  the command-line crate has one, `crates/leyline-cli/src/main.rs`, which calls
+  `sorcerer_leyline::cli::main` and does nothing else.
 - `error.rs`, where a crate has one (`leyline-store`, `leyline-history`,
-  `leyline-dupes`): the crate's error types. Every layer may name `crate::error`.
+  `leyline-dupes`, `leyline-cli`): the crate's error types. Every layer may name
+  `crate::error`.
 - `crates/leyline-lang/src/budget.rs`: `Budget`, a deadline that long work looks at
   between steps. It reads the clock, and it is used in the domain and the use cases of
   four crates. Handing a clock to every place a budget is made would change all those
@@ -320,11 +495,17 @@ Two crates have no layer directories, and the check passes them as they are:
 
 ## Public names
 
-Sorting a crate moved no public name. Each crate's `lib.rs` re-exports every name it
+Sorting a crate moved no public name. Each library's `lib.rs` re-exports every name it
 exported before, under the same path: `sorcerer_leyline_history::Repo`,
 `sorcerer_leyline_store::Store`, `sorcerer_leyline_deps::deps_at` still work. The two
 public modules are kept as well: `sorcerer_leyline_history::params` and, under the
-`testing` feature, `sorcerer_leyline_deps::testing`.
+`testing` feature, `sorcerer_leyline_deps::testing`. One name was added:
+`sorcerer_leyline_deps::ScratchWorkplace`, which the command line hands to the
+dependency crate's use cases.
+
+The command-line crate had no library before it was sorted. Its library exports one
+name, `sorcerer_leyline::cli::main`, which `main.rs` calls; the rest is the crate's
+own.
 
 The layer modules are public paths too: `sorcerer_leyline_history::domain::git::CommitId`
 is the same type as `sorcerer_leyline_history::CommitId`. The inner layers use the layer
@@ -382,8 +563,8 @@ CI's `check` job runs both, on Linux only, beside the other script checks.
 three words:
 
 - `layered NAME`: its source is sorted into layers, and the check reads it.
-- `pending NAME`: it will be sorted; the check does not read it yet. `leyline-cli` is
-  pending.
+- `pending NAME`: it will be sorted; the check does not read it yet. No crate is
+  pending now; the word stays for a crate that is to be sorted later.
 - `flat NAME REASON`: it will not get layers, for the reason given.
 
 A new crate must be added to the list, or the check refuses it by name: `layered` if
@@ -394,15 +575,16 @@ its code is sorted into layers, `flat` with the reason if it is not.
 The check reads text, not Rust. Within those limits it is strict, but it has limits:
 
 - It reads only the `.rs` files under `src/` of the crates listed `layered`, and among
-  them only the layer directories. It does not read `lib.rs`, `error.rs`, the two named
-  root files, `src/bin/`, `build.rs`, or the tests under `crates/*/tests`.
+  them only the layer directories. It does not read `lib.rs`, `main.rs`, `error.rs`,
+  the two named root files, `src/bin/`, `build.rs`, or the tests under `crates/*/tests`.
 - It stops reading a file at a `#[cfg(test)]` line followed, after any blank lines, by
   `mod tests` with a `{` on that line. Nothing after that line is read, including code
   below the test module. When the line is `mod tests;`, the module is in a file of its
   own: the two lines are left out, the rest of the file is read, and the `tests.rs`
   beside it is read as layer code like any other file. That errs toward refusing: a
-  test file there is held to the layer's rule. The `{` is looked for anywhere on the
-  line, so `mod tests; // {`, with the brace in a comment, still stops the reading. A
+  test file there is held to the layer's rule. The `{` is looked for on the line
+  before any `//`, so `mod tests; // {`, with the brace in a comment, does not stop the
+  reading, and `mod tests { // x` still does. A
   `#[cfg(test)]` on anything else is read as usual.
 - It skips lines that are comments (`//`, `///`, `//!`, and `/* … */` blocks that start
   a line). A comment at the end of a line of code is read, and so is a string: a line

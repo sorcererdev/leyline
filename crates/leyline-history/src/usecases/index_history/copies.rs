@@ -121,7 +121,7 @@ struct Sources {
 /// module's full name is its path, so a tiny file is no copy of another, and among the
 /// sources of a copied file the nearest path wins.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn fill<S: Store + LineageStore, R: Repository>(
+pub(super) fn fill<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     graph: &mut Graph,

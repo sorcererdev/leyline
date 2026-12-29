@@ -1,0 +1,9 @@
+//! The library of the `leyline` binary. It exports one name, [`cli::main`], which the
+//! program calls; the rest is the crate's own.
+
+pub mod adapters;
+pub mod cli;
+pub mod domain;
+mod error;
+pub mod ports;
+pub mod usecases;

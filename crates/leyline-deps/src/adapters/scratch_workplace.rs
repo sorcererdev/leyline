@@ -24,13 +24,14 @@ const EXPORT_LIMITS: ExportLimits = ExportLimits {
     bytes: 2 * 1024 * 1024 * 1024,
 };
 
-/// The workplace of one call in `dir`, the directory of the dependency file, the trees
-/// exported from `repo`. The place of the runs is had at the first run and kept for the
-/// next ones of the call, which are on the same tree and of the same kind.
-pub(crate) struct ScratchWorkplace<'a> {
+/// The workplace in `dir`, the directory of the dependency file, of every call a command
+/// makes, the trees exported from `repo`. The place of the runs is had at the first run
+/// and kept for the next ones while they are on the same tree and of the same kind; a run
+/// on another tree, or of another kind, has its own place, which is then the one kept.
+pub struct ScratchWorkplace<'a> {
     dir: &'a Path,
     repo: &'a Repo,
-    /// Where the runs of the call are, once the first has had it.
+    /// Where the runs on the last tree and kind run are, once the first has had it.
     place: RefCell<Option<Place>>,
 }
 
@@ -45,7 +46,7 @@ struct Place {
 
 impl<'a> ScratchWorkplace<'a> {
     /// The workplace in `dir` for trees of `repo`.
-    pub(crate) fn new(dir: &'a Path, repo: &'a Repo) -> ScratchWorkplace<'a> {
+    pub fn new(dir: &'a Path, repo: &'a Repo) -> ScratchWorkplace<'a> {
         ScratchWorkplace {
             dir,
             repo,

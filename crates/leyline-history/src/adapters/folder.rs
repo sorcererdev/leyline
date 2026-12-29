@@ -8,7 +8,7 @@ use sorcerer_leyline_platform::files::{held_by_another_program, open_no_link, re
 use unicode_normalization::UnicodeNormalization;
 
 use crate::adapters::repo::{Repo, Skipped, from_gix, path_component};
-use crate::domain::folder::{Folder, Unread, folder_id, git_names, looked_in};
+use crate::domain::folder::{Folder, Unread, claimed, folder_id, git_names, looked_in};
 use crate::domain::git::{BlobId, CommitId, TreeFile};
 use crate::domain::ignore::IgnoreSet;
 use crate::domain::options::{MAX_FILE_BYTES, Options};
@@ -207,24 +207,18 @@ pub fn inputs_changed(
     Ok(out)
 }
 
-/// Whether a language claims `path`: a file a reading of the folder reads.
-fn claimed(path: &str) -> bool {
-    for_path(path).is_some()
-}
-
 /// The id git gives `bytes` as a blob.
 fn blob_id(kind: gix::hash::Kind, bytes: &[u8]) -> Result<gix::ObjectId, Error> {
     gix::objs::compute_hash(kind, gix::objs::Kind::Blob, bytes).map_err(git_err)
 }
 
-/// What is at `path`, opened by `name` under `root` (the name the disk has for it, which
-/// is `path` but for letter case or composed characters): the bytes of a regular file; or why it is not read
-/// (a link, over the size limit, matched by `ignore`, or a component that is no name of
-/// the folder's: empty, `.`, `..`, `.git` in any letter case, which could lead the read
-/// out of the folder); or nothing (gone, a directory, under a linked directory or
-/// another repository). The file is opened first, refusing a link where the system
-/// can, and what it is is taken from the open handle, so it is the file read that is
-/// checked.
+/// What is at `path`, opened by `name` under `root` (the name the disk has for it, which is `path`
+/// but for letter case or composed characters): the bytes of a regular file; or why it is not read
+/// (a link, over the size limit, matched by `ignore`, or a component that is no name of the
+/// folder's: empty, `.`, `..`, `.git` in any letter case, which could lead the read out of the
+/// folder); or nothing (gone, a directory, under a linked directory or another repository). The
+/// file is opened first, refusing a link where the system can, and what it is is taken from the
+/// open handle, so it is the file read that is checked.
 fn look(
     root: &Path,
     path: &str,

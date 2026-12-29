@@ -181,6 +181,8 @@ pub struct Ran {
     /// The paths of the files the export accepted, from the tree's root: the tree's
     /// regular files that the language's data file exports, but for those left out by
     /// request or named by an earlier run. Empty when the run stopped before the export.
+    /// After an export that failed partway, it holds the paths accepted up to the failing
+    /// one: fewer than the whole set.
     pub exported: BTreeSet<String>,
     /// The first path of the edits that the export does not hold.
     pub unexported: Option<String>,

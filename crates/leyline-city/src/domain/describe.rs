@@ -281,9 +281,10 @@ fn reached(
 ///
 /// # Panics
 ///
-/// When `input.sources` is given and lacks a file that [`code_paths`](crate::domain::layout::code_paths)
-/// names, or when a definition whose code is carried has bytes that lie outside its file,
-/// or is missing from its end. The message names the path or the address.
+/// When `input.sources` is given and lacks a file that
+/// [`code_paths`](crate::domain::layout::code_paths) names, or when a definition whose code is
+/// carried has bytes that lie outside its file, or is missing from its end. The message names the
+/// path or the address.
 pub fn describe(input: &Input) -> Description {
     let placed = layout(input);
     let a = index(&input.a);

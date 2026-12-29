@@ -16,13 +16,12 @@
 //!   hides, such as the literal parts of a string. Outside a node whose kind is in
 //!   `verbatim`, such text that is only whitespace is layout and is dropped.
 //! - Nodes whose kind is in `comments` are skipped.
-//! - The language's [`Rule`](crate::Rule)s then apply: a node may be skipped, written
-//!   as its child, written under another kind, or written as `(` kind ` ~` and its
-//!   exact source text as a JSON string `)`; some of its children may be written in
-//!   the order of their own `shape` text; a token may be skipped; a leaf's text may be
-//!   transformed (an empty result is written `(` kind `)`). Rules match the kind the
-//!   grammar gives a node. Uncovered text is written in its place in source order,
-//!   whichever child is written beside it.
+//! - The language's [`Rule`](crate::domain::config::Rule)s then apply: a node may be skipped,
+//!   written as its child, written under another kind, or written as `(` kind ` ~` and its exact
+//!   source text as a JSON string `)`; some of its children may be written in the order of their
+//!   own `shape` text; a token may be skipped; a leaf's text may be transformed (an empty result is
+//!   written `(` kind `)`). Rules match the kind the grammar gives a node. Uncovered text is
+//!   written in its place in source order, whichever child is written beside it.
 //! - Leaf and source text has `\r\n` and a lone `\r` turned into `\n`. Bytes that are
 //!   not UTF-8 are written as U+FFFD in the text, but the hasher gets the raw bytes.
 //! - A definition of several nodes is their texts joined by a space.
@@ -52,12 +51,12 @@
 //! placeholder = "$self" | "$hole" | "$missing" | "$" digits
 //! ```
 //!
-//! Under a set of [`Renames`](crate::Renames), which only the `shape` text takes (see
-//! `renames`), an identifier leaf is written with its replacement text, and a node of a
-//! `qualified` kind whose name a module rename applies to is written `(` kind, then one
-//! leaf per component of the new name, each of the first component's kind, with the
-//! separator token between two (and any separator tokens the node had before its first
-//! component or after its last), then `)`.
+//! Under a set of [`Renames`](crate::domain::renames::Renames), which only the `shape` text takes
+//! (see `renames`), an identifier leaf is written with its replacement text, and a node of a
+//! `qualified` kind whose name a module rename applies to is written `(` kind, then one leaf per
+//! component of the new name, each of the first component's kind, with the separator token between
+//! two (and any separator tokens the node had before its first component or after its last), then
+//! `)`.
 //!
 //! The `meaning` text (see `names`) is the `shape` text with each identifier leaf
 //! written as the caller says: as it is, as a leaf of other text, or as a mark `(` kind
@@ -74,7 +73,7 @@
 //! same for all; the definition's own name stays `$self`. With no literal kinds the
 //! frame is the `skeleton` text. Neither text is stored.
 //!
-//! [`LanguageConfig::attach`]: crate::LanguageConfig::attach
+//! [`LanguageConfig::attach`]: crate::domain::config::LanguageConfig::attach
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};

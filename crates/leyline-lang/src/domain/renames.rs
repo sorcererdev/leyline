@@ -13,21 +13,21 @@ use crate::domain::config::LanguageConfig;
 use crate::domain::registry::Language;
 
 /// Renames to apply to a definition's `shape` text; see
-/// [`ParsedFile::shape_under`](crate::ParsedFile::shape_under) for how they apply.
+/// [`ParsedFile::shape_under`](crate::domain::parsed::ParsedFile::shape_under) for how they apply.
 ///
 /// A rename whose target already occurs in a definition collapses two identifiers into
 /// one there (`def f(a, b): return a - b` under `a -> b`): the caller must not use such
 /// a rename for that definition, and can check with
-/// [`ParsedFile::identifiers`](crate::ParsedFile::identifiers). Identifier renames reach
-/// every identifier leaf with that text, attribute names and keyword-argument names
-/// included. When a module rename matches a qualified node, `names` renames are not
-/// applied inside it. A module rename of a single component also rewrites any other
-/// qualified node equal to it, such as the imported name in
+/// [`ParsedFile::identifiers`](crate::domain::parsed::ParsedFile::identifiers).
+/// Identifier renames reach every identifier leaf with that text, attribute names and
+/// keyword-argument names included. When a module rename matches a qualified node,
+/// `names` renames are not applied inside it. A module rename of a single component
+/// also rewrites any other qualified node equal to it, such as the imported name in
 /// `from x import b`. Some real renames are not explained: text inside a `source`-rule
-/// node; a qualified use the grammar does not give a `qualified` kind (an
-/// attribute chain); an attached node of a `keep_name` definition; a `qualified` node
-/// spelled like a renamed module that is not one (an import alias); and names
-/// inside a leaf's text (a pragma naming another function).
+/// node; a qualified use the grammar does not give a `qualified` kind (an attribute
+/// chain); an attached node of a `keep_name` definition; a `qualified` node spelled
+/// like a renamed module that is not one (an import alias); and names inside a leaf's
+/// text (a pragma naming another function).
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
 pub struct Renames {
     /// Identifier text to its replacement.

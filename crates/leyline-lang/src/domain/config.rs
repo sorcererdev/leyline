@@ -206,7 +206,8 @@ pub struct Attach {
 }
 
 /// What a literal is, parsed from `languages/<name>/likeness.toml`: what the frame
-/// writes as a value. Not part of [`Language::data_fingerprint`](crate::Language::data_fingerprint).
+/// writes as a value. Not part of
+/// [`Language::data_fingerprint`](crate::Language::data_fingerprint).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LikenessConfig {

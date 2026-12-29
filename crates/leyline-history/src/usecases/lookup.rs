@@ -143,7 +143,7 @@ pub(crate) fn is_ancestor<S: LineageStore>(
 /// definition named `name` in the file at `path` in `commit`. `None` when the file is
 /// not there, its definitions are not in the store, or none has that name. For showing
 /// an event's names without splitting them at a separator.
-pub fn names_at<S: Store, R: Repository>(
+pub fn names_at<R: Repository, S: Store>(
     repo: &R,
     store: &S,
     commit: &CommitId,
@@ -170,7 +170,7 @@ pub fn names_at<S: Store, R: Repository>(
 /// The lineages of one file's definitions at a commit: `None` when the path holds no
 /// language file that was indexed (absent, ignored, too large). Requires
 /// `index_history`; a commit it has not processed is `Error::HistoryNotIndexed`.
-pub fn file_lineages<S: Store + LineageStore, R: Repository>(
+pub fn file_lineages<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     commit: &CommitId,
@@ -188,7 +188,7 @@ pub fn file_lineages<S: Store + LineageStore, R: Repository>(
 /// Every definition at a commit with its lineage, sorted by (path, index). Requires
 /// `index_history` under the same options: a commit it has not processed, or a file
 /// with no state, is `Error::HistoryNotIndexed`.
-pub fn lineages_at<S: Store + LineageStore, R: Repository>(
+pub fn lineages_at<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     commit: &CommitId,
@@ -230,7 +230,7 @@ pub fn lineages_at<S: Store + LineageStore, R: Repository>(
 ///
 /// The order is taken from git's walk itself, so it depends only on the history of
 /// `at`, never on the order commits were indexed in.
-pub fn events_at<S: Store + LineageStore, R: Repository>(
+pub fn events_at<R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     lineage: LineageId,

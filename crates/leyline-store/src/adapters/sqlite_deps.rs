@@ -58,7 +58,8 @@ pub struct SqliteDepsStore {
 }
 
 impl SqliteDepsStore {
-    /// `store_path` is the lineage store's file; this one is beside it with the extension `deps.db`.
+    /// `store_path` is the lineage store's file; this one is beside it with the extension
+    /// `deps.db`.
     pub fn path_beside(store_path: &Path) -> PathBuf {
         store_path.with_extension("deps.db")
     }
