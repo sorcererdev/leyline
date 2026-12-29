@@ -127,8 +127,9 @@ pub(crate) enum Error {
         port: u16,
         why: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// `city --watch` cannot write its address on stdout, or `setup` a line of what it
-    /// does, for `why`.
+    /// What a command gives on stdout cannot be written, for `why`, the reader not gone:
+    /// every command's output once it has run, `city --watch`'s address, a line of what
+    /// `setup` does.
     OutputNotWritten { why: std::io::Error },
     /// `city --watch` cannot make its token from the system's randomness, for `why`.
     NoToken { why: getrandom::Error },

@@ -81,12 +81,12 @@ pub(crate) struct Request<'a> {
 }
 
 /// `rename TARGET NEW`: HEAD's tables (the indexer run when nothing is stored), the
-/// dependency file closed, the target found among them, HEAD's half and positions of its language, the refusals of
-/// its file, the edits renaming it, the working folder read and its refusals, the size
-/// limit, the two checks (their times read from `clock` and said), the three lists of
-/// what was not updated, and the files written in `folder` unless it is a dry run. A
-/// rename refused, a check failed or a write that did not happen is the error, nothing
-/// written.
+/// dependency file closed, the target found among them, HEAD's half and positions of
+/// its language, the refusals of its file, the edits renaming it, the working folder
+/// read and its refusals, the size limit, the two checks (their times read from `clock`
+/// and said), the three lists of what was not updated, and the files written in
+/// `folder` unless it is a dry run. A rename refused, a check failed or a write that
+/// did not happen is the error, nothing written.
 pub(crate) fn rename<R, N, D, W, I, F, C>(
     view: &RepoView<'_, R, N>,
     asking: &mut Asking<'_, D, W, I>,
