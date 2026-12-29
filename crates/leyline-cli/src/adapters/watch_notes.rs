@@ -2,15 +2,13 @@
 //! and one when it has ended, and nothing of the rest; and, once in a run, that a watch
 //! of the working folder could not be made.
 
-use std::io::Write;
 use std::path::Path;
-#[cfg(test)]
-use std::sync::Mutex;
 use std::time::Duration;
 
 use sorcerer_leyline_deps::Unavailable;
 use sorcerer_leyline_history::{Folder, HistorySummary, IndexSummary};
 
+use crate::adapters::notes_sink::{Sink, WriteFailed};
 use crate::domain::clean::clean;
 use crate::ports::notes::{IndexerRun, Notes};
 
@@ -19,16 +17,6 @@ use crate::ports::notes::{IndexerRun, Notes};
 #[derive(Default)]
 pub(crate) struct WatchNotes {
     sink: Sink,
-}
-
-/// Where the lines go.
-#[derive(Default)]
-enum Sink {
-    #[default]
-    Stderr,
-    /// For a test: the lines, kept.
-    #[cfg(test)]
-    Kept(Mutex<String>),
 }
 
 impl WatchNotes {
@@ -85,32 +73,19 @@ impl WatchNotes {
     #[cfg(test)]
     fn keeping() -> WatchNotes {
         WatchNotes {
-            sink: Sink::Kept(Mutex::new(String::new())),
+            sink: Sink::keeping(),
         }
     }
 
     /// For a test: the lines kept so far, each with its newline.
     #[cfg(test)]
     fn kept(&self) -> String {
-        match &self.sink {
-            Sink::Kept(kept) => kept.lock().expect("the kept lines").clone(),
-            Sink::Stderr => String::new(),
-        }
+        self.sink.kept()
     }
 
     /// Writes `line` and a newline, and lets a failed write go.
     fn say(&self, line: &str) {
-        match &self.sink {
-            Sink::Stderr => {
-                let _ = writeln!(std::io::stderr(), "{line}");
-            }
-            #[cfg(test)]
-            Sink::Kept(kept) => {
-                let mut kept = kept.lock().expect("the kept lines");
-                kept.push_str(line);
-                kept.push('\n');
-            }
-        }
+        self.sink.say(line, WriteFailed::LetGo);
     }
 }
 
@@ -118,26 +93,12 @@ impl WatchNotes {
 mod tests {
     use std::collections::BTreeSet;
 
-    use sorcerer_leyline_history::{CommitId, Options, Repo};
-    use sorcerer_leyline_store::Oid;
+    use sorcerer_leyline_history::{Options, Repo};
     use sorcerer_leyline_testkit::TestRepo;
 
     use super::*;
+    use crate::adapters::notes_sink::for_tests::{commit, run};
     use crate::ports::notes::RunReason;
-
-    /// A commit whose id begins `0123456789ab`.
-    fn commit() -> CommitId {
-        CommitId(Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap())
-    }
-
-    /// A run of the indexer `idx\u{1b}` on [`commit`] for `reason`.
-    fn run<'a>(commit: &'a CommitId, reason: RunReason<'a>) -> IndexerRun<'a> {
-        IndexerRun {
-            indexer: "idx\u{1b}",
-            commit,
-            reason,
-        }
-    }
 
     #[test]
     fn the_indexer_starting_and_ending_are_said_whatever_the_reason() {
