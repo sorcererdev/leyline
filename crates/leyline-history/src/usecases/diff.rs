@@ -74,7 +74,7 @@ fn over_budget(path: &str, seconds: f64) -> Error {
 
 /// One side, every file parsed in parallel, with each definition's lineage at the
 /// side's commit.
-fn side<'s, S: Store + LineageStore, R: Repository>(
+fn side<'s, R: Repository, S: Store + LineageStore>(
     repo: &R,
     store: &S,
     commit: &CommitId,
@@ -221,7 +221,7 @@ pub fn semantic_diff<R: Repository, S: Store + LineageStore>(
 }
 
 /// The pairs the matcher starts from: the definitions that share a lineage.
-fn given_pairs<S: LineageStore, R: Repository>(
+fn given_pairs<R: Repository, S: LineageStore>(
     repo: &R,
     store: &S,
     a: &CommitId,
