@@ -27,12 +27,12 @@ fn run(cli: Cli) -> Result<(String, u8), Failure> {
     let out = match &cli.command {
         // Before anything looks for a repository: `setup` runs anywhere.
         Command::Setup => setup::run(),
-        Command::Defs { .. }
-        | Command::Show { .. }
-        | Command::Index { .. }
-        | Command::Lineage { .. }
-        | Command::Diff { .. }
-        | Command::Dupes { .. } => of_a_revision(&cli, &global),
+        Command::Defs { .. } | Command::Show { .. } | Command::Index { .. } => {
+            of_a_revision(&cli, &global)
+        }
+        Command::Lineage { .. } | Command::Diff { .. } | Command::Dupes { .. } => {
+            of_the_history(&cli, &global)
+        }
         Command::Users { .. }
         | Command::Uses { .. }
         | Command::Reach { .. }
@@ -107,8 +107,7 @@ fn of_a_city(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     )
 }
 
-/// The commands that answer for one revision: `defs`, `show`, `index`, `lineage`, `diff`
-/// and `dupes`.
+/// The commands that answer for the revisions they name: `defs`, `show` and `index`.
 fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
     match &cli.command {
         Command::Defs { path, at, json } => {
@@ -151,6 +150,29 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
                 Format::from_json_flag(*json),
             )
         }
+        Command::Setup
+        | Command::Lineage { .. }
+        | Command::Diff { .. }
+        | Command::Dupes { .. }
+        | Command::Users { .. }
+        | Command::Uses { .. }
+        | Command::Reach { .. }
+        | Command::Changed { .. }
+        | Command::Changes { .. }
+        | Command::Origin { .. }
+        | Command::Copies { .. }
+        | Command::City { .. }
+        | Command::Rename { .. }
+        | Command::Doctor { .. } => {
+            unreachable!("`run` sends this function the commands it answers")
+        }
+    }
+}
+
+/// The commands that answer from the history of a revision: `lineage`, `diff` and
+/// `dupes`.
+fn of_the_history(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
+    match &cli.command {
         Command::Lineage {
             target,
             at,
@@ -195,6 +217,9 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             Format::from_json_flag(*json),
         ),
         Command::Setup
+        | Command::Defs { .. }
+        | Command::Show { .. }
+        | Command::Index { .. }
         | Command::Users { .. }
         | Command::Uses { .. }
         | Command::Reach { .. }
