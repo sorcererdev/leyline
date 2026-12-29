@@ -8,7 +8,7 @@ use crate::adapters::changed_request::asked;
 use crate::adapters::disk_folder::DiskFolder;
 use crate::adapters::env::Env;
 use crate::domain::deps_request::DepsArgs;
-use crate::domain::folder_keys::refuse_worktree;
+use crate::domain::folder_keys::{refuse_a_folder_not_on, refuse_worktree};
 use crate::error::Error;
 use crate::usecases::city::{self, CodeLimit, city};
 
@@ -57,9 +57,7 @@ fn request<'a>(
         refuse_worktree(a)?;
         let from = env.resolve(a)?;
         env.resolve(b)?;
-        if env.repo.folder().is_some_and(|folder| folder.base != from) {
-            return Err(Error::FolderNotOn);
-        }
+        refuse_a_folder_not_on(env.repo.folder().map(|folder| &folder.base), &from)?;
     }
     Ok(city::Request {
         changed: asked(env, a, b, asked_of_city.path)?,

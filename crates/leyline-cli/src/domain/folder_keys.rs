@@ -1,7 +1,9 @@
 //! What an answer about the working folder adds to its keys, the word that names the
-//! folder, and the rules that refuse the word where the folder is not read.
+//! folder, the rules that refuse the word where the folder is not read, and the rule that
+//! the folder is answered only from the commit it stands on.
 
 use serde::Serialize;
+use sorcerer_leyline_history::domain::git::CommitId;
 
 use crate::error::Error;
 
@@ -21,6 +23,19 @@ pub(crate) fn refuse_worktree(rev: &str) -> Result<(), Error> {
 pub(crate) fn refuse_deps_at_worktree(rev: &str) -> Result<(), Error> {
     if rev == WORKTREE {
         return Err(Error::DepsAtWorktree);
+    }
+    Ok(())
+}
+
+/// Fails when a folder was read and `from`, the commit an answer goes from, is not the
+/// commit it stands on (`base`, none when no folder was read): what the folder's edits
+/// reach is answered only from that commit.
+pub(crate) fn refuse_a_folder_not_on(
+    base: Option<&CommitId>,
+    from: &CommitId,
+) -> Result<(), Error> {
+    if base.is_some_and(|base| base != from) {
+        return Err(Error::FolderNotOn);
     }
     Ok(())
 }
@@ -45,7 +60,25 @@ impl FolderKeys {
 
 #[cfg(test)]
 mod tests {
+    use sorcerer_leyline_store::domain::oid::Oid;
+
     use super::*;
+
+    /// A commit whose id is `digit` forty times.
+    fn commit(digit: char) -> CommitId {
+        CommitId(Oid::from_hex(&digit.to_string().repeat(40)).unwrap())
+    }
+
+    #[test]
+    fn a_folder_is_refused_unless_the_answer_goes_from_the_commit_it_stands_on() {
+        let (head, other) = (commit('1'), commit('2'));
+        assert!(refuse_a_folder_not_on(Some(&head), &head).is_ok());
+        assert!(matches!(
+            refuse_a_folder_not_on(Some(&head), &other),
+            Err(Error::FolderNotOn)
+        ));
+        assert!(refuse_a_folder_not_on(None, &other).is_ok());
+    }
 
     #[test]
     fn the_word_that_names_the_folder_is_refused_and_any_other_revision_passes() {
