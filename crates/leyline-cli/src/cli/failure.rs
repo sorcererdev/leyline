@@ -9,7 +9,7 @@ use sorcerer_leyline_history::domain::options::MAX_FILE_BYTES;
 use sorcerer_leyline_history::error::Error as HistoryError;
 
 use crate::adapters::half_words::cannot_be_had_words;
-use crate::cli::render;
+use crate::domain::clean::clean;
 use crate::domain::rename::check::{Check, CheckFailure, Piece, Spot};
 use crate::domain::rename::edits::Refusal;
 use crate::error::{Error, Unfollowed, Unwritten};
@@ -23,18 +23,12 @@ pub(crate) struct Failure {
 }
 
 impl Failure {
-    /// Exit code 1 with `leyline: ` and the error's text, made safe by [`render::clean`].
-    pub(crate) fn error(e: impl std::fmt::Display) -> Failure {
+    /// Exit code 1 with `leyline: ` and the error's text, made safe by [`clean`].
+    fn error(e: impl std::fmt::Display) -> Failure {
         Failure {
             code: 1,
-            message: format!("leyline: {}", render::clean(&e.to_string())),
+            message: format!("leyline: {}", clean(&e.to_string())),
         }
-    }
-}
-
-impl<E: std::fmt::Display> From<E> for Failure {
-    fn from(e: E) -> Failure {
-        Failure::error(e)
     }
 }
 
@@ -96,7 +90,7 @@ impl Failure {
             Error::EditedTreeNotIndexed { why } => edited_tree_not_indexed(why),
             Error::BrokenFileNotRead { path, why } => Failure {
                 code: 1,
-                message: format!("leyline: cannot read {}: {why}", render::clean(path)),
+                message: format!("leyline: cannot read {}: {why}", clean(path)),
             },
             Error::RenameNotWritten { failure } => Failure {
                 code: 1,
@@ -125,6 +119,7 @@ impl Failure {
             }
             Error::NoLongerFollowing { why } => Failure::error(no_longer_following(why)),
             Error::AnswerPanicked { text } => answer_panicked(text),
+            Error::AnswerNotSerialised { why } => Failure::error(why),
             Error::DescriptionNotSerialised { why } => Failure::error(why),
             Error::CannotInstall { indexer, why } => cannot_install(indexer, why),
             Error::NoHome => Failure {
@@ -158,17 +153,13 @@ fn not_one(target: &str, found: &[String]) -> Failure {
     if found.is_empty() {
         return Failure {
             code: 2,
-            message: format!("no definition matches {}", render::clean(target)),
+            message: format!("no definition matches {}", clean(target)),
         };
     }
-    let mut message = format!(
-        "{} matches {} definitions:",
-        render::clean(target),
-        found.len()
-    );
+    let mut message = format!("{} matches {} definitions:", clean(target), found.len());
     for address in found {
         message.push_str("\n  ");
-        message.push_str(&render::clean(address));
+        message.push_str(&clean(address));
     }
     Failure { code: 2, message }
 }
@@ -190,7 +181,7 @@ fn no_indexer(address: &str) -> Failure {
         message: format!(
             "leyline: {} is in a language with no indexer; this question needs the \
              dependency half",
-            render::clean(address)
+            clean(address)
         ),
     }
 }
@@ -201,7 +192,7 @@ fn is_a_module(target: &str) -> Failure {
         code: 2,
         message: format!(
             "leyline: {} is a module; users answers for a definition, not for a module",
-            render::clean(&without_ordinals(target))
+            clean(&without_ordinals(target))
         ),
     }
 }
@@ -212,8 +203,8 @@ fn no_file_read(at: &str, path: &str) -> Failure {
         code: 2,
         message: format!(
             "leyline: no file read at {} matches {}",
-            render::clean(at),
-            render::clean(path)
+            clean(at),
+            clean(path)
         ),
     }
 }
@@ -225,9 +216,9 @@ fn no_file_read_at_either(from: &str, to: &str, path: &str) -> Failure {
         code: 2,
         message: format!(
             "leyline: no file read at {} or {} matches {}",
-            render::clean(from),
-            render::clean(to),
-            render::clean(path)
+            clean(from),
+            clean(to),
+            clean(path)
         ),
     }
 }
@@ -246,19 +237,17 @@ fn never_even(
     not_covered: &[String],
     why: Option<&Unavailable>,
 ) -> Failure {
-    let paths: Vec<String> = not_covered.iter().map(|p| render::clean(p)).collect();
-    let reason = why.map_or(String::new(), |why| {
-        format!(": {}", render::clean(&why.reason()))
-    });
+    let paths: Vec<String> = not_covered.iter().map(|p| clean(p)).collect();
+    let reason = why.map_or(String::new(), |why| format!(": {}", clean(&why.reason())));
     Failure {
         code: 1,
         message: format!(
             "leyline: the dependency half cannot be had for {} at {} and {}: the two \
              revisions cannot be brought to leave out the same files ({}){reason}.\n\
              Add them to .leyline/ignore, or pass --no-deps to compare without it.",
-            render::clean(language),
-            render::clean(a),
-            render::clean(b),
+            clean(language),
+            clean(a),
+            clean(b),
             paths.join(", "),
         ),
     }
@@ -276,7 +265,7 @@ fn code_over_limit(size: u64, limit: u64) -> String {
 
 /// What of a page could not be made, at `path` (made safe), and why.
 fn page_not_written(what: Unwritten, path: &Path, why: &std::io::Error) -> String {
-    let path = render::clean(&path.display().to_string());
+    let path = clean(&path.display().to_string());
     match what {
         Unwritten::Folder => format!("cannot create {path}: {why}"),
         Unwritten::File => format!("cannot write {path}: {why}"),
@@ -325,11 +314,11 @@ fn cannot_install(indexer: &str, why: &InstallFailure) -> Failure {
     let reason = reason.trim_end().trim_end_matches('.');
     let mut message = format!(
         "leyline: {}",
-        render::clean(&format!("{indexer} could not be installed: {reason}."))
+        clean(&format!("{indexer} could not be installed: {reason}."))
     );
     if let Some(advice) = advice {
         message.push('\n');
-        message.push_str(&render::clean(&advice));
+        message.push_str(&clean(&advice));
     }
     Failure { code: 1, message }
 }
@@ -385,23 +374,23 @@ fn rename_not_written(failure: &WriteFailure) -> String {
     match failure {
         WriteFailure::Changed { path } => format!(
             "leyline: {} changed in the working folder after it was read; nothing written",
-            render::clean(path)
+            clean(path)
         ),
         WriteFailure::Link { path, link } if path == link => format!(
             "leyline: {} is a symbolic link, and a rename never writes through a link; \
              nothing written",
-            render::clean(path)
+            clean(path)
         ),
         WriteFailure::Link { path, link } => format!(
             "leyline: {} is reached through {}, a symbolic link, and a rename never \
              writes through a link; nothing written",
-            render::clean(path),
-            render::clean(link)
+            clean(path),
+            clean(link)
         ),
         WriteFailure::NotWritten { path, why } => format!(
             "leyline: cannot write {}: {}; nothing written",
-            render::clean(path),
-            render::clean(why)
+            clean(path),
+            clean(why)
         ),
         WriteFailure::Moved {
             path,
@@ -411,8 +400,8 @@ fn rename_not_written(failure: &WriteFailure) -> String {
         } if put_back.is_empty() && not_put_back.is_empty() => format!(
             "leyline: cannot move the new content of {} into place: {}; nothing \
              written",
-            render::clean(path),
-            render::clean(why)
+            clean(path),
+            clean(why)
         ),
         WriteFailure::Moved {
             path,
@@ -422,8 +411,8 @@ fn rename_not_written(failure: &WriteFailure) -> String {
         } if not_put_back.is_empty() => format!(
             "leyline: cannot move the new content of {} into place: {}; the files \
              already written were put back, and nothing is changed",
-            render::clean(path),
-            render::clean(why)
+            clean(path),
+            clean(why)
         ),
         WriteFailure::Moved {
             path,
@@ -433,11 +422,11 @@ fn rename_not_written(failure: &WriteFailure) -> String {
         } => format!(
             "leyline: cannot move the new content of {} into place: {}; these files \
              hold the new content and could not be put back: {}",
-            render::clean(path),
-            render::clean(why),
+            clean(path),
+            clean(why),
             not_put_back
                 .iter()
-                .map(|(p, why)| format!("{} ({})", render::clean(p), render::clean(why)))
+                .map(|(p, why)| format!("{} ({})", clean(p), clean(why)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -449,32 +438,25 @@ fn rename_refused(refusal: &Refusal) -> Failure {
     let text = match refusal {
         Refusal::Module { address } => format!(
             "{} is a module; rename renames a function, a class, a constant or a method",
-            render::clean(address)
+            clean(address)
         ),
         Refusal::Kind { address, kind } => format!(
             "{} is a {}; rename renames a function, a class, a constant or a method",
-            render::clean(address),
-            render::clean(kind)
+            clean(address),
+            clean(kind)
         ),
         Refusal::NotIdentifier { new } => {
-            format!(
-                "{} is not an identifier",
-                render::clean(&format!("{new:?}"))
-            )
+            format!("{} is not an identifier", clean(&format!("{new:?}")))
         }
         Refusal::SameName { address, new } => {
-            format!(
-                "{} is already named {}",
-                render::clean(address),
-                render::clean(new)
-            )
+            format!("{} is already named {}", clean(address), clean(new))
         }
         Refusal::Called { name, old } => refusal_called(name, *old),
         Refusal::NoBases { address, language } => refusal_no_bases(address, language),
         Refusal::Outside { member, symbol } => format!(
             "{} implements {}, outside the repository: its family is not renamed",
-            render::clean(member),
-            render::clean(symbol)
+            clean(member),
+            clean(symbol)
         ),
         Refusal::Unplaced { member, at } => refusal_unplaced(member, at),
         Refusal::Unsettled {
@@ -491,14 +473,14 @@ fn rename_refused(refusal: &Refusal) -> Failure {
         Refusal::Stub { stub, path } => format!(
             "{} is a stub beside {}: the index resolves its names through the stub, \
                  which the engine does not read",
-            render::clean(stub),
-            render::clean(path)
+            clean(stub),
+            clean(path)
         ),
         Refusal::NotCovered { path, why } => format!(
             "the indexer did not read {}, the target's file ({}): the index says \
                  nothing of it",
-            render::clean(path),
-            render::clean(why)
+            clean(path),
+            clean(why)
         ),
         Refusal::Folder {
             differ,
@@ -507,14 +489,14 @@ fn rename_refused(refusal: &Refusal) -> Failure {
         } => refusal_folder(differ, missing, links),
         Refusal::Taken { new, other, beside } => format!(
             "{} is already the own name of {}, in the container of {}",
-            render::clean(new),
-            render::clean(other),
-            render::clean(beside)
+            clean(new),
+            clean(other),
+            clean(beside)
         ),
         Refusal::Bound { new, path } => format!(
             "{} is already bound at the top of {}",
-            render::clean(new),
-            render::clean(path)
+            clean(new),
+            clean(path)
         ),
         Refusal::Imported { new, paths } => refusal_imported(new, paths),
         Refusal::Overlap {
@@ -526,7 +508,7 @@ fn rename_refused(refusal: &Refusal) -> Failure {
             "renaming makes {} {length} bytes long, over the size limit of \
              {MAX_FILE_BYTES} bytes on a file the engine reads: a commit of it would not \
              be read",
-            render::clean(path)
+            clean(path)
         ),
     };
     // A refusal of several lines prefixes each, as every other message does.
@@ -546,12 +528,12 @@ fn refusal_called(name: &str, old: bool) -> String {
         format!(
             "{} is a name the language itself calls: a definition of that name is not \
                  renamed",
-            render::clean(name)
+            clean(name)
         )
     } else {
         format!(
             "{} is a name the language itself calls: no definition is renamed to it",
-            render::clean(name)
+            clean(name)
         )
     }
 }
@@ -562,8 +544,8 @@ fn refusal_no_bases(address: &str, language: &str) -> String {
         "{} is a method, and the {} language data gives no way to read a class's \
              bases: its family cannot be worked out, and no method of the language is \
              renamed",
-        render::clean(address),
-        render::clean(language)
+        clean(address),
+        clean(language)
     )
 }
 
@@ -573,7 +555,7 @@ fn refusal_unplaced(member: &str, at: &[(String, Option<u32>)]) -> String {
         return format!(
             "the index relates {} to a symbol where the engine reads no definition: its \
                  family cannot be worked out",
-            render::clean(member)
+            clean(member)
         );
     }
     let mut lines: Vec<String> = at
@@ -581,13 +563,13 @@ fn refusal_unplaced(member: &str, at: &[(String, Option<u32>)]) -> String {
         .take(NAMED_PLACES)
         .map(|(path, line)| {
             let place = match line {
-                Some(line) => format!("{}:{line}", render::clean(path)),
-                None => render::clean(path),
+                Some(line) => format!("{}:{line}", clean(path)),
+                None => clean(path),
             };
             format!(
                 "the index relates {} to a symbol at {place}, where the engine \
                      reads no definition: its family cannot be worked out",
-                render::clean(member)
+                clean(member)
             )
         })
         .collect();
@@ -602,9 +584,9 @@ fn refusal_unsettled(class: &str, base: &str, member: &str) -> String {
     format!(
         "{} names the base {}, which is not settled: what {} implements cannot be \
              worked out",
-        render::clean(class),
-        render::clean(base),
-        render::clean(member)
+        clean(class),
+        clean(base),
+        clean(member)
     )
 }
 
@@ -613,14 +595,14 @@ fn refusal_no_class(class: &str, base: &str, on: &[String], member: &str) -> Str
     format!(
         "{} names the base {}, which is settled on {}, no class: what {} implements \
              cannot be worked out",
-        render::clean(class),
-        render::clean(base),
+        clean(class),
+        clean(base),
         if on.is_empty() {
             "nothing".to_string()
         } else {
             listed(on)
         },
-        render::clean(member)
+        clean(member)
     )
 }
 
@@ -653,13 +635,7 @@ fn refusal_folder(differ: &[String], missing: &[String], links: &[String]) -> St
 fn refusal_imported(new: &str, paths: &[String]) -> String {
     paths
         .iter()
-        .map(|path| {
-            format!(
-                "{} imports something under {}",
-                render::clean(path),
-                render::clean(new)
-            )
-        })
+        .map(|path| format!("{} imports something under {}", clean(path), clean(new)))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -668,7 +644,7 @@ fn refusal_imported(new: &str, paths: &[String]) -> String {
 fn refusal_overlap(path: &str, first: &Range<usize>, second: &Range<usize>) -> String {
     format!(
         "two edits overlap in {}, at bytes {}..{} and {}..{}: nothing is edited",
-        render::clean(path),
+        clean(path),
         first.start,
         first.end,
         second.start,
@@ -680,7 +656,7 @@ fn refusal_overlap(path: &str, first: &Range<usize>, second: &Range<usize>) -> S
 fn listed(paths: &[String]) -> String {
     paths
         .iter()
-        .map(|p| render::clean(p))
+        .map(|p| clean(p))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -714,9 +690,9 @@ fn check_failed(failure: &CheckFailure, line_of: &dyn Fn(&str, usize) -> u32) ->
         pieces
             .iter()
             .map(|p| match p {
-                Piece::Text(text) => render::clean(text),
+                Piece::Text(text) => clean(text),
                 Piece::At(path, byte) => {
-                    format!("{}:{}", render::clean(path), line_of(path, *byte))
+                    format!("{}:{}", clean(path), line_of(path, *byte))
                 }
             })
             .collect()
@@ -739,13 +715,13 @@ fn check_failed(failure: &CheckFailure, line_of: &dyn Fn(&str, usize) -> u32) ->
         check_name(failure.check)
     );
     if let Some(reason) = &failure.reason {
-        out.push_str(&format!(": {}", render::clean(reason)));
+        out.push_str(&format!(": {}", clean(reason)));
     }
     out.push_str("; nothing written");
     for (path, line, expected, found) in lines.iter().take(NAMED_PLACES) {
         out.push_str(&format!(
             "\n  {}:{line}  expected {expected}, found {found}",
-            render::clean(path)
+            clean(path)
         ));
     }
     if lines.len() > NAMED_PLACES {
@@ -1122,7 +1098,9 @@ mod tests {
     }
 
     /// The history library's error went through the blanket `From` before:
-    /// `Failure::error` of its text, made safe.
+    /// `Failure::error` of its text, made safe. The last two places that relied on it,
+    /// `question.rs::asked` and `rename.rs::run` resolving a revision, now give
+    /// `Error::History` of the same error.
     #[test]
     fn a_history_error_is_its_text_after_leyline_with_code_1() {
         let e = HistoryError::IgnoreFile("x\n".to_string(), "it is not UTF-8".to_string());
@@ -1133,6 +1111,16 @@ mod tests {
             said(e.into()),
             ("leyline: unknown revision: nope".to_string(), 1)
         );
+    }
+
+    /// An answer that could not be made JSON went through the blanket `From` before, at
+    /// each command's `json(..)?`: `Failure::error` of serde's text, made safe.
+    #[test]
+    fn an_answer_not_made_json_is_serdes_text_after_leyline_with_code_1() {
+        let why = <serde_json::Error as serde::ser::Error>::custom("key must be a string\u{1b}");
+        let e = Error::AnswerNotSerialised { why };
+        let expected = "leyline: key must be a string\\u{1b}";
+        assert_eq!(said(e), (expected.to_string(), 1));
     }
 
     /// The store's error went through the blanket `From` before, as the history's did.

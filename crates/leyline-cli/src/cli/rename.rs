@@ -9,11 +9,13 @@ use crate::adapters::env::{Env, GlobalOptions};
 use crate::adapters::system_clock::SystemClock;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
-use crate::cli::render::{clean, json};
+use crate::cli::render::json;
+use crate::domain::clean::clean;
 use crate::domain::reports::rename::{
     ExportAt, Held, InFile, Mention, NotRead, NotSettled, Renamed, Report, Writing,
 };
 use crate::domain::revision::Revision;
+use crate::error::Error;
 use crate::usecases::rename::{Request, rename};
 
 /// The revision a rename reads.
@@ -33,7 +35,7 @@ pub(crate) fn run(
 ) -> Result<(String, u8), Failure> {
     let env = Env::new(global)?;
     let head = Revision {
-        commit: env.repo.resolve(HEAD)?,
+        commit: env.repo.resolve(HEAD).map_err(Error::from)?,
         typed: HEAD.to_string(),
     };
     let writing = if dry_run {

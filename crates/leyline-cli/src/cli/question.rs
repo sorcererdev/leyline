@@ -10,11 +10,13 @@ use crate::adapters::typed_path::EnvTypedPaths;
 use crate::cli::args::QuestionArgs;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
-use crate::cli::render::{clean, json};
+use crate::cli::render::json;
 use crate::cli::status_line::{lines, text};
 use crate::domain::answer::Answer;
+use crate::domain::clean::clean;
 use crate::domain::folder_keys::WORKTREE;
 use crate::domain::questions::lists::{Listing, Reaches};
+use crate::error::Error;
 use crate::usecases::deps_half::StoredTable;
 use crate::usecases::questions::reach::{self, reach};
 use crate::usecases::questions::tables::{Asked, At, TablesAsked};
@@ -114,7 +116,7 @@ pub(crate) fn asked(env: &mut Env, args: &QuestionArgs) -> Result<Asked, Failure
     let at = if args.at == WORKTREE {
         At::Folder(env.resolve(WORKTREE)?)
     } else {
-        At::Commit(env.repo.resolve(&args.at)?)
+        At::Commit(env.repo.resolve(&args.at).map_err(Error::from)?)
     };
     Ok(Asked {
         at,

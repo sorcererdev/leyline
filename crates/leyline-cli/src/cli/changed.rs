@@ -9,7 +9,7 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::history_questions::write;
 use crate::cli::lineage::guess_suffix;
-use crate::cli::render::clean;
+use crate::domain::clean::clean;
 use crate::domain::reports::changed::ChangedItem;
 use crate::usecases::changed::changed;
 

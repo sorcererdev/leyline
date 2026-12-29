@@ -9,9 +9,11 @@ use crate::adapters::typed_path::repo_path;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::render::{
-    DupeDefJson, DupeExactJson, DupeFamilyJson, DupeSectionJson, DupesJson, clean, json,
+    DupeDefJson, DupeExactJson, DupeFamilyJson, DupeSectionJson, DupesJson, json,
 };
+use crate::domain::clean::clean;
 use crate::domain::reports::dupes::Dupes;
+use crate::error::Error;
 use crate::usecases::dupes::{DataLanguages, PathAsked, Request, WholeSizes, dupes};
 
 /// `--level`: the loosest level reported.
@@ -189,7 +191,7 @@ fn thousands(n: u64) -> String {
 
 /// The commit as answers name it, the two sections with each member's address, lines,
 /// whole size and exact set, and the keys of the working folder at `WORKTREE`.
-fn json_answer(env: &Env, report: &Dupes) -> Result<String, serde_json::Error> {
+fn json_answer(env: &Env, report: &Dupes) -> Result<String, Error> {
     let whole = report
         .whole_sizes
         .as_deref()

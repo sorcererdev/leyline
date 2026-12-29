@@ -7,6 +7,7 @@ use crate::cli::failure::Failure;
 use crate::cli::format::Format;
 use crate::cli::render::{DefJson, DefsJson, Skipped, defs_table, json};
 use crate::domain::reports::defs::Defs;
+use crate::error::Error;
 use crate::usecases::defs::{Request, defs};
 
 /// Opens the repository at the revision `at` and the store, asks the use case for the
@@ -46,7 +47,7 @@ fn table(report: &Defs) -> String {
 
 /// The commit as answers name it, the definitions, what indexing skipped, and the keys
 /// of the working folder when the commit is the folder's.
-fn json_answer(env: &Env, report: &Defs) -> Result<String, serde_json::Error> {
+fn json_answer(env: &Env, report: &Defs) -> Result<String, Error> {
     let summary = &report.summary;
     json(&DefsJson {
         commit: env.shown(&report.commit),

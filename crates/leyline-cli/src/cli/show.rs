@@ -14,6 +14,7 @@ use crate::domain::deps_request::DepsArgs;
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::reports::deps_half::HalfOf;
 use crate::domain::reports::show::{ForDef, Shown};
+use crate::error::Error;
 use crate::usecases::show::{Request, show};
 
 /// Opens the repository at the revision `at` (as typed) and the store, asks the use case
@@ -79,7 +80,7 @@ fn text(revision: &str, shown: &Shown) -> String {
 /// The definition's fields, its normalised text, its lineage, what the half says of it
 /// (null when the half does not have it), the language's entry, and `folder`, the keys
 /// of the working folder at `WORKTREE` (`None` at a commit).
-fn json_answer(folder: Option<FolderKeys>, shown: &Shown) -> Result<String, serde_json::Error> {
+fn json_answer(folder: Option<FolderKeys>, shown: &Shown) -> Result<String, Error> {
     let refs = shown.for_def.refs();
     json(&ShowJson {
         def: DefJson::new(&shown.definition),

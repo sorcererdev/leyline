@@ -13,8 +13,9 @@ use crate::cli::format::Format;
 use crate::cli::render::{
     AffectedJson, CauseJson, ChangedJson, DepLanguageJson, DepsHalfJson, DiffJson,
     FolderThroughJson, MovedJson, ReorderedJson, ThroughJson, ThroughKey, UnattributedJson,
-    UpdatedJson, clean, json,
+    UpdatedJson, json,
 };
+use crate::domain::clean::clean;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::reports::diff::{Diffed, Ends, Half, NotAsked};

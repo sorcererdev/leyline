@@ -3,7 +3,8 @@
 
 use sorcerer_leyline_deps::TreeDeps;
 
-use crate::cli::render::{DepLanguageJson, clean, thousands};
+use crate::cli::render::{DepLanguageJson, thousands};
+use crate::domain::clean::clean;
 use crate::domain::file_not_covered::{FileNotCovered, files_not_covered};
 use crate::domain::reports::deps_half::HalfOf;
 

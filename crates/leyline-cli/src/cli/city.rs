@@ -11,8 +11,10 @@ use crate::adapters::env::{Env, GlobalOptions};
 use crate::adapters::live::{self, Handed, Stopping, Watch};
 use crate::cli::failure::{Failure, words};
 use crate::cli::format::Format;
-use crate::cli::render::{clean, json};
+use crate::cli::render::pretty;
 use crate::cli::run::{SIGNALLED, STOP_PATIENCE};
+use crate::domain::clean::clean;
+use crate::error::Error;
 
 /// `leyline city A B [PATH] [--out DIR] [--json] [--deps] [--no-code | --code-limit
 /// BYTES]`: opens the repository, asks the use case for the description, makes its JSON,
@@ -29,7 +31,7 @@ pub(crate) fn run(
 ) -> Result<String, Failure> {
     let mut env = Env::new(global)?;
     let description = described(&mut env, a, b, asked)?;
-    let text = json(&description)?;
+    let text = pretty(&description).map_err(|why| Error::DescriptionNotSerialised { why })?;
     match format {
         Format::Json => Ok(text),
         Format::Text => {

@@ -1,8 +1,8 @@
 //! The text of the answer every question command writes (design 6.3): the answer, what
 //! was not settled when asked, and a last line that says whether the answer is complete.
 
-use crate::cli::render::clean;
 use crate::domain::answer::{Answer, TARGET_NOT_COVERED};
+use crate::domain::clean::clean;
 
 /// The last part of the status line of an answer that depends on how far back a
 /// shallow history goes.

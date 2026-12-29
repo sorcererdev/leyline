@@ -8,11 +8,13 @@ use sorcerer_leyline_store::{Event, EventKind, Oid};
 use crate::adapters::env::{Env, GlobalOptions};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
-use crate::cli::render::{EventJson, LineageJson, clean, json};
+use crate::cli::render::{EventJson, LineageJson, json};
+use crate::domain::clean::clean;
 use crate::domain::events::{Listed, event_address, from_address};
 use crate::domain::reports::lineage::{Lineage, Names};
 use crate::domain::shown::{folder_keys, shown};
 use crate::domain::time::{date, timestamp};
+use crate::error::Error;
 use crate::usecases::lineage::{Request, Wanted, lineage};
 
 /// Opens the repository at the revision `at` (as typed) and the store, asks the use case
@@ -159,7 +161,7 @@ fn describe(e: &Event, copied: Option<&str>, names: &Names) -> String {
 
 /// The lineage's id, the definition's address, the commit asked about, every event, and
 /// the keys of the working folder at `WORKTREE`.
-fn json_answer(folder: Option<&Folder>, lineage: &Lineage) -> Result<String, serde_json::Error> {
+fn json_answer(folder: Option<&Folder>, lineage: &Lineage) -> Result<String, Error> {
     let events = lineage
         .events
         .iter()

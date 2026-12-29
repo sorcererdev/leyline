@@ -13,7 +13,8 @@ use crate::adapters::found_indexers::FoundIndexers;
 use crate::adapters::process_environment::ProcessEnvironment;
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
-use crate::cli::render::{clean, json};
+use crate::cli::render::json;
+use crate::domain::clean::clean;
 use crate::domain::reports::doctor::{
     CopyState, Doctor, FileState, IndexerFound, LanguageFound, RecipeCopy, SetupCopy,
 };

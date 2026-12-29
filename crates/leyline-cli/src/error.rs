@@ -145,6 +145,8 @@ pub(crate) enum Error {
     /// An answer of `city --watch` raised a panic, with this text: said on its page and
     /// on stderr, and the command goes on.
     AnswerPanicked { text: String },
+    /// A command's answer, given as JSON, cannot be made JSON, for `why`.
+    AnswerNotSerialised { why: serde_json::Error },
     /// The description `city` gives cannot be made JSON, for `why`.
     DescriptionNotSerialised { why: serde_json::Error },
     /// `setup` cannot install the indexer `indexer`, for `why`.

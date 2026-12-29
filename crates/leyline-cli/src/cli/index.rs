@@ -8,10 +8,12 @@ use crate::adapters::typed_revision::EnvTypedRevisions;
 use crate::cli::deps_words::{half_json, human_line, note};
 use crate::cli::failure::Failure;
 use crate::cli::format::Format;
-use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, clean, json};
+use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, json};
+use crate::domain::clean::clean;
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::reports::deps_half::HalfOf;
 use crate::domain::reports::index::{Indexed, RevisionHalves};
+use crate::error::Error;
 use crate::usecases::index::{Request, Retry, index};
 
 /// Refuses `WORKTREE` among `revs` (`HEAD` when none), resolves each, opens the store,
@@ -92,7 +94,7 @@ fn notes(revision: &RevisionHalves) -> String {
 
 /// The history's counts and, with `--deps`, each revision's commit and its languages'
 /// entries.
-fn json_answer(indexed: &Indexed) -> Result<String, serde_json::Error> {
+fn json_answer(indexed: &Indexed) -> Result<String, Error> {
     let history = &indexed.history;
     json(&IndexJson {
         commits: history.commits,

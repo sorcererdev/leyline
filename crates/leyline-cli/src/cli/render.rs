@@ -4,10 +4,11 @@ use serde::Serialize;
 use sorcerer_leyline_history::DefAt;
 use sorcerer_leyline_lang::address;
 
-pub(crate) use crate::domain::clean::clean;
+use crate::domain::clean::clean;
 use crate::domain::file_not_covered::FileNotCovered;
 use crate::domain::folder_keys::FolderKeys;
 use crate::domain::reports::show::ShowRefs;
+use crate::error::Error;
 
 #[derive(Serialize)]
 pub(crate) struct DefJson {
@@ -348,8 +349,13 @@ pub(crate) fn thousands(n: u64) -> String {
     out
 }
 
+/// A command's answer as two-space indented JSON with a trailing newline.
+pub(crate) fn json<T: Serialize>(value: &T) -> Result<String, Error> {
+    pretty(value).map_err(|why| Error::AnswerNotSerialised { why })
+}
+
 /// Two-space indented JSON with a trailing newline.
-pub(crate) fn json<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
+pub(crate) fn pretty<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
     let mut s = serde_json::to_string_pretty(value)?;
     s.push('\n');
     Ok(s)
