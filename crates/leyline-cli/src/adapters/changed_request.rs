@@ -3,6 +3,7 @@
 
 use crate::adapters::env::Env;
 use crate::adapters::typed_path::repo_path;
+use crate::domain::folder_keys::refuse_worktree;
 use crate::domain::revision::Revision;
 use crate::error::Error;
 use crate::usecases::changed::{self, Under};
@@ -16,7 +17,7 @@ pub(crate) fn asked(
     b: &str,
     path: Option<&str>,
 ) -> Result<changed::Request, Error> {
-    Env::refuse_worktree(a)?;
+    refuse_worktree(a)?;
     let under = match path {
         Some(typed) => {
             let from_root = repo_path(env, typed)?;

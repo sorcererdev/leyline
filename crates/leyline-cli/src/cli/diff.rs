@@ -18,6 +18,7 @@ use crate::cli::render::{
 use crate::domain::clean::clean;
 use crate::domain::deps_request::{DepsArgs, Without};
 use crate::domain::file_not_covered::FileNotCovered;
+use crate::domain::folder_keys::refuse_worktree;
 use crate::domain::reports::diff::{Diffed, Ends, Half, NotAsked};
 use crate::domain::revision::Revision;
 use crate::domain::through_folder::FolderThrough;
@@ -63,7 +64,7 @@ fn asked<'a>(
     b: &str,
     deps: Option<&'a DepsArgs>,
 ) -> Result<diff::Request<'a>, Error> {
-    Env::refuse_worktree(a)?;
+    refuse_worktree(a)?;
     let from = Revision {
         commit: env.resolve(a)?,
         typed: a.to_string(),

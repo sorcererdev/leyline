@@ -801,7 +801,8 @@ mod tests {
         assert_eq!(said(e), (expected.to_string(), 1));
     }
 
-    /// `Env::refuse_worktree` built this before: `Failure::error` of its sentence.
+    /// The refusal of `WORKTREE` (`Env::refuse_worktree` then, the domain's
+    /// `refuse_worktree` now) built this before: `Failure::error` of its sentence.
     #[test]
     fn worktree_where_the_folder_is_not_read_is_refused_with_code_1() {
         let expected = "leyline: WORKTREE can be read with --at, or as the second revision \
@@ -809,7 +810,8 @@ mod tests {
         assert_eq!(said(Error::WorktreeRefused), (expected.to_string(), 1));
     }
 
-    /// `Env::refuse_deps_at_worktree` built this before.
+    /// The refusal of the half at `WORKTREE` (`Env::refuse_deps_at_worktree` then, the
+    /// domain's `refuse_deps_at_worktree` now) built this before.
     #[test]
     fn the_dependency_half_of_worktree_is_refused_with_code_1() {
         let expected = "leyline: --deps cannot be asked of WORKTREE";

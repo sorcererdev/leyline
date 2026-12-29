@@ -11,6 +11,7 @@ use crate::cli::format::Format;
 use crate::cli::render::{DepLanguageJson, IndexDepsJson, IndexJson, json};
 use crate::domain::clean::clean;
 use crate::domain::deps_request::DepsArgs;
+use crate::domain::folder_keys::refuse_worktree;
 use crate::domain::reports::deps_half::HalfOf;
 use crate::domain::reports::index::{Indexed, RevisionHalves};
 use crate::error::Error;
@@ -34,7 +35,7 @@ pub(crate) fn run(
         revs.to_vec()
     };
     for revision in &revisions {
-        Env::refuse_worktree(revision)?;
+        refuse_worktree(revision)?;
     }
     let tips = revisions
         .iter()

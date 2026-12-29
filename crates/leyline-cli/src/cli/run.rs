@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use crate::adapters::city_description;
-use crate::adapters::env::{Env, GlobalOptions};
+use crate::adapters::env::GlobalOptions;
 use crate::adapters::live;
 use crate::cli::args::{Cli, Command};
 use crate::cli::failure::Failure;
@@ -17,7 +17,7 @@ use crate::cli::question::{run_reach, run_users, run_uses};
 use crate::cli::{changed, city, defs, diff, doctor, dupes, index, lineage, rename, setup, show};
 use crate::domain::deps_request::DepsArgs;
 use crate::domain::events::Listed;
-use crate::domain::folder_keys::WORKTREE;
+use crate::domain::folder_keys::{WORKTREE, refuse_deps_at_worktree};
 use crate::error::Error;
 use crate::usecases::city::CodeLimit;
 
@@ -122,7 +122,7 @@ fn of_a_revision(cli: &Cli, global: &GlobalOptions) -> Result<String, Failure> {
             indexer_budget,
         } => {
             if *deps {
-                Env::refuse_deps_at_worktree(at)?;
+                refuse_deps_at_worktree(at)?;
             }
             let deps = DepsArgs {
                 run: *deps,

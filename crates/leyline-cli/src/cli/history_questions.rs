@@ -17,6 +17,7 @@ use crate::cli::status_line::{lines, status_line};
 use crate::domain::answer::{Answer, Remainder};
 use crate::domain::clean::clean;
 use crate::domain::events::{event_address, from_address};
+use crate::domain::folder_keys::refuse_worktree;
 use crate::domain::reports::changes::{Changes, CommitEvents};
 use crate::domain::reports::origin::Origin;
 use crate::domain::time::date;
@@ -37,7 +38,7 @@ pub(crate) fn run_changes(
 ) -> Result<String, Failure> {
     let mut env = Env::new(global)?;
     if let Some(typed) = since {
-        Env::refuse_worktree(typed)?;
+        refuse_worktree(typed)?;
     }
     let commit = env.resolve(at)?;
     let since = match since {

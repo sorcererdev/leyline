@@ -291,23 +291,6 @@ impl Env {
         self.repo.set_folder(folder);
     }
 
-    /// Fails, as every place that does not read the folder does, when `rev` is the word
-    /// that names it.
-    pub(crate) fn refuse_worktree(rev: &str) -> Result<(), Error> {
-        if rev == WORKTREE {
-            return Err(Error::WorktreeRefused);
-        }
-        Ok(())
-    }
-
-    /// Fails when the dependency half is asked of the word that names the folder.
-    pub(crate) fn refuse_deps_at_worktree(rev: &str) -> Result<(), Error> {
-        if rev == WORKTREE {
-            return Err(Error::DepsAtWorktree);
-        }
-        Ok(())
-    }
-
     /// A revision as an answer names it: `WORKTREE` for the folder's id, else the full id.
     pub(crate) fn shown(&self, commit: &CommitId) -> String {
         shown(self.repo.folder(), commit)
