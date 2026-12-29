@@ -36,8 +36,9 @@
 #     the end of the line (a longer name that merely starts with it is left alone);
 #   - a line that holds a time is dropped. There is one kind: on stderr, the line
 #       checks: read back N.NNN s[, indexed again N.NNN s]
-#     which `leyline rename --dry-run` writes (crates/leyline-cli/src/rename.rs), and so
-#     only with --with-indexer. Nothing else the program writes holds a time.
+#     which `leyline rename --dry-run` writes (its words are in
+#     crates/leyline-cli/src/adapters/stderr_notes.rs), and so only with --with-indexer.
+#     Nothing else the program writes holds a time.
 #
 # Nothing is written into a corpus clone: every store, the home folder and every page
 # are under OUT, and `rename` is only run with --dry-run. The script checks that

@@ -40,7 +40,8 @@ and these on Linux only:
   clean code.
 - `scripts/check-layers.sh`: in a crate sorted into layers, no code uses a layer
   outside its own, and the domain and the use cases reach nothing outside the program.
-  The layers and the rule are in [docs/layers.md](docs/layers.md).
+  Every crate is sorted into layers but `leyline-platform` and `leyline-testkit`. The
+  layers and the rule are in [docs/layers.md](docs/layers.md).
 
 With `LEYLINE_REQUIRE_TOOLS=1`, a test that lacks a tool fails instead of saying it did
 not run. The tools are ruff 0.15.4 and ormolu 0.9.0.0. A test that cannot run on a
